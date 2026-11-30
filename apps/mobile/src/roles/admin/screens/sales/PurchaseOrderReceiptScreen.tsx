@@ -10,8 +10,11 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
 import { t } from '../../i18n';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
-import type { PurchaseOrderRecord } from '../warehouse/sales-direct/types';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { usePurchaseOrderDetail } from '../../api/purchaseOrdersHooks';
+import { formatAdminDay } from '../../utils/datetime';
+import { AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { toDetailView } from '../purchase-orders/purchaseOrdersLogic';
 
 function BackArrowWhiteIcon({ size = 22, color = adminColors.onBrand }: { size?: number; color?: string }) {
   return (
@@ -28,14 +31,22 @@ function BackArrowWhiteIcon({ size = 22, color = adminColors.onBrand }: { size?:
 }
 
 export interface PurchaseOrderReceiptScreenProps {
-  order: PurchaseOrderRecord;
+  orderId: string;
   onBack: () => void;
 }
 
 export function PurchaseOrderReceiptScreen({
-  order,
+  orderId,
   onBack,
 }: PurchaseOrderReceiptScreenProps) {
+  const { data, isLoading } = usePurchaseOrderDetail(undefined, orderId);
+  const view = data ? toDetailView(data) : undefined;
+  const receipt = data?.goodsReceipts?.[0];
+  const poNumber = view?.poNumber ?? ADMIN_NO_VALUE;
+  const agreedQty = view?.agreedQty ?? ADMIN_NO_VALUE;
+  const purchaseStatus = data
+    ? (data.status === 'RECEIVED' ? 'Closed' : data.status === 'PARTIALLY_RECEIVED' ? 'Receipt in progress' : 'Open')
+    : ADMIN_NO_VALUE;
   const qualityChecks = [
     { id: '1', title: '1. Appearance', result: ADMIN_NO_VALUE, notes: ADMIN_NO_VALUE, evidence: ADMIN_NO_VALUE },
     { id: '2', title: '2. Size Uniformity', result: ADMIN_NO_VALUE, notes: ADMIN_NO_VALUE, evidence: ADMIN_NO_VALUE },
@@ -43,6 +54,28 @@ export function PurchaseOrderReceiptScreen({
     { id: '4', title: '4. Damage / Pest', result: ADMIN_NO_VALUE, notes: ADMIN_NO_VALUE, evidence: ADMIN_NO_VALUE },
     { id: '5', title: '5. Freshness', result: ADMIN_NO_VALUE, notes: ADMIN_NO_VALUE, evidence: ADMIN_NO_VALUE },
   ];
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.root}>
+        <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
+        <View style={styles.headerBanner}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={onBack}
+            activeOpacity={0.8}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel="Back"
+          >
+            <BackArrowWhiteIcon size={22} color={adminColors.onBrand} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Receipt</Text>
+        </View>
+        <AdminLoadingState />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.root}>
@@ -60,7 +93,7 @@ export function PurchaseOrderReceiptScreen({
         >
           <BackArrowWhiteIcon size={22} color={adminColors.onBrand} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{order.poNumber} · Receipt</Text>
+        <Text style={styles.headerTitle}>{poNumber} · Receipt</Text>
       </View>
 
       <ScrollView
@@ -73,55 +106,49 @@ export function PurchaseOrderReceiptScreen({
         <View style={styles.card}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>PO number</Text>
-            <Text style={styles.detailValueBold}>{order.poNumber}</Text>
+            <Text style={styles.detailValueBold}>{poNumber}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Source listing</Text>
-            <Text style={styles.detailValueBold}>{order.listingCode}</Text>
+            <Text style={styles.detailValueBold}>{view?.listingId ?? ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Farmer</Text>
-            <Text style={styles.detailValueBold}>{order.farmerName}</Text>
+            <Text style={styles.detailValueBold}>{view?.farmer ?? ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Product, grade</Text>
-            <Text style={styles.detailValueBold}>
-              {order.produceName} · {order.grade}
-            </Text>
+            <Text style={styles.detailValueBold}>{view?.produce ?? ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Ordered quantity</Text>
-            <Text style={styles.detailValueBold}>{order.quantityKg} kg</Text>
+            <Text style={styles.detailValueBold}>{agreedQty}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Agreed unit price</Text>
-            <Text style={styles.detailValueBold}>₹{order.unitPrice.toFixed(2)}/kg</Text>
+            <Text style={styles.detailValueBold}>{view?.agreedPrice ?? ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Total amount</Text>
             <Text style={styles.detailValueBold}>
-              ₹{order.unitPrice.toFixed(2)}/kg · total ₹
-              {order.totalPrice.toLocaleString('en-IN', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
+              {view ? `${view.agreedPrice} · total ${view.total}` : ADMIN_NO_VALUE}
             </Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Warehouse</Text>
-            <Text style={styles.detailValueBold}>{order.warehouse}</Text>
+            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Purchase status</Text>
-            <Text style={styles.detailValueBold}>{order.purchaseStatus}</Text>
+            <Text style={styles.detailValueBold}>{purchaseStatus}</Text>
           </View>
 
           <View style={[styles.detailRow, styles.detailRowLast]}>
@@ -136,28 +163,30 @@ export function PurchaseOrderReceiptScreen({
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Goods receipt ID</Text>
             <Text style={styles.detailValueBold}>
-              {order.goodsReceiptId ?? ADMIN_NO_VALUE}
+              {receipt?.grnNumber ?? ADMIN_NO_VALUE}
             </Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Received</Text>
-            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.detailValueBold}>
+              {receipt?.receivedAt ? formatAdminDay(receipt.receivedAt) : ADMIN_NO_VALUE}
+            </Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>PO number</Text>
-            <Text style={styles.detailValueBold}>{order.poNumber}</Text>
+            <Text style={styles.detailValueBold}>{poNumber}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Warehouse</Text>
-            <Text style={styles.detailValueBold}>{order.warehouse}</Text>
+            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
 
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Gross quantity</Text>
-            <Text style={styles.detailValueBold}>{order.quantityKg} kg</Text>
+            <Text style={styles.detailValueBold}>{agreedQty}</Text>
           </View>
 
           <View style={styles.detailRow}>
@@ -174,7 +203,7 @@ export function PurchaseOrderReceiptScreen({
 
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Recorded by</Text>
-            <Text style={styles.detailValueBold}>{order.warehouse || ADMIN_NO_VALUE}</Text>
+            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
         </View>
 
@@ -207,7 +236,7 @@ export function PurchaseOrderReceiptScreen({
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Gross quantity</Text>
-            <Text style={styles.detailValueBold}>{order.quantityKg} kg</Text>
+            <Text style={styles.detailValueBold}>{agreedQty}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Accepted quantity</Text>
@@ -242,7 +271,7 @@ export function PurchaseOrderReceiptScreen({
         {/* Inventory Queue Banner */}
         <View style={styles.infoBanner}>
           <Text style={styles.infoBannerText}>
-            {order.poNumber}
+            {poNumber}
           </Text>
         </View>
 
@@ -256,7 +285,7 @@ export function PurchaseOrderReceiptScreen({
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Goods receipt</Text>
             <Text style={styles.detailValueBold}>
-              {order.goodsReceiptId ? `${order.goodsReceiptId} · PO ${order.poNumber}` : ADMIN_NO_VALUE}
+              {receipt ? `${receipt.grnNumber} · PO ${poNumber}` : ADMIN_NO_VALUE}
             </Text>
           </View>
         </View>

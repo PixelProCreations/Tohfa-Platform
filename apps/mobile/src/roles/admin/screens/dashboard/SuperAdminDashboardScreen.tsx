@@ -83,7 +83,7 @@ import { FinanceBusinessOverviewScreen } from './FinanceBusinessOverviewScreen';
 import { NotificationsFlow } from '../warehouse/notifications/NotificationsFlow';
 import { PricingFlow } from '../pricing/PricingFlow';
 import { ProduceControlFlow } from '../produce';
-import { PurchaseOrdersFlow } from '../purchase-orders/PurchaseOrdersFlow';
+import { PurchaseSalesOrdersScreen } from '../sales/PurchaseSalesOrdersScreen';
 import { CustomersManagementFlow } from '../customers-management';
 import { OrdersFlow } from '../warehouse/orders/OrdersFlow';
 import { StaffFlow } from '../warehouse/staff-attendance/StaffFlow';
@@ -99,7 +99,7 @@ import { AdminActivityLogsScreen } from './AdminActivityLogsScreen';
 import { AdminRequestsApprovalScreen } from './AdminRequestsApprovalScreen';
 import { ApprovalsInboxScreen } from './ApprovalsInboxScreen';
 import { ApprovalDetailPayoutScreen } from './ApprovalDetailPayoutScreen';
-import { AdminWorkQueueScreen } from './AdminWorkQueueScreen';
+import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
 import { AlertThresholdsScreen } from './AlertThresholdsScreen';
 import { ComplianceTierThresholdsScreen, type AlertThresholdData } from './ComplianceTierThresholdsScreen';
 import { BulkPriceUpdateScreen } from './BulkPriceUpdateScreen';
@@ -324,7 +324,7 @@ export function SuperAdminDashboardScreen({
   }
 
   if (activeSubScreen === 'purchase_orders') {
-    return <PurchaseOrdersFlow can={activeCan} initialView="dual" onBack={() => setActiveSubScreen(null)} />;
+    return <PurchaseSalesOrdersScreen can={activeCan} onBack={() => setActiveSubScreen(null)} />;
   }
 
   if (activeSubScreen === 'audit_management') {
@@ -560,20 +560,12 @@ export function SuperAdminDashboardScreen({
 
   if (activeSubScreen === 'work_queue') {
     return (
-      <AdminWorkQueueScreen
+      <WorkQueueScreen
         can={adminCan}
-        role="SUPER_ADMIN"
         onBack={() => setActiveSubScreen(null)}
-        onReviewException={() => setActiveSubScreen('purchase_orders')}
-        onReviewApplication={() => {
-          setFarmerInitialTab('applications');
-          setFarmerSubView('applications');
-          setActiveTab('Farmers');
-          setActiveSubScreen(null);
-        }}
-        onViewAudit={() => {
-          setActiveSubScreen('audit_management');
-        }}
+        onOpenOrders={() => setActiveSubScreen('orders')}
+        onOpenReceiving={() => setActiveSubScreen('purchase_orders')}
+        onOpenReturns={() => setActiveSubScreen('finance_flow')}
       />
     );
   }

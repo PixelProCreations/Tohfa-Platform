@@ -35,7 +35,7 @@ import {
   SearchIcon,
 } from '../../components/AdminIcons';
 import { PurchaseOrderPayoutScreen } from '../sales/PurchaseOrderPayoutScreen';
-import type { PurchaseOrderRecord } from '../sales/PurchaseSalesOrdersScreen';
+import type { PurchaseOrderRecord } from '../warehouse/sales-direct/types';
 import { WalletScreen } from '../warehouse/wallet-cashtopup/WalletParts';
 
 export interface PayoutTransactionItem {
@@ -264,7 +264,7 @@ export interface PayoutTransactionsListScreenProps {
 export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<StatusFilter>('All');
-  const [selectedOrder, setSelectedOrder] = useState<PurchaseOrderRecord | null>(null);
+  const [selectedOrderId, setSelectedOrderId] = useState<string | null>(null);
 
   const filteredItems = useMemo(() => {
     return PAYOUT_TRANSACTIONS_DATA.filter((item) => {
@@ -282,11 +282,11 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
     });
   }, [searchQuery, selectedFilter]);
 
-  if (selectedOrder) {
+  if (selectedOrderId) {
     return (
       <PurchaseOrderPayoutScreen
-        order={selectedOrder}
-        onBack={() => setSelectedOrder(null)}
+        orderId={selectedOrderId}
+        onBack={() => setSelectedOrderId(null)}
       />
     );
   }
@@ -396,7 +396,7 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
               <TouchableOpacity
                 key={item.id}
                 style={styles.transactionCard}
-                onPress={() => setSelectedOrder(item.orderRecord)}
+                onPress={() => setSelectedOrderId(item.orderRecord.id)}
                 activeOpacity={0.8}
               >
                 <View style={styles.cardHeaderRow}>
