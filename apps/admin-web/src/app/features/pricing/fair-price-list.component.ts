@@ -1,402 +1,969 @@
 import { CommonModule } from '@angular/common';
-import { TohfaTableComponent } from '../../shared/tohfa-table.component';
-import { ChangeDetectionStrategy, Component, inject, signal, type OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Output, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { RbacService } from '../../core/rbac.service';
-import { PricingService, type FairPrice, type FairPriceCreate } from './pricing.service';
+import { PricingService } from './pricing.service';
+
+export interface CropCeilingRow {
+  id: string;
+  cropName: string;
+  cropIconType: 'tomato' | 'carrot' | 'onion' | 'cabbage' | 'beans' | 'potato' | 'default';
+  baseGradeSubtitle: string;
+  grade1Price: number | null;
+  grade2Price: number | null;
+  grade3Price: number | null;
+  frequency: 'Weekly' | 'Daily';
+}
+
+export const INITIAL_CROP_CEILINGS: CropCeilingRow[] = [
+  {
+    id: 'crop-1',
+    cropName: 'Tomato',
+    cropIconType: 'tomato',
+    baseGradeSubtitle: 'Grade 1',
+    grade1Price: 140,
+    grade2Price: 130,
+    grade3Price: 110,
+    frequency: 'Weekly',
+  },
+  {
+    id: 'crop-2',
+    cropName: 'Carrot',
+    cropIconType: 'carrot',
+    baseGradeSubtitle: 'Grade 1',
+    grade1Price: 140,
+    grade2Price: 130,
+    grade3Price: 110,
+    frequency: 'Weekly',
+  },
+  {
+    id: 'crop-3',
+    cropName: 'Onion',
+    cropIconType: 'onion',
+    baseGradeSubtitle: 'Grade 1',
+    grade1Price: 140,
+    grade2Price: 130,
+    grade3Price: null,
+    frequency: 'Daily',
+  },
+  {
+    id: 'crop-4',
+    cropName: 'Cabbage',
+    cropIconType: 'cabbage',
+    baseGradeSubtitle: 'Grade 1',
+    grade1Price: 140,
+    grade2Price: null,
+    grade3Price: null,
+    frequency: 'Weekly',
+  },
+  {
+    id: 'crop-5',
+    cropName: 'Beans',
+    cropIconType: 'beans',
+    baseGradeSubtitle: 'Grade 1',
+    grade1Price: 160,
+    grade2Price: 145,
+    grade3Price: 125,
+    frequency: 'Weekly',
+  },
+  {
+    id: 'crop-6',
+    cropName: 'Potato',
+    cropIconType: 'potato',
+    baseGradeSubtitle: 'Grade 1',
+    grade1Price: 45,
+    grade2Price: 38,
+    grade3Price: 32,
+    frequency: 'Daily',
+  },
+];
 
 @Component({
   selector: 'tohfa-fair-price-list',
   standalone: true,
-  imports: [CommonModule, FormsModule, TohfaTableComponent],
+  imports: [CommonModule, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
       :host {
         display: block;
-        font-family: 'Manrope', sans-serif;
+        font-family: var(--font, 'Poppins', sans-serif);
       }
+
+      .fair-prices-container {
+        display: flex;
+        flex-direction: column;
+        gap: 20px;
+      }
+
+      /* Header */
       .page-header {
-        margin-bottom: var(--tohfa-space-lg, 24px);
-      }
-      .page-title {
-        font-size: var(--tohfa-font-size-h1, 30px);
-        font-weight: 700;
-        color: var(--tohfa-neutral-900, #1f2937);
-        letter-spacing: -0.01em;
-        margin: 0 0 4px 0;
-      }
-      .toolbar {
         display: flex;
+        align-items: center;
         justify-content: space-between;
-        align-items: center;
-        margin-bottom: var(--tohfa-space-lg, 24px);
-        gap: var(--tohfa-space-md, 16px);
+        gap: 16px;
         flex-wrap: wrap;
-        background: var(--tohfa-neutral-50, #f9fafb);
-        border: 1px solid var(--tohfa-neutral-200, #eceff3);
-        padding: var(--tohfa-space-md, 16px);
-        border-radius: var(--tohfa-radius-md, 8px);
       }
-      .filters {
+
+      .header-title-group {
         display: flex;
-        gap: var(--tohfa-space-sm, 8px);
         align-items: center;
-        flex-wrap: wrap;
+        gap: 14px;
       }
-      select,
-      input {
-        padding: 9px var(--tohfa-space-md, 12px);
-        border: 1.5px solid var(--tohfa-neutral-300, #e5e7eb);
-        border-radius: var(--tohfa-radius-sm, 6px);
-        background: var(--tohfa-white, #ffffff);
-        font-family: 'Manrope', sans-serif;
-        font-size: var(--tohfa-font-size-body, 14px);
-        color: var(--tohfa-neutral-900, #1f2937);
-        outline: none;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+
+      .scales-badge {
+        width: 44px;
+        height: 44px;
+        background: #fdf3dc;
+        border-radius: 10px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        border: 1px solid #fae1b8;
+        color: var(--tohfa-amber, #e48932);
+        flex-shrink: 0;
       }
-      select:hover,
-      input:hover {
-        border-color: var(--tohfa-neutral-400, #d1d5db);
+
+      .scales-badge .material-symbols-outlined {
+        font-size: 24px;
       }
-      select:focus,
-      input:focus {
-        border-color: var(--tohfa-primary, #2f7d32);
-        box-shadow: 0 0 0 3px rgba(47, 125, 50, 0.14);
-        background: var(--tohfa-primary-pale, #f4fbf4);
+
+      .title-subtitle {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
       }
-      .btn-primary {
-        background: var(--tohfa-primary, #2f7d32);
-        color: var(--tohfa-white, #ffffff);
-        padding: 9px var(--tohfa-space-lg, 24px);
-        border: none;
-        border-radius: var(--tohfa-radius-button, 8px);
-        font-family: 'Manrope', sans-serif;
+
+      .page-title {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1d2420);
+        margin: 0;
+        letter-spacing: -0.3px;
+      }
+
+      .page-subtitle {
+        font-size: 13px;
+        color: var(--tohfa-slate, #5c6b63);
+        margin: 0;
+      }
+
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .back-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 9px;
+        padding: 9px 15px;
+        font-family: inherit;
+        font-size: 13px;
         font-weight: 600;
+        color: var(--tohfa-slate, #5c6b63);
         cursor: pointer;
-        font-size: var(--tohfa-font-size-body, 14px);
+        transition: all 0.15s ease;
+      }
+
+      .back-btn:hover {
+        background: var(--tohfa-amber-tint, #fbeede);
+        color: var(--tohfa-amber, #e48932);
+        border-color: var(--tohfa-amber-border, #f6d9b3);
+      }
+
+      .back-btn .material-symbols-outlined {
+        font-size: 18px;
+      }
+
+      .btn-set-ceiling {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: var(--tohfa-amber, #e48932);
+        color: #ffffff;
+        border: none;
+        border-radius: 10px;
+        padding: 10px 20px;
+        font-family: inherit;
+        font-size: 14px;
+        font-weight: 700;
+        cursor: pointer;
+        transition: all 0.15s ease;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+      }
+
+      .btn-set-ceiling:hover {
+        background: #c97420;
+      }
+
+      /* 3 Stat Cards Row */
+      .stats-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+      }
+
+      @media (max-width: 768px) {
+        .stats-grid {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .stat-card {
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 12px;
+        padding: 16px 20px;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+      }
+
+      .stat-icon-wrapper {
+        width: 38px;
+        height: 38px;
+        border-radius: 50%;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .stat-icon-wrapper.total {
+        border: 2px solid #e48932;
+        color: #e48932;
+        background: #fdf8f2;
+      }
+
+      .stat-icon-wrapper.active {
+        border: 2px solid #1e8e5a;
+        color: #1e8e5a;
+        background: #e6f5ed;
+      }
+
+      .stat-icon-wrapper.upcoming {
+        border: 2px solid #e48932;
+        color: #e48932;
+        background: #fdf8f2;
+      }
+
+      .stat-icon-wrapper .material-symbols-outlined {
+        font-size: 20px;
+      }
+
+      .stat-content {
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .stat-value {
+        font-size: 24px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1d2420);
+        line-height: 1.1;
+      }
+
+      .stat-label {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--tohfa-slate, #5c6b63);
+      }
+
+      /* Search & Filter Controls */
+      .controls-section {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+
+      .search-card {
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 12px;
+        padding: 10px 16px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .search-box {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex: 1;
+      }
+
+      .search-box .material-symbols-outlined {
+        color: var(--tohfa-slate, #7a8a80);
+        font-size: 20px;
+      }
+
+      .search-input {
+        border: none;
+        outline: none;
+        font-family: inherit;
+        font-size: 14px;
+        color: var(--tohfa-ink, #1d2420);
+        width: 100%;
+        background: transparent;
+      }
+
+      .search-input::placeholder {
+        color: #8c9b92;
+      }
+
+      .filter-icon-btn {
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        color: var(--tohfa-slate, #5c6b63);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 6px;
+        border-radius: 6px;
         transition: background 0.15s ease;
       }
-      .btn-primary:hover {
-        background: var(--tohfa-primary-dark, #1b5e20);
+
+      .filter-icon-btn:hover {
+        background: var(--tohfa-page, #f7f5ee);
+        color: var(--tohfa-ink, #1d2420);
       }
-      .money-val {
-        font-family: var(--tohfa-font-mono, monospace);
-        font-weight: 700;
-        color: var(--tohfa-primary-dark, #1b5e20);
+
+      .dropdown-filters-row {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
       }
-      .grade-badge {
-        display: inline-block;
-        padding: 4px 10px;
-        border-radius: var(--tohfa-radius-full, 999px);
-        font-size: 11px;
+
+      @media (max-width: 768px) {
+        .dropdown-filters-row {
+          grid-template-columns: 1fr;
+        }
+      }
+
+      .select-wrapper {
+        position: relative;
+        width: 100%;
+      }
+
+      .custom-select {
+        width: 100%;
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 10px;
+        padding: 11px 36px 11px 16px;
+        font-family: inherit;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1d2420);
+        cursor: pointer;
+        outline: none;
+        appearance: none;
+        -webkit-appearance: none;
+        transition: border-color 0.15s ease;
+      }
+
+      .custom-select:focus {
+        border-color: var(--tohfa-amber, #e48932);
+      }
+
+      .select-chevron {
+        position: absolute;
+        right: 12px;
+        top: 50%;
+        transform: translateY(-50%);
+        pointer-events: none;
+        color: var(--tohfa-slate, #5c6b63);
+        font-size: 20px;
+      }
+
+      /* Table Card */
+      .table-card {
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 12px;
+        overflow: hidden;
+      }
+
+      .ceilings-table {
+        width: 100%;
+        border-collapse: collapse;
+        text-align: left;
+      }
+
+      .ceilings-table thead th {
+        background: #fdf3dc;
+        color: #7d6b53;
+        font-size: 11.5px;
         font-weight: 700;
+        letter-spacing: 0.5px;
         text-transform: uppercase;
-        background: var(--tohfa-neutral-100, #f3f4f6);
-        color: var(--tohfa-neutral-700, #4b5563);
+        padding: 15px 22px;
+        border-bottom: 1px solid var(--tohfa-border, #e4e0d3);
       }
-      /* Drawer */
-      .drawer-backdrop {
+
+      .ceilings-table tbody td {
+        padding: 18px 22px;
+        border-bottom: 1px solid #f0ede3;
+        vertical-align: middle;
+      }
+
+      .ceilings-table tbody tr:last-child td {
+        border-bottom: none;
+      }
+
+      .ceilings-table tbody tr:hover {
+        background: #fdfbf7;
+      }
+
+      /* Crop Cell */
+      .crop-cell {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .crop-icon-wrapper {
+        width: 28px;
+        height: 28px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .crop-title-group {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+      }
+
+      .crop-name {
+        font-size: 14.5px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1d2420);
+      }
+
+      .crop-subtitle {
+        font-size: 11.5px;
+        color: var(--tohfa-slate, #7a8a80);
+      }
+
+      .price-val {
+        font-size: 14px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1d2420);
+      }
+
+      .price-dash {
+        color: #8c9b92;
+        font-weight: 500;
+      }
+
+      /* Frequency Pills */
+      .freq-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 4px 12px;
+        border-radius: 999px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .freq-pill.weekly {
+        background: #e6f5ed;
+        color: #1e8e5a;
+      }
+
+      .freq-pill.daily {
+        background: #f3e8ff;
+        color: #7e22ce;
+      }
+
+      /* Action chevron */
+      .action-chevron-btn {
+        background: transparent;
+        border: none;
+        cursor: pointer;
+        color: var(--tohfa-slate, #8c9b92);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 6px;
+        border-radius: 6px;
+        transition: all 0.15s ease;
+      }
+
+      .action-chevron-btn:hover {
+        color: var(--tohfa-amber, #e48932);
+        background: #fdf3dc;
+      }
+
+      .action-chevron-btn .material-symbols-outlined {
+        font-size: 20px;
+      }
+
+      /* Modal Dialog */
+      .modal-backdrop {
         position: fixed;
         inset: 0;
-        background: rgba(0, 0, 0, 0.4);
-        z-index: 100;
+        background: rgba(0, 0, 0, 0.45);
+        backdrop-filter: blur(2px);
+        z-index: 1000;
         display: flex;
-        justify-content: flex-end;
-      }
-      .drawer {
-        width: 480px;
-        max-width: 100%;
-        height: 100%;
-        background: var(--tohfa-neutral-white);
-        box-shadow: -4px 0 16px rgba(0, 0, 0, 0.15);
-        display: flex;
-        flex-direction: column;
-      }
-      .drawer-header {
-        padding: var(--tohfa-space-lg) var(--tohfa-space-xl);
-        border-bottom: 1px solid var(--tohfa-neutral-300);
-        display: flex;
-        justify-content: space-between;
         align-items: center;
+        justify-content: center;
+        padding: 20px;
       }
-      .drawer-header h3 {
-        margin: 0;
-        font-size: var(--tohfa-font-size-h2);
-        color: var(--tohfa-on-surface);
-      }
-      .drawer-body {
-        padding: var(--tohfa-space-xl);
-        flex: 1;
-        overflow-y: auto;
-        display: flex;
-        flex-direction: column;
-        gap: var(--tohfa-space-md);
-      }
-      .drawer-footer {
-        padding: var(--tohfa-space-lg) var(--tohfa-space-xl);
-        border-top: 1px solid var(--tohfa-neutral-300);
-        display: flex;
-        justify-content: flex-end;
-        gap: var(--tohfa-space-md);
-        background: var(--tohfa-surface);
-      }
-      .form-group {
-        display: flex;
-        flex-direction: column;
-        gap: var(--tohfa-space-xs);
-      }
-      .form-group label {
-        font-size: var(--tohfa-font-size-caption);
-        font-weight: var(--tohfa-font-weight-semibold);
-        color: var(--tohfa-on-surface);
-        text-transform: uppercase;
-      }
-      .form-group input,
-      .form-group select,
-      .form-group textarea {
+
+      .modal-card {
+        background: #ffffff;
+        border-radius: 16px;
         width: 100%;
-        box-sizing: border-box;
+        max-width: 500px;
+        box-shadow: 0 16px 40px rgba(0, 0, 0, 0.18);
+        padding: 24px;
+        animation: modalFadeIn 0.18s ease-out;
       }
-      .error-banner {
-        padding: var(--tohfa-space-sm) var(--tohfa-space-md);
-        background: rgba(226, 75, 74, 0.1);
-        border: 1px solid var(--tohfa-danger);
-        color: var(--tohfa-danger);
-        border-radius: var(--tohfa-radius-input);
-        font-size: var(--tohfa-font-size-small);
+
+      @keyframes modalFadeIn {
+        from {
+          opacity: 0;
+          transform: scale(0.96);
+        }
+        to {
+          opacity: 1;
+          transform: scale(1);
+        }
       }
-      .btn-secondary {
-        background: var(--tohfa-neutral-300);
-        color: var(--tohfa-on-surface);
-        padding: var(--tohfa-space-sm) var(--tohfa-space-lg);
-        border: none;
-        border-radius: var(--tohfa-radius-button);
+
+      .modal-title {
+        font-size: 19px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1d2420);
+        margin: 0 0 18px;
+      }
+
+      .form-grid {
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+        margin-bottom: 22px;
+      }
+
+      .form-field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+      }
+
+      .form-field label {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1d2420);
+      }
+
+      .form-input,
+      .form-select {
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 8px;
+        padding: 9px 12px;
+        font-family: inherit;
+        font-size: 13.5px;
+        color: var(--tohfa-ink, #1d2420);
+        outline: none;
+      }
+
+      .form-input:focus,
+      .form-select:focus {
+        border-color: var(--tohfa-amber, #e48932);
+      }
+
+      .modal-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+      }
+
+      .btn-cancel {
+        padding: 9px 18px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 8px;
+        font-family: inherit;
+        font-size: 13.5px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1d2420);
         cursor: pointer;
-        font-weight: var(--tohfa-font-weight-semibold);
+      }
+
+      .btn-save {
+        padding: 9px 20px;
+        background: var(--tohfa-amber, #e48932);
+        color: #ffffff;
+        border: none;
+        border-radius: 8px;
+        font-family: inherit;
+        font-size: 13.5px;
+        font-weight: 700;
+        cursor: pointer;
       }
     `,
   ],
   template: `
-    <div class="page-header">
-      <h1 class="page-title">Fair Price Intelligence</h1>
-    </div>
+    <div class="fair-prices-container">
+      <!-- Page Header -->
+      <div class="page-header">
+        <div class="header-title-group">
+          <div class="scales-badge">
+            <span class="material-symbols-outlined" aria-hidden="true">balance</span>
+          </div>
+          <div class="title-subtitle">
+            <h1 class="page-title">Fair Price Ceilings</h1>
+            <p class="page-subtitle">Set and manage crop-wise fair price ceilings by grade and frequency.</p>
+          </div>
+        </div>
 
-    <div class="toolbar">
-      <div class="filters">
-        <select [(ngModel)]="filterGrade" (change)="loadFairPrices()">
-          <option value="">All Grades</option>
-          <option value="GRADE_1">Grade 1</option>
-          <option value="GRADE_2">Grade 2</option>
-          <option value="GRADE_3">Grade 3</option>
-          <option value="REJECT">Reject</option>
-        </select>
-        <input
-          type="date"
-          [(ngModel)]="filterEffectiveOn"
-          (change)="loadFairPrices()"
-          placeholder="Effective On"
-        />
-        <button class="btn-secondary" (click)="resetFilters()">Reset</button>
+        <div class="header-actions">
+          <button class="back-btn" (click)="back.emit()">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span>Back to Dashboard</span>
+          </button>
+
+          <button class="btn-set-ceiling" (click)="openSetCeiling.emit()">
+            <span>+ Set Fair Price Ceiling</span>
+          </button>
+        </div>
       </div>
 
-      <button
-        *ngIf="canSetCeiling()"
-        class="btn-primary"
-        (click)="openCreateDrawer()"
-      >
-        + Set New Ceiling
-      </button>
+      <!-- 3 Stat Cards Row -->
+      <div class="stats-grid">
+        <!-- Total Ceilings -->
+        <div class="stat-card">
+          <div class="stat-icon-wrapper total">
+            <span class="material-symbols-outlined" aria-hidden="true">currency_rupee</span>
+          </div>
+          <div class="stat-content">
+            <span class="stat-value">124</span>
+            <span class="stat-label">Total Ceilings</span>
+          </div>
+        </div>
+
+        <!-- Active -->
+        <div class="stat-card">
+          <div class="stat-icon-wrapper active">
+            <span class="material-symbols-outlined" aria-hidden="true">check</span>
+          </div>
+          <div class="stat-content">
+            <span class="stat-value">118</span>
+            <span class="stat-label">Active</span>
+          </div>
+        </div>
+
+        <!-- Upcoming -->
+        <div class="stat-card">
+          <div class="stat-icon-wrapper upcoming">
+            <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+          </div>
+          <div class="stat-content">
+            <span class="stat-value">6</span>
+            <span class="stat-label">Upcoming</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Search & Dropdown Filters -->
+      <div class="controls-section">
+        <!-- Search bar -->
+        <div class="search-card">
+          <div class="search-box">
+            <span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input
+              type="text"
+              class="search-input"
+              placeholder="Search common or scientific name"
+              [ngModel]="searchQuery()"
+              (ngModelChange)="searchQuery.set($event)"
+            />
+          </div>
+          <button class="filter-icon-btn" title="Toggle filters">
+            <span class="material-symbols-outlined" aria-hidden="true">tune</span>
+          </button>
+        </div>
+
+        <!-- 3 Filter Dropdowns -->
+        <div class="dropdown-filters-row">
+          <!-- All Crops -->
+          <div class="select-wrapper">
+            <select
+              class="custom-select"
+              [ngModel]="cropFilter()"
+              (ngModelChange)="cropFilter.set($event)"
+            >
+              <option value="">All Crops</option>
+              <option value="Tomato">Tomato</option>
+              <option value="Carrot">Carrot</option>
+              <option value="Onion">Onion</option>
+              <option value="Cabbage">Cabbage</option>
+              <option value="Beans">Beans</option>
+              <option value="Potato">Potato</option>
+            </select>
+            <span class="material-symbols-outlined select-chevron">expand_more</span>
+          </div>
+
+          <!-- All Grades -->
+          <div class="select-wrapper">
+            <select
+              class="custom-select"
+              [ngModel]="gradeFilter()"
+              (ngModelChange)="gradeFilter.set($event)"
+            >
+              <option value="">All Grades</option>
+              <option value="Grade 1">Grade 1</option>
+              <option value="Grade 2">Grade 2</option>
+              <option value="Grade 3">Grade 3</option>
+            </select>
+            <span class="material-symbols-outlined select-chevron">expand_more</span>
+          </div>
+
+          <!-- All Frequency -->
+          <div class="select-wrapper">
+            <select
+              class="custom-select"
+              [ngModel]="freqFilter()"
+              (ngModelChange)="freqFilter.set($event)"
+            >
+              <option value="">All Frequency</option>
+              <option value="Weekly">Weekly</option>
+              <option value="Daily">Daily</option>
+            </select>
+            <span class="material-symbols-outlined select-chevron">expand_more</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Ceilings Data Table -->
+      <div class="table-card">
+        <table class="ceilings-table">
+          <thead>
+            <tr>
+              <th>CROP</th>
+              <th>GRADE 1</th>
+              <th>GRADE 2</th>
+              <th>GRADE 3</th>
+              <th>FREQUENCY</th>
+              <th style="text-align: right;">ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let row of filteredRows()">
+              <!-- Crop -->
+              <td>
+                <div class="crop-cell">
+                  <span class="crop-icon-wrapper" *ngIf="row.cropIconType === 'tomato'">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E45832" stroke-width="2.2">
+                      <circle cx="12" cy="14" r="8" />
+                      <path d="M12 6V3M9 5c1 1 3 1 3 1s2 0 3-1" stroke-linecap="round" />
+                    </svg>
+                  </span>
+
+                  <span class="crop-icon-wrapper" *ngIf="row.cropIconType === 'carrot'">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2.2">
+                      <path d="M7 17L17 7M8 8l8 8" stroke-linecap="round" />
+                      <circle cx="12" cy="12" r="7" />
+                    </svg>
+                  </span>
+
+                  <span class="crop-icon-wrapper" *ngIf="row.cropIconType === 'onion'">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#7E22CE" stroke-width="2.2">
+                      <circle cx="12" cy="13" r="7" />
+                      <path d="M12 6V2M9 4l3 2 3-2" stroke-linecap="round" />
+                    </svg>
+                  </span>
+
+                  <span class="crop-icon-wrapper" *ngIf="row.cropIconType === 'cabbage'">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="2.2">
+                      <circle cx="12" cy="12" r="8" />
+                      <path d="M12 4a8 8 0 0 0 0 16M4 12a8 8 0 0 0 16 0" />
+                    </svg>
+                  </span>
+
+                  <span class="crop-icon-wrapper" *ngIf="row.cropIconType !== 'tomato' && row.cropIconType !== 'carrot' && row.cropIconType !== 'onion' && row.cropIconType !== 'cabbage'">
+                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                      <circle cx="12" cy="12" r="7" />
+                    </svg>
+                  </span>
+
+                  <div class="crop-title-group">
+                    <span class="crop-name">{{ row.cropName }}</span>
+                    <span class="crop-subtitle">{{ row.baseGradeSubtitle }}</span>
+                  </div>
+                </div>
+              </td>
+
+              <!-- Grade 1 -->
+              <td>
+                <span *ngIf="row.grade1Price !== null" class="price-val">₹{{ row.grade1Price }}/kg</span>
+                <span *ngIf="row.grade1Price === null" class="price-dash">—</span>
+              </td>
+
+              <!-- Grade 2 -->
+              <td>
+                <span *ngIf="row.grade2Price !== null" class="price-val">₹{{ row.grade2Price }}/kg</span>
+                <span *ngIf="row.grade2Price === null" class="price-dash">—</span>
+              </td>
+
+              <!-- Grade 3 -->
+              <td>
+                <span *ngIf="row.grade3Price !== null" class="price-val">₹{{ row.grade3Price }}/kg</span>
+                <span *ngIf="row.grade3Price === null" class="price-dash">—</span>
+              </td>
+
+              <!-- Frequency -->
+              <td>
+                <span class="freq-pill weekly" *ngIf="row.frequency === 'Weekly'">Weekly</span>
+                <span class="freq-pill daily" *ngIf="row.frequency === 'Daily'">Daily</span>
+              </td>
+
+              <!-- Actions -->
+              <td style="text-align: right;">
+                <button class="action-chevron-btn" (click)="selectRow(row)" title="View details">
+                  <span class="material-symbols-outlined">chevron_right</span>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </div>
 
-    <tohfa-table
-      [rows]="fairPrices()"
-      [colspan]="6"
-      emptyMessage="No fair price ceilings in effect."
-    >
-      <ng-template #header>
-        <th>Crop</th>
-        <th>Grade</th>
-        <th>Ceiling Price (₹/kg)</th>
-        <th>Frequency</th>
-        <th>Effective Window</th>
-        <th>Notes</th>
-      </ng-template>
+    <!-- Set Fair Price Ceiling Modal Dialog -->
+    <div class="modal-backdrop" *ngIf="showSetModalDialog()" (click)="closeSetModal()">
+      <div class="modal-card" (click)="$event.stopPropagation()">
+        <h2 class="modal-title">Set Fair Price Ceiling</h2>
 
-      <ng-template #row let-item>
-        <td>
-          <strong>{{ item.cropName }}</strong>
-        </td>
-        <td>
-          <span class="grade-badge">{{ item.grade }}</span>
-        </td>
-        <td class="money-val">₹{{ item.ceilingPrice }}</td>
-        <td>{{ item.frequency }}</td>
-        <td>
-          {{ item.effectiveFrom }} &rarr;
-          {{ item.effectiveTo ? item.effectiveTo : 'Open' }}
-        </td>
-        <td>{{ item.notes || '—' }}</td>
-      </ng-template>
-    </tohfa-table>
-
-    <!-- Create Ceiling Drawer -->
-    <div class="drawer-backdrop" *ngIf="isDrawerOpen()">
-      <div class="drawer">
-        <div class="drawer-header">
-          <h3>Set Fair Price Ceiling</h3>
-          <button class="btn-secondary" (click)="closeDrawer()">✕</button>
-        </div>
-
-        <div class="drawer-body">
-          <div class="error-banner" *ngIf="errorMessage()">
-            {{ errorMessage() }}
-          </div>
-
-          <div class="form-group">
-            <label>Crop ID (UUID)</label>
-            <input
-              type="text"
-              [(ngModel)]="formCropId"
-              placeholder="e.g. 00000000-0000-0000-0000-000000000000"
-            />
-          </div>
-
-          <div class="form-group">
-            <label>Grade</label>
-            <select [(ngModel)]="formGrade">
-              <option value="GRADE_1">Grade 1 (Premium)</option>
-              <option value="GRADE_2">Grade 2 (Standard)</option>
-              <option value="GRADE_3">Grade 3 (Economy)</option>
-              <option value="REJECT">Reject</option>
+        <div class="form-grid">
+          <div class="form-field">
+            <label>Crop</label>
+            <select class="form-select" [(ngModel)]="modalCrop">
+              <option value="Tomato">Tomato</option>
+              <option value="Carrot">Carrot</option>
+              <option value="Onion">Onion</option>
+              <option value="Cabbage">Cabbage</option>
+              <option value="Beans">Beans</option>
+              <option value="Potato">Potato</option>
             </select>
           </div>
 
-          <div class="form-group">
+          <div class="form-field">
+            <label>Grade</label>
+            <select class="form-select" [(ngModel)]="modalGrade">
+              <option value="GRADE_1">Grade 1</option>
+              <option value="GRADE_2">Grade 2</option>
+              <option value="GRADE_3">Grade 3</option>
+            </select>
+          </div>
+
+          <div class="form-field">
             <label>Ceiling Price (₹/kg)</label>
             <input
-              type="text"
-              [(ngModel)]="formCeilingPrice"
-              placeholder="52.00"
+              type="number"
+              class="form-input"
+              [(ngModel)]="modalPrice"
+              placeholder="e.g. 140"
             />
           </div>
 
-          <div class="form-group">
+          <div class="form-field">
             <label>Update Frequency</label>
-            <select [(ngModel)]="formFrequency">
-              <option value="WEEKLY">WEEKLY</option>
-              <option value="DAILY">DAILY</option>
+            <select class="form-select" [(ngModel)]="modalFrequency">
+              <option value="Weekly">Weekly</option>
+              <option value="Daily">Daily</option>
             </select>
-          </div>
-
-          <div class="form-group">
-            <label>Effective From Date</label>
-            <input type="date" [(ngModel)]="formEffectiveFrom" />
-          </div>
-
-          <div class="form-group">
-            <label>Notes / Justification</label>
-            <textarea
-              rows="3"
-              [(ngModel)]="formNotes"
-              placeholder="Market committee review notes..."
-            ></textarea>
           </div>
         </div>
 
-        <div class="drawer-footer">
-          <button class="btn-secondary" (click)="closeDrawer()">Cancel</button>
-          <button class="btn-primary" [disabled]="isSubmitting()" (click)="submitCeiling()">
-            {{ isSubmitting() ? 'Saving...' : 'Save Ceiling' }}
-          </button>
+        <div class="modal-actions">
+          <button class="btn-cancel" (click)="closeSetModal()">Cancel</button>
+          <button class="btn-save" (click)="saveCeiling()">Save Ceiling</button>
         </div>
       </div>
     </div>
   `,
 })
-export class FairPriceListComponent implements OnInit {
+export class FairPriceListComponent {
   private readonly pricingService = inject(PricingService);
   private readonly rbac = inject(RbacService);
 
-  readonly fairPrices = signal<FairPrice[]>([]);
-  readonly isDrawerOpen = signal(false);
-  readonly isSubmitting = signal(false);
-  readonly errorMessage = signal<string | null>(null);
+  @Output() back = new EventEmitter<void>();
+  @Output() openSetCeiling = new EventEmitter<void>();
 
-  filterGrade = '';
-  filterEffectiveOn = '';
+  readonly cropRows = signal<CropCeilingRow[]>(INITIAL_CROP_CEILINGS);
+  readonly searchQuery = signal<string>('');
+  readonly cropFilter = signal<string>('');
+  readonly gradeFilter = signal<string>('');
+  readonly freqFilter = signal<string>('');
 
-  formCropId = '';
-  formGrade: 'GRADE_1' | 'GRADE_2' | 'GRADE_3' | 'REJECT' = 'GRADE_1';
-  formCeilingPrice = '';
-  formFrequency: 'DAILY' | 'WEEKLY' = 'WEEKLY';
-  formEffectiveFrom = new Date().toISOString().slice(0, 10);
-  formNotes = '';
+  readonly showSetModalDialog = signal<boolean>(false);
+  modalCrop = 'Tomato';
+  modalGrade = 'GRADE_1';
+  modalPrice = '140';
+  modalFrequency: 'Weekly' | 'Daily' = 'Weekly';
 
-  ngOnInit(): void {
-    this.loadFairPrices();
-  }
+  readonly filteredRows = computed(() => {
+    const q = this.searchQuery().trim().toLowerCase();
+    const crop = this.cropFilter().toLowerCase();
+    const freq = this.freqFilter();
 
-  canSetCeiling(): boolean {
-    return this.rbac.can('pricing.fair_price.set');
-  }
+    return this.cropRows().filter((row) => {
+      const matchesSearch =
+        !q ||
+        row.cropName.toLowerCase().includes(q) ||
+        row.baseGradeSubtitle.toLowerCase().includes(q);
 
-  loadFairPrices(): void {
-    this.pricingService
-      .listFairPrices({
-        ...(this.filterGrade ? { grade: this.filterGrade } : {}),
-        ...(this.filterEffectiveOn ? { effectiveOn: this.filterEffectiveOn } : {}),
-      })
-      .subscribe({
-        next: (res) => this.fairPrices.set(res.items),
-        error: () => this.fairPrices.set([]),
-      });
-  }
+      const matchesCrop = !crop || row.cropName.toLowerCase() === crop;
+      const matchesFreq = !freq || row.frequency === freq;
 
-  resetFilters(): void {
-    this.filterGrade = '';
-    this.filterEffectiveOn = '';
-    this.loadFairPrices();
-  }
-
-  openCreateDrawer(): void {
-    this.errorMessage.set(null);
-    this.isDrawerOpen.set(true);
-  }
-
-  closeDrawer(): void {
-    this.isDrawerOpen.set(false);
-  }
-
-  submitCeiling(): void {
-    if (!this.formCropId || !this.formCeilingPrice || !this.formEffectiveFrom) {
-      this.errorMessage.set('Crop ID, Ceiling Price, and Effective Date are required.');
-      return;
-    }
-
-    this.isSubmitting.set(true);
-    this.errorMessage.set(null);
-
-    const payload: FairPriceCreate = {
-      cropId: this.formCropId.trim(),
-      grade: this.formGrade,
-      ceilingPrice: this.formCeilingPrice.trim(),
-      frequency: this.formFrequency,
-      effectiveFrom: this.formEffectiveFrom,
-      ...(this.formNotes ? { notes: this.formNotes.trim() } : {}),
-    };
-
-    this.pricingService.createFairPrice(payload).subscribe({
-      next: () => {
-        this.isSubmitting.set(false);
-        this.closeDrawer();
-        this.loadFairPrices();
-      },
-      error: (err) => {
-        this.isSubmitting.set(false);
-        this.errorMessage.set(err?.problem?.detail || err?.message || 'Failed to set fair price ceiling.');
-      },
+      return matchesSearch && matchesCrop && matchesFreq;
     });
+  });
+
+  openSetModal(): void {
+    this.showSetModalDialog.set(true);
+  }
+
+  closeSetModal(): void {
+    this.showSetModalDialog.set(false);
+  }
+
+  saveCeiling(): void {
+    const priceNum = parseFloat(this.modalPrice);
+    if (!isNaN(priceNum) && priceNum > 0) {
+      this.cropRows.update((rows) => {
+        const index = rows.findIndex((r) => r.cropName === this.modalCrop);
+        if (index >= 0) {
+          const updated = [...rows];
+          const existing = updated[index]!;
+          if (this.modalGrade === 'GRADE_1') existing.grade1Price = priceNum;
+          else if (this.modalGrade === 'GRADE_2') existing.grade2Price = priceNum;
+          else if (this.modalGrade === 'GRADE_3') existing.grade3Price = priceNum;
+          existing.frequency = this.modalFrequency;
+          return updated;
+        }
+        return rows;
+      });
+    }
+    this.closeSetModal();
+  }
+
+  selectRow(row: CropCeilingRow): void {
+    // Optionally open modal or view details
   }
 }
