@@ -121,7 +121,7 @@ import {
   walletLayout,
 } from '../warehouse/wallet-cashtopup/WalletParts';
 import { t } from '../../i18n';
-import { FarmersFlow } from '../farmers/FarmersFlow';
+import { FarmerManagementFlow } from '../farmers/FarmerManagementFlow';
 import { FarmersPeopleIcon } from '../farmers/flow/FarmersEntryIcons';
 import { canOpenFarmers } from '../farmers/flow/farmersFlowNav';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
@@ -1303,7 +1303,14 @@ export function SubWarehouseAdminDashboardScreen({
 
 
   if (showFarmersFlow && canOpenFarmers(can)) {
-    return <FarmersFlow can={can} warehouseId={scope.warehouseId} onBack={() => setShowFarmersFlow(false)} />;
+    return (
+      <FarmerManagementFlow
+        can={can}
+        role="SUB_WH_ADMIN"
+        userScope={scope.warehouseId ? { warehouseId: scope.warehouseId } : undefined}
+        onBack={() => setShowFarmersFlow(false)}
+      />
+    );
   }
 
   if (taskOrderNo !== null) {

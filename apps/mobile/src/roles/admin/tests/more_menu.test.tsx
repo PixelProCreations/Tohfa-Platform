@@ -15,6 +15,7 @@ import type { Can } from '../permissions/can';
 vi.mock('react-native', () => ({
   Alert: { alert: vi.fn() },
   BackHandler: { addEventListener: vi.fn(() => ({ remove: () => undefined })) },
+  Modal: 'Modal',
   Platform: { OS: 'ios', select: (o: Record<string, unknown>) => o['ios'] ?? o['default'] },
   ScrollView: 'ScrollView',
   StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s },
@@ -26,6 +27,7 @@ vi.mock('react-native-svg', () => ({
   default: 'Svg',
   Circle: 'Circle',
   Path: 'Path',
+  Polyline: 'Polyline',
   Rect: 'Rect',
   Line: 'Line',
 }));
@@ -131,16 +133,14 @@ describe('AdminMoreMenuScreen', () => {
     const { tree, props } = mount({ can: allowAll });
     pressRow(tree, 'logout');
     expect(props.onLogout).not.toHaveBeenCalled();
-    const alertMock = vi.mocked(Alert.alert);
-    expect(alertMock).toHaveBeenCalledTimes(1);
-    const [title, message, buttons] = alertMock.mock.calls[0]!;
-    expect(title).toBe(CATALOGUE['moreMenu.logout.confirmTitle']);
-    expect(message).toBe(CATALOGUE['moreMenu.logout.confirmMessage']);
-    const confirm = buttons?.find((b) => b.style === 'destructive');
-    const cancel = buttons?.find((b) => b.style === 'cancel');
-    expect(cancel?.text).toBe(CATALOGUE['moreMenu.logout.cancel']);
-    expect(confirm?.text).toBe(CATALOGUE['moreMenu.logout.confirm']);
-    act(() => confirm?.onPress?.());
+    const dialogs = tree.root.findAll((n) => n.props.title === CATALOGUE['moreMenu.logout.confirmTitle']);
+    expect(dialogs.length).toBeGreaterThanOrEqual(1);
+    const dialog = dialogs[0]!;
+    expect(dialog.props.visible).toBe(true);
+    expect(dialog.props.message).toBe(CATALOGUE['moreMenu.logout.confirmMessage']);
+    expect(dialog.props.cancelLabel).toBe(CATALOGUE['moreMenu.logout.cancel']);
+    expect(dialog.props.confirmLabel).toBe(CATALOGUE['moreMenu.logout.confirm']);
+    act(() => dialog.props.onConfirm());
     expect(props.onLogout).toHaveBeenCalledTimes(1);
   });
 

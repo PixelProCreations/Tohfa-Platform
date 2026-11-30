@@ -69,6 +69,12 @@ function toneStyle(tone: ComplianceTone) {
   return undefined;
 }
 
+function toneBgStyle(tone: ComplianceTone) {
+  if (tone === 'success') return styles.verifiedBg;
+  if (tone === 'danger') return styles.dangerBg;
+  return styles.neutralBg;
+}
+
 interface ComplianceCardProps extends ComplianceActions {
   row: FarmerRowView;
   warehouseId: string | undefined;
@@ -153,7 +159,9 @@ function ComplianceFarmerCard({
         <View style={styles.infoRow}>
           <View style={styles.infoCol}>
             <Text style={styles.infoLabel}>{t('superAdmin.compliance.label.kyc')}</Text>
-            <Text style={[styles.infoValue, toneStyle(f.kycTone)]}>{f.kycStatus}</Text>
+            <View style={[styles.statusPill, toneBgStyle(f.kycTone)]}>
+              <Text style={[styles.statusPillText, toneStyle(f.kycTone)]}>{f.kycStatus}</Text>
+            </View>
           </View>
           <View style={styles.infoCol}>
             <Text style={styles.infoLabel}>{t('superAdmin.compliance.label.certType')}</Text>
@@ -168,14 +176,18 @@ function ComplianceFarmerCard({
           </View>
           <View style={styles.infoCol}>
             <Text style={styles.infoLabel}>{t('superAdmin.compliance.label.certStatus')}</Text>
-            <Text style={[styles.infoValue, toneStyle(f.certTone)]}>{f.certStatus}</Text>
+            <View style={[styles.statusPill, toneBgStyle(f.certTone)]}>
+              <Text style={[styles.statusPillText, toneStyle(f.certTone)]}>{f.certStatus}</Text>
+            </View>
           </View>
         </View>
 
         <View style={styles.infoRow}>
           <View style={styles.infoCol}>
             <Text style={styles.infoLabel}>{t('superAdmin.compliance.label.audit')}</Text>
-            <Text style={styles.infoValue}>{f.auditStatus}</Text>
+            <View style={[styles.statusPill, styles.verifiedBg]}>
+              <Text style={[styles.statusPillText, styles.verifiedText]}>{f.auditStatus}</Text>
+            </View>
           </View>
           <View style={styles.infoCol}>
             <Text style={styles.infoLabel}>{t('superAdmin.compliance.label.ratingScore')}</Text>
@@ -568,5 +580,26 @@ const styles = StyleSheet.create({
     ...adminType.caption,
     fontWeight: '600',
     color: adminColors.ink,
+  },
+  statusPill: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: 3,
+    borderRadius: adminRadius.full,
+    marginTop: 2,
+  },
+  statusPillText: {
+    ...adminType.caption,
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  verifiedBg: {
+    backgroundColor: adminColors.success.bg,
+  },
+  dangerBg: {
+    backgroundColor: adminColors.danger.bg,
+  },
+  neutralBg: {
+    backgroundColor: adminColors.canvas,
   },
 });

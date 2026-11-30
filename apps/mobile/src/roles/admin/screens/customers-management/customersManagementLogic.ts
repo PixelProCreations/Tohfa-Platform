@@ -71,7 +71,7 @@ function typeLabel(type: CustomerType): string {
   }
 }
 
-export type CustomerBadgeTone = 'active' | 'inactive';
+export type CustomerBadgeTone = 'active' | 'new' | 'inactive';
 
 export interface RecentCustomerView {
   id: string;
@@ -92,9 +92,8 @@ function ordersLabel(totalOrders: number): string {
 /**
  * One "Recent customers" card from a list row. The mobile is the server's
  * `mobileMasked` exactly as sent (BR-92); the full number is never read, even
- * when the row happens to carry it. The design's "Pending activation" badge has
- * no API state: the status is ACTIVE or INACTIVE (BR-98), so INACTIVE is
- * labelled as such in the badge's warning tone.
+ * when the row happens to carry it. Badge: ACTIVE -> "Active"; non-active but
+ * registered inside the activity window (`isNew`) -> "New"; otherwise "Inactive".
  */
 export function toRecentCustomerView(row: AdminCustomerListItemDto): RecentCustomerView {
   const registered = formatAdminDay(row.createdAt);
@@ -105,12 +104,15 @@ export function toRecentCustomerView(row: AdminCustomerListItemDto): RecentCusto
     row.preferredWarehouseId === null ? t('customersMgmt.warehouse.none') : t('customersMgmt.warehouse.set'),
     ordersLabel(row.totalOrders),
   ].filter((part): part is string => part !== undefined);
-  const active = row.status === 'ACTIVE';
+  // Active wins; otherwise a recently registered customer who has not
+  // transacted yet is "New", and everyone else is "Inactive".
+  const badgeTone: CustomerBadgeTone =
+    row.status === 'ACTIVE' ? 'active' : row.isNew === true ? 'new' : 'inactive';
   return {
     id: row.id,
     title: `${row.customerCode} · ${row.name}`,
-    badgeLabel: active ? t('customersMgmt.badge.active') : t('customersMgmt.badge.inactive'),
-    badgeTone: active ? 'active' : 'inactive',
+    badgeLabel: t(`customersMgmt.badge.${badgeTone}`),
+    badgeTone,
     subtext: parts.join(' · '),
     a11yLabel: t('customersMgmt.customerA11y', { code: row.customerCode, name: row.name }),
   };

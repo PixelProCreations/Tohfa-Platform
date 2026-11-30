@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { SkeletonScreen } from '@tohfa/mobile-ui';
 import {
   View,
   Text,
@@ -575,7 +576,7 @@ export const CustomerProfileScreen: React.FC<CustomerProfileScreenProps> = ({
 
         {loadingProfile ? (
           <View style={styles.stateBox} testID="profile-loading">
-            <ActivityIndicator color={customerColors.brand} />
+            <SkeletonScreen variant="detail" screenName="CustomerProfileScreen" />
           </View>
         ) : profileError && !profileError.silent && !initialData ? (
           <View style={styles.stateBox} testID="profile-error">

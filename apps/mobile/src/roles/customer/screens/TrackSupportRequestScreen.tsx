@@ -13,7 +13,7 @@ import {
   RefreshControl,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState } from '@tohfa/mobile-ui';
+import { EmptyState, SkeletonScreen } from '@tohfa/mobile-ui';
 import { ApiError } from '../../../shell/api/client';
 import {
   customerColors,
@@ -169,7 +169,11 @@ export const TrackSupportRequestScreen: React.FC<TrackSupportRequestScreenProps>
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={() => void onRefresh()} />}
       >
         {query.isLoading ? (
-          <ActivityIndicator accessibilityLabel={t('customer.track.loading')} style={{ marginTop: 40 }} />
+          <SkeletonScreen
+            variant="detail"
+            screenName="TrackSupportRequestScreen"
+            label={t('customer.track.loading')}
+          />
         ) : notFound ? (
           <Text style={[styles.summaryValue, { textAlign: 'center', marginTop: 40 }]}>{t('customer.track.notFound')}</Text>
         ) : ticket === undefined ? (

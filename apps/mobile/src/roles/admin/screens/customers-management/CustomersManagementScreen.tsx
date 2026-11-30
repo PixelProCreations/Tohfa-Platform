@@ -228,7 +228,7 @@ export function CustomersManagementScreen({
           ) : (
             list.items.map((row) => {
               const view = toRecentCustomerView(row);
-              const active = view.badgeTone === 'active';
+              const tone = view.badgeTone;
               return (
                 <TouchableOpacity
                   key={view.id}
@@ -240,8 +240,22 @@ export function CustomersManagementScreen({
                 >
                   <View style={styles.cardTopRow}>
                     <Text style={styles.customerCardTitle}>{view.title}</Text>
-                    <View style={active ? styles.badgeActive : styles.badgePending}>
-                      <Text style={active ? styles.badgeActiveText : styles.badgePendingText}>{view.badgeLabel}</Text>
+                    <View
+                      style={
+                        tone === 'active' ? styles.badgeActive : tone === 'new' ? styles.badgeNew : styles.badgePending
+                      }
+                    >
+                      <Text
+                        style={
+                          tone === 'active'
+                            ? styles.badgeActiveText
+                            : tone === 'new'
+                            ? styles.badgeNewText
+                            : styles.badgePendingText
+                        }
+                      >
+                        {view.badgeLabel}
+                      </Text>
                     </View>
                   </View>
                   <Text style={styles.customerCardSubtext}>{view.subtext}</Text>

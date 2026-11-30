@@ -1,7 +1,7 @@
 /** Category browse (GET /catalog/categories). Tap -> ProductGrid for that category. */
 import React from 'react';
 import { ActivityIndicator, FlatList, Image, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { EmptyState } from '@tohfa/mobile-ui';
+import { EmptyState, SkeletonScreen } from '@tohfa/mobile-ui';
 import { t } from '../../../i18n/customer';
 import { useCategories, type Category } from '../api/catalog';
 import { customerColors } from '../theme';
@@ -40,9 +40,7 @@ export function CategoriesScreen({ onNavigate, onBack }: CategoriesScreenProps =
         <Text style={styles.title}>{t('catalog.categories.title')}</Text>
       </View>
       {isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator testID="loading-indicator" color={customerColors.primary} />
-        </View>
+        <SkeletonScreen variant="cards" screenName="CategoriesScreen" testID="loading-indicator" />
       ) : isError || !data ? (
         <View style={styles.center}>
           <Text style={styles.message}>{t('catalog.common.loadError')}</Text>

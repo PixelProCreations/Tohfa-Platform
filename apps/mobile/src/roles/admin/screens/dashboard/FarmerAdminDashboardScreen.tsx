@@ -48,7 +48,7 @@ import {
   listingSummaryText,
   type MeStatus,
 } from './superAdminHomeFigures';
-import { FarmersFlow } from '../farmers/FarmersFlow';
+import { FarmerManagementFlow } from '../farmers/FarmerManagementFlow';
 import { FarmersPeopleGroupIcon } from '../farmers/flow/FarmersEntryIcons';
 import { canOpenFarmers } from '../farmers/flow/farmersFlowNav';
 import { NotificationsFlow } from '../warehouse/notifications/NotificationsFlow';
@@ -757,7 +757,7 @@ export function FarmerAdminDashboardScreen({
 
         {/* ─── Farmers Tab (zone scoping is server-side, BR-108a) ─── */}
         {activeTab === 'Farmers' && canOpenFarmers(adminCan) && (
-          <FarmersFlow can={adminCan} onBack={() => setActiveTab('Home')} />
+          <FarmerManagementFlow can={adminCan} role="FARMER_ADMIN" onBack={() => setActiveTab('Home')} />
         )}
 
         {/* ─── Produce Calendar Tab ─── */}

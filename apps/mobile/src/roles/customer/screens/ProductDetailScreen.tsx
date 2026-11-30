@@ -7,6 +7,7 @@
  * because checkout always converts the cart.
  */
 import React, { useEffect, useMemo, useState } from 'react';
+import { SkeletonScreen } from '@tohfa/mobile-ui';
 import {
   ActivityIndicator,
   View,
@@ -174,7 +175,7 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
     return (
       <View style={styles.container}>
         {topBar}
-        <ActivityIndicator testID="loading-indicator" style={{ marginTop: 48 }} />
+        <SkeletonScreen variant="detail" screenName="ProductDetailScreen" testID="loading-indicator" />
       </View>
     );
   }

@@ -9,7 +9,7 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { EmptyState, ScreenStatusBar, SafeAreaView, SkeletonScreen } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../../theme';
@@ -382,12 +382,11 @@ export function DiaryCalendarScreen({
           </View>
 
           {listState === 'loading' ? (
-            <View style={styles.emptyEntriesBox}>
-              <ActivityIndicator color={colors.brandGreen} />
-              <Text style={[styles.emptyEntriesText, styles.statusTextSpaced]}>
-                {t('farmer.farmDiary.common.loadingEntries')}
-              </Text>
-            </View>
+            <SkeletonScreen
+              variant="list"
+              screenName="DiaryCalendarScreen"
+              label={t('farmer.farmDiary.common.loadingEntries')}
+            />
           ) : listState === 'error' ? (
             <View style={[styles.emptyEntriesBox, styles.errorBox]}>
               <Text style={styles.errorText}>{listError}</Text>

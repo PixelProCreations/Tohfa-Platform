@@ -153,14 +153,6 @@ import {
   type SalesRoute,
   type SalesRouteParams,
 } from '../admin/screens/warehouse/sales-direct';
-import { MarketPricingHomeScreen } from '../admin/screens/dashboard/MarketPricingHomeScreen';
-import { FairPriceCeilingScreen } from '../admin/screens/dashboard/FairPriceCeilingScreen';
-import { UpdateFairPriceScreen } from '../admin/screens/dashboard/UpdateFairPriceScreen';
-import { BulkPriceUpdateScreen } from '../admin/screens/dashboard/BulkPriceUpdateScreen';
-import { PriceHistoryScreen } from '../admin/screens/dashboard/PriceHistoryScreen';
-import { MarketDayScheduleScreen } from '../admin/screens/dashboard/MarketDayScheduleScreen';
-import { AddMarketDayScreen } from '../admin/screens/dashboard/AddMarketDayScreen';
-import { ListingApprovalQueueScreen } from '../admin/screens/dashboard/ListingApprovalQueueScreen';
 import { AdminSupportScreen } from '../admin/screens/dashboard/AdminSupportScreen';
 import { ReportBuilderScreen } from '../admin/screens/reports';
 import { TohfaToast, type ToastData } from '../admin/components/TohfaToast';
@@ -1689,47 +1681,6 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AdminComplianceTiers' ? (
           <AdminComplianceTiersScreen
             onBack={goBack}
-          />
-        ) : screen === 'MarketPricingHome' ? (
-          <MarketPricingHomeScreen
-            onBack={goBack}
-            onNavigateToFairPrice={() => navigate('FairPriceCeiling')}
-            onNavigateToMarketDay={() => navigate('MarketDaySchedule')}
-            onNavigateToListingApproval={() => navigate('ListingApprovalQueue')}
-          />
-        ) : screen === 'FairPriceCeiling' ? (
-          <FairPriceCeilingScreen
-            onBack={goBack}
-            onUpdatePrice={() => navigate('UpdateFairPrice')}
-            onBulkUpdate={() => navigate('BulkPriceUpdate')}
-            onViewHistory={() => navigate('PriceHistory')}
-          />
-        ) : screen === 'UpdateFairPrice' ? (
-          <UpdateFairPriceScreen onBack={goBack} onSaved={goBack} />
-        ) : screen === 'BulkPriceUpdate' ? (
-          <BulkPriceUpdateScreen
-            onBack={goBack}
-          />
-        ) : screen === 'PriceHistory' ? (
-          <PriceHistoryScreen
-            onBack={goBack}
-          />
-        ) : screen === 'MarketDaySchedule' ? (
-          <MarketDayScheduleScreen onBack={goBack} onAddMarketDay={() => navigate('AddMarketDay')} />
-        ) : screen === 'AddMarketDay' ? (
-          <AddMarketDayScreen onBack={goBack} />
-        ) : screen === 'ListingApprovalQueue' ? (
-          <ListingApprovalQueueScreen
-            onBack={goBack}
-            onApprove={() => {
-              // Handle approve
-            }}
-            onCounter={() => {
-              // Handle counter
-            }}
-            onReject={() => {
-              // Handle reject
-            }}
           />
         ) : screen === 'CustomerWelcome' ? (
           <CustomerWelcomeScreen onNavigate={(s) => navigate(s as ScreenName)} />

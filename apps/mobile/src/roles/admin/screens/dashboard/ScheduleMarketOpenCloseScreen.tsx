@@ -31,6 +31,8 @@ import {
   RepeatIcon,
   StoreIcon,
 } from '../../components/AdminIcons';
+import { useCreateMarketSchedule } from '../../api/marketControlHooks';
+import type { MarketRepeatRule } from '../../api/marketControl';
 import { t, type TranslationKey } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { formatAdminDay, formatAdminTime } from '../../utils/datetime';
@@ -72,6 +74,7 @@ export interface MarketScheduleData {
 }
 
 export interface ScheduleMarketOpenCloseScreenProps {
+  warehouseId?: string | undefined;
   initialMode?: 'open' | 'close' | undefined;
   initialDate?: string | undefined;
   initialTime?: string | undefined;
@@ -80,6 +83,14 @@ export interface ScheduleMarketOpenCloseScreenProps {
   onBack: () => void;
   onSave?: ((schedule: MarketScheduleData) => void) | undefined;
 }
+
+const REPEAT_TO_API: Record<ScheduleRepeatOption, MarketRepeatRule> = {
+  'One Time': 'ONE_TIME',
+  Daily: 'DAILY',
+  Weekly: 'WEEKLY',
+  Monthly: 'MONTHLY',
+  Custom: 'CUSTOM',
+};
 
 const REPEAT_OPTIONS: readonly { value: ScheduleRepeatOption; labelKey: TranslationKey }[] = [
   { value: 'One Time', labelKey: 'saSchedule.repeat.oneTime' },
@@ -107,6 +118,7 @@ function timeChoices(): string[] {
 }
 
 export function ScheduleMarketOpenCloseScreen({
+  warehouseId,
   initialMode = 'open',
   initialDate = '',
   initialTime = '',
@@ -127,17 +139,36 @@ export function ScheduleMarketOpenCloseScreen({
   const dates = useMemo(() => dateChoices(new Date()), []);
   const times = useMemo(() => timeChoices(), []);
 
+  const createSchedule = useCreateMarketSchedule(warehouseId ?? '');
   const hasPermission = can(SCHEDULE_MARKET_CODES.manage);
-  const submitEnabled = hasPermission && onSave !== undefined && date !== '' && time !== '';
+  const submitEnabled =
+    hasPermission &&
+    (onSave !== undefined || Boolean(warehouseId)) &&
+    date !== '' &&
+    time !== '' &&
+    !createSchedule.isPending;
   const isModeOpen = mode === 'open';
   const repeatLabel = t(REPEAT_OPTIONS.find((o) => o.value === repeat)?.labelKey ?? 'saSchedule.repeat.oneTime');
   const dateText = date === '' ? ADMIN_NO_VALUE : date;
   const timeText = time === '' ? ADMIN_NO_VALUE : time;
 
   const handleSave = () => {
-    if (!submitEnabled || !onSave) return;
-    onSave({ mode, date, time, repeat });
-    onBack();
+    if (!submitEnabled) return;
+    if (onSave) {
+      onSave({ mode, date, time, repeat });
+      onBack();
+      return;
+    }
+    if (!warehouseId) return;
+    createSchedule.mutate(
+      {
+        action: mode === 'open' ? 'OPEN' : 'CLOSE',
+        scheduleDate: date,
+        scheduleTime: time,
+        repeatRule: REPEAT_TO_API[repeat],
+      },
+      { onSuccess: () => onBack() },
+    );
   };
 
   return (

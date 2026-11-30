@@ -82,14 +82,19 @@ export const detailStyles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    marginTop: SP.s16,
-    marginBottom: SP.s4,
+    gap: SP.s8,
+    marginTop: SP.s20,
+    marginBottom: SP.s10,
   },
   sectionHeading: {
     ...adminType.sectionHead,
     fontSize: FS.s13_5,
     fontWeight: '800',
     color: adminColors.ink,
+  },
+  sectionHeadingStandalone: {
+    marginTop: SP.s20,
+    marginBottom: SP.s10,
   },
   stepBadge: {
     backgroundColor: adminColors.brandTint,
@@ -338,8 +343,8 @@ export const detailStyles = StyleSheet.create({
   termsUnknownBox: { backgroundColor: SOFT_SURFACE, borderColor: adminColors.border },
   termsAgreementText: { flex: 1, fontSize: FS.s11, color: GREEN, lineHeight: LH.l15 },
   termsUnknownText: { color: adminColors.muted },
-  fieldLabel: { fontSize: FS.s12, fontWeight: '700', color: adminColors.ink, marginBottom: SP.s6 },
-  trackerLabel: { marginTop: SP.s12 },
+  fieldLabel: { fontSize: FS.s12, fontWeight: '700', color: adminColors.ink, marginBottom: SP.s8 },
+  trackerLabel: { marginTop: SP.s16 },
   lifecycleTracker: { marginTop: SP.s8, paddingLeft: SP.s4 },
   stageItem: { flexDirection: 'row', gap: SP.s12 },
   stageIndicatorCol: { alignItems: 'center', width: SP.s22 },
@@ -354,8 +359,8 @@ export const detailStyles = StyleSheet.create({
   stageSub: { fontSize: FS.s11, color: adminColors.muted, marginTop: SP.s1 },
 
   // --- 06 request more information ------------------------------------------------
-  reqSubHead: { fontSize: FS.s12, fontWeight: '700', color: adminColors.ink, marginBottom: SP.s6 },
-  reqSubHeadSpaced: { marginTop: SP.s12 },
+  reqSubHead: { fontSize: FS.s12, fontWeight: '700', color: adminColors.ink, marginBottom: SP.s8 },
+  reqSubHeadSpaced: { marginTop: SP.s16 },
   chipsContainer: { flexDirection: 'row', flexWrap: 'wrap', gap: SP.s6 },
   chipPill: {
     backgroundColor: SOFT_SURFACE,

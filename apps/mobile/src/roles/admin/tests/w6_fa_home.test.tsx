@@ -50,7 +50,7 @@ vi.mock('../api/listings', async (importOriginal) => ({
   listAdminListings: h.listAdminListings,
 }));
 
-vi.mock('../screens/farmers/FarmersFlow', () => ({ FarmersFlow: h.stub('FarmersFlow') }));
+vi.mock('../screens/farmers/FarmerManagementFlow', () => ({ FarmerManagementFlow: h.stub('FarmerManagementFlow') }));
 vi.mock('../screens/warehouse/notifications/NotificationsFlow', () => ({ NotificationsFlow: h.stub('NotificationsFlow') }));
 vi.mock('../screens/more/AdminMoreMenuScreen', () => ({ AdminMoreMenuScreen: h.stub('AdminMoreMenuScreen') }));
 vi.mock('../screens/warehouse/profile-settings', () => ({ ProfileFlow: h.stub('ProfileFlow') }));

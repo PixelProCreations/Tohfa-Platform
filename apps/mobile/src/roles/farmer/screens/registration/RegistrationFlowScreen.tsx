@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, Text, ActivityIndicator, TouchableOpacity } from 'react-native';
-import { Icon } from '@tohfa/mobile-ui';
+import { Icon, SkeletonScreen } from '@tohfa/mobile-ui';
 import { BackButtonIcon } from '../../assets/icons/AssetIcons';
 import { useTheme, authPalette, typography } from '../../theme';
 import { Step1Personal } from './Step1Personal';
@@ -151,7 +151,7 @@ export const RegistrationFlowScreen: React.FC<RegistrationFlowProps> = ({ onNavi
   if (!hasHydrated) {
     return (
       <View style={[styles.loadingContainer, { backgroundColor: theme.colors.surface }]}>
-        <ActivityIndicator size="large" color={theme.colors.primary} />
+        <SkeletonScreen variant="detail" screenName="RegistrationFlowScreen" />
       </View>
     );
   }

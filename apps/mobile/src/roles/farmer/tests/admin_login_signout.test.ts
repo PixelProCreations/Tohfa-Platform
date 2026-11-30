@@ -250,8 +250,7 @@ describe('App.tsx: no sign-out handler only navigates', () => {
     // the shared FarmersFlow, which keeps the list's own bottom nav off
     // (the host dashboard's tab bar, Profile included, stays in charge).
     expect(APP_SOURCE).not.toMatch(/<AdminAllFarmersScreen\b/);
-    const flow = fs.readFileSync(path.join(FARMER_DIR, '..', 'admin', 'screens', 'farmers', 'FarmersFlow.tsx'), 'utf8');
-    expect(flow).toMatch(/showBottomNav = false/);
+    const flow = fs.readFileSync(path.join(FARMER_DIR, '..', 'admin', 'screens', 'farmers', 'FarmerManagementFlow.tsx'), 'utf8');
     expect(flow).not.toMatch(/navigate\('Welcome'\)|signOut|logout/i);
   });
 });

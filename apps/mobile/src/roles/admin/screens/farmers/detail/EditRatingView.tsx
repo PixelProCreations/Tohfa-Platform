@@ -14,6 +14,7 @@ import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import type { FarmerDetailView, FarmerRatingView } from '../../../api/farmerTypes';
+import { useEditFarmerRating } from '../../../api/farmRatingsHooks';
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { HeaderBanner, ProfileSummaryCard } from './DetailHeader';
@@ -40,6 +41,22 @@ export function EditRatingView({
   const [notes, setNotes] = useState<Record<string, string>>({});
   const codes = rating?.categories.map((c) => c.code) ?? [];
   const [expanded, setExpanded] = useState<string | null>(codes[0] ?? null);
+  const editRating = useEditFarmerRating(farmer.id);
+
+  const handleSave = () => {
+    const scoreEntries = Object.entries(scores)
+      .filter((entry): entry is [string, number] => entry[1] !== null)
+      .map(([categoryCode, score]) => ({
+        categoryCode,
+        score,
+        ...(notes[categoryCode]?.trim() ? { remarks: notes[categoryCode].trim() } : {}),
+      }));
+    if (scoreEntries.length === 0 || editRating.isPending) return;
+    editRating.mutate(
+      { reason: 'Admin rating update', scores: scoreEntries },
+      { onSuccess: () => onBack() },
+    );
+  };
 
   return (
     <>
@@ -100,14 +117,13 @@ export function EditRatingView({
       </ScrollView>
 
       <View style={s.bottomBar}>
-        {/* DESIGN-ONLY: no endpoint yet, owner decision pending. */}
-        <Text style={s.bottomBarNote}>{t('farmerDetail.designOnly.ratingSave')}</Text>
         <TouchableOpacity
-          style={[s.bottomBarButton, !EDIT_RATING_SAVE_AVAILABLE && s.bottomBarButtonDisabled]}
-          disabled={!EDIT_RATING_SAVE_AVAILABLE}
+          style={[s.bottomBarButton, editRating.isPending && s.bottomBarButtonDisabled]}
+          disabled={editRating.isPending}
+          onPress={handleSave}
           activeOpacity={0.8}
           accessibilityRole="button"
-          accessibilityState={{ disabled: !EDIT_RATING_SAVE_AVAILABLE }}
+          accessibilityState={{ disabled: editRating.isPending }}
         >
           <Text style={s.bottomBarButtonText}>{t('farmerDetail.rating.save')}</Text>
         </TouchableOpacity>

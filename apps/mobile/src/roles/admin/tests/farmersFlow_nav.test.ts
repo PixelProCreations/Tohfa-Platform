@@ -12,7 +12,7 @@ import {
   initialFarmersFlowState,
   type FarmersFlowState,
 } from '../screens/farmers/flow/farmersFlowNav';
-import type { FarmerListItem } from '../screens/farmers/list/legacyFarmerListItem';
+import type { FarmerListItem } from '../screens/farmers/AdminAllFarmersScreen';
 
 const legacy: FarmerListItem = { id: 'uuid-farmer-1', name: 'Live Name', code: 'TOHFA-F-1', initials: 'LN', location: '', status: 'ACTIVE', rating: null };
 

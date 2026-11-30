@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { SkeletonScreen } from '@tohfa/mobile-ui';
 import {
   View,
   Text,
@@ -238,7 +239,9 @@ export function ReturnOrderScreen({ onNavigate, onBack, initialOrderId }: Return
           <ChevronDownSvg color={customerColors.neutral.neutral600} size={16} />
         </TouchableOpacity>
 
-        {orderQuery.isLoading && <ActivityIndicator testID="return-loading" />}
+        {orderQuery.isLoading && (
+          <SkeletonScreen variant="detail" screenName="ReturnOrderScreen" testID="return-loading" />
+        )}
 
         {/* ── SELECT PRODUCT (order lines, kg quantity) ─────────────────────── */}
         <Text style={styles.sectionTitle}>{t('customer.orders.return.selectProduct')}</Text>

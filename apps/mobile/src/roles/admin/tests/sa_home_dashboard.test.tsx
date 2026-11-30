@@ -99,15 +99,7 @@ vi.mock('../api/audits', async (importOriginal) => ({
 vi.mock('../screens/dashboard/AdminProfileScreen', () => ({ AdminProfileScreen: h.stub('AdminProfileScreen') }));
 vi.mock('../screens/warehouse/notifications/NotificationsFlow', () => ({ NotificationsFlow: h.stub('NotificationsFlow') }));
 vi.mock('../screens/pricing/PricingFlow', () => ({ PricingFlow: h.stub('PricingFlow') }));
-vi.mock('../screens/farmers/FarmersFlow', () => ({ FarmersFlow: h.stub('FarmersFlow') }));
 vi.mock('../screens/farmers/FarmerManagementFlow', () => ({ FarmerManagementFlow: h.stub('FarmerManagementFlow') }));
-vi.mock('../screens/config', () => ({
-  SystemConfigScreen: h.stub('SystemConfigScreen'),
-  EditChannelAllocationScreen: h.stub('EditChannelAllocationScreen'),
-  IntegrationDetailScreen: h.stub('IntegrationDetailScreen'),
-  CompanyDetailsScreen: h.stub('CompanyDetailsScreen'),
-  SystemAuditLogsScreen: h.stub('SystemAuditLogsScreen'),
-}));
 vi.mock('../screens/dashboard/CreateAdminAccountScreen', () => ({ CreateAdminAccountScreen: h.stub('CreateAdminAccountScreen') }));
 vi.mock('../screens/dashboard/ManageAdminsScreen', () => ({ ManageAdminsScreen: h.stub('ManageAdminsScreen') }));
 vi.mock('../screens/dashboard/AdminDetailProfileScreen', () => ({ AdminDetailProfileScreen: h.stub('AdminDetailProfileScreen') }));

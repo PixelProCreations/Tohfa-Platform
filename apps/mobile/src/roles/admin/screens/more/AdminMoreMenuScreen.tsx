@@ -11,9 +11,10 @@
  * The host owns navigation: this screen never decides where a row goes, it
  * calls the handler the host passed for that row.
  */
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Alert, BackHandler, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
+import { AdminConfirmDialog } from '../../components';
 import type { Can } from '../../permissions/can';
 import { t } from '../../i18n';
 import { adminColors } from '../../theme';
@@ -53,12 +54,12 @@ export function AdminMoreMenuScreen({
     return () => sub.remove();
   }, [onBack]);
 
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+
   const confirmLogout = () => {
-    Alert.alert(t('moreMenu.logout.confirmTitle'), t('moreMenu.logout.confirmMessage'), [
-      { text: t('moreMenu.logout.cancel'), style: 'cancel' },
-      { text: t('moreMenu.logout.confirm'), style: 'destructive', onPress: onLogout },
-    ]);
+    setShowLogoutConfirm(true);
   };
+  const LogoutIcon = MORE_ROW_ICONS.logout;
 
   const rows = visibleMoreRows({ can, handlers, hiddenRows, canSwitchRole, onLogout });
 
@@ -122,6 +123,21 @@ export function AdminMoreMenuScreen({
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
+
+      <AdminConfirmDialog
+        visible={showLogoutConfirm}
+        title={t('moreMenu.logout.confirmTitle')}
+        message={t('moreMenu.logout.confirmMessage')}
+        confirmLabel={t('moreMenu.logout.confirm')}
+        cancelLabel={t('moreMenu.logout.cancel')}
+        destructive
+        icon={<LogoutIcon />}
+        onConfirm={() => {
+          setShowLogoutConfirm(false);
+          onLogout();
+        }}
+        onCancel={() => setShowLogoutConfirm(false)}
+      />
     </SafeAreaView>
   );
 }

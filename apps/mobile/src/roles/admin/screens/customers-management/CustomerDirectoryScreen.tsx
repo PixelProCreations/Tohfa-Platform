@@ -47,7 +47,7 @@ const CUSTOMER_LIST_PERMISSION = 'customer.list.view';
 const CUSTOMER_CREATE_PERMISSION = 'customer.record.create';
 
 type DirFilterType = 'All' | 'Individual' | 'B2B';
-type DirFilterStatus = 'All' | 'Active' | 'Pending activation';
+type DirFilterStatus = 'All' | 'Active' | 'New' | 'Inactive';
 
 function useDebounced(value: string, ms: number): string {
   const [d, setD] = useState(value);
@@ -68,20 +68,30 @@ function matchesType(dto: AdminCustomerListItemDto, filter: DirFilterType): bool
 function matchesStatus(dto: AdminCustomerListItemDto, filter: DirFilterStatus): boolean {
   if (filter === 'All') return true;
   if (filter === 'Active') return dto.status === 'ACTIVE';
-  return dto.status === 'INACTIVE';
+  if (filter === 'New') return dto.status !== 'ACTIVE' && dto.isNew === true;
+  return dto.status !== 'ACTIVE' && dto.isNew !== true;
 }
 
-function statusBadgeStyle(status: string) {
-  return status === 'ACTIVE' ? dirStyles.badgeActive : dirStyles.badgePending;
+type DirBadgeState = 'active' | 'new' | 'inactive';
+
+function badgeState(dto: AdminCustomerListItemDto): DirBadgeState {
+  if (dto.status === 'ACTIVE') return 'active';
+  return dto.isNew === true ? 'new' : 'inactive';
 }
 
-function statusBadgeTextStyle(status: string) {
-  return status === 'ACTIVE' ? dirStyles.badgeActiveText : dirStyles.badgePendingText;
+function statusBadgeStyle(state: DirBadgeState) {
+  if (state === 'active') return dirStyles.badgeActive;
+  return state === 'new' ? dirStyles.badgeNew : dirStyles.badgePending;
 }
 
-function statusLabel(status: string): string {
-  if (status === 'ACTIVE') return t('customersDirectory.status.active');
-  return t('customersDirectory.status.pendingActivation');
+function statusBadgeTextStyle(state: DirBadgeState) {
+  if (state === 'active') return dirStyles.badgeActiveText;
+  return state === 'new' ? dirStyles.badgeNewText : dirStyles.badgePendingText;
+}
+
+function statusLabel(state: DirBadgeState): string {
+  if (state === 'active') return t('customersDirectory.status.active');
+  return state === 'new' ? t('customersDirectory.status.new') : t('customersDirectory.status.inactive');
 }
 
 function typeLabel(type: string): string {
@@ -248,9 +258,9 @@ export function CustomerDirectoryScreen({
                     <Text style={styles.customerCardTitle}>
                       {item.customerCode} · {item.name}
                     </Text>
-                    <View style={statusBadgeStyle(item.status)}>
-                      <Text style={statusBadgeTextStyle(item.status)}>
-                        {statusLabel(item.status)}
+                    <View style={statusBadgeStyle(badgeState(item))}>
+                      <Text style={statusBadgeTextStyle(badgeState(item))}>
+                        {statusLabel(badgeState(item))}
                       </Text>
                     </View>
                   </View>
@@ -321,7 +331,7 @@ export function CustomerDirectoryScreen({
 
             <Text style={styles.filterSectionTitle}>{t('customersDirectory.filter.status')}</Text>
             <View style={styles.filterChipsRow}>
-              {(['All', 'Active', 'Pending activation'] as const).map((option) => {
+              {(['All', 'Active', 'New', 'Inactive'] as const).map((option) => {
                 const selected = filterStatus === option;
                 return (
                   <TouchableOpacity
@@ -335,7 +345,9 @@ export function CustomerDirectoryScreen({
                         ? t('customersDirectory.filter.all')
                         : option === 'Active'
                         ? t('customersDirectory.status.active')
-                        : t('customersDirectory.status.pendingActivation')}
+                        : option === 'New'
+                        ? t('customersDirectory.status.new')
+                        : t('customersDirectory.status.inactive')}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -377,6 +389,17 @@ const dirStyles = StyleSheet.create({
   badgePendingText: {
     fontSize: 11,
     color: adminColors.warning.text,
+    fontWeight: '600',
+  },
+  badgeNew: {
+    backgroundColor: adminColors.info.bg,
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: 6,
+  },
+  badgeNewText: {
+    fontSize: 11,
+    color: adminColors.info.text,
     fontWeight: '600',
   },
   badgeActive: {

@@ -10,9 +10,8 @@
  *
  * Gated by docs/rbac.json codes through `can`, never role checks.
  */
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -22,6 +21,7 @@ import {
 import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 
+import { AdminConfirmDialog } from '../../components';
 import {
   adminColors,
   adminRadius,
@@ -258,6 +258,7 @@ export function SuperAdminMoreScreen({
   onNavigateZoneManagement,
   onLogout,
 }: SuperAdminMoreScreenProps): React.JSX.Element {
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   const allGroups: MoreMenuGroup[] = [
     {
       groupTitle: 'FARM & PRODUCE',
@@ -397,18 +398,7 @@ export function SuperAdminMoreScreen({
     .filter((group) => group.items.length > 0);
 
   const handleLogout = () => {
-    Alert.alert(
-      'Logout',
-      'Are you sure you want to sign out?',
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Logout',
-          style: 'destructive',
-          onPress: () => onLogout?.(),
-        },
-      ]
-    );
+    setShowLogoutConfirm(true);
   };
 
   const handleItemPress = (actionKey: string) => {
@@ -504,6 +494,21 @@ export function SuperAdminMoreScreen({
 
         <View style={{ height: 28 }} />
       </ScrollView>
+
+      <AdminConfirmDialog
+        visible={showLogoutConfirm}
+        title="Logout?"
+        message="Are you sure you want to sign out of your Super Admin account?"
+        confirmLabel="Logout"
+        cancelLabel="Cancel"
+        destructive
+        icon={<LogoutIcon />}
+        onConfirm={() => {
+          setShowLogoutConfirm(false);
+          onLogout?.();
+        }}
+        onCancel={() => setShowLogoutConfirm(false)}
+      />
     </SafeAreaView>
   );
 }

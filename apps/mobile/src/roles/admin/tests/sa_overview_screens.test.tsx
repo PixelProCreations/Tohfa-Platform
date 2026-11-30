@@ -89,8 +89,6 @@ import { Alert } from 'react-native';
 import { ApprovalsInboxScreen, type ApprovalItem } from '../screens/dashboard/ApprovalsInboxScreen';
 import { ApprovalDetailPayoutScreen } from '../screens/dashboard/ApprovalDetailPayoutScreen';
 import { FinanceBusinessOverviewScreen } from '../screens/dashboard/FinanceBusinessOverviewScreen';
-import { SystemHealthAdminOverviewScreen } from '../screens/dashboard/SystemHealthAdminOverviewScreen';
-import { WarehouseOperationsOverviewScreen } from '../screens/dashboard/WarehouseOperationsOverviewScreen';
 import { makeCan } from '../permissions/can';
 import { en, t } from '../i18n';
 
@@ -421,130 +419,6 @@ describe('Finance & Business Overview', () => {
   });
 });
 
-// ─── System Health & Administration ──────────────────────────────────────────
-
-describe('System Health & Administration Overview', () => {
-  const tiles = ['System status', 'Active admins', 'Api latency', 'Sync errors'];
-  const actions = ['admins', 'matrix', 'audit', 'settings'] as const;
-
-  it('design parity: four KPI tiles and four action tiles render; unsourced figures are dashes', async () => {
-    const tree = await mount(<SystemHealthAdminOverviewScreen onBack={noop} />);
-    for (const title of tiles) tile(tree, title);
-    for (const key of actions) expect(actionTile(tree, t(`saHealth.actions.${key}`)), key).toBeDefined();
-    expect(tile(tree, 'Active admins')).toContain(`: ${DASH}`);
-    expect(tile(tree, 'Sync errors')).toContain(`: ${DASH}`);
-    for (const fixture of ['14', '48 ms', 'All services healthy']) expect(allText(tree)).not.toContain(fixture);
-  });
-
-  it('status and latency come from the health probe', async () => {
-    api.checkHealth.mockResolvedValue({ ok: true, latencyMs: 41 });
-    const tree = await mount(<SystemHealthAdminOverviewScreen onBack={noop} />);
-    expect(tile(tree, 'System status')).toContain(t('saHealth.status.operational'));
-    expect(tile(tree, 'Api latency')).toContain('41 ms');
-  });
-
-  it('a failed probe reads Unreachable and the latency stays a dash', async () => {
-    api.checkHealth.mockRejectedValue(new Error('down'));
-    const tree = await mount(<SystemHealthAdminOverviewScreen onBack={noop} />);
-    expect(tile(tree, 'System status')).toContain(t('saHealth.status.unreachable'));
-    expect(tile(tree, 'Api latency')).toContain(`: ${DASH}`);
-  });
-
-  it('Audit Logs and System Settings are disabled (not hidden) without their codes; tiles navigate', async () => {
-    const nav = vi.fn();
-    const denied = await mount(<SystemHealthAdminOverviewScreen onBack={noop} can={makeCan([])} onNavigateSubScreen={nav} />);
-    expect(actionTile(denied, t('saHealth.actions.audit'))!.props.disabled).toBe(true);
-    expect(actionTile(denied, t('saHealth.actions.settings'))!.props.disabled).toBe(true);
-    const ok = await mount(<SystemHealthAdminOverviewScreen onBack={noop} can={makeCan(['auditlog.view'])} onNavigateSubScreen={nav} />);
-    await act(async () => actionTile(ok, t('saHealth.actions.audit'))!.props.onPress());
-    expect(nav).toHaveBeenCalledWith('system_audit_logs');
-  });
-});
-
-// ─── Warehouse & Operations ──────────────────────────────────────────────────
-
-describe('Warehouse & Operations Overview', () => {
-  const kpis = ['Total warehouses', 'Inventory (total)', 'Pending receipts', 'Pending verifications', 'Active transfers', 'Exceptions'];
-  const FULL = [
-    'warehouse.all.view',
-    'warehouse.own.view',
-    'inventory.batch.view',
-    'task.own.view',
-    'transfer.inter_warehouse.view',
-    'transfer.inter_warehouse.initiate',
-    'allocation.channel_percentage.set',
-  ];
-
-  it('design parity: six KPI tiles, the quick tiles and the Warehouses section render; dashes without access', async () => {
-    const tree = await mount(<WarehouseOperationsOverviewScreen onBack={noop} />);
-    for (const title of kpis) expect(tile(tree, title), title).toContain(`: ${DASH}`);
-    for (const key of ['warehouses', 'stock', 'verification', 'adjustments'] as const) {
-      expect(actionTile(tree, t(`saWhOps.quick.${key}`)), key).toBeDefined();
-    }
-    expect(byId(tree, 'saWhOps.list').length).toBe(1);
-    expect(byId(tree, 'saWhOps.empty').length).toBe(1);
-    expect(api.listAllWarehouses).not.toHaveBeenCalled();
-    expect(api.getInventoryOverview).not.toHaveBeenCalled();
-    for (const fixture of ['130,000', 'Kotagiri', 'WH-SUB3', 'Gudalur', '50,000 kg']) expect(allText(tree)).not.toContain(fixture);
-  });
-
-  it('real figures and the warehouse rows', async () => {
-    api.listAllWarehouses.mockResolvedValue([
-      { id: A, name: 'Ooty', code: 'WH-MAIN', type: 'MAIN', isActive: true, createdAt: iso(1) },
-      { id: B, name: 'Kotagiri', code: 'WH-SUB2', type: 'SUB', isActive: false, createdAt: iso(1) },
-    ]);
-    api.getInventoryOverview.mockResolvedValue({
-      warehouses: [
-        { warehouseId: A, name: 'Ooty', availableQtyKg: '1200.500' },
-        { warehouseId: B, name: 'Kotagiri', availableQtyKg: '99.500' },
-      ],
-      nearExpiryBatchCount: 0,
-      lowStockCount: 0,
-      pendingAdjustmentCount: 0,
-      unreconciledVerificationCount: 2,
-      varianceUnreconciledVerificationCount: 1,
-      thresholds: { nearExpiryDays: null, lowStockThresholdKg: null },
-    });
-    api.getTaskSummary.mockResolvedValue({ open: 5, byType: { GOODS_RECEIPT_QC: 3 } });
-    api.listWarehouseTransfers.mockImplementation(async (p: { status: string }) => offsetPage(p.status === 'IN_TRANSIT' ? [{}, {}] : [{}]));
-    api.getWarehouseCapacity.mockImplementation(async (id: string) => ({
-      warehouseId: id,
-      capacityKg: '50000.000',
-      usedKg: '21000.000',
-      availableKg: '29000.000',
-      utilizationPercent: 42,
-    }));
-    const tree = await mount(<WarehouseOperationsOverviewScreen onBack={noop} can={makeCan(FULL)} />);
-    expect(tile(tree, 'Total warehouses')).toContain(': 2');
-    expect(tile(tree, 'Inventory (total)')).toContain('1,300 kg');
-    expect(tile(tree, 'Pending receipts')).toContain(': 3');
-    expect(tile(tree, 'Pending verifications')).toContain(': 2');
-    expect(tile(tree, 'Active transfers')).toContain(': 3');
-    expect(tile(tree, 'Exceptions')).toContain(': 1');
-    const text = allText(tree);
-    expect(text).toContain('Ooty (WH-MAIN)');
-    expect(text).toContain('50,000 kg capacity · 42% used');
-    expect(text).toContain(t('saWhOps.wh.inactive'));
-  });
-
-  it('a warehouse whose capacity failed still renders, with dashes', async () => {
-    api.listAllWarehouses.mockResolvedValue([{ id: A, name: 'Ooty', code: 'WH-MAIN', type: 'MAIN', isActive: true, createdAt: iso(1) }]);
-    const tree = await mount(<WarehouseOperationsOverviewScreen onBack={noop} can={makeCan(FULL)} />);
-    expect(allText(tree)).toContain(t('saWhOps.wh.capacity', { capacity: DASH, used: DASH }));
-  });
-
-  it('Initiate Transfer and Configure Allocation need their codes; the rest open through the host', async () => {
-    const without = await mount(<WarehouseOperationsOverviewScreen onBack={noop} can={makeCan(['warehouse.all.view'])} />);
-    expect(actionTile(without, t('saWhOps.quick.transfer'))).toBeUndefined();
-    expect(actionTile(without, t('saWhOps.quick.allocation'))).toBeUndefined();
-    const nav = vi.fn();
-    const full = await mount(<WarehouseOperationsOverviewScreen onBack={noop} can={makeCan(FULL)} onNavigateSubScreen={nav} />);
-    await act(async () => actionTile(full, t('saWhOps.quick.allocation'))!.props.onPress());
-    await act(async () => actionTile(full, t('saWhOps.quick.stock'))!.props.onPress());
-    expect(nav.mock.calls.map((c) => c[0])).toEqual(['allocation', 'inventory_flow']);
-  });
-});
-
 // ─── Source guards ───────────────────────────────────────────────────────────
 
 describe('source guards', () => {
@@ -553,8 +427,6 @@ describe('source guards', () => {
     'ApprovalsInboxScreen.tsx',
     'ApprovalDetailPayoutScreen.tsx',
     'FinanceBusinessOverviewScreen.tsx',
-    'SystemHealthAdminOverviewScreen.tsx',
-    'WarehouseOperationsOverviewScreen.tsx',
     'saOverviewFormat.ts',
   ];
   const read = (f: string) => fs.readFileSync(path.join(DIR, f), 'utf8');

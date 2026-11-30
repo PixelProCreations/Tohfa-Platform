@@ -21,7 +21,6 @@ const FILES = [
   'screens/farmers/FarmerBankAccountDetailsScreen.tsx',
   'screens/farmers/FarmerManagementFlow.tsx',
   'screens/farmers/FarmerPayoutTabSection.tsx',
-  'screens/farmers/SuperAdminFarmRecordsScreen.tsx',
   'screens/inputs/ApprovedInputsScreen.tsx',
   'screens/inputs/FarmerPestIncidentsScreen.tsx',
   'screens/inputs/InputDetailScreen.tsx',

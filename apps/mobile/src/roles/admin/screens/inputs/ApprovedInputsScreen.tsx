@@ -31,6 +31,7 @@ import {
 } from './inputsIcons';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { useCreateAdminInput, useUpdateAdminInput } from '../../api/inputsHooks';
 import { t } from '../../i18n';
 
 // ─── Data Types ──────────────────────────────────────────────────────────────
@@ -317,6 +318,8 @@ export function AddNewInputScreen({
   const [registrationId, setRegistrationId] = useState(initialItem?.code || initialItem?.id || '');
   const [description, setDescription] = useState(initialItem?.referenceNote || '');
   const [validityDate, setValidityDate] = useState(initialItem?.approvedDate || '');
+  const createInput = useCreateAdminInput();
+  const updateInput = useUpdateAdminInput(initialItem?.id ?? '');
 
   const [composition, setComposition] = useState(initialItem?.method || '');
   const [usagePurpose, setUsagePurpose] = useState(initialItem?.category || '');
@@ -639,17 +642,28 @@ export function AddNewInputScreen({
 
       {/* Pinned Bottom Save Button */}
       <View style={addStyles.bottomBar}>
-        {/* inputs.catalog.manage has no route: drawn, disabled. */}
         <TouchableOpacity
-          style={[addStyles.saveBtn, addStyles.actionUnavailable]}
-          disabled
+          style={addStyles.saveBtn}
+          disabled={createInput.isPending || updateInput.isPending || !inputName.trim()}
+          onPress={() => {
+            const payload = {
+              name: inputName.trim(),
+              category: inputCategory.trim() || 'GENERAL',
+              ...(manufacturer.trim() ? { brand: manufacturer.trim() } : {}),
+              ...(description.trim() ? { safetyNotes: description.trim() } : {}),
+            };
+            if (isEditing && initialItem?.id) {
+              updateInput.mutate(payload, { onSuccess: () => onBack() });
+            } else {
+              createInput.mutate(payload, { onSuccess: () => onBack() });
+            }
+            _onSave?.(payload);
+          }}
           activeOpacity={0.85}
           accessibilityRole="button"
-          accessibilityState={{ disabled: true }}
         >
           <Text style={addStyles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save'}</Text>
         </TouchableOpacity>
-        <Text style={addStyles.unavailableNote}>{t('wiringFarmers.inputs.saveUnavailable')}</Text>
       </View>
 
       {/* Picker Sheet Modal */}
