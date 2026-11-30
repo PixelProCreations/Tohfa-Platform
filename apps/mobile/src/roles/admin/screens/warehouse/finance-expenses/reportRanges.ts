@@ -63,3 +63,8 @@ export function reportRange(preset: ReportRangePreset, today: string): ReportRan
       return previousMonth(today);
   }
 }
+
+/** The "Last 30 Days" range the finance overview uses: 30 IST days including today. */
+export function last30Range(today: string): ReportRange {
+  return { from: addDays(today, -29), to: today };
+}

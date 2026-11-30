@@ -48,7 +48,7 @@ import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { istToday } from '../warehouse/finance-expenses/mappers';
 import { useFinanceReports } from '../warehouse/finance-expenses/useFinanceData';
-import { financeHubRange } from '../finance-hub/financeHubLogic';
+import { last30Range } from '../warehouse/finance-expenses/reportRanges';
 import { moneyText, paiseText } from './saOverviewFormat';
 
 /** A payout waiting on the Super Admin's second approval, as the host knows it. */
@@ -103,7 +103,7 @@ export function FinanceBusinessOverviewScreen({
   onRejectPayout,
 }: FinanceBusinessOverviewScreenProps) {
   const has = (code: string): boolean => typeof can === 'function' && can(code);
-  const range = useMemo(() => financeHubRange(istToday()), []);
+  const range = useMemo(() => last30Range(istToday()), []);
   const reports = useFinanceReports(undefined, range, { revenue: has(CODES.revenue), expenses: has(CODES.expenses) });
   const dues = useAdminQuery(
     adminKeys.scoped(MODULE, undefined, { resource: 'dues' }),

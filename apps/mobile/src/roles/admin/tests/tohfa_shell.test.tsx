@@ -59,11 +59,10 @@ vi.mock('../../farmer/api/auth', () => ({
 }));
 vi.mock('../screens/tohfa-home/TohfaHomeScreen', () => ({ TohfaHomeScreen: h.stub('TohfaHomeScreen') }));
 vi.mock('../screens/operations', () => ({ WarehouseOverviewScreen: h.stub('WarehouseOverviewScreen') }));
-vi.mock('../screens/finance-hub', () => ({ FinanceHubScreen: h.stub('FinanceHubScreen') }));
 vi.mock('../screens/finance', () => ({ FinanceManagementFlow: h.stub('FinanceManagementFlow') }));
 vi.mock('../screens/more/AdminMoreMenuScreen', () => ({ AdminMoreMenuScreen: h.stub('AdminMoreMenuScreen') }));
 vi.mock('../screens/settings/TohfaAdminSettingsScreen', () => ({ TohfaAdminSettingsScreen: h.stub('TohfaAdminSettingsScreen') }));
-vi.mock('../screens/farmers/FarmersFlow', () => ({ FarmersFlow: h.stub('FarmersFlow') }));
+vi.mock('../screens/farmers/FarmerManagementFlow', () => ({ FarmerManagementFlow: h.stub('FarmerManagementFlow') }));
 vi.mock('../screens/pricing/PricingFlow', () => ({ PricingFlow: h.stub('PricingFlow') }));
 vi.mock('../screens/warehouse/notifications/NotificationsFlow', () => ({ NotificationsFlow: h.stub('NotificationsFlow') }));
 vi.mock('../screens/warehouse/inventory/InventoryFlow', () => ({ InventoryFlow: h.stub('InventoryFlow') }));
@@ -89,11 +88,10 @@ import {
 } from '../screens/dashboard/TohfaAdminDashboardScreen';
 import { TohfaHomeScreen } from '../screens/tohfa-home/TohfaHomeScreen';
 import { WarehouseOverviewScreen } from '../screens/operations';
-import { FinanceHubScreen as TohfaFinanceHubScreen } from '../screens/finance-hub';
 import { FinanceManagementFlow } from '../screens/finance';
 import { AdminMoreMenuScreen } from '../screens/more/AdminMoreMenuScreen';
 import { TohfaAdminSettingsScreen } from '../screens/settings/TohfaAdminSettingsScreen';
-import { FarmersFlow } from '../screens/farmers/FarmersFlow';
+import { FarmerManagementFlow } from '../screens/farmers/FarmerManagementFlow';
 import { PricingFlow } from '../screens/pricing/PricingFlow';
 import { NotificationsFlow } from '../screens/warehouse/notifications/NotificationsFlow';
 import { InventoryFlow } from '../screens/warehouse/inventory/InventoryFlow';
@@ -290,8 +288,8 @@ describe('Home tab wiring', () => {
   it.each([
     ['onOpenNotifications', NotificationsFlow, { scope: ALL_WAREHOUSES }],
     ['onOpenProfile', TohfaAdminSettingsScreen, {}],
-    ['onOpenPendingApplications', FarmersFlow, { entry: 'pendingApplications' }],
-    ['onOpenFarmers', FarmersFlow, { entry: 'list' }],
+    ['onOpenPendingApplications', FarmerManagementFlow, { role: 'TOHFA_ADMIN', initialTab: 'applications' }],
+    ['onOpenFarmers', FarmerManagementFlow, { role: 'TOHFA_ADMIN', initialTab: 'farmers' }],
     ['onOpenPricing', PricingFlow, {}],
     ['onOpenTransfers', TransfersFlow, { scope: ALL_WAREHOUSES }],
     ['onOpenCashTopUp', WalletFlow, { scope: ALL_WAREHOUSES }],
@@ -395,7 +393,6 @@ describe('Finance tab wiring', () => {
   it('mounts FinanceManagementFlow with admin can and returns Home on back', async () => {
     const tree = await mount();
     pressTab(tree, 'Finance');
-    none(tree, TohfaFinanceHubScreen);
     const flow = only(tree, FinanceManagementFlow);
     expectAdminCan(flow.can);
     call(flow.onBack);
@@ -440,7 +437,7 @@ describe('More tab wiring', () => {
   });
 
   it.each([
-    ['farmers', FarmersFlow, { entry: 'list' }],
+    ['farmers', FarmerManagementFlow, { role: 'TOHFA_ADMIN', initialTab: 'farmers' }],
     ['pricing', PricingFlow, {}],
     // The More row opens Customers Management (design Screen 1), not the older warehouse customers flow.
     ['customers', CustomersManagementFlow, {}],
@@ -513,7 +510,7 @@ describe('no permissions, no gated controls', () => {
   ])('%s: every screen gets a can that denies everything; Farmers never opens', async (_name, arrange) => {
     arrange();
     const tree = await mount({ initialTab: 'Farmers' });
-    none(tree, FarmersFlow);
+    none(tree, FarmerManagementFlow);
     const home = (() => {
       pressTab(tree, 'Home');
       return only(tree, TohfaHomeScreen);
@@ -521,7 +518,7 @@ describe('no permissions, no gated controls', () => {
     for (const code of [...GRANTED, 'finance.sales_income.view']) expect((home.can as (c: string) => boolean)(code)).toBe(false);
     call(home.onOpenFarmers);
     call(home.onOpenPendingApplications);
-    none(tree, FarmersFlow);
+    none(tree, FarmerManagementFlow);
     pressTab(tree, 'More');
     const more = only(tree, AdminMoreMenuScreen);
     expect((more.can as (c: string) => boolean)('farmer.profile.view_all')).toBe(false);
@@ -532,7 +529,7 @@ describe('old initialTab values', () => {
   it.each([
     ['Dashboard', TohfaHomeScreen, 'Home'],
     ['WorkQueue', WorkQueueScreen, 'Home'],
-    ['Farmers', FarmersFlow, 'More'],
+    ['Farmers', FarmerManagementFlow, 'More'],
     ['Sales', SalesFlow, 'Finance'],
     ['Reports', TohfaReportsFlow, 'More'],
     ['Profile', TohfaAdminSettingsScreen, 'More'],

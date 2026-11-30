@@ -50,9 +50,6 @@ import warehouseOverviewTa from './warehouseOverview.ta.json';
 // Tohfa Admin Home tab catalogue.
 import tohfaHomeEn from './tohfaHome.en.json';
 import tohfaHomeTa from './tohfaHome.ta.json';
-// Tohfa Admin Accounts & Finance hub catalogue.
-import financeHubEn from './financeHub.en.json';
-import financeHubTa from './financeHub.ta.json';
 // Tohfa Admin shell (bottom tab bar) catalogue.
 import tohfaShellEn from './tohfaShell.en.json';
 import tohfaShellTa from './tohfaShell.ta.json';
@@ -113,7 +110,6 @@ export const en = {
   ...moreMenuEn,
   ...warehouseOverviewEn,
   ...tohfaHomeEn,
-  ...financeHubEn,
   ...tohfaShellEn,
   ...workQueueEn,
   ...purchaseOrdersEn,
@@ -155,7 +151,6 @@ const ta: Record<string, string> = {
   ...moreMenuTa,
   ...warehouseOverviewTa,
   ...tohfaHomeTa,
-  ...financeHubTa,
   ...tohfaShellTa,
   ...workQueueTa,
   ...purchaseOrdersTa,
