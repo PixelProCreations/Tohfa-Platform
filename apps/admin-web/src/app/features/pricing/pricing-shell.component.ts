@@ -1,19 +1,45 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RbacService } from '../../core/rbac.service';
 import { BulkUpdateComponent } from './bulk-update.component';
+import { CategoriesGradesComponent } from './categories-grades.component';
+import { EditRetailPriceComponent } from './edit-retail-price.component';
 import { FairPriceListComponent } from './fair-price-list.component';
+import { MarketPricingDashboardComponent } from './market-pricing-dashboard.component';
+import {
+  INITIAL_PRICING_RECORDS,
+  MarketPricingOverviewComponent,
+  PricingOverviewRecord,
+} from './market-pricing-overview.component';
+import { PriceBreakdownComponent } from './price-breakdown.component';
 import { PriceHistoryComponent } from './price-history.component';
 import { RetailPricingComponent } from './retail-pricing.component';
+import { SetFairPriceCeilingComponent } from './set-fair-price-ceiling.component';
 
-export type PricingTab = 'fair-prices' | 'bulk-update' | 'retail-prices' | 'history';
+export type PricingTab =
+  | 'dashboard'
+  | 'overview'
+  | 'fair-prices'
+  | 'set-ceiling'
+  | 'bulk-update'
+  | 'retail-prices'
+  | 'history'
+  | 'edit-price'
+  | 'breakdown'
+  | 'categories-grades';
 
 @Component({
   selector: 'tohfa-pricing-shell',
   standalone: true,
   imports: [
     CommonModule,
+    MarketPricingDashboardComponent,
+    MarketPricingOverviewComponent,
+    CategoriesGradesComponent,
+    EditRetailPriceComponent,
+    PriceBreakdownComponent,
     FairPriceListComponent,
+    SetFairPriceCeilingComponent,
     BulkUpdateComponent,
     RetailPricingComponent,
     PriceHistoryComponent,
@@ -23,104 +49,232 @@ export type PricingTab = 'fair-prices' | 'bulk-update' | 'retail-prices' | 'hist
     `
       :host {
         display: block;
+        font-family: var(--font, 'Poppins', sans-serif);
       }
-      .page-header {
-        margin-bottom: var(--tohfa-space-xl);
-      }
-      .page-header h1 {
-        margin: 0 0 var(--tohfa-space-xs) 0;
-        font-size: var(--tohfa-font-size-h1);
-        color: var(--tohfa-on-surface);
-      }
-      .page-header p {
-        margin: 0;
-        color: var(--tohfa-neutral-700);
-        font-size: var(--tohfa-font-size-body);
-      }
-      .tabs {
+
+      .subpage-nav-bar {
         display: flex;
-        gap: var(--tohfa-space-sm);
-        border-bottom: 2px solid var(--tohfa-neutral-300);
-        margin-bottom: var(--tohfa-space-xl);
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding-bottom: 16px;
+        margin-bottom: 24px;
+        border-bottom: 1px solid var(--tohfa-border, #e4e0d3);
+        flex-wrap: wrap;
       }
-      .tab-btn {
-        padding: var(--tohfa-space-md) var(--tohfa-space-lg);
-        background: transparent;
-        border: none;
-        border-bottom: 2px solid transparent;
-        border-radius: 0;
-        margin-bottom: -2px;
-        font-family: var(--tohfa-font-sans);
-        font-size: var(--tohfa-font-size-body);
-        font-weight: var(--tohfa-font-weight-medium);
-        color: var(--tohfa-neutral-700);
+
+      .back-dashboard-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 9px;
+        padding: 8px 14px;
+        font-family: inherit;
+        font-size: 13px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1d2420);
         cursor: pointer;
+        transition: all 0.15s ease;
       }
+
+      .back-dashboard-btn:hover {
+        background: var(--tohfa-amber-tint, #fbeede);
+        border-color: var(--tohfa-amber-border, #f6d9b3);
+        color: var(--tohfa-amber, #e48932);
+      }
+
+      .back-dashboard-btn .material-symbols-outlined {
+        font-size: 18px;
+      }
+
+      .subpage-tabs {
+        display: flex;
+        gap: 8px;
+      }
+
+      .tab-btn {
+        padding: 8px 16px;
+        background: var(--tohfa-surface, #ffffff);
+        border: 1px solid var(--tohfa-border, #e4e0d3);
+        border-radius: 8px;
+        font-family: inherit;
+        font-size: 12.5px;
+        font-weight: 600;
+        color: var(--tohfa-slate, #5c6b63);
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
       .tab-btn:hover {
-        color: var(--tohfa-on-surface);
+        color: var(--tohfa-ink, #1d2420);
+        border-color: var(--tohfa-strong-border, #c7bfa9);
       }
+
       .tab-btn.active {
-        color: var(--tohfa-primary);
-        border-bottom-color: var(--tohfa-primary);
-        font-weight: var(--tohfa-font-weight-semibold);
+        background: var(--tohfa-amber, #e48932);
+        color: #ffffff;
+        border-color: var(--tohfa-amber, #e48932);
       }
     `,
   ],
   template: `
-    <div class="page-header">
-      <h1>Pricing & Market Ceilings</h1>
-      <p>Manage fair price ceilings and customer retail prices.</p>
+    <!-- Sub-navigation shown ONLY when in legacy tabs -->
+    <div class="subpage-nav-bar" *ngIf="showLegacyNavbar()">
+      <button class="back-dashboard-btn" (click)="activeTab.set('dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>Back to Market & Pricing Dashboard</span>
+      </button>
+
+      <div class="subpage-tabs">
+        <button
+          class="tab-btn"
+          [class.active]="activeTab() === 'fair-prices'"
+          (click)="activeTab.set('fair-prices')"
+        >
+          Fair Price Ceilings
+        </button>
+
+        <button
+          *ngIf="canBulkUpdate()"
+          class="tab-btn"
+          [class.active]="activeTab() === 'bulk-update'"
+          (click)="activeTab.set('bulk-update')"
+        >
+          Bulk Update
+        </button>
+
+        <button
+          class="tab-btn"
+          [class.active]="activeTab() === 'retail-prices'"
+          (click)="activeTab.set('retail-prices')"
+        >
+          Retail Pricing
+        </button>
+
+        <button
+          class="tab-btn"
+          [class.active]="activeTab() === 'history'"
+          (click)="activeTab.set('history')"
+        >
+          Price History
+        </button>
+      </div>
     </div>
 
-    <div class="tabs">
-      <button
-        class="tab-btn"
-        [class.active]="activeTab() === 'fair-prices'"
-        (click)="activeTab.set('fair-prices')"
-      >
-        Fair Price Ceilings
-      </button>
-
-      <button
-        *ngIf="canBulkUpdate()"
-        class="tab-btn"
-        [class.active]="activeTab() === 'bulk-update'"
-        (click)="activeTab.set('bulk-update')"
-      >
-        Bulk Update
-      </button>
-
-      <button
-        class="tab-btn"
-        [class.active]="activeTab() === 'retail-prices'"
-        (click)="activeTab.set('retail-prices')"
-      >
-        Retail Pricing
-      </button>
-
-      <button
-        class="tab-btn"
-        [class.active]="activeTab() === 'history'"
-        (click)="activeTab.set('history')"
-      >
-        Price History
-      </button>
-    </div>
-
+    <!-- Tab / Screen Contents -->
     <div class="tab-content">
-      <tohfa-fair-price-list *ngIf="activeTab() === 'fair-prices'"></tohfa-fair-price-list>
-      <tohfa-bulk-update *ngIf="activeTab() === 'bulk-update' && canBulkUpdate()"></tohfa-bulk-update>
-      <tohfa-retail-pricing *ngIf="activeTab() === 'retail-prices'"></tohfa-retail-pricing>
-      <tohfa-price-history *ngIf="activeTab() === 'history'"></tohfa-price-history>
+      <!-- 1. Main Dashboard -->
+      <tohfa-market-pricing-dashboard
+        *ngIf="activeTab() === 'dashboard'"
+        (navigateTab)="activeTab.set($event)"
+        (openBulkUpdate)="activeTab.set('bulk-update')"
+      ></tohfa-market-pricing-dashboard>
+
+      <!-- 2. Market & Pricing Overview (Screen 1 & Modal Screen 2) -->
+      <tohfa-market-pricing-overview
+        *ngIf="activeTab() === 'overview'"
+        [initialRecords]="pricingRecords()"
+        (back)="activeTab.set('dashboard')"
+        (editPrice)="onNavigateToEditPrice($event)"
+        (breakdown)="onNavigateToBreakdown($event)"
+      ></tohfa-market-pricing-overview>
+
+      <!-- 3. Edit Retail Price (Screen 3) -->
+      <tohfa-edit-retail-price
+        *ngIf="activeTab() === 'edit-price'"
+        [record]="selectedRecord()"
+        (cancel)="activeTab.set('overview')"
+        (saved)="onSaveRetailPrice($event)"
+      ></tohfa-edit-retail-price>
+
+      <!-- 4. Price Breakdown (Screen 4) -->
+      <tohfa-price-breakdown
+        *ngIf="activeTab() === 'breakdown'"
+        [record]="selectedRecord()"
+        (back)="activeTab.set('overview')"
+      ></tohfa-price-breakdown>
+
+      <!-- Fair Price Ceilings -->
+      <tohfa-fair-price-list
+        *ngIf="activeTab() === 'fair-prices'"
+        (back)="activeTab.set('dashboard')"
+        (openSetCeiling)="activeTab.set('set-ceiling')"
+      ></tohfa-fair-price-list>
+
+      <!-- Set Fair Price Ceiling -->
+      <tohfa-set-fair-price-ceiling
+        *ngIf="activeTab() === 'set-ceiling'"
+        (cancel)="activeTab.set('fair-prices')"
+        (saved)="activeTab.set('fair-prices')"
+      ></tohfa-set-fair-price-ceiling>
+
+      <!-- Bulk Update Ceilings (3-step wizard) -->
+      <tohfa-bulk-update
+        *ngIf="activeTab() === 'bulk-update' && canBulkUpdate()"
+        (cancel)="activeTab.set('dashboard')"
+        (completed)="activeTab.set('fair-prices')"
+      ></tohfa-bulk-update>
+
+      <!-- Retail Price Management (Screen 3) -->
+      <tohfa-retail-pricing
+        *ngIf="activeTab() === 'retail-prices'"
+        (back)="activeTab.set('dashboard')"
+      ></tohfa-retail-pricing>
+
+      <!-- Price History & Counter-Offers (Screen 4) -->
+      <tohfa-price-history
+        *ngIf="activeTab() === 'history'"
+        (back)="activeTab.set('dashboard')"
+      ></tohfa-price-history>
+
+      <!-- Categories & Grades (Screen 1 & 2) -->
+      <tohfa-categories-grades
+        *ngIf="activeTab() === 'categories-grades'"
+        (back)="activeTab.set('dashboard')"
+      ></tohfa-categories-grades>
     </div>
   `,
 })
 export class PricingShellComponent {
   private readonly rbac = inject(RbacService);
 
-  readonly activeTab = signal<PricingTab>('fair-prices');
+  readonly activeTab = signal<PricingTab>('dashboard');
+  readonly pricingRecords = signal<PricingOverviewRecord[]>(INITIAL_PRICING_RECORDS);
+  readonly selectedRecord = signal<PricingOverviewRecord>(INITIAL_PRICING_RECORDS[0]!);
+
+  readonly showLegacyNavbar = computed(() => false);
 
   canBulkUpdate(): boolean {
     return this.rbac.can('pricing.fair_price.bulk_update');
+  }
+
+  onNavigateToEditPrice(record: PricingOverviewRecord): void {
+    this.selectedRecord.set(record);
+    this.activeTab.set('edit-price');
+  }
+
+  onNavigateToBreakdown(record: PricingOverviewRecord): void {
+    this.selectedRecord.set(record);
+    this.activeTab.set('breakdown');
+  }
+
+  onSaveRetailPrice(event: { recordId: string; newPrice: number; reason: string }): void {
+    this.pricingRecords.update((records) =>
+      records.map((r) => {
+        if (r.id !== event.recordId) return r;
+        const diff = r.fairPriceCeiling - event.newPrice;
+        const status: PricingOverviewRecord['status'] =
+          diff >= 0 ? 'COMPLIANT' : 'ACTION_REQUIRED';
+        return {
+          ...r,
+          retailPrice: event.newPrice,
+          status,
+          lastUpdated: '14 Oct 2026, 12:00',
+        };
+      })
+    );
+    this.activeTab.set('overview');
   }
 }
