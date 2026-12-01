@@ -155,8 +155,8 @@ export const routes: Routes = [
         path: 'purchases',
         canActivate: [permissionGuard('inventory.goods_receipt.record')],
         loadComponent: async () =>
-          (await import('./features/goods-receipt/goods-receipt-list.component'))
-            .GoodsReceiptListComponent,
+          (await import('./features/purchase-sales/purchase-sales.component'))
+            .PurchaseSalesComponent,
       },
 
       {
@@ -427,46 +427,46 @@ export const routes: Routes = [
         canActivate: [permissionGuard('auth.principal.view_own')],
         data: { title: 'Customers Management' },
         loadComponent: async () =>
-          (await import('./features/placeholder/placeholder.component')).PlaceholderComponent,
+          (await import('./features/customers/customers-management.component')).CustomersManagementComponent,
       },
 
-      {
-        path: 'reports',
-        canActivate: [permissionGuard('auth.principal.view_own')],
-        data: { title: 'Notifications & Reports' },
-        loadComponent: async () =>
-          (await import('./features/placeholder/placeholder.component')).PlaceholderComponent,
-      },
-
-      {
-        path: 'settings',
-        canActivate: [permissionGuard('auth.principal.view_own')],
-        data: { title: 'Settings & Profile' },
-        loadComponent: async () =>
-          (await import('./features/placeholder/placeholder.component')).PlaceholderComponent,
-      },
-
-      {
-        path: 'work-queue',
-        canActivate: [permissionGuard('auth.principal.view_own')],
-        loadComponent: async () =>
-          (await import('./features/dashboard/dashboard.component')).DashboardComponent,
-      },
-
-      {
-        path: 'alert-thresholds',
-        canActivate: [permissionGuard('auth.principal.view_own')],
-        loadComponent: async () =>
-          (await import('./features/dashboard/dashboard.component')).DashboardComponent,
-      },
-
-      {
-        path: 'forbidden',
-        loadComponent: async () =>
-          (await import('./layout/shell.component')).ForbiddenComponent,
-      },
-    ],
+  {
+    path: 'reports',
+    canActivate: [permissionGuard('auth.principal.view_own')],
+    data: { title: 'Notifications & Reports' },
+    loadComponent: async () =>
+      (await import('./features/placeholder/placeholder.component')).PlaceholderComponent,
   },
 
-  { path: '**', redirectTo: '' },
+  {
+    path: 'settings',
+    canActivate: [permissionGuard('auth.principal.view_own')],
+    data: { title: 'Settings & Profile' },
+    loadComponent: async () =>
+      (await import('./features/placeholder/placeholder.component')).PlaceholderComponent,
+  },
+
+  {
+    path: 'work-queue',
+    canActivate: [permissionGuard('auth.principal.view_own')],
+    loadComponent: async () =>
+      (await import('./features/dashboard/dashboard.component')).DashboardComponent,
+  },
+
+  {
+    path: 'alert-thresholds',
+    canActivate: [permissionGuard('auth.principal.view_own')],
+    loadComponent: async () =>
+      (await import('./features/dashboard/dashboard.component')).DashboardComponent,
+  },
+
+  {
+    path: 'forbidden',
+    loadComponent: async () =>
+      (await import('./layout/shell.component')).ForbiddenComponent,
+  },
+],
+  },
+
+{ path: '**', redirectTo: '' },
 ];
