@@ -732,9 +732,77 @@ interface ShellNotification {
 </div>
           </ng-container>
 
+          <!-- Purchase & Sales Management with Submenu -->
+          <ng-container *ngIf="item.path === 'purchases'">
+<div class="nav-group" routerLinkActive="group-active">
+            <button
+              type="button"
+              class="nav-link"
+              [attr.aria-expanded]="purchasesExpanded()"
+              (click)="purchasesExpanded.set(!purchasesExpanded())"
+            >
+              <span class="nav-link-icon">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="8" cy="21" r="1"></circle>
+                  <circle cx="19" cy="21" r="1"></circle>
+                  <path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"></path>
+                </svg>
+              </span>
+              <span class="nav-link-text">{{ item.label }}</span>
+              <svg class="nav-chevron" [class.open]="purchasesExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+            </button>
+
+            <div class="nav-sub-list" *ngIf="purchasesExpanded()">
+              <a [routerLink]="['/purchases']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'new_sale' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">New Sale</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'select_products' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Select Products</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'payment' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Payment</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'sale_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Sale Details</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'horeca_b2b' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create HORECA & B2B Order</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'orders' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Purchase & Sales Orders</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'order_detail', id: 'ORD-1024' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Order Details (ORD-1024)</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'po_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Purchase Order Details</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'gr_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Goods Receipt Details</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'market_day_sales' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Market Day Sales</a>
+              <a [routerLink]="['/purchases']" [queryParams]="{ view: 'invoices' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Billing & Invoices</a>
+            </div>
+</div>
+          </ng-container>
+
+          <!-- Customers Management with Submenu -->
+          <ng-container *ngIf="item.path === 'customers'">
+            <div class="nav-group" routerLinkActive="group-active">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="customersExpanded()"
+                (click)="customersExpanded.set(!customersExpanded())"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="customersExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="customersExpanded()">
+                <a [routerLink]="['/customers']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+                <a [routerLink]="['/customers']" [queryParams]="{ view: 'customer_list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Customer List</a>
+                <a [routerLink]="['/customers']" [queryParams]="{ view: 'gst_business' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">GST &amp; Business</a>
+                <a [routerLink]="['/customers']" [queryParams]="{ view: 'gst_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">GST &amp; Business Details</a>
+                <a [routerLink]="['/customers']" [queryParams]="{ view: 'add_customer' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Add Customer</a>
+              </div>
+            </div>
+          </ng-container>
+
           <!-- Standard Nav Item -->
           <a
-            *ngIf="item.path !== 'farmers' && item.path !== 'inputs-pest' && item.path !== 'listings'"
+            *ngIf="item.path !== 'farmers' && item.path !== 'inputs-pest' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'customers'"
             [routerLink]="item.path"
             routerLinkActive="active"
             class="nav-link"
@@ -990,6 +1058,8 @@ export class ShellComponent {
   readonly farmersExpanded = signal(false);
   readonly inputsPestExpanded = signal(false);
   readonly produceExpanded = signal(false);
+  readonly purchasesExpanded = signal(false);
+  readonly customersExpanded = signal(false);
   // Sub-items match on path plus exact query params so each one highlights on its own.
   readonly subActive = { paths: 'exact', queryParams: 'exact', fragment: 'ignored', matrixParams: 'ignored' } as const;
   readonly isAuthenticated = computed(() => this.auth.isAuthenticated());
