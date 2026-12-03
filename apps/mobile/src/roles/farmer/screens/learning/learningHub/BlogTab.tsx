@@ -2,16 +2,16 @@ import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import { colors } from '../../../theme';
 import { ICON } from './constants';
-import { BLOG_ARTICLES, type BlogArticle } from './data';
+import { type BlogArticle } from './data';
 import { lh } from './i18n';
 import { BookOpenIcon } from './icons';
 import { styles } from './styles';
 
-export function BlogTab({ onOpen }: { onOpen: (article: BlogArticle) => void }): React.JSX.Element {
+export function BlogTab({ articles, onOpen }: { articles: BlogArticle[]; onOpen: (article: BlogArticle) => void }): React.JSX.Element {
   return (
     <View style={styles.tabContentContainer}>
       <Text style={styles.sectionHeaderTitle}>{lh('blog.recommended')}</Text>
-      {BLOG_ARTICLES.map((article) => (
+      {articles.map((article) => (
         <TouchableOpacity
           key={article.id}
           style={styles.articleCard}

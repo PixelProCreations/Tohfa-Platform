@@ -132,7 +132,7 @@ function ComplianceFarmerCard({
     <View style={styles.complianceCard}>
       {/* Card Header */}
       <View style={styles.cardHeader}>
-        <View>
+        <View style={styles.cardHeaderText}>
           <Text style={styles.farmerName}>{f.name}</Text>
           <Text style={styles.farmerSubtitle}>{f.farmerId}</Text>
         </View>
@@ -437,14 +437,14 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    padding: adminSpacing.md,
+    padding: adminSpacing.lg,
     paddingBottom: adminSpacing.xxl,
   },
   searchContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: adminSpacing.sm,
-    marginBottom: adminSpacing.xs,
+    marginBottom: adminSpacing.smMd,
   },
   searchInputWrap: {
     flex: 1,
@@ -480,64 +480,74 @@ const styles = StyleSheet.create({
     marginBottom: adminSpacing.md,
   },
   cardList: {
-    gap: adminSpacing.md,
+    gap: adminSpacing.lg,
   },
   complianceCard: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
+    borderRadius: adminRadius.xl,
     borderWidth: 1,
     borderColor: adminColors.border,
-    padding: adminSpacing.md,
+    padding: adminSpacing.lg,
     ...adminShadow.sm,
   },
   cardHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'flex-start',
-    marginBottom: adminSpacing.sm,
+    gap: adminSpacing.sm,
+    paddingBottom: adminSpacing.md,
+    marginBottom: adminSpacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: adminColors.border,
+  },
+  cardHeaderText: {
+    flex: 1,
   },
   farmerName: {
     ...adminType.title,
     color: adminColors.ink,
   },
   farmerSubtitle: {
-    ...adminType.caption,
+    ...adminType.rowMeta,
     color: adminColors.muted,
-    marginTop: 2,
+    marginTop: adminSpacing.xs,
   },
   exceptionBadge: {
     backgroundColor: adminColors.danger.bg,
     borderRadius: adminRadius.full,
-    paddingHorizontal: adminSpacing.sm,
-    paddingVertical: 2,
+    paddingHorizontal: adminSpacing.smMd,
+    paddingVertical: adminSpacing.xs,
     borderWidth: 1,
     borderColor: adminColors.danger.border,
   },
   exceptionBadgeText: {
     ...adminType.caption,
     color: adminColors.danger.text,
-    fontWeight: '600',
-    fontSize: 11,
+    fontWeight: '700',
   },
   infoGrid: {
-    gap: adminSpacing.xs,
-    marginBottom: adminSpacing.md,
+    backgroundColor: adminColors.canvas,
+    borderRadius: adminRadius.lg,
+    padding: adminSpacing.md,
+    gap: adminSpacing.md,
+    marginBottom: adminSpacing.lg,
   },
   infoRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: adminSpacing.lg,
   },
   infoCol: {
     flex: 1,
+    gap: adminSpacing.xs,
   },
   infoLabel: {
     ...adminType.caption,
     color: adminColors.muted,
-    fontSize: 11,
   },
   infoValue: {
-    ...adminType.caption,
-    fontWeight: '600',
+    ...adminType.rowTitle,
+    fontWeight: '700',
     color: adminColors.ink,
   },
   verifiedText: {
@@ -549,10 +559,10 @@ const styles = StyleSheet.create({
   primaryButton: {
     backgroundColor: adminColors.brand,
     borderRadius: adminRadius.md,
-    paddingVertical: adminSpacing.sm,
+    paddingVertical: adminSpacing.smMd + 2,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: adminSpacing.sm,
+    marginBottom: adminSpacing.md,
   },
   primaryButtonText: {
     ...adminType.body,
@@ -560,37 +570,36 @@ const styles = StyleSheet.create({
     color: adminColors.onBrand,
   },
   actionGrid: {
-    gap: adminSpacing.xs,
+    gap: adminSpacing.smMd,
   },
   actionRow: {
     flexDirection: 'row',
-    gap: adminSpacing.xs,
+    gap: adminSpacing.smMd,
   },
   secondaryButton: {
     flex: 1,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    height: 38,
+    height: 42,
+    paddingHorizontal: adminSpacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: adminColors.card,
   },
   secondaryButtonText: {
     ...adminType.caption,
-    fontWeight: '600',
+    fontWeight: '700',
     color: adminColors.ink,
   },
   statusPill: {
     alignSelf: 'flex-start',
-    paddingHorizontal: adminSpacing.sm,
-    paddingVertical: 3,
+    paddingHorizontal: adminSpacing.smMd,
+    paddingVertical: adminSpacing.xs,
     borderRadius: adminRadius.full,
-    marginTop: 2,
   },
   statusPillText: {
     ...adminType.caption,
-    fontSize: 11,
     fontWeight: '700',
   },
   verifiedBg: {
@@ -600,6 +609,6 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.danger.bg,
   },
   neutralBg: {
-    backgroundColor: adminColors.canvas,
+    backgroundColor: adminColors.card,
   },
 });

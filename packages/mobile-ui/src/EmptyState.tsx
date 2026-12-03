@@ -1,50 +1,48 @@
 /**
  * The ONE empty-state ("no data") UI for the whole mobile app — farmer,
- * customer and admin. A screen with nothing to show (no orders, no
- * certificates, an empty basket, a section with no rows) renders this instead
- * of its own Text/icon/emptyContainer block, so every "nothing here" looks and
- * reads the same everywhere and is fixed in one place.
- *
- * Two layouts:
- * - `screen` (default): the whole screen or list is empty. Centred column: a
- *   large soft-tinted circular badge with the icon in the role's primary
- *   colour, an h3 title, a muted helper line capped at a readable measure,
- *   and (optionally) a primary button that hugs its label rather than
- *   stretching edge to edge. It does not force `flexGrow` (existing callers
- *   sit inside ScrollViews and cards); to centre it vertically in a FlatList,
- *   give the list `contentContainerStyle={{ flexGrow: 1 }}` and pass
- *   `style={{ flex: 1 }}` here.
- * - `compact`: one card or section inside an otherwise populated screen is
- *   empty (e.g. "Active Crops" on the farmer Home). A rounded inset panel
- *   (surfaceVariant fill) with a small tinted badge on the left and the
- *   title / message / action left-aligned beside it, so it reads as a quiet
- *   placeholder row inside a dashboard rather than a second page. It
- *   stretches to its parent's width — give it a width-constrained parent
- *   (not a horizontal ScrollView).
- *
- * The badge tint is `theme.colors.primaryTint` (role-aware: green wash for
- * farmer/customer, orange wash for admin themes — see tokens.roleTintColor).
- *
- * What this is NOT for: loading (use Skeleton), failures (use ErrorState /
- * FormAlert), or a one-word "None" value inside a dense row.
- *
- * Copy is always passed in already translated — this package has no i18n
- * catalogue of its own, and the role screens own their keys. Every size and
- * colour comes from the theme / @tohfa/design-tokens (root CLAUDE.md §2.7).
- *
- * The decorative icon is hidden from screen readers; the title and message are
- * what is announced. `testID` lands on the root view, and the action button
- * gets `action.testID` (or `<testID>-action` when only the root has one), so
- * tests that looked for an ad-hoc block's testID keep working after it is
- * replaced by this component.
+ * customer and admin. Renders a restrained, farm-themed swaying seedling scene
+ * with crisp compact typography across all roles (`screen` and `compact`
+ * variants), using guarded `RN.Animated` so Hermes / Node test runners never
+ * crash if `Animated` is unavailable.
  */
-import React from 'react';
-import { View, Text, StyleSheet } from 'react-native';
+import React, { useEffect, useMemo, useRef } from 'react';
+import * as RN from 'react-native';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { tokens } from '@tohfa/design-tokens';
 import { useTheme } from './theme';
 import { Icon } from './Icon';
 import { Button } from './Button';
+import { createFarmEmptyAnimation, type LottieAnimationObject } from './farmEmptyAnimation';
+
+const { StyleSheet, Text, View } = RN;
+const RNAnimated: typeof RN.Animated | undefined = 'Animated' in RN ? RN.Animated : undefined;
+
+export interface LottieComponentProps {
+  source: LottieAnimationObject;
+  autoPlay?: boolean | undefined;
+  loop?: boolean | undefined;
+  style?: StyleProp<ViewStyle> | undefined;
+  testID?: string | undefined;
+}
+
+let LottieComponent: React.ComponentType<LottieComponentProps> | null = null;
+try {
+  // Runtime-optional native dependency: falls back cleanly in plain-Node test runners.
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const lottieMod = require('lottie-react-native') as {
+    default?: React.ComponentType<LottieComponentProps>;
+  };
+  LottieComponent = lottieMod?.default ?? (lottieMod as unknown as React.ComponentType<LottieComponentProps>) ?? null;
+} catch {
+  LottieComponent = null;
+}
+
+/** Allows hosts or tests to override the LottieView implementation explicitly. */
+export function setEmptyStateLottieComponent(
+  component: React.ComponentType<LottieComponentProps> | null,
+): void {
+  LottieComponent = component;
+}
 
 export type EmptyStateVariant = 'screen' | 'compact';
 
@@ -61,8 +59,8 @@ export interface EmptyStateProps {
   /** Optional already-translated secondary line under the title. */
   message?: string | undefined;
   /**
-   * Material Symbols name (see ./iconCodepoints.ts — add the codepoint there
-   * if a new name is needed). Defaults to `inbox`. Pass `null` for no icon.
+   * Material Symbols name (see ./iconCodepoints.ts). Defaults to `eco`
+   * (botanical seedling). Pass `null` for no illustration.
    */
   iconName?: string | null | undefined;
   /** Optional primary call to action, e.g. "Create listing". */
@@ -74,10 +72,166 @@ export interface EmptyStateProps {
   style?: StyleProp<ViewStyle> | undefined;
 }
 
+function canUseAnimated(): boolean {
+  return (
+    RNAnimated !== undefined &&
+    typeof RNAnimated.Value === 'function' &&
+    typeof RNAnimated.loop === 'function' &&
+    typeof RNAnimated.sequence === 'function' &&
+    typeof RNAnimated.timing === 'function' &&
+    RNAnimated.View !== undefined
+  );
+}
+
+interface FarmBadgeProps {
+  iconName: string;
+  iconSize: number;
+  badgeSize: number;
+  compact: boolean;
+  primaryColor: string;
+  tintColor: string;
+  borderRadius: number;
+  marginRight: number;
+  marginBottom: number;
+}
+
+function AnimatedFarmBadge({
+  iconName,
+  iconSize,
+  badgeSize,
+  compact,
+  primaryColor,
+  tintColor,
+  borderRadius,
+  marginRight,
+  marginBottom,
+}: FarmBadgeProps) {
+  const animatedReady = canUseAnimated();
+  const sway = useRef(animatedReady && RNAnimated ? new RNAnimated.Value(0) : null).current;
+  const breath = useRef(animatedReady && RNAnimated ? new RNAnimated.Value(0) : null).current;
+  const sprout = useRef(animatedReady && RNAnimated ? new RNAnimated.Value(0.88) : null).current;
+
+  useEffect(() => {
+    if (!animatedReady || !RNAnimated || !sway || !breath || !sprout) return;
+
+    const riseAnim = RNAnimated.spring
+      ? RNAnimated.spring(sprout, { toValue: 1, friction: 6, tension: 55, useNativeDriver: true })
+      : RNAnimated.timing(sprout, { toValue: 1, duration: 360, useNativeDriver: true });
+
+    const breezeLoop = RNAnimated.loop(
+      RNAnimated.sequence([
+        RNAnimated.timing(sway, { toValue: 1, duration: 1800, useNativeDriver: true }),
+        RNAnimated.timing(sway, { toValue: -1, duration: 1800, useNativeDriver: true }),
+        RNAnimated.timing(sway, { toValue: 0, duration: 1600, useNativeDriver: true }),
+      ]),
+    );
+
+    const pulseLoop = RNAnimated.loop(
+      RNAnimated.sequence([
+        RNAnimated.timing(breath, { toValue: 1, duration: 2200, useNativeDriver: true }),
+        RNAnimated.timing(breath, { toValue: 0, duration: 2200, useNativeDriver: true }),
+      ]),
+    );
+
+    riseAnim.start();
+    breezeLoop.start();
+    pulseLoop.start();
+
+    return () => {
+      riseAnim.stop();
+      breezeLoop.stop();
+      pulseLoop.stop();
+    };
+  }, [animatedReady, sway, breath, sprout]);
+
+  const outerStyle = [
+    styles.badge,
+    {
+      width: badgeSize,
+      height: badgeSize,
+      borderRadius,
+      backgroundColor: tintColor,
+    },
+    compact ? { marginRight } : { marginBottom },
+  ];
+
+  const soilWidth = Math.round(badgeSize * 0.46);
+  const soilBar = (
+    <View
+      style={[
+        styles.soilLine,
+        {
+          width: soilWidth,
+          bottom: compact ? 6 : 10,
+          backgroundColor: primaryColor,
+        },
+      ]}
+    />
+  );
+
+  if (animatedReady && RNAnimated?.View && sway && breath && sprout) {
+    const AnimatedView = RNAnimated.View;
+    const rotate = sway.interpolate({ inputRange: [-1, 1], outputRange: ['-4.5deg', '4.5deg'] });
+    const haloScale = breath.interpolate({ inputRange: [0, 1], outputRange: [0.97, 1.05] });
+    const haloOpacity = breath.interpolate({ inputRange: [0, 1], outputRange: [0.8, 1] });
+    const dotY = breath.interpolate({ inputRange: [0, 1], outputRange: [1, -3] });
+    const dotOpacity = breath.interpolate({ inputRange: [0, 0.5, 1], outputRange: [0.35, 0.7, 0.35] });
+
+    return (
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={outerStyle}
+      >
+        <AnimatedView
+          style={[
+            styles.haloFill,
+            {
+              width: badgeSize,
+              height: badgeSize,
+              borderRadius,
+              backgroundColor: tintColor,
+              opacity: haloOpacity,
+              transform: [{ scale: haloScale }],
+            },
+          ]}
+        />
+        {!compact ? (
+          <AnimatedView
+            style={[
+              styles.sunDot,
+              {
+                backgroundColor: primaryColor,
+                opacity: dotOpacity,
+                transform: [{ translateY: dotY }],
+              },
+            ]}
+          />
+        ) : null}
+        <AnimatedView style={{ transform: [{ scale: sprout }, { rotate }] }}>
+          <Icon color={primaryColor} name={iconName} size={iconSize} />
+        </AnimatedView>
+        {soilBar}
+      </View>
+    );
+  }
+
+  return (
+    <View
+      accessibilityElementsHidden
+      importantForAccessibility="no-hide-descendants"
+      style={outerStyle}
+    >
+      <Icon color={primaryColor} name={iconName} size={iconSize} />
+      {soilBar}
+    </View>
+  );
+}
+
 export const EmptyState: React.FC<EmptyStateProps> = ({
   title,
   message,
-  iconName = 'inbox',
+  iconName = 'eco',
   action,
   variant = 'screen',
   testID,
@@ -89,28 +243,52 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
   const iconSize = compact ? tokens.size.emptyStateIconCompact : tokens.size.emptyStateIcon;
   const badgeSize = compact ? tokens.size.emptyStateBadgeCompact : tokens.size.emptyStateBadge;
   const actionTestID = action?.testID ?? (testID ? `${testID}-action` : undefined);
-  // Screen title is the design system's h3; the compact title stays at body
-  // size so a dashboard section's own header keeps the visual lead.
-  const titleStyle = compact ? tokens.typeStyle.bodyMedium : tokens.typeStyle.h3;
-  const messageStyle = compact ? tokens.typeStyle.small : tokens.typeStyle.body;
+  const titleStyle = compact ? tokens.typeStyle.adminBody : tokens.typeStyle.bodyMedium;
+  const messageStyle = tokens.typeStyle.small;
+  const tintColor = theme.colors.primaryTint ?? theme.colors.surfaceVariant ?? theme.colors.surface;
+  const primaryColor = theme.colors.primary;
+  const lottieSource = useMemo(
+    () => createFarmEmptyAnimation(primaryColor, tintColor),
+    [primaryColor, tintColor],
+  );
+  const useLottie = iconName === 'eco' && LottieComponent !== null;
 
   const badge = iconName ? (
-    <View
-      accessibilityElementsHidden
-      importantForAccessibility="no-hide-descendants"
-      style={[
-        styles.badge,
-        {
-          width: badgeSize,
-          height: badgeSize,
-          borderRadius: theme.radius.pill,
-          backgroundColor: theme.colors.primaryTint ?? theme.colors.surfaceVariant ?? theme.colors.surface,
-        },
-        compact ? { marginRight: theme.spacing.md } : { marginBottom: theme.spacing.lg },
-      ]}
-    >
-      <Icon color={theme.colors.primary} name={iconName} size={iconSize} />
-    </View>
+    useLottie && LottieComponent ? (
+      <View
+        accessibilityElementsHidden
+        importantForAccessibility="no-hide-descendants"
+        style={[
+          styles.badge,
+          {
+            width: badgeSize,
+            height: badgeSize,
+            borderRadius: theme.radius.pill,
+            backgroundColor: tintColor,
+          },
+          compact ? { marginRight: theme.spacing.md } : { marginBottom: theme.spacing.md },
+        ]}
+      >
+        <LottieComponent
+          source={lottieSource}
+          autoPlay
+          loop
+          style={{ width: badgeSize, height: badgeSize }}
+        />
+      </View>
+    ) : (
+      <AnimatedFarmBadge
+        iconName={iconName}
+        iconSize={iconSize}
+        badgeSize={badgeSize}
+        compact={compact}
+        primaryColor={primaryColor}
+        tintColor={tintColor}
+        borderRadius={theme.radius.pill}
+        marginRight={theme.spacing.md}
+        marginBottom={theme.spacing.md}
+      />
+    )
   ) : null;
 
   const textBlock = (
@@ -120,9 +298,9 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         style={[
           compact ? styles.textStart : styles.textCentered,
           {
-            fontSize: compact ? theme.typography.body : titleStyle.size,
+            fontSize: titleStyle.size,
             lineHeight: titleStyle.lineHeight,
-            fontWeight: theme.weights.semibold,
+            fontWeight: compact ? theme.weights.medium : theme.weights.semibold,
             color: theme.colors.onSurface,
           },
           !compact && { maxWidth: tokens.size.emptyStateTextMaxWidth },
@@ -138,7 +316,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
               fontSize: messageStyle.size,
               lineHeight: messageStyle.lineHeight,
               color: theme.colors.textMuted ?? theme.colors.onSurface,
-              marginTop: compact ? theme.spacing.xs : theme.spacing.sm,
+              marginTop: theme.spacing.xs,
             },
             !compact && { maxWidth: tokens.size.emptyStateTextMaxWidth },
           ]}
@@ -150,10 +328,9 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         <Button
           onPress={action.onPress}
           style={{
-            marginTop: compact ? theme.spacing.sm : theme.spacing.xl,
-            alignSelf: compact ? 'flex-start' : 'center',
-            ...(compact ? {} : { minWidth: tokens.size.emptyStateActionMinWidth, paddingHorizontal: theme.spacing.xl }),
-            borderRadius: theme.radius.pill,
+            marginTop: compact ? theme.spacing.sm : theme.spacing.lg,
+            alignSelf: compact ? 'flex-start' : 'stretch',
+            borderRadius: compact ? theme.radius.pill : (theme.radius.md ?? theme.radius.button),
           }}
           size={compact ? 'sm' : 'md'}
           title={action.label}
@@ -189,7 +366,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
       testID={testID}
       style={[
         styles.container,
-        { paddingVertical: theme.spacing.xxl, paddingHorizontal: theme.spacing.xxl },
+        { paddingVertical: theme.spacing.lg, paddingHorizontal: theme.spacing.xl },
         style,
       ]}
     >
@@ -216,6 +393,24 @@ const styles = StyleSheet.create({
   badge: {
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  haloFill: {
+    position: 'absolute',
+  },
+  soilLine: {
+    position: 'absolute',
+    height: 2,
+    borderRadius: 2,
+    opacity: 0.25,
+  },
+  sunDot: {
+    position: 'absolute',
+    top: 12,
+    right: 14,
+    width: 5,
+    height: 5,
+    borderRadius: 3,
   },
   textCentered: {
     textAlign: 'center',

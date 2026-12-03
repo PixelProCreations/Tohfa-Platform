@@ -5,6 +5,7 @@
  *   GET /invoices/summary          invoice.view_own (BR-30, BR-36)
  *   GET /invoices/{id}             invoice.view_own (BR-16, BR-30, BR-36)
  *   GET /invoices/{id}/download    invoice.view_own (BR-16, BR-30, BR-36)
+ *   POST /admin/invoices           invoice.create (Idempotency-Key required, CLAUDE.md 2.4)
  *
  * Scope is the server's: a Sub Warehouse Admin (`own`) sees the invoices of
  * orders placed at its assigned warehouse, the Main Warehouse Admin (`all`)
@@ -12,8 +13,10 @@
  * the list returns, and 404 (never 403) for any other id (BR-36). No invoice
  * route takes a warehouseId, so this module never sends one (BR-30).
  *
- * There is NO create-invoice route. An invoice is issued by the sale or the
- * order that needs it; this module exports no write.
+ * The one write is createInvoice (POST /admin/invoices): from an existing order
+ * (`orderId`, the server reads the order's lines) or from explicit lines. A
+ * sale or order still issues its own invoice when it completes; this route is
+ * for the case where it has none.
  *
  * The download: the PDF route needs the bearer token, and a PDF viewer opened
  * through Linking never sends it. So getInvoiceDownloadUrl asks for
@@ -30,7 +33,7 @@
 import type { GenericProblemCode, Money, Problem } from '@tohfa/shared-types';
 import { ApiError, NetworkError, getAccessToken, refreshAuthTokens, resolveUrl } from '../../../shell/api/client';
 import type { Page } from '../../../shell/api/pagination';
-import { ADMIN_REQUEST_TIMEOUT_MS, adminGet } from './http';
+import { ADMIN_REQUEST_TIMEOUT_MS, adminGet, adminPost } from './http';
 
 /** docs/openapi.yaml InvoiceType. */
 export type InvoiceType = 'SALE_RETAIL' | 'SALE_B2B' | 'PURCHASE_FARMER' | 'PAYOUT' | 'SUBSCRIPTION';
@@ -130,6 +133,34 @@ export interface InvoiceSummaryDto {
 /** The summary route takes the list's filters, without paging. */
 export type InvoiceSummaryParams = Omit<ListInvoicesParams, 'cursor' | 'limit'>;
 
+/**
+ * docs/openapi.yaml createAdminInvoice request body. The server rejects an
+ * unknown key and requires either `orderId` or at least one line.
+ */
+export interface CreateInvoiceBody {
+  /** Defaults to SALE_RETAIL on the server. */
+  invoiceType?: InvoiceType | undefined;
+  customerId?: string | undefined;
+  farmerId?: string | undefined;
+  /** An order uuid; with no `lines`, the invoice is built from the order's own items. */
+  orderId?: string | undefined;
+  purchaseOrderId?: string | undefined;
+  billTo?: string | undefined;
+  placeOfSupply?: string | undefined;
+  gstInclusive?: boolean | undefined;
+  lines?:
+    | Array<{
+        description: string;
+        hsnCode?: string | undefined;
+        /** The server's schema is a JSON number here (not the kg string the read side returns). */
+        qty: number;
+        /** Money: a decimal string with at most two decimals. */
+        unitPrice: Money;
+        gstRate?: number | undefined;
+      }>
+    | undefined;
+}
+
 /** Every problem code the invoice routes document (401, 403, 404, 422 on a bad query, 500). */
 export const ERROR_CODES: readonly GenericProblemCode[] = [
   'UNAUTHENTICATED',
@@ -170,6 +201,16 @@ export function getInvoiceSummary(params: InvoiceSummaryParams = {}, signal?: Ab
 /** One invoice with its lines; 404 outside the caller's scope (BR-36). */
 export function getInvoice(id: string, signal?: AbortSignal): Promise<InvoiceDetailDto> {
   return adminGet<InvoiceDetailDto>(invoicePath(id), undefined, signal);
+}
+
+/**
+ * Creates an invoice. `idempotencyKey` is required: replaying the same key
+ * returns the invoice the first call made (200 instead of 201) and creates no
+ * second one, so a retry after a dropped response is safe. Use one key per
+ * logical invoice (useIdempotencyKey in api/hooks.ts), not one per tap.
+ */
+export function createInvoice(body: CreateInvoiceBody, idempotencyKey: string, signal?: AbortSignal): Promise<InvoiceDetailDto> {
+  return adminPost<InvoiceDetailDto>('/admin/invoices', body, { idempotencyKey, signal });
 }
 
 /**

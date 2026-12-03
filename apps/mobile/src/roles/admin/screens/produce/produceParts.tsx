@@ -80,7 +80,6 @@ const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
     borderRadius: adminRadius.full,
-    borderWidth: 1,
     paddingHorizontal: adminSpacing.sm,
     paddingVertical: adminSpacing.xs,
     alignItems: 'center',

@@ -761,6 +761,20 @@ describe('Dashboard: counter-offer alert ordering', () => {
     ]);
     expect(sorted.map((l) => l.id)).toEqual(['sooner', 'later', 'garbage']);
   });
+
+  it('soonestPendingCounterOffers(listings, nowMs) excludes expired offers and farmer-initiated counters', () => {
+    const expiredAt = new Date(NOW.getTime() - 60_000).toISOString();
+    const futureAt = new Date(NOW.getTime() + 60_000).toISOString();
+    const result = soonestPendingCounterOffers(
+      [
+        { ...listing('expired', offer({ id: 'o1', expiresAt: expiredAt })), status: 'COUNTER_OFFERED' },
+        { ...listing('farmerOwn', offer({ id: 'o2', offeredBy: 'FARMER', expiresAt: futureAt })), status: 'COUNTER_OFFERED' },
+        { ...listing('activeAdmin', offer({ id: 'o3', offeredBy: 'ADMIN', expiresAt: futureAt })), status: 'COUNTER_OFFERED' },
+      ],
+      NOW.getTime(),
+    );
+    expect(result.map((l) => l.id)).toEqual(['activeAdmin']);
+  });
 });
 
 // ---------------------------------------------------------------------------

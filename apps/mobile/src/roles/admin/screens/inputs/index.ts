@@ -31,7 +31,7 @@ export {
   type AddNewPestScreenProps,
   EditPestScreen,
   type PestItem,
-  SAMPLE_PESTS,
+  mapPestLibraryItem,
 } from './PestLibraryScreen';
 
 export {
@@ -39,7 +39,8 @@ export {
   type ApplicationTreatmentGuidesScreenProps,
   type ApplicationTreatmentGuideItem,
   type TreatmentGuideItem,
-  INITIAL_TREATMENT_GUIDES,
+  TREATMENT_GUIDES_MODULE,
+  toTreatmentGuideItem,
 } from './ApplicationTreatmentGuidesScreen';
 
 export {

@@ -13,7 +13,7 @@
  * Strictly adheres to admin theme tokens (adminColors, adminRadius, adminSpacing, adminType).
  * No raw hex or rgba color literals.
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -54,63 +54,83 @@ import {
   WalletButton,
   WalletScreen,
 } from '../wallet-cashtopup/WalletParts';
+import { useAdminMutation, useAdminQuery } from '../../../api/hooks';
+import {
+  createPlatformAccount,
+  listPlatformAccounts,
+  updatePlatformAccount,
+  type CreatePlatformAccountDto,
+  type PlatformAccountType,
+  type PlatformBankAccountView,
+  type UpdatePlatformAccountDto,
+} from '../../../api/platformAccounts';
+import { adminKeys } from '../../../api/queryKeys';
+import { formatAdminDay, formatAdminTime } from '../../../utils/datetime';
+import { AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 
 // ─── Types & Models ──────────────────────────────────────────────────────────
+
+export type TohfaAccountTypeLabel = 'Savings Account' | 'Current Account' | 'Escrow Account';
 
 export interface TohfaBankAccount {
   id: string;
   bankName: string;
   accountHolderName: string;
+  /** Always the server's masked form (`****1234`); the full number is only ever sent on create. */
   accountNumber: string;
   ifscCode: string;
   branch: string;
-  accountType: 'Savings Account' | 'Current Account';
+  accountType: TohfaAccountTypeLabel;
   isPrimary: boolean;
   status: 'Verified' | 'Pending Verification';
   addedOn: string;
   verifiedOn?: string;
 }
 
-const INITIAL_ACCOUNTS: TohfaBankAccount[] = [
-  {
-    id: 'bank-1',
-    bankName: 'HDFC Bank',
-    accountHolderName: 'TOHFA Farming Pvt Ltd.',
-    accountNumber: '50200012340123',
-    ifscCode: 'HDFC0001234',
-    branch: 'Ooty, TN',
-    accountType: 'Current Account',
-    isPrimary: true,
-    status: 'Verified',
-    addedOn: '12 Nov 2026, 10:24 AM',
-    verifiedOn: '12 Nov 2026, 03:14 PM',
-  },
-  {
-    id: 'bank-2',
-    bankName: 'State Bank of India',
-    accountHolderName: 'TOHFA Farming Pvt Ltd.',
-    accountNumber: '30489201940123',
-    ifscCode: 'SBIN0001234',
-    branch: 'Coimbatore Main, TN',
-    accountType: 'Current Account',
-    isPrimary: false,
-    status: 'Verified',
-    addedOn: '05 Oct 2026, 11:30 AM',
-    verifiedOn: '06 Oct 2026, 02:15 PM',
-  },
-  {
-    id: 'bank-3',
-    bankName: 'ICICI Bank',
-    accountHolderName: 'TOHFA Farming Pvt Ltd.',
-    accountNumber: '001105020123',
-    ifscCode: 'SBIN0001234',
-    branch: 'Nilgiris, TN',
-    accountType: 'Current Account',
-    isPrimary: false,
-    status: 'Pending Verification',
-    addedOn: '18 Nov 2026, 04:45 PM',
-  },
-];
+/** Query-key module for GET /admin/platform-accounts; writes invalidate this prefix. */
+const PLATFORM_ACCOUNTS_MODULE = 'platform-accounts';
+const PLATFORM_ACCOUNTS_KEY = adminKeys.scoped(PLATFORM_ACCOUNTS_MODULE, undefined);
+
+const ACCOUNT_TYPE_LABEL: Record<PlatformAccountType, TohfaAccountTypeLabel> = {
+  CURRENT: 'Current Account',
+  SAVINGS: 'Savings Account',
+  ESCROW: 'Escrow Account',
+};
+
+function formAccountTypeToApi(label: TohfaAccountTypeLabel): PlatformAccountType {
+  if (label === 'Savings Account') return 'SAVINGS';
+  if (label === 'Escrow Account') return 'ESCROW';
+  return 'CURRENT';
+}
+
+function formatAddedOn(iso: string): string {
+  const day = formatAdminDay(iso);
+  return day === '' ? iso : `${day}, ${formatAdminTime(iso)}`;
+}
+
+/**
+ * PlatformBankAccountView to the screen's model. The API has no verification
+ * workflow, so `isActive` stands in for it (active = Verified); the screen
+ * only lists active accounts, see `accounts` below.
+ */
+export function mapPlatformAccount(view: PlatformBankAccountView): TohfaBankAccount {
+  return {
+    id: view.id,
+    bankName: view.bankName,
+    accountHolderName: view.accountName,
+    accountNumber: view.accountNumberMasked,
+    ifscCode: view.ifscCode,
+    branch: view.branch ?? '',
+    accountType: ACCOUNT_TYPE_LABEL[view.accountType],
+    isPrimary: view.isPrimary,
+    status: view.isActive ? 'Verified' : 'Pending Verification',
+    addedOn: formatAddedOn(view.createdAt),
+  };
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error && error.message !== '' ? error.message : 'Something went wrong. Please try again.';
+}
 
 const POPULAR_BANKS = [
   'HDFC Bank',
@@ -239,7 +259,20 @@ export interface TohfaBankAccountManagementScreenProps {
 }
 
 export function TohfaBankAccountManagementScreen({ onBack }: TohfaBankAccountManagementScreenProps) {
-  const [accounts, setAccounts] = useState<TohfaBankAccount[]>(INITIAL_ACCOUNTS);
+  const accountsQuery = useAdminQuery(PLATFORM_ACCOUNTS_KEY, (signal) => listPlatformAccounts(signal));
+  // Remove = PATCH isActive:false, and the list endpoint still returns those rows, so hide them here.
+  const accounts = useMemo<TohfaBankAccount[]>(
+    () => (accountsQuery.data?.items ?? []).filter((a) => a.isActive).map(mapPlatformAccount),
+    [accountsQuery.data],
+  );
+  const createMutation = useAdminMutation<CreatePlatformAccountDto, PlatformBankAccountView>({
+    mutationFn: (body) => createPlatformAccount(body),
+    invalidates: [adminKeys.module(PLATFORM_ACCOUNTS_MODULE)],
+  });
+  const updateMutation = useAdminMutation<{ id: string; body: UpdatePlatformAccountDto }, PlatformBankAccountView>({
+    mutationFn: ({ id, body }) => updatePlatformAccount(id, body),
+    invalidates: [adminKeys.module(PLATFORM_ACCOUNTS_MODULE)],
+  });
   const [activeScreen, setActiveScreen] = useState<'hub' | 'add' | 'edit' | 'details'>('hub');
   const [selectedAccountId, setSelectedAccountId] = useState<string | null>(null);
 
@@ -260,7 +293,7 @@ export function TohfaBankAccountManagementScreen({ onBack }: TohfaBankAccountMan
   const [formAccountNumber, setFormAccountNumber] = useState('');
   const [formConfirmAccountNumber, setFormConfirmAccountNumber] = useState('');
   const [formIfscCode, setFormIfscCode] = useState('');
-  const [formAccountType, setFormAccountType] = useState<'Savings Account' | 'Current Account'>('Current Account');
+  const [formAccountType, setFormAccountType] = useState<TohfaAccountTypeLabel>('Current Account');
   const [formBranch, setFormBranch] = useState('Ooty Main Branch, TN');
 
   const selectedAccount = accounts.find((a) => a.id === selectedAccountId) ?? accounts[0];
@@ -368,66 +401,68 @@ export function TohfaBankAccountManagementScreen({ onBack }: TohfaBankAccountMan
     }
 
     if (activeScreen === 'add') {
-      const newAcc: TohfaBankAccount = {
-        id: `bank-${Date.now()}`,
+      if (createMutation.isPending) return;
+      const branch = formBranch.trim();
+      const body: CreatePlatformAccountDto = {
+        accountName: formAccountHolder.trim(),
         bankName: formBankName.trim(),
-        accountHolderName: formAccountHolder.trim(),
         accountNumber: formAccountNumber.trim(),
         ifscCode: formIfscCode.trim().toUpperCase(),
-        branch: formBranch || 'Main Commercial Branch, TN',
-        accountType: formAccountType,
+        accountType: formAccountTypeToApi(formAccountType),
         isPrimary: accounts.length === 0,
-        status: 'Pending Verification',
-        addedOn: 'Today, Just Now',
+        ...(branch === '' ? {} : { branch }),
       };
-      setAccounts((prev) => [...prev, newAcc]);
-      setSelectedAccountId(newAcc.id);
-      setShowSuccessModal(true);
+      createMutation.mutate(body, {
+        onSuccess: (created) => {
+          setSelectedAccountId(created.id);
+          setShowSuccessModal(true);
+        },
+        onError: (error) => Alert.alert('Could not add bank account', errorMessage(error)),
+      });
     } else if (activeScreen === 'edit' && selectedAccountId) {
-      setAccounts((prev) =>
-        prev.map((acc) =>
-          acc.id === selectedAccountId
-            ? {
-                ...acc,
-                bankName: formBankName.trim(),
-                accountHolderName: formAccountHolder.trim(),
-                accountNumber: formAccountNumber.trim(),
-                ifscCode: formIfscCode.trim().toUpperCase(),
-                branch: formBranch,
-                accountType: formAccountType,
-              }
-            : acc,
-        ),
+      // PATCH /admin/platform-accounts/{id} only accepts isActive, isPrimary and purpose, so bank
+      // details cannot be changed once an account exists.
+      Alert.alert(
+        'Details cannot be edited',
+        'Bank details cannot be changed after an account is added. Remove this account and add it again with the correct details.',
       );
-      Alert.alert('Success', 'Bank details have been updated successfully.');
-      setActiveScreen('hub');
     }
   };
 
   const handleConfirmMakePrimary = () => {
-    if (!selectedAccountId) return;
-    setAccounts((prev) =>
-      prev.map((acc) => ({
-        ...acc,
-        isPrimary: acc.id === selectedAccountId,
-      })),
+    if (!selectedAccountId || updateMutation.isPending) return;
+    updateMutation.mutate(
+      { id: selectedAccountId, body: { isPrimary: true } },
+      {
+        onSuccess: () => {
+          setShowMakePrimaryModal(false);
+          Alert.alert('Primary Account Updated', `${selectedAccount?.bankName ?? 'Bank'} is now set as the Primary Account.`);
+        },
+        onError: (error) => Alert.alert('Could not update primary account', errorMessage(error)),
+      },
     );
-    setShowMakePrimaryModal(false);
-    Alert.alert('Primary Account Updated', `${selectedAccount?.bankName ?? 'Bank'} is now set as the Primary Account.`);
   };
 
   const handleConfirmRemove = () => {
-    if (!selectedAccountId || !selectedAccount) return;
+    if (!selectedAccountId || !selectedAccount || updateMutation.isPending) return;
     if (selectedAccount.isPrimary && accounts.length > 1) {
       Alert.alert('Cannot Remove Primary Account', 'Please set another bank account as Primary before removing this account.');
       return;
     }
-    setAccounts((prev) => prev.filter((acc) => acc.id !== selectedAccountId));
-    setShowRemoveModal(false);
-    if (activeScreen === 'details') {
-      setActiveScreen('hub');
-    }
-    Alert.alert('Account Removed', `${selectedAccount.bankName} account has been removed.`);
+    const removedName = selectedAccount.bankName;
+    updateMutation.mutate(
+      { id: selectedAccountId, body: { isActive: false } },
+      {
+        onSuccess: () => {
+          setShowRemoveModal(false);
+          if (activeScreen === 'details') {
+            setActiveScreen('hub');
+          }
+          Alert.alert('Account Removed', `${removedName} account has been removed.`);
+        },
+        onError: (error) => Alert.alert('Could not remove account', errorMessage(error)),
+      },
+    );
   };
 
   const handleCopyIfsc = (ifsc: string) => {
@@ -576,7 +611,7 @@ export function TohfaBankAccountManagementScreen({ onBack }: TohfaBankAccountMan
                   <CheckmarkIcon size={16} color={adminColors.success.text} />
                   <Text style={styles.dateLabel}>Verified On</Text>
                 </View>
-                <Text style={styles.dateValue}>{selectedAccount.verifiedOn ?? 'Under Review'}</Text>
+                <Text style={styles.dateValue}>{selectedAccount.verifiedOn ?? (selectedAccount.status === 'Verified' ? '-' : 'Under Review')}</Text>
               </View>
             </View>
           </Card>
@@ -848,6 +883,21 @@ export function TohfaBankAccountManagementScreen({ onBack }: TohfaBankAccountMan
   }
 
   // ─── View 3: Bank Account Management Hub (M16-S10) ──────────────────────────
+
+  if (accountsQuery.isLoading) {
+    return (
+      <WalletScreen title="Bank Account Management" subtitle="Super Admin · Payout & Bank Accounts" onBack={onBack}>
+        <AdminLoadingState />
+      </WalletScreen>
+    );
+  }
+  if (accountsQuery.data === undefined) {
+    return (
+      <WalletScreen title="Bank Account Management" subtitle="Super Admin · Payout & Bank Accounts" onBack={onBack}>
+        <AdminErrorState error={accountsQuery.error} onRetry={() => void accountsQuery.refetch()} />
+      </WalletScreen>
+    );
+  }
 
   return (
     <WalletScreen

@@ -6,7 +6,7 @@
  * adminType style / spacing token.
  */
 import { StyleSheet } from 'react-native';
-import { ADMIN_BUTTON_HEIGHT, adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
+import { ADMIN_BUTTON_HEIGHT, adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
 
 export const homeStyles = StyleSheet.create({
   root: {
@@ -27,7 +27,7 @@ export const homeStyles = StyleSheet.create({
   },
   saHeader: {
     backgroundColor: adminColors.brand,
-    paddingHorizontal: adminSpacing.lg,
+    paddingHorizontal: adminSpacing.md,
     paddingTop: adminSpacing.sm,
     paddingBottom: adminSpacing.smMd,
     flexDirection: 'row',
@@ -47,7 +47,7 @@ export const homeStyles = StyleSheet.create({
     width: adminSpacing.xxl + adminSpacing.xs,
     height: adminSpacing.xxl + adminSpacing.xs,
     borderRadius: adminRadius.full,
-    backgroundColor: adminColors.brandTint,
+    backgroundColor: adminOverlay.whitePill,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -109,7 +109,6 @@ export const homeStyles = StyleSheet.create({
     color: adminColors.muted,
   },
   badge: {
-    borderWidth: 1,
     borderRadius: adminRadius.full,
     paddingHorizontal: adminSpacing.sm,
     paddingVertical: adminSpacing.xs / 2,
@@ -193,7 +192,7 @@ export const homeStyles = StyleSheet.create({
   saPrimaryBtn: {
     backgroundColor: adminColors.brand,
     height: ADMIN_BUTTON_HEIGHT,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.lg,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: adminSpacing.smMd,
@@ -206,7 +205,7 @@ export const homeStyles = StyleSheet.create({
   saSecondaryBtn: {
     backgroundColor: adminColors.card,
     height: ADMIN_BUTTON_HEIGHT,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.lg,
     borderWidth: 1.5,
     borderColor: adminColors.brand,
     flexDirection: 'row',

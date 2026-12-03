@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  Alert,
   FlatList,
   Modal,
   ScrollView,
@@ -19,9 +20,12 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
+import { useAdminMutation } from '../../api/hooks';
+import { createTreatmentGuide, type TreatmentMethod } from '../../api/pestLibrary';
+import { adminKeys } from '../../api/queryKeys';
 import {
   type ApplicationTreatmentGuideItem,
-  INITIAL_TREATMENT_GUIDES,
+  TREATMENT_GUIDES_MODULE,
 } from './ApplicationTreatmentGuidesScreen';
 import {
   BackArrowIcon,
@@ -92,65 +96,66 @@ export function AddNewGuideScreen({
     setShowPicker(true);
   };
 
-  const handleSave = () => {
-    if (isEditing && initialGuide) {
-      if ('title' in initialGuide) {
-        initialGuide.title = guideTitle.trim() || initialGuide.title;
-        initialGuide.guideType = (guideType as 'Input Application' | 'Pest Treatment') || initialGuide.guideType;
-        initialGuide.linkedItem = linkedInput || linkedPestDisease || initialGuide.linkedItem;
-        initialGuide.crops = applicableCrops || initialGuide.crops;
+  const createGuide = useAdminMutation({
+    mutationFn: createTreatmentGuide,
+    invalidates: [adminKeys.module(TREATMENT_GUIDES_MODULE)],
+  });
 
-        const idx = INITIAL_TREATMENT_GUIDES.findIndex((g) => g.id === initialGuide.id);
-        if (idx !== -1) {
-          INITIAL_TREATMENT_GUIDES[idx] = { ...initialGuide };
-        }
-      }
+  const handleSave = async () => {
+    // The API has no update endpoint for treatment guides yet (GET/POST only), so
+    // an edit cannot be persisted. Say so rather than silently dropping it.
+    if (isEditing) {
+      Alert.alert('Editing not available', 'Existing guides cannot be edited yet.');
+      return;
+    }
+
+    const title = guideTitle.trim();
+    if (title.length < 2 || !guideType || instructions.trim().length < 3) {
+      Alert.alert('Missing details', 'Guide title, guide type and instructions are required.');
+      return;
+    }
+
+    const dosageText = [dosage.trim(), unit.trim()].filter(Boolean).join(' ');
+    const steps = [
+      applicationMethod.trim() && `Method: ${applicationMethod.trim()}`,
+      timingFrequency.trim() && `Timing: ${timingFrequency.trim()}`,
+    ].filter((v): v is string => Boolean(v));
+    const safety = [precautions.trim(), restrictions.trim()].filter(Boolean).join('\n');
+
+    try {
+      const created = await createGuide.mutateAsync({
+        title,
+        method: (guideType.toLowerCase().replace(/ /g, '_') || 'organic') as TreatmentMethod,
+        summary: instructions.trim(),
+        ...(applicableCrops ? { cropName: applicableCrops } : {}),
+        ...(dosageText ? { dosage: dosageText } : {}),
+        ...(steps.length > 0 ? { applicationSteps: steps } : {}),
+        ...(safety ? { safetyNotes: safety } : {}),
+      });
+
       const draft: ApplicationGuideDraft = {
-        id: (initialGuide && 'id' in initialGuide && initialGuide.id) ? initialGuide.id : ('GUIDE-' + Date.now()),
-        guideTitle: guideTitle.trim() || 'Application Guide',
-        guideType: guideType || 'Input Application',
-        linkedInput: linkedInput || '',
-        linkedPestDisease: linkedPestDisease || '',
-        applicableCrops: applicableCrops || '',
-        growingStage: growingStage || '',
-        applicationMethod: applicationMethod || '',
-        instructions: instructions || '',
-        dosage: dosage || '',
-        unit: unit || '',
-        timingFrequency: timingFrequency || '',
-        precautions: precautions || '',
-        restrictions: restrictions || '',
+        id: created.id,
+        guideTitle: created.title,
+        guideType,
+        linkedInput,
+        linkedPestDisease,
+        applicableCrops,
+        growingStage,
+        applicationMethod,
+        instructions,
+        dosage,
+        unit,
+        timingFrequency,
+        precautions,
+        restrictions,
       };
-
       if (onSave) {
         onSave(draft);
       } else {
         onBack();
       }
-      return;
-    }
-
-    const draft: ApplicationGuideDraft = {
-      id: `GD-${Math.floor(1000 + Math.random() * 9000)}`,
-      guideTitle: guideTitle.trim() || 'New Application Guide',
-      guideType: guideType || 'Preventive',
-      linkedInput: linkedInput || 'Neem Oil Concentrate',
-      linkedPestDisease: linkedPestDisease || 'Late Blight (Tomato)',
-      applicableCrops: applicableCrops || 'Tomato, Potato',
-      growingStage: growingStage || 'Vegetative stage',
-      applicationMethod: applicationMethod || 'Foliar spray',
-      instructions: instructions || 'Apply thoroughly on upper and lower leaf surfaces.',
-      dosage: dosage || '5',
-      unit: unit || 'mL/L',
-      timingFrequency: timingFrequency || 'Every 7-10 days, early morning',
-      precautions: precautions || 'Wear protective mask and gloves.',
-      restrictions: restrictions || 'Do not spray during peak noon heat.',
-    };
-
-    if (onSave) {
-      onSave(draft);
-    } else {
-      onBack();
+    } catch {
+      Alert.alert('Could not save guide', 'Check your connection and try again.');
     }
   };
 
@@ -423,7 +428,8 @@ export function AddNewGuideScreen({
 
         <TouchableOpacity
           style={styles.saveBtn}
-          onPress={handleSave}
+          onPress={() => void handleSave()}
+          disabled={createGuide.isPending}
           activeOpacity={0.85}
         >
           <Text style={styles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save Guide'}</Text>

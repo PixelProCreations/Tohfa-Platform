@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   KeyboardAvoidingView,
   Platform,
   ScrollView,
@@ -12,7 +13,9 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { GroupItem } from './GroupsScreen';
+import { t } from '../../../../i18n/farmer';
 import { colors, authPalette as P, typography } from '../../theme';
+import { getGroup, type LearningGroupDto } from '../../api/learning';
 import { LEARNING_MESSAGE_MAX_LENGTH, messageError } from './learningValidation';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
@@ -143,45 +146,19 @@ export interface FeedPost {
   isSelf?: boolean;
 }
 
-const DEFAULT_POSTS: FeedPost[] = [
-  {
-    id: 'post-1',
-    authorName: 'You',
-    authorInitials: 'You',
-    avatarBg: P.greenDeep1,
-    date: '20 Jul 2026',
-    body: 'Anyone else seeing early carrot fly this season? Zone A beds got hit despite the neem spray.',
-    commentsCount: 0,
-    isSelf: true,
-  },
-  {
-    id: 'post-2',
-    authorName: 'Muthu K.',
-    authorInitials: 'MK',
-    avatarBg: P.brownDeep3,
-    date: '19 Jul 2026',
-    body: 'Raised beds to ₹40/kg at the Ooty mandi today. Grade 1 moving fast — list early.',
-    commentsCount: 6,
-  },
-  {
-    id: 'post-3',
-    authorName: 'Ravi S.',
-    authorInitials: 'RS',
-    avatarBg: P.twBlue800,
-    date: '17 Jul 2026',
-    body: 'Sharing the jeevamrut schedule that worked for my terraces last cycle. Happy to walk anyone through the ratio adjustments during heavy rainfall.',
-    commentsCount: 4,
-  },
-];
-
-const DEFAULT_GROUP: GroupItem = {
-  id: 'grp-1',
-  name: 'Ooty Carrot Growers',
-  membersCount: 128,
+/**
+ * Shown only when the screen is opened without a `group` prop. Nothing here is
+ * a real group: the name is an em-dash and the counts are zero, so a missing
+ * prop can never be mistaken for a group the farmer belongs to.
+ */
+const PLACEHOLDER_GROUP: GroupItem = {
+  id: '',
+  name: '—',
+  membersCount: 0,
   iconType: 'users',
   iconBg: P.lightGreen,
   iconColor: P.greenDeep1,
-  isJoined: true,
+  isJoined: false,
 };
 
 interface GroupDetailScreenProps {
@@ -190,14 +167,46 @@ interface GroupDetailScreenProps {
 }
 
 export function GroupDetailScreen({
-  group = DEFAULT_GROUP,
+  group = PLACEHOLDER_GROUP,
   onBack,
 }: GroupDetailScreenProps): React.JSX.Element {
-  const [currentGroup] = useState<GroupItem>(group ?? DEFAULT_GROUP);
-  const [isJoined, setIsJoined] = useState(group?.isJoined ?? true);
-  const [membersCount, setMembersCount] = useState(group?.membersCount ?? 128);
+  const currentGroup = group;
+  const groupId = group.id;
+  // Fresh server detail (description, memberCount, isJoined); the prop is the list-row snapshot.
+  const [detail, setDetail] = useState<LearningGroupDto | null>(null);
+  const [detailLoading, setDetailLoading] = useState<boolean>(groupId !== '');
+  const [isJoined, setIsJoined] = useState(group.isJoined);
+  const [membersCount, setMembersCount] = useState(group.membersCount);
   const [newPostText, setNewPostText] = useState('');
-  const [feedPosts, setFeedPosts] = useState<FeedPost[]>(DEFAULT_POSTS);
+  // No group-feed endpoint exists under /farmers/me/learning/groups/*, so the
+  // feed starts empty; it only holds what the farmer posts in this session.
+  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
+
+  useEffect(() => {
+    if (groupId === '') {
+      setDetailLoading(false);
+      return undefined;
+    }
+    const controller = new AbortController();
+    setDetailLoading(true);
+    getGroup(groupId, controller.signal)
+      .then((dto) => {
+        if (controller.signal.aborted) return;
+        setDetail(dto);
+        setMembersCount(dto.memberCount);
+        setIsJoined(dto.isJoined);
+      })
+      .catch(() => {
+        // Keep the list-row snapshot from the prop; description just stays '—'.
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setDetailLoading(false);
+      });
+    return () => controller.abort();
+  }, [groupId]);
+
+  const groupName = detail?.name ?? currentGroup.name;
+  const groupDescription = detail?.description ? detail.description : '—';
 
   const toggleJoinStatus = () => {
     if (isJoined) {
@@ -279,14 +288,18 @@ export function GroupDetailScreen({
                 {renderGroupIcon()}
               </View>
               <View style={styles.groupTitleWrap}>
-                <Text style={styles.groupName}>{currentGroup.name}</Text>
-                <Text style={styles.groupMembers}>{membersCount} members</Text>
+                <Text style={styles.groupName}>{groupName}</Text>
+                <Text style={styles.groupMembers}>
+                  {t('farmer.learning.group.membersCount', { count: membersCount })}
+                </Text>
               </View>
             </View>
 
-            <Text style={styles.groupDescription}>
-              Carrot farmers across the Ooty belt swapping notes on beds, pests, irrigation, and market timing.
-            </Text>
+            {detailLoading ? (
+              <ActivityIndicator size="small" color={P.greenDeep1} style={styles.descriptionLoader} />
+            ) : (
+              <Text style={styles.groupDescription}>{groupDescription}</Text>
+            )}
 
             {/* Leave / Join Group Button */}
             <TouchableOpacity
@@ -336,6 +349,12 @@ export function GroupDetailScreen({
           <Text style={styles.sectionHeaderTitle}>GROUP FEED</Text>
 
           {/* ── Posts List ── */}
+          {feedPosts.length === 0 && (
+            <View style={styles.emptyPosts}>
+              <Text style={styles.emptyPostsTitle}>{t('farmer.learning.group.postsEmpty')}</Text>
+              <Text style={styles.emptyPostsHint}>{t('farmer.learning.group.postsEmptyHint')}</Text>
+            </View>
+          )}
           {feedPosts.map((post) => (
             <View
               key={post.id}
@@ -474,6 +493,27 @@ const styles = StyleSheet.create({
     color: P.twGray600,
     lineHeight: 19,
     marginBottom: 14,
+  },
+  descriptionLoader: {
+    alignSelf: 'flex-start',
+    marginBottom: 14,
+  },
+  emptyPosts: {
+    alignItems: 'center',
+    paddingVertical: 24,
+    paddingHorizontal: 16,
+  },
+  emptyPostsTitle: {
+    fontSize: typography.bodyLarge,
+    fontWeight: '800',
+    color: colors.textDark,
+    textAlign: 'center',
+  },
+  emptyPostsHint: {
+    fontSize: typography.body,
+    color: P.greyMid1,
+    textAlign: 'center',
+    marginTop: 4,
   },
   leaveGroupButton: {
     flexDirection: 'row',

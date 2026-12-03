@@ -21,10 +21,11 @@ import type { Executor } from '../../db/pool.js';
 import { aScope, databaseReady, describeIfDatabase, IDS, newId } from '../../test/factories.js';
 import { createWarehousesService } from './warehouses.service.js';
 
-/** The documented Warehouse keys (openapi `Warehouse`), now with staffCount. */
+/** The documented Warehouse keys (openapi `Warehouse`), now with staffCount and Batch J additions. */
 const WAREHOUSE_KEYS = [
-  'address', 'capacityKg', 'city', 'code', 'contactPhone', 'createdAt', 'id', 'isActive', 'isMarketDayVenue', 'latitude',
-  'longitude', 'marketDayOfWeek', 'name', 'operatingHours', 'pincode', 'staffCount', 'type',
+  'address', 'assignedAdminId', 'capacityKg', 'city', 'code', 'contactPhone', 'createdAt', 'id', 'isActive',
+  'isMarketDayVenue', 'latitude', 'longitude', 'marketDayOfWeek', 'name', 'occupancyPercent', 'operatingHours',
+  'pincode', 'region', 'staffCount', 'type',
 ].sort();
 
 

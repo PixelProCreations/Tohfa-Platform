@@ -68,7 +68,7 @@
   "wiringFarmers.produce.status.GROWING": "Growing",
   "wiringFarmers.produce.status.HARVESTED": "Harvested",
   "wiringFarmers.produce.status.FAILED": "Failed",
-  "wiringFarmers.produce.filtersUnavailable": "These filters are not available yet.",
+  "wiringFarmers.produce.filtersUnavailable": "Season and Growth stage filters are not available yet.",
   "wiringFarmers.produce.history.header": "Crop History & Records",
   "wiringFarmers.produce.history.search": "Search common or scientific name",
   "wiringFarmers.produce.history.compare": "Compare ({{count}})",

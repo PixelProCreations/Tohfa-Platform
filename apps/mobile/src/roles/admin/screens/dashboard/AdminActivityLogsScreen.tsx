@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   StyleSheet,
   Text,
@@ -12,7 +13,10 @@ import {
   AdminBackChevronIcon,
 } from './CreateAdminAccountScreen';
 import { t } from '../../i18n';
-import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { AdminEmptyState, AdminErrorState } from '../warehouse/shared/AsyncStates';
+import { useAdminQuery } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
+import { listAuditLog, type AuditLogEntryDto } from '../../api/auditLog';
 
 export interface AdminActivityEntry {
   id: string;
@@ -22,67 +26,66 @@ export interface AdminActivityEntry {
   timestamp: string;
   ipAddress: string;
   device: string;
-  category: 'AUTH' | 'KYC' | 'CONFIG' | 'PAYOUT' | 'WAREHOUSE';
+  category: 'AUTH' | 'KYC' | 'CONFIG' | 'PAYOUT' | 'WAREHOUSE' | 'SALES' | 'LISTING' | 'CUSTOMER' | 'PRODUCE';
   details: string;
 }
 
-const MOCK_ACTIVITY: AdminActivityEntry[] = [
-  {
-    id: 'log-1',
-    adminName: 'Rajesh Kumar',
-    adminRole: 'SA',
-    actionTitle: 'Dual-Approval Signed: ₹45,200',
-    timestamp: 'Today, 10:42 AM',
-    ipAddress: '103.14.120.4',
-    device: 'iPhone 15 Pro (Admin App)',
-    category: 'PAYOUT',
-    details: 'Signed off Tier-2 batch payout for 3 organic carrot farmers in Kotagiri zone.',
-  },
-  {
-    id: 'log-2',
-    adminName: 'Anitha Raghavan',
-    adminRole: 'TA',
-    actionTitle: 'Farmer KYC Verified & Approved',
-    timestamp: 'Today, 09:15 AM',
-    ipAddress: '103.14.120.18',
-    device: 'Pixel 8 (Admin App)',
-    category: 'KYC',
-    details: 'Verified PGS-India Organic scope certificate for Ramanathan K (Farm #2041).',
-  },
-  {
-    id: 'log-3',
-    adminName: 'Rajesh Kumar',
-    adminRole: 'SA',
-    actionTitle: 'Channel Quota Updated',
-    timestamp: 'Yesterday, 06:20 PM',
-    ipAddress: '103.14.120.4',
-    device: 'Web Console',
-    category: 'CONFIG',
-    details: 'Updated reserve buffer from 8% to 10% for weekend tourist demand surge in Ooty.',
-  },
-  {
-    id: 'log-4',
-    adminName: 'Prakash Velu',
-    adminRole: 'SW',
-    actionTitle: 'QR Batch Dispatch Recorded',
-    timestamp: 'Yesterday, 03:30 PM',
-    ipAddress: '103.14.120.91',
-    device: 'Zebra TC26 Handheld',
-    category: 'WAREHOUSE',
-    details: 'Scanned 14 crates of Nilgiri Tea (Grade A, 280kg total) for Main Hub transport.',
-  },
-  {
-    id: 'log-5',
-    adminName: 'Suresh Mani',
-    adminRole: 'TA',
-    actionTitle: 'Admin Account Request Submitted',
-    timestamp: 'Yesterday, 04:15 PM',
-    ipAddress: '103.14.120.22',
-    device: 'Galaxy S23 (Admin App)',
-    category: 'AUTH',
-    details: 'Requested Sub Warehouse Admin account creation for Ravi Chandran (Coonoor Hub).',
-  },
-];
+/** Fixed page size for the audit feed; the category pills filter client-side over it. */
+const AUDIT_PAGE_SIZE = 100;
+const ACTIVITY_MODULE = 'auditLog';
+
+type ActivityCategory = AdminActivityEntry['category'];
+
+/**
+ * The audit log has no "category" column; derive one from the entity type and
+ * the action so the existing pills keep working. Anything unrecognised is AUTH
+ * only for auth-ish rows, otherwise CONFIG (the catch-all for admin changes).
+ */
+function categoryFor(entry: AuditLogEntryDto): ActivityCategory {
+  const key = `${entry.entityType} ${entry.action}`.toLowerCase();
+  if (/order|sale|cart|invoice|billing/.test(key)) return 'SALES';
+  if (/listing|counter.?offer|pricing|fair.?price|retail.?price/.test(key)) return 'LISTING';
+  if (/customer/.test(key)) return 'CUSTOMER';
+  if (/crop|pest|treatment|diary|harvest/.test(key)) return 'PRODUCE';
+  if (/payout|wallet|settlement|payment|finance/.test(key)) return 'PAYOUT';
+  if (/farmer|certification|kyc|application/.test(key)) return 'KYC';
+  if (/warehouse|stock|inventory|dispatch|grn|goods/.test(key)) return 'WAREHOUSE';
+  if (/auth|login|user|oauth|role|session|otp/.test(key)) return 'AUTH';
+  return 'CONFIG';
+}
+
+function formatTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+}
+
+function humanize(code: string): string {
+  const text = code.replace(/[._-]+/g, ' ').trim();
+  return text.length > 0 ? text.charAt(0).toUpperCase() + text.slice(1) : code;
+}
+
+/** AuditLogEntryDto (docs/openapi.yaml AuditLogEntry) → the card's view model. */
+function toActivityEntry(entry: AuditLogEntryDto): AdminActivityEntry {
+  const target = entry.entityId ? `${entry.entityType} ${entry.entityId}` : entry.entityType;
+  const changed = entry.changedFields && entry.changedFields.length > 0 ? ` Changed: ${entry.changedFields.join(', ')}.` : '';
+  const outcome = entry.outcome === 'ALLOWED' ? '' : ` (${entry.outcome})`;
+  // The API returns the actor id, not a display name; show the actor kind for
+  // system/job rows and a short id for people.
+  const adminName =
+    entry.actorType === 'USER' && entry.actorId ? entry.actorId.slice(0, 8) : humanize(entry.actorType.toLowerCase());
+  return {
+    id: entry.id,
+    adminName,
+    adminRole: entry.actorRole ?? entry.actorType,
+    actionTitle: `${humanize(entry.action)}${outcome}`,
+    timestamp: formatTimestamp(entry.at),
+    ipAddress: entry.ip ?? '—',
+    device: '',
+    category: categoryFor(entry),
+    details: `${target}.${changed}`,
+  };
+}
 
 export interface AdminActivityLogsScreenProps {
   adminId?: string | undefined;
@@ -92,14 +95,29 @@ export interface AdminActivityLogsScreenProps {
 export function AdminActivityLogsScreen({ onBack }: AdminActivityLogsScreenProps) {
   const [selectedCat, setSelectedCat] = useState<string>('ALL');
 
-  const categories = ['ALL', 'PAYOUT', 'KYC', 'CONFIG', 'WAREHOUSE', 'AUTH'];
+  const categories = ['ALL', 'SALES', 'LISTING', 'CUSTOMER', 'PRODUCE', 'PAYOUT', 'KYC', 'CONFIG', 'WAREHOUSE', 'AUTH'];
 
-  const filteredLogs = MOCK_ACTIVITY.filter(
+  const query = useAdminQuery(
+    adminKeys.scoped(ACTIVITY_MODULE, undefined, { limit: AUDIT_PAGE_SIZE }),
+    (signal) => listAuditLog({ limit: AUDIT_PAGE_SIZE }, signal),
+  );
+
+  const logs = useMemo(() => (query.data?.items ?? []).map(toActivityEntry), [query.data]);
+
+  const filteredLogs = logs.filter(
     (l) => selectedCat === 'ALL' || l.category === selectedCat
   );
 
   const getCategoryColor = (cat: string) => {
     switch (cat) {
+      case 'SALES':
+        return { bg: '#DBEAFE', text: '#1E40AF' };
+      case 'LISTING':
+        return { bg: '#D1FAE5', text: '#065F46' };
+      case 'CUSTOMER':
+        return { bg: '#EDE9FE', text: '#6D28D9' };
+      case 'PRODUCE':
+        return { bg: '#CCFBF1', text: '#0F766E' };
       case 'PAYOUT':
         return { bg: '#FEF3C7', text: '#B45309' };
       case 'KYC':
@@ -165,6 +183,13 @@ export function AdminActivityLogsScreen({ onBack }: AdminActivityLogsScreenProps
       </View>
 
       {/* Logs Feed */}
+      {query.isLoading ? (
+        <View style={styles.stateWrap}>
+          <ActivityIndicator size="large" color={ADMIN_PALETTE.primaryOrange} />
+        </View>
+      ) : query.isError ? (
+        <AdminErrorState error={query.error} onRetry={() => void query.refetch()} />
+      ) : (
       <FlatList
         data={filteredLogs}
         ListEmptyComponent={<AdminEmptyState variant="screen" title={t('adminActivityLogs.empty.title')} subtitle={t('adminActivityLogs.empty.message')} />}
@@ -199,7 +224,10 @@ export function AdminActivityLogsScreen({ onBack }: AdminActivityLogsScreenProps
           );
         }}
         ListFooterComponent={<View style={{ height: 110 }} />}
+        refreshing={query.isRefetching}
+        onRefresh={() => void query.refetch()}
       />
+      )}
     </SafeAreaView>
   );
 }
@@ -209,6 +237,11 @@ const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
     backgroundColor: ADMIN_PALETTE.pageBg,
+  },
+  stateWrap: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   header: {
     paddingHorizontal: 16,

@@ -24,6 +24,7 @@ import type {
   InvoiceSummaryDto,
   InvoiceType,
 } from '../../../api/invoices';
+import type { SaleChannel, SaleDto, SaleListItemDto } from '../../../api/sales';
 import { t, type TranslationKey } from '../../../i18n';
 import { formatPaise } from '../../../money/paise';
 import { formatKg, parseKgToGrams } from '../../../money/quantity';
@@ -41,7 +42,9 @@ import type {
   InvoiceOrderRef,
   InvoiceRow,
   InvoiceTaxRow,
+  InvoiceTransactionRecord,
   InvoiceUiStatus,
+  WizardSaleView,
 } from './types';
 
 function has<K extends string>(table: Readonly<Record<K, unknown>>, key: string): key is K {
@@ -291,4 +294,74 @@ export function groupInvoicesByDay(rows: readonly InvoiceRow[]): InvoiceDayGroup
     group.rows.push(row);
   }
   return groups;
+}
+
+// ─── Generate Invoice: the sales to invoice ──────────────────────────────────
+
+/** The sale type the picker and the wizard show, by sales channel. */
+const SALE_CHANNEL_LABEL: Readonly<Record<SaleChannel, string>> = {
+  DIRECT: 'Retail Sale',
+  MARKET: 'Market Sale',
+};
+
+function saleTypeLabel(channel: string): string {
+  return has(SALE_CHANNEL_LABEL, channel) ? SALE_CHANNEL_LABEL[channel] : noValue();
+}
+
+/**
+ * The invoice type a sale's invoice carries. B2B sales are invoiced as B2B;
+ * every other sale (direct, market) is a retail sale. The server defaults to
+ * SALE_RETAIL, so only the B2B case has to be said.
+ */
+export function invoiceTypeForSale(saleType: string): InvoiceType {
+  return saleType === 'B2B Sale' ? 'SALE_B2B' : 'SALE_RETAIL';
+}
+
+/**
+ * One completed sale of GET /admin/sales as a picker row. A sale is selectable
+ * only while it has no invoice (`invoiceNumber` null): the server list is asked
+ * for completed sales only (PICKED_UP), so every row is either still to invoice
+ * ('Completed') or already invoiced ('Invoice Exists'). Allow-list: a buyer's
+ * mobile or any farm field never reaches the row (BR-90, BR-92).
+ */
+export function toInvoiceTransaction(dto: SaleListItemDto): InvoiceTransactionRecord {
+  const paise = moneyToPaise(dto.total);
+  return {
+    id: dto.id,
+    orderNumber: dto.saleNumber,
+    customerName: typeof dto.buyer?.name === 'string' && dto.buyer.name !== '' ? dto.buyer.name : noValue(),
+    amount: paiseLabel(paise),
+    status: dto.invoiceNumber === null ? 'Completed' : 'Invoice Exists',
+    saleType: saleTypeLabel(dto.channel),
+    warehouseId: dto.warehouseId,
+  };
+}
+
+function gradeLabel(grade: string): string {
+  if (grade === 'REJECT') return 'Reject';
+  return grade.startsWith('GRADE_') ? `Grade ${grade.slice('GRADE_'.length)}` : noValue();
+}
+
+/** The sale the wizard is invoicing, as the strings its steps draw (the server's own figures, nothing added up). */
+export function toWizardSale(dto: SaleDto): WizardSaleView {
+  return {
+    items: (Array.isArray(dto.items) ? dto.items : []).map((line, index) => {
+      const grams = gramsOf(line.qtyKg);
+      return {
+        key: String(index),
+        name: typeof line.name === 'string' ? line.name : noValue(),
+        grade: gradeLabel(String(line.grade)),
+        quantity: grams === null ? noValue() : formatKg(grams),
+        unitPrice: paiseLabel(moneyToPaise(line.unitPrice)),
+        lineTotal: paiseLabel(moneyToPaise(line.lineTotal)),
+      };
+    }),
+    subtotal: paiseLabel(moneyToPaise(dto.totals?.subtotal)),
+    gst: paiseLabel(moneyToPaise(dto.totals?.gst)),
+    total: paiseLabel(moneyToPaise(dto.totals?.total)),
+    paymentStatus: typeof dto.paymentStatus === 'string' ? dto.paymentStatus : noValue(),
+    customerName: typeof dto.buyer?.name === 'string' && dto.buyer.name !== '' ? dto.buyer.name : noValue(),
+    customerCode: dto.buyer?.customerCode ?? noValue(),
+    contact: dto.buyer?.mobileMasked ?? noValue(),
+  };
 }

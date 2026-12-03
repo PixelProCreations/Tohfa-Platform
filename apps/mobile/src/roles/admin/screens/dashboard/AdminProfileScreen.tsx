@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -12,7 +12,14 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 
-import { fetchMe, logout, type UserMe } from '../../../farmer/api/auth';
+import { logout } from '../../../farmer/api/auth';
+import { updateMe, type CurrentUserDto } from '../../api/profile';
+import { useMyAdminAccount, ADMIN_PROFILE_MODULE } from '../../api/profileHooks';
+import { useAdminMutation } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
+import { t } from '../../i18n';
+import { formatAdminDate, formatAdminDay } from '../../utils/datetime';
+import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import {
   adminColors,
   adminOverlay,
@@ -134,19 +141,16 @@ export interface AdminProfileScreenProps {
   initialView?: 'main' | 'security' | 'change_password' | undefined;
 }
 
+/**
+ * Presentation-only copy per role (labels and the switch-role target). Nothing
+ * here is account data: the name, contact, status, dates and zone all come from
+ * GET /auth/me (BR-67). The API has no staff id, farmer id or account code, so
+ * none is shown.
+ */
 interface RoleRbacConfig {
   activeRole: string;
   roleBadge: string;
-  idLabel: string;
-  idValue: string;
-  accountId: string;
   zoneLabel: string;
-  zoneValue: string;
-  defaultName: string;
-  defaultMobile: string;
-  defaultEmail: string;
-  defaultAddress: string;
-  availableRoles: string;
   switchRoleTarget: string;
   switchRoleDesc: string;
 }
@@ -155,84 +159,67 @@ const ROLE_RBAC_CONFIGS: Record<AdminRoleCode, RoleRbacConfig> = {
   FARMER_ADMIN: {
     activeRole: 'Farmer Admin',
     roleBadge: 'Farmer Admin',
-    idLabel: 'Farmer ID',
-    idValue: 'FR-00100',
-    accountId: 'ACC-000100',
     zoneLabel: 'Zone',
-    zoneValue: 'Coonoor',
-    defaultName: 'Suresh Kumar',
-    defaultMobile: '+91 98765 00100',
-    defaultEmail: 'suresh.kumar@example.org',
-    defaultAddress: '12 Hill Road, Coonoor, Nilgiris 643101',
-    availableRoles: 'Farmer, Farmer Admin',
     switchRoleTarget: 'Farmer',
     switchRoleDesc: 'Personal farm management, produce listings, and crop harvest ledger.',
   },
   TOHFA_ADMIN: {
     activeRole: 'Tohfa Admin',
     roleBadge: 'Platform Operations Admin',
-    idLabel: 'Staff ID',
-    idValue: 'TOHFA-OP-0012',
-    accountId: 'ACC-000012',
     zoneLabel: 'Assigned zone',
-    zoneValue: 'Platform Operations',
-    defaultName: 'Priya Sundaram',
-    defaultMobile: '+91 98000 00002',
-    defaultEmail: 'operations@tohfa.test',
-    defaultAddress: 'TOHFA Platform Central Hub, Ooty, Nilgiris 643001',
-    availableRoles: 'Tohfa Admin, Super Admin',
     switchRoleTarget: 'Super Admin',
     switchRoleDesc: 'Platform governance, financial authorization, and statewide hub administration.',
   },
   SUPER_ADMIN: {
     activeRole: 'Super Admin',
     roleBadge: 'Super Administrator',
-    idLabel: 'Staff ID',
-    idValue: 'TOHFA-SA-0001',
-    accountId: 'ACC-000001',
     zoneLabel: 'Assigned zone',
-    zoneValue: 'Statewide Hubs',
-    defaultName: 'Rajesh Kumar',
-    defaultMobile: '+91 98000 00001',
-    defaultEmail: 'superadmin@tohfa.test',
-    defaultAddress: 'Executive Secretariat, Agricultural Directorate, Chennai',
-    availableRoles: 'Super Admin, Tohfa Admin',
     switchRoleTarget: 'Tohfa Admin',
     switchRoleDesc: 'Daily supply chain operations, order fulfillment, and dispatch routing.',
   },
   MAIN_WH_ADMIN: {
     activeRole: 'Main warehouse admin',
     roleBadge: 'Main Hub Logistics Controller',
-    idLabel: 'Farmer ID',
-    idValue: 'FR-00100',
-    accountId: 'ACC-000100',
     zoneLabel: 'Zone',
-    zoneValue: 'All Warehouses',
-    defaultName: 'Suresh Kumar',
-    defaultMobile: '+91 98765 00100',
-    defaultEmail: 'suresh.kumar@example.org',
-    defaultAddress: 'Main Warehouse Logistics Hub, Ooty Road, Nilgiris',
-    availableRoles: 'Main Warehouse Admin',
     switchRoleTarget: 'Sub Warehouse',
     switchRoleDesc: 'Local receiving and sorting operations.',
   },
   SUB_WH_ADMIN: {
     activeRole: 'Sub warehouse admin',
     roleBadge: 'Sub Warehouse Operations Lead',
-    idLabel: 'Farmer ID',
-    idValue: 'FR-00100',
-    accountId: 'ACC-000100',
     zoneLabel: 'Zone',
-    zoneValue: 'Coonoor',
-    defaultName: 'Suresh Kumar',
-    defaultMobile: '+91 98765 00100',
-    defaultEmail: 'suresh.kumar@example.org',
-    defaultAddress: 'Coonoor Sub Warehouse, Market Yard, Nilgiris',
-    availableRoles: 'Sub Warehouse Admin',
     switchRoleTarget: 'Farmer',
     switchRoleDesc: 'Farmer operations and produce listing.',
   },
 };
+
+/** Display name of each role code an account can hold (docs/openapi.yaml RoleAssignment.code). */
+const ROLE_CODE_LABEL: Record<AdminRoleCode, string> = {
+  SUPER_ADMIN: 'Super Admin',
+  TOHFA_ADMIN: 'Tohfa Admin',
+  FARMER_ADMIN: 'Farmer Admin',
+  MAIN_WH_ADMIN: 'Main Warehouse Admin',
+  SUB_WH_ADMIN: 'Sub Warehouse Admin',
+};
+
+const NOT_AVAILABLE = '—';
+
+/**
+ * The zone or warehouse the account is bound to, from /auth/me. A Main
+ * Warehouse admin has no single warehouse (all of them); Super and Tohfa
+ * admins are not zone-bound, so they show a dash rather than a made-up zone.
+ */
+function assignedZoneOf(me: CurrentUserDto | undefined, role: AdminRoleCode): string {
+  const assignment = me?.roles?.find((r) => r.code === role);
+  const named = assignment?.zoneName ?? assignment?.warehouseName ?? null;
+  if (named !== null && named.trim() !== '') return named;
+  return role === 'MAIN_WH_ADMIN' ? t('profile.scope.allWarehouses') : NOT_AVAILABLE;
+}
+
+function accountStatusOf(me: CurrentUserDto | undefined): string {
+  if (me?.status === undefined) return NOT_AVAILABLE;
+  return t(`profile.account.status.${me.status}`);
+}
 
 // ─── Component Implementation ───────────────────────────────────────────────
 
@@ -253,22 +240,36 @@ export function AdminProfileScreen({
   >(initialView);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
 
-  // User Profile Data State
-  const [fullName, setFullName] = useState(rbac.defaultName);
-  const [farmerId] = useState(rbac.idValue);
-  const [accountId] = useState(rbac.accountId);
-  const [accountStatus] = useState('Active');
-  const [activeRole] = useState(rbac.activeRole);
-  const [availableRoles] = useState(rbac.availableRoles);
-  const [assignedZone] = useState(rbac.zoneValue);
-  const [accountCreated] = useState('12 Jun 2024');
-  const [lastLogin] = useState('10 Oct 2026, 08:45');
-  const [language, setLanguage] = useState<'English' | 'Tamil'>('English');
+  // The signed-in account (GET /auth/me). Nothing below is a placeholder person.
+  const { account: me, isLoading, error, refetch } = useMyAdminAccount();
+  const updateProfile = useAdminMutation({
+    mutationFn: updateMe,
+    invalidates: [adminKeys.module(ADMIN_PROFILE_MODULE)],
+  });
 
-  // Contact / Editable fields
-  const [mobileNumber, setMobileNumber] = useState(rbac.defaultMobile);
-  const [emailAddress, setEmailAddress] = useState(rbac.defaultEmail);
-  const [_address, _setAddress] = useState(rbac.defaultAddress);
+  // Local edits layered over the server values until the save lands.
+  const [nameOverride, setNameOverride] = useState<string | null>(null);
+  const [languageOverride, setLanguageOverride] = useState<'English' | 'Tamil' | null>(null);
+
+  const fullName = nameOverride ?? me?.fullName ?? '';
+  const accountStatus = accountStatusOf(me);
+  const activeRole = rbac.activeRole;
+  const availableRoles =
+    me?.roles !== undefined && me.roles.length > 0
+      ? me.roles.map((r) => ROLE_CODE_LABEL[r.code] ?? r.code).join(', ')
+      : activeRole;
+  const assignedZone = assignedZoneOf(me, role);
+  const accountCreated = me?.createdAt === undefined ? NOT_AVAILABLE : formatAdminDay(me.createdAt) || NOT_AVAILABLE;
+  const lastLogin =
+    me?.lastLoginAt === undefined || me.lastLoginAt === null
+      ? NOT_AVAILABLE
+      : formatAdminDate(me.lastLoginAt, new Date()) || NOT_AVAILABLE;
+  const language: 'English' | 'Tamil' = languageOverride ?? (me?.preferredLocale === 'ta' ? 'Tamil' : 'English');
+  const setLanguage = setLanguageOverride;
+
+  // Contact fields are locked identity fields (BR-33, BR-82): read-only here.
+  const mobileNumber = me?.mobile ?? NOT_AVAILABLE;
+  const emailAddress = me?.email ?? NOT_AVAILABLE;
 
   // Edit Buffer Fields
   const [editFullName, setEditFullName] = useState(fullName);
@@ -297,29 +298,26 @@ export function AdminProfileScreen({
   // Switch Role Modal
   const [switchRoleModalVisible, setSwitchRoleModalVisible] = useState(false);
 
-  // Fetch real user info if available
-  useEffect(() => {
-    fetchMe()
-      .then((me: UserMe) => {
-        if (me) {
-          if (me.fullName) setFullName(me.fullName);
-          if (me.email) setEmailAddress(me.email);
-          if (me.mobile) setMobileNumber(me.mobile);
-        }
-      })
-      .catch(() => {});
-  }, []);
-
   const handleOpenEdit = () => {
     setEditFullName(fullName);
     setEditLanguage(language);
     setCurrentView('edit');
   };
 
+  // BR-33 / BR-82: only fullName and preferredLocale are ever sent.
   const handleSaveChanges = () => {
-    setFullName(editFullName.trim() || fullName);
-    setLanguage(editLanguage);
-    setCurrentView('success');
+    const nextName = editFullName.trim() || fullName;
+    updateProfile.mutate(
+      { fullName: nextName, preferredLocale: editLanguage === 'Tamil' ? 'ta' : 'en' },
+      {
+        onSuccess: () => {
+          setNameOverride(null);
+          setLanguageOverride(null);
+          setCurrentView('success');
+        },
+        onError: () => Alert.alert('Profile not saved', 'Your changes could not be saved. Please try again.'),
+      },
+    );
   };
 
   const handleConfirmAndSave = () => {
@@ -413,6 +411,28 @@ export function AdminProfileScreen({
 
   // Avatar initial letter (e.g. "S" for Suresh)
   const avatarLetter = (fullName.trim()[0] || 'A').toUpperCase();
+
+  // The account has not answered yet (or failed): draw the shared state, never a placeholder person.
+  if (me === undefined) {
+    return (
+      <SafeAreaView style={styles.root}>
+        <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
+        <View style={styles.header}>
+          <View style={styles.headerRow}>
+            <TouchableOpacity style={styles.backBtn} onPress={onBack} activeOpacity={0.7} accessibilityLabel="Back">
+              <BackArrowIcon size={22} color={adminColors.onBrand} />
+            </TouchableOpacity>
+            <Text style={styles.headerTitle}>My Profile</Text>
+          </View>
+        </View>
+        {isLoading || error === null || error === undefined ? (
+          <AdminLoadingState variant="detail" screenName="AdminProfile" />
+        ) : (
+          <AdminErrorState error={error} onRetry={() => void refetch()} />
+        )}
+      </SafeAreaView>
+    );
+  }
 
   // ════════════════════════════════════════════════════════════════════════════
   // VIEW: CHANGE PASSWORD SCREEN
@@ -652,7 +672,7 @@ export function AdminProfileScreen({
           {/* Role Selection Card */}
           <View style={styles.card}>
             <Text style={styles.roleNoticeText}>
-              Select the role you want to use. Switching refreshes your navigation, dashboard and permissions together. Your {rbac.idLabel} and profile stay the same.
+              Select the role you want to use. Switching refreshes your navigation, dashboard and permissions together. Your profile stays the same.
             </Text>
 
             <View style={styles.roleRadioRow}>
@@ -945,14 +965,14 @@ export function AdminProfileScreen({
 
             <View style={styles.profileNameWrap}>
               <Text style={styles.profileNameText}>{fullName}</Text>
-              <Text style={styles.profileIdText}>{farmerId}</Text>
+              <Text style={styles.profileIdText}>{rbac.roleBadge}</Text>
             </View>
           </View>
 
           <View style={styles.profileTwoColGrid}>
             <View style={styles.gridCol}>
-              <Text style={styles.gridLabel}>{rbac.idLabel}</Text>
-              <Text style={styles.gridValueBold}>{farmerId}</Text>
+              <Text style={styles.gridLabel}>Mobile number</Text>
+              <Text style={styles.gridValueBold}>{mobileNumber}</Text>
             </View>
             <View style={styles.gridCol}>
               <Text style={styles.gridLabel}>Account status</Text>
@@ -1008,11 +1028,6 @@ export function AdminProfileScreen({
           </View>
 
           <View style={styles.infoRow}>
-            <Text style={styles.infoRowLabel}>{rbac.idLabel}</Text>
-            <Text style={styles.infoRowValueLocked}>{farmerId}</Text>
-          </View>
-
-          <View style={styles.infoRow}>
             <Text style={styles.infoRowLabel}>Assigned zone</Text>
             <Text style={styles.infoRowValueLocked}>{assignedZone}</Text>
           </View>
@@ -1033,16 +1048,6 @@ export function AdminProfileScreen({
         {/* Section 2: Account information */}
         <Text style={styles.sectionHeader}>Account information</Text>
         <View style={styles.card}>
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Account ID</Text>
-            <Text style={styles.tableValueBold}>{accountId}</Text>
-          </View>
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>{rbac.idLabel}</Text>
-            <Text style={styles.tableValueBold}>{farmerId}</Text>
-          </View>
-
           <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>Registered mobile</Text>
             <Text style={styles.tableValueBold}>{mobileNumber}</Text>
@@ -1176,7 +1181,7 @@ export function AdminProfileScreen({
             </View>
 
             <Text style={styles.modalSheetBodyText}>
-              Switch to <Text style={{ fontWeight: '800' }}>{rbac.switchRoleTarget}</Text>? Switching refreshes your navigation, dashboard and permissions together. Your {rbac.idLabel} and profile stay the same.
+              Switch to <Text style={{ fontWeight: '800' }}>{rbac.switchRoleTarget}</Text>? Switching refreshes your navigation, dashboard and permissions together. Your profile stays the same.
             </Text>
 
             <View style={styles.roleOptionCardActive}>

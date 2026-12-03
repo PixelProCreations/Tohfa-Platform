@@ -70,6 +70,9 @@ export const warehouseDetailResponse = warehouseResponse.extend({
   operatingHours: z.unknown(),
   isMarketDayVenue: z.boolean(),
   marketDayOfWeek: z.number().int().nullable(),
+  region: z.string().nullable(),
+  assignedAdminId: z.string().uuid().nullable(),
+  occupancyPercent: z.number().nullable(),
   /** BR-132 (UNCONFIRMED definition): distinct ACTIVE, undeleted users with a live role binding on this warehouse. */
   staffCount: z.number().int().min(0),
 });

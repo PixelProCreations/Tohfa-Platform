@@ -19,7 +19,15 @@ import type { Can } from '../../../permissions/can';
 import { AdminEmptyState } from '../../warehouse/shared/AsyncStates';
 import { LiveCeilingList } from './LiveCeilingList';
 import { PricingFrame } from './PricingFrame';
-import { INITIAL_CEILING_FILTERS, pricingAccess, type CeilingFilterState, type PricingCropSelection } from './pricingLogic';
+import { SuperAdminCeilingView } from './SuperAdminCeilingView';
+import {
+  INITIAL_CEILING_FILTERS,
+  pricingAccess,
+  pricingWriteAccess,
+  type CeilingEditSelection,
+  type CeilingFilterState,
+  type PricingCropSelection,
+} from './pricingLogic';
 
 /** The price item shape the hosts' callbacks are typed with. */
 export interface LegacyPriceItem {
@@ -42,20 +50,29 @@ export interface FairPriceCeilingScreenProps {
   /** "Retail Price Management" on a row; shown only with pricing.retail_price.view. */
   onNavigateToRetailPricing?: (() => void) | undefined;
   /** Set/Update Fair Price ceiling action. */
-  onUpdatePrice?: ((item: LegacyPriceItem) => void) | undefined;
+  onUpdatePrice?: ((selection?: CeilingEditSelection | LegacyPriceItem) => void) | undefined;
   /** Bulk update fair price ceilings action. */
   onBulkUpdate?: (() => void) | undefined;
   /** View ceiling history action. */
   onViewHistory?: ((item: LegacyPriceItem) => void) | undefined;
 }
 
-export function FairPriceCeilingScreen({ onBack, can, warehouseId, onNavigateToHistory, onNavigateToRetailPricing }: FairPriceCeilingScreenProps) {
+export function FairPriceCeilingScreen({
+  onBack,
+  can,
+  warehouseId,
+  onNavigateToHistory,
+  onNavigateToRetailPricing,
+  onUpdatePrice,
+  onBulkUpdate,
+}: FairPriceCeilingScreenProps) {
   const access = pricingAccess(can);
+  const writeAccess = pricingWriteAccess(can);
   const [searchText, setSearchText] = useState('');
   const [filters, setFilters] = useState<CeilingFilterState>(INITIAL_CEILING_FILTERS);
 
   const frame = {
-    title: can && can('pricing.retail_price.set')
+    title: writeAccess.canSetFair
       ? t('pricingCeiling.ceiling.titleManagement')
       : t('pricingCeiling.ceiling.title'),
     subtitle: t('pricingCeiling.ceiling.subtitle'),
@@ -67,6 +84,23 @@ export function FairPriceCeilingScreen({ onBack, can, warehouseId, onNavigateToH
       <PricingFrame {...frame}>
         <AdminEmptyState title={t('pricingCeiling.notAvailable.title')} subtitle={t('pricingCeiling.notAvailable.subtitle')} />
       </PricingFrame>
+    );
+  }
+
+  if (writeAccess.canSetFair) {
+    return (
+      <SuperAdminCeilingView
+        frame={frame}
+        warehouseId={warehouseId}
+        searchText={searchText}
+        onSearchTextChange={setSearchText}
+        filters={filters}
+        onFiltersChange={setFilters}
+        canBulkUpdate={writeAccess.canBulkUpdate}
+        onUpdatePrice={onUpdatePrice ? (selection) => onUpdatePrice(selection) : undefined}
+        onBulkUpdate={onBulkUpdate}
+        onNavigateToHistory={onNavigateToHistory}
+      />
     );
   }
 

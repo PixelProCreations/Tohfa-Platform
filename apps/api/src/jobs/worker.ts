@@ -551,40 +551,43 @@ async function dispatch(job: Job): Promise<void> {
   await handler(data, job);
 }
 
-export const worker = new Worker(
-  QUEUE_NAME,
-  async (job: Job) => {
-    // Re-establish the correlation context carried from the enqueueing request
-    // (or start a fresh one for repeatable/scheduled work). Every log line the
-    // job emits then carries the same traceId that returned to the client.
-    const carried = (job.data as Record<string, unknown>)[JOB_TRACE_FIELD];
-    const traceId = typeof carried === 'string' && carried.length > 0 ? carried : newTraceId();
+export const worker: Worker | null =
+  process.env['TOHFA_WORKER_AUTOSTART'] === 'false'
+    ? null
+    : new Worker(
+        QUEUE_NAME,
+        async (job: Job) => {
+          // Re-establish the correlation context carried from the enqueueing request
+          // (or start a fresh one for repeatable/scheduled work). Every log line the
+          // job emits then carries the same traceId that returned to the client.
+          const carried = (job.data as Record<string, unknown>)[JOB_TRACE_FIELD];
+          const traceId = typeof carried === 'string' && carried.length > 0 ? carried : newTraceId();
 
-    await runWithContext({ traceId }, async () => {
-      const startedAt = Date.now();
-      logger.info({ job: job.name, jobId: job.id }, 'job started');
-      try {
-        await dispatch(job);
-        logger.info(
-          { job: job.name, jobId: job.id, ms: Date.now() - startedAt },
-          'job completed',
-        );
-      } catch (error) {
-        reportError({ error, tags: { job: job.name, env: 'worker' } });
-        throw error;
-      }
-    });
-  },
-  { connection: queueRedis, concurrency: 4 },
-);
+          await runWithContext({ traceId }, async () => {
+            const startedAt = Date.now();
+            logger.info({ job: job.name, jobId: job.id }, 'job started');
+            try {
+              await dispatch(job);
+              logger.info(
+                { job: job.name, jobId: job.id, ms: Date.now() - startedAt },
+                'job completed',
+              );
+            } catch (error) {
+              reportError({ error, tags: { job: job.name, env: 'worker' } });
+              throw error;
+            }
+          });
+        },
+        { connection: queueRedis, concurrency: 4 },
+      );
 
-worker.on('failed', (job, error) => {
+worker?.on('failed', (job, error) => {
   logger.error({ err: error, job: job?.name, jobId: job?.id }, 'job failed');
 });
 
 async function shutdown(signal: string): Promise<void> {
   logger.info({ signal }, 'worker shutting down');
-  await worker.close();
+  await worker?.close();
   await closeQueue();
   await closePool();
   await closeRedis();

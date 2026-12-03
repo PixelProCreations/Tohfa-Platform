@@ -86,12 +86,47 @@ export interface InvoiceSummaryResponse {
 
 export interface InvoiceDetailResponse extends InvoiceSummaryResponse {
   placeOfSupply: string | null;
+  billTo?: string | null;
   cgst: Money;
   sgst: Money;
   igst: Money;
   gstInclusive: boolean;
   lines: InvoiceLineItem[];
 }
+
+const invoiceMoneyInput = z.string().regex(/^[0-9]{1,10}(\.[0-9]{1,2})?$/, 'Must be a decimal Money string');
+
+export const createAdminInvoiceBody = z
+  .object({
+    invoiceType: z.enum(invoiceTypes).default('SALE_RETAIL'),
+    customerId: z.string().uuid().optional(),
+    farmerId: z.string().uuid().optional(),
+    orderId: z.string().uuid().optional(),
+    purchaseOrderId: z.string().uuid().optional(),
+    billTo: z.string().trim().min(1).max(500).optional(),
+    placeOfSupply: z.string().trim().min(1).max(120).optional(),
+    gstInclusive: z.boolean().optional(),
+    lines: z
+      .array(
+        z
+          .object({
+            description: z.string().trim().min(1).max(300),
+            hsnCode: z.string().trim().min(1).max(32).optional(),
+            qty: z.number().positive(),
+            unitPrice: invoiceMoneyInput,
+            gstRate: z.number().min(0).max(100).default(0),
+          })
+          .strict(),
+      )
+      .min(1)
+      .optional(),
+  })
+  .strict()
+  .refine((v) => v.orderId !== undefined || (v.lines !== undefined && v.lines.length > 0), {
+    message: 'Either orderId or at least one line item is required',
+    path: ['lines'],
+  });
+export type CreateAdminInvoiceBody = z.infer<typeof createAdminInvoiceBody>;
 
 /**
  * GET /invoices/{id} (openapi `InvoiceDetail`, BR-128): the detail plus the buyer. `invoices` has

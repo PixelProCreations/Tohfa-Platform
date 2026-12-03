@@ -18,7 +18,11 @@
  */
 import './src/roles/farmer/theme/FarmerFont';
 import { AppRegistry, LogBox } from 'react-native';
+import LottieView from 'lottie-react-native';
+import { setEmptyStateLottieComponent } from '@tohfa/mobile-ui';
 import App from './src/roles/farmer/App';
+
+setEmptyStateLottieComponent(LottieView);
 
 LogBox.ignoreLogs([
   'new NativeEventEmitter()',

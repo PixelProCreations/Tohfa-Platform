@@ -1571,7 +1571,7 @@ export default function App(): React.JSX.Element {
           <PayoutProcessingScreen
             onBack={goBack}
             payoutAmount={selectedPayoutDue?.amount ?? 15400}
-            farmerName={selectedPayoutDue?.farmerName ?? 'Ramasamy S.'}
+            farmerName={selectedPayoutDue?.farmerName ?? '—'}
             farmerId={selectedPayoutDue?.farmId ?? '#TOHFA-F-00189'}
             zone={selectedPayoutDue?.location ?? 'Coonoor'}
             onApprovedSuccess={goBack}
@@ -1625,8 +1625,8 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AuditInspection' ? (
           <AuditInspectionScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             zone={selectedAuditEntry?.location ?? 'Ooty'}
             onSubmitted={(data: AuditReportData) => {
               setAuditReportData(data);
@@ -1643,8 +1643,9 @@ export default function App(): React.JSX.Element {
         ) : screen === 'FarmerAuditHistory' ? (
           <FarmerAuditHistoryScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerId={selectedAuditEntry?.farmerId}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             zone={selectedAuditEntry?.location ?? 'Ooty'}
             onSelectAuditRecord={(record) => {
               setSelectedAuditHistoryRecord(record);
@@ -1654,8 +1655,8 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AuditDetailRecord' ? (
           <AuditDetailRecordScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             record={selectedAuditHistoryRecord}
           />
         ) : screen === 'BulkRescheduleAudits' ? (
@@ -1666,8 +1667,8 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AuditPdfPreview' ? (
           <AuditPdfPreviewScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             score={auditReportData?.totalScore ?? 86}
           />
         ) : screen === 'ComplianceAlertResolution' ? (

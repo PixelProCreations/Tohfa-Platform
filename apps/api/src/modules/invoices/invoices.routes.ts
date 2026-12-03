@@ -12,10 +12,11 @@
  */
 import { Router, type Response } from 'express';
 import { requireActor, requireAuth } from '../../auth/requireAuth.js';
-import { requirePermission } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
 import { getValidated, validate } from '../../http/validate.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import {
+  createAdminInvoiceBody,
   listInvoicesQuery,
   invoiceIdParams,
   invoiceSummaryQuery,
@@ -30,6 +31,24 @@ function sendPdf(res: Response, id: string, pdf: Buffer): void {
   res.setHeader('Content-Disposition', `inline; filename="invoice-${id}.pdf"`);
   res.send(pdf);
 }
+
+// POST /v1/admin/invoices (and /v1/invoices) - Create invoice with Idempotency-Key
+invoicesRouter.post(
+  '/',
+  requireAuth,
+  requirePermission('invoice.create'),
+  validate({ body: createAdminInvoiceBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const body = getValidated(req, 'body', createAdminInvoiceBody);
+    const { invoice, replayed } = await invoicesService.createAdminInvoice(
+      scope,
+      req.header('idempotency-key'),
+      body,
+    );
+    res.status(replayed ? 200 : 201).json(invoice);
+  }),
+);
 
 // GET /v1/invoices - List own or all invoices based on role
 invoicesRouter.get(

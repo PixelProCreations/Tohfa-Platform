@@ -30,16 +30,22 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { fetchMe, type UserMe } from '../../../farmer/api/auth';
-import { adminColors, adminRadius, adminShadow, adminSpacing } from '../../theme';
+import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing } from '../../theme';
 import { hasKey, t } from '../../i18n';
 import { makeCan } from '../../permissions/can';
 import { useListingQueue } from '../../api/listingsHooks';
 import type { ListingQueueRow } from '../../api/listings';
+import { useAdminWeather } from '../../api/weather';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import { exactCount } from './audit-schedule/scheduleFormat';
 import { moneyText } from './saOverviewFormat';
 import {
+  adminDayPhase,
+  adminGreetingKey,
+  adminPhaseBadge,
+  adminPhaseSubtitle,
+  adminWeatherDisplay,
   countText,
   farmerInitial,
   farmerPendingText,
@@ -62,6 +68,9 @@ import {
   OverviewDashboardCard,
   OverviewCardsGrid,
 } from '../../components/OverviewDashboardCard';
+import { AdminHomeBanner } from '../../components/AdminHomeBanner';
+import { AdminHomeHeroCard } from '../../components/AdminHomeHeroCard';
+import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
 
 // ─── Tab type (matches design: 5 tabs) ────────────────────────────────────────
 export type FarmerAdminTab = 'Home' | 'Farmers' | 'Produce' | 'Audits' | 'More';
@@ -77,35 +86,6 @@ function ShieldHeaderIcon({ size = 22, color = adminColors.onBrand }: { size?: n
         strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function BellHeaderIcon({ size = 19, color = adminColors.onBrand }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function ProfileHeaderIcon({ size = 20, color = adminColors.onBrand }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="10" stroke={color} strokeWidth="2" />
-      <Circle cx="12" cy="10" r="3" stroke={color} strokeWidth="2" />
-      <Path
-        d="M6.168 18.849A4 4 0 0 1 10 16h4a4 4 0 0 1 3.834 2.85"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
       />
     </Svg>
   );
@@ -357,6 +337,8 @@ export function FarmerAdminDashboardScreen({
 
   // The /auth/me name, the loading text, or the dash: never a placeholder person.
   const displayName = greetingNameText(user?.fullName, meStatus);
+  const weatherQuery = useAdminWeather();
+  const weatherView = adminWeatherDisplay(weatherQuery.weather);
   // The signed-in admin's /auth/me permissions; empty (deny) until they arrive.
   const adminCan = useMemo(() => makeCan(user?.permissions), [user]);
 
@@ -433,38 +415,31 @@ export function FarmerAdminDashboardScreen({
 
       {/* ─── Orange Brand Header (Home tab only — hidden on Farmers/Produce/Audits/More) ─── */}
       {activeTab !== 'More' && activeTab !== 'Farmers' && activeTab !== 'Audits' && activeTab !== 'Produce' && (
-        <View style={styles.header}>
-          <View style={styles.headerTopRow}>
-            <View style={styles.headerTitleWrap}>
-              <ShieldHeaderIcon size={22} color={adminColors.onBrand} />
-              <Text style={styles.headerTitle}>Farmer Admin</Text>
-            </View>
-
-            <View style={styles.headerActions}>
-              <TouchableOpacity
-                style={styles.headerIconBtn}
-                onPress={() => setSubView('notifications')}
-                activeOpacity={0.8}
-                accessibilityLabel="Notifications"
-              >
-                <BellHeaderIcon size={19} color={adminColors.onBrand} />
-                <View style={styles.headerNotificationDot} />
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.headerIconBtn}
-                onPress={() => setSubView('settings')}
-                activeOpacity={0.8}
-                accessibilityLabel="Admin Profile"
-              >
-                <ProfileHeaderIcon size={20} color={adminColors.onBrand} />
-              </TouchableOpacity>
-            </View>
-          </View>
-
-          {/* The admin's zone: /auth/me carries none, so the dash, never a made-up zone. */}
-          <Text style={styles.headerSubtitle}>{ADMIN_NO_VALUE}</Text>
-        </View>
+        <AdminHomeBanner
+          title={t('farmerAdminDashboard.role.name')}
+          dateText={tohfaDateStamp(new Date())}
+          icon={<ShieldHeaderIcon size={20} color={adminColors.onBrand} />}
+          showUnreadDot
+          onPressNotifications={() => setSubView('notifications')}
+          onPressProfile={() => setSubView('settings')}
+          notificationsAccessibilityLabel="Notifications"
+          profileAccessibilityLabel="Admin Profile"
+        >
+          <TouchableOpacity
+            style={styles.headerSwitchPill}
+            onPress={() =>
+              setModalItem({
+                title: 'Switch Role',
+                content: 'Tap to switch to Farmer application',
+                onAction: handleSwitchToFarmerApp,
+              })
+            }
+            activeOpacity={0.8}
+          >
+            <SwitchArrowsIcon size={13} color={adminColors.onBrand} />
+            <Text style={styles.headerSwitchPillText}>{t('farmerAdminDashboard.role.switch')}</Text>
+          </TouchableOpacity>
+        </AdminHomeBanner>
       )}
 
       {/* ─── Main Content Area ──────────────────────────────────────────────── */}
@@ -477,39 +452,17 @@ export function FarmerAdminDashboardScreen({
             contentContainerStyle={styles.scrollPad}
             showsVerticalScrollIndicator={false}
           >
-            {/* 1. Greeting */}
-            <View style={styles.greetingSection}>
-              <Text style={styles.greetTitle}>{t('homeDashboards.fa.greeting', { name: displayName })}</Text>
-              <Text style={styles.greetSub}>Here&apos;s your Farmer Admin activity for today.</Text>
-            </View>
-
-            {/* 2. Active Role Card */}
-            <View style={styles.roleCard}>
-              <View style={styles.roleLeftCol}>
-                <View style={styles.roleIconBadge}>
-                  <ShieldHeaderIcon size={20} color={adminColors.onBrand} />
-                </View>
-                <View>
-                  <Text style={styles.roleLabel}>Active Role</Text>
-                  <Text style={styles.roleName}>Farmer Admin</Text>
-                </View>
-              </View>
-
-              <TouchableOpacity
-                style={styles.switchRoleBtn}
-                onPress={() =>
-                  setModalItem({
-                    title: 'Switch Role',
-                    content: 'Tap to switch to Farmer application',
-                    onAction: handleSwitchToFarmerApp,
-                  })
-                }
-                activeOpacity={0.8}
-              >
-                <SwitchArrowsIcon size={14} color={adminColors.brand} />
-                <Text style={styles.switchRoleText}>Switch Role</Text>
-              </TouchableOpacity>
-            </View>
+            {/* 1. Dynamic Greeting & Regional Weather */}
+            <AdminHomeHeroCard
+              phase={adminDayPhase(new Date())}
+              phaseLabel={adminPhaseBadge(new Date())}
+              greeting={t(adminGreetingKey(new Date()), { name: displayName })}
+              subtitle={adminPhaseSubtitle(new Date())}
+              weather={weatherView}
+              onRefreshWeather={weatherQuery.refresh}
+              isWeatherRefreshing={weatherQuery.isLoading}
+              weatherTestID="farmerAdminDashboard.weatherStrip"
+            />
 
             {/* 3. Overview KPI Cards */}
             <View style={{ marginBottom: 16 }}>
@@ -947,6 +900,23 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.danger.text,
     borderWidth: 1.5,
     borderColor: adminColors.brand,
+  },
+  headerSwitchPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 6,
+    backgroundColor: adminOverlay.headerPill,
+    borderRadius: adminRadius.full,
+    borderWidth: 1,
+    borderColor: adminOverlay.headerPillBorder,
+    paddingHorizontal: 11,
+    paddingVertical: 5,
+  },
+  headerSwitchPillText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: adminColors.onBrand,
   },
   // ── Scroll ──
   scroll: { flex: 1 },

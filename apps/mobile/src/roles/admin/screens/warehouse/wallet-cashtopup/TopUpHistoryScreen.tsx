@@ -9,11 +9,16 @@
  * label and Success / Failed counters are the Main (all-warehouses) view here.
  */
 import React, { useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
+import { useAdminQuery } from '../../../api/hooks';
+import { adminKeys } from '../../../api/queryKeys';
+import { listAdminWalletTransactions } from '../../../api/walletAdmin';
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
-import { TOP_UP_HISTORY, WALLET_WAREHOUSES, sampleProcessedBy, warehouseNameOf } from './fixtures';
+import { AdminErrorState } from '../shared/AsyncStates';
+import { WALLET_WAREHOUSES, sampleProcessedBy, warehouseNameOf } from './fixtures';
+import { toTopUpHistoryRow } from './mappers';
 import type { TopUpHistoryRow, TopUpStatus, WalletTransactionRecord, WarehouseScope, WarehouseScreenBaseProps } from './types';
 import {
   EmptyState,
@@ -31,6 +36,7 @@ import {
 } from './WalletParts';
 
 export interface TopUpHistoryScreenProps extends WarehouseScreenBaseProps {
+  /** Host override (tests, previews). Undefined reads GET /admin/wallets/transactions. */
   rows?: readonly TopUpHistoryRow[] | undefined;
   /** Warehouses for the Main all-warehouses selector (ignored for a Sub scope). */
   warehouseOptions?: readonly WarehouseScope[] | undefined;
@@ -38,6 +44,8 @@ export interface TopUpHistoryScreenProps extends WarehouseScreenBaseProps {
 }
 
 const PAGE = 2;
+/** Server maximum page size; Load More below pages the loaded rows on the client. */
+const HISTORY_LIMIT = 100;
 const STATUS_TONE: Record<TopUpStatus, 'success' | 'warning' | 'danger'> = {
   Completed: 'success',
   Pending: 'warning',
@@ -68,7 +76,7 @@ export function TopUpHistoryScreen({
   scope,
   onBack,
   onTabChange,
-  rows = TOP_UP_HISTORY,
+  rows: rowsOverride,
   warehouseOptions = WALLET_WAREHOUSES,
   onSelectTransaction,
 }: TopUpHistoryScreenProps) {
@@ -77,10 +85,27 @@ export function TopUpHistoryScreen({
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string | undefined>(undefined);
   const allWarehouses = isAllWarehouses(scope);
 
-  const scoped = useMemo(
-    () => rows.filter((row) => inScope(scope, row.warehouseId, selectedWarehouseId)),
-    [rows, scope, selectedWarehouseId],
+  // All top-ups (cash + digital). The server scopes the ledger to the caller (BR-30).
+  const history = useAdminQuery(
+    adminKeys.scoped('wallet', scope.warehouseId, { resource: 'topup-history', type: 'top-up' }),
+    (signal) => listAdminWalletTransactions({ type: 'top-up', limit: HISTORY_LIMIT }, signal),
+    { enabled: rowsOverride === undefined },
   );
+  const liveRows = useMemo(() => history.data?.items.map(toTopUpHistoryRow), [history.data]);
+  // No sample fallback: a pending or failed read shows its own state below, never invented rows.
+  const rows: readonly TopUpHistoryRow[] = rowsOverride ?? liveRows ?? [];
+  const isLoading = rowsOverride === undefined && history.isPending;
+  const loadError = rowsOverride === undefined ? history.error : null;
+  // Live rows carry the server's warehouse uuid, host-supplied rows may carry a code (WH-COON); see inScope.
+  const isLive = rowsOverride === undefined && liveRows !== undefined;
+
+  const warehouseLabelOf = (warehouseId: string): string =>
+    warehouseOptions.find((w) => w.warehouseId === warehouseId)?.warehouseName ?? warehouseNameOf(warehouseId);
+
+  const scoped = useMemo(() => {
+    const rowScope: WarehouseScope = isLive ? { ...scope, warehouseCode: undefined } : scope;
+    return rows.filter((row) => inScope(rowScope, row.warehouseId === '' ? undefined : row.warehouseId, selectedWarehouseId));
+  }, [rows, scope, selectedWarehouseId, isLive]);
   const query = search.trim().toLowerCase();
   const filtered = scoped
     .slice(0, itemsCount)
@@ -144,7 +169,13 @@ export function TopUpHistoryScreen({
           placeholder="Search Customer ID / Transaction ID / Fiscal Tag"
         />
 
-        {filtered.length === 0 ? (
+        {isLoading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator size="small" color={adminColors.brand} />
+          </View>
+        ) : loadError !== null && loadError !== undefined ? (
+          <AdminErrorState error={loadError} onRetry={() => void history.refetch()} />
+        ) : filtered.length === 0 ? (
           <EmptyState title={t('wallet.history.empty.title')} subtitle={t('wallet.history.empty.subtitle')} />
         ) : (
           filtered.map((row) => (
@@ -168,7 +199,7 @@ export function TopUpHistoryScreen({
               </View>
               <View style={styles.rowBottom}>
                 <Text style={styles.rowMeta}>
-                  {allWarehouses ? `${row.date} · ${warehouseNameOf(row.warehouseId)}` : row.date}
+                  {allWarehouses ? `${row.date} · ${warehouseLabelOf(row.warehouseId)}` : row.date}
                 </Text>
                 <Text style={styles.rowMeta}>{row.time}</Text>
               </View>
@@ -207,6 +238,7 @@ const styles = StyleSheet.create({
   rowBottom: { flexDirection: 'row', justifyContent: 'space-between', marginTop: adminSpacing.xs },
   rowMeta: { ...adminType.rowMeta, color: adminColors.muted },
   rowAmount: { ...adminType.sectionHead, color: adminColors.ink },
+  loading: { alignItems: 'center', paddingVertical: adminSpacing.lg },
   loadMore: { alignItems: 'center', paddingVertical: adminSpacing.md },
   loadMoreText: { ...adminType.rowTitle, color: adminColors.brand },
 });

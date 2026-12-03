@@ -93,8 +93,8 @@ const CRITERIA_BREAKDOWN = [
 ];
 
 export function AuditDetailRecordScreen({
-  farmerName = 'Vijay Anand',
-  farmId = '#TOHFA-F-00234',
+  farmerName = '—',
+  farmId = '—',
   quarterTitle = 'Q2 2026 Audit — 754/1000',
   date = 'Jun 10, 2026',
   auditor = 'AgriCert Co.',

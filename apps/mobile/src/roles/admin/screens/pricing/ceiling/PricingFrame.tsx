@@ -24,6 +24,8 @@ export interface PricingFrameProps {
   headerRight?: React.ReactNode;
   onRefresh?: (() => void) | undefined;
   isRefreshing?: boolean | undefined;
+  /** Sticky bottom bar drawn below the scroll body. */
+  footer?: React.ReactNode;
   /** Drawn outside the scroll body (bottom sheets). */
   overlay?: React.ReactNode;
   children: React.ReactNode;
@@ -37,6 +39,7 @@ export function PricingFrame({
   headerRight,
   onRefresh,
   isRefreshing = false,
+  footer,
   overlay,
   children,
 }: PricingFrameProps) {
@@ -82,6 +85,7 @@ export function PricingFrame({
       >
         {children}
       </ScrollView>
+      {footer}
       {overlay}
     </SafeAreaView>
   );

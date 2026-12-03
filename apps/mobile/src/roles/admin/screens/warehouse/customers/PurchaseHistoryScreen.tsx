@@ -13,10 +13,10 @@
  * narrows the lines already loaded by product or order number. "Load more"
  * pages on.
  *
- * Hidden, because the API cannot do them: the filter screen (status, grade,
- * crop, date range, sort), the KPI tiles (the API has no purchase summary; a
- * sum of the loaded pages would be partial) and the paid / pending badge (a
- * line carries no payment status).
+ * Shown but inert: the filter button (the filter screen has no API) and the
+ * KPI tiles (no purchase summary; they carry a dash, a sum of the loaded pages
+ * would be partial). Hidden: the paid / pending badge (a line carries no
+ * payment status).
  */
 // Design id: M7-S04
 import React, { useState } from 'react';
@@ -24,9 +24,18 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { t } from '../../../i18n';
 import { adminSpacing } from '../../../theme';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
-import { cardStyles, CustomersScreen, LinkButton, SearchField } from './CustomersParts';
+import {
+  cardStyles,
+  CustomersScreen,
+  FilterIcon,
+  HeaderIconButton,
+  LinkButton,
+  SearchField,
+  StatTiles,
+} from './CustomersParts';
 import type { CustomerRef, CustomersLiveStateProps, PurchaseLineRow, WarehouseScreenBaseProps } from './types';
 
 export interface PurchaseHistoryScreenProps extends WarehouseScreenBaseProps, CustomersLiveStateProps {
@@ -62,7 +71,27 @@ export function PurchaseHistoryScreen({
       : purchases.filter((p) => p.productName.toLowerCase().includes(query) || p.orderNumber.toLowerCase().includes(query));
 
   return (
-    <CustomersScreen title="Purchase History" subtitle={customer?.name} onBack={onBack} onRefresh={notFound ? undefined : onRefresh} isRefreshing={isRefreshing}>
+    <CustomersScreen
+      title="Purchase History"
+      subtitle={customer?.name}
+      onBack={onBack}
+      // The filter screen (status, grade, crop, date range, sort) has no API behind it: shown, inert.
+      headerRight={
+        <HeaderIconButton label="Filter purchases" disabled>
+          <FilterIcon />
+        </HeaderIconButton>
+      }
+      onRefresh={notFound ? undefined : onRefresh}
+      isRefreshing={isRefreshing}
+    >
+      {/* No purchase summary endpoint: the design's tiles stay, with a dash. */}
+      <StatTiles
+        items={[
+          { label: 'TOTAL PURCHASES', value: ADMIN_NO_VALUE },
+          { label: 'PURCHASES', value: ADMIN_NO_VALUE },
+          { label: 'LAST PURCHASE', value: ADMIN_NO_VALUE },
+        ]}
+      />
       <SearchField value={searchQuery} onChangeText={setSearchQuery} placeholder={t('customers.purchases.searchPlaceholder')} />
 
       {view === 'loading' ? (

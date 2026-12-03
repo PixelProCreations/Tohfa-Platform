@@ -20,6 +20,8 @@ export interface InvoiceDbRow {
   total_amount: string;
   gst_inclusive: boolean;
   place_of_supply: string | null;
+  bill_to: string | null;
+  idempotency_key: string | null;
   pdf_key: string | null;
   status: InvoiceStatus;
   issued_by: string | null;
@@ -59,6 +61,8 @@ export interface CreateInvoiceInput {
   totalAmount: Money;
   gstInclusive: boolean;
   placeOfSupply?: string | null | undefined;
+  billTo?: string | null | undefined;
+  idempotencyKey?: string | null | undefined;
   status?: InvoiceStatus | undefined;
   issuedBy?: string | null | undefined;
   lines: Array<{
@@ -114,11 +118,27 @@ function visibilitySql(visibility: InvoiceVisibility, values: unknown[]): string
   }
 }
 
+export interface OrderForInvoiceRow {
+  id: string;
+  warehouseId: string;
+  customerId: string | null;
+  billTo: string | null;
+  placeOfSupply: string | null;
+  items: Array<{
+    description: string;
+    qty: number;
+    unitPrice: Money;
+    total: Money;
+  }>;
+}
+
 export interface InvoicesRepo {
   generateInvoiceNumber(db: Executor, fiscalYear: string, type: InvoiceType): Promise<string>;
   createInvoice(db: Executor, input: CreateInvoiceInput): Promise<InvoiceDetailResponse>;
   /** The invoice when it exists AND `visibility` covers it; otherwise null (one answer for both). */
   findById(db: Executor, id: string, visibility: InvoiceVisibility): Promise<InvoiceDetailView | null>;
+  findByIdempotencyKey(db: Executor, key: string): Promise<InvoiceDetailView | null>;
+  findOrderForInvoice(db: Executor, orderId: string, scopeWarehouseIds: string[] | null): Promise<OrderForInvoiceRow | null>;
   listInvoices(
     db: Executor,
     visibility: InvoiceVisibility,
@@ -211,8 +231,8 @@ export const invoicesRepo: InvoicesRepo = {
         "invoice_number, invoice_type, customer_id, farmer_id, order_id, " +
         "purchase_order_id, payout_id, issue_date, fiscal_year, taxable_amount, " +
         "cgst, sgst, igst, total_amount, gst_inclusive, place_of_supply, " +
-        "status, issued_by" +
-      ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18) RETURNING *",
+        "bill_to, idempotency_key, status, issued_by" +
+      ") VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20) RETURNING *",
       [
         invoiceNumber,
         input.invoiceType,
@@ -230,6 +250,8 @@ export const invoicesRepo: InvoicesRepo = {
         input.totalAmount,
         input.gstInclusive,
         input.placeOfSupply ?? null,
+        input.billTo ?? null,
+        input.idempotencyKey ?? null,
         status,
         input.issuedBy ?? null,
       ],
@@ -288,6 +310,7 @@ export const invoicesRepo: InvoicesRepo = {
       status: invoice.status,
       pdfUrl: "/v1/invoices/" + invoice.id + "/download",
       placeOfSupply: invoice.place_of_supply,
+      billTo: invoice.bill_to ?? null,
       cgst: invoice.cgst as Money,
       sgst: invoice.sgst as Money,
       igst: invoice.igst as Money,
@@ -352,6 +375,7 @@ export const invoicesRepo: InvoicesRepo = {
       status: invoice.status,
       pdfUrl: "/v1/invoices/" + invoice.id + "/download",
       placeOfSupply: invoice.place_of_supply,
+      billTo: invoice.bill_to ?? null,
       cgst: invoice.cgst as Money,
       sgst: invoice.sgst as Money,
       igst: invoice.igst as Money,
@@ -360,6 +384,79 @@ export const invoicesRepo: InvoicesRepo = {
       buyerName: invoice.buyer_name,
       buyerGstin: invoice.buyer_gstin,
       seller: await readSeller(db),
+    };
+  },
+
+  async findByIdempotencyKey(db: Executor, key: string): Promise<InvoiceDetailView | null> {
+    const res = await db.query<{ id: string }>(
+      `SELECT id FROM invoices WHERE idempotency_key = $1 LIMIT 1`,
+      [key],
+    );
+    const id = res.rows[0]?.id;
+    if (!id) return null;
+    return invoicesRepo.findById(db, id, { kind: 'all' });
+  },
+
+  async findOrderForInvoice(
+    db: Executor,
+    orderId: string,
+    scopeWarehouseIds: string[] | null,
+  ): Promise<OrderForInvoiceRow | null> {
+    const params: unknown[] = [orderId];
+    let whClause = '';
+    if (scopeWarehouseIds !== null) {
+      params.push(scopeWarehouseIds);
+      whClause = `AND o.warehouse_id = ANY($${params.length}::uuid[])`;
+    }
+    const orderRes = await db.query<{
+      id: string;
+      warehouse_id: string;
+      customer_id: string | null;
+      bill_to: string | null;
+    }>(
+      `SELECT o.id,
+              o.warehouse_id,
+              o.customer_id,
+              COALESCE(u.full_name, o.walk_in_name) AS bill_to
+         FROM orders o
+    LEFT JOIN customers c ON c.id = o.customer_id
+    LEFT JOIN users u ON u.id = c.user_id
+        WHERE o.id = $1 ${whClause}
+        LIMIT 1`,
+      params,
+    );
+    const ord = orderRes.rows[0];
+    if (!ord) return null;
+
+    const itemRes = await db.query<{
+      description: string;
+      qty_kg: string;
+      unit_price: string;
+      line_total: string;
+    }>(
+      `SELECT cm.name || ' (' || oi.grade::text || ')' AS description,
+              oi.qty_kg::text AS qty_kg,
+              oi.unit_price::text AS unit_price,
+              oi.line_total::text AS line_total
+         FROM order_items oi
+         JOIN crop_master cm ON cm.id = oi.crop_id
+        WHERE oi.order_id = $1
+     ORDER BY oi.created_at ASC, oi.id ASC`,
+      [orderId],
+    );
+
+    return {
+      id: ord.id,
+      warehouseId: ord.warehouse_id,
+      customerId: ord.customer_id,
+      billTo: ord.bill_to,
+      placeOfSupply: '33-Tamil Nadu',
+      items: itemRes.rows.map((r) => ({
+        description: r.description,
+        qty: Number(r.qty_kg),
+        unitPrice: parseMoney(r.unit_price),
+        total: parseMoney(r.line_total),
+      })),
     };
   },
 

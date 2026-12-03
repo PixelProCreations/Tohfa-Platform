@@ -31,6 +31,7 @@ import {
   type FarmWeatherAlert,
   type WeatherCondition,
 } from '../../api/weather';
+import { resolveFarmerSkyScene } from './FarmerHomeWeatherCard';
 import { WeatherLottieHero } from './WeatherLottieHero';
 
 // ─────────────────────────────────────────────
@@ -308,7 +309,7 @@ export function WeatherScreen({ onNavigateBack }: WeatherScreenProps): React.JSX
               windSpeed={`${Math.round(weather.current.windKph)} km/h`}
               feelsLike={`${Math.round(weather.current.feelsLikeC)}°`}
               rainChance={`${Math.round(weather.current.precipitationChancePct)}%`}
-              isNight={weather.current.condition === 'CLEAR_NIGHT'}
+              isNight={resolveFarmerSkyScene(weather.current.condition, weather.observedAt).isNight}
             />
 
             {/* Active Agricultural Weather Alerts */}

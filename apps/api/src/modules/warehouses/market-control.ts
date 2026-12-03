@@ -407,6 +407,7 @@ export async function executeDueMarketSchedules(
   const systemScope: ResolvedScope = {
     userId: '00000000-0000-0000-0000-000000000000',
     roleCode: 'SUPER_ADMIN',
+    permission: 'warehouse.market.toggle',
     level: ScopeLevel.ALL,
     warehouseIds: [],
     zoneIds: [],

@@ -22,13 +22,14 @@
  * needs the invoice uuid (invoiceIdParam); a host still passing a sample
  * invoice number gets "not found", not a request.
  *
- * Invoice generation has no API (there is no create-invoice route; sales and
- * orders issue invoices), and Generate Invoice is excluded from the app
- * (2026-10-23 triage, M9-04). GenerateInvoice, InvoiceWizard and
- * InvoiceGenerated are refused (availability.ts EXCLUDED_BILLING_ROUTES): a
- * host or deep link that opens one lands on the hub, so their sample data is
- * never shown. The hub therefore gets no onGenerateInvoice, and draws its
- * Generate Invoice tiles disabled rather than as silent no-ops. The Main
+ * Generate Invoice is excluded from the app (2026-10-23 triage, M9-04).
+ * GenerateInvoice, InvoiceWizard and InvoiceGenerated are still refused
+ * (availability.ts EXCLUDED_BILLING_ROUTES): a host or deep link that opens one
+ * lands on the hub. Their screens are wired to the live sales list and
+ * POST /admin/invoices (api/invoices.ts createInvoice), but un-excluding them
+ * is an owner decision, so the hub still gets no onGenerateInvoice and draws
+ * its Generate Invoice tiles disabled. The picker's onSelectTransaction is
+ * not connected to the wizard for the same reason. The Main
  * hub's GST Invoice tile only lists existing B2B invoices
  * (GST_INVOICE_LIST_PARAMS).
  */
@@ -275,9 +276,8 @@ export function BillingFlow({
       return <InvoiceFiltersScreen {...common} warehouseOptions={warehouseOptions} onApplyFilters={() => back()} />;
     case 'InvoiceDetail':
       return <LiveInvoiceDetail {...common} invoiceId={params.invoiceId} />;
-    // Never reached: isRouteAvailable refuses the three generation routes
-    // (isBillingRouteExcluded) and `screen` falls back to the hub. The branches
-    // only keep the excluded screens compiled in case an API is ever built.
+    // Never reached while isRouteAvailable refuses the three generation routes
+    // (isBillingRouteExcluded): `screen` falls back to the hub.
     case 'GenerateInvoice':
       return <GenerateInvoiceScreen {...common} onSelectTransaction={() => undefined} />;
     case 'InvoiceWizard':
@@ -286,11 +286,16 @@ export function BillingFlow({
           {...common}
           transaction={params.transaction}
           review={params.review}
-          onSuccess={(invoiceId) => replace('InvoiceGenerated', { invoiceId })}
+          onSuccess={(invoiceId, invoiceNumber) => replace('InvoiceGenerated', { invoiceId, invoiceNumber })}
         />
       ) : null;
     case 'InvoiceGenerated':
-      return <InvoiceGeneratedScreen {...common} invoiceId={params.invoiceId ?? ''} onViewInvoice={openDetail} />;
+      return <InvoiceGeneratedScreen
+          {...common}
+          invoiceId={params.invoiceId ?? ''}
+          invoiceNumber={params.invoiceNumber}
+          onViewInvoice={openDetail}
+        />;
     default:
       return null;
   }

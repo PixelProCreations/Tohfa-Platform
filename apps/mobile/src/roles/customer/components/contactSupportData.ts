@@ -1,6 +1,5 @@
 import type React from 'react';
 import { t } from '../../../i18n/customer';
-import { ProductImages } from '../assets/images/products';
 import {
   BoxSvg,
   CartSvg,
@@ -124,23 +123,12 @@ export interface ProductItem {
   image: number;
 }
 
-export const SAMPLE_PRODUCTS: ProductItem[] = [
-  { id: 'prod_1', name: 'Fresh apples', weight: '(1 kg)', image: ProductImages.fruitApple },
-  { id: 'prod_2', name: 'Fuji', weight: '(1 kg)', image: ProductImages.fruitApple },
-  { id: 'prod_3', name: 'Green Curly Lettuce', weight: '(1 kg)', image: ProductImages.foryouLettuce },
-];
-
 export interface OrderOption {
   id: string;
   orderNumber: string;
   dateStr: string;
   itemCount: number;
 }
-
-export const SAMPLE_ORDERS: OrderOption[] = [
-  { id: 'ord_1', orderNumber: 'ORD-20261115-0039', dateStr: '15 Jul 2026', itemCount: 3 },
-  { id: 'ord_2', orderNumber: 'ORD-20261110-0012', dateStr: '10 Jul 2026', itemCount: 2 },
-];
 
 export interface ReviewAspectOption {
   id: string;
@@ -163,33 +151,6 @@ export interface ReviewItem {
   rating: number;
   statusLabel?: string;
 }
-
-export const SAMPLE_REVIEW_ITEMS: ReviewItem[] = [
-  {
-    id: 'prod_1',
-    name: 'Fresh apples',
-    weight: '(1 kg)',
-    image: ProductImages.fruitApple,
-    rating: 5,
-    statusLabel: 'Excellent',
-  },
-  {
-    id: 'prod_2',
-    name: 'Fuji',
-    weight: '(1 kg)',
-    image: ProductImages.fruitApple,
-    rating: 0,
-    statusLabel: 'Tap to rate',
-  },
-  {
-    id: 'prod_3',
-    name: 'Green Curly Lettuce',
-    weight: '(1 kg)',
-    image: ProductImages.foryouLettuce,
-    rating: 0,
-    statusLabel: 'Tap to rate',
-  },
-];
 
 export interface ReturnReasonOption {
   id: string;

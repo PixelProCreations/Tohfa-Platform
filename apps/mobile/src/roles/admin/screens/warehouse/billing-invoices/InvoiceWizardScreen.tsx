@@ -13,6 +13,12 @@
  * (a note says why otherwise). The server assigns the invoice number and
  * re-checks the permission (CLAUDE.md 2.1); this screen never counts numbers.
  *
+ * Live (POST /admin/invoices, invoice.create): the steps show the sale from
+ * GET /admin/sales/{id}; Generate sends `{ invoiceType, orderId }` and the
+ * server builds the invoice from the order's own lines, so the app never sends
+ * a price or a quantity. `transaction.id` must be the sale's uuid. Retry reuses
+ * the same Idempotency-Key, so a dropped response never makes a second invoice.
+ *
  * Absorbs SubWarehouseReviewInvoiceScreen (its design comment says M9-S04,
  * which pair_table.csv gives to Generate Invoice) as the Review step: same
  * card, and its "Invoice Generation Failed" modal with Retry / Cancel replaces
@@ -23,7 +29,10 @@ import React, { useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
+import { adminErrorKey } from '../../../api/errors';
+import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
+import { AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import {
   BillingButton,
   BillingFooter,
@@ -34,16 +43,17 @@ import {
   PermissionNote,
   SectionTitle,
 } from './BillingParts';
-import { SAMPLE_GENERATED_INVOICE_ID, SAMPLE_INVOICE_DETAIL } from './fixtures';
+import { INVOICE_TYPE_TABLE, invoiceIdParam, invoiceTypeForSale } from './mappers';
 import type { InvoiceReviewData, InvoiceWizardStep, WarehouseScreenBaseProps, WizardTransactionRecord } from './types';
+import { useInvoiceGeneration, useWizardSale } from './useBillingData';
 
 export interface InvoiceWizardScreenProps extends WarehouseScreenBaseProps {
   /** Sale being invoiced (picker / Invoice Required entry). */
   transaction: WizardTransactionRecord;
   /** Post-sale entry: open on the Review step with this summary. */
   review?: InvoiceReviewData | undefined;
-  /** Called with the server-assigned invoice number. */
-  onSuccess: (invoiceId: string) => void;
+  /** Called with the new invoice's uuid (what the detail takes) and the number the server assigned. */
+  onSuccess: (invoiceId: string, invoiceNumber: string) => void;
 }
 
 const STEPS: readonly InvoiceWizardStep[] = ['summary', 'items', 'customer', 'review'];
@@ -100,18 +110,27 @@ export function InvoiceWizardScreen({
 }: InvoiceWizardScreenProps) {
   const enteredAtReview = review !== undefined;
   const [stepIndex, setStepIndex] = useState(enteredAtReview ? STEPS.length - 1 : 0);
-  const [showFailure, setShowFailure] = useState(false);
   const canGenerate = can('invoice.generate');
   const step = STEPS[stepIndex] ?? 'summary';
-  const detail = SAMPLE_INVOICE_DETAIL;
-  const reviewData: InvoiceReviewData = review ?? {
-    invoiceType: detail.invoiceType,
-    customerName: transaction.customerName,
-    itemsCount: detail.items.length,
-    subtotal: detail.subtotal,
-    gst: detail.gst,
-    total: detail.total,
-  };
+  const dash = t('billing.noValue');
+
+  // The post-sale entry arrives with its summary and has no earlier steps, so only the picker entry reads the sale.
+  const liveSale = useWizardSale(scope.warehouseId, enteredAtReview ? undefined : invoiceIdParam(transaction.id));
+  const sale = liveSale.sale;
+  const invoiceType = invoiceTypeForSale(transaction.saleType);
+  const generation = useInvoiceGeneration();
+  const reviewData: InvoiceReviewData | undefined =
+    review ??
+    (sale === undefined
+      ? undefined
+      : {
+          invoiceType: t(INVOICE_TYPE_TABLE[invoiceType]),
+          customerName: sale.customerName,
+          itemsCount: sale.items.length,
+          subtotal: sale.subtotal,
+          gst: sale.gst,
+          total: sale.total,
+        });
 
   const handleBack = () => {
     if (stepIndex > 0 && !(enteredAtReview && step === 'review')) setStepIndex(stepIndex - 1);
@@ -120,14 +139,14 @@ export function InvoiceWizardScreen({
 
   const handleGenerate = () => {
     if (!canGenerate) return;
-    // Mock until the invoice API is wired (SPEC_GAPS W4g): the server returns the number.
-    onSuccess(SAMPLE_GENERATED_INVOICE_ID);
+    generation.run({ invoiceType, orderId: transaction.id }, (invoice) =>
+      onSuccess(invoice.id, invoice.invoiceNumber),
+    );
   };
 
-  const handleRetry = () => {
-    setShowFailure(false);
-    handleGenerate();
-  };
+  // The design's failure modal is the error state; it shows the failure the request really had.
+  const failureVisible = generation.error != null;
+  const dismissFailure = generation.reset;
 
   return (
     <BillingScreen
@@ -136,9 +155,19 @@ export function InvoiceWizardScreen({
       footer={
         <BillingFooter>
           {step !== 'review' ? (
-            <BillingButton label="Continue" icon={<ArrowRightIcon />} onPress={() => setStepIndex(stepIndex + 1)} />
+            <BillingButton
+              label="Continue"
+              icon={<ArrowRightIcon />}
+              disabled={sale === undefined}
+              onPress={() => setStepIndex(stepIndex + 1)}
+            />
           ) : canGenerate ? (
-            <BillingButton label="Generate Invoice" icon={<CheckCircleIcon />} onPress={handleGenerate} />
+            <BillingButton
+              label={generation.isPending ? 'Generating…' : 'Generate Invoice'}
+              icon={<CheckCircleIcon />}
+              disabled={generation.isPending}
+              onPress={handleGenerate}
+            />
           ) : (
             <PermissionNote>You do not have permission to generate invoices.</PermissionNote>
           )}
@@ -155,7 +184,15 @@ export function InvoiceWizardScreen({
           ))}
         </View>
 
-        {step === 'summary' ? (
+        {sale === undefined && reviewData === undefined ? (
+          liveSale.isLoading ? (
+            <AdminLoadingState />
+          ) : (
+            <AdminErrorState error={liveSale.error} onRetry={liveSale.refresh} />
+          )
+        ) : null}
+
+        {step === 'summary' && sale !== undefined ? (
           <>
             <SectionTitle>Transaction Summary</SectionTitle>
             <InfoCard
@@ -166,20 +203,20 @@ export function InvoiceWizardScreen({
                 ],
                 [
                   { label: 'Sales Channel', value: transaction.saleType },
-                  { label: 'Warehouse', value: scope.warehouseName ?? detail.warehouseName ?? '—' },
+                  { label: 'Warehouse', value: scope.warehouseName ?? dash },
                 ],
-                [{ label: 'Payment Status', value: detail.paymentStatus }],
+                [{ label: 'Payment Status', value: sale.paymentStatus }],
               ]}
             />
           </>
         ) : null}
 
-        {step === 'items' ? (
+        {step === 'items' && sale !== undefined ? (
           <>
             <SectionTitle>Invoice Items</SectionTitle>
             <Card>
-              {detail.items.map((item, index) => (
-                <View key={`${item.name}-${index}`}>
+              {sale.items.map((item, index) => (
+                <View key={item.key}>
                   {index > 0 ? <View style={styles.divider} /> : null}
                   <View style={styles.itemRow}>
                     <View style={styles.itemLeft}>
@@ -201,8 +238,7 @@ export function InvoiceWizardScreen({
             <SectionTitle>Billing Summary</SectionTitle>
             <Card>
               {[
-                ['Subtotal', detail.subtotal],
-                ['Discount', detail.discount],
+                ['Subtotal', sale.subtotal],
                 ['GST', 'Where applicable'],
               ].map(([label, value]) => (
                 <View key={label} style={styles.billingRow}>
@@ -213,28 +249,28 @@ export function InvoiceWizardScreen({
               <View style={styles.divider} />
               <View style={styles.billingRow}>
                 <Text style={styles.billingTotalLabel}>Total</Text>
-                <Text style={styles.billingTotalValue}>{detail.total}</Text>
+                <Text style={styles.billingTotalValue}>{sale.total}</Text>
               </View>
             </Card>
 
             <SectionTitle>Invoice Type</SectionTitle>
             <Card>
-              <Text style={styles.itemTitle}>{detail.invoiceType}</Text>
+              <Text style={styles.itemTitle}>{t(INVOICE_TYPE_TABLE[invoiceType])}</Text>
               <Text style={styles.itemDesc}>Derived from source transaction — not editable</Text>
             </Card>
           </>
         ) : null}
 
-        {step === 'customer' ? (
+        {step === 'customer' && sale !== undefined ? (
           <>
             <SectionTitle>Customer Details</SectionTitle>
             <InfoCard
               rows={[
                 [
                   { label: 'Customer', value: transaction.customerName },
-                  { label: 'Customer ID', value: detail.customerId },
+                  { label: 'Customer ID', value: sale.customerCode },
                 ],
-                [{ label: 'Contact', value: detail.customerPhone }],
+                [{ label: 'Contact', value: sale.contact }],
               ]}
             />
             <InfoNote>
@@ -244,7 +280,7 @@ export function InvoiceWizardScreen({
           </>
         ) : null}
 
-        {step === 'review' ? (
+        {step === 'review' && reviewData !== undefined ? (
           <>
             <SectionTitle>Review Invoice</SectionTitle>
             <InfoCard
@@ -263,33 +299,21 @@ export function InvoiceWizardScreen({
                 ],
               ]}
             />
-            {canGenerate ? (
-              <View style={styles.demoButton}>
-                <BillingButton
-                  label="Simulate generation failure (demo)"
-                  variant="outline"
-                  onPress={() => setShowFailure(true)}
-                />
-              </View>
-            ) : null}
           </>
         ) : null}
       </ScrollView>
 
-      <Modal visible={showFailure} transparent animationType="fade" onRequestClose={() => setShowFailure(false)}>
+      <Modal visible={failureVisible} transparent animationType="fade" onRequestClose={dismissFailure}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalCard}>
             <View style={styles.modalIconWrap}>
               <ErrorCrossIcon />
             </View>
             <Text style={styles.modalTitle}>Invoice Generation Failed</Text>
-            <Text style={styles.modalMessage}>
-              Unable to generate invoice. Fiscal registration service is currently unreachable or timed out. Please
-              check your network and retry.
-            </Text>
+            <Text style={styles.modalMessage}>{t(adminErrorKey(generation.error))}</Text>
             <View style={styles.modalActions}>
-              <BillingButton label="Retry Generation" onPress={handleRetry} />
-              <BillingButton label="Cancel" variant="neutral" onPress={() => setShowFailure(false)} />
+              <BillingButton label="Retry Generation" onPress={handleGenerate} />
+              <BillingButton label="Cancel" variant="neutral" onPress={dismissFailure} />
             </View>
           </View>
         </View>
@@ -321,8 +345,6 @@ const styles = StyleSheet.create({
   billingValue: { ...adminType.rowTitle, color: adminColors.ink },
   billingTotalLabel: { ...adminType.sectionHead, color: adminColors.ink },
   billingTotalValue: { ...adminType.kpiValue, color: adminColors.ink },
-
-  demoButton: { marginTop: adminSpacing.lg },
 
   modalOverlay: {
     flex: 1,

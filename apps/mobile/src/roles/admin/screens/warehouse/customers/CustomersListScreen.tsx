@@ -16,8 +16,8 @@
  * Hidden, because the API cannot do them: the Main all-warehouses selector and
  * the per-row warehouse label (the list takes no warehouseId and carries only
  * a preferred warehouse id), the Main "With Orders" / "With Issues" tiles and
- * the per-row purchases total (no such figures), and the filter shortcut into
- * the old sample search.
+ * the per-row purchases total (no such figures). The design's filter icon
+ * (inside the search box) is shown disabled: the list takes no status filter.
  */
 // Design id: M7-S01
 import React from 'react';
@@ -32,6 +32,7 @@ import {
   cardStyles,
   CustomersScreen,
   EmptyState,
+  FilterIcon,
   HeaderIconButton,
   isAllWarehouses,
   LinkButton,
@@ -53,6 +54,7 @@ export interface CustomersListScreenProps extends WarehouseScreenBaseProps, Cust
   searchText?: string | undefined;
   onSearchTextChange?: ((text: string) => void) | undefined;
 }
+
 
 function countLabel(value: number | undefined): string | number {
   return value === undefined ? t('customers.noValue') : value;
@@ -132,8 +134,19 @@ export function CustomersListScreen({
         value={searchText}
         onChangeText={(text) => onSearchTextChange?.(text)}
         placeholder={t('customers.list.searchPlaceholder')}
+        // Design: the filter icon sits inside the search box. No filter screen exists yet: shown, inert.
+        right={
+          <TouchableOpacity
+            style={styles.filterDisabled}
+            disabled
+            accessibilityRole="button"
+            accessibilityLabel="Open Filters"
+            accessibilityState={{ disabled: true }}
+          >
+            <FilterIcon color={adminColors.muted} />
+          </TouchableOpacity>
+        }
       />
-
       {view === 'loading' ? (
         <AdminLoadingState />
       ) : view === 'error' ? (
@@ -178,6 +191,7 @@ export function CustomersListScreen({
 }
 
 const styles = StyleSheet.create({
+  filterDisabled: { opacity: 0.5 },
   // Design grid (mod1213farmadmin `mainKpiGrid`): the card sets its own 48.5% width.
   kpiGrid: {
     flexDirection: 'row',

@@ -517,16 +517,20 @@ const styles = StyleSheet.create({
   },
   input: {
     width: '100%',
-    height: 46,
+    height: 48,
     borderWidth: 1.5,
     borderRadius: 12,
     paddingHorizontal: 14,
+    paddingVertical: 0,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
     fontSize: typography.bodyLarge,
   },
   gridContainer: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 10,
+    justifyContent: 'space-between',
+    rowGap: 10,
   },
   gridItem: {
     width: '48%',

@@ -423,7 +423,7 @@ export function createGoodsReceiptsService(
           operation: OPERATION.qualityCheck,
           request: { goodsReceiptId, body: input },
         });
-        if (idem.replay) return { replayed: true as const, response: idem.response };
+        if (idem.replay) return idem.response;
 
         // 1. Fetch GRN with warehouse scoping (BR-30b: cross-warehouse is 404)
         const grn = await repo.findGoodsReceiptById(tx, goodsReceiptId, confineToAssignedWarehouses(scope));
@@ -901,7 +901,7 @@ export function createGoodsReceiptsService(
           operation: OPERATION.discrepancy,
           request: { goodsReceiptId, body: report },
         });
-        if (idem.replay) return { replayed: true as const, response: idem.response };
+        if (idem.replay) return idem.response;
 
         // BR-30b: another warehouse's receipt is the same 404 as an unknown one, before any write.
         const grn = await repo.findGoodsReceiptById(tx, goodsReceiptId, confineToAssignedWarehouses(scope));

@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -16,6 +17,12 @@ import {
   BackChevronIcon,
   SALES_PALETTE,
 } from './SalesChannelOverviewScreen';
+import { useAdminQuery } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
+import { getSalesMarketDay, type SaleListItemDto, type SalePaymentMethod } from '../../api/sales';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { moneyText } from '../dashboard/saOverviewFormat';
+import { AdminErrorState } from '../warehouse/shared/AsyncStates';
 
 // ─── Store / Market Stall Icon ───────────────────────────────────────────────
 function MarketStallIcon({ color = SALES_PALETTE.primaryOrange, size = 18 }: { color?: string; size?: number }) {
@@ -59,58 +66,65 @@ export interface MarketSaleRecord {
   type: 'Cash' | 'UPI';
   customerType: string;
   time: string;
-  amount: number;
+  /** Display text ("₹210"). Money is never held as a float (root CLAUDE.md 2.2). */
+  amount: string;
 }
 
-const INITIAL_SALES: MarketSaleRecord[] = [
-  {
-    id: 'sale-1',
-    title: 'Cash sale — Carrots 5kg',
-    type: 'Cash',
-    customerType: 'Walk-in customer',
-    time: '9:14 AM',
-    amount: 210,
-  },
-  {
-    id: 'sale-2',
-    title: 'Cash sale — Cabbage 3kg',
-    type: 'Cash',
-    customerType: 'Walk-in customer',
-    time: '9:22 AM',
-    amount: 84,
-  },
-  {
-    id: 'sale-3',
-    title: 'UPI sale — Potatoes 10kg',
-    type: 'UPI',
-    customerType: 'Walk-in customer',
-    time: '9:35 AM',
-    amount: 380,
-  },
-  {
-    id: 'sale-4',
-    title: 'Cash sale — Beetroot 2kg',
-    type: 'Cash',
-    customerType: 'Walk-in customer',
-    time: '9:48 AM',
-    amount: 90,
-  },
-  {
-    id: 'sale-5',
-    title: 'UPI sale — Mixed Greens 4kg',
-    type: 'UPI',
-    customerType: 'Walk-in customer',
-    time: '10:05 AM',
-    amount: 160,
-  },
-];
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** "9:14 AM" from an ISO timestamp; the dash when it is missing or unparseable. */
+function timeText(iso: string | null | undefined): string {
+  if (!iso) return ADMIN_NO_VALUE;
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return ADMIN_NO_VALUE;
+  const h = d.getHours();
+  const m = String(d.getMinutes()).padStart(2, '0');
+  return `${h % 12 === 0 ? 12 : h % 12}:${m} ${h < 12 ? 'AM' : 'PM'}`;
+}
+
+/** "Sep 14" from a YYYY-MM-DD market day; the dash when it is not one. */
+function dayText(date: string | null | undefined): string {
+  const match = /^\d{4}-(\d{2})-(\d{2})$/.exec(date ?? '');
+  const month = match ? MONTHS[Number(match[1]) - 1] : undefined;
+  return match && month ? `${month} ${Number(match[2])}` : ADMIN_NO_VALUE;
+}
+
+function methodLabel(method: SalePaymentMethod): MarketSaleRecord['type'] | null {
+  if (method === 'CASH') return 'Cash';
+  if (method === 'UPI') return 'UPI';
+  return null;
+}
+
+/** Maps one market-day sale (SaleListItem) onto the row this screen renders. */
+function toMarketSaleRecord(item: SaleListItemDto): MarketSaleRecord {
+  const type = methodLabel(item.paymentMethod);
+  return {
+    id: item.id,
+    title: `${type ?? item.paymentMethod} sale — ${item.saleNumber}`,
+    type: type ?? 'Cash',
+    customerType: item.buyer.name || ADMIN_NO_VALUE,
+    time: timeText(item.completedAt ?? item.createdAt),
+    amount: moneyText(item.total),
+  };
+}
 
 export interface SalesMarketDayScreenProps {
   onBack?: () => void;
 }
 
 export function SalesMarketDayScreen({ onBack }: SalesMarketDayScreenProps) {
-  const [sales, setSales] = useState<MarketSaleRecord[]>(INITIAL_SALES);
+  const marketDay = useAdminQuery(
+    adminKeys.scoped('sales', undefined, { resource: 'market-day' }),
+    (signal) => getSalesMarketDay({ limit: 50 }, signal),
+  );
+  // Sales keyed in on this screen this session. Recording is not wired to
+  // POST /admin/sales yet, so these are local until it is.
+  const [recorded, setRecorded] = useState<MarketSaleRecord[]>([]);
+  const sales: MarketSaleRecord[] = [
+    ...recorded,
+    ...(marketDay.data?.items ?? []).map(toMarketSaleRecord),
+  ];
+  const salesCount = marketDay.data ? marketDay.data.totals.count + recorded.length : null;
   const [viewMode, setViewMode] = useState<'list' | 'record'>('list');
 
   // Form states for full-screen recording
@@ -127,9 +141,9 @@ export function SalesMarketDayScreen({ onBack }: SalesMarketDayScreenProps) {
       type: payType,
       customerType: 'Walk-in customer',
       time: 'Just now',
-      amount: Math.round(totalAmount),
+      amount: `₹${Math.round(totalAmount)}`,
     };
-    setSales([newRecord, ...sales]);
+    setRecorded([newRecord, ...recorded]);
     setViewMode('list');
   };
 
@@ -314,11 +328,20 @@ export function SalesMarketDayScreen({ onBack }: SalesMarketDayScreenProps) {
         <View style={styles.titleBlock}>
           <Text style={styles.screenTitle}>Live Market Day Sales</Text>
           <Text style={styles.screenSubtitle}>
-            Ooty Warehouse · Market day Sep 14 · {sales.length} sales recorded
+            Market day {dayText(marketDay.data?.date)} · {salesCount ?? ADMIN_NO_VALUE} sales recorded
           </Text>
         </View>
 
         {/* Sales List */}
+        {marketDay.isLoading ? (
+          <ActivityIndicator
+            style={styles.stateBox}
+            size="large"
+            color={SALES_PALETTE.primaryOrange}
+          />
+        ) : marketDay.isError && recorded.length === 0 ? (
+          <AdminErrorState error={marketDay.error} onRetry={() => void marketDay.refetch()} />
+        ) : (
         <FlatList
           data={sales}
           keyExtractor={(item) => item.id}
@@ -337,10 +360,11 @@ export function SalesMarketDayScreen({ onBack }: SalesMarketDayScreenProps) {
                   </Text>
                 </View>
               </View>
-              <Text style={styles.saleAmount}>₹{item.amount}</Text>
+              <Text style={styles.saleAmount}>{item.amount}</Text>
             </View>
           )}
         />
+        )}
 
         {/* Bottom Floating Action Button */}
         <View style={styles.bottomBar}>
@@ -434,6 +458,9 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
     marginBottom: 24,
+  },
+  stateBox: {
+    marginTop: 40,
   },
   salesList: {
     paddingBottom: 90,

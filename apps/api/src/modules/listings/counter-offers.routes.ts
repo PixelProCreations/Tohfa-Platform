@@ -40,6 +40,7 @@ adminListingsRouter.get(
   requireAuth,
   requirePermission('listing.queue.view_pending'),
   asyncHandler(async (req, res) => {
+    await counterOffersService.sweepExpiredOffers().catch(() => undefined);
     const scope = requireScope(req.scope);
     const query = listAdminQueueQuery.parse(req.query);
     const result = await counterOffersService.listAdminQueue(scope, query);

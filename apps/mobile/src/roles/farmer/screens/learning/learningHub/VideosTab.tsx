@@ -3,29 +3,30 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import { EmptyState } from '@tohfa/mobile-ui';
 import { colors, authPalette as P } from '../../../theme';
 import { ICON } from './constants';
-import { FEATURED_VIDEO, type VideoItem } from './data';
+import { type VideoItem } from './data';
 import { lh } from './i18n';
 import { PlayCircleMiniIcon, PlayTriangleOutlineIcon, VerifiedBadgeIcon } from './icons';
 import { styles } from './styles';
 
 interface Props {
+  featuredVideo: VideoItem | null;
   videos: VideoItem[];
   isFeaturedMatch: boolean;
   onOpenVideo: (video: VideoItem) => void;
 }
 
-export function VideosTab({ videos, isFeaturedMatch, onOpenVideo }: Props): React.JSX.Element {
+export function VideosTab({ featuredVideo, videos, isFeaturedMatch, onOpenVideo }: Props): React.JSX.Element {
   return (
     <View>
-      {isFeaturedMatch && (
+      {isFeaturedMatch && featuredVideo && (
         <TouchableOpacity
           style={styles.featuredCard}
           activeOpacity={0.92}
-          onPress={() => onOpenVideo(FEATURED_VIDEO)}
+          onPress={() => onOpenVideo(featuredVideo)}
           accessibilityRole="button"
-          accessibilityLabel={lh('video.featuredA11y', { title: FEATURED_VIDEO.title })}
+          accessibilityLabel={lh('video.featuredA11y', { title: featuredVideo.title })}
         >
-          <View style={[styles.featuredThumbnail, { backgroundColor: FEATURED_VIDEO.bgColor }]}>
+          <View style={[styles.featuredThumbnail, { backgroundColor: featuredVideo.bgColor }]}>
             <View style={styles.featuredBadge}>
               <Text style={styles.featuredBadgeText}>{lh('video.featured')}</Text>
             </View>
@@ -33,16 +34,16 @@ export function VideosTab({ videos, isFeaturedMatch, onOpenVideo }: Props): Reac
               <PlayTriangleOutlineIcon size={ICON.featuredPlay} color={P.greenDeep1} />
             </View>
             <View style={styles.featuredDurationBadge}>
-              <Text style={styles.durationBadgeText}>{FEATURED_VIDEO.duration}</Text>
+              <Text style={styles.durationBadgeText}>{featuredVideo.duration}</Text>
             </View>
           </View>
 
           <View style={styles.featuredInfo}>
-            <Text style={styles.featuredTitle}>{FEATURED_VIDEO.title}</Text>
+            <Text style={styles.featuredTitle}>{featuredVideo.title}</Text>
             <View style={styles.authorRow}>
               <VerifiedBadgeIcon size={ICON.verified} color={colors.brandGreen} />
               <Text style={styles.authorText}>
-                {FEATURED_VIDEO.author} · {FEATURED_VIDEO.date}
+                {featuredVideo.author} · {featuredVideo.date}
               </Text>
             </View>
           </View>

@@ -11,6 +11,7 @@ export type NotificationTemplateCode =
   | 'ORDER_CONFIRMED'
   | 'ORDER_DISPATCHED'
   | 'ORDER_DELIVERED'
+  | 'ORDER_CANCELLED'
   | 'WALLET_CREDITED'
   | 'WALLET_DEBITED';
 
@@ -116,6 +117,15 @@ export const NOTIFICATION_DEEP_LINKS: Record<NotificationTemplateCode, DeepLinkR
     };
   },
   ORDER_DELIVERED: (data) => {
+    const orderId = String(data['orderId'] ?? '');
+    return {
+      app: 'customer-mobile',
+      screen: 'OrderHistory',
+      url: `tohfa-customer://app/order-history?orderId=${encodeURIComponent(orderId)}`,
+      params: { orderId },
+    };
+  },
+  ORDER_CANCELLED: (data) => {
     const orderId = String(data['orderId'] ?? '');
     return {
       app: 'customer-mobile',

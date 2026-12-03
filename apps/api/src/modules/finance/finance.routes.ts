@@ -23,7 +23,10 @@ import {
 import { expenseVoucherService } from './expense-voucher.service.js';
 import {
   createExpenseBody,
+  financeByWarehouseQuery,
   financeIdParams,
+  financeSummaryQuery,
+  financeTimeSeriesQuery,
   listExpensesQuery,
   listRevenueQuery,
   reportQuery,
@@ -186,6 +189,45 @@ adminFinanceRouter.get(
     const scope = requireScope(req.scope);
     const query = getValidated(req, 'query', listCashClosesQuery);
     res.json(await cashCloseService.list(scope, query));
+  }),
+);
+
+// GET /v1/admin/finance/summary   (Batch E1: KPI dashboard summary)
+adminFinanceRouter.get(
+  '/summary',
+  requireAuth,
+  requirePermission('finance.dashboard.view'),
+  validate({ query: financeSummaryQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', financeSummaryQuery);
+    res.json(await financeService.summary(scope, query));
+  }),
+);
+
+// GET /v1/admin/finance/by-warehouse   (Batch E2: per-warehouse revenue & expenses)
+adminFinanceRouter.get(
+  '/by-warehouse',
+  requireAuth,
+  requirePermission('finance.dashboard.view'),
+  validate({ query: financeByWarehouseQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', financeByWarehouseQuery);
+    res.json(await financeService.byWarehouse(scope, query));
+  }),
+);
+
+// GET /v1/admin/finance/time-series   (Batch E3: bucketed time-series)
+adminFinanceRouter.get(
+  '/time-series',
+  requireAuth,
+  requirePermission('finance.dashboard.view'),
+  validate({ query: financeTimeSeriesQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', financeTimeSeriesQuery);
+    res.json(await financeService.timeSeries(scope, query));
   }),
 );
 

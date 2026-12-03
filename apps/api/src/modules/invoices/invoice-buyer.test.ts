@@ -21,9 +21,9 @@ import type { RoleAssignment } from '../../auth/jwt.js';
 import { IDS, newId } from '../../test/factories.js';
 import { insertUser, requireDatabaseTables } from '../../test/dbFixtures.js';
 
-/** The detail's documented keys (openapi `InvoiceDetail`), now with the two buyer keys. */
+/** The detail's documented keys (openapi `InvoiceDetail`), now with the buyer keys and billTo. */
 const DETAIL_KEYS = [
-  'buyerGstin', 'buyerName', 'cgst', 'gstApplicable', 'gstInclusive', 'id', 'igst', 'invoiceNumber', 'invoiceType',
+  'billTo', 'buyerGstin', 'buyerName', 'cgst', 'gstApplicable', 'gstInclusive', 'id', 'igst', 'invoiceNumber', 'invoiceType',
   'issueDate', 'lines', 'orderId', 'payoutId', 'pdfUrl', 'placeOfSupply', 'purchaseOrderId', 'sgst', 'status',
   'seller', 'taxableAmount', 'totalAmount',
 ].sort();

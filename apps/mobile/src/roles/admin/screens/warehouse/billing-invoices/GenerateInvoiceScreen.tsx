@@ -22,7 +22,7 @@ import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { t } from '../../../i18n';
-import { AdminEmptyState } from '../shared/AsyncStates';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import {
   BillingButton,
   BillingScreen,
@@ -34,12 +34,12 @@ import {
   SectionTitle,
   StatusBadge,
 } from './BillingParts';
-import { INITIAL_INVOICE_TRANSACTIONS } from './fixtures';
 import type { InvoiceTransactionRecord, WarehouseScreenBaseProps } from './types';
+import { useInvoiceableSales } from './useBillingData';
 
 export interface GenerateInvoiceScreenProps extends WarehouseScreenBaseProps {
   onSelectTransaction: (transaction: InvoiceTransactionRecord) => void;
-  /** Eligible sales; defaults to the mock set until the invoice API is wired. */
+  /** Eligible sales; omitted = the live completed sales (GET /admin/sales), which the server scopes to the caller. */
   transactions?: readonly InvoiceTransactionRecord[] | undefined;
 }
 
@@ -48,11 +48,17 @@ export function GenerateInvoiceScreen({
   can,
   onBack,
   onSelectTransaction,
-  transactions = INITIAL_INVOICE_TRANSACTIONS,
+  transactions: propsTransactions,
 }: GenerateInvoiceScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
+  const canGenerate = can('invoice.generate');
+  // A host's own list wins and nothing is fetched; without the permission nothing is either.
+  const live = useInvoiceableSales(scope.warehouseId, propsTransactions === undefined && canGenerate);
+  const transactions = propsTransactions ?? live.items;
+  const isLoading = propsTransactions === undefined && live.isLoading;
+  const loadError = propsTransactions === undefined && live.items.length === 0 ? live.error : undefined;
 
-  if (!can('invoice.generate')) {
+  if (!canGenerate) {
     return (
       <BillingScreen title="Generate Invoice" onBack={onBack}>
         <View style={styles.scrollContent}>
@@ -66,7 +72,10 @@ export function GenerateInvoiceScreen({
   const filtered = transactions.filter(
     (tx) =>
       inScope(scope, tx.warehouseId) &&
-      (!q || tx.id.toLowerCase().includes(q) || tx.customerName.toLowerCase().includes(q)),
+      (!q ||
+        tx.id.toLowerCase().includes(q) ||
+        (tx.orderNumber ?? '').toLowerCase().includes(q) ||
+        tx.customerName.toLowerCase().includes(q)),
   );
 
   return (
@@ -79,13 +88,18 @@ export function GenerateInvoiceScreen({
         <SectionTitle>Select Transaction</SectionTitle>
         <SearchBar value={searchQuery} onChangeText={setSearchQuery} placeholder="Search Order ID / Sale ID" />
 
+        {isLoading ? <AdminLoadingState /> : null}
+        {loadError != null ? (
+          <AdminErrorState error={loadError} onRetry={live.refresh} />
+        ) : null}
+
         {filtered.map((tx) => {
           const eligible = tx.status === 'Completed';
           return (
             <View key={tx.id} style={styles.card}>
               <View style={styles.cardTopRow}>
                 <View style={styles.cardTitleCol}>
-                  <Text style={styles.orderIdText}>{tx.id}</Text>
+                  <Text style={styles.orderIdText}>{tx.orderNumber ?? tx.id}</Text>
                   <Text style={styles.customerText}>
                     {tx.customerName} · {tx.saleType}
                   </Text>
@@ -103,7 +117,10 @@ export function GenerateInvoiceScreen({
             </View>
           );
         })}
-        {filtered.length === 0 ? <AdminEmptyState variant="compact" title={t('billing.generate.empty')} /> : null}
+        {live.hasMore && propsTransactions === undefined ? (
+          <BillingButton label="Load more" variant="neutral" compact onPress={live.loadMore} />
+        ) : null}
+        {!isLoading && loadError == null && filtered.length === 0 ? <AdminEmptyState variant="compact" title={t('billing.generate.empty')} /> : null}
 
         {isAllWarehouses(scope) ? (
           <>

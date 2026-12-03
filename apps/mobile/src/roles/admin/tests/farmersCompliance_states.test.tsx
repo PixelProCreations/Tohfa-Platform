@@ -36,7 +36,14 @@ vi.mock('react-native-svg', () => ({
   Path: 'Path',
   Rect: 'Rect',
 }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  EmptyState: ({ title }: { title?: string }) => React.createElement('Text', null, title ?? null),
+  SkeletonScreen: ({ label }: { label?: string }) => React.createElement('Text', null, label ?? null),
+  ThemeProvider: 'ThemeProvider',
+  buildThemeForRole: () => ({}),
+}));
 
 const hooks = vi.hoisted(() => ({ useCertificationList: vi.fn() }));
 vi.mock('../api/certificationHooks', () => hooks);

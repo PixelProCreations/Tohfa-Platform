@@ -138,12 +138,19 @@ describe('EmptyState: variants and testID', () => {
     expect(textOf(rootView(tree, 'orders-empty'))).toContain('Empty');
   });
 
-  it('screen (default) uses the large padding and full icon size', async () => {
+  it('screen (default) uses refined padding and compact readable title size', async () => {
     const tree = await render(<EmptyState title="Empty" testID="s" />);
     const style = flatStyle(rootView(tree, 's').props.style);
-    expect(style.paddingVertical).toBe(defaultMobileTheme.spacing.xxl);
-    expect(style.paddingHorizontal).toBe(defaultMobileTheme.spacing.xxl);
+    expect(style.paddingVertical).toBe(defaultMobileTheme.spacing.lg);
+    expect(style.paddingHorizontal).toBe(defaultMobileTheme.spacing.xl);
     expect(style.alignItems).toBe('center');
+    const title = host(tree, 'Text').find((n) => textOf(n) === 'Empty')!;
+    expect(flatStyle(title.props.style).fontSize).toBe(tokens.typeStyle.bodyMedium.size);
+  });
+
+  it('defaults to the botanical farm seedling glyph (eco)', async () => {
+    const tree = await render(<EmptyState title="Empty" />);
+    expect(textOf(iconTexts(tree)[0]!)).toBe(String.fromCodePoint(0xea35));
   });
 
   it('compact uses tighter padding, the compact icon token and a smaller title', async () => {
@@ -155,7 +162,7 @@ describe('EmptyState: variants and testID', () => {
     expect(style.paddingHorizontal).toBe(defaultMobileTheme.spacing.lg);
     expect(flatStyle(iconTexts(tree)[0]!.props.style).fontSize).toBe(tokens.size.emptyStateIconCompact);
     const title = host(tree, 'Text').find((n) => textOf(n) === 'Nothing yet')!;
-    expect(flatStyle(title.props.style).fontSize).toBe(defaultMobileTheme.typography.body);
+    expect(flatStyle(title.props.style).fontSize).toBe(tokens.typeStyle.adminBody.size);
   });
 
   it('compact is a rounded inset panel: badge on the left, text left-aligned', async () => {

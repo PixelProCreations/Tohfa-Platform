@@ -16,13 +16,19 @@ function ChevronLeft({ size = 20, color = colors.brandGreen }: { size?: number; 
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  KeyboardAvoidingView,
+  Modal,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
+  TouchableOpacity,
   View,
 } from 'react-native';
 import {
+  buildCounterBackInput,
   createIdempotencyKeyCache,
   findMyListing,
   isStaleListingError,
@@ -98,7 +104,11 @@ export function CounterOfferScreen({
     initialListing ? { kind: 'ready', listing: initialListing } : { kind: 'loading' },
   );
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
-  const [submitting, setSubmitting] = useState<'accept' | 'reject' | null>(null);
+  const [submitting, setSubmitting] = useState<'accept' | 'reject' | 'counter' | null>(null);
+  const [counterModalOpen, setCounterModalOpen] = useState(false);
+  const [counterPriceInput, setCounterPriceInput] = useState('');
+  const [counterQtyInput, setCounterQtyInput] = useState('');
+  const [counterNoteInput, setCounterNoteInput] = useState('');
   const controllerRef = useRef<AbortController | null>(null);
   const mountedRef = useRef<boolean>(true);
   const inFlightRef = useRef<boolean>(false);
@@ -206,6 +216,73 @@ export function CounterOfferScreen({
     );
   };
 
+  const counterForm = listing
+    ? buildCounterBackInput({
+        priceInput: counterPriceInput,
+        quantityInput: counterQtyInput,
+        messageInput: counterNoteInput,
+        ceilingPrice: listing.ceilingPricePerKg ?? null,
+      })
+    : null;
+  const counterPreviewTotal = counterForm?.ok
+    ? lineTotal(counterForm.input.pricePerKg, counterForm.input.quantityKg)
+    : null;
+
+  const openCounterModal = () => {
+    if (!canRespond || listing === null || offer === null) return;
+    if (onCounter) {
+      onCounter(listing, offer);
+      return;
+    }
+    setCounterPriceInput(offer.pricePerKg);
+    setCounterQtyInput(offer.quantityKg);
+    setCounterNoteInput('');
+    setCounterModalOpen(true);
+  };
+
+  const handleSubmitCounterBack = async () => {
+    if (inFlightRef.current || listing === null || offer === null || !counterForm?.ok) return;
+    inFlightRef.current = true;
+    setSubmitting('counter');
+    try {
+      await respondToCounterOffer(
+        listing.id,
+        offer.id,
+        { kind: 'counter', body: counterForm.input },
+        idempotencyRef.current.keyFor(`counter:${offer.id}`),
+      );
+      inFlightRef.current = false;
+      if (!mountedRef.current) return;
+      setSubmitting(null);
+      setCounterModalOpen(false);
+      appAlert(
+        t('farmer.listings.offer.counteredTitle'),
+        t('farmer.listings.offer.counteredBody'),
+        [{ text: t('farmer.common.ok'), onPress: () => onSuccess?.() }],
+        { cancelable: false, tone: 'success' },
+      );
+    } catch (error) {
+      inFlightRef.current = false;
+      if (!mountedRef.current) return;
+      setSubmitting(null);
+      const okButton: NonNullable<Parameters<typeof appAlert>[2]>[number] = isStaleListingError(error)
+        ? {
+            text: t('farmer.common.ok'),
+            onPress: () => {
+              setCounterModalOpen(false);
+              onSuccess?.();
+            },
+          }
+        : { text: t('farmer.common.ok') };
+      appAlert(
+        t('farmer.listings.offer.actionErrorTitle'),
+        t(tk(listingErrorMessageKey(error, 'farmer.listings.error.generic'))),
+        [okButton],
+        { tone: 'error' },
+      );
+    }
+  };
+
   const confirmReject = () => {
     appAlert(t('farmer.listings.offer.rejectConfirmTitle'), t('farmer.listings.offer.rejectConfirmBody'), [
       { text: t('farmer.common.cancel'), style: 'cancel' },
@@ -297,6 +374,13 @@ export function CounterOfferScreen({
             </View>
           </View>
 
+          {!canRespond ? (
+            <View style={styles.expiredHintBox} testID="counterOffer.expiredHint">
+              <Icon name="info" size={16} color={P.rustDeep1} />
+              <Text style={styles.expiredHintText}>{t('farmer.listings.offer.expiredHint')}</Text>
+            </View>
+          ) : null}
+
           <Text style={styles.sectionHeader}>{t('farmer.listings.offer.compareTitle')}</Text>
 
           {/* Cards */}
@@ -380,14 +464,14 @@ export function CounterOfferScreen({
             style={[
               styles.actionBtn,
               styles.btnCounter,
-              !canRespond || busy || !onCounter ? styles.btnDisabled : null,
+              !canRespond || busy ? styles.btnDisabled : null,
             ]}
-            onPress={() => onCounter?.(listing, offer)}
-            disabled={!canRespond || busy || !onCounter}
+            onPress={openCounterModal}
+            disabled={!canRespond || busy}
             accessibilityRole="button"
             accessibilityLabel={t('farmer.listings.offer.counterBack')}
-            accessibilityState={{ disabled: !canRespond || busy || !onCounter }}
-            {...(onCounter ? {} : { accessibilityHint: t('farmer.listings.offer.counterBackUnavailable') })}
+            accessibilityState={{ disabled: !canRespond || busy, busy: submitting === 'counter' }}
+            testID="counterOffer.counterBackBtn"
           >
             <Icon name="swap_horiz" size={18} color={P.deepPurple500} />
             <Text style={styles.btnCounterText}>{t('farmer.listings.offer.counterBack')}</Text>
@@ -405,6 +489,103 @@ export function CounterOfferScreen({
           </Pressable>
         </View>
       </View>
+
+      {/* Interactive Counter-Back Reply Modal */}
+      <Modal
+        visible={counterModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCounterModalOpen(false)}
+      >
+        <KeyboardAvoidingView
+          style={styles.modalBackdrop}
+          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+        >
+          <View style={styles.modalCard} testID="counterOffer.modal">
+            <Text style={styles.modalTitle}>{t('farmer.listings.offer.counterModal.title')}</Text>
+            <Text style={styles.modalSubtitle}>{t('farmer.listings.offer.counterModal.subtitle')}</Text>
+
+            <Text style={styles.modalFieldLabel}>{t('farmer.listings.offer.counterModal.priceLabel')}</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={counterPriceInput}
+              onChangeText={setCounterPriceInput}
+              keyboardType="decimal-pad"
+              placeholder={offer.pricePerKg}
+              placeholderTextColor={P.grey500}
+              testID="counterOffer.modal.priceInput"
+            />
+            {listing.ceilingPricePerKg ? (
+              <Text style={styles.modalHint}>
+                {t('farmer.listings.offer.counterModal.ceilingHint', {
+                  price: moneyOrDash(listing.ceilingPricePerKg),
+                })}
+              </Text>
+            ) : null}
+
+            <Text style={styles.modalFieldLabel}>{t('farmer.listings.offer.counterModal.quantityLabel')}</Text>
+            <TextInput
+              style={styles.modalInput}
+              value={counterQtyInput}
+              onChangeText={setCounterQtyInput}
+              keyboardType="decimal-pad"
+              placeholder={offer.quantityKg}
+              placeholderTextColor={P.grey500}
+              testID="counterOffer.modal.qtyInput"
+            />
+
+            <Text style={styles.modalFieldLabel}>{t('farmer.listings.offer.counterModal.messageLabel')}</Text>
+            <TextInput
+              style={[styles.modalInput, styles.modalTextarea]}
+              value={counterNoteInput}
+              onChangeText={(txt) => setCounterNoteInput(txt.slice(0, 500))}
+              placeholder={t('farmer.listings.offer.counterModal.messagePlaceholder')}
+              placeholderTextColor={P.grey500}
+              multiline
+              numberOfLines={3}
+              textAlignVertical="top"
+              testID="counterOffer.modal.messageInput"
+            />
+
+            {counterForm && !counterForm.ok ? (
+              <Text style={styles.modalError} testID="counterOffer.modal.error">
+                {counterForm.error === 'PRICE_ABOVE_CEILING'
+                  ? t('farmer.listings.create.step2.aboveCeiling', {
+                      price: moneyOrDash(listing.ceilingPricePerKg),
+                    })
+                  : counterForm.error === 'QUANTITY_INVALID'
+                  ? t('farmer.listings.create.step2.quantityInvalid')
+                  : t('farmer.listings.create.step2.priceInvalid')}
+              </Text>
+            ) : counterPreviewTotal ? (
+              <Text style={styles.modalPreview}>
+                {t('farmer.listings.offer.counterModal.totalPreview', {
+                  total: moneyOrDash(counterPreviewTotal),
+                })}
+              </Text>
+            ) : null}
+
+            <View style={styles.modalBtnRow}>
+              <TouchableOpacity
+                style={styles.modalCancelBtn}
+                onPress={() => setCounterModalOpen(false)}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.modalCancelText}>{t('farmer.common.cancel')}</Text>
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.modalSubmitBtn, (!counterForm?.ok || busy) && styles.btnDisabled]}
+                disabled={!counterForm?.ok || busy}
+                onPress={() => void handleSubmitCounterBack()}
+                activeOpacity={0.8}
+                testID="counterOffer.modal.submit"
+              >
+                <Text style={styles.modalSubmitText}>{t('farmer.listings.offer.counterModal.submit')}</Text>
+              </TouchableOpacity>
+            </View>
+          </View>
+        </KeyboardAvoidingView>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -666,5 +847,113 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
+  },
+  expiredHintBox: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: 8,
+    backgroundColor: P.tanTint8,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    marginTop: -12,
+    marginBottom: 20,
+  },
+  expiredHintText: {
+    flex: 1,
+    fontSize: typography.bodySmall,
+    color: P.rustDeep1,
+    lineHeight: 18,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.45)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: P.weatherCloudWhite,
+    borderRadius: 16,
+    padding: 20,
+  },
+  modalTitle: {
+    fontSize: typography.title,
+    fontWeight: '700',
+    color: P.nearBlackDark3,
+  },
+  modalSubtitle: {
+    fontSize: typography.bodySmall,
+    color: P.grey500,
+    marginTop: 4,
+    marginBottom: 14,
+  },
+  modalFieldLabel: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.grey800,
+    marginTop: 10,
+    marginBottom: 6,
+  },
+  modalInput: {
+    borderWidth: 1,
+    borderColor: P.borderLight,
+    borderRadius: 10,
+    backgroundColor: P.bg,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    fontSize: typography.body,
+    color: P.grey900,
+  },
+  modalTextarea: {
+    minHeight: 72,
+  },
+  modalHint: {
+    fontSize: typography.caption,
+    color: P.grey500,
+    marginTop: 4,
+  },
+  modalError: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: colors.danger,
+    marginTop: 10,
+  },
+  modalPreview: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: colors.brandGreen,
+    marginTop: 10,
+  },
+  modalBtnRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 18,
+  },
+  modalCancelBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: P.grey300,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalCancelText: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: P.greyDeep1,
+  },
+  modalSubmitBtn: {
+    flex: 1.3,
+    height: 44,
+    borderRadius: 10,
+    backgroundColor: colors.brandGreen,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  modalSubmitText: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: P.white,
   },
 });

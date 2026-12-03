@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { t } from '../../../../i18n/farmer';
 import { colors, authPalette as P, typography } from '../../theme';
 import { LEARNING_MESSAGE_MAX_LENGTH, messageError } from './learningValidation';
 
@@ -148,22 +149,27 @@ export interface ContentDetailItem {
   commentsCount?: number | undefined;
 }
 
+/**
+ * Placeholder shown only when the screen is opened without a `content` prop.
+ * Every field is an em-dash: nothing here is real content, and nothing is
+ * invented (no title, author, like or comment counts). The real item always
+ * comes from the parent, built from GET /farmers/me/learning/{videos,articles}.
+ */
 export const DEFAULT_CONTENT_DETAIL: ContentDetailItem = {
-  id: 'v-feat',
-  title: 'Drip irrigation setup for terraced carrot beds',
-  author: 'TOHFA Field Team',
-  date: '20 Jul 2026',
-  duration: '6:30',
+  id: '',
+  title: '—',
+  author: '—',
+  date: '—',
+  duration: '—',
   type: 'Video',
   bgColor: P.greenDeep1,
-  paragraphs: [
-    'A step-by-step walkthrough of laying drip lines across sloped carrot terraces so every bed gets even moisture without runoff. Covers emitter spacing for the Nilgiris’ clay-loam soils, main-line pressure, and how to schedule cycles around the afternoon mist.',
-    'Best paired with the jeevamrut fertigation routine — inject bio-inputs through the same line once the beds are established.',
-  ],
-  likesCount: 42,
-  commentsCount: 3,
+  paragraphs: [],
+  likesCount: 0,
+  commentsCount: 0,
 };
 
+// There is no "related content" endpoint under /farmers/me/learning/*, so the
+// list is empty and the screen says so instead of showing invented videos.
 interface RelatedContentItem {
   id: string;
   title: string;
@@ -173,57 +179,27 @@ interface RelatedContentItem {
   duration: string;
 }
 
-const RELATED_CONTENT: RelatedContentItem[] = [
-  {
-    id: 'v-1',
-    title: 'Making jeevamrut: 5-day fermentation',
-    author: 'Muthu K.',
-    type: 'Video',
-    bgColor: colors.brandGreen,
-    duration: '8:15',
-  },
-  {
-    id: 'v-2',
-    title: 'Neem oil spray — correct dilution',
-    author: 'Dr. Anand',
-    type: 'Video',
-    bgColor: P.greenDeep4,
-    duration: '4:50',
-  },
-  {
-    id: 'v-3',
-    title: 'Vermicompost bed maintenance',
-    author: 'TOHFA Field Team',
-    type: 'Video',
-    bgColor: P.brownDeep1,
-    duration: '11:20',
-  },
-];
+const RELATED_CONTENT: RelatedContentItem[] = [];
 
 interface ContentDetailScreenProps {
   content?: ContentDetailItem | undefined;
   onBack: () => void;
-  onSelectRelated?: ((item: RelatedContentItem) => void) | undefined;
 }
 
 export function ContentDetailScreen({
   content = DEFAULT_CONTENT_DETAIL,
   onBack,
-  onSelectRelated,
 }: ContentDetailScreenProps): React.JSX.Element {
-  const [currentContent, setCurrentContent] = useState<ContentDetailItem>(content ?? DEFAULT_CONTENT_DETAIL);
+  const currentContent = content;
   const [isSaved, setIsSaved] = useState(false);
   const [isLiked, setIsLiked] = useState(false);
-  const [likesCount, setLikesCount] = useState(content?.likesCount ?? 42);
-  const [commentsCount, setCommentsCount] = useState(content?.commentsCount ?? 3);
+  const [likesCount, setLikesCount] = useState(content.likesCount ?? 0);
+  const [commentsCount, setCommentsCount] = useState(content.commentsCount ?? 0);
   const [commentText, setCommentText] = useState('');
   const [isPlaying, setIsPlaying] = useState(false);
   const [showComments, setShowComments] = useState(false);
-  const [commentsList, setCommentsList] = useState<string[]>([
-    'Muthu K: What emitter spacing do you recommend for standard 1.2m beds?',
-    'TOHFA Team: 20cm inline drippers work best for the loose topsoil layer.',
-    'Ramesh G: Excellent clear demonstration on the slope pressure regulator.',
-  ]);
+  // No comments endpoint exists yet; this only holds what the farmer types in this session.
+  const [commentsList, setCommentsList] = useState<string[]>([]);
 
   const handleToggleLike = () => {
     if (isLiked) {
@@ -244,31 +220,6 @@ export function ContentDetailScreen({
     setCommentsList((prev) => [...prev, `You: ${commentText.trim()}`]);
     setCommentsCount((prev) => prev + 1);
     setCommentText('');
-  };
-
-  const handleSelectRelatedItem = (item: RelatedContentItem) => {
-    if (onSelectRelated) {
-      onSelectRelated(item);
-    } else {
-      setCurrentContent({
-        id: item.id,
-        title: item.title,
-        author: item.author,
-        date: '14 Jul 2026',
-        duration: item.duration,
-        type: 'Video',
-        bgColor: item.bgColor,
-        paragraphs: [
-          `Full practical instructional demonstration for ${item.title.toLowerCase()}. Follow each guideline to ensure safe handling, optimal dosage, and standard compliant practices.`,
-          'Certified organic methods ensure higher quality yields and compliance for marketplace Grade 1 pricing.',
-        ],
-        likesCount: 28,
-        commentsCount: 2,
-      });
-      setIsLiked(false);
-      setLikesCount(28);
-      setCommentsCount(2);
-    }
   };
 
   return (
@@ -346,7 +297,7 @@ export function ContentDetailScreen({
             </View>
 
             {/* Paragraphs */}
-            {(currentContent.paragraphs ?? DEFAULT_CONTENT_DETAIL.paragraphs ?? []).map((p, idx) => (
+            {(currentContent.paragraphs ?? []).map((p, idx) => (
               <Text key={idx} style={styles.paragraphText}>
                 {p}
               </Text>
@@ -383,6 +334,9 @@ export function ContentDetailScreen({
             {showComments && (
               <View style={styles.commentsExpandedBox}>
                 <Text style={styles.commentsHeaderTitle}>Discussion ({commentsList.length})</Text>
+                {commentsList.length === 0 && (
+                  <Text style={styles.commentItemText}>{t('farmer.learning.content.commentsEmpty')}</Text>
+                )}
                 {commentsList.map((comm, idx) => (
                   <View key={idx} style={styles.commentItem}>
                     <Text style={styles.commentItemText}>{comm}</Text>
@@ -394,31 +348,28 @@ export function ContentDetailScreen({
             {/* ── RELATED CONTENT Section ── */}
             <Text style={styles.sectionHeaderTitle}>RELATED CONTENT</Text>
 
-            {RELATED_CONTENT.map((item) => (
-              <TouchableOpacity
-                key={item.id}
-                style={styles.relatedCard}
-                activeOpacity={0.88}
-                onPress={() => handleSelectRelatedItem(item)}
-                accessibilityRole="button"
-                accessibilityLabel={`Open related content: ${item.title}`}
-              >
-                {/* Thumbnail */}
-                <View style={[styles.relatedThumbnail, { backgroundColor: item.bgColor }]}>
-                  <PlayCircleMiniIcon size={24} color={P.weatherCloudWhite} />
-                </View>
+            {RELATED_CONTENT.length === 0 ? (
+              <Text style={styles.relatedEmptyText}>{t('farmer.learning.content.relatedEmpty')}</Text>
+            ) : (
+              RELATED_CONTENT.map((item) => (
+                <View key={item.id} style={styles.relatedCard}>
+                  {/* Thumbnail */}
+                  <View style={[styles.relatedThumbnail, { backgroundColor: item.bgColor }]}>
+                    <PlayCircleMiniIcon size={24} color={P.weatherCloudWhite} />
+                  </View>
 
-                {/* Info */}
-                <View style={styles.relatedInfo}>
-                  <Text style={styles.relatedTitle} numberOfLines={2}>
-                    {item.title}
-                  </Text>
-                  <Text style={styles.relatedSubtitle}>
-                    {item.type} · {item.author}
-                  </Text>
+                  {/* Info */}
+                  <View style={styles.relatedInfo}>
+                    <Text style={styles.relatedTitle} numberOfLines={2}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.relatedSubtitle}>
+                      {item.type} · {item.author}
+                    </Text>
+                  </View>
                 </View>
-              </TouchableOpacity>
-            ))}
+              ))
+            )}
 
             {/* Spacer for bottom bar */}
             <View style={{ height: 24 }} />
@@ -661,6 +612,11 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.04,
     shadowRadius: 4,
     elevation: 1,
+  },
+  relatedEmptyText: {
+    fontSize: typography.body,
+    color: P.greyMid1,
+    marginBottom: 12,
   },
   relatedThumbnail: {
     width: 82,

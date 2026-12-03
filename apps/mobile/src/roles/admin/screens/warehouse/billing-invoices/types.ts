@@ -36,7 +36,10 @@ export type {
 
 /** One completed sale on the Generate Invoice picker list. */
 export interface InvoiceTransactionRecord {
+  /** The sale's uuid: the `orderId` the create-invoice route takes. */
   id: string;
+  /** The human sale number, shown in place of the uuid; absent on a sample row. */
+  orderNumber?: string | undefined;
   customerName: string;
   amount: string;
   status: 'Completed' | 'Invoice Exists';
@@ -54,6 +57,35 @@ export interface WizardTransactionRecord {
   saleType: string;
   status: string;
   date: string;
+}
+
+/** One line of the sale the wizard is about to invoice (GET /admin/sales/{id}). */
+export interface WizardSaleItem {
+  key: string;
+  name: string;
+  grade: string;
+  quantity: string;
+  unitPrice: string;
+  lineTotal: string;
+}
+
+/**
+ * What the wizard shows for the sale it invoices: the server's own figures
+ * (BR-98), never recomputed. A figure the sale did not carry is the "no value"
+ * dash. The invoice's lines come from the order on the server (createInvoice
+ * with `orderId`), so these are for display only.
+ */
+export interface WizardSaleView {
+  items: WizardSaleItem[];
+  subtotal: string;
+  gst: string;
+  total: string;
+  paymentStatus: string;
+  customerName: string;
+  /** The customer's code, or the dash for a walk-in. */
+  customerCode: string;
+  /** The masked mobile the sale carries (BR-92), or the dash. */
+  contact: string;
 }
 
 /** Invoice workflow status. */
@@ -284,6 +316,8 @@ export type BillingRoute =
 /** Params carried between BillingFlow routes. All optional: a deep link may carry none. */
 export interface BillingRouteParams {
   invoiceId?: string | undefined;
+  /** The number the server assigned, for InvoiceGenerated; `invoiceId` is the uuid the detail needs. */
+  invoiceNumber?: string | undefined;
   transaction?: WizardTransactionRecord | undefined;
   /** Post-sale entry: open the wizard on its Review step with this summary. */
   review?: InvoiceReviewData | undefined;

@@ -142,7 +142,8 @@ export interface AttentionIssue {
   diagnostics: string;
   primaryAction: string;
   secondaryAction?: string | undefined;
-  warehouseId: string;
+  /** Sample cards carry a warehouse code; live ones none (the server scopes the list, BR-30). */
+  warehouseId?: string | undefined;
 }
 
 /** Route keys of WalletFlow (old App.tsx keys without the 'SubWarehouse' / 'Warehouse' prefix). */

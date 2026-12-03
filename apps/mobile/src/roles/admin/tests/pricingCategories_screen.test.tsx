@@ -26,7 +26,15 @@ vi.mock('react-native', () => ({
   View: 'View',
 }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Line: 'Line', Path: 'Path', Rect: 'Rect' }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  EmptyState: ({ title, message }: { title?: string; message?: string }) =>
+    React.createElement('View', null, title ?? '', message ?? ''),
+  SkeletonScreen: ({ label }: { label?: string }) => React.createElement('View', null, label ?? 'Loading'),
+  ThemeProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  buildThemeForRole: () => ({}),
+}));
 
 const hooks = vi.hoisted(() => ({
   useRetailPriceList: vi.fn(),
@@ -35,6 +43,11 @@ const hooks = vi.hoisted(() => ({
   useFairPriceHistory: vi.fn(),
 }));
 vi.mock('../api/pricingHooks', () => hooks);
+const produceHooks = vi.hoisted(() => ({
+  useCatalogCategories: vi.fn(),
+  useCropMasterList: vi.fn(),
+}));
+vi.mock('../api/produceHooks', () => produceHooks);
 
 import { CategoriesGradesScreen } from '../screens/dashboard/CategoriesGradesScreen';
 import { makeCan } from '../permissions/can';
@@ -74,6 +87,10 @@ async function press(tree: renderer.ReactTestRenderer, id: string): Promise<void
 
 beforeEach(() => {
   for (const fn of Object.values(hooks)) fn.mockReset();
+  produceHooks.useCatalogCategories.mockReset();
+  produceHooks.useCropMasterList.mockReset();
+  produceHooks.useCatalogCategories.mockReturnValue({ data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() });
+  produceHooks.useCropMasterList.mockReturnValue({ data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() });
 });
 
 const FIXTURES = ['Vegetables', 'Fruits', 'Spices', 'CAT-01', 'GR-1', 'Premium quality', 'Standard quality', 'Tomato', 'Pricing records 6', 'Apple'];
@@ -128,5 +145,49 @@ describe('categories & grades', () => {
   it('calls no pricing hook', async () => {
     await mount(<CategoriesGradesScreen can={viewer} />);
     for (const fn of Object.values(hooks)) expect(fn).toHaveBeenCalledTimes(0);
+  });
+
+  it('renders live catalog categories enriched with active Crop Data crops when loaded', async () => {
+    produceHooks.useCatalogCategories.mockReturnValue({
+      data: {
+        items: [
+          { id: 'cat-root', name: 'Root Greens', slug: 'root-greens' },
+          { id: 'cat-herbs', name: 'Hill Herbs', slug: 'hill-herbs' },
+        ],
+      },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+    produceHooks.useCropMasterList.mockReturnValue({
+      data: {
+        items: [
+          {
+            id: 'c1',
+            slug: 'ooty-beet',
+            name: 'Ooty Beet',
+            nameTa: null,
+            categoryId: 'cat-root',
+            botanicalName: null,
+            defaultUnit: 'KG',
+            seasonMonths: null,
+            shelfLifeDays: null,
+            iconKey: null,
+            isActive: true,
+          },
+        ],
+      },
+      isLoading: false,
+      error: null,
+      refetch: vi.fn(),
+    });
+
+    const cropCapable = makeCan([FAIR_VIEW, 'admin.crop_taxonomy.manage']);
+    const tree = await mount(<CategoriesGradesScreen can={cropCapable} />);
+    const text = allText(tree);
+    expect(text).toContain('Root Greens');
+    expect(text).toContain('Ooty Beet');
+    expect(byTestId(tree, 'pricingCategories.category.cat-root')).toHaveLength(1);
+    expect(byTestId(tree, 'pricingCategories.category.cat-herbs')).toHaveLength(1);
   });
 });

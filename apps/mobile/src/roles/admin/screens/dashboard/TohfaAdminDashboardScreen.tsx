@@ -308,6 +308,12 @@ export function TohfaAdminDashboardScreen({
             onOpenPurchaseOrders={() => open({ kind: 'purchaseOrders' })}
             onOpenWorkQueue={() => selectTab('WorkQueue')}
             onOpenOperationsOverview={() => selectTab('Inventory')}
+            onOpenAudits={() => open({ kind: 'audits' })}
+            onOpenProduceCalendar={() => open({ kind: 'produce' })}
+            onOpenPayouts={() => selectTab('Finance')}
+            onCreateChannelOrder={() => open({ kind: 'sales' })}
+            onOpenSalesFinanceOverview={() => open({ kind: 'sales' })}
+            onRefresh={() => {}}
           />
         );
     }

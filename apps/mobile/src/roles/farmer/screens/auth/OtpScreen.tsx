@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from '@tohfa/mobile-ui';
 import type { TextInputInstance } from 'react-native';
-import { authPalette as themeAuthPalette, typography } from '../../theme';
+import { authPalette as P, colors, typography, weights } from '../../theme';
 import { BackButtonIcon, LockIcon } from '../../assets/icons/AssetIcons';
 import {
   verifyOtp,
@@ -33,27 +33,6 @@ import {
   sanitizeOtpInput,
   useOtpSmsAutofill,
 } from '../../../../shell/otp';
-
-// This screen's mockup uses a distinct cream/dark-green scheme from the rest
-// of the auth flow (which uses `authPalette` from the theme directly) — map
-// its roles onto the shared theme fields so no hex is inlined here.
-const authPalette = {
-  background: themeAuthPalette.creamBg,
-  primary: themeAuthPalette.otpInk,
-  primaryLight: themeAuthPalette.lightGreen,
-  // The enabled Verify fill must be a solid brand green. It used to be
-  // `sageButtonBg` for every state, with only `opacity: 0.7` added when
-  // disabled, so a complete code (typed or SMS-autofilled) still looked
-  // disabled. Sage is now the disabled fill only.
-  buttonBg: themeAuthPalette.primary,
-  buttonBgDisabled: themeAuthPalette.sageButtonBg,
-  text: themeAuthPalette.otpInk,
-  textLight: themeAuthPalette.sageMutedText,
-  inputBg: themeAuthPalette.white,
-  inputBorder: themeAuthPalette.sageBorder,
-  focusBorder: themeAuthPalette.green700,
-  successLight: themeAuthPalette.successTint,
-};
 
 interface OtpScreenProps {
   mobile: string;
@@ -260,12 +239,6 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
 
   const canVerify = code.length === OTP_CODE_LENGTH && !otpState.isLocked;
 
-  const formatTimer =(seconds: number) => {
-    const m = Math.floor(seconds / 60);
-    const s = seconds % 60;
-    return `0${m}:${s < 10 ? '0' : ''}${s}`;
-  };
-
   return (
     <SafeAreaView style={styles.safeArea}>
       <KeyboardAvoidingView
@@ -278,34 +251,40 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.header}>
-            <TouchableOpacity style={styles.backButton} onPress={() => onNavigate('Login')}>
+            <TouchableOpacity style={styles.backButton} onPress={() => onNavigate('Login')} activeOpacity={0.7}>
               <BackButtonIcon size={20} />
             </TouchableOpacity>
           </View>
 
-          <View style={styles.iconWrapper}>
-            <View style={styles.iconCircle}>
-              <LockIcon size={32} color={authPalette.primary} />
-            </View>
+          <View style={styles.iconCircle}>
+            <LockIcon size={30} color={P.primary} />
           </View>
 
-          <Text style={styles.title}>Verify your mobile</Text>
+          <Text style={styles.title}>{t('farmer.auth.otp.title')}</Text>
           <Text style={styles.subtitle}>
-            Enter the 6-digit code sent to
+            {t('farmer.auth.otp.subtitle', { mobile: mobile || '+91 98XXX XX789' })}
           </Text>
-          <Text style={styles.phoneNumber}>{mobile || '+91 98XXX XX789'}</Text>
-          
-          <TouchableOpacity onPress={() => onNavigate('Login')}>
-            <Text style={styles.changeMobile}>Change mobile number</Text>
+
+          <TouchableOpacity onPress={() => onNavigate('Login')} activeOpacity={0.7}>
+            <Text style={styles.changeMobile}>{t('farmer.auth.otp.changeMobile')}</Text>
           </TouchableOpacity>
 
           {__DEV__ && mockCode ? (
-            <Text style={styles.devHint}>{t('farmer.auth.otp.devMockCode', { code: mockCode })}</Text>
+            <View style={styles.devHintPill}>
+              <Text style={styles.devHintText}>{t('farmer.auth.otp.devMockCode', { code: mockCode })}</Text>
+            </View>
           ) : null}
 
-          {errorMsg && (
-            <Text style={styles.errorText}>{errorMsg}</Text>
-          )}
+          {otpState.isLocked ? (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerTitle}>{t('farmer.auth.otp.lockedTitle')}</Text>
+              <Text style={styles.errorBannerText}>{t('farmer.auth.otp.lockedSubtitle')}</Text>
+            </View>
+          ) : errorMsg ? (
+            <View style={styles.errorBanner}>
+              <Text style={styles.errorBannerText}>{errorMsg}</Text>
+            </View>
+          ) : null}
 
           <Pressable style={styles.otpContainer} onPress={() => inputRef.current?.focus()}>
             {renderOtpBoxes()}
@@ -321,14 +300,14 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
 
           <View style={styles.resendContainer}>
             {otpState.canResend ? (
-              <TouchableOpacity onPress={handleResend} disabled={resendLoading}>
-                <Text style={[styles.resendLabel, { color: authPalette.primary, fontWeight: '700' }]}>
-                  {resendLoading ? 'Resending...' : 'Resend OTP now'}
+              <TouchableOpacity onPress={handleResend} disabled={resendLoading} activeOpacity={0.7}>
+                <Text style={styles.resendAction}>
+                  {resendLoading ? '...' : t('farmer.auth.otp.resendNow')}
                 </Text>
               </TouchableOpacity>
             ) : (
               <Text style={styles.resendLabel}>
-                Resend OTP in <Text style={styles.resendTimer}>{formatTimer(otpState.secondsUntilResend)}</Text>
+                {t('farmer.auth.otp.resendIn', { seconds: otpState.secondsUntilResend })}
               </Text>
             )}
           </View>
@@ -344,22 +323,25 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
             testID="otp-verify"
             onPress={handleVerify}
             disabled={!canVerify || loading}
+            activeOpacity={0.85}
             accessibilityRole="button"
             accessibilityLabel={t('farmer.auth.otp.verify')}
             accessibilityState={{ disabled: !canVerify || loading, busy: loading }}
           >
             {loading ? (
-              <ActivityIndicator size="small" color={authPalette.inputBg} />
+              <ActivityIndicator size="small" color={P.white} />
             ) : (
-              <Text style={styles.verifyButtonText}>{t('farmer.auth.otp.verify')}</Text>
+              <Text style={[styles.verifyButtonText, !canVerify && styles.verifyButtonTextDisabled]}>
+                {t('farmer.auth.otp.verify')}
+              </Text>
             )}
           </TouchableOpacity>
 
           <View style={styles.supportContainer}>
             <Text style={styles.supportText}>
-              Having trouble?{' '}
+              {t('farmer.auth.otp.supportPrompt')}{' '}
               <Text style={styles.supportLink} onPress={() => {}}>
-                Contact TOHFA support
+                {t('farmer.auth.otp.supportLink')}
               </Text>
             </Text>
           </View>
@@ -373,7 +355,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: authPalette.background,
+    backgroundColor: P.bg,
   },
   keyboardView: {
     flex: 1,
@@ -381,106 +363,131 @@ const styles = StyleSheet.create({
   scrollContent: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingTop: 40,
-    paddingBottom: 24,
+    paddingBottom: 32,
     alignItems: 'center',
   },
   header: {
     width: '100%',
     flexDirection: 'row',
-    marginBottom: 40,
+    paddingTop: 12,
   },
   backButton: {
     width: 40,
     height: 40,
     borderRadius: 20,
     borderWidth: 1.5,
-    borderColor: themeAuthPalette.progressInactive,
-    backgroundColor: themeAuthPalette.white,
+    borderColor: P.progressInactive,
+    backgroundColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  backButtonText: {
-    fontSize: typography.title,
-    color: authPalette.textLight,
-    fontWeight: '600',
-  },
-  iconWrapper: {
-    marginBottom: 24,
   },
   iconCircle: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
-    backgroundColor: authPalette.successLight,
+    width: 76,
+    height: 76,
+    borderRadius: 38,
+    backgroundColor: P.lightGreen,
     justifyContent: 'center',
     alignItems: 'center',
+    marginTop: 18,
   },
   title: {
-    fontSize: typography.headline,
-    fontWeight: '800',
-    color: authPalette.text,
-    marginBottom: 8,
+    fontSize: typography.title,
+    fontWeight: weights.bold,
+    color: P.ink,
+    textAlign: 'center',
+    marginTop: 18,
   },
   subtitle: {
-    fontSize: typography.body,
-    color: authPalette.textLight,
-    marginBottom: 8,
-  },
-  phoneNumber: {
-    fontSize: typography.bodyLarge,
-    fontWeight: '700',
-    color: authPalette.text,
-    marginBottom: 8,
+    fontSize: typography.bodySmall,
+    fontWeight: weights.regular,
+    lineHeight: 19,
+    color: P.muted,
+    textAlign: 'center',
+    marginTop: 6,
   },
   changeMobile: {
-    fontSize: typography.body,
-    fontWeight: '700',
-    color: authPalette.focusBorder,
-    marginBottom: 32,
+    fontSize: typography.bodySmall,
+    fontWeight: weights.bold,
+    color: P.primary,
+    marginTop: 10,
+    marginBottom: 24,
   },
-  devHint: {
-    fontSize: typography.body,
-    color: authPalette.textLight,
+  devHintPill: {
+    backgroundColor: P.lightGreen,
+    borderRadius: 999,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
     marginBottom: 16,
+  },
+  devHintText: {
+    fontSize: typography.caption,
+    fontWeight: weights.bold,
+    color: P.primary,
     textAlign: 'center',
   },
-  errorText: {
-    color: themeAuthPalette.red700,
-    fontSize: typography.body,
+  errorBanner: {
+    width: '100%',
+    backgroundColor: P.red50,
+    borderWidth: 1,
+    borderColor: P.red100,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
     marginBottom: 16,
+  },
+  errorBannerTitle: {
+    color: P.red700,
+    fontSize: typography.bodySmall,
+    fontWeight: weights.bold,
+    textAlign: 'center',
+    marginBottom: 2,
+  },
+  errorBannerText: {
+    color: P.red700,
+    fontSize: typography.caption,
     textAlign: 'center',
   },
   otpContainer: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    gap: 8,
     width: '100%',
-    marginBottom: 32,
+    marginBottom: 24,
   },
   otpBox: {
-    width: 48,
-    height: 56,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: authPalette.inputBorder,
-    backgroundColor: authPalette.inputBg,
+    flex: 1,
+    height: 54,
+    borderRadius: 14,
+    borderWidth: 1.5,
+    borderColor: P.tanTint2,
+    backgroundColor: P.weatherCloudWhite,
     justifyContent: 'center',
     alignItems: 'center',
+    shadowColor: P.nearBlackDark1,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.03,
+    shadowRadius: 3,
+    elevation: 1,
   },
   otpBoxFilled: {
-    backgroundColor: authPalette.successLight,
-    borderColor: authPalette.focusBorder,
+    backgroundColor: P.lightGreen,
+    borderColor: P.primary,
   },
   otpBoxActive: {
-    borderColor: authPalette.focusBorder,
+    borderColor: P.primary,
+    shadowColor: P.primary,
+    shadowOffset: { width: 0, height: 2 },
+    shadowOpacity: 0.08,
+    shadowRadius: 4,
+    elevation: 2,
   },
   otpBoxText: {
     fontSize: typography.title,
-    fontWeight: '700',
-    color: authPalette.text,
+    fontWeight: weights.bold,
+    color: colors.textDark,
   },
   otpBoxTextFilled: {
-    color: authPalette.primary,
+    color: P.primary,
   },
   hiddenInput: {
     position: 'absolute',
@@ -489,43 +496,48 @@ const styles = StyleSheet.create({
     opacity: 0,
   },
   resendContainer: {
-    marginBottom: 32,
+    marginBottom: 24,
   },
   resendLabel: {
-    fontSize: typography.body,
-    color: authPalette.textLight,
+    fontSize: typography.bodySmall,
+    fontWeight: weights.medium,
+    color: P.muted,
   },
-  resendTimer: {
-    fontWeight: '700',
-    color: authPalette.focusBorder,
+  resendAction: {
+    fontSize: typography.bodySmall,
+    fontWeight: weights.bold,
+    color: P.primary,
   },
   verifyButton: {
     width: '100%',
-    height: 52,
-    backgroundColor: authPalette.buttonBg,
+    height: 48,
+    backgroundColor: P.primary,
     borderRadius: 12,
     justifyContent: 'center',
     alignItems: 'center',
     marginBottom: 24,
   },
   verifyButtonDisabled: {
-    backgroundColor: authPalette.buttonBgDisabled,
+    backgroundColor: P.progressInactive,
   },
   verifyButtonText: {
-    color: authPalette.inputBg,
-    fontSize: typography.bodyLarge,
-    fontWeight: '700',
+    color: P.white,
+    fontSize: typography.bodySmall,
+    fontWeight: weights.bold,
+  },
+  verifyButtonTextDisabled: {
+    color: P.muted,
   },
   supportContainer: {
     marginBottom: 16,
   },
   supportText: {
-    fontSize: typography.body,
-    color: authPalette.textLight,
+    fontSize: typography.caption,
+    color: P.blueDeep1,
   },
   supportLink: {
-    fontWeight: '700',
-    color: authPalette.focusBorder,
+    fontWeight: weights.bold,
+    color: P.primary,
   },
 });
 

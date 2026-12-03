@@ -257,6 +257,7 @@ export function FarmerManagementFlow({
   if (subView === 'audit_history' && selectedFarmer) {
     return (
       <FarmerAuditHistoryScreen
+        farmerId={selectedFarmer.id}
         farmerName={selectedFarmer.name}
         farmId={selectedFarmer.code ?? selectedFarmer.id}
         zone={selectedFarmer.location ?? ADMIN_NO_VALUE}

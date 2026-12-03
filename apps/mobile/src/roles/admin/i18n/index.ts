@@ -41,6 +41,7 @@ import pricingEntryEn from './pricingEntry.en.json';
 import pricingEntryTa from './pricingEntry.ta.json';
 import pricingRetailEn from './pricingRetail.en.json';
 import pricingRetailTa from './pricingRetail.ta.json';
+import pricingOverviewEn from './pricingOverview.en.json';
 // Shared admin "More" menu catalogue.
 import moreMenuEn from './moreMenu.en.json';
 import moreMenuTa from './moreMenu.ta.json';
@@ -91,6 +92,8 @@ import wiringPayoutsEn from './wiringPayouts.en.json';
 import wiringSalesEn from './wiringSales.en.json';
 import wiringReportsEn from './wiringReports.en.json';
 import wiringFarmersEn from './wiringFarmers.en.json';
+// Produce verification steps (grade check alert strings; the rest live in en.json).
+import produceChecksEn from './produceChecks.en.json';
 // Admin role home dashboards catalogue.
 import homeDashboardsEn from './homeDashboards.en.json';
 
@@ -106,6 +109,7 @@ export const en = {
   ...pricingCeilingEn,
   ...pricingUpdateEn,
   ...pricingRetailEn,
+  ...pricingOverviewEn,
   ...pricingEntryEn,
   ...moreMenuEn,
   ...warehouseOverviewEn,
@@ -135,6 +139,7 @@ export const en = {
   ...wiringReportsEn,
   ...wiringFarmersEn,
   ...homeDashboardsEn,
+  ...produceChecksEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,

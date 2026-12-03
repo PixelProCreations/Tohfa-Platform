@@ -52,7 +52,14 @@ vi.mock('react-native-svg', () => ({
   Path: 'Path',
   Rect: 'Rect',
 }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  EmptyState: 'EmptyState',
+  SkeletonScreen: 'SkeletonScreen',
+  ThemeProvider: 'ThemeProvider',
+  buildThemeForRole: () => ({}),
+}));
 vi.mock('../../farmer/api/auth', () => ({
   fetchMe: h.fetchMe,
   getPrimaryAdminRole: (roles: Array<{ code: string }>) => roles[0]?.code ?? null,
@@ -268,14 +275,14 @@ describe('Home tab wiring', () => {
     'onOpenInvoices',
     'onOpenListingApproval',
     'onOpenPurchaseOrders',
-  ];
-  const UNWIRED = [
     'onOpenAudits',
     'onOpenProduceCalendar',
-    'onOpenSupport',
     'onOpenPayouts',
     'onCreateChannelOrder',
     'onOpenSalesFinanceOverview',
+  ];
+  const UNWIRED = [
+    'onOpenSupport',
   ];
 
   it('passes exactly the built destinations and the signed-in user', async () => {
@@ -297,6 +304,10 @@ describe('Home tab wiring', () => {
     ['onOpenStaff', StaffFlow, { scope: ALL_WAREHOUSES, initialScreen: 'Staff' }],
     ['onCreateStaff', StaffFlow, { scope: ALL_WAREHOUSES, initialScreen: 'EditStaffProfile' }],
     ['onOpenInvoices', BillingFlow, { scope: ALL_WAREHOUSES }],
+    ['onOpenAudits', AuditManagementFlow, {}],
+    ['onOpenProduceCalendar', ProduceControlFlow, {}],
+    ['onCreateChannelOrder', SalesFlow, { scope: ALL_WAREHOUSES }],
+    ['onOpenSalesFinanceOverview', SalesFlow, { scope: ALL_WAREHOUSES }],
   ] as const)('%s opens its flow with the admin can; back returns to Home', async (cb, Flow, expected) => {
     const tree = await mount();
     call(only(tree, TohfaHomeScreen)[cb]);
@@ -309,12 +320,15 @@ describe('Home tab wiring', () => {
     only(tree, TohfaHomeScreen);
   });
 
-  it('onOpenInventory / onOpenFinance switch tabs', async () => {
+  it('onOpenInventory / onOpenFinance / onOpenPayouts switch tabs', async () => {
     const tree = await mount();
     call(only(tree, TohfaHomeScreen).onOpenInventory);
     only(tree, WarehouseOverviewScreen);
     pressTab(tree, 'Home');
     call(only(tree, TohfaHomeScreen).onOpenFinance);
+    only(tree, FinanceManagementFlow);
+    pressTab(tree, 'Home');
+    call(only(tree, TohfaHomeScreen).onOpenPayouts);
     only(tree, FinanceManagementFlow);
   });
 });

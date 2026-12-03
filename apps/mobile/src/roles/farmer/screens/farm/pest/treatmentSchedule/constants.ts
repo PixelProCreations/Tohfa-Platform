@@ -20,6 +20,7 @@ export const WEEKDAY_IDS = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa'] as const;
 export const MONTH_INDEXES = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11] as const;
 
 /** Initial scheduled date shown before the farmer applies one from the calendar. */
-export const DEFAULT_SCHEDULE_YEAR = 2026;
-export const DEFAULT_SCHEDULE_MONTH = 8;
-export const DEFAULT_SCHEDULE_DAY = 21;
+const _now = new Date();
+export const DEFAULT_SCHEDULE_YEAR = _now.getFullYear();
+export const DEFAULT_SCHEDULE_MONTH = _now.getMonth(); // 0-indexed
+export const DEFAULT_SCHEDULE_DAY = _now.getDate();

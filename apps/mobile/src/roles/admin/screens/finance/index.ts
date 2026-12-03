@@ -23,4 +23,3 @@ export { WalletDeductionFlow, type WalletDeductionFlowProps } from './WalletDedu
 export { PurchaseDuesPayoutsScreen, type PurchaseDuesPayoutsScreenProps, type PayoutListItem } from './PurchaseDuesPayoutsScreen';
 export { PayoutBatchListScreen, type PayoutBatchListScreenProps, type BatchRecord } from './PayoutBatchListScreen';
 export { PayoutTransactionsListScreen, type PayoutTransactionsListScreenProps, type PayoutTransactionItem } from './PayoutTransactionsListScreen';
-export * from './fixtures';

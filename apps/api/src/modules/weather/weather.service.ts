@@ -19,9 +19,9 @@ import type { Executor } from '../../db/pool.js';
 import { pool } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
-import { weatherGateway, type WeatherGateway, type WeatherSnapshot } from '../../weather/index.js';
+import { weatherGateway, type WeatherCoordinates, type WeatherGateway, type WeatherSnapshot } from '../../weather/index.js';
 import { weatherRepo, type WeatherRepo } from './weather.repo.js';
-import type { FarmWeatherAlertResponse, FarmWeatherResponse } from './weather.schema.js';
+import type { AdminWeatherResponse, FarmWeatherAlertResponse, FarmWeatherResponse } from './weather.schema.js';
 
 export function computeWeatherAlerts(snapshot: WeatherSnapshot): FarmWeatherAlertResponse[] {
   const alerts: FarmWeatherAlertResponse[] = [];
@@ -145,11 +145,23 @@ export function createWeatherService(deps: Partial<WeatherServiceDeps> = {}): We
         alerts: computeWeatherAlerts(snapshot),
       };
     },
+
+    async getRegionalWeather(_scope, coordinates): Promise<AdminWeatherResponse> {
+      const snapshot = await gateway.fetchSnapshot(coordinates);
+      return {
+        provider: snapshot.provider,
+        observedAt: snapshot.observedAt,
+        current: snapshot.current,
+        hourly: snapshot.hourly,
+        daily: snapshot.daily,
+      };
+    },
   };
 }
 
 export interface WeatherService {
   getMyFarmWeather(scope: ResolvedScope): Promise<FarmWeatherResponse>;
+  getRegionalWeather(scope: ResolvedScope, coordinates: WeatherCoordinates): Promise<AdminWeatherResponse>;
 }
 
 /** The production instance. */

@@ -387,3 +387,105 @@ export function getCashClose(id: string, signal?: AbortSignal): Promise<CashClos
   return adminGet<CashCloseDto>(`/admin/finance/cash-close/${encodeURIComponent(id)}`, undefined, signal);
 }
 
+// ---------------------------------------------------------------------------
+// Batch E: Finance Dashboard Aggregation & Time-Series
+// ---------------------------------------------------------------------------
+
+export type TimeSeriesMetric = 'revenue' | 'expenses' | 'purchase';
+export type TimeSeriesPeriod = 'day' | 'week' | 'month';
+
+export interface FinanceSummaryDto {
+  from: string | null;
+  to: string | null;
+  salesRevenue: Money | string;
+  farmerPurchaseValue: Money | string;
+  outstandingDues: Money | string;
+  expenses: Money | string;
+  walletLiability: Money | string;
+  pendingPayouts: { count: number; total: Money | string };
+  refunds: Money | string;
+  netSummary: Money | string;
+}
+
+export interface FinanceSummaryParams {
+  from?: string | undefined;
+  to?: string | undefined;
+  warehouseId?: string | undefined;
+}
+
+export interface FinanceByWarehouseItemDto {
+  warehouseId: string;
+  warehouseName: string;
+  revenue: Money | string;
+  expenses: Money | string;
+}
+
+export interface FinanceByWarehouseResponseDto {
+  from: string | null;
+  to: string | null;
+  items: FinanceByWarehouseItemDto[];
+}
+
+export interface FinanceByWarehouseParams {
+  from?: string | undefined;
+  to?: string | undefined;
+}
+
+export interface FinanceTimeSeriesBucketDto {
+  date: string;
+  value: Money | string;
+}
+
+export interface FinanceTimeSeriesResponseDto {
+  metric: TimeSeriesMetric;
+  period: TimeSeriesPeriod;
+  buckets: FinanceTimeSeriesBucketDto[];
+}
+
+export interface FinanceTimeSeriesParams {
+  metric: TimeSeriesMetric;
+  period?: TimeSeriesPeriod | undefined;
+  from: string;
+  to: string;
+  warehouseId?: string | undefined;
+}
+
+export function getFinanceSummary(
+  params: FinanceSummaryParams = {},
+  signal?: AbortSignal,
+): Promise<FinanceSummaryDto> {
+  return adminGet<FinanceSummaryDto>(
+    '/admin/finance/summary',
+    { from: params.from, to: params.to, warehouseId: params.warehouseId },
+    signal,
+  );
+}
+
+export function getFinanceByWarehouse(
+  params: FinanceByWarehouseParams = {},
+  signal?: AbortSignal,
+): Promise<FinanceByWarehouseResponseDto> {
+  return adminGet<FinanceByWarehouseResponseDto>(
+    '/admin/finance/by-warehouse',
+    { from: params.from, to: params.to },
+    signal,
+  );
+}
+
+export function getFinanceTimeSeries(
+  params: FinanceTimeSeriesParams,
+  signal?: AbortSignal,
+): Promise<FinanceTimeSeriesResponseDto> {
+  return adminGet<FinanceTimeSeriesResponseDto>(
+    '/admin/finance/time-series',
+    {
+      metric: params.metric,
+      period: params.period,
+      from: params.from,
+      to: params.to,
+      warehouseId: params.warehouseId,
+    },
+    signal,
+  );
+}
+

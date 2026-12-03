@@ -50,7 +50,7 @@ describe('Reports wiring (M12, BR-64)', () => {
       expect(src, f).not.toMatch(/wallet-cashtopup\/fixtures/);
       expect(src, f).not.toMatch(/'WH-(OOTY|COON|KOTA|GUDA)'/);
     }
-    for (const f of ['customers/fixtures.ts', 'customers/index.ts', 'billing-invoices/fixtures.ts', 'billing-invoices/index.ts']) {
+    for (const f of ['customers/fixtures.ts', 'customers/index.ts', 'billing-invoices/index.ts']) {
       expect(read(`roles/admin/screens/warehouse/${f}`), f).not.toMatch(/CUSTOMER_WAREHOUSES|BILLING_WAREHOUSES/);
     }
   });

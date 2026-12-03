@@ -68,6 +68,11 @@ export const tohfaHomeStyles = StyleSheet.create({
     marginLeft: adminSpacing.sm,
   },
 
+  heroOuterMargin: {
+    marginHorizontal: adminSpacing.lg,
+    marginTop: adminSpacing.md,
+    marginBottom: 0,
+  },
   greetingCard: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
@@ -133,6 +138,21 @@ export const tohfaHomeStyles = StyleSheet.create({
   },
   searchInput: { flex: 1, ...adminType.body, color: adminColors.ink, paddingVertical: 0 },
   dateFilterContainer: { alignItems: 'flex-end' },
+  headerDateChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: adminColors.card,
+    paddingHorizontal: adminSpacing.smMd,
+    height: adminSpacing.xxl + adminSpacing.smMd,
+    borderRadius: adminRadius.full,
+    gap: adminSpacing.xs,
+    ...adminShadow.sm,
+  },
+  headerDateChipText: {
+    ...adminType.caption,
+    color: adminColors.brandDeep,
+    fontWeight: '700',
+  },
   dateFilterButton: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -260,4 +280,25 @@ export const tohfaHomeStyles = StyleSheet.create({
   summaryOrderValueBig: { ...adminType.title, color: adminColors.ink, letterSpacing: -0.5 },
   summaryDivider: { height: 1, backgroundColor: adminColors.border },
   salesSubNote: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.sm, paddingHorizontal: half },
+
+  cardStack: { rowGap: adminSpacing.sm },
+  warehouseRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    paddingVertical: adminSpacing.md,
+  },
+  warehouseTextCol: { flex: 1, marginRight: adminSpacing.sm },
+  warehouseName: { ...adminType.rowTitle, color: adminColors.ink },
+  warehouseMeta: { ...adminType.rowMeta, color: adminColors.muted, marginTop: half },
+  warehouseBadgePill: {
+    backgroundColor: adminColors.brandTint,
+    paddingHorizontal: adminSpacing.smMd,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.full,
+  },
+  warehouseBadgeText: { ...adminType.caption, color: adminColors.brand, fontWeight: '700' },
+  activityRow: { paddingVertical: adminSpacing.md },
+  activityTitle: { ...adminType.rowTitle, color: adminColors.ink },
+  activityMeta: { ...adminType.rowMeta, color: adminColors.muted, marginTop: half },
 });

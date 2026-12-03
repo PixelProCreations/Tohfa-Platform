@@ -1,20 +1,101 @@
-import { useState } from 'react';
-import { DEFAULT_CONTENT_DETAIL, type ContentDetailItem } from '../ContentDetailScreen';
-import { INITIAL_FARMER_GROUPS, type GroupItem } from '../GroupsScreen';
+import { useState, useEffect, useCallback } from 'react';
+import { type ContentDetailItem } from '../ContentDetailScreen';
+import { type GroupItem } from '../GroupsScreen';
 import {
-  FEATURED_VIDEO,
-  INITIAL_TRAININGS,
-  LATEST_VIDEOS,
   type BlogArticle,
   type TabType,
   type TrainingWorkshop,
   type VideoItem,
 } from './data';
 import { lh } from './i18n';
+import {
+  listArticles,
+  listVideos,
+  listTrainings,
+  listGroups,
+  enrollTraining,
+  unenrollTraining,
+  joinGroup,
+  leaveGroup,
+  type LearningGroupDto,
+  type LearningVideoDto,
+  type LearningArticleDto,
+  type LearningTrainingDto,
+} from '../../../api/learning';
 
 interface Options {
   onNavigateToContentDetail?: ((content: ContentDetailItem) => void) | undefined;
   onNavigateToGroupDetail?: ((group: GroupItem) => void) | undefined;
+}
+
+// ── DTO → UI mappers ────────────────────────────────────────────────────────
+
+const GROUP_ICON_MAP: Record<string, { iconType: GroupItem['iconType']; iconBg: string; iconColor: string }> = {
+  organic: { iconType: 'medal', iconBg: '#E3F2FD', iconColor: '#1565C0' },
+  pest: { iconType: 'pest', iconBg: '#FFF3E0', iconColor: '#E65100' },
+  marketing: { iconType: 'cash', iconBg: '#F3E5F5', iconColor: '#7B1FA2' },
+  terrace: { iconType: 'terrace', iconBg: '#EFEBE9', iconColor: '#4E342E' },
+  general: { iconType: 'users', iconBg: '#E8F5E9', iconColor: '#2E7D32' },
+};
+const DEFAULT_GROUP_ICON = { iconType: 'users' as const, iconBg: '#E8F5E9', iconColor: '#2E7D32' };
+
+const VIDEO_COLORS = ['#1B5E20', '#2E7D32', '#388E3C', '#4E342E', '#1565C0'];
+
+function mapGroup(dto: LearningGroupDto): GroupItem {
+  const icons = GROUP_ICON_MAP[dto.category] ?? DEFAULT_GROUP_ICON;
+  return {
+    id: dto.id,
+    name: dto.name,
+    membersCount: dto.memberCount,
+    iconType: icons.iconType,
+    iconBg: icons.iconBg,
+    iconColor: icons.iconColor,
+    isJoined: dto.isJoined,
+  };
+}
+
+function mapVideo(dto: LearningVideoDto, index: number): VideoItem {
+  const minutes = Math.floor(dto.duration / 60);
+  const seconds = dto.duration % 60;
+  const durationStr = `${minutes}:${String(seconds).padStart(2, '0')}`;
+  return {
+    id: dto.id,
+    title: dto.title,
+    author: dto.author,
+    date: new Date(dto.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    duration: durationStr,
+    bgColor: VIDEO_COLORS[index % VIDEO_COLORS.length] ?? '#1B5E20',
+    isFeatured: dto.isFeatured,
+    description: dto.description,
+  };
+}
+
+function mapArticle(dto: LearningArticleDto): BlogArticle {
+  return {
+    id: dto.id,
+    title: dto.title,
+    readTime: `${dto.readTime} min read`,
+    author: dto.author,
+    date: new Date(dto.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+    snippet: dto.snippet,
+    tag: dto.tag,
+  };
+}
+
+function mapTraining(dto: LearningTrainingDto): TrainingWorkshop {
+  const d = new Date(dto.trainingDate);
+  const dateStr = d.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+  const mode = dto.mode === 'IN_FIELD' ? 'In-Field' : 'Online Webinar';
+  return {
+    id: dto.id,
+    title: dto.title,
+    date: dateStr,
+    time: `${dto.startTime} - ${dto.endTime}`,
+    mode,
+    location: dto.location ?? (mode === 'Online Webinar' ? 'Interactive Live Session' : ''),
+    instructor: dto.instructor,
+    isRegistered: dto.isEnrolled,
+  };
 }
 
 /** All state and handlers for the Learning Hub screen. */
@@ -24,8 +105,39 @@ export function useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDet
   const [activeContentDetail, setActiveContentDetail] = useState<ContentDetailItem | null>(null);
   const [activeGroupDetail, setActiveGroupDetail] = useState<GroupItem | null>(null);
   const [selectedBlog, setSelectedBlog] = useState<BlogArticle | null>(null);
-  const [groups, setGroups] = useState<GroupItem[]>(INITIAL_FARMER_GROUPS);
-  const [trainings, setTrainings] = useState<TrainingWorkshop[]>(INITIAL_TRAININGS);
+  const [groups, setGroups] = useState<GroupItem[]>([]);
+  const [trainings, setTrainings] = useState<TrainingWorkshop[]>([]);
+  const [videos, setVideos] = useState<VideoItem[]>([]);
+  const [featuredVideo, setFeaturedVideo] = useState<VideoItem | null>(null);
+  const [articles, setArticles] = useState<BlogArticle[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  const fetchAll = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [groupsRes, videosRes, trainingsRes, articlesRes] = await Promise.all([
+        listGroups().catch(() => ({ items: [] as LearningGroupDto[], total: 0 })),
+        listVideos().catch(() => ({ items: [] as LearningVideoDto[], total: 0 })),
+        listTrainings().catch(() => ({ items: [] as LearningTrainingDto[], total: 0 })),
+        listArticles().catch(() => ({ items: [] as LearningArticleDto[], total: 0 })),
+      ]);
+      setGroups(groupsRes.items.map(mapGroup));
+
+      const allVideos = videosRes.items.map(mapVideo);
+      const feat = allVideos.find((v) => v.isFeatured) ?? null;
+      setFeaturedVideo(feat);
+      setVideos(feat ? allVideos.filter((v) => !v.isFeatured) : allVideos);
+
+      setTrainings(trainingsRes.items.map(mapTraining));
+      setArticles(articlesRes.items.map(mapArticle));
+    } catch {
+      // Fall back to empty arrays — already the initial state.
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { fetchAll(); }, [fetchAll]);
 
   const handleOpenGroupDetail = (group: GroupItem) => {
     if (onNavigateToGroupDetail) {
@@ -44,16 +156,11 @@ export function useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDet
       duration: video.duration,
       type: 'Video',
       bgColor: video.bgColor,
-      paragraphs:
-        video.id === 'v-feat'
-          ? DEFAULT_CONTENT_DETAIL.paragraphs
-          : [
-              video.description ??
-                lh('video.fallbackDescription', { title: video.title.toLowerCase() }),
-              lh('video.fallbackNote'),
-            ],
-      likesCount: video.id === 'v-feat' ? 42 : 31,
-      commentsCount: video.id === 'v-feat' ? 3 : 2,
+      paragraphs: video.description
+        ? [video.description]
+        : [lh('video.fallbackDescription', { title: video.title.toLowerCase() }), lh('video.fallbackNote')],
+      likesCount: 0,
+      commentsCount: 0,
     };
 
     if (onNavigateToContentDetail) {
@@ -63,35 +170,46 @@ export function useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDet
     }
   };
 
-  const toggleGroupJoin = (groupId: string) => {
-    setGroups((prev) =>
-      prev.map((g) => {
-        if (g.id === groupId) {
-          const nextJoined = !g.isJoined;
-          return {
-            ...g,
-            isJoined: nextJoined,
-            membersCount: nextJoined ? g.membersCount + 1 : g.membersCount - 1,
-          };
-        }
-        return g;
-      }),
-    );
-  };
+  const toggleGroupJoin = useCallback(async (groupId: string) => {
+    const group = groups.find((g) => g.id === groupId);
+    if (!group) return;
+    try {
+      if (group.isJoined) {
+        await leaveGroup(groupId);
+      } else {
+        await joinGroup(groupId);
+      }
+      const res = await listGroups();
+      setGroups(res.items.map(mapGroup));
+    } catch {
+      // Silently fail — the UI stays at the previous state.
+    }
+  }, [groups]);
 
-  const toggleTrainingRegistration = (trainingId: string) => {
-    setTrainings((prev) =>
-      prev.map((t) => (t.id === trainingId ? { ...t, isRegistered: !t.isRegistered } : t)),
-    );
-  };
+  const toggleTrainingRegistration = useCallback(async (trainingId: string) => {
+    const training = trainings.find((t) => t.id === trainingId);
+    if (!training) return;
+    try {
+      if (training.isRegistered) {
+        await unenrollTraining(trainingId);
+      } else {
+        await enrollTraining(trainingId);
+      }
+      const res = await listTrainings();
+      setTrainings(res.items.map(mapTraining));
+    } catch {
+      // Silently fail.
+    }
+  }, [trainings]);
 
   const query = searchQuery.toLowerCase();
-  const filteredVideos = LATEST_VIDEOS.filter(
+  const filteredVideos = videos.filter(
     (v) => v.title.toLowerCase().includes(query) || v.author.toLowerCase().includes(query),
   );
-  const isFeaturedMatch =
-    FEATURED_VIDEO.title.toLowerCase().includes(query) ||
-    FEATURED_VIDEO.author.toLowerCase().includes(query);
+  const isFeaturedMatch = featuredVideo
+    ? featuredVideo.title.toLowerCase().includes(query) ||
+      featuredVideo.author.toLowerCase().includes(query)
+    : false;
 
   return {
     activeTab,
@@ -108,6 +226,9 @@ export function useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDet
     trainings,
     filteredVideos,
     isFeaturedMatch,
+    featuredVideo,
+    articles,
+    loading,
     handleOpenGroupDetail,
     handleOpenVideo,
     toggleGroupJoin,

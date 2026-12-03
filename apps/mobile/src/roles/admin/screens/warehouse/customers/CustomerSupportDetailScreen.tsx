@@ -13,18 +13,30 @@
  * render only with can('support.ticket.respond') and only while the ticket is
  * not CLOSED, BR-97i), waiting for a design of the composer.
  *
- * Hidden, because the API has no such field: the order reference, the sample
- * activity timeline (the thread replaces it) and "Resolved By".
+ * Shown with a dash, because the API has no such field: the order reference,
+ * "Resolved By" and the design's four-step activity timeline (every step
+ * pending, no dates); the real thread follows it.
  */
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 
 import { t } from '../../../i18n';
 import { adminSpacing } from '../../../theme';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
-import { cardStyles, CustomersScreen, InfoGrid, SectionHeading } from './CustomersParts';
+import { cardStyles, CustomersScreen, InfoGrid, SectionHeading, Timeline, type TimelineStep } from './CustomersParts';
 import type { CustomerRef, CustomersLiveStateProps, SupportTicketDetailView, SupportTicketRow, WarehouseScreenBaseProps } from './types';
+
+/**
+ * The design's four activity steps. The API carries no per-step event or date
+ * (the thread below is the real record), so every step is pending and its date
+ * is a dash.
+ */
+const ACTIVITY_STEPS: readonly TimelineStep[] = ['Customer message', 'Admin response', 'Support action', 'Resolution'].map((title) => ({
+  title: `${title} · ${ADMIN_NO_VALUE}`,
+  completed: false,
+}));
 
 export interface CustomerSupportDetailScreenProps extends WarehouseScreenBaseProps, CustomersLiveStateProps {
   customer?: CustomerRef | undefined;
@@ -82,7 +94,11 @@ export function CustomerSupportDetailScreen({
             { label: 'Created', value: detail.createdLabel },
             { label: 'Status', value: detail.statusLabel },
           ],
-          [{ label: t('customers.support.priorityLabel'), value: detail.priorityLabel }],
+          // A ticket carries no order: the design's Order field stays, with a dash.
+          [
+            { label: t('customers.support.priorityLabel'), value: detail.priorityLabel },
+            { label: 'Order', value: ADMIN_NO_VALUE },
+          ],
         ]}
       />
 
@@ -92,6 +108,7 @@ export function CustomerSupportDetailScreen({
       </View>
 
       <SectionHeading>Activity</SectionHeading>
+      <Timeline steps={ACTIVITY_STEPS} />
       {detail.messages.length === 0 ? (
         <AdminEmptyState title={t('customers.support.noMessages')} />
       ) : (
@@ -116,6 +133,7 @@ export function CustomerSupportDetailScreen({
             { label: 'Status', value: detail.statusLabel },
             { label: 'Resolved Date', value: detail.resolvedLabel ?? noValue },
           ],
+          [{ label: 'Resolved By', value: ADMIN_NO_VALUE }],
         ]}
       />
     </CustomersScreen>

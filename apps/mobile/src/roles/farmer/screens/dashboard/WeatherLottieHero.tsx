@@ -1,7 +1,7 @@
 import React from 'react';
 import { StyleSheet, Text, View, UIManager } from 'react-native';
 import LottieView from 'lottie-react-native';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
 import { Icon } from '@tohfa/mobile-ui';
 import { authPalette as P, colors, typography } from '../../theme';
 import { t } from '../../../../i18n/farmer';
@@ -65,8 +65,8 @@ function FallbackGlyph({ condition, size = 64 }: { condition: string; size?: num
 // Fabric components unless the ViewConfig interop layer is on, which would make
 // this always false and silently fall back to the static icons.
 const isLottieLinked =
-  UIManager.hasViewManagerConfig('LottieAnimationView') ||
-  UIManager.hasViewManagerConfig('RNTLottieAnimationView');
+  typeof UIManager?.hasViewManagerConfig === 'function' &&
+  (UIManager.hasViewManagerConfig('LottieAnimationView') || UIManager.hasViewManagerConfig('RNTLottieAnimationView'));
 
 import clearDayAnim from '../../assets/weather/clear-day.json';
 import clearNightAnim from '../../assets/weather/clear-night.json';
@@ -101,41 +101,51 @@ export function WeatherLottieHero({
 }: WeatherLottieHeroProps): React.JSX.Element {
   const normCond = (condition || '').toLowerCase();
 
-  // Resolve condition to Lottie animation & hero theme colors
-  let animationSource: any = partlyCloudyDayAnim;
-  let cardBg: string = P.blue600;
+  // Resolve condition to Lottie animation & Farmer-Green-themed hero sky gradient
+  let animationSource: any = isNight ? partlyCloudyNightAnim : partlyCloudyDayAnim;
+  let cardBg: string = isNight ? P.otpInk : P.brandGreen;
+  let cardBottomBg: string = isNight ? P.splashDark : P.deepGreen;
 
   if (normCond.includes('thunder') || normCond.includes('storm')) {
     animationSource = thunderstormsRainAnim;
-    cardBg = P.slate800;
+    cardBg = P.deepGreen;
+    cardBottomBg = P.splashDark;
   } else if (normCond.includes('rain') || normCond.includes('shower') || normCond.includes('drizzle')) {
     animationSource = rainAnim;
-    cardBg = P.slate700;
+    cardBg = isNight ? P.teal800 : P.deepGreen;
+    cardBottomBg = P.splashDark;
   } else if (normCond.includes('frost') || normCond.includes('snow') || normCond.includes('freeze')) {
     animationSource = snowflakeAnim;
     cardBg = P.teal800;
+    cardBottomBg = P.splashDark;
   } else if (normCond.includes('fog') || normCond.includes('mist') || normCond.includes('haze')) {
     animationSource = fogAnim;
-    cardBg = P.blueGrey700;
+    cardBg = isNight ? P.otpInk : P.oliveGreen;
+    cardBottomBg = P.splashDark;
   } else if (normCond.includes('cloud') || normCond.includes('overcast')) {
     if (normCond.includes('partly')) {
       animationSource = isNight ? partlyCloudyNightAnim : partlyCloudyDayAnim;
-      cardBg = isNight ? P.slate900 : P.blue600;
+      cardBg = isNight ? P.otpInk : P.brandGreen;
+      cardBottomBg = isNight ? P.splashDark : P.deepGreen;
     } else {
       animationSource = overcastAnim;
-      cardBg = P.blueGrey600;
+      cardBg = isNight ? P.otpInk : P.oliveGreen;
+      cardBottomBg = isNight ? P.splashDark : P.deepGreen;
     }
   } else if (normCond.includes('sun') || normCond.includes('clear')) {
     if (isNight) {
       animationSource = clearNightAnim;
-      cardBg = P.slate900;
+      cardBg = P.otpInk;
+      cardBottomBg = P.splashDark;
     } else {
       animationSource = clearDayAnim;
-      cardBg = P.blue600;
+      cardBg = P.brandGreen;
+      cardBottomBg = P.deepGreen;
     }
   } else if (isNight) {
     animationSource = clearNightAnim;
-    cardBg = P.slate900;
+    cardBg = P.otpInk;
+    cardBottomBg = P.splashDark;
   }
 
   const formattedTemp = typeof temperature === 'number' ? `${Math.round(temperature)}°` : String(temperature);
@@ -143,6 +153,25 @@ export function WeatherLottieHero({
 
   return (
     <View style={[styles.heroCard, { backgroundColor: cardBg }]}>
+      <Svg style={StyleSheet.absoluteFill} viewBox="0 0 100 100" preserveAspectRatio="none">
+        <Defs>
+          <LinearGradient id="weatherHeroSky" x1="0" y1="0" x2="0.3" y2="1">
+            <Stop offset="0" stopColor={cardBg} stopOpacity="1" />
+            <Stop offset="1" stopColor={cardBottomBg} stopOpacity="1" />
+          </LinearGradient>
+        </Defs>
+        <Rect x="0" y="0" width="100" height="100" fill="url(#weatherHeroSky)" />
+      </Svg>
+      {isNight ? (
+        <View style={styles.nightStarsOverlay} pointerEvents="none">
+          <Svg width="100%" height="100%" viewBox="0 0 320 140" fill="none">
+            <Circle cx="36" cy="22" r="1.4" fill={P.white} opacity={0.8} />
+            <Circle cx="118" cy="16" r="1.1" fill={P.weatherSunGlow} opacity={0.75} />
+            <Circle cx="182" cy="34" r="1.5" fill={P.white} opacity={0.85} />
+            <Circle cx="246" cy="20" r="1.2" fill={P.weatherSunGlow} opacity={0.7} />
+          </Svg>
+        </View>
+      ) : null}
       {/* Top row: Date & Live indicator */}
       <View style={styles.topRow}>
         <Text style={styles.heroDate}>{dateText}</Text>
@@ -207,11 +236,19 @@ const styles = StyleSheet.create({
     borderRadius: 22,
     padding: 20,
     marginBottom: 24,
+    overflow: 'hidden',
     shadowColor: P.black,
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.18,
     shadowRadius: 12,
     elevation: 6,
+  },
+  nightStarsOverlay: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    height: 140,
   },
   topRow: {
     flexDirection: 'row',

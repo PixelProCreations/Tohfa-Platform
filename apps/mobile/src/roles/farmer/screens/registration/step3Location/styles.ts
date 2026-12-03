@@ -111,6 +111,9 @@ export const styles = StyleSheet.create({
     borderWidth: 1.5,
     borderRadius: radius.card,
     paddingHorizontal: spacing.compact,
+    paddingVertical: 0,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
     fontSize: typography.body,
   },
   inputError: {
@@ -159,10 +162,13 @@ export const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    height: '100%',
     fontSize: typography.body,
     color: P.nearBlack,
     marginLeft: 8,
     paddingVertical: 0,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
   },
   searchCancelBtn: {
     backgroundColor: 'rgba(15, 23, 42, 0.78)',

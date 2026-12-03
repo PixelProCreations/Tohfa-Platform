@@ -1,5 +1,5 @@
 import React from 'react';
-import { SafeAreaView, ScrollView, View } from 'react-native';
+import { ActivityIndicator, SafeAreaView, ScrollView, View } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../theme';
 import { ContentDetailScreen, type ContentDetailItem } from './ContentDetailScreen';
@@ -48,6 +48,18 @@ export function LearningHubScreen({
     );
   }
 
+  if (hub.loading) {
+    return (
+      <SafeAreaView style={styles.screen}>
+        <ScreenStatusBar barStyle="dark-content" backgroundColor={P.weatherCloudWhite} />
+        <LearningHubHeader onBack={onBack} />
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={P.greenDeep1} />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
   return (
     <SafeAreaView style={styles.screen}>
       <ScreenStatusBar barStyle="dark-content" backgroundColor={P.weatherCloudWhite} />
@@ -67,12 +79,13 @@ export function LearningHubScreen({
 
         {hub.activeTab === 'Videos' && (
           <VideosTab
+            featuredVideo={hub.featuredVideo}
             videos={hub.filteredVideos}
             isFeaturedMatch={hub.isFeaturedMatch}
             onOpenVideo={hub.handleOpenVideo}
           />
         )}
-        {hub.activeTab === 'Blog' && <BlogTab onOpen={hub.setSelectedBlog} />}
+        {hub.activeTab === 'Blog' && <BlogTab articles={hub.articles} onOpen={hub.setSelectedBlog} />}
         {hub.activeTab === 'Groups' && (
           <GroupsTab
             groups={hub.groups}

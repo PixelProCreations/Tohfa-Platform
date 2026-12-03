@@ -134,7 +134,7 @@ export function AdminStatusBadge({
       style={[
         styles.badge,
         size === 'sm' ? styles.badgeSm : styles.badgeMd,
-        { backgroundColor: colors.bg, borderColor: colors.border },
+        { backgroundColor: colors.bg },
         style,
       ]}
     >
@@ -157,7 +157,6 @@ const styles = StyleSheet.create({
   badge: {
     alignSelf: 'flex-start',
     borderRadius: adminRadius.full,
-    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -171,6 +170,8 @@ const styles = StyleSheet.create({
   },
   text: {
     textTransform: 'capitalize',
+    textAlign: 'center',
+    includeFontPadding: false,
   },
   textSm: {
     ...adminType.caption,

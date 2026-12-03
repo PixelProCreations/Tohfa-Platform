@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,6 +9,12 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
+import { t } from '../../i18n';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { tm } from './AuditManagementFormat';
+import { toHistoryRecord, trendText } from './auditScreensFormat';
+import { useAuditList } from './useAuditsData';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const PALETTE = {
@@ -33,49 +40,16 @@ export interface AuditHistoryRecord {
 }
 
 export interface FarmerAuditHistoryScreenProps {
-  farmerName?: string;
-  farmId?: string;
-  zone?: string;
-  records?: AuditHistoryRecord[];
+  /** The farmer's API id; the history is fetched for it unless `records` is passed. */
+  farmerId?: string | undefined;
+  farmerName?: string | undefined;
+  farmId?: string | undefined;
+  zone?: string | undefined;
+  /** Override: when given, nothing is fetched and these rows are drawn as-is. */
+  records?: AuditHistoryRecord[] | undefined;
   onBack: () => void;
   onSelectAuditRecord?: (record: AuditHistoryRecord) => void;
 }
-
-// ─── Mock Data ────────────────────────────────────────────────────────────────
-const DEFAULT_RECORDS: AuditHistoryRecord[] = [
-  {
-    id: '1',
-    date: 'Sep 14, 2026',
-    type: 'Internal',
-    auditor: 'Ravi K.',
-    title: 'Q3 2026 Audit \u2014 782/1000',
-    violations: '0 major violations',
-  },
-  {
-    id: '2',
-    date: 'Jun 10, 2026',
-    type: 'External',
-    auditor: 'AgriCert Co.',
-    title: 'Q2 2026 Audit \u2014 754/1000',
-    violations: '0 major violations',
-  },
-  {
-    id: '3',
-    date: 'Mar 8, 2026',
-    type: 'Internal',
-    auditor: 'Meena P.',
-    title: 'Q1 2026 Audit \u2014 731/1000',
-    violations: '0 major violations',
-  },
-  {
-    id: '4',
-    date: 'Dec 5, 2025',
-    type: 'Internal',
-    auditor: 'Ravi K.',
-    title: 'Q4 2025 Audit \u2014 705/1000',
-    violations: '0 major violations',
-  },
-];
 
 // ─── Icons ────────────────────────────────────────────────────────────────────
 function BackChevronIcon() {
@@ -129,14 +103,29 @@ function TrendingUpIcon() {
 
 // ─── Screen ───────────────────────────────────────────────────────────────────
 export function FarmerAuditHistoryScreen({
-  farmerName = 'Vijay Anand',
-  farmId = '#TOHFA-F-00234',
-  records = DEFAULT_RECORDS,
+  farmerId,
+  farmerName,
+  farmId,
+  records: propsRecords,
   onBack,
   onSelectAuditRecord,
 }: FarmerAuditHistoryScreenProps) {
+  // History = this farmer's COMPLETED audits, newest first. Nothing is fetched without a
+  // farmer id, or when the parent supplied its own rows.
+  const list = useAuditList(
+    { farmerId, status: ['COMPLETED'], sort: '-scheduledFor', limit: 50 },
+    { enabled: farmerId !== undefined && farmerId !== '' && propsRecords === undefined },
+  );
+  const liveRecords = useMemo(() => list.items.map(toHistoryRecord), [list.items]);
+  const records = propsRecords ?? liveRecords;
+  const trend = propsRecords === undefined ? trendText(list.items) : null;
   const count = records.length;
-  const subtitle = `${farmerName} · ${farmId} · ${count} audits on record`;
+  const subtitle = tm('admin.audits.management.histScreen.subtitle', {
+    farmer: farmerName ?? list.items[0]?.farmerName ?? ADMIN_NO_VALUE,
+    farmId: farmId ?? list.items[0]?.tohfaFarmerId ?? ADMIN_NO_VALUE,
+    count,
+  });
+  const loading = propsRecords === undefined && list.isLoading;
 
   return (
     <SafeAreaView style={styles.root}>
@@ -162,10 +151,18 @@ export function FarmerAuditHistoryScreen({
         <Text style={styles.pageSubtitle}>{subtitle}</Text>
 
         {/* Timeline List */}
+        {loading ? <ActivityIndicator color={PALETTE.orange} accessibilityLabel={t('async.loading')} /> : null}
+        {!loading && records.length === 0 ? (
+          <AdminEmptyState
+            variant="compact"
+            title={tm('admin.audits.management.histScreen.emptyTitle')}
+            subtitle={tm('admin.audits.management.histScreen.emptyMessage')}
+          />
+        ) : null}
         <View style={styles.timelineContainer}>
           {records.map((item, index) => {
             const isLast = index === records.length - 1;
-            const meta = `${item.date} · Auditor: ${item.auditor}`;
+            const meta = tm('admin.audits.management.histScreen.meta', { date: item.date, auditor: item.auditor });
 
             return (
               <TouchableOpacity
@@ -194,14 +191,14 @@ export function FarmerAuditHistoryScreen({
         </View>
 
         {/* Improvement Trend Banner */}
-        <View style={styles.trendBanner}>
-          <View style={styles.trendIconWrap}>
-            <TrendingUpIcon />
+        {trend !== null ? (
+          <View style={styles.trendBanner}>
+            <View style={styles.trendIconWrap}>
+              <TrendingUpIcon />
+            </View>
+            <Text style={styles.trendText}>{trend}</Text>
           </View>
-          <Text style={styles.trendText}>
-            Score has improved every quarter — currently trending toward Excellent tier.
-          </Text>
-        </View>
+        ) : null}
 
         <View style={{ height: 48 }} />
       </ScrollView>

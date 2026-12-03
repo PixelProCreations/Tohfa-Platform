@@ -2,9 +2,9 @@
  * One retail price card, after the design's "Crop · Grade" card: title, the
  * within/above ceiling badge, "Ceiling · Retail · Diff" and the effective
  * date. The badge is computed in the app from the row's ceiling (paise,
- * display only); the design's server-side statuses ("Action required",
+ * display only); the design's server-side status ("Action required",
  * "Review needed", "No retail price") and its action note have no API source
- * and are not drawn.
+ * and are drawn with the dash.
  *
  * The Edit button is drawn only when the list passes `onEdit`, which it does
  * only for pricing.retail_price.set.
@@ -13,6 +13,7 @@ import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import type { RetailPriceRowView } from '../../../api/pricingTypes';
 import { t } from '../../../i18n';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import type { RetailCardView } from './retailPricingLogic';
 import { frameStyles } from './pricingFrameStyles';
 import { retailStyles } from './retailPricingStyles';
@@ -22,6 +23,14 @@ export interface RetailPriceCardProps {
   view: RetailCardView;
   onPress?: ((row: RetailPriceRowView) => void) | undefined;
   onEdit?: ((row: RetailPriceRowView) => void) | undefined;
+}
+
+function StatusBadgePill() {
+  return (
+    <View style={[frameStyles.badge, retailStyles.badgeNoValue]}>
+      <Text style={[frameStyles.badgeText, retailStyles.badgeNoValueText]}>{ADMIN_NO_VALUE}</Text>
+    </View>
+  );
 }
 
 function CeilingBadgePill({ badge }: { badge: RetailCardView['badge'] }) {
@@ -42,10 +51,14 @@ export function RetailPriceCard({ row, view, onPress, onEdit }: RetailPriceCardP
     <>
       <View style={frameStyles.cardHeaderRow}>
         <Text style={frameStyles.cardTitle}>{view.title}</Text>
-        <CeilingBadgePill badge={view.badge} />
+        <View style={retailStyles.badgeRow}>
+          <CeilingBadgePill badge={view.badge} />
+          <StatusBadgePill />
+        </View>
       </View>
       <Text style={frameStyles.cardSubtitle1}>{view.pricesLine}</Text>
       <Text style={frameStyles.cardSubtitle2}>{view.effectiveLine}</Text>
+      <Text style={retailStyles.actionNote}>{ADMIN_NO_VALUE}</Text>
       {onEdit ? (
         <TouchableOpacity
           style={above ? retailStyles.editFilledBtn : retailStyles.editOutlinedBtn}

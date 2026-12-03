@@ -110,6 +110,16 @@ import {
   type DashboardAlert,
 } from './mappers_mainDashboard';
 import { formatKg } from '../../money/quantity';
+import { AdminHomeBanner } from '../../components/AdminHomeBanner';
+import { AdminHomeHeroCard } from '../../components/AdminHomeHeroCard';
+import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
+import { useAdminWeather } from '../../api/weather';
+import {
+  adminDayPhase,
+  adminPhaseBadge,
+  adminPhaseSubtitle,
+  adminWeatherDisplay,
+} from './superAdminHomeFigures';
 
 /**
  * Receiving tab entry keys. Every key except the transfer ones opens the
@@ -270,43 +280,6 @@ function Grid4SquaresIcon({ size = 20, color = adminColors.onBrand }: { size?: n
       <Rect x="14" y="3" width="7" height="5" rx="1.5" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       <Rect x="14" y="12" width="7" height="9" rx="1.5" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
       <Rect x="3" y="16" width="7" height="5" rx="1.5" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function BellOutlineIcon({ size = 20, color = adminColors.dashboard.inkWarm }: { size?: number; color?: string }) {
-  // Lucide Bell (exact match to notification bell)
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-      <Path
-        d="M10.3 21a1.94 1.94 0 0 0 3.4 0"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function ProfileHeaderIcon({ size = 19, color = adminColors.onBrand }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="9.5" stroke={color} strokeWidth="1.9" />
-      <Circle cx="12" cy="9.5" r="3" stroke={color} strokeWidth="1.9" />
-      <Path
-        d="M6.8 17.8c1.3-2.1 3.2-2.6 5.2-2.6s3.9.5 5.2 2.6"
-        stroke={color}
-        strokeWidth="1.9"
-        strokeLinecap="round"
-      />
     </Svg>
   );
 }
@@ -787,6 +760,14 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
   const operationsEntry = operationsEntryOf(operationsWarehouseId);
   const filterWarehouse = warehouses.find((w) => w.id === filterWarehouseId);
   const filterLabel = filterWarehouse === undefined ? t('mainDashboard.allWarehouses') : warehouseShortName(filterWarehouse.name);
+  const weatherQuery = useAdminWeather({
+    latitude: filterWarehouse?.latitude ?? undefined,
+    longitude: filterWarehouse?.longitude ?? undefined,
+  });
+  const weatherView = adminWeatherDisplay(
+    weatherQuery.weather,
+    filterWarehouse === undefined ? undefined : warehouseShortName(filterWarehouse.name),
+  );
   // Memoised: InventoryFlow restarts its stack whenever initialParams changes identity.
   const ledgerParams = useMemo(
     () => (detailWarehouse === undefined ? null : { warehouseName: detailWarehouse.name }),
@@ -2481,46 +2462,18 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
             showsVerticalScrollIndicator={false}
           >
             {/* Top Orange Header Section */}
-            <View style={styles.headerBanner}>
-              {/* Top Greeting Row */}
-              <View style={styles.headerTopRow}>
-                <View style={styles.headerTitleWrap}>
-                  <Grid4SquaresIcon size={20} color={adminColors.onBrand} />
-                  <Text style={styles.headerGreetingText}>{t(greetingKey(now), { name: displayName })}</Text>
-                </View>
-
-                {/* Header Actions: Notification Bell + Profile Button */}
-                <View style={styles.headerActions}>
-                  <TouchableOpacity
-                    style={styles.headerIconBtn}
-                    onPress={() => {
-                      navigateWh('warehouse_notifications');
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <BellOutlineIcon size={19} color={adminColors.onBrand} />
-                    {unreadNotifCount > 0 && (
-                      <View style={styles.notificationBadge}>
-                        <Text style={styles.notificationBadgeText}>{unreadNotifCount > 9 ? '9+' : unreadNotifCount}</Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.headerIconBtn}
-                    onPress={() => {
-                      navigateWh('profile');
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <ProfileHeaderIcon size={19} color={adminColors.onBrand} />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {/* Subtitle */}
-              <Text style={styles.headerSubtitle}>Main Warehouse Admin · Today</Text>
-
+            <AdminHomeBanner
+              title={t('mainWarehouseAdminDashboard.header.title')}
+              dateText={tohfaDateStamp(now)}
+              icon={<Grid4SquaresIcon size={20} color={adminColors.onBrand} />}
+              unreadBadgeText={unreadNotifCount > 0 ? (unreadNotifCount > 9 ? '9+' : String(unreadNotifCount)) : null}
+              onPressNotifications={() => {
+                navigateWh('warehouse_notifications');
+              }}
+              onPressProfile={() => {
+                navigateWh('profile');
+              }}
+            >
               {/* Warehouse Dropdown Filter Pill */}
               <TouchableOpacity
                 style={styles.whFilterPill}
@@ -2531,10 +2484,20 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
                 <Text style={styles.whFilterPillText}>{filterLabel}</Text>
                 <ChevronDownWhiteIcon size={13} color={adminColors.onBrand} />
               </TouchableOpacity>
-            </View>
+            </AdminHomeBanner>
 
             {/* Content Container */}
             <View style={styles.contentBody}>
+              <AdminHomeHeroCard
+                phase={adminDayPhase(now)}
+                phaseLabel={adminPhaseBadge(now)}
+                greeting={t(greetingKey(now), { name: displayName })}
+                subtitle={adminPhaseSubtitle(now)}
+                weather={weatherView}
+                onRefreshWeather={weatherQuery.refresh}
+                isWeatherRefreshing={weatherQuery.isLoading}
+                weatherTestID="mainDashboard.weatherStrip"
+              />
               {/* ─── 1. Today's Overview (KPI Grid) ─── */}
               <Text style={styles.sectionHeading}>Today's Overview</Text>
               <View style={styles.kpiGrid}>
@@ -2648,7 +2611,9 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
               </SectionGate>
 
               {/* ─── 3. Today's Operations ─── */}
-              <Text style={styles.sectionHeading}>Today's Operations</Text>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionHeading}>Today's Operations</Text>
+              </View>
               <SectionGate sources={[receiptsFigSrc, taskSummarySrc, perfTodayFigSrc, ...(access.activity ? [activitySrc] : [])]}>
               <View style={styles.operationsCard}>
                 {/* Incoming Goods */}
@@ -2854,7 +2819,9 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
               </SectionGate>
 
               {/* ─── 6. Quick Actions ─── */}
-              <Text style={styles.sectionHeading}>Quick Actions</Text>
+              <View style={styles.sectionHeaderRow}>
+                <Text style={styles.sectionHeading}>Quick Actions</Text>
+              </View>
               <View style={styles.quickActionsGrid}>
                 {/* 1. Stock Overview */}
                 <TouchableOpacity

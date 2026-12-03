@@ -21,7 +21,9 @@
 import { Router } from 'express';
 import { requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
+import { getValidated, validate } from '../../http/validate.js';
 import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
+import { adminWeatherQuery } from './weather.schema.js';
 import { weatherService } from './weather.service.js';
 
 export const weatherFarmerRouter: Router = Router();
@@ -34,5 +36,20 @@ weatherFarmerRouter.get(
   asyncHandler(async (req, res) => {
     const scope = requireScope(req.scope);
     res.json(await weatherService.getMyFarmWeather(scope));
+  }),
+);
+
+export const weatherAdminRouter: Router = Router();
+
+// Mounted at /v1/admin/weather
+weatherAdminRouter.get(
+  '/',
+  requireAuth,
+  requirePermission('admin.weather.view'),
+  validate({ query: adminWeatherQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { latitude, longitude } = getValidated(req, 'query', adminWeatherQuery);
+    res.json(await weatherService.getRegionalWeather(scope, { latitude, longitude }));
   }),
 );

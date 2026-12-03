@@ -156,6 +156,7 @@ async function buildMe(repo: AuthRepo, db: Executor, userId: string, actor?: Act
 
   return {
     id: user.id,
+    sessionId: actor?.sessionId ?? null,
     fullName: user.full_name,
     mobile: user.mobile,
     email: user.email,

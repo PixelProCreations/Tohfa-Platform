@@ -128,8 +128,8 @@ export function AuditPdfPreviewScreen({
   score: propScore,
   onBack,
 }: AuditPdfPreviewScreenProps) {
-  const farmerName = propFarmerName ?? report?.entry?.farmerName ?? 'Vijay Anand';
-  const farmId = propFarmId ?? report?.entry?.farmId ?? '#TOHFA-F-00234';
+  const farmerName = propFarmerName ?? report?.entry?.farmerName ?? '—';
+  const farmId = propFarmId ?? report?.entry?.farmId ?? '—';
   const auditType = report?.entry?.type ?? 'Internal';
   const auditor = report?.entry?.auditorLabel?.replace(/Auditor:\s*/i, '') ?? 'Ravi K.';
   const score = propScore ?? report?.totalScore ?? 44;

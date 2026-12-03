@@ -10,8 +10,9 @@
  * sends one, whatever a caller passes, and an invoice outside the scope is 404
  * on the detail AND the download (never 403, never PDF bytes).
  *
- * There is no create-invoice route: an invoice is issued by the sale or order
- * that needs it. The module exports no write at all.
+ * The one write is createInvoice (POST /admin/invoices, invoice.create): it
+ * always sends an Idempotency-Key and exactly the body it is given. Nothing
+ * else here writes: no generate, issue, cancel, credit-note, update or delete.
  *
  * The download needs the bearer token, which a PDF viewer opened by Linking
  * would never send, so the module asks for `redirect=true` itself and hands
@@ -35,7 +36,7 @@ import { ApiError, NetworkError, getAccessToken, refreshAuthTokens, request } fr
 import { adminErrorKey } from '../api/errors';
 import { ADMIN_REQUEST_TIMEOUT_MS } from '../api/http';
 import * as invoicesApi from '../api/invoices';
-import { ERROR_CODES, getInvoice, getInvoiceDownloadUrl, listInvoices } from '../api/invoices';
+import { ERROR_CODES, createInvoice, getInvoice, getInvoiceDownloadUrl, listInvoices } from '../api/invoices';
 import { hasKey } from '../i18n';
 
 const requestMock = vi.mocked(request);
@@ -192,10 +193,21 @@ describe('getInvoiceDownloadUrl', () => {
   });
 });
 
-describe('the invoices module issues no invoice', () => {
-  it('exports no create, generate, issue, cancel or credit-note function (invoices are issued by sales and orders)', () => {
+describe('the invoices module writes only createInvoice', () => {
+  it('exports no write other than createInvoice (no generate, issue, cancel, credit-note, update or delete)', () => {
     const names = Object.keys(invoicesApi).filter((name) => typeof (invoicesApi as Record<string, unknown>)[name] === 'function');
-    expect(names.filter((name) => /create|generate|issue|cancel|credit|post|update|delete/i.test(name))).toEqual([]);
+    expect(names.filter((name) => /create|generate|issue|cancel|credit|post|update|delete/i.test(name))).toEqual(['createInvoice']);
+  });
+
+  it('createInvoice POSTs /admin/invoices with the Idempotency-Key and the body as given', async () => {
+    requestMock.mockClear();
+    const body = { invoiceType: 'SALE_RETAIL' as const, orderId: INVOICE };
+    await createInvoice(body, 'key-1');
+    expect(requestMock).toHaveBeenCalledTimes(1);
+    expect(requestMock.mock.calls[0]).toEqual([
+      '/admin/invoices',
+      { method: 'POST', body, idempotencyKey: 'key-1', timeoutMs: ADMIN_REQUEST_TIMEOUT_MS },
+    ]);
   });
 
   it('every request() it makes is a GET', async () => {

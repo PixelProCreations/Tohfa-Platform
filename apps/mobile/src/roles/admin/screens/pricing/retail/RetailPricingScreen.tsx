@@ -46,9 +46,20 @@ export interface RetailPricingScreenProps {
   warehouseId?: string | undefined;
   /** A card was tapped: open the markup breakdown for this live row. */
   onSelectBreakdown?: ((row: RetailPriceRowView) => void) | undefined;
+  /** Edit Retail Price action (when provided for Super Admin, opens full-screen editor). */
+  onEditRetailPrice?: ((row: RetailPriceRowView) => void) | undefined;
+  /** Set / Add Retail Price action (when provided for Super Admin, opens create flow). */
+  onCreateRetailPrice?: (() => void) | undefined;
 }
 
-export function RetailPricingScreen({ onBack, can, warehouseId, onSelectBreakdown }: RetailPricingScreenProps) {
+export function RetailPricingScreen({
+  onBack,
+  can,
+  warehouseId,
+  onSelectBreakdown,
+  onEditRetailPrice,
+  onCreateRetailPrice,
+}: RetailPricingScreenProps) {
   const access = retailPricingAccess(can);
   const [search, setSearch] = useState('');
   const [filters, setFilters] = useState<RetailFilterValues>(INITIAL_RETAIL_FILTERS);
@@ -84,7 +95,10 @@ export function RetailPricingScreen({ onBack, can, warehouseId, onSelectBreakdow
   const filtering = search.trim() !== '' || filters.grade !== ALL_GRADES;
   const view = queryViewState({ isLoading: list.isLoading, error: list.error, itemCount: list.items.length });
   const onEdit = access.canEditRetail
-    ? (row: RetailPriceRowView) => setEditingId((current) => (current === row.id ? null : row.id))
+    ? (row: RetailPriceRowView) => {
+        if (onEditRetailPrice) onEditRetailPrice(row);
+        else setEditingId((current) => (current === row.id ? null : row.id));
+      }
     : undefined;
 
   return (
@@ -127,6 +141,18 @@ export function RetailPricingScreen({ onBack, can, warehouseId, onSelectBreakdow
           <HorizontalSlidersIcon size={18} color={adminColors.brand} />
         </TouchableOpacity>
       </View>
+
+      {access.canEditRetail && onCreateRetailPrice !== undefined ? (
+        <TouchableOpacity
+          style={styles.createActionBtn}
+          onPress={onCreateRetailPrice}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          testID="pricingRetail.create"
+        >
+          <Text style={styles.createActionBtnText}>{t('pricingRetail.create.button')}</Text>
+        </TouchableOpacity>
+      ) : null}
 
       {view === 'loading' ? <AdminLoadingState /> : null}
       {view === 'error' ? <AdminErrorState error={list.error} onRetry={list.refresh} /> : null}

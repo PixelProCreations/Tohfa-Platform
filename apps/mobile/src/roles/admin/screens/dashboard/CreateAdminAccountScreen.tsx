@@ -12,6 +12,15 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
+import {
+  ADMIN_BUTTON_HEIGHT,
+  adminColors,
+  adminOverlay,
+  adminRadius,
+  adminShadow,
+  adminSpacing,
+  adminType,
+} from '../../theme';
 import { ApiError } from '../../../../shell/api/client';
 import {
   ADMIN_MOBILE_PATTERN,
@@ -29,30 +38,30 @@ import { useWarehouseOptions } from '../warehouse/shared/useWarehouseOptions';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 export const ADMIN_PALETTE = {
-  primaryOrange: '#F0562A',
-  primaryOrangeLight: '#FFF1EB',
-  primaryOrangeBorder: '#FAD9CC',
-  pageBg: '#FAF7F2',
-  cardBg: '#FFFFFF',
-  textHeading: '#6B230B',
-  textPrimary: '#1F1714',
-  textSecondary: '#786F68',
-  textMuted: '#9C938C',
-  borderSoft: '#EDE7DE',
-  blueBg: '#EBF3FA',
-  blueText: '#1D6399',
-  blueBorder: '#BFDBFE',
-  dangerBg: '#FEE2E2',
-  dangerText: '#DC2626',
-  dangerBorder: '#FECACA',
-  successBg: '#DCFCE7',
-  successText: '#15803D',
-  inactivePillBg: '#F5F1EB',
-  inactivePillText: '#786F68',
+  primaryOrange: adminColors.brand,
+  primaryOrangeLight: adminColors.brandTint,
+  primaryOrangeBorder: adminColors.brandSoft.border,
+  pageBg: adminColors.canvas,
+  cardBg: adminColors.card,
+  textHeading: adminColors.brandDeep,
+  textPrimary: adminColors.ink,
+  textSecondary: adminColors.muted,
+  textMuted: adminColors.muted,
+  borderSoft: adminColors.border,
+  blueBg: adminColors.info.bg,
+  blueText: adminColors.info.text,
+  blueBorder: adminColors.info.border,
+  dangerBg: adminColors.danger.bg,
+  dangerText: adminColors.danger.text,
+  dangerBorder: adminColors.danger.border,
+  successBg: adminColors.success.bg,
+  successText: adminColors.success.text,
+  inactivePillBg: adminColors.canvas,
+  inactivePillText: adminColors.muted,
 };
 
 // ─── SVG Icons ────────────────────────────────────────────────────────────────
-export function AdminBackChevronIcon({ color = '#1F1714', size = 18 }: { color?: string; size?: number }) {
+export function AdminBackChevronIcon({ color = adminColors.ink, size = 18 }: { color?: string; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
@@ -124,7 +133,7 @@ function ChevronDownIcon({ color = ADMIN_PALETTE.textSecondary, size = 18 }: { c
   );
 }
 
-function CheckCircleIcon({ color = '#FFFFFF', size = 18 }: { color?: string; size?: number }) {
+function CheckCircleIcon({ color = adminColors.onBrand, size = 18 }: { color?: string; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx="12" cy="12" r="10" stroke={color} strokeWidth="2" />
@@ -392,42 +401,48 @@ export function CreateAdminAccountScreen({
 
   return (
     <SafeAreaView style={styles.safeArea}>
-      <ScreenStatusBar barStyle="dark-content" backgroundColor={ADMIN_PALETTE.pageBg} />
+      <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
+
+      {/* Brand Header Bar */}
+      <View style={styles.headerBar}>
+        <TouchableOpacity
+          style={styles.backButton}
+          onPress={onBack}
+          activeOpacity={0.75}
+          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel="Back"
+        >
+          <AdminBackChevronIcon color={adminColors.onBrand} size={20} />
+        </TouchableOpacity>
+
+        <View style={styles.headerTitleCol}>
+          <Text style={styles.screenTitle} numberOfLines={1}>
+            {isEditing ? 'Manage Admin Account' : 'Create Admin Account'}
+          </Text>
+          <Text style={styles.screenSubtitle} numberOfLines={1}>
+            Role-based provisioning & hierarchy
+          </Text>
+        </View>
+
+        {onViewDirectory ? (
+          <TouchableOpacity
+            style={styles.directoryBtn}
+            onPress={onViewDirectory}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+          >
+            <Text style={styles.directoryBtnText}>All Admins</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
       <ScrollView
         style={styles.container}
         contentContainerStyle={styles.contentContainer}
         showsVerticalScrollIndicator={false}
+        keyboardShouldPersistTaps="handled"
       >
-        {/* Header Row */}
-        <View style={styles.header}>
-          <TouchableOpacity
-            style={styles.backButton}
-            onPress={onBack}
-            activeOpacity={0.7}
-            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-          >
-            <AdminBackChevronIcon />
-          </TouchableOpacity>
-
-          {onViewDirectory && (
-            <TouchableOpacity
-              style={styles.directoryBtn}
-              onPress={onViewDirectory}
-              activeOpacity={0.7}
-            >
-              <Text style={styles.directoryBtnText}>All Admins</Text>
-            </TouchableOpacity>
-          )}
-        </View>
-
-        {/* Title Block */}
-        <View style={styles.titleBlock}>
-          <Text style={styles.screenTitle}>
-            {isEditing ? 'Manage Admin Account' : 'Create Admin Account'}
-          </Text>
-          <Text style={styles.screenSubtitle}>Hierarchy rule applies — see below</Text>
-        </View>
-
         {/* Hierarchy Rule Card */}
         <View style={styles.ruleCard}>
           <Text style={styles.ruleCardTitle}>Who can create whom</Text>
@@ -437,7 +452,7 @@ export function CreateAdminAccountScreen({
               <Text style={styles.ruleBadgeText}>1</Text>
             </View>
             <Text style={styles.ruleItemText}>
-              <Text style={styles.ruleItemBold}>Super Admin</Text> creates SA, TA, and MW
+              <Text style={styles.ruleItemBold}>Super Admin</Text> creates SA, TA, FA, and SW
             </Text>
           </View>
 
@@ -451,8 +466,8 @@ export function CreateAdminAccountScreen({
           </View>
         </View>
 
-        {/* Form Fields */}
-        <View style={styles.formSection}>
+        {/* Form Card */}
+        <View style={styles.formCard}>
           {/* Full name */}
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>Full name</Text>
@@ -465,7 +480,7 @@ export function CreateAdminAccountScreen({
                 value={fullName}
                 onChangeText={setFullName}
                 placeholder="e.g. Anitha Raghavan"
-                placeholderTextColor={ADMIN_PALETTE.textMuted}
+                placeholderTextColor={adminColors.placeholder}
                 autoCapitalize="words"
                 editable={!isEditing}
               />
@@ -485,7 +500,7 @@ export function CreateAdminAccountScreen({
                 value={mobile}
                 onChangeText={setMobile}
                 placeholder="98765 43210"
-                placeholderTextColor={ADMIN_PALETTE.textMuted}
+                placeholderTextColor={adminColors.placeholder}
                 keyboardType="phone-pad"
                 maxLength={14}
                 editable={!isEditing}
@@ -562,7 +577,7 @@ export function CreateAdminAccountScreen({
                   ? (warehouseName ?? t('adminAccount.warehouse.placeholder'))
                   : 'Not applicable for ' + selectedRole}
               </Text>
-              <ChevronDownIcon color={selectedRole === 'SW' ? ADMIN_PALETTE.textSecondary : ADMIN_PALETTE.textMuted} />
+              <ChevronDownIcon color={selectedRole === 'SW' ? adminColors.muted : adminColors.placeholder} />
             </TouchableOpacity>
           </View>
 
@@ -573,9 +588,10 @@ export function CreateAdminAccountScreen({
             </View>
             <Text style={styles.infoNoticeText}>{t('adminAccount.create.infoNotice')}</Text>
           </View>
+        </View>
 
-          {/* Action Buttons */}
-          <View style={styles.actionBlock}>
+        {/* Action Buttons */}
+        <View style={styles.actionBlock}>
             <TouchableOpacity
               style={[styles.primaryButton, primaryDisabled && styles.actionUnavailable]}
               onPress={handleSave}
@@ -630,10 +646,8 @@ export function CreateAdminAccountScreen({
             {disableMutation.error !== null ? (
               <Text style={styles.errorText}>{t(conflictAwareErrorKey(disableMutation.error, 'adminAccount.error.lastSuperAdmin'))}</Text>
             ) : null}
-          </View>
         </View>
-
-        <View style={{ height: 40 }} />
+        <View style={{ height: adminSpacing.xl }} />
       </ScrollView>
 
       {/* Warehouse Selector Modal */}
@@ -703,7 +717,7 @@ export function CreateAdminAccountScreen({
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
             <View style={styles.successIconCircle}>
-              <CheckCircleIcon color="#15803D" size={32} />
+              <CheckCircleIcon color={adminColors.success.text} size={32} />
             </View>
             <Text style={styles.modalTitle}>Admin Account Created</Text>
             <Text style={styles.modalSubtitle}>
@@ -747,204 +761,189 @@ export function CreateAdminAccountScreen({
 const styles = StyleSheet.create({
   safeArea: {
     flex: 1,
-    backgroundColor: ADMIN_PALETTE.pageBg,
+    backgroundColor: adminColors.brand,
   },
   container: {
     flex: 1,
-    backgroundColor: ADMIN_PALETTE.pageBg,
+    backgroundColor: adminColors.canvas,
   },
   contentContainer: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    paddingBottom: 110,
+    paddingHorizontal: adminSpacing.md,
+    paddingTop: adminSpacing.md,
+    paddingBottom: adminSpacing.xxxl,
   },
 
-  // Header
-  header: {
+  // Brand Header Bar
+  headerBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 16,
-    marginTop: 4,
+    backgroundColor: adminColors.brand,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm + 4,
+    gap: adminSpacing.sm,
   },
   backButton: {
     width: 36,
     height: 36,
-    borderRadius: 10,
-    backgroundColor: ADMIN_PALETTE.cardBg,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminOverlay.whitePill,
     alignItems: 'center',
     justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 2,
-    elevation: 1,
   },
-  directoryBtn: {
-    backgroundColor: ADMIN_PALETTE.primaryOrangeLight,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: ADMIN_PALETTE.primaryOrangeBorder,
-  },
-  directoryBtnText: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.primaryOrange,
-  },
-
-  // Title Block
-  titleBlock: {
-    marginBottom: 18,
+  headerTitleCol: {
+    flex: 1,
   },
   screenTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: ADMIN_PALETTE.textHeading,
-    letterSpacing: -0.3,
-    marginBottom: 4,
+    ...adminType.title,
+    fontSize: 18,
+    color: adminColors.onBrand,
   },
   screenSubtitle: {
-    fontSize: 13,
-    color: ADMIN_PALETTE.textSecondary,
-    lineHeight: 18,
+    ...adminType.caption,
+    color: adminColors.onBrand,
+    opacity: 0.9,
+    marginTop: 1,
+  },
+  directoryBtn: {
+    backgroundColor: adminColors.card,
+    paddingHorizontal: adminSpacing.sm + 4,
+    paddingVertical: adminSpacing.xs + 2,
+    borderRadius: adminRadius.full,
+    ...adminShadow.sm,
+  },
+  directoryBtnText: {
+    ...adminType.caption,
+    fontWeight: '700',
+    color: adminColors.brandDeep,
   },
 
   // Rule Card
   ruleCard: {
-    backgroundColor: '#FFFDFC',
-    borderRadius: 16,
-    padding: 16,
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.xl,
+    padding: adminSpacing.md,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.primaryOrangeBorder,
-    marginBottom: 20,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 3,
-    elevation: 1,
+    borderColor: adminColors.brandSoft.border,
+    marginBottom: adminSpacing.md,
+    ...adminShadow.sm,
   },
   ruleCardTitle: {
-    fontSize: 13.5,
+    ...adminType.rowTitle,
     fontWeight: '800',
-    color: ADMIN_PALETTE.textPrimary,
-    marginBottom: 12,
+    color: adminColors.ink,
+    marginBottom: adminSpacing.sm,
   },
   ruleItemRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: adminSpacing.xs + 2,
   },
   ruleBadge: {
-    width: 20,
-    height: 20,
-    borderRadius: 10,
-    backgroundColor: ADMIN_PALETTE.primaryOrangeLight,
+    width: 22,
+    height: 22,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminColors.brandTint,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
+    marginRight: adminSpacing.sm,
   },
   ruleBadgeText: {
-    fontSize: 11,
+    ...adminType.caption,
     fontWeight: '700',
-    color: ADMIN_PALETTE.primaryOrange,
+    color: adminColors.brand,
   },
   ruleItemText: {
-    fontSize: 12.5,
-    color: ADMIN_PALETTE.textSecondary,
+    ...adminType.rowMeta,
+    color: adminColors.muted,
     flex: 1,
-    lineHeight: 18,
   },
   ruleItemBold: {
     fontWeight: '700',
-    color: ADMIN_PALETTE.textPrimary,
+    color: adminColors.ink,
   },
 
-  // Form Section
-  formSection: {
-    gap: 16,
+  // Form Card
+  formCard: {
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.xl,
+    padding: adminSpacing.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    gap: adminSpacing.md,
+    ...adminShadow.sm,
   },
   fieldGroup: {
-    gap: 6,
+    gap: adminSpacing.xs + 2,
   },
   fieldLabel: {
+    ...adminType.rowTitle,
     fontSize: 13,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.textPrimary,
+    color: adminColors.ink,
   },
   inputContainer: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: ADMIN_PALETTE.cardBg,
-    borderRadius: 14,
+    backgroundColor: adminColors.canvas,
+    borderRadius: adminRadius.lg,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
-    paddingHorizontal: 12,
-    height: 50,
+    borderColor: adminColors.border,
+    paddingHorizontal: adminSpacing.sm + 4,
+    height: ADMIN_BUTTON_HEIGHT,
   },
   inputIcon: {
-    marginRight: 8,
+    marginRight: adminSpacing.xs + 4,
   },
   countryCodePrefix: {
-    fontSize: 14,
+    ...adminType.body,
     fontWeight: '700',
-    color: ADMIN_PALETTE.textPrimary,
-    marginRight: 6,
+    color: adminColors.ink,
+    marginRight: adminSpacing.xs + 2,
   },
   input: {
     flex: 1,
-    fontSize: 14,
-    color: ADMIN_PALETTE.textPrimary,
+    ...adminType.body,
+    color: adminColors.ink,
     paddingVertical: 0,
   },
 
   // Role Segment Row
   roleSegmentRow: {
     flexDirection: 'row',
-    gap: 8,
+    gap: adminSpacing.xs + 2,
     marginTop: 2,
   },
   roleSegmentBtn: {
     flex: 1,
     height: 44,
-    borderRadius: 12,
-    backgroundColor: ADMIN_PALETTE.inactivePillBg,
+    borderRadius: adminRadius.md,
+    backgroundColor: adminColors.canvas,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'transparent',
+    borderColor: adminColors.border,
   },
   roleSegmentBtnActive: {
-    backgroundColor: ADMIN_PALETTE.primaryOrange,
-    borderColor: ADMIN_PALETTE.primaryOrange,
-    shadowColor: ADMIN_PALETTE.primaryOrange,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 2,
+    backgroundColor: adminColors.brand,
+    borderColor: adminColors.brand,
+    ...adminShadow.sm,
   },
   roleSegmentBtnDisabled: {
-    backgroundColor: '#F3EFE9',
+    backgroundColor: adminColors.canvas,
     opacity: 0.55,
   },
   roleSegmentText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.inactivePillText,
+    ...adminType.rowTitle,
+    color: adminColors.muted,
   },
   roleSegmentTextActive: {
-    color: '#FFFFFF',
+    color: adminColors.onBrand,
   },
   roleSegmentTextDisabled: {
-    color: ADMIN_PALETTE.textMuted,
+    color: adminColors.placeholder,
   },
   roleHelperCaption: {
-    fontSize: 11.5,
-    color: ADMIN_PALETTE.textSecondary,
-    lineHeight: 16,
+    ...adminType.caption,
+    color: adminColors.muted,
     marginTop: 4,
   },
 
@@ -953,197 +952,187 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: ADMIN_PALETTE.cardBg,
-    borderRadius: 14,
+    backgroundColor: adminColors.canvas,
+    borderRadius: adminRadius.lg,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
-    paddingHorizontal: 14,
-    height: 50,
+    borderColor: adminColors.border,
+    paddingHorizontal: adminSpacing.sm + 6,
+    height: ADMIN_BUTTON_HEIGHT,
   },
   selectInputDisabled: {
-    backgroundColor: '#FAF8F5',
+    backgroundColor: adminColors.canvas,
+    opacity: 0.65,
   },
   selectInputText: {
+    ...adminType.body,
     fontSize: 13.5,
-    color: ADMIN_PALETTE.textPrimary,
+    color: adminColors.ink,
     flex: 1,
-    marginRight: 8,
+    marginRight: adminSpacing.xs + 4,
   },
   selectInputTextDisabled: {
-    color: ADMIN_PALETTE.textMuted,
+    color: adminColors.placeholder,
   },
 
   // Info Notice Box
   infoNoticeBox: {
     flexDirection: 'row',
     alignItems: 'flex-start',
-    backgroundColor: ADMIN_PALETTE.blueBg,
-    borderRadius: 14,
-    padding: 12,
+    backgroundColor: adminColors.info.bg,
+    borderRadius: adminRadius.lg,
+    padding: adminSpacing.sm + 4,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.blueBorder,
-    marginTop: 4,
+    borderColor: adminColors.info.border,
   },
   infoNoticeIcon: {
-    marginRight: 10,
+    marginRight: adminSpacing.sm,
     marginTop: 1,
   },
   infoNoticeText: {
-    fontSize: 12,
-    color: ADMIN_PALETTE.blueText,
-    lineHeight: 17,
+    ...adminType.caption,
+    color: adminColors.info.text,
     flex: 1,
     fontWeight: '500',
   },
 
   // Action Buttons
   actionBlock: {
-    marginTop: 12,
-    gap: 10,
+    marginTop: adminSpacing.md,
+    gap: adminSpacing.sm,
   },
   actionUnavailable: {
     opacity: 0.5,
   },
   noteText: {
-    fontSize: 11.5,
-    color: ADMIN_PALETTE.textSecondary,
-    lineHeight: 16,
+    ...adminType.caption,
+    color: adminColors.muted,
   },
   errorText: {
-    fontSize: 12.5,
-    color: ADMIN_PALETTE.dangerText,
-    lineHeight: 17,
+    ...adminType.rowMeta,
+    color: adminColors.danger.text,
     fontWeight: '600',
   },
   primaryButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ADMIN_PALETTE.primaryOrange,
-    borderRadius: 14,
-    height: 52,
-    gap: 8,
-    shadowColor: ADMIN_PALETTE.primaryOrange,
-    shadowOffset: { width: 0, height: 3 },
-    shadowOpacity: 0.25,
-    shadowRadius: 6,
-    elevation: 3,
+    backgroundColor: adminColors.brand,
+    borderRadius: adminRadius.lg,
+    height: ADMIN_BUTTON_HEIGHT + 4,
+    gap: adminSpacing.xs + 4,
+    ...adminShadow.sm,
   },
   primaryButtonText: {
+    ...adminType.rowTitle,
     fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    color: adminColors.onBrand,
   },
   disableButton: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: ADMIN_PALETTE.dangerBg,
-    borderRadius: 14,
-    height: 48,
+    backgroundColor: adminColors.danger.bg,
+    borderRadius: adminRadius.lg,
+    height: ADMIN_BUTTON_HEIGHT,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.dangerBorder,
-    gap: 8,
+    borderColor: adminColors.danger.border,
+    gap: adminSpacing.xs + 4,
   },
   disableButtonText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.dangerText,
+    ...adminType.rowTitle,
+    color: adminColors.danger.text,
   },
   enableButton: {
-    backgroundColor: ADMIN_PALETTE.successBg,
-    borderColor: '#86EFAC',
+    backgroundColor: adminColors.success.bg,
+    borderColor: adminColors.success.border,
   },
   enableButtonText: {
-    color: ADMIN_PALETTE.successText,
+    color: adminColors.success.text,
   },
 
   // Modals
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.5)',
+    backgroundColor: adminOverlay.scrim,
     justifyContent: 'center',
     alignItems: 'center',
-    padding: 20,
+    padding: adminSpacing.lg,
   },
   modalCard: {
     width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 20,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.15,
-    shadowRadius: 10,
-    elevation: 6,
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.xl,
+    padding: adminSpacing.lg,
+    ...adminShadow.lg,
   },
   modalTitle: {
+    ...adminType.title,
     fontSize: 17,
-    fontWeight: '800',
-    color: ADMIN_PALETTE.textHeading,
+    color: adminColors.brandDeep,
     marginBottom: 4,
     textAlign: 'center',
   },
   modalSubtitle: {
-    fontSize: 12.5,
-    color: ADMIN_PALETTE.textSecondary,
-    marginBottom: 16,
+    ...adminType.rowMeta,
+    color: adminColors.muted,
+    marginBottom: adminSpacing.md,
     textAlign: 'center',
-    lineHeight: 17,
   },
   modalList: {
-    gap: 8,
-    marginBottom: 16,
+    gap: adminSpacing.xs + 4,
+    marginBottom: adminSpacing.md,
   },
   modalOptionRow: {
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    backgroundColor: ADMIN_PALETTE.pageBg,
+    paddingVertical: adminSpacing.sm + 4,
+    paddingHorizontal: adminSpacing.sm + 6,
+    borderRadius: adminRadius.md,
+    backgroundColor: adminColors.canvas,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
+    borderColor: adminColors.border,
   },
   modalOptionRowSelected: {
-    backgroundColor: ADMIN_PALETTE.primaryOrangeLight,
-    borderColor: ADMIN_PALETTE.primaryOrange,
+    backgroundColor: adminColors.brandTint,
+    borderColor: adminColors.brand,
   },
   modalOptionText: {
+    ...adminType.body,
     fontSize: 13.5,
     fontWeight: '600',
-    color: ADMIN_PALETTE.textPrimary,
+    color: adminColors.ink,
   },
   modalOptionTextSelected: {
-    color: ADMIN_PALETTE.primaryOrange,
+    color: adminColors.brand,
     fontWeight: '700',
   },
   modalCancelBtn: {
     alignItems: 'center',
-    paddingVertical: 10,
+    paddingVertical: adminSpacing.sm,
   },
   modalCancelBtnText: {
+    ...adminType.body,
     fontSize: 13.5,
     fontWeight: '600',
-    color: ADMIN_PALETTE.textSecondary,
+    color: adminColors.muted,
   },
 
   // Success Creds Modal
   successIconCircle: {
     width: 54,
     height: 54,
-    borderRadius: 27,
-    backgroundColor: ADMIN_PALETTE.successBg,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminColors.success.bg,
     alignItems: 'center',
     justifyContent: 'center',
     alignSelf: 'center',
-    marginBottom: 12,
+    marginBottom: adminSpacing.sm + 4,
   },
   credsCard: {
-    backgroundColor: ADMIN_PALETTE.pageBg,
-    borderRadius: 14,
-    padding: 14,
+    backgroundColor: adminColors.canvas,
+    borderRadius: adminRadius.lg,
+    padding: adminSpacing.sm + 6,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
-    marginBottom: 14,
+    borderColor: adminColors.border,
+    marginBottom: adminSpacing.sm + 6,
   },
   credRow: {
     flexDirection: 'row',
@@ -1152,37 +1141,36 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   credLabel: {
-    fontSize: 12,
-    color: ADMIN_PALETTE.textSecondary,
+    ...adminType.caption,
+    color: adminColors.muted,
     fontWeight: '600',
   },
   credValue: {
+    ...adminType.body,
     fontSize: 13.5,
     fontWeight: '700',
-    color: ADMIN_PALETTE.textPrimary,
+    color: adminColors.ink,
   },
   credDivider: {
     height: 1,
-    backgroundColor: ADMIN_PALETTE.borderSoft,
-    marginVertical: 8,
+    backgroundColor: adminColors.border,
+    marginVertical: adminSpacing.xs + 4,
   },
   credsNotice: {
-    fontSize: 11.5,
-    color: ADMIN_PALETTE.textSecondary,
+    ...adminType.caption,
+    color: adminColors.muted,
     textAlign: 'center',
-    lineHeight: 16,
-    marginBottom: 16,
+    marginBottom: adminSpacing.md,
   },
   modalPrimaryBtn: {
-    backgroundColor: ADMIN_PALETTE.primaryOrange,
-    borderRadius: 14,
-    height: 48,
+    backgroundColor: adminColors.brand,
+    borderRadius: adminRadius.lg,
+    height: ADMIN_BUTTON_HEIGHT,
     alignItems: 'center',
     justifyContent: 'center',
   },
   modalPrimaryBtnText: {
-    fontSize: 14.5,
-    fontWeight: '700',
-    color: '#FFFFFF',
+    ...adminType.rowTitle,
+    color: adminColors.onBrand,
   },
 });

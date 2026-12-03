@@ -28,6 +28,7 @@ export interface MyAdminAccount {
   authorName: string | undefined;
   isLoading: boolean;
   error: unknown;
+  refetch: () => Promise<unknown>;
 }
 
 /** The caller's own account (BR-67). */
@@ -44,5 +45,6 @@ export function useMyAdminAccount(options: AdminQueryOptions = {}): MyAdminAccou
     authorName: trimmed === '' ? undefined : trimmed,
     isLoading: query.isPending && (options.enabled ?? true),
     error: query.error,
+    refetch: query.refetch,
   };
 }

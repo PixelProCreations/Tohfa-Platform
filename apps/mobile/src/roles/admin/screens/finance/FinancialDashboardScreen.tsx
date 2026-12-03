@@ -9,9 +9,8 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Path, Rect } from 'react-native-svg';
 
-import { getFinanceExpenseReport } from '../../api/finance';
+import { getFinanceSummary } from '../../api/finance';
 import { useAdminQuery } from '../../api/hooks';
-import { listPayoutDues } from '../../api/payoutDues';
 import { OverviewCardsGrid, OverviewDashboardCard } from '../../components/OverviewDashboardCard';
 import { t, type TranslationKey } from '../../i18n';
 import { adminColors, adminOverlay } from '../../theme';
@@ -133,14 +132,18 @@ export function FinancialDashboardScreen({
   subtitle,
 }: FinancialDashboardScreenProps) {
   const range = reportRange('monthToDate', istToday());
-  const expenseReport = useAdminQuery(['admin', 'finance', 'expense-report', range.from, range.to], (signal) =>
-    getFinanceExpenseReport(range, signal),
+  const summary = useAdminQuery(
+    ['admin', 'finance', 'summary', range.from, range.to],
+    (signal) => getFinanceSummary({ from: range.from, to: range.to }, signal),
   );
-  // Payout dues totals cover every due, whatever page is asked for; one row is enough.
-  const dues = useAdminQuery(['admin', 'payout-dues', 'totals'], (signal) => listPayoutDues({ limit: 1 }, signal));
 
-  const expensesText = moneyText(expenseReport.data?.summary.total);
-  const duesPendingText = moneyText(dues.data?.totals.totalDue);
+  const revenueText = moneyText(summary.data?.salesRevenue);
+  const expensesText = moneyText(summary.data?.expenses);
+  const netText = moneyText(summary.data?.netSummary);
+  const duesPendingText = moneyText(summary.data?.outstandingDues);
+  const pendingPayoutsText = summary.data?.pendingPayouts
+    ? `${summary.data.pendingPayouts.count}`
+    : ADMIN_NO_VALUE;
 
   return (
     <SafeAreaView style={styles.root}>
@@ -165,7 +168,7 @@ export function FinancialDashboardScreen({
         {/* Hero Card: Net Revenue (MTD) */}
         <View style={styles.heroCard}>
           <Text style={styles.heroLabel}>Net Revenue (MTD)</Text>
-          <Text style={styles.heroAmount}>{ADMIN_NO_VALUE}</Text>
+          <Text style={styles.heroAmount}>{revenueText}</Text>
 
           <View style={styles.heroDivider} />
 
@@ -176,13 +179,13 @@ export function FinancialDashboardScreen({
             </View>
 
             <View style={styles.heroStatCol}>
-              <Text style={styles.heroStatLabel}>Net Profit</Text>
-              <Text style={styles.heroStatValue}>{ADMIN_NO_VALUE}</Text>
+              <Text style={styles.heroStatLabel}>Net Summary</Text>
+              <Text style={styles.heroStatValue}>{netText}</Text>
             </View>
 
             <View style={styles.heroStatCol}>
-              <Text style={styles.heroStatLabel}>Margin</Text>
-              <Text style={styles.heroStatValue}>{ADMIN_NO_VALUE}</Text>
+              <Text style={styles.heroStatLabel}>Payouts</Text>
+              <Text style={styles.heroStatValue}>{pendingPayoutsText}</Text>
             </View>
           </View>
         </View>

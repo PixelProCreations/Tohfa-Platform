@@ -64,6 +64,9 @@ function aDetail(overrides: Partial<WarehouseDetail> = {}): WarehouseDetail {
     operatingHours: null,
     isMarketDayVenue: false,
     marketDayOfWeek: null,
+    region: null,
+    assignedAdminId: null,
+    occupancyPercent: null,
     staffCount: 0,
     ...overrides,
   };

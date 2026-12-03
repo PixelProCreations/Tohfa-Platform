@@ -1,10 +1,11 @@
 import crypto from 'node:crypto';
 import { AppError } from '../../http/problem.js';
-import { pool, type Executor } from '../../db/pool.js';
+import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { config } from '../../config.js';
+import { writeAuditLog } from '../../audit/auditLog.js';
 import { hasRole, type Actor } from '../../auth/requireAuth.js';
-import { resolveScope } from '../../rbac/requirePermission.js';
-import { fromPaise, toPaise, allocate, RoleCode, ScopeLevel, type Money } from '@tohfa/shared-types';
+import { resolveScope, type ResolvedScope } from '../../rbac/requirePermission.js';
+import { fromPaise, parseMoney, toPaise, allocate, RoleCode, ScopeLevel, type Money } from '@tohfa/shared-types';
 import { gstPaise } from '../sales/sales.math.js';
 import {
   invoicesRepo,
@@ -16,6 +17,7 @@ import {
 import {
   invoiceStatuses,
   invoiceTypes,
+  type CreateAdminInvoiceBody,
   type DownloadInvoiceQuery,
   type InvoiceDetailResponse,
   type InvoiceDetailView,
@@ -38,6 +40,8 @@ export interface IssueInvoiceInput {
   totalAmount: Money;
   gstInclusive?: boolean;
   placeOfSupply?: string | null;
+  billTo?: string | null;
+  idempotencyKey?: string | null;
   issuedBy?: string | null;
   /**
    * GST computed ONCE for the whole invoice by the caller (BR-98: the Direct/Market sale rounds
@@ -79,6 +83,11 @@ export interface InvoicesService {
   generateSignedDownloadUrl(id: string): { url: string; expiresAt: number };
   verifyDownloadSignature(id: string, token: string, expires: number): boolean;
   issue(tx: Executor, input: IssueInvoiceInput): Promise<InvoiceDetailResponse>;
+  createAdminInvoice(
+    scope: ResolvedScope,
+    idempotencyKey: string | undefined,
+    body: CreateAdminInvoiceBody,
+  ): Promise<{ invoice: InvoiceDetailResponse; replayed: boolean }>;
 }
 
 function calculateCurrentFiscalYear(): string {
@@ -347,8 +356,112 @@ export function createInvoicesService(repo: InvoicesRepo = invoicesRepo): Invoic
         totalAmount,
         gstInclusive,
         placeOfSupply,
+        billTo: input.billTo,
+        idempotencyKey: input.idempotencyKey,
         issuedBy: input.issuedBy,
         lines: processedLines,
+      });
+    },
+
+    async createAdminInvoice(scope, idempotencyKey, body) {
+      const key = idempotencyKey?.trim();
+      if (!key) {
+        throw new AppError('VALIDATION_FAILED', {
+          detail: 'Idempotency-Key header is required.',
+        });
+      }
+
+      return withTransaction(async (tx) => {
+        const existing = await repo.findByIdempotencyKey(tx, key);
+        if (existing) {
+          return { invoice: existing, replayed: true };
+        }
+
+        let resolvedCustomerId: string | null = body.customerId ?? null;
+        let resolvedBillTo: string | null = body.billTo ?? null;
+        let resolvedPlaceOfSupply: string | null = body.placeOfSupply ?? '33-Tamil Nadu';
+        let warehouseId: string | undefined;
+
+        let lineInputs: IssueInvoiceInput['lines'] = [];
+
+        if (body.orderId !== undefined && (!body.lines || body.lines.length === 0)) {
+          const scopeWh =
+            scope.roleCode === RoleCode.SUB_WH_ADMIN && scope.level !== ScopeLevel.ALL
+              ? scope.warehouseIds
+              : null;
+          const ord = await repo.findOrderForInvoice(tx, body.orderId, scopeWh);
+          if (!ord) {
+            throw new AppError('NOT_FOUND', { detail: 'Order not found.' });
+          }
+          warehouseId = ord.warehouseId;
+          resolvedCustomerId = resolvedCustomerId ?? ord.customerId;
+          resolvedBillTo = resolvedBillTo ?? ord.billTo;
+          resolvedPlaceOfSupply = body.placeOfSupply ?? ord.placeOfSupply ?? '33-Tamil Nadu';
+          if (ord.items.length === 0) {
+            throw new AppError('VALIDATION_FAILED', { detail: 'Order has no line items to invoice.' });
+          }
+          lineInputs = ord.items.map((item, idx) => ({
+            lineNo: idx + 1,
+            description: item.description,
+            hsnCode: '0709',
+            qty: item.qty,
+            unitPrice: item.unitPrice,
+            gstRate: 0,
+            total: item.total,
+          }));
+        } else {
+          if (!body.lines || body.lines.length === 0) {
+            throw new AppError('VALIDATION_FAILED', { detail: 'At least one line item is required.' });
+          }
+          lineInputs = body.lines.map((line, idx) => {
+            const unitPaise = toPaise(parseMoney(line.unitPrice));
+            const lineTotal = fromPaise(Math.round(unitPaise * line.qty));
+            return {
+              lineNo: idx + 1,
+              description: line.description,
+              hsnCode: line.hsnCode ?? '0709',
+              qty: line.qty,
+              unitPrice: parseMoney(line.unitPrice),
+              gstRate: line.gstRate ?? 0,
+              total: lineTotal,
+            };
+          });
+        }
+
+        const totalPaise = lineInputs.reduce((sum, line) => sum + toPaise(line.total), 0);
+        const created = await service.issue(tx, {
+          invoiceType: body.invoiceType,
+          customerId: resolvedCustomerId,
+          farmerId: body.farmerId ?? null,
+          orderId: body.orderId ?? null,
+          purchaseOrderId: body.purchaseOrderId ?? null,
+          totalAmount: fromPaise(totalPaise),
+          ...(body.gstInclusive !== undefined ? { gstInclusive: body.gstInclusive } : {}),
+          placeOfSupply: resolvedPlaceOfSupply,
+          billTo: resolvedBillTo,
+          idempotencyKey: key,
+          issuedBy: scope.userId,
+          lines: lineInputs,
+        });
+
+        await writeAuditLog(tx, {
+          actorId: scope.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'invoice.create',
+          entityType: 'invoice',
+          entityId: created.id,
+          ...(warehouseId !== undefined ? { warehouseId } : {}),
+          after: {
+            id: created.id,
+            invoiceNumber: created.invoiceNumber,
+            invoiceType: created.invoiceType,
+            orderId: created.orderId,
+            totalAmount: created.totalAmount,
+            status: created.status,
+          },
+        });
+
+        return { invoice: created, replayed: false };
       });
     },
   };

@@ -751,6 +751,36 @@
       "source": "new pest_library / weather_risk_notes tables (db/migrations/0023_pest_management.sql) introduced for requirements FR-F07"
     },
     {
+      "code": "pest.library.view",
+      "module": "Pest Management",
+      "description": "View pest catalog and treatment guides from the admin reference tools.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "all",
+        "MAIN_WH_ADMIN": "view",
+        "SUB_WH_ADMIN": "view",
+        "FARMER": "view",
+        "CUSTOMER": "none"
+      },
+      "source": "Batch G — Pest & Treatment Guides Catalog"
+    },
+    {
+      "code": "pest.library.manage",
+      "module": "Pest Management",
+      "description": "Create and maintain pest library entries and treatment guides.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "all",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "Batch G — Pest & Treatment Guides Catalog"
+    },
+    {
       "code": "farmer.workforce.manage_own",
       "module": "Farm Workforce",
       "description": "Create, view and edit own worker roster, daily attendance, advances and payouts for farms the actor owns.",
@@ -946,6 +976,21 @@
       "source": "requirements §7.1 — farmer weather dashboard (own-farm scope)"
     },
     {
+      "code": "admin.weather.view",
+      "module": "Weather",
+      "description": "View regional weather data for any coordinates. Used by admin dashboard weather cards to fetch weather via the backend proxy.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "all",
+        "MAIN_WH_ADMIN": "all",
+        "SUB_WH_ADMIN": "all",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "admin dashboard weather card — device cannot reach external APIs directly, needs backend proxy"
+    },
+    {
       "code": "farmer.diary.view_own",
       "module": "Farm Diary",
       "description": "View own farm diary entries, plots, active crops and the activity category/sub-activity taxonomy.",
@@ -1128,14 +1173,14 @@
     {
       "code": "farmer.community.view_planting_summary",
       "module": "Farmers Management",
-      "description": "View the community planting summary (TOHFA Calendar 'What the community is growing'): per-crop counts of distinct farmers and summed expected yield across ALL approved farmers' active plantings, plus its filter options. The response is an anonymised aggregate only (no farmer, farm, plot, village or GPS field; allow-list serializer) and every released group has at least system_config.community_planting_min_farmers distinct farmers (BR-136). Granted to NO role until the owner decides: a cross-farmer view conflicts with BR-36 (rules.md open contradiction 34).",
+      "description": "View the community planting summary (TOHFA Calendar 'What the community is growing'): per-crop counts of distinct farmers and summed expected yield across ALL approved farmers' active plantings, plus its filter options. The response is an anonymised aggregate only (no farmer, farm, plot, village or GPS field; allow-list serializer) and every released group has at least system_config.community_planting_min_farmers distinct farmers (BR-136). Granted to FARMER only (applied 2026-12-02 on the mobile team's instruction so the TOHFA Calendar community view stops answering 403); the owner has NOT yet resolved the conflict with BR-36 (rules.md open contradiction 34).",
       "grants": {
         "SUPER_ADMIN": "none",
         "TOHFA_ADMIN": "none",
         "FARMER_ADMIN": "none",
         "MAIN_WH_ADMIN": "none",
         "SUB_WH_ADMIN": "none",
-        "FARMER": "none",
+        "FARMER": "all",
         "CUSTOMER": "none"
       },
       "source": "specification gap — added 2026-11-03 for the TOHFA Calendar community view (BR-136); no source document has a row for a cross-farmer aggregate and BR-36 states no cross-user visibility, so no role is granted it pending an owner decision (rules.md open contradiction 34)"
@@ -2839,6 +2884,21 @@
       "source": "reqs 6.3"
     },
     {
+      "code": "invoice.create",
+      "module": "Sales Management",
+      "description": "Create an invoice directly or from an order via admin API.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "all",
+        "SUB_WH_ADMIN": "all",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "Batch D — Invoice generation"
+    },
+    {
       "code": "invoice.gst.generate",
       "module": "Sales Management",
       "description": "Generate a GST invoice for B2B/Horeca.",
@@ -3878,6 +3938,21 @@
       "source": "matrix §13 + reqs FR-A03"
     },
     {
+      "code": "dispute.farmer.manage_own",
+      "module": "Notifications & Reports",
+      "description": "Raise and view own disputes as an authenticated farmer.",
+      "grants": {
+        "SUPER_ADMIN": "none",
+        "TOHFA_ADMIN": "none",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "own",
+        "CUSTOMER": "none"
+      },
+      "source": "Batch B — Dispute Mediation"
+    },
+    {
       "code": "report.export.file",
       "module": "Notifications & Reports",
       "description": "Export a report as PDF / Excel / CSV.",
@@ -3921,6 +3996,21 @@
         "CUSTOMER": "none"
       },
       "source": "reqs 5.2 module 16 — SA only"
+    },
+    {
+      "code": "admin.approvals.view",
+      "module": "Settings & Profile",
+      "description": "View unified admin approvals inbox across payouts, listings, applications, returns, expenses, and documents.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "all",
+        "MAIN_WH_ADMIN": "all",
+        "SUB_WH_ADMIN": "own",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "Batch I — Approvals Inbox"
     },
     {
       "code": "system.integration_key.manage",

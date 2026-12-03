@@ -7,12 +7,20 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { adminColors, adminOverlay, adminRadius, adminSpacing, adminType } from '../../theme';
+import { adminColors, adminOverlay, adminSpacing, adminType } from '../../theme';
 import { ChevronDownIcon } from './produceIcons';
 import { t } from '../../i18n';
 
+export interface FilterOption {
+  id: string;
+  name: string;
+}
+
 export interface ProduceControlFiltersModalProps {
   visible: boolean;
+  zones: FilterOption[];
+  crops: FilterOption[];
+  farmers: FilterOption[];
   onClose: () => void;
   selectedFarmer: string;
   onChangeFarmer: (v: string) => void;
@@ -26,14 +34,19 @@ export interface ProduceControlFiltersModalProps {
   onChangeGrowthStage: (v: string) => void;
 }
 
+const ALL = 'All';
+
 /**
- * The five filter dropdowns used to toggle between "All" and an invented
- * value (a made-up farmer number, a fixed zone, crop, season and stage) and
- * were never sent to any request. No picker source is wired here yet, so they
- * stay drawn and disabled (R3) with a note; Apply / Reset only close.
+ * Farmer, zone and crop are real pickers fed by the parent: tapping cycles All -> each option ->
+ * All, and the selected value held by the parent is the option's ID (or 'All'). Season and growth
+ * stage have no server filter, so they stay drawn and disabled. Apply only closes: the parent
+ * already holds the IDs through the onChange callbacks.
  */
 export function ProduceControlFiltersModal({
   visible,
+  zones,
+  crops,
+  farmers,
   onClose,
   selectedFarmer,
   onChangeFarmer,
@@ -46,6 +59,17 @@ export function ProduceControlFiltersModal({
   selectedGrowthStage,
   onChangeGrowthStage,
 }: ProduceControlFiltersModalProps): React.JSX.Element {
+  const labelOf = (options: FilterOption[], id: string): string =>
+    id === ALL ? ALL : (options.find((o) => o.id === id)?.name ?? ALL);
+
+  const cycle = (options: FilterOption[], current: string, onChange: (v: string) => void) => () => {
+    if (options.length === 0) return;
+    const idx = options.findIndex((o) => o.id === current);
+    // Not found (including 'All') starts at the first option; past the last goes back to 'All'.
+    const next = idx === -1 ? options[0] : options[idx + 1];
+    onChange(next === undefined ? ALL : next.id);
+  };
+
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={onClose}>
       <View style={styles.modalBackdrop}>
@@ -56,39 +80,36 @@ export function ProduceControlFiltersModal({
           {/* 1. Farmer / farm */}
           <Text style={styles.filterFieldLabel}>Farmer / farm</Text>
           <TouchableOpacity
-            style={[styles.filterDropdown, styles.actionUnavailable]}
-            disabled
+            style={styles.filterDropdown}
+            onPress={cycle(farmers, selectedFarmer, onChangeFarmer)}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityState={{ disabled: true }}
           >
-            <Text style={styles.filterDropdownValue}>{selectedFarmer}</Text>
+            <Text style={styles.filterDropdownValue}>{labelOf(farmers, selectedFarmer)}</Text>
             <ChevronDownIcon size={16} color={adminColors.muted} />
           </TouchableOpacity>
 
           {/* 2. Zone */}
           <Text style={styles.filterFieldLabel}>Zone</Text>
           <TouchableOpacity
-            style={[styles.filterDropdown, styles.actionUnavailable]}
-            disabled
+            style={styles.filterDropdown}
+            onPress={cycle(zones, selectedZone, onChangeZone)}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityState={{ disabled: true }}
           >
-            <Text style={styles.filterDropdownValue}>{selectedZone}</Text>
+            <Text style={styles.filterDropdownValue}>{labelOf(zones, selectedZone)}</Text>
             <ChevronDownIcon size={16} color={adminColors.muted} />
           </TouchableOpacity>
 
           {/* 3. Crop */}
           <Text style={styles.filterFieldLabel}>Crop</Text>
           <TouchableOpacity
-            style={[styles.filterDropdown, styles.actionUnavailable]}
-            disabled
+            style={styles.filterDropdown}
+            onPress={cycle(crops, selectedCrop, onChangeCrop)}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityState={{ disabled: true }}
           >
-            <Text style={styles.filterDropdownValue}>{selectedCrop}</Text>
+            <Text style={styles.filterDropdownValue}>{labelOf(crops, selectedCrop)}</Text>
             <ChevronDownIcon size={16} color={adminColors.muted} />
           </TouchableOpacity>
 
@@ -158,76 +179,95 @@ const styles = StyleSheet.create({
   },
   bottomSheet: {
     backgroundColor: adminColors.card,
-    borderTopLeftRadius: adminRadius.xl,
-    borderTopRightRadius: adminRadius.xl,
-    padding: adminSpacing.lg,
-    maxHeight: '82%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: adminSpacing.xl,
+    paddingTop: adminSpacing.xl,
+    paddingBottom: adminSpacing.xl + 20,
+    maxHeight: '85%',
   },
   filtersModalTitle: {
-    ...adminType.sectionHead,
+    ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
     color: adminColors.brandDeep,
     marginBottom: adminSpacing.md,
   },
   filterFieldLabel: {
-    ...adminType.caption,
+    ...adminType.rowTitle,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '700',
     color: adminColors.ink,
-    marginTop: adminSpacing.sm,
-    marginBottom: adminSpacing.xs / 2,
+    marginTop: adminSpacing.xs,
+    marginBottom: 4,
   },
   filterDropdown: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    height: 44,
+    height: 48,
     backgroundColor: adminColors.canvas,
-    borderRadius: adminRadius.md,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
-    marginBottom: adminSpacing.xs,
+    marginTop: 4,
+    marginBottom: adminSpacing.sm,
   },
   filterDropdownValue: {
     ...adminType.body,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '500',
     color: adminColors.ink,
   },
   filterButtonsRow: {
     flexDirection: 'row',
     gap: adminSpacing.md,
-    marginTop: adminSpacing.lg,
-    marginBottom: adminSpacing.md,
+    marginTop: adminSpacing.md,
   },
   filterApplyBtn: {
     flex: 1,
-    height: 46,
-    borderRadius: adminRadius.md,
+    height: 48,
+    borderRadius: 12,
     backgroundColor: adminColors.brand,
     alignItems: 'center',
     justifyContent: 'center',
   },
   filterApplyBtnText: {
     ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
     color: adminColors.onBrand,
   },
   filterResetBtn: {
     flex: 1,
-    height: 46,
-    borderRadius: adminRadius.md,
+    height: 48,
+    borderRadius: 12,
     backgroundColor: adminColors.card,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: adminColors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
   filterResetBtnText: {
     ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
     color: adminColors.ink,
   },
   actionUnavailable: {
     opacity: 0.5,
   },
   unavailableNote: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 17,
     color: adminColors.muted,
-    marginTop: adminSpacing.sm,
+    marginTop: adminSpacing.xs,
   },
 });

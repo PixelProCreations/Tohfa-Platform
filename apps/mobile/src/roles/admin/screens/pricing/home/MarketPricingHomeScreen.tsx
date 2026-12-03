@@ -25,13 +25,14 @@ import { OverviewCardsGrid, OverviewDashboardCard, OverviewActionCard } from '..
 import { PricingFrame } from '../ceiling/PricingFrame';
 import {
   BackArrowIcon,
+  BanknotesIcon,
   BellIcon,
   BulkUploadIcon,
   FairPriceIcon,
   FilterSlidersIcon,
+  ListingsQueueIcon,
   PriceHistoryCounterOfferIcon,
   PriceTagHeaderIcon,
-  RetailPricingIcon,
   StorefrontIcon,
 } from '../ceiling/PricingIcons';
 import { pricingAccess } from '../ceiling/pricingLogic';
@@ -83,7 +84,7 @@ export function MarketPricingHomeScreen({
   onNavigateToPriceHistory,
   onNavigateOverview,
   onOpenNotifications,
-  onNavigateToListingApproval: _onNavigateToListingApproval,
+  onNavigateToListingApproval,
   onSetFairPriceCeiling,
   onBulkUpdateCeilings,
 }: MarketPricingHomeScreenProps) {
@@ -152,6 +153,7 @@ export function MarketPricingHomeScreen({
           </View>
           <TouchableOpacity
             style={styles.saHeaderFilterBtn}
+            onPress={onNavigateToFairPrice}
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel={t('pricingCeiling.sa.filter')}
@@ -262,7 +264,7 @@ export function MarketPricingHomeScreen({
 
             <OverviewActionCard
               title={t('pricingCeiling.sa.manageRetail')}
-              icon={<RetailPricingIcon size={22} color={adminColors.brand} />}
+              icon={<BanknotesIcon size={22} color={adminColors.brand} />}
               onPress={onNavigateToRetailPricing}
               style={styles.saQuickCard}
               accessibilityLabel={t('pricingCeiling.sa.manageRetail')}
@@ -270,10 +272,19 @@ export function MarketPricingHomeScreen({
             />
 
             <OverviewActionCard
+              title={t('pricingCeiling.sa.listingsQueue')}
+              icon={<ListingsQueueIcon size={22} color={adminColors.brand} />}
+              onPress={onNavigateToListingApproval}
+              style={styles.saQuickCard}
+              accessibilityLabel={t('pricingCeiling.sa.listingsQueue')}
+              testID="pricingHome.quick.listings"
+            />
+
+            <OverviewActionCard
               title={t('pricingCeiling.sa.priceHistoryCounterOffer')}
               icon={<PriceHistoryCounterOfferIcon size={22} color={adminColors.brand} />}
               onPress={onNavigateToPriceHistory}
-              style={styles.saQuickCardFull}
+              style={styles.saQuickCard}
               accessibilityLabel={t('pricingCeiling.sa.priceHistoryCounterOffer')}
               testID="pricingHome.quick.history"
             />

@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Modal,
   Pressable,
@@ -20,6 +21,9 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
+import { useAdminMutation, useAdminQuery } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
+import { createPest, listPestLibrary, type PestLibraryItem } from '../../api/pestLibrary';
 import {
   BackArrowIcon,
   PlusIcon,
@@ -46,173 +50,55 @@ export interface PestItem {
   treatment?: string | undefined;
 }
 
-export const SAMPLE_PESTS: PestItem[] = [
-  {
-    id: 'PEST-001',
-    name: 'Late Blight',
-    scientificName: 'Phytophthora infestans',
-    type: 'Disease',
-    crop: 'Tomato',
-    crops: 'Tomato, Potato',
-    severity: 'High',
+// ─── API wiring ──────────────────────────────────────────────────────────────
+
+/** Module segment of the pest library query keys; mutations invalidate by this prefix. */
+const PEST_LIBRARY_MODULE = 'pestLibrary';
+
+/** Server maximum for `limit` (adminListPestLibraryQuery). Search/filter stay client-side. */
+const PEST_LIBRARY_PAGE_LIMIT = 100;
+
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** '2026-10-09T...' -> '9 Oct 2026'. Manual on purpose: Hermes' Intl support is not guaranteed. */
+function formatUpdatedDate(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+}
+
+/**
+ * Maps one `/admin/pest-library` row to the screen's PestItem. The API only
+ * returns active rows, so every mapped item is 'Published'; there is no Draft
+ * state server-side (the Draft filter chip therefore matches nothing for now).
+ */
+export function mapPestLibraryItem(item: PestLibraryItem): PestItem {
+  const updatedDate = formatUpdatedDate(item.createdAt);
+  const crops = item.crops.join(', ');
+  const metaLine = [
+    item.category,
+    crops,
+    item.season ? `Risk: ${item.season}` : '',
+    updatedDate ? `Updated ${updatedDate}` : '',
+  ]
+    .filter((part) => part.length > 0)
+    .join(' · ');
+  return {
+    id: item.id,
+    name: item.name,
+    scientificName: item.scientificName ?? undefined,
+    type: item.category,
+    crop: item.crops[0],
+    crops: crops || undefined,
+    severity: item.riskLevel,
     status: 'Published',
-    riskPeriod: 'Jun-Sep (high humidity)',
-    updatedDate: '9 Oct 2026',
-    metaLine: 'Disease · Tomato, Potato · Risk: Jun-Sep (high humidity) · Updated 9 Oct 2026',
-    symptoms: 'Water-soaked spots on leaves that turn brown, white fungal growth on underside',
-    treatment: 'Neem Oil Concentrate, Trichoderma Viride spray, copper hydroxide',
-  },
-  {
-    id: 'PEST-002',
-    name: 'Aphid Infestation',
-    scientificName: 'Aphidoidea spp.',
-    type: 'Pest',
-    crop: 'Cabbage',
-    crops: 'Cabbage, Beans',
-    severity: 'Medium',
-    status: 'Draft',
-    riskPeriod: 'Seasonal risk not yet verified',
-    updatedDate: '7 Oct 2026',
-    metaLine: 'Pest · Cabbage, Beans · Seasonal risk not yet verified · Updated 7 Oct 2026',
-    symptoms: 'Curled leaves, yellowing foliage, sticky honeydew secretion and sooty mould',
-    treatment: 'Neem oil 1500ppm spray, introducing ladybird beetles, soap water solution',
-  },
-  {
-    id: 'PEST-003',
-    name: 'Powdery Mildew',
-    scientificName: 'Erysiphe cichoracearum',
-    type: 'Disease',
-    crop: 'Cucumber',
-    crops: 'Cucumber, Tomato',
-    severity: 'Medium',
-    status: 'Published',
-    riskPeriod: 'Warm dry days, cool humid nights',
-    updatedDate: '5 Oct 2026',
-    metaLine: 'Disease · Cucumber, Tomato · Risk: Warm dry days, cool humid nights · Updated 5 Oct 2026',
-    symptoms: 'White powdery fungal spots on upper leaf surfaces and stems',
-    treatment: 'Potassium bicarbonate spray, wettable sulfur, bio-fungicides',
-  },
-  {
-    id: 'PEST-004',
-    name: 'Tomato Fruit Borer',
-    scientificName: 'Helicoverpa armigera',
-    type: 'Pest',
-    crop: 'Tomato',
-    crops: 'Tomato, Chickpea',
-    severity: 'High',
-    status: 'Published',
-    riskPeriod: 'Flowering to fruiting stage',
-    updatedDate: '1 Oct 2026',
-    metaLine: 'Pest · Tomato, Chickpea · Risk: Flowering to fruiting stage · Updated 1 Oct 2026',
-    symptoms: 'Circular bore holes in fruits, larval excreta around entry points',
-    treatment: 'Pheromone traps, Trichogramma wasps, Bacillus thuringiensis (Bt)',
-  },
-  {
-    id: 'PEST-005',
-    name: 'Early Blight',
-    scientificName: 'Alternaria solani',
-    type: 'Disease',
-    crop: 'Potato',
-    crops: 'Potato, Tomato',
-    severity: 'Medium',
-    status: 'Published',
-    riskPeriod: 'Warm temperatures and prolonged leaf wetness',
-    updatedDate: '28 Sep 2026',
-    metaLine: 'Disease · Potato, Tomato · Risk: Warm temperatures & prolonged wetness · Updated 28 Sep 2026',
-    symptoms: 'Concentric ring target-like spots on older lower leaves',
-    treatment: 'Crop rotation, copper fungicides, Pseudomonas fluorescens spray',
-  },
-  {
-    id: 'PEST-006',
-    name: 'Whitefly Vector',
-    scientificName: 'Bemisia tabaci',
-    type: 'Pest',
-    crop: 'Cotton',
-    crops: 'Cotton, Tomato, Okra',
-    severity: 'High',
-    status: 'Published',
-    riskPeriod: 'Hot and dry weather',
-    updatedDate: '22 Sep 2026',
-    metaLine: 'Pest · Cotton, Tomato, Okra · Risk: Hot and dry weather · Updated 22 Sep 2026',
-    symptoms: 'Leaf curl virus transmission, chlorotic spots, stunted plant growth',
-    treatment: 'Yellow sticky traps, Beauveria bassiana, neem seed kernel extract',
-  },
-  {
-    id: 'PEST-007',
-    name: 'Root Knot Nematode',
-    scientificName: 'Meloidogyne spp.',
-    type: 'Pest',
-    crop: 'Vegetables',
-    crops: 'Polyhouse vegetables',
-    severity: 'High',
-    status: 'Draft',
-    riskPeriod: 'Year-round in sandy soils',
-    updatedDate: '18 Sep 2026',
-    metaLine: 'Pest · Polyhouse vegetables · Risk: Year-round in sandy soils · Updated 18 Sep 2026',
-    symptoms: 'Galls / swelling on roots, wilting during midday heat despite wet soil',
-    treatment: 'Karanj cake application, bio-nematicides (Paecilomyces lilacinus), solarization',
-  },
-  {
-    id: 'PEST-008',
-    name: 'Anthracnose',
-    scientificName: 'Colletotrichum gloeosporioides',
-    type: 'Disease',
-    crop: 'Chilli',
-    crops: 'Mango, Chilli',
-    severity: 'Medium',
-    status: 'Published',
-    riskPeriod: 'High humidity rainy weather',
-    updatedDate: '14 Sep 2026',
-    metaLine: 'Disease · Mango, Chilli · Risk: High humidity rainy weather · Updated 14 Sep 2026',
-    symptoms: 'Sunken circular dark lesions with salmon-pink spore masses in moist weather',
-    treatment: 'Seed treatment, Trichoderma viride, balanced nutrition',
-  },
-  {
-    id: 'PEST-009',
-    name: 'Diamondback Moth',
-    scientificName: 'Plutella xylostella',
-    type: 'Pest',
-    crop: 'Cabbage',
-    crops: 'Cabbage, Cauliflower',
-    severity: 'High',
-    status: 'Published',
-    riskPeriod: 'Post-monsoon dry season',
-    updatedDate: '10 Sep 2026',
-    metaLine: 'Pest · Cabbage, Cauliflower · Risk: Post-monsoon dry season · Updated 10 Sep 2026',
-    symptoms: 'Windowing of leaves caused by larvae feeding on underside',
-    treatment: 'Mustard trap crop, Bacillus thuringiensis, botanical sprays',
-  },
-  {
-    id: 'PEST-010',
-    name: 'Downy Mildew',
-    scientificName: 'Pseudoperonospora cubensis',
-    type: 'Disease',
-    crop: 'Cucurbits',
-    crops: 'Cucurbits',
-    severity: 'Medium',
-    status: 'Published',
-    riskPeriod: 'Cool, wet conditions',
-    updatedDate: '5 Sep 2026',
-    metaLine: 'Disease · Cucurbits · Risk: Cool, wet conditions · Updated 5 Sep 2026',
-    symptoms: 'Angular chlorotic yellow lesions bounded by leaf veins',
-    treatment: 'Drip irrigation (avoid overhead watering), copper spray, systemic bio-agents',
-  },
-  {
-    id: 'PEST-011',
-    name: 'Damping Off',
-    scientificName: 'Pythium aphanidermatum',
-    type: 'Disease',
-    crop: 'Seedlings',
-    crops: 'Nursery seedlings',
-    severity: 'High',
-    status: 'Published',
-    riskPeriod: 'Overcrowded seedlings, excess moisture',
-    updatedDate: '1 Sep 2026',
-    metaLine: 'Disease · Nursery seedlings · Risk: Overcrowded seedlings, excess moisture · Updated 1 Sep 2026',
-    symptoms: 'Stem water-soaking and collapse at soil line before or after emergence',
-    treatment: 'Raised seedling nursery beds, Trichoderma enriched FYM, seed biopriming',
-  },
-];
+    riskPeriod: item.season ?? undefined,
+    updatedDate,
+    metaLine,
+    symptoms: item.symptoms[0],
+    treatment: item.organicTreatments[0],
+  };
+}
 
 // ─── Component Props ──────────────────────────────────────────────────────────
 
@@ -233,7 +119,16 @@ export function PestLibraryScreen({
   const [statusFilter, setStatusFilter] = useState<'All' | 'Published' | 'Draft'>('All');
   const [showFilterModal, setShowFilterModal] = useState(false);
 
-  const filteredPests = SAMPLE_PESTS.filter((pest) => {
+  const pestsQuery = useAdminQuery(
+    adminKeys.scoped(PEST_LIBRARY_MODULE, undefined, { resource: 'list', limit: PEST_LIBRARY_PAGE_LIMIT }),
+    (signal) => listPestLibrary({ limit: PEST_LIBRARY_PAGE_LIMIT }, signal),
+  );
+  const pests = useMemo(
+    () => (pestsQuery.data?.items ?? []).map(mapPestLibraryItem),
+    [pestsQuery.data],
+  );
+
+  const filteredPests = pests.filter((pest) => {
     const q = searchQuery.toLowerCase().trim();
     const matchesSearch =
       !q ||
@@ -303,7 +198,15 @@ export function PestLibraryScreen({
         </View>
 
         {/* Records Count */}
-        <Text style={styles.recordsCount}>{filteredPests.length} records</Text>
+        {pestsQuery.isLoading ? (
+          <ActivityIndicator color={adminColors.brand} style={{ marginVertical: adminSpacing.md }} />
+        ) : pestsQuery.isError ? (
+          <TouchableOpacity onPress={() => void pestsQuery.refetch()} activeOpacity={0.7}>
+            <Text style={styles.recordsCount}>Could not load the library. Tap to retry.</Text>
+          </TouchableOpacity>
+        ) : (
+          <Text style={styles.recordsCount}>{filteredPests.length} records</Text>
+        )}
 
         {/* Pest / Disease Cards List */}
         {filteredPests.map((item) => {
@@ -494,61 +397,64 @@ export function AddNewPestScreen({
     setShowPicker(true);
   };
 
+  const createMutation = useAdminMutation({
+    mutationFn: (body: Parameters<typeof createPest>[0]) => createPest(body),
+    // Refetch the library list so the new record shows up.
+    invalidates: [adminKeys.module(PEST_LIBRARY_MODULE)],
+  });
+
   const handleSave = () => {
-    const trimmedName = commonName.trim() || 'New Pest/Disease Record';
-    const trimmedSci = scientificName.trim() || 'Species undetermined';
-    const trimmedType = pestOrDisease || 'Disease';
-    const trimmedCrops = applicableCrops || 'Tomato, Potato';
-    const trimmedRisk = knownRiskPeriod.trim() || 'Seasonal verification pending';
-
-    if (isEditing && initialPest) {
-      initialPest.name = trimmedName;
-      initialPest.scientificName = trimmedSci;
-      initialPest.type = trimmedType;
-      initialPest.crop = trimmedCrops.split(',')[0]?.trim() || initialPest.crop;
-      initialPest.crops = trimmedCrops;
-      initialPest.severity = severityGuidance || initialPest.severity;
-      initialPest.riskPeriod = trimmedRisk;
-      initialPest.updatedDate = 'Just now';
-      initialPest.metaLine = `${trimmedType} · ${trimmedCrops} · Risk: ${trimmedRisk} · Updated Just now`;
-      initialPest.symptoms = visibleSymptoms || descriptionNotes || initialPest.symptoms;
-      initialPest.treatment = linkedOrganicTreatment || initialPest.treatment;
-
-      const idx = SAMPLE_PESTS.findIndex((p) => p.id === initialPest.id);
-      if (idx !== -1) {
-        SAMPLE_PESTS[idx] = { ...initialPest };
-      }
-      if (onSave) {
-        onSave(initialPest);
-      } else {
-        onBack();
-      }
+    if (isEditing) {
+      // TODO: the API has no update endpoint for /admin/pest-library yet (POST only). Once a
+      // PATCH exists, call it here and invalidate adminKeys.module(PEST_LIBRARY_MODULE). Until
+      // then nothing is persisted; the old code mutated the `initialPest` prop in place, which
+      // looked saved but never reached the server.
+      Alert.alert('Editing not available', 'Existing pest and disease records cannot be edited yet.');
       return;
     }
 
-    const newPest: PestItem = {
-      id: `PEST-${Math.floor(100 + Math.random() * 900)}`,
-      name: trimmedName,
-      scientificName: trimmedSci,
-      type: trimmedType,
-      crop: trimmedCrops.split(',')[0]?.trim() || 'All crops',
-      crops: trimmedCrops,
-      severity: 'Medium',
-      status: 'Draft',
-      riskPeriod: trimmedRisk,
-      updatedDate: 'Just now',
-      metaLine: `${trimmedType} · ${trimmedCrops} · Risk: ${trimmedRisk} · Updated Just now`,
-      symptoms: visibleSymptoms || descriptionNotes,
-      treatment: linkedOrganicTreatment || 'Neem oil concentrate spray',
-    };
-
-    SAMPLE_PESTS.unshift(newPest);
-
-    if (onSave) {
-      onSave(newPest);
-    } else {
-      onBack();
+    const name = commonName.trim();
+    const category = pestOrDisease.trim();
+    if (name.length < 2) {
+      Alert.alert('Common name required', 'Enter the common name (at least 2 characters).');
+      return;
     }
+    if (!category) {
+      Alert.alert('Pest or disease required', 'Select whether this is a pest or a disease.');
+      return;
+    }
+
+    const nonEmpty = (v: string): string[] => (v.trim() ? [v.trim()] : []);
+    const crops = applicableCrops
+      .split(',')
+      .map((c) => c.trim())
+      .filter((c) => c.length > 0);
+
+    createMutation.mutate(
+      {
+        name,
+        category,
+        ...(scientificName.trim() ? { scientificName: scientificName.trim() } : {}),
+        ...(severityGuidance.trim() ? { riskLevel: severityGuidance.trim() } : {}),
+        ...(knownRiskPeriod.trim() ? { season: knownRiskPeriod.trim() } : {}),
+        crops,
+        symptoms: nonEmpty(visibleSymptoms || descriptionNotes),
+        organicTreatments: nonEmpty(linkedOrganicTreatment),
+        prevention: nonEmpty(preventivePractices),
+      },
+      {
+        onSuccess: (created) => {
+          if (onSave) {
+            onSave(mapPestLibraryItem(created));
+          } else {
+            onBack();
+          }
+        },
+        onError: (err) => {
+          Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.');
+        },
+      },
+    );
   };
 
   return (
@@ -844,6 +750,7 @@ export function AddNewPestScreen({
         <TouchableOpacity
           style={addStyles.saveBtn}
           onPress={handleSave}
+          disabled={createMutation.isPending}
           activeOpacity={0.85}
         >
           <Text style={addStyles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save'}</Text>

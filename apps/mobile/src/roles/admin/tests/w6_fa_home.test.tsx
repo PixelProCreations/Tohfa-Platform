@@ -43,7 +43,14 @@ vi.mock('react-native', () => ({
   View: 'View',
 }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Line: 'Line', Path: 'Path', Rect: 'Rect' }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  buildThemeForRole: () => ({}),
+  EmptyState: ({ title }: { title?: string }) => React.createElement('Text', null, title ?? null),
+  SkeletonScreen: 'SkeletonScreen',
+  ThemeProvider: 'ThemeProvider',
+}));
 vi.mock('../../farmer/api/auth', () => ({ fetchMe: h.fetchMe }));
 vi.mock('../api/listings', async (importOriginal) => ({
   ...(await importOriginal<typeof ListingsModule>()),
@@ -63,6 +70,7 @@ import { FarmerAdminDashboardScreen } from '../screens/dashboard/FarmerAdminDash
 import { OverviewDashboardCard } from '../components/OverviewDashboardCard';
 import { AdminErrorState } from '../screens/warehouse/shared/AsyncStates';
 import {
+  adminGreetingKey,
   farmerInitial,
   farmerPendingText,
   groupListingsByFarmer,
@@ -144,17 +152,17 @@ describe('Farmer Admin home: greeting', () => {
   it('shows the /auth/me name, never a placeholder person', async () => {
     const tree = await mount();
     const text = allText(tree);
-    expect(text).toContain(t('homeDashboards.fa.greeting', { name: 'Lakshmi Devi' }));
+    expect(text).toContain(t(adminGreetingKey(new Date()), { name: 'Lakshmi Devi' }));
     expect(text).not.toContain('Suresh');
   });
 
   it('shows the loading text before /auth/me answers and the dash when it fails', async () => {
     h.fetchMe.mockReturnValue(new Promise(() => undefined));
     let tree = await mount();
-    expect(allText(tree)).toContain(t('homeDashboards.fa.greeting', { name: t('async.loading') }));
+    expect(allText(tree)).toContain(t(adminGreetingKey(new Date()), { name: t('async.loading') }));
     h.fetchMe.mockRejectedValue(new Error('offline'));
     tree = await mount();
-    expect(allText(tree)).toContain(t('homeDashboards.fa.greeting', { name: ADMIN_NO_VALUE }));
+    expect(allText(tree)).toContain(t(adminGreetingKey(new Date()), { name: ADMIN_NO_VALUE }));
   });
 });
 

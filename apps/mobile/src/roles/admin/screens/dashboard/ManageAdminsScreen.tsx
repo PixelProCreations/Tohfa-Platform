@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -16,8 +16,18 @@ import {
   AdminBackChevronIcon,
   type AdminRoleType,
 } from './CreateAdminAccountScreen';
+import {
+  disableAdminAccount,
+  listAdminAccounts,
+  type AdminAccountListItemDto,
+  type AdminAccountListPage,
+} from '../../api/adminAccounts';
+import { adminErrorKey } from '../../api/errors';
+import { useAdminMutation, useCursorList } from '../../api/hooks';
+import { ADMIN_ACCOUNTS_MODULE, adminAccountKeys, adminKeys } from '../../api/queryKeys';
 import { t } from '../../i18n';
-import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
 // ─── SVG Icons ────────────────────────────────────────────────────────────────
 function SearchIcon({ color = ADMIN_PALETTE.textSecondary, size = 16 }: { color?: string; size?: number }) {
@@ -47,73 +57,46 @@ function MoreDotsIcon({ color = ADMIN_PALETTE.textSecondary, size = 18 }: { colo
   );
 }
 
-// ─── Mock Admin Directory Data ────────────────────────────────────────────────
-const MOCK_ADMIN_ACCOUNTS: AdminAccountData[] = [
-  {
-    id: 'adm-001',
-    fullName: 'Rajesh Kumar',
-    mobile: '9876543210',
-    role: 'SA',
-    warehouse: 'Apex Super Admin HQ',
-    status: 'ACTIVE',
-  },
-  {
-    id: 'adm-002',
-    fullName: 'Anitha Raghavan',
-    mobile: '9442188900',
-    role: 'TA',
-    warehouse: 'Ooty Central Exchange',
-    status: 'ACTIVE',
-  },
-  {
-    id: 'adm-003',
-    fullName: 'Suresh Mani',
-    mobile: '9789123456',
-    role: 'TA',
-    warehouse: 'Nilgiris Regional Ops',
-    status: 'ACTIVE',
-  },
-  {
-    id: 'adm-004',
-    fullName: 'Prakash Velu',
-    mobile: '9843055122',
-    role: 'SW',
-    warehouse: 'Coonoor Sub-Warehouse (SW)',
-    status: 'ACTIVE',
-  },
-  {
-    id: 'adm-005',
-    fullName: 'Deepa Krishnan',
-    mobile: '9487611299',
-    role: 'SW',
-    warehouse: 'Kotagiri Sub-Warehouse (SW)',
-    status: 'PENDING',
-  },
-  {
-    id: 'adm-006',
-    fullName: 'Karthik N',
-    mobile: '9944088711',
-    role: 'SW',
-    warehouse: 'Gudalur Sub-Warehouse (SW)',
-    status: 'ACTIVE',
-  },
-  {
-    id: 'adm-007',
-    fullName: 'Venkatesh Rao',
-    mobile: '9443377221',
-    role: 'FA',
-    warehouse: 'Ketti Valley Field Depot (SW)',
-    status: 'ACTIVE',
-  },
-  {
-    id: 'adm-008',
-    fullName: 'Ramesh Sundaram',
-    mobile: '9842233445',
-    role: 'SW',
-    warehouse: 'Wellington Sub-Hub (SW)',
-    status: 'DISABLED',
-  },
-];
+// ─── Live directory (GET /admin/accounts) ─────────────────────────────────────
+/** Transport page size (the server maximum), not a business threshold; more pages load on scroll. */
+const DIRECTORY_PAGE_SIZE = 100;
+
+/** docs/rbac.json role code -> the short code this screen and CreateAdminAccountScreen use. */
+const ROLE_TYPE_BY_CODE: Record<string, AdminRoleType> = {
+  SUPER_ADMIN: 'SA',
+  TOHFA_ADMIN: 'TA',
+  FARMER_ADMIN: 'FA',
+  SUB_WH_ADMIN: 'SW',
+  MAIN_WH_ADMIN: 'MW',
+};
+
+/**
+ * One directory row for the screen. The list endpoint never sends a mobile or a
+ * warehouse binding, so `mobile` is ADMIN_NO_VALUE and `warehouse` is only set
+ * from a Farmer Admin's zone bindings; the card shows ADMIN_NO_VALUE for both.
+ * A role code this screen has no badge for is skipped rather than mislabelled.
+ */
+export function toAdminAccountData(dto: AdminAccountListItemDto): AdminAccountData | null {
+  const role = ROLE_TYPE_BY_CODE[dto.roleCode];
+  if (role === undefined) return null;
+  const zoneNames = dto.zones.map((zone) => zone.name).join(', ');
+  return {
+    id: dto.id,
+    fullName: dto.fullName,
+    mobile: ADMIN_NO_VALUE,
+    role,
+    warehouse: zoneNames === '' ? undefined : zoneNames,
+    status: dto.status,
+  };
+}
+
+function identity(dto: AdminAccountListItemDto): AdminAccountListItemDto {
+  return dto;
+}
+
+function fetchDirectoryPage(cursor: string | undefined, signal: AbortSignal): Promise<AdminAccountListPage> {
+  return listAdminAccounts({ cursor, limit: DIRECTORY_PAGE_SIZE }, signal);
+}
 
 export interface ManageAdminsScreenProps {
   onBack?: (() => void) | undefined;
@@ -136,10 +119,18 @@ export function ManageAdminsScreen({
 }: ManageAdminsScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<'ALL' | AdminRoleType>('ALL');
-  const [adminList, setAdminList] = useState<AdminAccountData[]>(MOCK_ADMIN_ACCOUNTS);
+  const directory = useCursorList(adminAccountKeys.list(), fetchDirectoryPage, identity);
+  const adminList = useMemo(
+    () => directory.items.flatMap((dto) => toAdminAccountData(dto) ?? []),
+    [directory.items],
+  );
+  const disableMutation = useAdminMutation({
+    mutationFn: (admin: AdminAccountData) => disableAdminAccount(admin.id ?? ''),
+    invalidates: [adminKeys.module(ADMIN_ACCOUNTS_MODULE)],
+  });
 
   const filters: { key: 'ALL' | AdminRoleType; label: string }[] = [
-    { key: 'ALL', label: `All (${adminList.length})` },
+    { key: 'ALL', label: `All (${directory.firstPage?.summary.total ?? adminList.length})` },
     { key: 'SA', label: 'Super Admin' },
     { key: 'TA', label: 'Tohfa Admin' },
     { key: 'SW', label: 'Sub Warehouse' },
@@ -173,7 +164,7 @@ export function ManageAdminsScreen({
   const handleAdminAction = (admin: AdminAccountData) => {
     Alert.alert(
       admin.fullName,
-      `Role: ${admin.role} · ${admin.warehouse ?? 'No Warehouse'}\nStatus: ${admin.status}`,
+      `Role: ${admin.role} · ${admin.warehouse ?? ADMIN_NO_VALUE}\nStatus: ${admin.status}`,
       [
         {
           text: 'View Profile',
@@ -193,17 +184,21 @@ export function ManageAdminsScreen({
             );
           },
         },
-        {
-          text: admin.status === 'DISABLED' ? 'Reactivate Account' : 'Deactivate Account',
-          style: admin.status === 'DISABLED' ? 'default' : 'destructive',
-          onPress: () => {
-            const nextStatus = admin.status === 'DISABLED' ? 'ACTIVE' : 'DISABLED';
-            setAdminList((prev) =>
-              prev.map((a) => (a.id === admin.id ? { ...a, status: nextStatus } : a))
-            );
-            Alert.alert('Status Updated', `${admin.fullName}'s account is now ${nextStatus}.`);
-          },
-        },
+        // There is no route to re-enable an admin account (BR-110), so a disabled one offers no action.
+        ...(admin.status === 'DISABLED' || admin.id === undefined
+          ? []
+          : [
+              {
+                text: 'Deactivate Account',
+                style: 'destructive' as const,
+                onPress: () => {
+                  disableMutation.mutate(admin, {
+                    onSuccess: () => Alert.alert('Status Updated', `${admin.fullName}'s account is now DISABLED.`),
+                    onError: (error) => Alert.alert(t('async.error.title'), t(adminErrorKey(error))),
+                  });
+                },
+              },
+            ]),
         { text: 'Cancel', style: 'cancel' },
       ]
     );
@@ -336,6 +331,10 @@ export function ManageAdminsScreen({
         keyExtractor={(item) => item.id ?? item.mobile}
         contentContainerStyle={styles.adminListContent}
         showsVerticalScrollIndicator={false}
+        onEndReached={directory.loadMore}
+        onEndReachedThreshold={0.5}
+        refreshing={directory.isRefreshing}
+        onRefresh={directory.refresh}
         renderItem={({ item }) => {
           const roleMeta = getRoleBadgeStyle(item.role);
 
@@ -357,7 +356,7 @@ export function ManageAdminsScreen({
                   </View>
 
                   <Text style={styles.adminWarehouse}>
-                    {item.warehouse ?? 'No Warehouse Assigned'}
+                    {item.warehouse ?? ADMIN_NO_VALUE}
                   </Text>
                 </View>
 
@@ -371,7 +370,9 @@ export function ManageAdminsScreen({
               </View>
 
               <View style={styles.adminCardFooter}>
-                <Text style={styles.adminPhone}>+91 {item.mobile}</Text>
+                <Text style={styles.adminPhone}>
+                  {item.mobile === ADMIN_NO_VALUE ? ADMIN_NO_VALUE : `+91 ${item.mobile}`}
+                </Text>
 
                 <View style={styles.statusRow}>
                   <View
@@ -415,7 +416,13 @@ export function ManageAdminsScreen({
           );
         }}
         ListEmptyComponent={
-          <AdminEmptyState variant="screen" title={t('manageAdmins.empty.title')} subtitle={t('manageAdmins.empty.message')} />
+          directory.isLoading ? (
+            <AdminLoadingState screenName="ManageAdmins" />
+          ) : directory.error !== null && directory.error !== undefined ? (
+            <AdminErrorState error={directory.error} onRetry={directory.refresh} />
+          ) : (
+            <AdminEmptyState variant="screen" title={t('manageAdmins.empty.title')} subtitle={t('manageAdmins.empty.message')} />
+          )
         }
       />
     </SafeAreaView>

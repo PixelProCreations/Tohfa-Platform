@@ -11,8 +11,9 @@
  * the rows already loaded, by status bucket and by order or invoice number:
  * the API has no status filter or search for this list. "Load more" pages on.
  *
- * Hidden, because the API cannot do them: the filter screen (order type,
- * payment status, date range) and the Main warehouse selector; the
+ * Shown but disabled: the filter button (the filter screen, order type,
+ * payment status, date range, has no API). Hidden, because the API cannot do
+ * them: the Main warehouse selector; the
  * pickup/delivery type, which this list does not carry (the channel is shown).
  */
 // Design id: M7-S06
@@ -23,7 +24,16 @@ import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
-import { cardStyles, ChipRow, CustomersScreen, LinkButton, SearchField, StatusBadge } from './CustomersParts';
+import {
+  cardStyles,
+  ChipRow,
+  CustomersScreen,
+  FilterIcon,
+  HeaderIconButton,
+  LinkButton,
+  SearchField,
+  StatusBadge,
+} from './CustomersParts';
 import type {
   CustomerOrderCategory,
   CustomerOrderRow,
@@ -80,7 +90,19 @@ export function CustomerOrdersScreen({
   }, [orders, selectedTab, searchQuery]);
 
   return (
-    <CustomersScreen title="Customer Orders" subtitle={customer?.name} onBack={onBack} onRefresh={notFound ? undefined : onRefresh} isRefreshing={isRefreshing}>
+    <CustomersScreen
+      title="Customer Orders"
+      subtitle={customer?.name}
+      onBack={onBack}
+      // The filter screen (order type, payment status, date range) has no API behind it: the button is shown, inert.
+      headerRight={
+        <HeaderIconButton label="Open filters" disabled>
+          <FilterIcon />
+        </HeaderIconButton>
+      }
+      onRefresh={notFound ? undefined : onRefresh}
+      isRefreshing={isRefreshing}
+    >
       <ChipRow options={ORDER_TABS} selected={selectedTab} onSelect={setSelectedTab} />
       <SearchField value={searchQuery} onChangeText={setSearchQuery} placeholder={t('customers.orders.searchPlaceholder')} />
 

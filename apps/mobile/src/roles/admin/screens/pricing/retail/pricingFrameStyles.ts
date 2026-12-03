@@ -140,4 +140,14 @@ export const frameStyles = StyleSheet.create({
   },
   pillBtnBrandText: { ...adminType.rowTitle, color: adminColors.brandDeep },
   pillBtnInkText: { ...adminType.rowTitle, color: adminColors.ink },
+  createActionBtn: {
+    backgroundColor: adminColors.brand,
+    borderRadius: adminRadius.md,
+    paddingVertical: adminSpacing.smMd,
+    paddingHorizontal: adminSpacing.md,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: adminSpacing.md,
+  },
+  createActionBtnText: { ...adminType.rowTitle, color: adminColors.onBrand },
 });
