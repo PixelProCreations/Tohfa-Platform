@@ -273,8 +273,9 @@ export const routes: Routes = [
       {
         path: 'workforce',
         canActivate: [permissionGuard('wallet.cash_topup.process')],
+        data: { title: 'Workforce & Staff' },
         loadComponent: async () =>
-          (await import('./features/wallet/cash-topup.component')).CashTopupComponent,
+          (await import('./features/workforce/workforce-staff.component')).WorkforceStaffComponent,
       },
 
       {
@@ -429,13 +430,20 @@ export const routes: Routes = [
         loadComponent: async () =>
           (await import('./features/customers/customers-management.component')).CustomersManagementComponent,
       },
+      {
+        path: 'community',
+        canActivate: [permissionGuard('auth.principal.view_own')],
+        data: { title: 'Community & Knowledge Management' },
+        loadComponent: async () =>
+          (await import('./features/community/community-knowledge.component')).CommunityKnowledgeComponent,
+      },
 
   {
     path: 'reports',
     canActivate: [permissionGuard('auth.principal.view_own')],
     data: { title: 'Notifications & Reports' },
     loadComponent: async () =>
-      (await import('./features/placeholder/placeholder.component')).PlaceholderComponent,
+      (await import('./features/reports/notifications-reports.component')).NotificationsReportsComponent,
   },
 
   {

@@ -1,0 +1,3105 @@
+<div class="ck-page" (click)="openMenuId.set(null)">
+  <!-- ===============================================================
+       VIEW 1: COMMUNITY & KNOWLEDGE DASHBOARD
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'dashboard'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">diversity_3</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Community &amp; Knowledge</h1>
+          <p class="ck-subtitle">Monitor community engagement and knowledge content across TOHFA.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('knowledge_library')">
+          <span class="material-symbols-outlined">menu_book</span>
+          Knowledge Library
+        </button>
+        <button type="button" class="btn-primary" (click)="openAddContentModal()">
+          <span class="material-symbols-outlined">add</span>
+          Add Content
+        </button>
+      </div>
+    </div>
+
+    <div class="ck-kpi-grid">
+      <tohfa-kpi-card
+        layout="horizontal"
+        icon="diversity_3"
+        tone="amber"
+        label="Communities"
+        [value]="communities().length"
+        [subLabel]="'(' + activeCommunitiesCount() + ' active)'"
+        [clickable]="true"
+        (cardClick)="navigateTo('communities')"
+      />
+      <tohfa-kpi-card
+        layout="horizontal"
+        icon="groups"
+        tone="amber"
+        label="Groups"
+        [value]="groups().length"
+        [subLabel]="'(' + activeGroupsCount() + ' active)'"
+        [clickable]="true"
+        (cardClick)="navigateTo('groups')"
+      />
+      <tohfa-kpi-card
+        layout="horizontal"
+        icon="description"
+        tone="amber"
+        label="Content items"
+        [value]="contentItems().length"
+        [clickable]="true"
+        (cardClick)="navigateTo('knowledge_library')"
+      />
+      <tohfa-kpi-card
+        layout="horizontal"
+        icon="campaign"
+        tone="amber"
+        label="Announcements"
+        [value]="announcementsCount()"
+        [clickable]="true"
+        (cardClick)="navigateTo('knowledge_library')"
+      />
+
+      <tohfa-kpi-card layout="horizontal" icon="flag" tone="amber" label="Open reports" [value]="6" />
+      <tohfa-kpi-card layout="horizontal" icon="verified_user" tone="neutral" label="Pending review" value="Not enabled" />
+      <tohfa-kpi-card
+        layout="horizontal"
+        icon="eco"
+        tone="amber"
+        label="Unverified crop content"
+        [value]="unverifiedCount()"
+        [clickable]="true"
+        (cardClick)="navigateTo('knowledge_library')"
+      />
+      <tohfa-kpi-card
+        layout="horizontal"
+        icon="forum"
+        tone="amber"
+        label="Discussions"
+        [value]="discussionsCount()"
+        [clickable]="true"
+        (cardClick)="navigateTo('groups')"
+      />
+    </div>
+
+    <div class="ck-mid-grid">
+      <tohfa-section-card title="Community growth (30 days)" icon="trending_up">
+        <div class="growth-metric-row">
+          <span class="growth-label">New members</span>
+          <div class="growth-track">
+            <div class="growth-fill" style="width: 64%"></div>
+          </div>
+          <span class="growth-val">14</span>
+        </div>
+
+        <div class="most-viewed-head">
+          <span class="material-symbols-outlined">emoji_events</span>
+          <span>Most viewed</span>
+        </div>
+
+        <button
+          type="button"
+          class="most-viewed-box"
+          *ngIf="mostViewedItem() as topItem"
+          (click)="openArticleDetails(topItem.id)"
+        >
+          <div class="most-viewed-title">{{ topItem.title }}</div>
+          <div class="most-viewed-meta">
+            Guide · {{ topItem.verified ? 'Verified' : 'Unverified' }} · {{ topItem.views }} views · {{ topItem.bookmarks }} bookmarks · {{ topItem.comments }} comments
+          </div>
+        </button>
+      </tohfa-section-card>
+
+      <tohfa-section-card title="Recent activity" icon="calendar_today">
+        <div class="activity-list">
+          <div class="activity-item">
+            <div class="activity-icon-box">
+              <span class="material-symbols-outlined">description</span>
+            </div>
+            <div class="activity-body">
+              <div class="activity-title">Article submitted for review</div>
+              <div class="activity-meta">"Mulching for water retention" · Demo TOHFA Admin · 13 Oct 2026</div>
+              <button type="button" class="btn-link" (click)="openContentDetails('CNT-003')">
+                View Details ›
+              </button>
+            </div>
+          </div>
+
+          <div class="activity-item">
+            <div class="activity-icon-box">
+              <span class="material-symbols-outlined">groups</span>
+            </div>
+            <div class="activity-body">
+              <div class="activity-title">Coonoor Organic Farmers</div>
+              <div class="activity-meta">"Mulching for water retention" · Demo TOHFA Admin · 13 Oct 2026</div>
+              <button type="button" class="btn-link" (click)="openArticleDetails('CNT-003')">
+                View post ›
+              </button>
+            </div>
+          </div>
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <tohfa-section-card title="Quick actions" icon="bolt">
+      <div class="quick-actions-grid">
+        <tohfa-action-card label="Knowledge Library" icon="menu_book" layout="stacked" (actionClick)="navigateTo('knowledge_library')" />
+        <tohfa-action-card label="View All Groups" icon="groups" layout="stacked" (actionClick)="navigateTo('groups')" />
+        <tohfa-action-card label="Community" icon="diversity_3" layout="stacked" (actionClick)="navigateTo('communities')" />
+      </div>
+    </tohfa-section-card>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 2: KNOWLEDGE LIBRARY
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'knowledge_library'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">menu_book</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Knowledge Library</h1>
+          <p class="ck-subtitle">Browse and manage articles, videos, trainings and community groups.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('dashboard')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Dashboard
+        </button>
+        <button type="button" class="btn-primary" (click)="openAddContentModal()">
+          <span class="material-symbols-outlined">add</span>
+          Add Content
+        </button>
+      </div>
+    </div>
+
+    <div class="ck-tabs">
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'all'" (click)="selectTab('all')">All Content</button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'articles'" (click)="selectTab('articles')">Articles</button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'videos'" (click)="selectTab('videos')">Videos</button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'trainings'" (click)="selectTab('trainings')">Trainings</button>
+      <button type="button" class="ck-tab" [class.active]="activeTab() === 'groups'" (click)="selectTab('groups')">Groups</button>
+    </div>
+
+    <div class="ck-filter-bar">
+      <div class="filter-search-wrap">
+        <span class="material-symbols-outlined">search</span>
+        <input
+          type="text"
+          class="filter-input"
+          placeholder="Search content by title or keyword..."
+          [ngModel]="libSearch()"
+          (ngModelChange)="libSearch.set($event); libPage.set(1)"
+        />
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Status</span>
+        <select class="filter-select" [ngModel]="libStatusFilter()" (ngModelChange)="libStatusFilter.set($event); libPage.set(1)">
+          <option value="All">All</option>
+          <option value="Published">Published</option>
+          <option value="Approved">Approved</option>
+          <option value="Pending Review">Pending Review</option>
+          <option value="Draft">Draft</option>
+          <option value="Active">Active</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Category</span>
+        <select class="filter-select" [ngModel]="libCategoryFilter()" (ngModelChange)="libCategoryFilter.set($event); libPage.set(1)">
+          <option value="All">All</option>
+          <option value="Crop Advisory">Crop Advisory</option>
+          <option value="Organic Farming">Organic Farming</option>
+          <option value="Soil & Water">Soil &amp; Water</option>
+          <option value="Platform Updates">Platform Updates</option>
+          <option value="Farmer Discussions">Farmer Discussions</option>
+          <option value="Pest Management">Pest Management</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Language</span>
+        <select class="filter-select" [ngModel]="libLanguageFilter()" (ngModelChange)="libLanguageFilter.set($event); libPage.set(1)">
+          <option value="All">All</option>
+          <option value="English">English</option>
+          <option value="Tamil">Tamil</option>
+        </select>
+      </div>
+
+      <button type="button" class="filter-reset-btn" (click)="resetLibraryFilters()">
+        <span class="material-symbols-outlined">restart_alt</span>
+        Reset
+      </button>
+    </div>
+
+    <div class="ck-table-card">
+      <div class="ck-table-topbar">
+        <div class="ck-count-text">{{ filteredContentItems().length }} items</div>
+      </div>
+
+      <div class="ck-table-wrap">
+        <table class="ck-table" *ngIf="pagedContentItems().length > 0; else emptyLibTpl">
+          <thead>
+            <tr>
+              <th>CONTENT</th>
+              <th>TYPE</th>
+              <th>CATEGORY / DETAILS</th>
+              <th>LANGUAGE</th>
+              <th>AUTHOR</th>
+              <th>STATUS</th>
+              <th style="text-align: right;">ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of pagedContentItems()" [class.row-highlight]="item.status === 'Pending Review'">
+              <td>
+                <button type="button" class="entity-link-btn" (click)="openArticleDetails(item.id)">
+                  <div class="entity-cell">
+                    <div
+                      class="entity-thumb"
+                      [class.video]="item.type === 'Video'"
+                      [class.training]="item.type === 'Training'"
+                      [class.announcement]="item.type === 'Announcement'"
+                      [class.group]="item.type === 'Group Post'"
+                    >
+                      <span class="material-symbols-outlined">{{ contentTypeIcon(item.type) }}</span>
+                    </div>
+                    <div>
+                      <div class="entity-title">{{ item.title }}</div>
+                      <div class="entity-sub">{{ item.subtitle }}</div>
+                    </div>
+                  </div>
+                </button>
+              </td>
+              <td>
+                <span
+                  class="pill"
+                  [class.pill-article]="item.type === 'Article'"
+                  [class.pill-video]="item.type === 'Video'"
+                  [class.pill-training]="item.type === 'Training'"
+                  [class.pill-announcement]="item.type === 'Announcement'"
+                  [class.pill-group-post]="item.type === 'Group Post'"
+                >
+                  {{ item.type }}
+                </span>
+              </td>
+              <td>
+                <div style="font-weight: 600;">{{ item.category }}</div>
+                <div class="entity-sub">{{ item.subCategory }}</div>
+              </td>
+              <td>
+                <span class="lang-cell">
+                  <span class="lang-dot"></span>
+                  {{ item.language }}
+                </span>
+              </td>
+              <td>{{ item.author }}</td>
+              <td>
+                <span
+                  class="pill"
+                  [class.pill-draft]="item.status === 'Draft'"
+                  [class.pill-published]="item.status === 'Published' || item.status === 'Approved'"
+                  [class.pill-pending]="item.status === 'Pending Review'"
+                  [class.pill-active]="item.status === 'Active'"
+                >
+                  {{ item.status }}
+                </span>
+              </td>
+              <td class="row-menu-cell" (click)="$event.stopPropagation()">
+                <button type="button" class="icon-kebab-btn" aria-label="Content actions" (click)="toggleMenu(item.id)">
+                  <span class="material-symbols-outlined">more_vert</span>
+                </button>
+
+                <div class="row-dropdown" *ngIf="openMenuId() === item.id">
+                  <button type="button" class="row-dropdown-item" (click)="openArticleDetails(item.id)">
+                    <span class="material-symbols-outlined">article</span>
+                    View Article Details
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="openContentDetails(item.id)">
+                    <span class="material-symbols-outlined">fact_check</span>
+                    Review Content Details
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="openContentReplies(item.id)">
+                    <span class="material-symbols-outlined">chat_bubble_outline</span>
+                    View Farmer Replies
+                  </button>
+                  <button
+                    type="button"
+                    class="row-dropdown-item"
+                    *ngIf="item.status !== 'Published'"
+                    (click)="updateContentStatus(item.id, 'Published')"
+                  >
+                    <span class="material-symbols-outlined">check_circle</span>
+                    Publish Content
+                  </button>
+                  <button
+                    type="button"
+                    class="row-dropdown-item"
+                    *ngIf="item.status !== 'Draft'"
+                    (click)="updateContentStatus(item.id, 'Draft')"
+                  >
+                    <span class="material-symbols-outlined">edit_note</span>
+                    Move to Draft
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <ng-template #emptyLibTpl>
+          <div class="empty-state">No knowledge content matches your current filters.</div>
+        </ng-template>
+      </div>
+
+      <div class="ck-pagination" *ngIf="filteredContentItems().length > 0">
+        <div class="ck-page-info">Showing {{ libRangeStart() }} - {{ libRangeEnd() }} of {{ filteredContentItems().length }} items</div>
+        <div class="ck-page-controls">
+          <button type="button" class="page-btn" [disabled]="libPage() <= 1" (click)="libPage.set(libPage() - 1)">&lt;</button>
+          <button *ngFor="let p of libPageNumbers()" type="button" class="page-btn" [class.active]="p === libPage()" (click)="libPage.set(p)">
+            {{ p }}
+          </button>
+          <button type="button" class="page-btn" [disabled]="libPage() >= libTotalPages()" (click)="libPage.set(libPage() + 1)">&gt;</button>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 3: COMMUNITIES
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'communities'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">diversity_3</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Communities</h1>
+          <p class="ck-subtitle">Manage farmer communities and membership visibility.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('dashboard')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Dashboard
+        </button>
+        <button type="button" class="btn-primary" (click)="openCreateCommunityModal()">
+          <span class="material-symbols-outlined">add</span>
+          Create Community
+        </button>
+      </div>
+    </div>
+
+    <div class="ck-filter-bar">
+      <div class="filter-search-wrap">
+        <span class="material-symbols-outlined">search</span>
+        <input
+          type="text"
+          class="filter-input"
+          placeholder="Search communities..."
+          [ngModel]="commSearch()"
+          (ngModelChange)="commSearch.set($event); commPage.set(1)"
+        />
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Status</span>
+        <select class="filter-select" [ngModel]="commStatusFilter()" (ngModelChange)="commStatusFilter.set($event); commPage.set(1)">
+          <option value="All">All</option>
+          <option value="Active">Active</option>
+          <option value="Inactive">Inactive</option>
+          <option value="Archived">Archived</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Visibility</span>
+        <select class="filter-select" [ngModel]="commVisFilter()" (ngModelChange)="commVisFilter.set($event); commPage.set(1)">
+          <option value="All">All</option>
+          <option value="Discoverable">Discoverable</option>
+          <option value="Hidden">Hidden</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Zone</span>
+        <select class="filter-select" [ngModel]="commZoneFilter()" (ngModelChange)="commZoneFilter.set($event); commPage.set(1)">
+          <option value="All">All</option>
+          <option value="Ooty">Ooty</option>
+          <option value="Coonoor">Coonoor</option>
+          <option value="Kotagiri">Kotagiri</option>
+          <option value="Wellington">Wellington</option>
+          <option value="Nilgiris">Nilgiris</option>
+        </select>
+      </div>
+
+      <button type="button" class="filter-reset-btn" (click)="resetCommunityFilters()">
+        <span class="material-symbols-outlined">restart_alt</span>
+        Reset
+      </button>
+    </div>
+
+    <div class="ck-table-card">
+      <div class="ck-table-topbar">
+        <div class="ck-count-text">
+          {{ filteredCommunities().length }} communities
+          <span class="ck-count-sub">({{ activeCommunitiesCount() }} active)</span>
+        </div>
+      </div>
+
+      <div class="ck-table-wrap">
+        <table class="ck-table" *ngIf="pagedCommunities().length > 0; else emptyCommTpl">
+          <thead>
+            <tr>
+              <th>COMMUNITY</th>
+              <th>VISIBILITY</th>
+              <th>MEMBERS</th>
+              <th>CREATED / UPDATED</th>
+              <th>STATUS</th>
+              <th style="text-align: right;">ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let comm of pagedCommunities()">
+              <td>
+                <button type="button" class="entity-link-btn" (click)="openCommunityDetails(comm.id)">
+                  <div class="entity-cell">
+                    <div class="entity-thumb">
+                      <span class="material-symbols-outlined">diversity_3</span>
+                    </div>
+                    <div>
+                      <div class="entity-title">{{ comm.name }}</div>
+                      <div class="entity-sub">{{ comm.zone }}</div>
+                    </div>
+                  </div>
+                </button>
+              </td>
+              <td>
+                <div class="vis-stack">
+                  <span
+                    class="pill"
+                    [class.pill-discoverable]="comm.visibility === 'Discoverable'"
+                    [class.pill-hidden]="comm.visibility === 'Hidden'"
+                  >
+                    {{ comm.visibility }}
+                  </span>
+                  <span
+                    class="pill"
+                    [class.pill-open]="comm.accessType === 'Open'"
+                    [class.pill-invite]="comm.accessType === 'Invitation-only'"
+                    [class.pill-archived]="comm.accessType === 'Archived'"
+                  >
+                    {{ comm.accessType }}
+                  </span>
+                </div>
+              </td>
+              <td><strong>{{ comm.members }} members</strong></td>
+              <td>
+                <div class="date-stack">
+                  <span>Created {{ comm.createdAt }}</span>
+                  <span>Updated {{ comm.updatedAt }}</span>
+                </div>
+              </td>
+              <td>
+                <span
+                  class="pill"
+                  [class.pill-active]="comm.status === 'Active'"
+                  [class.pill-inactive]="comm.status === 'Inactive'"
+                  [class.pill-archived]="comm.status === 'Archived'"
+                >
+                  {{ comm.status }}
+                </span>
+              </td>
+              <td class="row-menu-cell" (click)="$event.stopPropagation()">
+                <button type="button" class="icon-kebab-btn" aria-label="Community actions" (click)="toggleMenu(comm.id)">
+                  <span class="material-symbols-outlined">more_vert</span>
+                </button>
+
+                <div class="row-dropdown" *ngIf="openMenuId() === comm.id">
+                  <button type="button" class="row-dropdown-item" (click)="openCommunityDetails(comm.id)">
+                    <span class="material-symbols-outlined">visibility</span>
+                    View Community Details
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="openGroupsForCommunity(comm.id)">
+                    <span class="material-symbols-outlined">groups</span>
+                    View Groups
+                  </button>
+                  <button
+                    type="button"
+                    class="row-dropdown-item"
+                    *ngIf="comm.status === 'Active'"
+                    (click)="openDeactivateConfirm(comm)"
+                  >
+                    <span class="material-symbols-outlined">pause_circle</span>
+                    Deactivate Community
+                  </button>
+                  <button
+                    type="button"
+                    class="row-dropdown-item"
+                    *ngIf="comm.status !== 'Active'"
+                    (click)="restoreCommunity(comm.id)"
+                  >
+                    <span class="material-symbols-outlined">play_circle</span>
+                    Activate Community
+                  </button>
+                  <button
+                    type="button"
+                    class="row-dropdown-item"
+                    *ngIf="comm.status !== 'Archived'"
+                    (click)="openArchiveConfirm(comm)"
+                  >
+                    <span class="material-symbols-outlined">archive</span>
+                    Archive Community
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <ng-template #emptyCommTpl>
+          <div class="empty-state">No communities match your filters.</div>
+        </ng-template>
+      </div>
+
+      <div class="ck-pagination" *ngIf="filteredCommunities().length > 0">
+        <div class="ck-page-info">Showing {{ commRangeStart() }} - {{ commRangeEnd() }} of {{ filteredCommunities().length }} communities</div>
+        <div class="ck-page-controls">
+          <button type="button" class="page-btn" [disabled]="commPage() <= 1" (click)="commPage.set(commPage() - 1)">&lt;</button>
+          <button *ngFor="let p of commPageNumbers()" type="button" class="page-btn" [class.active]="p === commPage()" (click)="commPage.set(p)">
+            {{ p }}
+          </button>
+          <button type="button" class="page-btn" [disabled]="commPage() >= commTotalPages()" (click)="commPage.set(commPage() + 1)">&gt;</button>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 4: GROUPS
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'groups'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">groups</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Groups</h1>
+          <p class="ck-subtitle">Manage farmer groups across communities.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('dashboard')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Dashboard
+        </button>
+        <button type="button" class="btn-primary" (click)="openCreateGroupModal()">
+          <span class="material-symbols-outlined">add</span>
+          Create Group
+        </button>
+      </div>
+    </div>
+
+    <div class="ck-filter-bar">
+      <div class="filter-search-wrap">
+        <span class="material-symbols-outlined">search</span>
+        <input
+          type="text"
+          class="filter-input"
+          placeholder="Search groups..."
+          [ngModel]="groupSearch()"
+          (ngModelChange)="groupSearch.set($event); groupPage.set(1)"
+        />
+      </div>
+
+      <div class="filter-group" style="min-width: 190px;">
+        <span class="filter-label">Community</span>
+        <select class="filter-select" [ngModel]="groupCommFilter()" (ngModelChange)="groupCommFilter.set($event); groupPage.set(1)">
+          <option value="All">All</option>
+          <option *ngFor="let comm of communities()" [value]="comm.id">{{ comm.name }}</option>
+        </select>
+      </div>
+
+      <div class="filter-group">
+        <span class="filter-label">Status</span>
+        <select class="filter-select" [ngModel]="groupStatusFilter()" (ngModelChange)="groupStatusFilter.set($event); groupPage.set(1)">
+          <option value="All">All</option>
+          <option value="Active">Active</option>
+          <option value="Archived">Archived</option>
+        </select>
+      </div>
+
+      <button type="button" class="filter-reset-btn" (click)="resetGroupFilters()">
+        <span class="material-symbols-outlined">restart_alt</span>
+        Reset
+      </button>
+    </div>
+
+    <div class="ck-table-card">
+      <div class="ck-table-topbar">
+        <div class="ck-count-text">{{ filteredGroups().length }} groups</div>
+      </div>
+
+      <div class="ck-table-wrap">
+        <table class="ck-table" *ngIf="pagedGroups().length > 0; else emptyGroupsTpl">
+          <thead>
+            <tr>
+              <th>GROUP</th>
+              <th>COMMUNITY</th>
+              <th>MEMBERS</th>
+              <th>STATUS</th>
+              <th style="text-align: right;">ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let grp of pagedGroups()">
+              <td>
+                <button type="button" class="entity-link-btn" (click)="openGroupChat(grp.id)">
+                  <div class="entity-cell">
+                    <div class="entity-thumb group">
+                      <span class="material-symbols-outlined">groups</span>
+                    </div>
+                    <div>
+                      <div class="entity-title">{{ grp.name }}</div>
+                      <div class="entity-sub">{{ grp.memberLabel }}</div>
+                    </div>
+                  </div>
+                </button>
+              </td>
+              <td>
+                <button type="button" class="btn-link" (click)="openCommunityDetails(grp.communityId)">
+                  {{ grp.communityName }}
+                </button>
+              </td>
+              <td><strong>{{ grp.members }}</strong></td>
+              <td>
+                <span class="pill" [class.pill-active]="grp.status === 'Active'" [class.pill-archived]="grp.status === 'Archived'">
+                  {{ grp.status }}
+                </span>
+              </td>
+              <td class="row-menu-cell" (click)="$event.stopPropagation()">
+                <button type="button" class="icon-kebab-btn" aria-label="Group actions" (click)="toggleMenu(grp.id)">
+                  <span class="material-symbols-outlined">more_vert</span>
+                </button>
+
+                <div class="row-dropdown" *ngIf="openMenuId() === grp.id">
+                  <button type="button" class="row-dropdown-item" (click)="openGroupChat(grp.id)">
+                    <span class="material-symbols-outlined">chat</span>
+                    Open Group Chat
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="openCommunityDetails(grp.communityId)">
+                    <span class="material-symbols-outlined">diversity_3</span>
+                    Open Community Details
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="openBlockChatModal(grp.name)">
+                    <span class="material-symbols-outlined">block</span>
+                    {{ chatBlocked() ? 'Unblock Group Chat' : 'Block Group Chat' }}
+                  </button>
+                  <button type="button" class="row-dropdown-item" (click)="toggleGroupStatus(grp.id)">
+                    <span class="material-symbols-outlined">{{ grp.status === 'Active' ? 'archive' : 'unarchive' }}</span>
+                    {{ grp.status === 'Active' ? 'Archive Group' : 'Activate Group' }}
+                  </button>
+                </div>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+
+        <ng-template #emptyGroupsTpl>
+          <div class="empty-state">No farmer groups match your filters.</div>
+        </ng-template>
+      </div>
+
+      <div class="ck-pagination" *ngIf="filteredGroups().length > 0">
+        <div class="ck-page-info">Showing {{ groupRangeStart() }} - {{ groupRangeEnd() }} of {{ filteredGroups().length }} groups</div>
+        <div class="ck-page-controls">
+          <button type="button" class="page-btn" [disabled]="groupPage() <= 1" (click)="groupPage.set(groupPage() - 1)">&lt;</button>
+          <button *ngFor="let p of groupPageNumbers()" type="button" class="page-btn" [class.active]="p === groupPage()" (click)="groupPage.set(p)">
+            {{ p }}
+          </button>
+          <button type="button" class="page-btn" [disabled]="groupPage() >= groupTotalPages()" (click)="groupPage.set(groupPage() + 1)">&gt;</button>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 5: ARTICLE DETAILS
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'article_details' && activeContentItem() as art">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">menu_book</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Article Details</h1>
+          <p class="ck-subtitle">View article information, status and member discussions.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-secondary" (click)="navigateTo('knowledge_library')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Knowledge Library
+        </button>
+        <button type="button" class="btn-secondary" (click)="openEditContentModal(art)">
+          <span class="material-symbols-outlined">edit</span>
+          Edit Article
+        </button>
+        <button type="button" class="icon-kebab-btn" aria-label="Article actions" (click)="toggleMenu('art-head')">
+          <span class="material-symbols-outlined">more_vert</span>
+        </button>
+        <div class="row-dropdown" *ngIf="openMenuId() === 'art-head'">
+          <button type="button" class="row-dropdown-item" (click)="openContentDetails(art.id)">
+            <span class="material-symbols-outlined">fact_check</span>
+            Open Content Review
+          </button>
+          <button type="button" class="row-dropdown-item" (click)="updateContentStatus(art.id, 'Published')">
+            <span class="material-symbols-outlined">publish</span>
+            Publish Article
+          </button>
+          <button type="button" class="row-dropdown-item" (click)="updateContentStatus(art.id, 'Draft')">
+            <span class="material-symbols-outlined">edit_note</span>
+            Move to Draft
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="detail-2col">
+      <div class="article-main-card">
+        <label class="article-hero-drop">
+          <input type="file" accept="image/*" style="display: none;" (change)="onPhotoPicked($event, 'hero')" />
+          <ng-container *ngIf="articleHeroPhoto(); else heroPlaceholderTpl">
+            <img [src]="articleHeroPhoto()!" alt="Mulched field preview" />
+          </ng-container>
+          <ng-template #heroPlaceholderTpl>
+            <span class="material-symbols-outlined">add_photo_alternate</span>
+            <span class="drop-caption">Mulched field photo</span>
+            <span class="drop-browse">or <span>browse files</span></span>
+          </ng-template>
+        </label>
+
+        <div>
+          <div class="article-head-row">
+            <h2 class="article-heading">{{ art.title }}</h2>
+            <div class="article-pills">
+              <span class="pill pill-approved" *ngIf="art.status === 'Approved' || art.status === 'Published'">
+                <span class="material-symbols-outlined">check</span>
+                {{ art.status === 'Published' ? 'Approved' : art.status }}
+              </span>
+              <span class="pill pill-draft" *ngIf="art.status === 'Draft' || art.status === 'Pending Review'">
+                {{ art.status }}
+              </span>
+              <span class="pill pill-article">{{ art.type }}</span>
+            </div>
+          </div>
+
+          <div class="article-meta-line">
+            {{ art.category }} · {{ art.cropScope }} · {{ art.language }} · {{ art.author }}
+          </div>
+        </div>
+
+        <div class="article-stats-row">
+          <span>Published: {{ art.publishedAt }}</span>
+          <span>·</span>
+          <span class="article-stat-item">
+            <span class="material-symbols-outlined">visibility</span>
+            {{ art.views }} views
+          </span>
+          <span>·</span>
+          <span class="article-stat-item">
+            <span class="material-symbols-outlined">bookmark_border</span>
+            {{ art.bookmarks }} bookmarks
+          </span>
+          <span>·</span>
+          <span class="article-stat-item">
+            <span class="material-symbols-outlined">chat_bubble_outline</span>
+            {{ art.comments }} comments
+          </span>
+        </div>
+
+        <div>
+          <h3 class="article-sec-title">Article content</h3>
+          <p class="article-paragraph">{{ art.articleBody }}</p>
+        </div>
+
+        <div class="benefits-callout">
+          <div>
+            <div class="benefits-head">
+              <span class="material-symbols-outlined">verified_user</span>
+              <span>Key benefits</span>
+            </div>
+            <ul class="benefits-list">
+              <li *ngFor="let benefit of art.benefits">
+                <span class="material-symbols-outlined">check_circle</span>
+                <span>{{ benefit }}</span>
+              </li>
+            </ul>
+          </div>
+
+          <label class="seedling-drop">
+            <input type="file" accept="image/*" style="display: none;" (change)="onPhotoPicked($event, 'seedling')" />
+            <ng-container *ngIf="articleSeedlingPhoto(); else seedlingPlaceholderTpl">
+              <img [src]="articleSeedlingPhoto()!" alt="Mulched seedling preview" />
+            </ng-container>
+            <ng-template #seedlingPlaceholderTpl>
+              <span class="material-symbols-outlined">add_photo_alternate</span>
+              <span class="drop-caption">Mulched seedling photo</span>
+              <span class="drop-browse">or <span>browse files</span></span>
+            </ng-template>
+          </label>
+        </div>
+
+        <div class="tags-row">
+          <span class="tags-label">Tags</span>
+          <span class="tag-chip" *ngFor="let tag of art.tags">{{ tag }}</span>
+        </div>
+      </div>
+
+      <div class="msg-sidebar-card">
+        <div class="msg-sidebar-head">
+          <div class="msg-sidebar-title">
+            <span class="material-symbols-outlined">chat_bubble_outline</span>
+            <span>Recent messages</span>
+          </div>
+          <span class="msg-count-muted">{{ articleMessages().length }} threads</span>
+        </div>
+
+        <div class="msg-thread-card" *ngFor="let m of articleMessages()">
+          <div class="msg-thread-top">
+            <div class="msg-author-row">
+              <div
+                class="avatar-circle"
+                [class.avatar-amber]="m.tone === 'amber'"
+                [class.avatar-green]="m.tone === 'green'"
+                [class.avatar-purple]="m.tone === 'purple'"
+              >
+                {{ m.initials }}
+              </div>
+              <div class="msg-sender-name">
+                {{ m.sender }} <span class="msg-sender-role">({{ m.role }})</span>
+              </div>
+            </div>
+            <span class="pill" [class.pill-pending]="m.status === 'Unread'" [class.pill-approved]="m.status === 'Replied'">
+              {{ m.status }}
+            </span>
+          </div>
+          <div class="msg-text">{{ m.text }}</div>
+          <div class="msg-date">
+            <span class="material-symbols-outlined">calendar_today</span>
+            <span>{{ m.timestamp }}</span>
+          </div>
+        </div>
+
+        <div class="msg-composer">
+          <input
+            type="text"
+            class="msg-composer-input"
+            placeholder="Write a reply to farmer threads..."
+            [(ngModel)]="newArticleReply"
+            (keydown.enter)="sendArticleReply()"
+          />
+          <button type="button" class="msg-send-fab" aria-label="Send reply" (click)="sendArticleReply()">
+            <span class="material-symbols-outlined">send</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 6: COMMUNITY DETAILS
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'community_details' && activeCommunity() as comm">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">diversity_3</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Community Details</h1>
+          <p class="ck-subtitle">View community information, members, groups, knowledge, discussions and settings.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions" (click)="$event.stopPropagation()">
+        <button type="button" class="btn-secondary" (click)="navigateTo('communities')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Communities
+        </button>
+        <button type="button" class="btn-secondary" (click)="openEditCommunityModal(comm)">
+          <span class="material-symbols-outlined">edit</span>
+          Edit Community
+        </button>
+        <button type="button" class="icon-kebab-btn" aria-label="Community actions" (click)="toggleMenu('comm-head')">
+          <span class="material-symbols-outlined">more_vert</span>
+        </button>
+        <div class="row-dropdown" *ngIf="openMenuId() === 'comm-head'">
+          <button type="button" class="row-dropdown-item" (click)="openCreateGroupForCommunity(comm.id)">
+            <span class="material-symbols-outlined">group_add</span>
+            Add Group to Community
+          </button>
+          <button
+            type="button"
+            class="row-dropdown-item"
+            *ngIf="comm.status === 'Active'"
+            (click)="openDeactivateConfirm(comm)"
+          >
+            <span class="material-symbols-outlined">pause_circle</span>
+            Deactivate Community
+          </button>
+          <button
+            type="button"
+            class="row-dropdown-item"
+            *ngIf="comm.status !== 'Active'"
+            (click)="restoreCommunity(comm.id)"
+          >
+            <span class="material-symbols-outlined">play_circle</span>
+            Restore Community
+          </button>
+          <button
+            type="button"
+            class="row-dropdown-item"
+            *ngIf="comm.status !== 'Archived'"
+            (click)="openArchiveConfirm(comm)"
+          >
+            <span class="material-symbols-outlined">archive</span>
+            Archive Community
+          </button>
+          <button type="button" class="row-dropdown-item" (click)="openBlockChatModal(comm.name)">
+            <span class="material-symbols-outlined">block</span>
+            {{ chatBlocked() ? 'Unblock Group Chat' : 'Block Group Chat' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Community Top Summary Banner -->
+    <div class="banner-summary-card">
+      <div class="banner-left">
+        <label class="upload-thumb-sm">
+          <input type="file" accept="image/*" style="display: none;" (change)="onPhotoPicked($event, 'community')" />
+          <ng-container *ngIf="communityBannerPhoto(); else commThumbTpl">
+            <img [src]="communityBannerPhoto()!" alt="Community cover" />
+          </ng-container>
+          <ng-template #commThumbTpl>
+            <span class="material-symbols-outlined">landscape</span>
+            <span>Nilgiris hills</span>
+          </ng-template>
+        </label>
+        <div>
+          <div class="banner-title-row">
+            <h2 class="banner-title">{{ comm.name }}</h2>
+            <span
+              class="pill"
+              [class.pill-active]="comm.status === 'Active'"
+              [class.pill-inactive]="comm.status === 'Inactive'"
+              [class.pill-archived]="comm.status === 'Archived'"
+            >
+              <span class="material-symbols-outlined" *ngIf="comm.status === 'Active'">check</span>
+              {{ comm.status }}
+            </span>
+          </div>
+          <p class="banner-sub">{{ comm.visibility }} · {{ comm.accessType }} membership · {{ comm.members }} members</p>
+        </div>
+      </div>
+    </div>
+
+    <!-- Sub-Navigation Pill Tabs -->
+    <div class="cd-pill-tabs">
+      <button type="button" class="cd-pill-tab" [class.active]="commDetailTab() === 'overview'" (click)="commDetailTab.set('overview')">
+        <span class="material-symbols-outlined">grid_view</span>
+        Overview
+      </button>
+      <button type="button" class="cd-pill-tab" [class.active]="commDetailTab() === 'members'" (click)="commDetailTab.set('members')">
+        <span class="material-symbols-outlined">people_outline</span>
+        Members
+      </button>
+      <button type="button" class="cd-pill-tab" [class.active]="commDetailTab() === 'groups'" (click)="commDetailTab.set('groups')">
+        <span class="material-symbols-outlined">groups</span>
+        Groups
+      </button>
+      <button type="button" class="cd-pill-tab" [class.active]="commDetailTab() === 'knowledge'" (click)="commDetailTab.set('knowledge')">
+        <span class="material-symbols-outlined">menu_book</span>
+        Knowledge
+      </button>
+      <button type="button" class="cd-pill-tab" [class.active]="commDetailTab() === 'discussions'" (click)="commDetailTab.set('discussions')">
+        <span class="material-symbols-outlined">chat_bubble_outline</span>
+        Discussions
+      </button>
+      <button type="button" class="cd-pill-tab" [class.active]="commDetailTab() === 'announcements'" (click)="commDetailTab.set('announcements')">
+        <span class="material-symbols-outlined">campaign</span>
+        Announcements
+      </button>
+      <button type="button" class="cd-pill-tab" [class.active]="commDetailTab() === 'settings'" (click)="commDetailTab.set('settings')">
+        <span class="material-symbols-outlined">settings</span>
+        Settings
+      </button>
+    </div>
+
+    <!-- 2-Column Content -->
+    <div class="detail-2col">
+      <!-- Left Column -->
+      <div class="detail-col-stack">
+        <tohfa-section-card title="Overview" icon="info" *ngIf="commDetailTab() === 'overview'">
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Members</span>
+              <span class="kv-val">{{ comm.members }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Groups</span>
+              <span class="kv-val">{{ activeCommunityGroups().length }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Knowledge posts</span>
+              <span class="kv-val">12</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Open discussions</span>
+              <span class="kv-val">5</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Announcements</span>
+              <span class="kv-val">2</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Created</span>
+              <span class="kv-val">{{ comm.createdAt }} · {{ comm.createdBy }}</span>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Members" icon="groups" *ngIf="commDetailTab() === 'overview' || commDetailTab() === 'members'">
+          <div class="cd-item-list">
+            <div class="cd-item-row">
+              <div class="cd-item-left">
+                <div class="avatar-circle avatar-amber">R</div>
+                <div>
+                  <div class="entity-title">Ramesh Kumar (FMR-00124)</div>
+                  <div class="entity-sub">Joined 1 Feb 2026</div>
+                </div>
+              </div>
+              <div class="cd-item-right">
+                <span class="pill pill-peach">Admin</span>
+                <span class="pill pill-active">✓ Active</span>
+              </div>
+            </div>
+
+            <div class="cd-item-row">
+              <div class="cd-item-left">
+                <div class="avatar-circle avatar-purple">S</div>
+                <div>
+                  <div class="entity-title">Selvi (FMR-00131)</div>
+                  <div class="entity-sub">Joined 10 Mar 2026</div>
+                </div>
+              </div>
+              <div class="cd-item-right">
+                <span class="pill pill-neutral">Member</span>
+                <span class="pill pill-active">✓ Active</span>
+              </div>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Groups" icon="diversity_3" *ngIf="commDetailTab() === 'overview' || commDetailTab() === 'groups'">
+          <div class="cd-item-list">
+            <div
+              class="cd-item-row cd-clickable-row"
+              *ngFor="let grp of activeCommunityGroups()"
+              (click)="openGroupsForCommunity(comm.id)"
+            >
+              <div class="cd-item-left">
+                <div class="entity-thumb group">
+                  <span class="material-symbols-outlined">groups</span>
+                </div>
+                <div>
+                  <div class="entity-title">{{ grp.name }}</div>
+                  <div class="entity-sub">{{ grp.memberLabel }}</div>
+                </div>
+              </div>
+              <div class="cd-item-right">
+                <span class="pill" [class.pill-active]="grp.status === 'Active'" [class.pill-archived]="grp.status === 'Archived'">
+                  {{ grp.status === 'Active' ? '✓ Active' : grp.status }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </tohfa-section-card>
+      </div>
+
+      <!-- Right Column -->
+      <div class="detail-col-stack">
+        <tohfa-section-card title="Knowledge" icon="menu_book" *ngIf="commDetailTab() === 'overview' || commDetailTab() === 'knowledge'">
+          <div class="cd-item-list">
+            <div class="cd-item-row cd-clickable-row" (click)="openArticleDetails('CNT-001')">
+              <div class="cd-item-left">
+                <div class="activity-icon-box">
+                  <span class="material-symbols-outlined">description</span>
+                </div>
+                <div>
+                  <div class="entity-title">Tomato leaf curl management</div>
+                  <div class="entity-sub">Published · Expert verified</div>
+                </div>
+              </div>
+              <span class="pill pill-article">Article</span>
+            </div>
+
+            <div class="cd-item-row cd-clickable-row" (click)="openContentDetails('CNT-003')">
+              <div class="cd-item-left">
+                <div class="activity-icon-box">
+                  <span class="material-symbols-outlined">description</span>
+                </div>
+                <div>
+                  <div class="entity-title">Mulching for water retention</div>
+                  <div class="entity-sub">Pending Review</div>
+                </div>
+              </div>
+              <span class="pill pill-article">Article</span>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Discussions" icon="chat_bubble_outline" *ngIf="commDetailTab() === 'overview' || commDetailTab() === 'discussions'">
+          <div class="cd-item-list">
+            <div class="cd-item-row cd-clickable-row" (click)="openArticleDetails('CNT-003')">
+              <div class="cd-item-left">
+                <div class="activity-icon-box">
+                  <span class="material-symbols-outlined">forum</span>
+                </div>
+                <div>
+                  <div class="entity-title">How often should mulch be replaced?</div>
+                  <div class="entity-sub">Started by Selvi · 3 replies</div>
+                </div>
+              </div>
+              <span class="pill pill-open">Open</span>
+            </div>
+
+            <div class="cd-item-row cd-clickable-row" (click)="openArticleDetails('CNT-011')">
+              <div class="cd-item-left">
+                <div class="activity-icon-box">
+                  <span class="material-symbols-outlined">forum</span>
+                </div>
+                <div>
+                  <div class="entity-title">NPOP renewal timelines</div>
+                  <div class="entity-sub">Started by Ramesh Kumar · 1 reply</div>
+                </div>
+              </div>
+              <span class="pill pill-open">Open</span>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Announcements" icon="campaign" *ngIf="commDetailTab() === 'overview' || commDetailTab() === 'announcements'">
+          <div class="cd-item-list">
+            <div class="cd-item-row cd-clickable-row" (click)="openContentDetails('CNT-004')">
+              <div class="cd-item-left">
+                <div class="activity-icon-box">
+                  <span class="material-symbols-outlined">campaign</span>
+                </div>
+                <div>
+                  <div class="entity-title">New fair-price ceiling for Q4</div>
+                  <div class="entity-sub">Posted 5 Oct 2026 · Demo TOHFA Admin</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="cd-item-row cd-clickable-row" (click)="openContentDetails('CNT-009')">
+              <div class="cd-item-left">
+                <div class="activity-icon-box">
+                  <span class="material-symbols-outlined">campaign</span>
+                </div>
+                <div>
+                  <div class="entity-title">Audit season starts 15 Oct</div>
+                  <div class="entity-sub">Posted 28 Sep 2026 · Demo TOHFA Admin</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Settings" icon="settings" *ngIf="commDetailTab() === 'overview' || commDetailTab() === 'settings'">
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Discoverability</span>
+              <span class="pill pill-peach">{{ comm.visibility }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Membership</span>
+              <span class="pill pill-peach">{{ comm.accessType }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Status</span>
+              <span
+                class="pill"
+                [class.pill-active]="comm.status === 'Active'"
+                [class.pill-inactive]="comm.status === 'Inactive'"
+                [class.pill-archived]="comm.status === 'Archived'"
+              >
+                {{ comm.status }}
+              </span>
+            </div>
+          </div>
+
+          <div class="info-callout-blue">
+            <span class="material-symbols-outlined">info</span>
+            <span>
+              Request to join is not built. An invitation-only community cannot be set Open. Archiving needs a reason and stops new members.
+            </span>
+          </div>
+
+          <button
+            type="button"
+            class="btn-warn-outline"
+            *ngIf="comm.status === 'Active'"
+            (click)="openDeactivateConfirm(comm)"
+          >
+            <span class="material-symbols-outlined" style="font-size: 17px;">pause_circle</span>
+            Deactivate community
+          </button>
+
+          <button
+            type="button"
+            class="btn-danger-outline"
+            *ngIf="comm.status !== 'Archived'; else restoreCommBtnTpl"
+            (click)="openArchiveConfirm(comm)"
+          >
+            <span class="material-symbols-outlined" style="font-size: 17px;">archive</span>
+            Archive community
+          </button>
+          <ng-template #restoreCommBtnTpl>
+            <button type="button" class="btn-secondary" style="width: 100%;" (click)="restoreCommunity(comm.id)">
+              <span class="material-symbols-outlined">play_circle</span>
+              Restore community
+            </button>
+          </ng-template>
+        </tohfa-section-card>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 7: CONTENT DETAILS
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'content_details' && activeContentItem() as item">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">menu_book</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Content Details</h1>
+          <p class="ck-subtitle">Review content information, media and approval history.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('knowledge_library')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Knowledge Library
+        </button>
+        <button type="button" class="btn-secondary" (click)="openEditContentModal(item)">
+          <span class="material-symbols-outlined">edit</span>
+          Edit Content
+        </button>
+      </div>
+    </div>
+
+    <div class="banner-summary-card">
+      <div class="banner-left">
+        <label class="upload-thumb-sm">
+          <input type="file" accept="image/*" style="display: none;" (change)="onPhotoPicked($event, 'seedling')" />
+          <ng-container *ngIf="articleSeedlingPhoto(); else contentThumbTpl">
+            <img [src]="articleSeedlingPhoto()!" alt="Content thumbnail" />
+          </ng-container>
+          <ng-template #contentThumbTpl>
+            <span class="material-symbols-outlined">eco</span>
+            <span>seedling photo</span>
+          </ng-template>
+        </label>
+        <div class="banner-title-row">
+          <h2 class="banner-title">{{ item.title }}</h2>
+          <span
+            class="pill"
+            [class.pill-draft]="item.status === 'Draft'"
+            [class.pill-pending]="item.status === 'Pending Review'"
+            [class.pill-published]="item.status === 'Published' || item.status === 'Approved'"
+          >
+            {{ item.status }}
+          </span>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 16px;">
+        <button type="button" class="btn-link" (click)="openContentReplies(item.id)">
+          Farmer Replies ›
+        </button>
+        <button type="button" class="btn-link" (click)="openArticleDetails(item.id)">
+          Open Reader View ›
+        </button>
+      </div>
+    </div>
+
+    <div class="detail-2col">
+      <!-- Left Column -->
+      <div class="detail-col-stack">
+        <tohfa-section-card title="Content Information" icon="info">
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Content ID</span>
+              <span class="kv-val">{{ item.contentCode }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Type</span>
+              <span class="kv-val">{{ item.type }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Status</span>
+              <span
+                class="pill"
+                [class.pill-draft]="item.status === 'Draft'"
+                [class.pill-pending]="item.status === 'Pending Review'"
+                [class.pill-published]="item.status === 'Published' || item.status === 'Approved'"
+              >
+                {{ item.status }}
+              </span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Category</span>
+              <span class="kv-val">{{ item.category }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Related crops</span>
+              <span class="kv-val">{{ item.subCategory || '—' }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Farming types</span>
+              <span class="kv-val">—</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Season</span>
+              <span class="kv-val">{{ item.season }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Language</span>
+              <span class="kv-val">{{ item.language }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Author</span>
+              <span class="kv-val">{{ item.author }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Reviewer</span>
+              <span class="kv-val">{{ item.reviewer }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Expert verification</span>
+              <span class="kv-val">{{ item.expertVerificationText }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Published</span>
+              <span class="kv-val">{{ item.status === 'Published' ? item.publishedAt : '—' }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Expires</span>
+              <span class="kv-val">—</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Visibility</span>
+              <span class="kv-val">{{ item.visibility }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Featured</span>
+              <span class="kv-val">{{ item.featured ? 'Yes' : 'No' }}</span>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Description" icon="description">
+          <p class="article-paragraph">{{ item.summary }}</p>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Video" icon="play_circle">
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Source</span>
+              <span class="kv-val">{{ item.videoSource }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">File or link</span>
+              <a class="ext-link" [href]="item.videoUrl" target="_blank" rel="noopener noreferrer">{{ item.videoUrl }}</a>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Duration</span>
+              <span class="kv-val">{{ item.videoDuration }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Processing</span>
+              <span class="pill pill-active">{{ item.videoReady ? 'Ready' : 'Processing' }}</span>
+            </div>
+          </div>
+        </tohfa-section-card>
+      </div>
+
+      <!-- Right Column -->
+      <div class="detail-col-stack">
+        <tohfa-section-card title="Version History" icon="history">
+          <div class="detail-col-stack">
+            <div class="info-callout-peach" *ngFor="let ver of item.versionHistory" style="flex-direction: column; gap: 4px;">
+              <div class="msg-date">
+                <span class="material-symbols-outlined">schedule</span>
+                <span>{{ ver.timestamp }} · {{ ver.actor }}</span>
+              </div>
+              <div style="font-size: 13px; font-weight: 700; color: var(--tohfa-ink, #1d2420);">{{ ver.label }}</div>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Workflow actions" icon="alt_route">
+          <div class="info-callout-peach">
+            <span class="material-symbols-outlined">info</span>
+            <div>
+              <div style="font-weight: 700; margin-bottom: 3px;">Current status: {{ item.status }}</div>
+              <div>
+                This content is currently {{ item.status.toLowerCase() }}. You can approve it, publish it to the knowledge library, or cancel the changes.
+              </div>
+            </div>
+          </div>
+        </tohfa-section-card>
+      </div>
+    </div>
+
+    <!-- Bottom 3-Button Workflow Footer -->
+    <div class="workflow-footer-bar">
+      <button type="button" class="btn-wf-approve" (click)="approveAndLog(item.id)">
+        <span class="material-symbols-outlined" style="font-size: 18px;">check</span>
+        Approval
+      </button>
+      <button type="button" class="btn-wf-publish" (click)="publishAndLog(item.id)">
+        <span class="material-symbols-outlined" style="font-size: 18px;">flag</span>
+        Publish
+      </button>
+      <button type="button" class="btn-wf-cancel" (click)="navigateTo('knowledge_library')">
+        <span class="material-symbols-outlined" style="font-size: 18px;">close</span>
+        Cancel
+      </button>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 8: CONTENT DETAILS WITH FARMER REPLIES & VIEW CHAT
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'content_replies' && activeContentItem() as item">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">menu_book</span>
+        </div>
+        <div>
+          <h1 class="ck-title">{{ item.title }}</h1>
+          <p class="ck-subtitle">Review content information, media and farmer replies.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('knowledge_library')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Knowledge Library
+        </button>
+        <button type="button" class="btn-secondary" (click)="openEditContentModal(item)">
+          <span class="material-symbols-outlined">edit</span>
+          Edit
+        </button>
+      </div>
+    </div>
+
+    <div class="banner-summary-card">
+      <div class="banner-left">
+        <label class="upload-thumb-sm">
+          <input type="file" accept="image/*" style="display: none;" (change)="onPhotoPicked($event, 'seedling')" />
+          <ng-container *ngIf="articleSeedlingPhoto(); else repThumbTpl">
+            <img [src]="articleSeedlingPhoto()!" alt="Content thumbnail" />
+          </ng-container>
+          <ng-template #repThumbTpl>
+            <span class="material-symbols-outlined">eco</span>
+            <span>seedling photo</span>
+          </ng-template>
+        </label>
+        <div class="banner-title-row">
+          <h2 class="banner-title">{{ item.title }}</h2>
+          <span
+            class="pill"
+            [class.pill-draft]="item.status === 'Draft'"
+            [class.pill-pending]="item.status === 'Pending Review'"
+            [class.pill-published]="item.status === 'Published' || item.status === 'Approved'"
+          >
+            {{ item.status }}
+          </span>
+        </div>
+      </div>
+
+      <button type="button" class="btn-link" (click)="openContentDetails(item.id)">
+        Approval &amp; Version History ›
+      </button>
+    </div>
+
+    <div class="detail-2col">
+      <!-- Left Column -->
+      <div class="detail-col-stack">
+        <tohfa-section-card title="Content Information" icon="info">
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Content ID</span>
+              <span class="kv-val">{{ item.contentCode }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Type</span>
+              <span class="kv-val">{{ item.type }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Status</span>
+              <span
+                class="pill"
+                [class.pill-draft]="item.status === 'Draft'"
+                [class.pill-pending]="item.status === 'Pending Review'"
+                [class.pill-published]="item.status === 'Published' || item.status === 'Approved'"
+              >
+                {{ item.status }}
+              </span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Category</span>
+              <span class="kv-val">{{ item.category }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Related crops</span>
+              <span class="kv-val">{{ item.subCategory || '—' }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Farming types</span>
+              <span class="kv-val">—</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Season</span>
+              <span class="kv-val">{{ item.season }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Language</span>
+              <span class="kv-val">{{ item.language }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Author</span>
+              <span class="kv-val">{{ item.author }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Reviewer</span>
+              <span class="kv-val">{{ item.reviewer }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Expert verification</span>
+              <span class="kv-val">{{ item.expertVerificationText }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Published</span>
+              <span class="kv-val">{{ item.status === 'Published' ? item.publishedAt : '—' }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Expires</span>
+              <span class="kv-val">—</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Visibility</span>
+              <span class="kv-val">{{ item.visibility }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Featured</span>
+              <span class="kv-val">{{ item.featured ? 'Yes' : 'No' }}</span>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Description" icon="description">
+          <p class="article-paragraph">{{ item.summary }}</p>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Video" icon="play_circle">
+          <div class="kv-list">
+            <div class="kv-row">
+              <span class="kv-key">Source</span>
+              <span class="kv-val">{{ item.videoSource }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">File or link</span>
+              <a class="ext-link" [href]="item.videoUrl" target="_blank" rel="noopener noreferrer">{{ item.videoUrl }}</a>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Duration</span>
+              <span class="kv-val">{{ item.videoDuration }}</span>
+            </div>
+            <div class="kv-row">
+              <span class="kv-key">Processing</span>
+              <span class="pill pill-active">{{ item.videoReady ? 'Ready' : 'Processing' }}</span>
+            </div>
+          </div>
+        </tohfa-section-card>
+      </div>
+
+      <!-- Right Column: Replies Card -->
+      <div class="detail-col-stack">
+        <tohfa-section-card title="Replies" icon="chat_bubble_outline">
+          <div class="detail-col-stack">
+            <div class="msg-thread-card" *ngFor="let m of articleMessages()" style="background: #ffffff;">
+              <div class="msg-thread-top">
+                <div class="msg-author-row">
+                  <div
+                    class="avatar-circle"
+                    [class.avatar-amber]="m.tone === 'amber'"
+                    [class.avatar-green]="m.tone === 'green'"
+                    [class.avatar-purple]="m.tone === 'purple'"
+                  >
+                    {{ m.initials }}
+                  </div>
+                  <div class="msg-sender-name">
+                    {{ m.sender }} <span class="msg-sender-role">({{ m.role }})</span>
+                  </div>
+                </div>
+                <span class="pill" [class.pill-pending]="m.status === 'Unread'" [class.pill-approved]="m.status === 'Replied'">
+                  {{ m.status }}
+                </span>
+              </div>
+              <div class="msg-text">{{ m.text }}</div>
+              <div class="msg-date">
+                <span class="material-symbols-outlined">calendar_today</span>
+                <span>{{ m.timestamp }}</span>
+              </div>
+            </div>
+          </div>
+        </tohfa-section-card>
+      </div>
+    </div>
+
+    <!-- Bottom 2-Button Footer -->
+    <div class="replies-footer-bar">
+      <button type="button" class="btn-chat-cta" (click)="openGroupChat('GRP-001')">
+        <span class="material-symbols-outlined" style="font-size: 18px;">chat</span>
+        View Chat
+      </button>
+      <button type="button" class="btn-wf-cancel" (click)="navigateTo('knowledge_library')">
+        Cancel
+      </button>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 9: COMMUNITY / GROUP CHAT
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'group_chat' && activeChatGroup() as grp">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">forum</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Community / Group Chat</h1>
+          <p class="ck-subtitle">Discuss, share knowledge and get answers with community members.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('groups')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          All Groups
+        </button>
+      </div>
+    </div>
+
+    <div class="chat-layout">
+      <!-- Left Group Info & Members Card -->
+      <div class="chat-left-card">
+        <div class="chat-hero-banner" aria-hidden="true">
+          <svg class="chat-hero-svg" viewBox="0 0 420 140" preserveAspectRatio="xMidYMid slice">
+            <defs>
+              <linearGradient id="gardenBg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#274e23" />
+                <stop offset="60%" stop-color="#3e7230" />
+                <stop offset="100%" stop-color="#5d8b3e" />
+              </linearGradient>
+            </defs>
+            <rect width="420" height="140" fill="url(#gardenBg)" />
+            <ellipse cx="70" cy="115" rx="95" ry="42" fill="#315e2a" />
+            <ellipse cx="220" cy="120" rx="115" ry="45" fill="#2a5224" />
+            <ellipse cx="360" cy="110" rx="90" ry="44" fill="#396c30" />
+            <circle cx="95" cy="72" r="14" fill="#d9381e" />
+            <circle cx="91" cy="67" r="4" fill="#f27a66" opacity="0.65" />
+            <circle cx="155" cy="92" r="16" fill="#c92d18" />
+            <circle cx="150" cy="86" r="4.5" fill="#ef7d68" opacity="0.6" />
+            <circle cx="242" cy="76" r="18" fill="#de3d22" />
+            <circle cx="236" cy="70" r="5" fill="#f7927e" opacity="0.6" />
+            <circle cx="278" cy="98" r="13" fill="#c52915" />
+            <circle cx="332" cy="68" r="15" fill="#d9381e" />
+            <circle cx="328" cy="62" r="4" fill="#f37b67" opacity="0.6" />
+            <path d="M55,40 Q140,12 225,52 T395,38" fill="none" stroke="#6aa14b" stroke-width="4" opacity="0.55" />
+          </svg>
+        </div>
+
+        <div class="chat-left-body">
+          <div>
+            <h2 class="chat-group-title">{{ grp.name }}</h2>
+            <p class="chat-group-sub">{{ grp.communityName }}</p>
+          </div>
+
+          <div class="chat-group-meta-row">
+            <span class="chat-members-count">
+              <span class="material-symbols-outlined">groups</span>
+              {{ grp.memberLabel }}
+            </span>
+            <span class="pill" [class.pill-active]="grp.status === 'Active'" [class.pill-archived]="grp.status === 'Archived'">
+              {{ grp.status === 'Active' ? '✓ Active' : grp.status }}
+            </span>
+          </div>
+
+          <div>
+            <div class="chat-subhead" style="margin-bottom: 8px;">
+              <span class="chat-subhead-left">
+                <span class="material-symbols-outlined">info</span>
+                <span>Group Information</span>
+              </span>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">Community</span>
+                <button type="button" class="btn-link" (click)="openCommunityDetails(grp.communityId)">
+                  {{ grp.communityName }}
+                </button>
+              </div>
+              <div class="kv-row" style="align-items: flex-start;">
+                <span class="kv-key">Description</span>
+                <span class="kv-val" style="max-width: 190px; font-size: 12px; font-weight: 500;">
+                  Discussion on tomato cultivation, pest control, and best practices.
+                </span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Created</span>
+                <span class="kv-val">1 Feb 2026</span>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="chat-subhead" style="margin-bottom: 10px;">
+              <span class="chat-subhead-left">
+                <span class="material-symbols-outlined">groups</span>
+                <span>Members ({{ grp.members }})</span>
+              </span>
+              <button type="button" class="btn-link" (click)="openCommunityMembers(grp.communityId)">View All</button>
+            </div>
+
+            <div class="chat-member-list">
+              <div class="chat-member-row" *ngFor="let mem of groupMembers()">
+                <div class="chat-member-left">
+                  <div
+                    class="avatar-circle"
+                    [class.avatar-amber]="mem.tone === 'amber'"
+                    [class.avatar-purple]="mem.tone === 'purple'"
+                    [class.avatar-green]="mem.tone === 'green'"
+                    [class.avatar-blue]="mem.tone === 'blue'"
+                    [class.avatar-gold]="mem.tone === 'gold'"
+                  >
+                    {{ mem.initials }}
+                  </div>
+                  <div>
+                    <div class="chat-member-name">{{ mem.name }}</div>
+                    <div class="chat-member-code">Farmer · {{ mem.code }}</div>
+                  </div>
+                </div>
+                <span [class.status-online]="mem.online" [class.status-offline]="!mem.online">
+                  <span class="status-dot"></span>
+                  {{ mem.online ? 'Online' : 'Offline' }}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Conversation Panel -->
+      <div class="chat-main-card">
+        <div class="chat-topbar">
+          <div class="chat-topbar-left">
+            <div class="chat-topbar-avatar">
+              <span class="material-symbols-outlined">eco</span>
+            </div>
+            <div>
+              <div class="banner-title-row">
+                <strong style="font-size: 14.5px;">{{ grp.name }}</strong>
+                <span class="pill pill-active" *ngIf="!chatBlocked()">✓ Active</span>
+                <span class="pill pill-inactive" *ngIf="chatBlocked()">Blocked</span>
+              </div>
+              <div class="entity-sub">{{ grp.members }} members · {{ grp.communityName }}</div>
+            </div>
+          </div>
+
+          <div class="chat-topbar-actions" (click)="$event.stopPropagation()">
+            <div class="chat-search-wrap">
+              <span class="material-symbols-outlined">search</span>
+              <input
+                type="text"
+                class="chat-search-input"
+                placeholder="Search in conversation..."
+                [ngModel]="chatSearch()"
+                (ngModelChange)="chatSearch.set($event)"
+              />
+            </div>
+            <button type="button" class="chat-members-btn" (click)="openCommunityMembers(grp.communityId)">
+              <span class="material-symbols-outlined">groups</span>
+              {{ grp.members }} Members
+            </button>
+            <button type="button" class="icon-kebab-btn" style="width: 34px; height: 34px;" (click)="toggleMenu('chat-head')">
+              <span class="material-symbols-outlined">more_vert</span>
+            </button>
+            <div class="row-dropdown" *ngIf="openMenuId() === 'chat-head'">
+              <button type="button" class="row-dropdown-item" (click)="openCommunityDetails(grp.communityId)">
+                <span class="material-symbols-outlined">diversity_3</span>
+                View Community Details
+              </button>
+              <button type="button" class="row-dropdown-item" (click)="openBlockChatModal(grp.name)">
+                <span class="material-symbols-outlined">block</span>
+                {{ chatBlocked() ? 'Unblock Group Chat' : 'Block Chat' }}
+              </button>
+              <button type="button" class="row-dropdown-item" (click)="chatSearch.set(''); openMenuId.set(null)">
+                <span class="material-symbols-outlined">clear_all</span>
+                Clear Search
+              </button>
+              <button type="button" class="row-dropdown-item" (click)="navigateTo('groups')">
+                <span class="material-symbols-outlined">groups</span>
+                Back to Groups
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="chat-messages-area">
+          <span class="chat-date-pill">10 Oct 2026</span>
+
+          <div
+            class="chat-msg-row"
+            *ngFor="let msg of filteredChatMessages()"
+            [class.outgoing]="msg.direction === 'out'"
+          >
+            <div
+              class="avatar-circle"
+              [class.avatar-amber]="msg.tone === 'amber'"
+              [class.avatar-purple]="msg.tone === 'purple'"
+              [class.avatar-green]="msg.tone === 'green'"
+            >
+              {{ msg.initials }}
+            </div>
+            <div class="chat-bubble" [class.in]="msg.direction === 'in'" [class.out]="msg.direction === 'out'">
+              <div class="chat-bubble-sender">{{ msg.sender }}</div>
+              <div class="chat-bubble-text">{{ msg.text }}</div>
+              <div class="chat-bubble-time">
+                <span>{{ msg.timestamp }}</span>
+                <span class="material-symbols-outlined" *ngIf="msg.direction === 'out'" style="font-size: 13px; color: #16803d;">done_all</span>
+              </div>
+            </div>
+          </div>
+
+          <span class="chat-awaiting-pill" *ngIf="!adminJustReplied() && !chatBlocked()">Awaiting your reply</span>
+        </div>
+
+        <div class="chat-blocked-banner" *ngIf="chatBlocked(); else activeComposerTpl">
+          <span style="display: inline-flex; align-items: center; gap: 6px;">
+            <span class="material-symbols-outlined" style="font-size: 17px;">block</span>
+            Group chat is currently blocked. Members cannot send new messages.
+          </span>
+          <button type="button" class="btn-secondary" style="height: 30px; padding: 0 12px; font-size: 12px;" (click)="unblockChat()">
+            Unblock Chat
+          </button>
+        </div>
+
+        <ng-template #activeComposerTpl>
+          <div class="chat-composer-bar">
+            <button type="button" class="chat-icon-btn" title="Attach file" (click)="showToast('Attachment picker ready for group media.')">
+              <span class="material-symbols-outlined">attach_file</span>
+            </button>
+            <input
+              type="text"
+              class="chat-composer-input"
+              placeholder="Type your reply..."
+              [(ngModel)]="groupChatInput"
+              (keydown.enter)="sendGroupChatMessage()"
+            />
+            <button type="button" class="chat-icon-btn" title="Insert emoji" (click)="groupChatInput = groupChatInput + ' 👍'">
+              <span class="material-symbols-outlined">sentiment_satisfied</span>
+            </button>
+            <button type="button" class="chat-send-btn" aria-label="Send message" (click)="sendGroupChatMessage()">
+              <span class="material-symbols-outlined">send</span>
+            </button>
+          </div>
+        </ng-template>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 10: CREATE CONTENT (ARTICLE / ANNOUNCEMENT / VIDEO)
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'create_content'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">{{ createMode() === 'Video' ? 'play_circle' : 'edit' }}</span>
+        </div>
+        <div>
+          <h1 class="ck-title">
+            {{ createMode() === 'Article' ? 'Create Article' : createMode() === 'Video' ? 'Create Video' : 'Create Content' }}
+          </h1>
+          <p class="ck-subtitle">
+            {{
+              createMode() === 'Article'
+                ? 'Create and share farming knowledge, best practices, and organic methods with the community.'
+                : createMode() === 'Video'
+                  ? 'Add and share video-based farming knowledge, practices, and guidance with the community.'
+                  : 'Create and share announcements with your selected audience.'
+            }}
+          </p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('knowledge_library')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Knowledge Library
+        </button>
+      </div>
+    </div>
+
+    <div class="detail-2col">
+      <!-- LEFT COLUMN -->
+      <div class="detail-col-stack">
+        <!-- Section 1: Basic Information -->
+        <div class="form-section-card">
+          <div class="form-section-head">
+            <span class="step-num-badge">1</span>
+            <h2 class="form-section-title">Basic information</h2>
+          </div>
+
+          <ng-container *ngIf="createMode() === 'Article'">
+            <div class="form-grid-2">
+              <div class="form-field">
+                <label class="form-label">Content type *</label>
+                <select class="form-control" [ngModel]="createMode()" (ngModelChange)="switchCreateMode($event)">
+                  <option value="Article">Article</option>
+                  <option value="Announcement">Announcement</option>
+                  <option value="Video">Video</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Article title *</label>
+                <input type="text" class="form-control" [(ngModel)]="createTitle" placeholder="Enter article title..." />
+              </div>
+            </div>
+
+            <div class="form-grid-2">
+              <div class="form-field">
+                <label class="form-label">Short description *</label>
+                <input type="text" class="form-control" [(ngModel)]="createShortDesc" placeholder="Concise summary for readers..." />
+              </div>
+              <div class="form-field">
+                <label class="form-label">Farming category *</label>
+                <select class="form-control" [(ngModel)]="createCategory">
+                  <option value="Organic">Organic</option>
+                  <option value="Organic Farming">Organic Farming</option>
+                  <option value="Crop Advisory">Crop Advisory</option>
+                  <option value="Soil & Water">Soil &amp; Water</option>
+                  <option value="Pest Management">Pest Management</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Author</label>
+              <div class="readonly-lock-box">
+                <span>Super Admin</span>
+                <span class="material-symbols-outlined">lock</span>
+              </div>
+            </div>
+          </ng-container>
+
+          <ng-container *ngIf="createMode() === 'Announcement'">
+            <div class="form-field">
+              <label class="form-label">Content type *</label>
+              <select class="form-control" [ngModel]="createMode()" (ngModelChange)="switchCreateMode($event)">
+                <option value="Announcement">Announcement</option>
+                <option value="Article">Article</option>
+                <option value="Video">Video</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Announcement title *</label>
+              <input type="text" class="form-control" [(ngModel)]="createTitle" placeholder="Enter announcement title..." />
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Short summary *</label>
+              <textarea class="form-textarea" [(ngModel)]="createShortDesc" placeholder="Brief announcement overview..."></textarea>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Full description *</label>
+              <textarea class="form-textarea" style="min-height: 110px;" [(ngModel)]="createFullDesc" placeholder="Detailed instructions or policy notice..."></textarea>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Category *</label>
+              <select class="form-control" [(ngModel)]="createCategory">
+                <option value="Platform Updates">Platform Updates</option>
+                <option value="Pricing & Ceiling">Pricing &amp; Ceiling</option>
+                <option value="Audit Schedule">Audit Schedule</option>
+                <option value="Seed & Inputs">Seed &amp; Inputs</option>
+              </select>
+            </div>
+          </ng-container>
+
+          <ng-container *ngIf="createMode() === 'Video'">
+            <div class="form-field">
+              <label class="form-label">Content type *</label>
+              <select class="form-control" [ngModel]="createMode()" (ngModelChange)="switchCreateMode($event)">
+                <option value="Video">Video</option>
+                <option value="Article">Article</option>
+                <option value="Announcement">Announcement</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Video title *</label>
+              <input type="text" class="form-control" [(ngModel)]="createTitle" placeholder="Enter video title..." />
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Short description *</label>
+              <textarea class="form-textarea" [(ngModel)]="createShortDesc" placeholder="Explain what farmers will learn from this video..."></textarea>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Farming category *</label>
+              <select class="form-control" [(ngModel)]="createCategory">
+                <option value="Organic">Organic</option>
+                <option value="Crop Advisory">Crop Advisory</option>
+                <option value="Soil & Water">Soil &amp; Water</option>
+                <option value="Pest Management">Pest Management</option>
+              </select>
+              <span class="helper-green">
+                <span class="material-symbols-outlined" style="font-size: 14px;">info</span>
+                The category list is suggested; TOHFA confirms it.
+              </span>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Language *</label>
+              <select class="form-control" [(ngModel)]="createLanguage">
+                <option value="English">English</option>
+                <option value="Tamil">Tamil</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Author</label>
+              <div class="readonly-lock-box">
+                <span>Super Admin</span>
+                <span class="material-symbols-outlined">lock</span>
+              </div>
+            </div>
+          </ng-container>
+        </div>
+
+        <!-- Section 2: Farming Information (Article & Video) -->
+        <div class="form-section-card" *ngIf="createMode() === 'Article' || createMode() === 'Video'">
+          <div class="form-section-head">
+            <span class="step-num-badge">2</span>
+            <h2 class="form-section-title">Farming information</h2>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Related crops {{ createMode() === 'Article' ? '*' : '' }}</label>
+            <div class="chip-group">
+              <button
+                *ngFor="let crop of cropOptions"
+                type="button"
+                class="chip-btn"
+                [class.selected]="selectedCrops().includes(crop)"
+                (click)="toggleCropChip(crop)"
+              >
+                {{ crop }}
+              </button>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">{{ createMode() === 'Video' ? 'Farming types' : 'Farming type' }}</label>
+            <div class="chip-group">
+              <button
+                *ngFor="let ft of farmingTypeOptions"
+                type="button"
+                class="chip-btn"
+                [class.selected]="selectedFarmingTypes().includes(ft)"
+                (click)="toggleFarmingTypeChip(ft)"
+              >
+                {{ ft }}
+              </button>
+            </div>
+          </div>
+
+          <ng-container *ngIf="createMode() === 'Article'">
+            <div class="form-field">
+              <label class="form-label">Suitable conditions</label>
+              <input type="text" class="form-control" [(ngModel)]="createSuitableConditions" placeholder="e.g., High-altitude cool climate, loamy soil" />
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Instructions *</label>
+              <textarea class="form-textarea" [(ngModel)]="createInstructions" placeholder="Step-by-step field application method..."></textarea>
+              <span class="helper-warn">
+                <span class="material-symbols-outlined" style="font-size: 14px;">warning</span>
+                Do not enter an unverified dose, water or nutrient amount.
+              </span>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Precautions (verified)</label>
+              <input type="text" class="form-control" [(ngModel)]="createPrecautions" placeholder="Safety or timing notes..." />
+            </div>
+          </ng-container>
+
+          <div class="form-field">
+            <label class="form-label">
+              {{ createMode() === 'Article' ? 'Reference sources (one link or document reference per line)' : 'Reference sources' }}
+            </label>
+            <textarea class="form-textarea" [(ngModel)]="createReferences" placeholder="https://example.org/organic-reference"></textarea>
+            <span class="helper-muted">
+              <span class="material-symbols-outlined" style="font-size: 14px;">info</span>
+              Required for crop-specific and pest and disease content.
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- RIGHT COLUMN -->
+      <div class="detail-col-stack">
+        <!-- Video Source and Media (Video Only) -->
+        <div class="form-section-card" *ngIf="createMode() === 'Video'">
+          <div class="form-section-head">
+            <span class="material-symbols-outlined" style="font-size: 18px; color: var(--tohfa-brown, #8a4e15);">video_library</span>
+            <h2 class="form-section-title">Video source and media</h2>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Video source *</label>
+            <select class="form-control" [(ngModel)]="createVideoSource">
+              <option value="Upload">Upload</option>
+              <option value="External Link">External Link</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Thumbnail image</label>
+            <div class="input-upload-row">
+              <input type="text" class="form-control" style="flex: 1;" [(ngModel)]="createThumbnailName" placeholder="Upload thumbnail image" />
+              <label class="btn-upload-square" title="Upload thumbnail image">
+                <input type="file" accept="image/*" style="display: none;" (change)="onVideoMediaPicked($event, 'thumb')" />
+                <span class="material-symbols-outlined">upload</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Video link or Upload</label>
+            <div class="input-upload-row">
+              <input type="text" class="form-control" style="flex: 1;" [(ngModel)]="createVideoLink" placeholder="Upload video file or provide a link" />
+              <label class="btn-upload-square" title="Upload video file">
+                <input type="file" accept="video/*" style="display: none;" (change)="onVideoMediaPicked($event, 'video')" />
+                <span class="material-symbols-outlined">upload</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <!-- Attachments (Article & Video) -->
+        <div class="form-section-card" *ngIf="createMode() === 'Article' || createMode() === 'Video'">
+          <div class="form-section-head">
+            <span class="step-num-badge">3</span>
+            <h2 class="form-section-title">Attachments</h2>
+          </div>
+
+          <label class="peach-dropzone">
+            <input type="file" multiple accept="image/*,.pdf" style="display: none;" (change)="onAttachmentPicked($event)" />
+            <span class="material-symbols-outlined">cloud_upload</span>
+            <span class="drop-caption">Add images or PDF documents</span>
+            <span class="drop-browse">JPG, PNG or PDF, up to 10 MB (proposed). Checked again on the server.</span>
+          </label>
+
+          <div class="attach-file-row" *ngFor="let file of attachedFiles()">
+            <span style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">{{ file }}</span>
+            <button type="button" class="btn-link" style="color: #b42318;" (click)="removeAttachment(file)">Remove</button>
+          </div>
+        </div>
+
+        <!-- Audience Selection (Announcement Only) -->
+        <div class="form-section-card" *ngIf="createMode() === 'Announcement'">
+          <div class="form-section-head">
+            <h2 class="form-section-title">Audience selection</h2>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Send to *</label>
+            <select class="form-control" [(ngModel)]="createSendTo">
+              <option value="All">All</option>
+              <option value="Nilgiris Organic Growers">Nilgiris Organic Growers</option>
+              <option value="Coonoor Spice Collective">Coonoor Spice Collective</option>
+              <option value="Wellington Vegetable Network">Wellington Vegetable Network</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Scheduling / Publishing Settings -->
+        <div class="form-section-card" *ngIf="createMode() === 'Announcement'; else pubSettingsTpl">
+          <div class="form-section-head">
+            <h2 class="form-section-title">Scheduling</h2>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Publication</label>
+            <div class="readonly-lock-box">
+              <span>Publish immediately</span>
+              <span class="material-symbols-outlined">lock</span>
+            </div>
+          </div>
+        </div>
+
+        <ng-template #pubSettingsTpl>
+          <div class="form-section-card">
+            <div class="form-section-head">
+              <span class="step-num-badge">4</span>
+              <h2 class="form-section-title">Publishing settings</h2>
+            </div>
+
+            <div class="form-field" *ngIf="createMode() === 'Article'">
+              <label class="form-label">Visibility</label>
+              <select class="form-control" [(ngModel)]="createVisibility">
+                <option value="Everyone">Everyone</option>
+                <option value="Registered Farmers">Registered Farmers</option>
+                <option value="Admins Only">Admins Only</option>
+              </select>
+            </div>
+
+            <div class="form-field" *ngIf="createMode() === 'Video'">
+              <label class="form-label">Send to *</label>
+              <select class="form-control" [(ngModel)]="createSendTo">
+                <option value="All">All</option>
+                <option value="Nilgiris Organic Growers">Nilgiris Organic Growers</option>
+                <option value="Coonoor Spice Collective">Coonoor Spice Collective</option>
+              </select>
+            </div>
+
+            <div class="form-field">
+              <label class="form-label">Publish date</label>
+              <div class="readonly-lock-box">
+                <span>Immediate (scheduling is not supported)</span>
+                <span class="material-symbols-outlined">lock</span>
+              </div>
+            </div>
+          </div>
+        </ng-template>
+      </div>
+    </div>
+
+    <!-- Bottom Right Action Footer -->
+    <div class="create-footer-actions">
+      <button type="button" class="btn-secondary" (click)="navigateTo('knowledge_library')">Cancel</button>
+      <button type="button" class="btn-secondary" style="border-color: #e4a14f; color: var(--tohfa-brown, #8a4e15);" (click)="submitCreatePage(true)">
+        Publish
+      </button>
+      <button type="button" class="btn-primary" (click)="submitCreatePage(false)">Submit for Review</button>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 11: CREATE COMMUNITY (SA-M13-S16)
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'create_community'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">diversity_3</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Create Community</h1>
+          <p class="ck-subtitle">Create a new community to connect farmers, share knowledge and enable discussions.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('communities')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Communities
+        </button>
+      </div>
+    </div>
+
+    <div class="detail-2col">
+      <!-- Left Card: Community details -->
+      <div class="form-section-card">
+        <div class="bar-section-head">
+          <span class="bar-accent"></span>
+          <h2 class="bar-section-title">Community details</h2>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Community name *</label>
+          <input type="text" class="form-control" [(ngModel)]="ccName" placeholder="e.g., Gudalur Organic Collective" />
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Short description *</label>
+          <textarea class="form-textarea" [(ngModel)]="ccDesc" placeholder="Describe farmer goals and regional focus..."></textarea>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Community category *</label>
+          <select class="form-control" [(ngModel)]="ccCategory">
+            <option value="">Select</option>
+            <option value="Regional Collective">Regional Collective</option>
+            <option value="Organic Horticulture">Organic Horticulture</option>
+            <option value="Spice & Plantation">Spice &amp; Plantation</option>
+            <option value="Watershed & Seed">Watershed &amp; Seed</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Cover image</label>
+          <label class="peach-dropzone">
+            <input type="file" accept="image/*" style="display: none;" (change)="onCoverPicked($event, 'community')" />
+            <ng-container *ngIf="ccCoverPhoto(); else ccCoverPlaceholder">
+              <img [src]="ccCoverPhoto()!" alt="Community cover preview" class="cover-preview-img" />
+            </ng-container>
+            <ng-template #ccCoverPlaceholder>
+              <span class="material-symbols-outlined">cloud_upload</span>
+              <span class="drop-caption">Upload image</span>
+            </ng-template>
+          </label>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Language *</label>
+          <select class="form-control" [(ngModel)]="ccLanguage">
+            <option value="">Select</option>
+            <option value="English">English</option>
+            <option value="Tamil">Tamil</option>
+            <option value="English & Tamil">English &amp; Tamil</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Community rules</label>
+          <textarea class="form-textarea" [(ngModel)]="ccRules" placeholder="Optional guidelines for respectful farmer discussions..."></textarea>
+        </div>
+      </div>
+
+      <!-- Right Card: Community settings -->
+      <div class="form-section-card">
+        <div class="bar-section-head">
+          <span class="bar-accent"></span>
+          <h2 class="bar-section-title">Community settings</h2>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Community visibility *</label>
+          <select class="form-control" [(ngModel)]="ccVisibility">
+            <option value="">Select</option>
+            <option value="Discoverable">Discoverable</option>
+            <option value="Hidden">Hidden</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Membership method *</label>
+          <select class="form-control" [(ngModel)]="ccMembership">
+            <option value="">Select</option>
+            <option value="Open">Open</option>
+            <option value="Invitation-only">Invitation-only</option>
+          </select>
+          <span class="helper-muted" style="margin-top: 2px;">
+            <span class="material-symbols-outlined" style="font-size: 14px;">info</span>
+            Request-to-join is not built until its approval flow is confirmed.
+          </span>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Posting permissions *</label>
+          <select class="form-control" [(ngModel)]="ccPostPerm">
+            <option value="">Select</option>
+            <option value="All Members">All Members</option>
+            <option value="Verified Farmers">Verified Farmers</option>
+            <option value="Admins Only">Admins Only</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Discussion permissions *</label>
+          <select class="form-control" [(ngModel)]="ccDiscussPerm">
+            <option value="">Select</option>
+            <option value="Open Threads">Open Threads</option>
+            <option value="Moderated Threads">Moderated Threads</option>
+            <option value="Admins Only">Admins Only</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Content moderation</label>
+          <div class="readonly-lock-box">
+            <span>Reported content is reviewed</span>
+            <span class="material-symbols-outlined">lock</span>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Community managers</label>
+          <div class="readonly-lock-box">
+            <span>Not supported</span>
+            <span class="material-symbols-outlined">lock</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="create-footer-actions">
+      <button type="button" class="btn-primary" (click)="submitCreateCommunityPage()">Create Community</button>
+      <button type="button" class="btn-secondary" (click)="navigateTo('communities')">Cancel</button>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       VIEW 12: CREATE GROUP
+  =============================================================== -->
+  <ng-container *ngIf="currentView() === 'create_group'">
+    <div class="ck-header">
+      <div class="ck-header-left">
+        <div class="ck-header-badge">
+          <span class="material-symbols-outlined">groups</span>
+        </div>
+        <div>
+          <h1 class="ck-title">Create Group</h1>
+          <p class="ck-subtitle">Create a focused group within a community to collaborate, share knowledge and discuss specific topics.</p>
+        </div>
+      </div>
+      <div class="ck-header-actions">
+        <button type="button" class="btn-secondary" (click)="navigateTo('groups')">
+          <span class="material-symbols-outlined">arrow_back</span>
+          Groups
+        </button>
+      </div>
+    </div>
+
+    <div class="detail-2col">
+      <!-- Left Column -->
+      <div class="detail-col-stack">
+        <!-- 1 · Group information -->
+        <div class="form-section-card">
+          <div class="bar-section-head">
+            <span class="bar-accent"></span>
+            <h2 class="bar-section-title">1 · Group information</h2>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">Group name *</label>
+              <input type="text" class="form-control" [(ngModel)]="cgName" placeholder="Enter group name" />
+            </div>
+            <div class="form-field">
+              <label class="form-label">Parent community *</label>
+              <select class="form-control" [(ngModel)]="cgParentId">
+                <option value="">Select community</option>
+                <option *ngFor="let comm of communities()" [value]="comm.id">{{ comm.name }}</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Group description *</label>
+            <textarea class="form-textarea" [(ngModel)]="cgDesc" placeholder="Enter group description"></textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">Group category *</label>
+              <select class="form-control" [(ngModel)]="cgCategory">
+                <option value="">Select category</option>
+                <option value="Crop Focus">Crop Focus</option>
+                <option value="Certification Prep">Certification Prep</option>
+                <option value="Pest & Soil IPM">Pest &amp; Soil IPM</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="form-label">Group language *</label>
+              <select class="form-control" [(ngModel)]="cgLanguage">
+                <option value="">Select language</option>
+                <option value="English">English</option>
+                <option value="Tamil">Tamil</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Cover image</label>
+            <label class="peach-dropzone">
+              <input type="file" accept="image/*" style="display: none;" (change)="onCoverPicked($event, 'group')" />
+              <ng-container *ngIf="cgCoverPhoto(); else cgCoverPlaceholder">
+                <img [src]="cgCoverPhoto()!" alt="Group cover preview" class="cover-preview-img" />
+              </ng-container>
+              <ng-template #cgCoverPlaceholder>
+                <span class="material-symbols-outlined">cloud_upload</span>
+                <span class="drop-caption">Upload image</span>
+                <span class="drop-browse">JPG, PNG or WebP, up to 5 MB</span>
+              </ng-template>
+            </label>
+          </div>
+        </div>
+
+        <!-- 2 · Group targeting -->
+        <div class="form-section-card">
+          <div class="bar-section-head">
+            <span class="bar-accent"></span>
+            <h2 class="bar-section-title">2 · Group targeting</h2>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">Farming type</label>
+              <select class="form-control" [(ngModel)]="cgFarmingType">
+                <option value="">Select farming type</option>
+                <option value="Natural">Natural</option>
+                <option value="Organic">Organic</option>
+                <option value="Bio-dynamic">Bio-dynamic</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="form-label">Crop interest</label>
+              <select class="form-control" [(ngModel)]="cgCropInterest">
+                <option value="">Select crop interest</option>
+                <option value="Tomato">Tomato</option>
+                <option value="Potato">Potato</option>
+                <option value="Carrot">Carrot</option>
+                <option value="Garlic">Garlic</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Region or zone</label>
+            <select class="form-control" [(ngModel)]="cgZone">
+              <option value="">Select region or zone</option>
+              <option value="Ooty">Ooty</option>
+              <option value="Coonoor">Coonoor</option>
+              <option value="Kotagiri">Kotagiri</option>
+              <option value="Wellington">Wellington</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Column -->
+      <div class="detail-col-stack">
+        <!-- 3 · Group settings -->
+        <div class="form-section-card">
+          <div class="bar-section-head">
+            <span class="bar-accent"></span>
+            <h2 class="bar-section-title">3 · Group settings</h2>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Group visibility *</label>
+            <select class="form-control" [(ngModel)]="cgVisibility">
+              <option value="">Select visibility</option>
+              <option value="Discoverable">Discoverable</option>
+              <option value="Hidden">Hidden</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Membership method *</label>
+            <select class="form-control" [(ngModel)]="cgMembership">
+              <option value="">Select membership method</option>
+              <option value="Open">Open</option>
+              <option value="Invitation-only">Invitation-only</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Who can post *</label>
+            <select class="form-control" [(ngModel)]="cgWhoCanPost">
+              <option value="">Select who can post</option>
+              <option value="All Members">All Members</option>
+              <option value="Admins Only">Admins Only</option>
+            </select>
+          </div>
+
+          <div class="form-field">
+            <label class="form-label">Who can comment *</label>
+            <select class="form-control" [(ngModel)]="cgWhoCanComment">
+              <option value="">Select who can comment</option>
+              <option value="All Members">All Members</option>
+              <option value="Verified Farmers">Verified Farmers</option>
+            </select>
+          </div>
+
+          <label class="check-option-row">
+            <input type="checkbox" [(ngModel)]="cgMembersCanInvite" />
+            <span>Members can invite other farmers</span>
+          </label>
+        </div>
+
+        <!-- 4 · Add farmers -->
+        <div class="form-section-card">
+          <div class="bar-section-head">
+            <span class="bar-accent"></span>
+            <h2 class="bar-section-title">4 · Add farmers</h2>
+          </div>
+
+          <div class="filter-search-wrap" style="min-width: 0;">
+            <span class="material-symbols-outlined">search</span>
+            <input
+              type="text"
+              class="filter-input"
+              placeholder="Search by farmer ID or name"
+              [ngModel]="farmerPickSearch()"
+              (ngModelChange)="farmerPickSearch.set($event)"
+            />
+          </div>
+
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label class="form-label">Region or zone</label>
+              <select class="form-control" [ngModel]="farmerPickZone()" (ngModelChange)="farmerPickZone.set($event)">
+                <option value="">Select region or zone</option>
+                <option value="Zone A">Zone A</option>
+                <option value="Zone B">Zone B</option>
+                <option value="Zone C">Zone C</option>
+                <option value="Zone D">Zone D</option>
+              </select>
+            </div>
+            <div class="form-field">
+              <label class="form-label">Farming type</label>
+              <select class="form-control" [ngModel]="farmerPickType()" (ngModelChange)="farmerPickType.set($event)">
+                <option value="">Select farming type</option>
+                <option value="Natural">Natural</option>
+                <option value="Organic">Organic</option>
+                <option value="Bio-dynamic">Bio-dynamic</option>
+              </select>
+            </div>
+          </div>
+
+          <span class="helper-muted">
+            <span class="material-symbols-outlined" style="font-size: 14px;">info</span>
+            {{ filteredCandidateFarmers().length }} farmers match (first 10 shown). No contact details are shown.
+          </span>
+
+          <div class="farmer-pick-table-wrap">
+            <table class="farmer-pick-table">
+              <thead>
+                <tr>
+                  <th style="width: 34px;"></th>
+                  <th>FARMER (ID · NAME)</th>
+                  <th>REGION / ZONE · FARMING TYPE</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr *ngFor="let f of filteredCandidateFarmers().slice(0, 10)">
+                  <td>
+                    <input
+                      type="checkbox"
+                      [checked]="selectedFarmerIds().includes(f.id)"
+                      (change)="toggleFarmerPick(f.id)"
+                      style="accent-color: #e48932; cursor: pointer;"
+                    />
+                  </td>
+                  <td><strong>{{ f.id }} · {{ f.name }}</strong></td>
+                  <td style="color: var(--tohfa-ink-2, #6f7668);">{{ f.zone }} · {{ f.farmingType }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5 · Confirmation -->
+    <div class="form-section-card">
+      <div class="bar-section-head">
+        <span class="bar-accent"></span>
+        <h2 class="bar-section-title">5 · Confirmation</h2>
+      </div>
+
+      <div class="confirm-card-grid">
+        <div class="kv-list">
+          <div class="kv-row">
+            <span class="kv-key">Group name</span>
+            <span class="kv-val">{{ cgName || '—' }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Parent community</span>
+            <span class="kv-val">{{ selectedParentCommunityName() || '—' }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Selected farmers</span>
+            <span class="kv-val">{{ selectedFarmerIds().length }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Membership method</span>
+            <span class="kv-val">{{ cgMembership || '—' }}</span>
+          </div>
+          <div class="kv-row">
+            <span class="kv-key">Notification</span>
+            <span class="kv-val">In-app, if enabled</span>
+          </div>
+        </div>
+
+        <div class="detail-col-stack">
+          <label class="check-option-row">
+            <input type="checkbox" [(ngModel)]="cgNotifyFarmers" />
+            <span>Notify the added farmers in the app</span>
+          </label>
+
+          <span class="helper-muted">
+            <span class="material-symbols-outlined" style="font-size: 14px;">info</span>
+            Saving a group as a draft is not supported.
+          </span>
+        </div>
+      </div>
+
+      <div class="create-footer-actions">
+        <button type="button" class="btn-primary" (click)="submitCreateGroupPage()">Create Group</button>
+        <button type="button" class="btn-secondary" (click)="navigateTo('groups')">Cancel</button>
+      </div>
+    </div>
+  </ng-container>
+
+  <!-- ===============================================================
+       MODAL: ADD / EDIT KNOWLEDGE CONTENT
+  =============================================================== -->
+  <div class="ck-modal-backdrop" *ngIf="addContentOpen()" (click)="addContentOpen.set(false)">
+    <div class="ck-modal" (click)="$event.stopPropagation()">
+      <div class="ck-modal-head">
+        <div class="ck-modal-title-wrap">
+          <span class="material-symbols-outlined">post_add</span>
+          <h2 class="ck-modal-title">{{ editingContentId ? 'Edit Knowledge Content' : 'Add Knowledge Content' }}</h2>
+        </div>
+        <button type="button" class="ck-modal-close" (click)="addContentOpen.set(false)">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+
+      <div class="ck-modal-body">
+        <div class="form-field">
+          <label class="form-label">Title *</label>
+          <input type="text" class="form-control" [(ngModel)]="newContentTitle" placeholder="e.g., Mulching for water retention" />
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Content Type</label>
+            <select class="form-control" [(ngModel)]="newContentType">
+              <option value="Article">Article</option>
+              <option value="Video">Video</option>
+              <option value="Training">Training</option>
+              <option value="Announcement">Announcement</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Language</label>
+            <select class="form-control" [(ngModel)]="newContentLanguage">
+              <option value="English">English</option>
+              <option value="Tamil">Tamil</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Category</label>
+            <select class="form-control" [(ngModel)]="newContentCategory">
+              <option value="Organic Farming">Organic Farming</option>
+              <option value="Crop Advisory">Crop Advisory</option>
+              <option value="Soil & Water">Soil &amp; Water</option>
+              <option value="Pest Management">Pest Management</option>
+              <option value="Platform Updates">Platform Updates</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Status</label>
+            <select class="form-control" [(ngModel)]="newContentStatus">
+              <option value="Draft">Draft</option>
+              <option value="Pending Review">Pending Review</option>
+              <option value="Approved">Approved</option>
+              <option value="Published">Published</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Description / Summary</label>
+          <textarea class="form-textarea" [(ngModel)]="newContentSummary" placeholder="Provide concise field guidance..."></textarea>
+        </div>
+      </div>
+
+      <div class="ck-modal-foot">
+        <button type="button" class="btn-secondary" (click)="addContentOpen.set(false)">Cancel</button>
+        <button type="button" class="btn-primary" (click)="submitNewContent()">
+          {{ editingContentId ? 'Save Changes' : 'Create Content' }}
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===============================================================
+       MODAL: CREATE COMMUNITY
+  =============================================================== -->
+  <div class="ck-modal-backdrop" *ngIf="createCommOpen()" (click)="createCommOpen.set(false)">
+    <div class="ck-modal" (click)="$event.stopPropagation()">
+      <div class="ck-modal-head">
+        <div class="ck-modal-title-wrap">
+          <span class="material-symbols-outlined">diversity_3</span>
+          <h2 class="ck-modal-title">Create Community</h2>
+        </div>
+        <button type="button" class="ck-modal-close" (click)="createCommOpen.set(false)">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+
+      <div class="ck-modal-body">
+        <div class="form-field">
+          <label class="form-label">Community Name *</label>
+          <input type="text" class="form-control" [(ngModel)]="newCommName" placeholder="e.g., Gudalur Organic Growers" />
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Zone *</label>
+            <select class="form-control" [(ngModel)]="newCommZone">
+              <option value="Ooty">Ooty</option>
+              <option value="Coonoor">Coonoor</option>
+              <option value="Kotagiri">Kotagiri</option>
+              <option value="Wellington">Wellington</option>
+              <option value="Nilgiris">Nilgiris</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Visibility</label>
+            <select class="form-control" [(ngModel)]="newCommVisibility">
+              <option value="Discoverable">Discoverable</option>
+              <option value="Hidden">Hidden</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Membership Access</label>
+          <select class="form-control" [(ngModel)]="newCommAccess">
+            <option value="Open">Open</option>
+            <option value="Invitation-only">Invitation-only</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="ck-modal-foot">
+        <button type="button" class="btn-secondary" (click)="createCommOpen.set(false)">Cancel</button>
+        <button type="button" class="btn-primary" (click)="submitNewCommunity()">Create Community</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===============================================================
+       MODAL: CREATE GROUP
+  =============================================================== -->
+  <div class="ck-modal-backdrop" *ngIf="createGroupOpen()" (click)="createGroupOpen.set(false)">
+    <div class="ck-modal" (click)="$event.stopPropagation()">
+      <div class="ck-modal-head">
+        <div class="ck-modal-title-wrap">
+          <span class="material-symbols-outlined">groups</span>
+          <h2 class="ck-modal-title">Create Farmer Group</h2>
+        </div>
+        <button type="button" class="ck-modal-close" (click)="createGroupOpen.set(false)">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+
+      <div class="ck-modal-body">
+        <div class="form-field">
+          <label class="form-label">Group Name *</label>
+          <input type="text" class="form-control" [(ngModel)]="newGroupName" placeholder="e.g., Nilgiris Garlic Producers" />
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Parent Community *</label>
+          <select class="form-control" [(ngModel)]="newGroupCommId">
+            <option *ngFor="let comm of communities()" [value]="comm.id">{{ comm.name }}</option>
+          </select>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Focus Topic</label>
+          <input type="text" class="form-control" [(ngModel)]="newGroupTopic" placeholder="e.g., Organic Pest Control & Grading" />
+        </div>
+      </div>
+
+      <div class="ck-modal-foot">
+        <button type="button" class="btn-secondary" (click)="createGroupOpen.set(false)">Cancel</button>
+        <button type="button" class="btn-primary" (click)="submitNewGroup()">Create Group</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===============================================================
+       MODAL: EDIT COMMUNITY
+  =============================================================== -->
+  <div class="ck-modal-backdrop" *ngIf="editCommModalOpen()" (click)="editCommModalOpen.set(false)">
+    <div class="ck-modal" (click)="$event.stopPropagation()">
+      <div class="ck-modal-head">
+        <div class="ck-modal-title-wrap">
+          <span class="material-symbols-outlined">edit</span>
+          <h2 class="ck-modal-title">Edit Community</h2>
+        </div>
+        <button type="button" class="ck-modal-close" (click)="editCommModalOpen.set(false)">
+          <span class="material-symbols-outlined">close</span>
+        </button>
+      </div>
+
+      <div class="ck-modal-body">
+        <div class="form-field">
+          <label class="form-label">Community Name *</label>
+          <input type="text" class="form-control" [(ngModel)]="editCommName" />
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-field">
+            <label class="form-label">Zone</label>
+            <select class="form-control" [(ngModel)]="editCommZone">
+              <option value="Ooty">Ooty</option>
+              <option value="Coonoor">Coonoor</option>
+              <option value="Kotagiri">Kotagiri</option>
+              <option value="Wellington">Wellington</option>
+              <option value="Nilgiris">Nilgiris</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label class="form-label">Visibility</label>
+            <select class="form-control" [(ngModel)]="editCommVisibility">
+              <option value="Discoverable">Discoverable</option>
+              <option value="Hidden">Hidden</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label class="form-label">Membership Access</label>
+          <select class="form-control" [(ngModel)]="editCommAccess">
+            <option value="Open">Open</option>
+            <option value="Invitation-only">Invitation-only</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="ck-modal-foot">
+        <button type="button" class="btn-secondary" (click)="editCommModalOpen.set(false)">Cancel</button>
+        <button type="button" class="btn-primary" (click)="submitEditCommunity()">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===============================================================
+       MODAL: ARCHIVE COMMUNITY CONFIRMATION
+  =============================================================== -->
+  <div class="ck-modal-backdrop" *ngIf="archiveConfirmComm() as target" (click)="archiveConfirmComm.set(null)">
+    <div class="confirm-modal" (click)="$event.stopPropagation()">
+      <button type="button" class="confirm-close-x" aria-label="Close" (click)="archiveConfirmComm.set(null)">
+        <span class="material-symbols-outlined" style="font-size: 16px;">close</span>
+      </button>
+
+      <div class="confirm-icon-circle archive">
+        <span class="material-symbols-outlined">inventory_2</span>
+      </div>
+
+      <h2 class="confirm-title">Archive Community</h2>
+      <p class="confirm-body">
+        Close this community permanently from active use. It will be moved to archive and can be restored later.
+      </p>
+
+      <div class="confirm-actions">
+        <button type="button" class="btn-confirm-cancel" (click)="archiveConfirmComm.set(null)">Cancel</button>
+        <button type="button" class="btn-confirm-red" (click)="confirmArchiveCommunity(target.id)">Archive</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===============================================================
+       MODAL: DEACTIVATE COMMUNITY CONFIRMATION
+  =============================================================== -->
+  <div class="ck-modal-backdrop" *ngIf="deactivateConfirmComm() as target" (click)="deactivateConfirmComm.set(null)">
+    <div class="confirm-modal" (click)="$event.stopPropagation()">
+      <button type="button" class="confirm-close-x" aria-label="Close" (click)="deactivateConfirmComm.set(null)">
+        <span class="material-symbols-outlined" style="font-size: 16px;">close</span>
+      </button>
+
+      <div class="confirm-icon-circle deactivate">
+        <span class="material-symbols-outlined">pause_circle</span>
+      </div>
+
+      <h2 class="confirm-title">Deactivate Community</h2>
+      <p class="confirm-body">
+        Temporarily disable this community. Members cannot post or create new discussions, but the data will be preserved.
+      </p>
+
+      <div class="confirm-actions">
+        <button type="button" class="btn-confirm-cancel" (click)="deactivateConfirmComm.set(null)">Cancel</button>
+        <button type="button" class="btn-confirm-amber" (click)="confirmDeactivateCommunity(target.id)">Deactivate</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===============================================================
+       MODAL: BLOCK CHAT CONFIRMATION (SA-M13-S12)
+  =============================================================== -->
+  <div class="ck-modal-backdrop" *ngIf="blockChatModalOpen()" (click)="blockChatModalOpen.set(false)">
+    <div class="confirm-modal" (click)="$event.stopPropagation()">
+      <button type="button" class="confirm-close-x" aria-label="Close" (click)="blockChatModalOpen.set(false)">
+        <span class="material-symbols-outlined" style="font-size: 16px;">close</span>
+      </button>
+
+      <div class="confirm-icon-circle archive">
+        <span class="material-symbols-outlined">block</span>
+      </div>
+
+      <h2 class="confirm-title">Block Chat</h2>
+      <p class="confirm-body">
+        Block {{ blockChatGroupLabel() || 'this group chat' }}? Members cannot post new messages while the chat is blocked.
+      </p>
+
+      <div class="confirm-actions">
+        <button type="button" class="btn-confirm-cancel" (click)="blockChatModalOpen.set(false)">Cancel</button>
+        <button type="button" class="btn-confirm-red" (click)="confirmBlockChat()">Block</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-banner" *ngIf="toastMessage() as msg">
+    <span class="material-symbols-outlined" style="font-size: 18px; color: #e48932;">check_circle</span>
+    <span>{{ msg }}</span>
+  </div>
+</div>
