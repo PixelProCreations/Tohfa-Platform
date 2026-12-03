@@ -800,9 +800,106 @@ interface ShellNotification {
             </div>
           </ng-container>
 
+          <!-- Workforce & Staff with Submenu -->
+          <ng-container *ngIf="item.path === 'workforce'">
+            <div class="nav-group" routerLinkActive="group-active">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="workforceExpanded()"
+                (click)="workforceExpanded.set(!workforceExpanded())"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="workforceExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="workforceExpanded()">
+                <a [routerLink]="['/workforce']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'staff_list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Staff List</a>
+                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'create_staff', step: 1 }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Staff Account</a>
+                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'staff_detail' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Staff Details</a>
+                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'today_attendance' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Today's Attendance</a>
+                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'attendance_history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Attendance History</a>
+                <a [routerLink]="['/workforce']" [queryParams]="{ view: 'attendance_correction' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Attendance Correction</a>
+              </div>
+            </div>
+          </ng-container>
+
+          <!-- Community & Knowledge Management with Submenu -->
+          <ng-container *ngIf="item.path === 'community'">
+            <div class="nav-group" routerLinkActive="group-active">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="communityExpanded()"
+                (click)="communityExpanded.set(!communityExpanded())"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"></path>
+                    <path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"></path>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="communityExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="communityExpanded()">
+                <a [routerLink]="['/community']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'knowledge_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Knowledge Library</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'communities' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Communities</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'groups' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Groups</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'community_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Community Details</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'article_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Article Details</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'content_details' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Content Details</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'content_replies' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Content Replies</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'group_chat' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Group Chat</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Article' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Article</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Announcement' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Content</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_content', type: 'Video' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Video</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_community' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Community</a>
+                <a [routerLink]="['/community']" [queryParams]="{ view: 'create_group' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Group</a>
+              </div>
+            </div>
+          </ng-container>
+
+          <!-- Notifications & Reports with Submenu -->
+          <ng-container *ngIf="item.path === 'reports'">
+            <div class="nav-group" routerLinkActive="group-active">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="reportsExpanded()"
+                (click)="reportsExpanded.set(!reportsExpanded())"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"></path>
+                    <path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"></path>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="reportsExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="reportsExpanded()">
+                <a [routerLink]="['/reports']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Notifications</a>
+                <a [routerLink]="['/reports']" [queryParams]="{ view: 'reports' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Reports</a>
+                <a [routerLink]="['/reports']" [queryParams]="{ view: 'view_report' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">View Report</a>
+                <a [routerLink]="['/reports']" [queryParams]="{ view: 'export_report' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Export Report</a>
+              </div>
+            </div>
+          </ng-container>
+
           <!-- Standard Nav Item -->
           <a
-            *ngIf="item.path !== 'farmers' && item.path !== 'inputs-pest' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'customers'"
+            *ngIf="item.path !== 'farmers' && item.path !== 'inputs-pest' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'customers' && item.path !== 'workforce' && item.path !== 'community' && item.path !== 'reports'"
             [routerLink]="item.path"
             routerLinkActive="active"
             class="nav-link"
@@ -1060,6 +1157,9 @@ export class ShellComponent {
   readonly produceExpanded = signal(false);
   readonly purchasesExpanded = signal(false);
   readonly customersExpanded = signal(false);
+  readonly workforceExpanded = signal(false);
+  readonly communityExpanded = signal(false);
+  readonly reportsExpanded = signal(false);
   // Sub-items match on path plus exact query params so each one highlights on its own.
   readonly subActive = { paths: 'exact', queryParams: 'exact', fragment: 'ignored', matrixParams: 'ignored' } as const;
   readonly isAuthenticated = computed(() => this.auth.isAuthenticated());
