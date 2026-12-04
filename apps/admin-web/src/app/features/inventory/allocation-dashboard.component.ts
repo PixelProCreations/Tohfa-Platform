@@ -1,609 +1,262 @@
+/**
+ * Inventory shell → Allocation tab (design "Stock Allocation"): Total Stock Split bar, one card per
+ * channel with Allocated / Consumed / Reserved / Available, and the per-warehouse split table.
+ * The page header ("Stock Allocation" + edit pencil) belongs to the shell.
+ *
+ * Data (docs/openapi.yaml only):
+ * - Channel figures: `GET /admin/allocations` (`allocation.dashboard.view`), every page, summed in
+ *   integer grams. Scope is server-side (BR-30); a Sub Warehouse Admin only receives its own rows.
+ * - Percentages: `GET /admin/allocation-config` (default, and per warehouse; BR-148 / BR-166) when
+ *   the caller holds `allocation.channel_percentage.set`. That read is Super Admin only, so every
+ *   other role sees the split the stock actually received (share of allocated kg) and the label
+ *   says so instead of "Values from config".
+ *
+ * HORECA and B2B are shown because the design shows them, but they are not `AllocationChannel`
+ * values (BR-13, deferred): their cards and columns read "Deferred" / "—" rather than a number.
+ */
 import { CommonModule } from '@angular/common';
-import { Component, computed, inject, signal, type OnInit } from '@angular/core';
-import { FormsModule } from '@angular/forms';
-import { AuthService } from '../../core/auth.service';
+import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal, type OnInit } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { EMPTY, forkJoin, of } from 'rxjs';
+import { catchError, expand, map, reduce } from 'rxjs/operators';
 import { RbacService } from '../../core/rbac.service';
 import {
-  AdminInventoryService,
-  type AllocationItem,
-  type Warehouse,
-} from './inventory.service';
+  DISPLAY_CHANNELS,
+  channelTotals,
+  derivedSplit,
+  splitFromConfig,
+  splitSegments,
+  type ChannelSplit,
+  type DisplayChannel,
+} from './allocation-split.logic';
+import { ALLOCATION_STRINGS as S } from './allocation.strings';
+import { ALLOCATION_STYLES } from './allocation.styles';
+import { formatKg } from './inventory-dashboard.logic';
+import { AdminInventoryService, type AllocationItem, type Warehouse } from './inventory.service';
+
+/** Allocation pages read for the dashboard (100 rows each); a cap, not a business threshold. */
+const MAX_PAGES = 20;
+
+/** Material Symbols per channel, as in the design. */
+export const CHANNEL_ICONS: Readonly<Record<DisplayChannel, string>> = {
+  ONLINE: 'desktop_windows',
+  LIVE_MARKET: 'storefront',
+  HORECA: 'restaurant',
+  B2B: 'groups',
+  RESERVE: 'inventory_2',
+  BUFFER: 'layers',
+};
+
+interface WarehouseSplitRow {
+  warehouse: Warehouse;
+  split: ChannelSplit | null;
+}
 
 @Component({
   selector: 'tohfa-allocation-dashboard',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule],
+  changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
+    ALLOCATION_STYLES,
     `
-      /* ============================================================
-         TOHFA DESIGN SYSTEM TOKENS (v1.0 — September 2026)
-         Scoped to this component so it renders correctly even if a
-         global token sheet isn't loaded yet.
-         ============================================================ */
-      :host {
-        /* Brand */
-        --tohfa-primary: #2f7d32;
-        --tohfa-primary-dark: #1b5e20;
-        --tohfa-primary-light: #e8f5e9;
-        --tohfa-primary-pale: #f4fbf4;
-
-        /* Semantic */
-        --tohfa-success: #16a34a;
-        --tohfa-success-light: #f0fdf4;
-        --tohfa-warning: #d97706;
-        --tohfa-warning-light: #fffbeb;
-        --tohfa-error: #dc2626;
-        --tohfa-error-light: #fef2f2;
-        --tohfa-info: #2563eb;
-        --tohfa-info-light: #eff6ff;
-        --tohfa-purple: #7c3aed;
-        --tohfa-purple-light: #f5f3ff;
-
-        /* Neutral scale */
-        --tohfa-neutral-950: #111827;
-        --tohfa-neutral-900: #1f2937;
-        --tohfa-neutral-800: #374151;
-        --tohfa-neutral-700: #4b5563;
-        --tohfa-neutral-600: #6b7280;
-        --tohfa-neutral-500: #9ca3af;
-        --tohfa-neutral-400: #d1d5db;
-        --tohfa-neutral-300: #e5e7eb;
-        --tohfa-neutral-100: #f3f4f6;
-        --tohfa-neutral-50: #f9fafb;
-        --tohfa-neutral-white: #ffffff;
-        --tohfa-neutral-black: var(--tohfa-neutral-950);
-
-        /* Surfaces */
-        --tohfa-surface: var(--tohfa-neutral-50);
-        --tohfa-on-surface: var(--tohfa-neutral-800);
-
-        /* Typography */
-        --tohfa-font-sans: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
-        --tohfa-font-size-title-1: 24px; /* H2 */
-        --tohfa-font-size-title-2: 20px; /* H3 */
-        --tohfa-font-size-small: 14px;
-        /* Was two vars (footnote 13px, caption 12px); the design system has one
-           caption step, so the 13px declaration is gone rather than left dead. */
-        --tohfa-font-size-caption: 12px;
-        --tohfa-font-weight-semibold: 600;
-        --tohfa-font-weight-bold: 700;
-
-        /* Spacing (8px base grid) */
-        --tohfa-space-xs: 4px;
-        --tohfa-space-sm: 8px;
-        --tohfa-space-md: 16px;
-        --tohfa-space-lg: 24px;
-        --tohfa-space-xl: 32px;
-        --tohfa-space-xxl: 48px;
-
-        /* Radius */
-        --tohfa-radius-input: 8px;
-        --tohfa-radius-card-min: 8px;
-        --tohfa-radius-card-max: 12px;
-        --tohfa-radius-badge: 999px;
-
-        /* Elevation */
-        --tohfa-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
-        --tohfa-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.04);
-
-        display: block;
-        font-family: var(--tohfa-font-sans);
-        background: var(--tohfa-neutral-50);
+      .stack { display: flex; flex-direction: column; gap: var(--space-14); }
+      .channel-card {
+        background: var(--tohfa-surface); border: var(--border-card);
+        border-left: 3px solid var(--ch); border-radius: var(--r-card);
+        padding: var(--space-14) var(--space-16);
       }
-
-      * {
-        box-sizing: border-box;
+      .channel-head {
+        display: flex; justify-content: space-between; align-items: center;
+        margin-bottom: var(--space-12);
       }
-
-      .container {
-        padding: var(--tohfa-space-xl);
-      
-        margin: 0 auto;
+      .channel-name {
+        display: inline-flex; align-items: center; gap: var(--space-8);
+        font-size: var(--fs-dense); font-weight: var(--fw-xbold);
+        text-transform: uppercase; color: var(--tohfa-brown);
       }
-
-      /* ---------- Header ---------- */
-      .header {
-        display: flex;
-        justify-content: space-between;
-        align-items: center;
-        margin-bottom: var(--tohfa-space-lg);
-        flex-wrap: wrap;
-        gap: var(--tohfa-space-md);
-      }
-      .title {
-        font-size: var(--tohfa-font-size-title-1);
-        font-weight: var(--tohfa-font-weight-bold);
-        color: var(--tohfa-neutral-black);
-        margin: 0;
-        letter-spacing: -0.01em;
-      }
-      .subtitle {
-        font-size: var(--tohfa-font-size-small);
-        color: var(--tohfa-neutral-600);
-        margin: var(--tohfa-space-xs) 0 0 0;
-      }
-
-      /* ---------- Filters ---------- */
-      .filters {
-        display: flex;
-        gap: var(--tohfa-space-md);
-        align-items: center;
-        margin-bottom: var(--tohfa-space-xl);
-        background: var(--tohfa-neutral-white);
-        border: 1px solid var(--tohfa-neutral-100);
-        padding: var(--tohfa-space-md);
-        border-radius: var(--tohfa-radius-card-min);
-      }
-      .filter-label {
-        font-size: var(--tohfa-font-size-caption);
-        font-weight: var(--tohfa-font-weight-semibold);
-        color: var(--tohfa-neutral-700);
-      }
-      select {
-        min-height: 44px;
-        padding: var(--tohfa-space-sm) var(--tohfa-space-md);
-        border: 1px solid var(--tohfa-neutral-300);
-        border-radius: var(--tohfa-radius-input);
-        background: var(--tohfa-neutral-white);
-        font-family: var(--tohfa-font-sans);
-        font-size: var(--tohfa-font-size-small);
-        color: var(--tohfa-on-surface);
-        transition: border-color 0.15s ease, box-shadow 0.15s ease;
-      }
-      select:focus-visible {
-        outline: none;
-        border-color: var(--tohfa-primary);
-        box-shadow: 0 0 0 3px var(--tohfa-primary-light);
-      }
-      select:disabled {
-        background: var(--tohfa-neutral-50);
-        color: var(--tohfa-neutral-500);
-        cursor: not-allowed;
-      }
-
-      /* ---------- Bucket cards ---------- */
-      .buckets-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
-        gap: var(--tohfa-space-lg);
-        margin-bottom: var(--tohfa-space-xxl);
-      }
-      .bucket-card {
-        background: var(--tohfa-neutral-white);
-        border: 1px solid var(--tohfa-neutral-100);
-        border-radius: var(--tohfa-radius-card-max);
-        box-shadow: var(--tohfa-shadow-sm);
-        padding: var(--tohfa-space-lg);
-        display: flex;
-        flex-direction: column;
-        gap: var(--tohfa-space-md);
-        transition: box-shadow 0.15s ease, border-color 0.15s ease;
-        border-top:6px solid green;
-      }
-      .bucket-card:hover {
-        box-shadow: var(--tohfa-shadow-md);
-     
-      }
-      .bucket-header {
-        display: flex;
-        justify-content: space-between;
-        align-items: flex-start;
-        gap: var(--tohfa-space-sm);
-      }
-      .bucket-header-text {
-        display: flex;
-        align-items: center;
-        gap: var(--tohfa-space-sm);
-      }
-      .bucket-icon {
-        width: 36px;
-        height: 36px;
-        flex-shrink: 0;
-        border-radius: var(--tohfa-radius-card-min);
-        background: var(--tohfa-primary-light);
-        color: var(--tohfa-primary-dark);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 15px;
-        font-weight: var(--tohfa-font-weight-bold);
-      }
-      .bucket-title {
-        font-size: var(--tohfa-font-size-title-2);
-        font-weight: var(--tohfa-font-weight-bold);
-        color: var(--tohfa-neutral-black);
-        margin: 0;
-      }
-      .bucket-pct {
-        font-size: var(--tohfa-font-size-caption);
-        font-weight: var(--tohfa-font-weight-semibold);
-        color: var(--tohfa-primary-dark);
-        background: var(--tohfa-primary-light);
-        padding: 2px var(--tohfa-space-sm);
-        border-radius: var(--tohfa-radius-badge);
-        white-space: nowrap;
-      }
-      .bucket-metric-main {
-        display: flex;
-        flex-direction: column;
-      }
-      .metric-main-value {
-        font-size: 32px;
-        font-weight: var(--tohfa-font-weight-bold);
-        color: var(--tohfa-neutral-black);
-        line-height: 1.2;
-      }
-      .metric-main-label {
-        font-size: var(--tohfa-font-size-caption);
-        color: var(--tohfa-neutral-600);
-        margin-top: 2px;
-      }
-      .bucket-metrics-sub {
-        display: grid;
-        grid-template-columns: 1fr 1fr 1fr;
-        gap: var(--tohfa-space-sm);
-        border-top: 1px solid var(--tohfa-neutral-100);
-        padding-top: var(--tohfa-space-md);
-      }
-      .sub-metric {
-        display: flex;
-        flex-direction: column;
-      }
-      .sub-value {
-        font-size: var(--tohfa-font-size-small);
-        font-weight: var(--tohfa-font-weight-semibold);
-        color: var(--tohfa-neutral-black);
-      }
-      .sub-label {
-        font-size: var(--tohfa-font-size-caption);
-        color: var(--tohfa-neutral-500);
-        margin-top: 2px;
-      }
-
-      /* ---------- Table ---------- */
-      .table-card {
-        background: var(--tohfa-neutral-white);
-        border: 1px solid var(--tohfa-neutral-100);
-        border-radius: var(--tohfa-radius-card-max);
-        box-shadow: var(--tohfa-shadow-sm);
-        overflow: hidden;
-      }
-      table {
-        width: 100%;
-        border-collapse: collapse;
-      }
-      th,
-      td {
-        padding: var(--tohfa-space-md) var(--tohfa-space-lg);
-        text-align: left;
-        border-bottom: 1px solid var(--tohfa-neutral-100);
-        font-size: var(--tohfa-font-size-small);
-        color: var(--tohfa-on-surface);
-      }
-      th {
-        background: var(--tohfa-surface);
-        font-size: var(--tohfa-font-size-caption);
-        font-weight: var(--tohfa-font-weight-semibold);
-        color: var(--tohfa-neutral-700);
-        text-transform: uppercase;
-        letter-spacing: 0.03em;
-      }
-      tbody tr {
-        height: 56px;
-        transition: background-color 0.1s ease;
-      }
-      tbody tr:hover {
-        background: var(--tohfa-primary-pale);
-      }
-      td code {
-        font-family: 'SFMono-Regular', Consolas, monospace;
-        font-size: var(--tohfa-font-size-caption);
-        background: var(--tohfa-neutral-100);
-        color: var(--tohfa-neutral-700);
-        padding: 2px 6px;
-        border-radius: 4px;
-      }
-
-      .badge {
-        display: inline-block;
-        padding: 3px var(--tohfa-space-sm);
-        border-radius: var(--tohfa-radius-badge);
-        font-size: var(--tohfa-font-size-caption);
-        font-weight: var(--tohfa-font-weight-semibold);
-        letter-spacing: 0.02em;
-      }
-      .badge-online {
-        background: var(--tohfa-primary);
-        color: var(--tohfa-neutral-white);
-      }
-      .badge-live {
-        background: var(--tohfa-primary-light);
-        color: var(--tohfa-primary-dark);
-      }
-      .badge-reserve {
-        background: var(--tohfa-neutral-800);
-        color: var(--tohfa-neutral-white);
-      }
-      .badge-buffer {
-        background: var(--tohfa-neutral-100);
-        color: var(--tohfa-neutral-600);
-      }
-
-      .empty {
-        padding: var(--tohfa-space-xxl);
-        text-align: center;
-        color: var(--tohfa-neutral-500);
-        font-size: var(--tohfa-font-size-small);
-      }
+      .channel-name .material-symbols-outlined { color: var(--ch); font-size: var(--icon-btn); }
+      .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-12); }
+      .tile { background: var(--tohfa-page); border-radius: var(--r-sm); padding: var(--space-10) var(--space-12); }
+      .tile-value { font-size: var(--fs-card); font-weight: var(--fw-xbold); }
+      .tile-label { font-size: var(--fs-cap); color: var(--tohfa-slate); }
+      @media (max-width: 900px) { .tiles { grid-template-columns: repeat(2, 1fr); } }
     `,
   ],
   template: `
-    <div class="container">
-      <div class="header">
-        <div>
-          <h1 class="title">Channel Allocation Dashboard</h1>
-          <p class="subtitle">Real-time breakdown of stock across the 70/10/10/10 distribution channels</p>
+    <div class="stack">
+      <section aria-labelledby="split-title">
+        <div class="bar-head">
+          <h2 class="section-title" id="split-title">{{ S.TOTAL_SPLIT }}</h2>
+          <span class="meta">{{ fromConfig() ? S.VALUES_FROM_CONFIG : S.VALUES_FROM_ALLOCATIONS }}</span>
         </div>
-      </div>
+        <div class="split-bar" role="img" [attr.aria-label]="barLabel()">
+          <span *ngFor="let seg of segments()" class="seg" [ngClass]="'ch-' + seg.key" [style.width.%]="seg.percent"></span>
+        </div>
+      </section>
 
-      <div class="filters">
-        <span class="filter-label">Warehouse</span>
-        <select
-          [(ngModel)]="selectedWarehouseId"
-          (ngModelChange)="loadAllocations()"
-          [disabled]="isWarehouseSelectorLocked()"
-        >
-          <option value="" *ngIf="!isWarehouseSelectorLocked()">All Warehouses</option>
-          <option *ngFor="let wh of warehouses()" [value]="wh.id">{{ wh.name }} ({{ wh.code }})</option>
-        </select>
-      </div>
-
-      <div class="buckets-grid">
-        <!-- ONLINE -->
-        <div class="bucket-card">
-          <div class="bucket-header">
-            <div class="bucket-header-text">
-              <span class="bucket-icon">O</span>
-              <h2 class="bucket-title">Online Retail</h2>
-            </div>
-            <span class="bucket-pct">70% Target</span>
+      <article *ngFor="let c of channels" class="channel-card" [ngClass]="'ch-' + c.key">
+        <div class="channel-head">
+          <span class="channel-name">
+            <span class="material-symbols-outlined" aria-hidden="true">{{ icons[c.key] }}</span>
+            {{ S.channel(c.key) }}
+          </span>
+          <span *ngIf="c.apiChannel; else deferredBadge" class="pct">{{ percentText(c.key) }}</span>
+          <ng-template #deferredBadge><span class="pct muted" [attr.title]="S.DEFERRED_HINT">{{ S.DEFERRED }}</span></ng-template>
+        </div>
+        <div class="tiles">
+          <div class="tile">
+            <div class="tile-value">{{ qty(c.key, 'allocatedGrams') }}</div>
+            <div class="tile-label">{{ S.ALLOCATED }}</div>
           </div>
-          <div class="bucket-metric-main">
-            <span class="metric-main-value">{{ onlineMetrics().available }} kg</span>
-            <span class="metric-main-label">Available for E-Commerce</span>
+          <div class="tile">
+            <div class="tile-value">{{ qty(c.key, 'consumedGrams') }}</div>
+            <div class="tile-label">{{ S.CONSUMED }}</div>
           </div>
-          <div class="bucket-metrics-sub">
-            <div class="sub-metric">
-              <span class="sub-value">{{ onlineMetrics().allocated }} kg</span>
-              <span class="sub-label">Allocated</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ onlineMetrics().consumed }} kg</span>
-              <span class="sub-label">Consumed</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ onlineMetrics().reserved }} kg</span>
-              <span class="sub-label">Reserved</span>
-            </div>
+          <div class="tile">
+            <div class="tile-value">{{ qty(c.key, 'reservedGrams') }}</div>
+            <div class="tile-label">{{ S.RESERVED }}</div>
+          </div>
+          <div class="tile">
+            <div class="tile-value">{{ qty(c.key, 'availableGrams') }}</div>
+            <div class="tile-label">{{ S.AVAILABLE }}</div>
           </div>
         </div>
+      </article>
 
-        <!-- LIVE MARKET -->
-        <div class="bucket-card">
-          <div class="bucket-header">
-            <div class="bucket-header-text">
-              <span class="bucket-icon">L</span>
-              <h2 class="bucket-title">Live Market</h2>
-            </div>
-            <span class="bucket-pct">10% Target</span>
-          </div>
-          <div class="bucket-metric-main">
-            <span class="metric-main-value">{{ liveMarketMetrics().available }} kg</span>
-            <span class="metric-main-label">Available for Market Days</span>
-          </div>
-          <div class="bucket-metrics-sub">
-            <div class="sub-metric">
-              <span class="sub-value">{{ liveMarketMetrics().allocated }} kg</span>
-              <span class="sub-label">Allocated</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ liveMarketMetrics().consumed }} kg</span>
-              <span class="sub-label">Consumed</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ liveMarketMetrics().reserved }} kg</span>
-              <span class="sub-label">Reserved</span>
-            </div>
-          </div>
+      <section aria-labelledby="wh-title" class="stack">
+        <h2 class="section-title" id="wh-title">{{ S.WAREHOUSE_ALLOCATION }}</h2>
+        <div class="table-card">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">{{ S.WAREHOUSE }}</th>
+                <th scope="col" *ngFor="let c of channels">{{ S.channel(c.key) }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let row of warehouseRows()">
+                <td>
+                  <span class="wh-cell">
+                    <span class="material-symbols-outlined" aria-hidden="true">location_on</span>{{ row.warehouse.name }}
+                  </span>
+                </td>
+                <td *ngFor="let c of channels" class="strong">
+                  <span *ngIf="c.apiChannel && row.split; else dash">{{ S.percent(row.split[c.key]) }}</span>
+                  <ng-template #dash><span class="muted">{{ S.NO_SPLIT }}</span></ng-template>
+                </td>
+              </tr>
+              <tr *ngIf="warehouseRows().length === 0">
+                <td [attr.colspan]="channels.length + 1" class="empty">{{ S.NO_WAREHOUSES }}</td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-
-        <!-- RESERVE -->
-        <div class="bucket-card">
-          <div class="bucket-header">
-            <div class="bucket-header-text">
-              <span class="bucket-icon">R</span>
-              <h2 class="bucket-title">Strategic Reserve</h2>
-            </div>
-            <span class="bucket-pct">10% Target</span>
-          </div>
-          <div class="bucket-metric-main">
-            <span class="metric-main-value">{{ reserveMetrics().available }} kg</span>
-            <span class="metric-main-label">Held in Reserve</span>
-          </div>
-          <div class="bucket-metrics-sub">
-            <div class="sub-metric">
-              <span class="sub-value">{{ reserveMetrics().allocated }} kg</span>
-              <span class="sub-label">Allocated</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ reserveMetrics().consumed }} kg</span>
-              <span class="sub-label">Consumed</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ reserveMetrics().reserved }} kg</span>
-              <span class="sub-label">Reserved</span>
-            </div>
-          </div>
-        </div>
-
-        <!-- BUFFER -->
-        <div class="bucket-card">
-          <div class="bucket-header">
-            <div class="bucket-header-text">
-              <span class="bucket-icon">B</span>
-              <h2 class="bucket-title">Rounding Buffer</h2>
-            </div>
-            <span class="bucket-pct">10% + Remainder</span>
-          </div>
-          <div class="bucket-metric-main">
-            <span class="metric-main-value">{{ bufferMetrics().available }} kg</span>
-            <span class="metric-main-label">Remainder Buffer</span>
-          </div>
-          <div class="bucket-metrics-sub">
-            <div class="sub-metric">
-              <span class="sub-value">{{ bufferMetrics().allocated }} kg</span>
-              <span class="sub-label">Allocated</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ bufferMetrics().consumed }} kg</span>
-              <span class="sub-label">Consumed</span>
-            </div>
-            <div class="sub-metric">
-              <span class="sub-value">{{ bufferMetrics().reserved }} kg</span>
-              <span class="sub-label">Reserved</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <div class="table-card">
-        <table>
-          <thead>
-            <tr>
-              <th>Date</th>
-              <th>Batch Code</th>
-              <th>Channel</th>
-              <th>Allocated</th>
-              <th>Consumed</th>
-              <th>Reserved</th>
-              <th>Available</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr *ngFor="let item of allocations()">
-              <td>{{ item.allocationDate || (item.createdAt | date: 'mediumDate') || '—' }}</td>
-              <td>
-                <code>{{ item.batchCode || item.batchId }}</code>
-                <span *ngIf="item.cropName" style="margin-left: 6px; font-weight: 500;">({{ item.cropName }})</span>
-              </td>
-              <td>
-                <span
-                  class="badge"
-                  [ngClass]="{
-                    'badge-online': item.channel === 'ONLINE',
-                    'badge-live': item.channel === 'LIVE_MARKET',
-                    'badge-reserve': item.channel === 'RESERVE',
-                    'badge-buffer': item.channel === 'BUFFER'
-                  }"
-                >
-                  {{ item.channel }}
-                </span>
-              </td>
-              <td>{{ item.allocatedQtyKg ?? item.allocatedQty ?? '0.000' }} kg</td>
-              <td>{{ item.consumedQtyKg ?? item.consumedQty ?? '0.000' }} kg</td>
-              <td>{{ item.reservedQtyKg ?? item.reservedQty ?? '0.000' }} kg</td>
-              <td>
-                <strong>{{ item.availableQtyKg ?? item.availableQty ?? '0.000' }} kg</strong>
-              </td>
-            </tr>
-            <tr *ngIf="allocations().length === 0">
-              <td colspan="7" class="empty">No channel allocations found for this selection.</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      </section>
     </div>
   `,
 })
 export class AllocationDashboardComponent implements OnInit {
-  private readonly inventoryService = inject(AdminInventoryService);
-  private readonly rbacService = inject(RbacService);
-  private readonly authService = inject(AuthService);
+  private readonly inventory = inject(AdminInventoryService);
+  private readonly rbac = inject(RbacService);
+  private readonly destroyRef = inject(DestroyRef);
 
-  readonly allocations = signal<AllocationItem[]>([]);
-  readonly warehouses = signal<Warehouse[]>([]);
-  selectedWarehouseId = '';
+  readonly S = S;
+  readonly channels = DISPLAY_CHANNELS;
+  readonly icons = CHANNEL_ICONS;
 
-  readonly onlineMetrics = computed(() => this.computeBucket('ONLINE'));
-  readonly liveMarketMetrics = computed(() => this.computeBucket('LIVE_MARKET'));
-  readonly reserveMetrics = computed(() => this.computeBucket('RESERVE'));
-  readonly bufferMetrics = computed(() => this.computeBucket('BUFFER'));
+  private readonly allocations = signal<AllocationItem[]>([]);
+  private readonly warehouses = signal<Warehouse[]>([]);
+  private readonly defaultConfig = signal<ChannelSplit | null>(null);
+  private readonly warehouseConfigs = signal<ReadonlyMap<string, ChannelSplit>>(new Map());
+
+  /** Super Admin reads the configured split; others see the split of what was allocated. */
+  readonly fromConfig = signal(false);
+
+  readonly totals = computed(() => channelTotals(this.allocations()));
+  readonly split = computed<ChannelSplit | null>(() =>
+    this.fromConfig() ? this.defaultConfig() : derivedSplit(this.allocations()),
+  );
+  readonly segments = computed(() => {
+    const s = this.split();
+    return s ? splitSegments(s) : [];
+  });
+  readonly barLabel = computed(() =>
+    this.segments()
+      .map((seg) => `${S.channel(seg.key)} ${S.percent(seg.percent)}`)
+      .join(', '),
+  );
+  readonly warehouseRows = computed<WarehouseSplitRow[]>(() => {
+    const configs = this.warehouseConfigs();
+    const allocations = this.allocations();
+    return this.warehouses().map((warehouse) => ({
+      warehouse,
+      split: this.fromConfig()
+        ? (configs.get(warehouse.id) ?? null)
+        : derivedSplit(allocations.filter((a) => a.warehouseId === warehouse.id)),
+    }));
+  });
 
   ngOnInit(): void {
-    this.loadWarehouses();
-  }
+    this.fromConfig.set(this.rbac.can('allocation.channel_percentage.set'));
 
-  isWarehouseSelectorLocked(): boolean {
-    const user = this.authService.user();
-    const subWhRole = user?.roles.find((r) => r.code === 'SUB_WH_ADMIN');
-    return !!subWhRole?.warehouseId;
-  }
+    this.inventory
+      .listAllocations({ limit: 100 })
+      .pipe(
+        expand((res, i) =>
+          res.page.hasMore && res.page.nextCursor && i + 1 < MAX_PAGES
+            ? this.inventory.listAllocations({ limit: 100, cursor: res.page.nextCursor })
+            : EMPTY,
+        ),
+        reduce<{ items: AllocationItem[] }, AllocationItem[]>((acc, res) => acc.concat(res.items), []),
+        catchError(() => of<AllocationItem[]>([])),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((items) => this.allocations.set(items));
 
-  loadWarehouses(): void {
-    this.inventoryService.listWarehouses().subscribe({
-      next: (res) => {
-        this.warehouses.set(res.items);
-        const user = this.authService.user();
-        const subWhRole = user?.roles.find((r) => r.code === 'SUB_WH_ADMIN');
-        if (subWhRole?.warehouseId) {
-          this.selectedWarehouseId = subWhRole.warehouseId;
-        }
-        this.loadAllocations();
-      },
-      error: () => this.loadAllocations(),
-    });
-  }
-
-  loadAllocations(): void {
-    this.inventoryService
-      .listAllocations({
-        warehouseId: this.selectedWarehouseId || undefined,
-        limit: 100,
-      })
-      .subscribe({
-        next: (res) => this.allocations.set(res.items),
-        error: () => this.allocations.set([]),
+    this.inventory
+      .listWarehouses()
+      .pipe(
+        map((res) => res.items),
+        catchError(() => of<Warehouse[]>([])),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe((items) => {
+        this.warehouses.set(items);
+        if (this.fromConfig()) this.loadConfigs(items);
       });
   }
 
-  private computeBucket(channel: string) {
-    const items = this.allocations().filter((a) => a.channel === channel);
-    const parseQty = (val: unknown) => {
-      const n = Number(val);
-      return isNaN(n) ? 0 : n;
-    };
-    const allocated = items.reduce(
-      (sum, a) => sum + parseQty(a.allocatedQtyKg ?? a.allocatedQty),
-      0,
-    );
-    const consumed = items.reduce(
-      (sum, a) => sum + parseQty(a.consumedQtyKg ?? a.consumedQty),
-      0,
-    );
-    const reserved = items.reduce(
-      (sum, a) => sum + parseQty(a.reservedQtyKg ?? a.reservedQty),
-      0,
-    );
-    const available = items.reduce(
-      (sum, a) => sum + parseQty(a.availableQtyKg ?? a.availableQty),
-      0,
-    );
+  private loadConfigs(warehouses: Warehouse[]): void {
+    this.inventory
+      .getAllocationConfig()
+      .pipe(catchError(() => of(null)), takeUntilDestroyed(this.destroyRef))
+      .subscribe((cfg) => this.defaultConfig.set(cfg ? splitFromConfig(cfg) : null));
 
-    return {
-      allocated: allocated.toFixed(3),
-      consumed: consumed.toFixed(3),
-      reserved: reserved.toFixed(3),
-      available: available.toFixed(3),
-    };
+    if (warehouses.length === 0) return;
+    forkJoin(
+      warehouses.map((w) =>
+        this.inventory.getAllocationConfig({ warehouseId: w.id }).pipe(
+          map((cfg) => [w.id, splitFromConfig(cfg)] as const),
+          catchError(() => of(null)),
+        ),
+      ),
+    )
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((pairs) => {
+        const m = new Map<string, ChannelSplit>();
+        for (const p of pairs) if (p) m.set(p[0], p[1]);
+        this.warehouseConfigs.set(m);
+      });
+  }
+
+  percentText(channel: DisplayChannel): string {
+    const s = this.split();
+    return s ? S.percent(s[channel]) : S.NO_SPLIT;
+  }
+
+  qty(channel: DisplayChannel, field: 'allocatedGrams' | 'consumedGrams' | 'reservedGrams' | 'availableGrams'): string {
+    if (DISPLAY_CHANNELS.find((c) => c.key === channel)?.apiChannel === null) return S.NO_SPLIT;
+    return S.kg(formatKg(this.totals()[channel][field]));
   }
 }

@@ -1,562 +1,696 @@
+/**
+ * Warehouses list (route `/warehouses`, design "Warehouses").
+ *
+ * Reached from the sidebar's Inventory & Warehouse area and the Inventory dashboard's
+ * "Warehouse Overview → View All" link; both, and this route's guard, use `warehouse.all.view`.
+ *
+ * Every figure comes from docs/openapi.yaml endpoints:
+ * - Rows, Warehouse ID, Location, Staff, Status: `GET /warehouses` (`warehouse.all.view`; BR-23
+ *   fixes four warehouses, so one page of 100 holds them all). Staff is `staffCount` (BR-132).
+ * - Inventory and Capacity Utilization: `GET /warehouses/{id}/capacity` (`warehouse.own.view`,
+ *   BR-66) per warehouse — `usedKg` and `utilizationPercent`. The bar turns to the near-full colour
+ *   at the configured `thresholdPercent` (BR-131), never at a constant.
+ * - KPI tiles are derived from the rows shown.
+ *
+ * Filters are a convenience only; scoping is server-side (BR-30).
+ *
+ * SPEC GAPS (shown honestly, not mocked):
+ * - The row name and View open the Warehouse Profile (`/warehouses/:id`, `warehouse.own.view`);
+ *   Edit opens `/warehouses/:id/edit` (`warehouse.profile.edit`). The kebab has no actions defined
+ *   by the design, so it stays disabled.
+ * - Location: `Warehouse` carries `city` only (no district), so "Ooty" is shown, not "Ooty, Nilgiris".
+ * - Row subtitle: shows the warehouse type (Main / Sub); the design's "<name> Warehouse" is not a field.
+ */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal, type OnInit } from '@angular/core';
+import {
+  ChangeDetectionStrategy,
+  Component,
+  DestroyRef,
+  computed,
+  inject,
+  signal,
+  type OnInit,
+} from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { TohfaTableComponent } from '../../shared/tohfa-table.component';
+import { RouterLink } from '@angular/router';
+import { forkJoin, of } from 'rxjs';
+import { catchError, map, switchMap } from 'rxjs/operators';
+import { RbacService } from '../../core/rbac.service';
+import {
+  DataTableCellDirective,
+  DataTableComponent,
+  type Column,
+} from '../../shared/data-table/data-table.component';
+import {
+  barWidth,
+  filterRows,
+  formatKg,
+  formatPercent,
+  locationOptions,
+  pageRange,
+  paginate,
+  summarize,
+  toRows,
+  type CapacityLike,
+  type StatusFilter,
+  type WarehouseListRow,
+} from './warehouses-list.logic';
+import { WAREHOUSES_STRINGS as S } from './warehouses.strings';
 import { WarehousesService, type WarehouseItem } from './warehouses.service';
+
+/** Rows per page. Four warehouses exist (BR-23); paging is kept for the shared table's footer. */
+const PAGE_SIZE = 10;
+/** `GET /warehouses` maximum page size. */
+const LIST_LIMIT = 100;
+
+interface Kpi {
+  key: 'total' | 'inventory' | 'utilization' | 'staff';
+  icon: string;
+  label: string;
+  value: string;
+}
 
 @Component({
   selector: 'tohfa-warehouses',
   standalone: true,
-  imports: [CommonModule, FormsModule, TohfaTableComponent],
+  imports: [CommonModule, FormsModule, RouterLink, DataTableComponent, DataTableCellDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
-      /* =========================================================
-         TOHFA DESIGN SYSTEM TOKENS (v1.0 · September 2026)
-         ========================================================= */
       :host {
-        display: block;
-        padding: 48px;
-        font-family: 'Manrope', -apple-system, BlinkMacSystemFont, sans-serif;
-
-        /* --- Brand palette --- */
-        --tohfa-primary: #2f7d32;
-        --tohfa-primary-dark: #1b5e20;
-        --tohfa-primary-light: #e8f5e9;
-        --tohfa-primary-pale: #f4fbf4;
-
-        /* --- Semantic colors --- */
-        --tohfa-success: #16a34a;
-        --tohfa-success-light: #f0fdf4;
-        --tohfa-warning: #d97706;
-        --tohfa-warning-light: #fffbeb;
-        --tohfa-error: #dc2626;
-        --tohfa-error-light: #fef2f2;
-        --tohfa-info: #2563eb;
-        --tohfa-info-light: #eff6ff;
-        --tohfa-purple: #7c3aed;
-        --tohfa-purple-light: #f5f3ff;
-
-        /* --- Neutral scale --- */
-        --tohfa-neutral-950: #111827;
-        --tohfa-neutral-900: #1f2937;
-        --tohfa-neutral-800: #374151;
-        --tohfa-neutral-700: #4b5563;
-        --tohfa-neutral-600: #6b7280;
-        --tohfa-neutral-500: #9ca3af;
-        --tohfa-neutral-400: #d1d5db;
-        --tohfa-neutral-300: #e5e7eb;
-        --tohfa-neutral-100: #f3f4f6;
-        --tohfa-neutral-50: #f9fafb;
-        --tohfa-white: #ffffff;
-
-        /* --- Type scale (size / weight / line-height) --- */
-        --tohfa-display: 700 36px/44px 'Manrope';
-        --tohfa-h1: 700 30px/38px 'Manrope';
-        --tohfa-h2: 700 24px/32px 'Manrope';
-        --tohfa-h3: 600 20px/28px 'Manrope';
-        --tohfa-h4: 600 18px/26px 'Manrope';
-        --tohfa-body-lg: 400 16px/24px 'Manrope';
-        --tohfa-body: 400 14px/20px 'Manrope';
-        --tohfa-body-md: 500 14px/20px 'Manrope';
-        --tohfa-small: 400 13px/18px 'Manrope';
-        --tohfa-caption: 400 12px/16px 'Manrope';
-        --tohfa-button-text: 600 14px/20px 'Manrope';
-        --tohfa-table-header: 600 13px/18px 'Manrope';
-
-        /* --- Spacing (8px grid) --- */
-        --tohfa-space-xs: 4px;
-        --tohfa-space-sm: 8px;
-        --tohfa-space-compact: 12px;
-        --tohfa-space-md: 16px;
-        --tohfa-space-input: 20px;
-        --tohfa-space-card: 24px;
-        --tohfa-space-section: 32px;
-        --tohfa-space-lg: 40px;
-        --tohfa-space-page: 48px;
-
-        /* --- Radius --- */
-        --tohfa-radius-xs: 4px;
-        --tohfa-radius-sm: 6px;
-        --tohfa-radius-md: 8px;
-        --tohfa-radius-lg: 12px;
-        --tohfa-radius-xl: 16px;
-        --tohfa-radius-full: 999px;
-
-        /* --- Shadows --- */
-        --tohfa-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
-        --tohfa-shadow-md: 0 4px 12px rgba(0, 0, 0, 0.08), 0 2px 4px rgba(0, 0, 0, 0.04);
-        --tohfa-shadow-lg: 0 16px 40px rgba(0, 0, 0, 0.12), 0 4px 8px rgba(0, 0, 0, 0.06);
-
-        color: var(--tohfa-neutral-900);
-        background: var(--tohfa-primary-pale);
-
-        /* Map onto tohfa-table's expected variable names so the shared
-           table inherits this exact palette. */
-        --tohfa-neutral-100: var(--tohfa-neutral-100);
-        --tohfa-neutral-300: var(--tohfa-neutral-300);
-        --tohfa-neutral-400: var(--tohfa-neutral-400);
-        --tohfa-neutral-600: var(--tohfa-neutral-600);
-        --tohfa-neutral-700: var(--tohfa-neutral-700);
-        --tohfa-on-surface: var(--tohfa-neutral-900);
-        --tohfa-surface-variant: var(--tohfa-neutral-50);
-        --tohfa-font-size-small: 12px;
-        --tohfa-font-size-body: 14px;
-        --tohfa-font-weight-semibold: 600;
-      }
-
-      /* =========================================================
-         PAGE HEADER
-         ========================================================= */
-      .page-header {
         display: flex;
-        align-items: flex-start;
-        justify-content: space-between;
-        gap: var(--tohfa-space-md);
-        margin-bottom: var(--tohfa-space-section);
+        flex-direction: column;
+        gap: var(--space-18);
+        font-family: var(--font);
+        color: var(--tohfa-ink);
       }
-      .page-header .heading-block {
-        display: flex;
-        align-items: center;
-        gap: var(--tohfa-space-md);
+      .icon {
+        font-size: var(--icon-btn);
       }
-      .page-header .badge-icon {
-        width: 48px;
-        height: 48px;
-        border-radius: var(--tohfa-radius-lg);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 22px;
-        
-        box-shadow: var(--tohfa-shadow-md);
-      }
-      .page-header h1 {
-        margin: 0;
-        font: var(--tohfa-h1);
-        letter-spacing: -0.01em;
-        color: var(--tohfa-neutral-950);
-      }
-      .page-header p {
-        margin: 2px 0 0 0;
-        font: var(--tohfa-body);
-        color: var(--tohfa-neutral-600);
-      }
-      .page-header .header-chip {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        padding: 6px 14px;
-        border-radius: var(--tohfa-radius-full);
-        background: var(--tohfa-primary-light);
-        color: var(--tohfa-primary-dark);
-        font: var(--tohfa-body-md);
+      .visually-hidden {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        overflow: hidden;
+        clip: rect(0 0 0 0);
         white-space: nowrap;
       }
 
-      /* =========================================================
-         KPI CARDS
-         ========================================================= */
-      .kpi-cards {
-        display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-        gap: var(--tohfa-space-md);
-        margin-bottom: var(--tohfa-space-section);
-      }
-      .kpi-card {
-        position: relative;
-        overflow: hidden;
-        background: var(--tohfa-white);
-        border: 1px solid var(--tohfa-neutral-300);
-        border-radius: var(--tohfa-radius-lg);
-        padding: var(--tohfa-space-card);
-        box-shadow: var(--tohfa-shadow-sm);
-        transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
-      }
-      .kpi-card::before {
-        content: '';
-        position: absolute;
-        inset: 0 0 auto 0;
-        height: 4px;
-        background: green;
-      }
-      .kpi-card:hover {
-        transform: translateY(-2px);
-        box-shadow: var(--tohfa-shadow-md);
-        border-color: var(--tohfa-neutral-400);
-      }
-      .kpi-card.accent-primary { --accent: linear-gradient(90deg, var(--tohfa-primary), var(--tohfa-primary-dark)); }
-      .kpi-card.accent-info { --accent: var(--tohfa-info); }
-      .kpi-card.accent-purple { --accent: var(--tohfa-purple); }
-      .kpi-card.accent-success { --accent: var(--tohfa-success); }
-
-      .kpi-top {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        margin-bottom: var(--tohfa-space-sm);
-      }
-      .kpi-label {
-        font: var(--tohfa-caption);
-        color: var(--tohfa-neutral-600);
-        text-transform: uppercase;
-        letter-spacing: 0.06em;
-      }
-      .kpi-icon {
-        width: 32px;
-        height: 32px;
-        border-radius: var(--tohfa-radius-md);
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        font-size: 15px;
-      }
-      .kpi-card.accent-primary .kpi-icon { background: var(--tohfa-primary-light); color: var(--tohfa-primary-dark); }
-      .kpi-card.accent-info .kpi-icon { background: var(--tohfa-info-light); color: var(--tohfa-info); }
-      .kpi-card.accent-purple .kpi-icon { background: var(--tohfa-purple-light); color: var(--tohfa-purple); }
-      .kpi-card.accent-success .kpi-icon { background: var(--tohfa-success-light); color: var(--tohfa-success); }
-
-      .kpi-value {
-        font: var(--tohfa-display);
-        font-size: 30px;
-        line-height: 1.15;
-        color: var(--tohfa-neutral-950);
-      }
-      .kpi-sub {
-        margin-top: 4px;
-        font: var(--tohfa-small);
-        color: var(--tohfa-neutral-500);
-      }
-
-      /* =========================================================
-         FILTER BAR
-         ========================================================= */
-      .filter-bar {
+      /* ---------- Header ---------- */
+      .page-head {
         display: flex;
         flex-wrap: wrap;
-        align-items: center;
-        gap: var(--tohfa-space-compact);
-        margin-bottom: var(--tohfa-space-md);
-        background: var(--tohfa-white);
-        border: 1px solid var(--tohfa-neutral-300);
-        padding: var(--tohfa-space-compact) var(--tohfa-space-md);
-        border-radius: var(--tohfa-radius-md);
-        box-shadow: var(--tohfa-shadow-sm);
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: var(--space-12);
       }
-      .filter-group {
+      .head-title {
         display: flex;
         align-items: center;
-        gap: var(--tohfa-space-sm);
+        gap: var(--space-12);
       }
-      .filter-group label {
-        font: var(--tohfa-body-md);
-        color: var(--tohfa-neutral-700);
+      .head-chip {
+        flex: none;
+        width: var(--tohfa-min-touch-target);
+        height: var(--tohfa-min-touch-target);
+        border-radius: var(--r-md);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-brown);
       }
-      .filter-select,
-      .search-input {
-        padding: 9px var(--tohfa-space-md, 12px);
-        border: 1.5px solid var(--tohfa-neutral-300, #e5e7eb);
-        border-radius: var(--tohfa-radius-sm, 6px);
-        font: var(--tohfa-font-size-body, 14px)/20px 'Manrope', sans-serif;
-        color: var(--tohfa-neutral-900, #1f2937);
-        background: var(--tohfa-white, #ffffff);
+      .head-chip .icon {
+        font-size: var(--icon-nav);
+      }
+      .page-title {
+        margin: 0 0 var(--space-4);
+        font-size: var(--fs-title);
+        font-weight: var(--fw-xbold);
+        line-height: 1.2;
+      }
+      .page-subtitle {
+        margin: 0;
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
+      }
+      .page-head .tohfa-btn {
+        min-height: var(--tohfa-min-touch-target);
+        border-radius: var(--tohfa-radius-button);
+      }
+
+      /* ---------- KPI tiles (tinted, as the design draws them) ---------- */
+      .kpis {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: var(--space-12);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .kpi {
+        display: flex;
+        align-items: flex-start;
+        gap: var(--space-10);
+        min-width: 0;
+        padding: var(--space-15) var(--space-16);
+        border-radius: var(--r-card);
+        border: 1px solid transparent;
+      }
+      .kpi .tohfa-kpi-chip {
+        flex: none;
+        background: transparent;
+      }
+      .kpi .tohfa-kpi-chip .icon {
+        font-size: var(--icon-nav);
+      }
+      .kpi-label {
+        display: block;
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+      }
+      .kpi-value {
+        display: block;
+        margin-top: var(--space-4);
+        font-size: var(--fs-kpi);
+        font-weight: var(--fw-xbold);
+        line-height: 1.1;
+      }
+      .kpi-total {
+        background: var(--ok-bg);
+        border-color: var(--ok-bd);
+      }
+      .kpi-total .tohfa-kpi-chip,
+      .kpi-total .kpi-value {
+        color: var(--ok);
+      }
+      .kpi-inventory {
+        background: var(--info-bg);
+        border-color: var(--info-bd);
+      }
+      .kpi-inventory .tohfa-kpi-chip,
+      .kpi-inventory .kpi-value {
+        color: var(--info);
+      }
+      .kpi-utilization {
+        background: var(--warn-bg);
+        border-color: var(--warn-bd);
+      }
+      .kpi-utilization .tohfa-kpi-chip,
+      .kpi-utilization .kpi-value {
+        color: var(--tohfa-amber-active);
+      }
+      .kpi-staff {
+        background: var(--purple-bg);
+        border-color: var(--purple-bd);
+      }
+      .kpi-staff .tohfa-kpi-chip,
+      .kpi-staff .kpi-value {
+        color: var(--purple);
+      }
+
+      /* ---------- Filters ---------- */
+      .filters {
+        display: grid;
+        grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.6fr);
+        gap: var(--space-12);
+        align-items: stretch;
+      }
+      .search {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .search .icon {
+        position: absolute;
+        left: var(--space-12);
+        color: var(--tohfa-muted);
+        font-size: var(--icon-input);
+        pointer-events: none;
+      }
+      .search .tohfa-input {
+        height: 100%;
+        min-height: var(--tohfa-min-touch-target);
+        padding-left: var(--space-32);
+        border-radius: var(--tohfa-radius-input);
+      }
+      .select-box {
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        min-height: var(--tohfa-min-touch-target);
+        padding: var(--space-6) var(--space-12);
+        background: var(--tohfa-surface);
+        border: var(--border-input);
+        border-radius: var(--tohfa-radius-input);
+      }
+      .select-box:focus-within {
+        border-color: var(--tohfa-amber);
+        box-shadow: var(--tohfa-focus-ring);
+      }
+      .select-box label {
+        font-size: var(--fs-badge);
+        font-weight: var(--fw-semi);
+        color: var(--tohfa-slate);
+      }
+      .select-box select {
+        width: 100%;
+        padding: 0;
+        border: none;
         outline: none;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease;
+        background: transparent;
+        font-family: var(--font);
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        cursor: pointer;
       }
-      .filter-select:hover,
-      .search-input:hover {
-        border-color: var(--tohfa-neutral-500);
-      }
-      .filter-select:focus,
-      .search-input:focus {
-        border-color: var(--tohfa-primary);
-        box-shadow: 0 0 0 3px rgba(47, 125, 50, 0.14);
-      }
-      .search-input {
-        width: 260px;
-      }
-      .filter-bar .result-count {
-        margin-left: auto;
-        font: var(--tohfa-small);
-        color: var(--tohfa-neutral-600);
+      .filters .refresh {
+        min-height: var(--tohfa-min-touch-target);
+        border-radius: var(--tohfa-radius-button);
+        font-size: var(--fs-cell);
       }
 
-      /* =========================================================
-         DATA TABLE CARD / LOADING
-         ========================================================= */
-      .data-table-card {
-        background: var(--tohfa-white);
-        border: 1px solid var(--tohfa-neutral-300);
-        border-radius: var(--tohfa-radius-lg);
-        overflow: hidden;
-        box-shadow: var(--tohfa-shadow-sm);
+      /* ---------- Table cells ---------- */
+      .wh {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-10);
       }
-      .empty-state {
-        text-align: center;
-        padding: var(--tohfa-space-lg);
-        color: var(--tohfa-neutral-600);
-        font: var(--tohfa-body);
-      }
-      .empty-state .spinner {
-        width: 20px;
-        height: 20px;
-        margin: 0 auto var(--tohfa-space-sm);
-        border: 3px solid var(--tohfa-primary-light);
-        border-top-color: var(--tohfa-primary);
-        border-radius: 50%;
-        animation: spin 0.8s linear infinite;
-      }
-      @keyframes spin {
-        to { transform: rotate(360deg); }
-      }
-
-      /* =========================================================
-         TABLE CELL CONTENT
-         ========================================================= */
-      .wh-code {
-        font-family: 'SFMono-Regular', Menlo, monospace;
-        font: var(--tohfa-small);
-        font-weight: 600;
-        color: var(--tohfa-primary-dark);
-        background: var(--tohfa-primary-light);
-        padding: 3px 8px;
-        border-radius: var(--tohfa-radius-sm);
-        letter-spacing: 0.02em;
+      .wh .tohfa-kpi-chip {
+        flex: none;
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-brown);
       }
       .wh-name {
-        font: var(--tohfa-body-md);
-        color: var(--tohfa-neutral-950);
+        display: block;
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        text-decoration: none;
       }
-      .wh-city {
+      a.wh-name:hover,
+      a.wh-name:focus-visible {
+        color: var(--tohfa-amber-active);
+        text-decoration: underline;
+      }
+      .wh-sub {
+        display: block;
+        font-size: var(--fs-badge);
+        color: var(--tohfa-slate);
+      }
+      .sno,
+      .inventory,
+      .staff-count {
+        font-weight: var(--fw-bold);
+      }
+      .location,
+      .staff {
         display: inline-flex;
         align-items: center;
-        gap: 4px;
-        font: var(--tohfa-body);
-        color: var(--tohfa-neutral-700);
+        gap: var(--space-4);
+        color: var(--tohfa-brown);
+        font-weight: var(--fw-semi);
       }
-      .wh-capacity {
-        font: var(--tohfa-body-md);
-        color: var(--tohfa-neutral-900);
+      .location .icon,
+      .staff .icon {
+        font-size: var(--icon-row-action);
+        color: var(--tohfa-slate);
       }
-      .wh-capacity .unit {
-        color: var(--tohfa-neutral-500);
-        font-weight: 400;
+      .util {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-4);
+        /* The design draws every bar on one fixed-width track, about three touch targets wide. */
+        width: calc(var(--tohfa-min-touch-target) * 3);
       }
-        .text-left {
-  text-align: left;
-  vertical-align: middle;
-  font-size:16px;
-}
-
-      .badge {
-        display: inline-flex;
-        align-items: center;
-        gap: 4px;
-        padding: 4px 12px;
-        border-radius: var(--tohfa-radius-full);
-        font: var(--tohfa-caption);
-        font-weight: 700;
-        text-transform: uppercase;
-        letter-spacing: 0.04em;
-        line-height: 1;
+      .util-value {
+        font-weight: var(--fw-xbold);
       }
-      .badge::before {
+      .bar {
+        height: var(--space-4);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-divider);
+        overflow: hidden;
+      }
+      .bar-fill {
+        display: block;
+        height: 100%;
+        border-radius: var(--r-pill);
+        background: var(--tohfa-amber);
+      }
+      .tone-ok .bar-fill {
+        background: var(--ok);
+      }
+      .tone-near .bar-fill {
+        background: var(--warn);
+      }
+      .tone-near .util-value {
+        color: var(--warn);
+      }
+      .muted-text {
+        color: var(--tohfa-muted);
+      }
+      .status::before {
         content: '';
-        width: 6px;
-        height: 6px;
-        border-radius: 50%;
+        width: var(--space-6);
+        height: var(--space-6);
+        margin-right: var(--space-4);
+        border-radius: var(--r-circle);
         background: currentColor;
       }
-      .badge.main {
-        background: var(--tohfa-info-light);
-        color: var(--tohfa-info);
+      .row-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
       }
-      .badge.sub {
-        background: var(--tohfa-purple-light);
-        color: var(--tohfa-purple);
+      .row-actions .tohfa-btn {
+        padding: var(--space-4) var(--space-10);
+        font-size: var(--fs-cap);
       }
-      .badge.active {
-        background: var(--tohfa-success-light);
-        color: var(--tohfa-success);
+      .row-actions .tohfa-btn .icon {
+        font-size: var(--icon-row-action);
+      }
+      .kebab {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: var(--space-4);
+        border: none;
+        border-radius: var(--r-xs);
+        background: transparent;
+        color: var(--tohfa-muted);
+        cursor: not-allowed;
+      }
+      .kebab .icon {
+        font-size: var(--icon-btn);
+      }
+
+      @media (max-width: 1200px) {
+        .kpis {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+        .filters {
+          grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+        }
       }
     `,
   ],
   template: `
-    <!-- Header -->
-    <div class="page-header">
-      <div class="heading-block">
-        <div class="badge-icon">🏬</div>
+    <header class="page-head">
+      <div class="head-title">
+        <span class="tohfa-kpi-chip head-chip" aria-hidden="true">
+          <span class="material-symbols-outlined icon">warehouse</span>
+        </span>
         <div>
-          <h1>Warehouse Hubs</h1>
-          <p>Fixed collection and regional distribution network across The Nilgiris.</p>
+          <h1 class="page-title">{{ S.TITLE }}</h1>
+          <p class="page-subtitle">{{ S.SUBTITLE }}</p>
         </div>
       </div>
-    </div>
+      <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" class="tohfa-btn tohfa-btn-primary">
+        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.ADD_WAREHOUSE }}
+      </a>
+    </header>
 
-    <!-- KPIs -->
-    <div class="kpi-cards">
-      <div class="kpi-card accent-primary">
-        <div class="kpi-top">
-          <span class="kpi-label">Total Warehouses</span>
-          <span class="kpi-icon">📦</span>
-        </div>
-        <div class="kpi-value">{{ warehouses().length }}</div>
-        <div class="kpi-sub">Across all hub types</div>
-      </div>
+    <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">{{ S.LOAD_ERROR }}</p>
+    <p class="tohfa-banner tohfa-banner-info" *ngIf="capacityPartial()" role="status">{{ S.CAPACITY_PARTIAL }}</p>
 
-      <div class="kpi-card accent-info">
-        <div class="kpi-top">
-          <span class="kpi-label">Main Central Hubs</span>
-          <span class="kpi-icon">🏢</span>
-        </div>
-        <div class="kpi-value">{{ countByType('MAIN') }}</div>
-        <div class="kpi-sub">Primary distribution points</div>
-      </div>
+    <ul class="kpis" [attr.aria-label]="S.KPI_REGION">
+      <li *ngFor="let k of kpis()" class="kpi" [ngClass]="'kpi-' + k.key">
+        <span class="tohfa-kpi-chip" aria-hidden="true">
+          <span class="material-symbols-outlined icon">{{ k.icon }}</span>
+        </span>
+        <span>
+          <span class="kpi-label">{{ k.label }}</span>
+          <span class="kpi-value">{{ k.value }}</span>
+        </span>
+      </li>
+    </ul>
 
-      <div class="kpi-card accent-purple">
-        <div class="kpi-top">
-          <span class="kpi-label">Sub Warehouse Hubs</span>
-          <span class="kpi-icon">🏗️</span>
-        </div>
-        <div class="kpi-value">{{ countByType('SUB') }}</div>
-        <div class="kpi-sub">Regional collection points</div>
-      </div>
-
-      <div class="kpi-card accent-success">
-        <div class="kpi-top">
-          <span class="kpi-label">Total Capacity</span>
-          <span class="kpi-icon">⚖️</span>
-        </div>
-        <div class="kpi-value">{{ totalCapacityKg() | number }}</div>
-        <div class="kpi-sub">kilograms combined</div>
-      </div>
-    </div>
-
-    <!-- Filters -->
-    <div class="filter-bar">
-      <div class="filter-group">
-        <label>Search</label>
+    <div class="filters">
+      <div class="search">
+        <span class="material-symbols-outlined icon" aria-hidden="true">search</span>
+        <label class="visually-hidden" for="wh-search">{{ S.SEARCH_LABEL }}</label>
         <input
-          type="text"
-          class="search-input"
-          placeholder="Filter by name or code..."
-          [ngModel]="searchQuery()"
-          (ngModelChange)="onSearchChange($event)"
+          id="wh-search"
+          type="search"
+          class="tohfa-input"
+          [placeholder]="S.SEARCH_PLACEHOLDER"
+          [ngModel]="query()"
+          (ngModelChange)="query.set($event); page.set(1)"
         />
       </div>
-      <div class="filter-group">
-        <label>Type</label>
-        <select
-          class="filter-select"
-          [ngModel]="selectedType()"
-          (ngModelChange)="onTypeChange($event)"
-        >
-          <option value="">All Types</option>
-          <option value="MAIN">MAIN Central Hub</option>
-          <option value="SUB">SUB Hub</option>
+      <div class="select-box">
+        <label for="wh-status">{{ S.STATUS_LABEL }}</label>
+        <select id="wh-status" [ngModel]="status()" (ngModelChange)="status.set($event); page.set(1)">
+          <option value="">{{ S.ALL_STATUSES }}</option>
+          <option value="ACTIVE">{{ S.ACTIVE }}</option>
+          <option value="INACTIVE">{{ S.INACTIVE }}</option>
         </select>
       </div>
-      <span class="result-count" *ngIf="!loading()">
-        {{ filteredWarehouses().length }} of {{ warehouses().length }} shown
-      </span>
-    </div>
-
-    <!-- Loading state -->
-    <div class="data-table-card" *ngIf="loading()">
-      <div class="empty-state">
-        <div class="spinner"></div>
-        Loading warehouses...
+      <div class="select-box">
+        <label for="wh-location">{{ S.LOCATION_LABEL }}</label>
+        <select id="wh-location" [ngModel]="location()" (ngModelChange)="location.set($event); page.set(1)">
+          <option value="">{{ S.ALL_LOCATIONS }}</option>
+          <option *ngFor="let city of locations()" [value]="city">{{ city }}</option>
+        </select>
       </div>
+      <button type="button" class="tohfa-btn tohfa-btn-outline-amber refresh" [disabled]="loading()" (click)="load()">
+        <span class="material-symbols-outlined icon" aria-hidden="true">refresh</span>{{ S.REFRESH }}
+      </button>
     </div>
 
-    <!-- Data Table -->
-    <tohfa-table
-      *ngIf="!loading()"
-      [rows]="filteredWarehouses()"
-      [colspan]="6"
-      emptyMessage="No warehouses found matching criteria."
+    <tohfa-data-table
+      [columns]="columns"
+      [headerTint]="true"
+      [iconPager]="true"
+      [alwaysShowPager]="true"
+      [rows]="pageRows()"
+      [total]="filtered().length"
+      [page]="page()"
+      [pageSize]="pageSize"
+      [footerLabel]="footer()"
+      [prevLabel]="S.PREV_PAGE"
+      [nextLabel]="S.NEXT_PAGE"
+      [emptyMessage]="loading() ? S.LOADING : S.EMPTY"
+      (pageChange)="page.set($event)"
     >
-      <ng-template #header>
-  <th class="text-left">Code</th>
-  <th class="text-left">Warehouse Name</th>
-  <th class="text-left">Type</th>
-  <th class="text-left">City / Location</th>
-  <th class="text-left">Capacity (kg)</th>
-  <th class="text-left">Status</th>
-</ng-template>
-
-      <ng-template #row let-wh>
-        <td><span class="wh-code">{{ wh.code }}</span></td>
-        <td><span class="wh-name">{{ wh.name }}</span></td>
-        <td>
-          <span class="badge" [class.main]="wh.type === 'MAIN'" [class.sub]="wh.type === 'SUB'">
-            {{ wh.type }}
+      <ng-template tohfaCell="sno" let-row><span class="sno">{{ row.sno }}</span></ng-template>
+      <ng-template tohfaCell="name" let-row>
+        <span class="wh">
+          <span class="tohfa-kpi-chip" aria-hidden="true">
+            <span class="material-symbols-outlined icon">warehouse</span>
           </span>
-        </td>
-        <td><span class="wh-city">📍 {{ wh.city || 'The Nilgiris' }}</span></td>
-        <td>
-          <span class="wh-capacity">
-            {{ wh.capacityKg ? (wh.capacityKg | number) : '—' }}
-            <span class="unit" *ngIf="wh.capacityKg">kg</span>
+          <span>
+            <a *ngIf="canView; else plainName" class="wh-name" [routerLink]="['/warehouses', row.id]">{{ row.name }}</a>
+            <ng-template #plainName><span class="wh-name">{{ row.name }}</span></ng-template>
+            <span class="wh-sub">{{ typeLabel(row.type) }}</span>
           </span>
-        </td>
-        <td>
-          <span class="badge active">Active</span>
-        </td>
+        </span>
       </ng-template>
-    </tohfa-table>
+      <ng-template tohfaCell="code" let-row>
+        <span class="tohfa-badge tohfa-badge-sm tohfa-badge-amber-tint">{{ row.code }}</span>
+      </ng-template>
+      <ng-template tohfaCell="city" let-row>
+        <span class="location" *ngIf="row.city; else noCity">
+          <span class="material-symbols-outlined icon" aria-hidden="true">location_on</span>{{ row.city }}
+        </span>
+        <ng-template #noCity><span class="muted-text">{{ S.DASH }}</span></ng-template>
+      </ng-template>
+      <ng-template tohfaCell="inventoryGrams" let-row>
+        <span [ngClass]="row.inventoryGrams === null ? 'muted-text' : 'inventory'">{{ kg(row.inventoryGrams) }}</span>
+      </ng-template>
+      <ng-template tohfaCell="utilization" let-row>
+        <span
+          *ngIf="row.utilization !== null; else notSet"
+          class="util"
+          [ngClass]="'tone-' + row.tone"
+          [attr.title]="row.tone === 'near' ? S.NEAR_FULL : null"
+        >
+          <span class="util-value">{{ pct(row.utilization) }}</span>
+          <span class="bar" aria-hidden="true"><span class="bar-fill" [style.width.%]="bar(row.utilization)"></span></span>
+        </span>
+        <ng-template #notSet><span class="muted-text">{{ S.NOT_SET }}</span></ng-template>
+      </ng-template>
+      <ng-template tohfaCell="staffCount" let-row>
+        <span class="staff" [attr.aria-label]="staffLabel(row.staffCount)">
+          <span class="material-symbols-outlined icon" aria-hidden="true">groups</span>
+          <span class="staff-count">{{ row.staffCount }}</span>
+        </span>
+      </ng-template>
+      <ng-template tohfaCell="isActive" let-row>
+        <span class="tohfa-badge tohfa-badge-sm status" [ngClass]="row.isActive ? 'tohfa-badge-success' : 'tohfa-badge-neutral'">
+          {{ row.isActive ? S.ACTIVE : S.INACTIVE }}
+        </span>
+      </ng-template>
+      <ng-template tohfaCell="id" let-row>
+        <span class="row-actions">
+          <a
+            *ngIf="canView"
+            class="tohfa-btn tohfa-btn-outline-amber"
+            [routerLink]="['/warehouses', row.id]"
+            [attr.aria-label]="S.viewWarehouse(asText(row.name))"
+          >
+            <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.VIEW }}
+          </a>
+          <a
+            *ngIf="canEdit"
+            class="tohfa-btn tohfa-btn-outline-amber"
+            [routerLink]="['/warehouses', row.id, 'edit']"
+            [attr.aria-label]="S.editWarehouse(asText(row.name))"
+          >
+            <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.EDIT }}
+          </a>
+          <button
+            type="button"
+            class="kebab"
+            aria-disabled="true"
+            [title]="S.MORE_UNAVAILABLE"
+            [attr.aria-label]="S.moreActions(asText(row.name))"
+          >
+            <span class="material-symbols-outlined icon" aria-hidden="true">more_vert</span>
+          </button>
+        </span>
+      </ng-template>
+    </tohfa-data-table>
   `,
 })
 export class WarehousesComponent implements OnInit {
   private readonly warehousesService = inject(WarehousesService);
+  private readonly rbac = inject(RbacService);
+  private readonly destroyRef = inject(DestroyRef);
+
+  readonly S = S;
+  readonly pageSize = PAGE_SIZE;
+
+  // UI gating only; every call is re-checked by the API's requirePermission.
+  /** Same code as the `/warehouses/new` route guard (no create-warehouse code exists, BR-23). */
+  readonly canAddWarehouse = this.rbac.canMutate('warehouse.capacity.set');
+  /** GET /warehouses/{id}'s code, the Warehouse Profile route's guard (row name and View). */
+  readonly canView = this.rbac.can('warehouse.own.view');
+  /** PATCH /warehouses/{id}'s code; the Edit button shows only to roles that could edit. */
+  readonly canEdit = this.rbac.canMutate('warehouse.profile.edit');
+  /** GET /warehouses/{id}/capacity's code (inventory and utilization). */
+  private readonly canViewCapacity = this.rbac.can('warehouse.own.view');
+
+  readonly columns: readonly Column[] = [
+    { key: 'sno', header: S.COL_NO },
+    { key: 'name', header: S.COL_NAME },
+    { key: 'code', header: S.COL_CODE },
+    { key: 'city', header: S.COL_LOCATION },
+    { key: 'inventoryGrams', header: S.COL_INVENTORY },
+    { key: 'utilization', header: S.COL_UTILIZATION },
+    { key: 'staffCount', header: S.COL_STAFF },
+    { key: 'isActive', header: S.COL_STATUS },
+    { key: 'id', header: S.COL_ACTIONS },
+  ];
 
   readonly warehouses = signal<WarehouseItem[]>([]);
-  readonly loading = signal<boolean>(true);
-  readonly searchQuery = signal<string>('');
-  readonly selectedType = signal<string>('');
+  readonly capacities = signal<ReadonlyMap<string, CapacityLike>>(new Map());
+  readonly loading = signal(false);
+  readonly loadError = signal(false);
+  readonly capacityPartial = signal(false);
+
+  readonly query = signal('');
+  readonly status = signal<StatusFilter>('');
+  readonly location = signal('');
+  readonly page = signal(1);
+
+  readonly rows = computed(() => toRows(this.warehouses(), this.capacities()));
+  readonly locations = computed(() => locationOptions(this.warehouses()));
+  readonly filtered = computed(() =>
+    filterRows(this.rows(), { query: this.query(), status: this.status(), location: this.location() }),
+  );
+  readonly pageRows = computed(() => paginate(this.filtered(), this.page(), PAGE_SIZE));
+
+  readonly footer = computed(() => {
+    const total = this.filtered().length;
+    const { first, last } = pageRange(total, this.page(), PAGE_SIZE);
+    return S.footer(first, last, total);
+  });
+
+  readonly kpis = computed((): Kpi[] => {
+    const s = summarize(this.filtered());
+    return [
+      { key: 'total', icon: 'warehouse', label: S.KPI_TOTAL, value: String(s.total) },
+      {
+        key: 'inventory',
+        icon: 'inventory_2',
+        label: S.KPI_INVENTORY,
+        value: s.inventoryGrams === null ? S.DASH : S.kg(formatKg(s.inventoryGrams)),
+      },
+      {
+        key: 'utilization',
+        icon: 'stacks',
+        label: S.KPI_UTILIZATION,
+        value: s.avgUtilization === null ? S.DASH : S.percent(formatPercent(s.avgUtilization)),
+      },
+      { key: 'staff', icon: 'groups', label: S.KPI_STAFF, value: String(s.staff) },
+    ];
+  });
 
   ngOnInit(): void {
-    this.loadWarehouses();
+    this.load();
   }
 
-  loadWarehouses(): void {
+  load(): void {
     this.loading.set(true);
-    this.warehousesService.list().subscribe({
-      next: (res) => {
-        this.warehouses.set(res.items);
-        this.loading.set(false);
-      },
-      error: (err) => {
-        console.error('Failed to load warehouses:', err);
-        this.loading.set(false);
-      },
-    });
+    this.loadError.set(false);
+    this.capacityPartial.set(false);
+    this.warehousesService
+      .list({ pageSize: LIST_LIMIT })
+      .pipe(
+        switchMap((res) => {
+          const ids = res.items.map((w) => w.id);
+          if (!this.canViewCapacity || ids.length === 0) {
+            return of({ items: res.items, capacities: [] as (CapacityLike | null)[] });
+          }
+          // Four fixed warehouses (BR-23), so at most four calls. One failure blanks only its row.
+          return forkJoin(
+            ids.map((id) => this.warehousesService.capacity(id).pipe(catchError(() => of(null)))),
+          ).pipe(map((capacities) => ({ items: res.items, capacities })));
+        }),
+        takeUntilDestroyed(this.destroyRef),
+      )
+      .subscribe({
+        next: ({ items, capacities }) => {
+          const byId = new Map<string, CapacityLike>();
+          for (const c of capacities) if (c !== null) byId.set(c.warehouseId, c);
+          this.warehouses.set(items);
+          this.capacities.set(byId);
+          this.capacityPartial.set(capacities.some((c) => c === null));
+          this.page.set(1);
+          this.loading.set(false);
+        },
+        error: () => {
+          this.loadError.set(true);
+          this.loading.set(false);
+        },
+      });
   }
 
-  countByType(type: 'MAIN' | 'SUB'): number {
-    return this.warehouses().filter((w) => w.type === type).length;
+  // The shared table hands templates `Row` (values typed `unknown`); these narrow them back.
+
+  typeLabel(type: unknown): string {
+    return type === 'MAIN' || type === 'SUB' ? S.TYPE[type as WarehouseListRow['type']] : '';
   }
 
-  totalCapacityKg(): number {
-    return this.warehouses().reduce((sum, w) => sum + (w.capacityKg || 0), 0);
+  kg(grams: unknown): string {
+    return typeof grams === 'number' ? S.kg(formatKg(grams)) : S.DASH;
   }
 
-  filteredWarehouses(): WarehouseItem[] {
-    const q = this.searchQuery().toLowerCase().trim();
-    const type = this.selectedType();
-
-    return this.warehouses().filter((w) => {
-      const matchQ = !q || w.name.toLowerCase().includes(q) || w.code.toLowerCase().includes(q);
-      const matchType = !type || w.type === type;
-      return matchQ && matchType;
-    });
+  pct(value: unknown): string {
+    return typeof value === 'number' ? S.percent(formatPercent(value)) : S.DASH;
   }
 
-  onSearchChange(val: string): void {
-    this.searchQuery.set(val);
+  bar(value: unknown): number {
+    return barWidth(typeof value === 'number' ? value : null);
   }
 
-  onTypeChange(val: string): void {
-    this.selectedType.set(val);
+  staffLabel(count: unknown): string {
+    return S.staffLabel(typeof count === 'number' ? count : 0);
+  }
+
+  /** Template rows are `unknown`-typed by the shared table; strings for aria labels. */
+  asText(value: unknown): string {
+    return typeof value === 'string' ? value : '';
   }
 }

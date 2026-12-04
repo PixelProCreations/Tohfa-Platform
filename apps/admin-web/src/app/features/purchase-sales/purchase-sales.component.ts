@@ -9163,6 +9163,6 @@ export class PurchaseSalesComponent implements OnInit {
   }
 
   openBillingInvoicesModal(): void {
-    this.navigateTo('invoice_detail');
+    void this.router.navigate(['/finance/invoices']);
   }
 }

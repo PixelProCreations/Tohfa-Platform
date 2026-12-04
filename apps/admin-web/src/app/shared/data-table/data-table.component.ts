@@ -49,6 +49,11 @@ export interface Column<T extends Row = Row> {
   /** Optional formatter; defaults to String(value). Use for Money and dates. */
   format?: (value: unknown, row: T) => string;
   align?: 'left' | 'right';
+  /**
+   * Optional CSS width (a token expression, e.g. `calc(var(--space-32) * 4)`). Only applied when
+   * the table sets `[fixedLayout]="true"`; other tables keep auto sizing.
+   */
+  width?: string;
 }
 
 /** Marks an `<ng-template>` as the cell renderer for the column whose key it names. */
@@ -59,6 +64,16 @@ export interface Column<T extends Row = Row> {
 export class DataTableCellDirective {
   @Input({ required: true }) tohfaCell = '';
   readonly template = inject<TemplateRef<{ $implicit: Row }>>(TemplateRef);
+}
+
+/** Marks an `<ng-template>` as the header renderer for the column whose key it names (e.g. a select-all checkbox). */
+@Directive({
+  selector: 'ng-template[tohfaHeader]',
+  standalone: true,
+})
+export class DataTableHeaderDirective {
+  @Input({ required: true }) tohfaHeader = '';
+  readonly template = inject<TemplateRef<unknown>>(TemplateRef);
 }
 
 @Component({
@@ -83,6 +98,21 @@ export class DataTableCellDirective {
       table {
         width: 100%;
         border-collapse: collapse;
+      }
+      /* Opt-in fixed layout: column widths come from Column.width, so every row lines up with the
+         header regardless of what each cell holds; overflowing text is clipped with an ellipsis. */
+      :host(.fixed-layout) table {
+        table-layout: fixed;
+      }
+      :host(.fixed-layout) th,
+      :host(.fixed-layout) td {
+        overflow: hidden;
+        text-overflow: ellipsis;
+        vertical-align: middle;
+      }
+      /* Long header labels wrap (e.g. "Customer Type / Channel") instead of being clipped. */
+      :host(.fixed-layout) th {
+        white-space: normal;
       }
       th,
       td {
@@ -181,6 +211,34 @@ export class DataTableCellDirective {
       :host(.embedded) td {
         padding: var(--space-10) var(--space-6);
       }
+      /* Tinted header row (inventory screens): amber-tint band instead of the page tone. */
+      :host(.header-tint) th {
+        background: var(--tohfa-amber-tint);
+        border-bottom-color: var(--tohfa-amber-border);
+      }
+      :host(.detached-footer) .footer {
+        padding: var(--space-14) 0 0;
+        border-top: none;
+        background: transparent;
+      }
+      /* Grouped footer: range on the left, actions + pager + end slot together on the right. */
+      :host(.grouped-footer) .footer {
+        justify-content: flex-end;
+      }
+      :host(.grouped-footer) .range {
+        margin-right: auto;
+      }
+      .pager .ellipsis {
+        color: var(--tohfa-slate);
+        font-size: var(--fs-dense);
+      }
+      .pager .material-symbols-outlined {
+        font-size: var(--icon-chevron);
+      }
+      .pager button.icon-btn {
+        padding: 0;
+      }
+
       :host(.embedded) th:first-child,
       :host(.embedded) td:first-child {
         padding-left: 0;
@@ -191,10 +249,16 @@ export class DataTableCellDirective {
     <div class="table-card">
       <div class="table-scroll">
         <table>
+          <colgroup *ngIf="fixedLayout">
+            <col *ngFor="let column of columns" [style.width]="column.width ?? null" />
+          </colgroup>
           <thead>
             <tr>
               <th *ngFor="let column of columns" [class.right]="column.align === 'right'">
-                {{ column.header }}
+                <ng-container *ngIf="headerTemplate(column.key) as htpl; else plainHeader">
+                  <ng-container *ngTemplateOutlet="htpl"></ng-container>
+                </ng-container>
+                <ng-template #plainHeader>{{ column.header }}</ng-template>
               </th>
             </tr>
           </thead>
@@ -214,10 +278,30 @@ export class DataTableCellDirective {
         </table>
       </div>
 
-      <div class="footer" *ngIf="showFooter">
+      <ng-container *ngIf="showFooter && !detachedFooter">
+        <ng-container *ngTemplateOutlet="footerTpl"></ng-container>
+      </ng-container>
+    </div>
+    <ng-container *ngIf="showFooter && detachedFooter">
+      <ng-container *ngTemplateOutlet="footerTpl"></ng-container>
+    </ng-container>
+
+    <ng-template #footerTpl>
+      <div class="footer">
         <span class="range">{{ footerLabel || rangeLabel }}</span>
-        <div class="pager" *ngIf="lastPage > 1">
-          <button type="button" [disabled]="page <= 1" (click)="goTo(page - 1)">{{ prevLabel }}</button>
+        <!-- Optional footer actions, e.g. <button tohfaTableFooter>…</button>, drawn before the pager. -->
+        <ng-content select="[tohfaTableFooter]"></ng-content>
+        <div class="pager" *ngIf="lastPage > 1 || alwaysShowPager">
+          <button
+            type="button"
+            [class.icon-btn]="iconPager"
+            [attr.aria-label]="iconPager ? prevLabel : null"
+            [disabled]="page <= 1"
+            (click)="goTo(page - 1)"
+          >
+            <span *ngIf="iconPager; else prevText" class="material-symbols-outlined" aria-hidden="true">chevron_left</span>
+            <ng-template #prevText>{{ prevLabel }}</ng-template>
+          </button>
           <button
             type="button"
             *ngFor="let p of pageWindow"
@@ -227,10 +311,25 @@ export class DataTableCellDirective {
           >
             {{ p }}
           </button>
-          <button type="button" [disabled]="page >= lastPage" (click)="goTo(page + 1)">{{ nextLabel }}</button>
+          <ng-container *ngIf="showLastPage">
+            <span class="ellipsis" *ngIf="lastPage - (pageWindow[pageWindow.length - 1] ?? 0) > 1" aria-hidden="true">…</span>
+            <button type="button" (click)="goTo(lastPage)">{{ lastPage }}</button>
+          </ng-container>
+          <button
+            type="button"
+            [class.icon-btn]="iconPager"
+            [attr.aria-label]="iconPager ? nextLabel : null"
+            [disabled]="page >= lastPage"
+            (click)="goTo(page + 1)"
+          >
+            <span *ngIf="iconPager; else nextText" class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+            <ng-template #nextText>{{ nextLabel }}</ng-template>
+          </button>
         </div>
+        <!-- Optional trailing controls, e.g. <select tohfaTableFooterEnd> (rows per page), after the pager. -->
+        <ng-content select="[tohfaTableFooterEnd]"></ng-content>
       </div>
-    </div>
+    </ng-template>
   `,
 })
 export class DataTableComponent {
@@ -249,10 +348,40 @@ export class DataTableComponent {
   @Input() nextLabel = 'Next';
   /** Drop the table's own card frame and use compact cells, for a table inside a card. */
   @Input() @HostBinding('class.embedded') embedded = false;
+  /** Amber-tint header band, as the inventory designs draw it. */
+  @Input() @HostBinding('class.header-tint') headerTint = false;
+  /** Chevron icons instead of the Previous / Next words (the labels become aria-labels). */
+  @Input() iconPager = false;
+  /** Keep the pager visible on a single page (the designs show `‹ 1 ›`). */
+  @Input() alwaysShowPager = false;
+  /**
+   * How many page buttons to show. Null keeps the default window (current page ± 1). Offset
+   * paging only: with cursor paging the window is still capped at the reachable next page.
+   */
+  @Input() pageWindowSize: number | null = null;
+  /** Render the range + pager below the table card, on the page background (Stock Overview design). */
+  @Input() @HostBinding('class.detached-footer') detachedFooter = false;
+  /** Keep footer actions, pager and trailing controls together on the right (Stock List design). */
+  @Input() @HostBinding('class.grouped-footer') groupedFooter = false;
+  /** `table-layout: fixed` with a `<colgroup>` built from each column's `width` (opt-in). */
+  @Input() @HostBinding('class.fixed-layout') fixedLayout = false;
 
   @Output() readonly pageChange = new EventEmitter<number>();
 
   @ContentChildren(DataTableCellDirective) cellTemplates?: QueryList<DataTableCellDirective>;
+  @ContentChildren(DataTableHeaderDirective) headerTemplates?: QueryList<DataTableHeaderDirective>;
+
+  /** Offset paging only: follow the page window with `…` and the last page (`1 2 3 4 5 … 36`). */
+  @Input() ellipsisPager = false;
+
+  get showLastPage(): boolean {
+    const shownLast = this.pageWindow[this.pageWindow.length - 1] ?? 0;
+    return this.ellipsisPager && this.total !== null && shownLast < this.lastPage;
+  }
+
+  headerTemplate(key: string): TemplateRef<unknown> | null {
+    return this.headerTemplates?.find((h) => h.tohfaHeader === key)?.template ?? null;
+  }
 
   get lastPage(): number {
     if (this.total === null) return this.hasMore ? this.page + 1 : this.page;
@@ -260,13 +389,18 @@ export class DataTableComponent {
   }
 
   get showFooter(): boolean {
-    return this.lastPage > 1 || this.footerLabel !== '';
+    return this.lastPage > 1 || this.footerLabel !== '' || this.alwaysShowPager;
   }
 
   /** The current page and its neighbours — every page in it is reachable in either paging mode. */
   get pageWindow(): number[] {
-    const first = Math.max(1, this.page - 1);
-    const last = Math.min(this.lastPage, this.page + 1);
+    let first = Math.max(1, this.page - 1);
+    let last = Math.min(this.lastPage, this.page + 1);
+    if (this.pageWindowSize !== null && this.pageWindowSize > 0) {
+      // A window of N pages centred on the current one, slid back inside 1..lastPage.
+      first = Math.max(1, Math.min(this.page - Math.floor(this.pageWindowSize / 2), this.lastPage - this.pageWindowSize + 1));
+      last = Math.min(this.lastPage, first + this.pageWindowSize - 1);
+    }
     const pages: number[] = [];
     for (let p = first; p <= last; p++) pages.push(p);
     return pages;

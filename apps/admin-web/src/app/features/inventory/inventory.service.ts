@@ -1,6 +1,7 @@
 import { HttpClient, HttpParams } from '@angular/common/http';
 import { inject, Injectable } from '@angular/core';
 import type { Observable } from 'rxjs';
+import type { AllocationConfigLike, AllocationConfigUpdateBody } from './allocation-split.logic';
 
 export type StockMovementType =
   | 'RECEIPT'
@@ -111,6 +112,99 @@ export interface Warehouse {
   isMarketDayVenue?: boolean;
 }
 
+/** `InventoryOverview` (GET /admin/inventory/overview, BR-116 / BR-165). Quantities are kg strings. */
+export interface InventoryOverview {
+  warehouses: { warehouseId: string; name: string; availableQtyKg: string }[];
+  nearExpiryBatchCount: number | null;
+  /** Null when `system_config.low_stock_threshold_kg` is missing or unusable. */
+  lowStockCount: number | null;
+  criticalStockCount: number | null;
+  pendingAdjustmentCount: number;
+  unreconciledVerificationCount: number;
+  varianceUnreconciledVerificationCount: number;
+  thresholds: {
+    nearExpiryDays: number | null;
+    lowStockThresholdKg: string | null;
+    criticalStockThresholdKg: string | null;
+  };
+}
+
+/** `WarehouseCapacity` (GET /warehouses/{id}/capacity, BR-66 / BR-131). */
+export interface WarehouseCapacity {
+  warehouseId: string;
+  capacityKg: string | null;
+  usedKg: string;
+  availableKg: string | null;
+  utilizationPercent: number | null;
+  thresholdPercent: number | null;
+}
+
+export type TransferStatus = 'PENDING_APPROVAL' | 'IN_TRANSIT' | 'RECEIVED' | 'CANCELLED';
+
+/**
+ * `StockLedgerEntry` exactly as docs/openapi.yaml names it (`txnType`, `qtyDeltaKg`, `performedAt`,
+ * `createdByName`). The older `StockLedgerEntry` interface above keeps the legacy field names the
+ * stock-ledger list still reads.
+ */
+export interface LedgerRow {
+  id: string;
+  batchId: string;
+  warehouseId: string;
+  txnType: string;
+  qtyDeltaKg: string;
+  balanceAfterKg: string;
+  refType?: string | null;
+  refId?: string | null;
+  performedBy?: string | null;
+  performedAt: string;
+  remarks?: string | null;
+  createdByName?: string | null;
+  approvedByName?: string | null;
+}
+
+/** The `CropMaster` fields the crop screens read (GET /admin/crop-master, `admin.crop_taxonomy.manage`). */
+export interface CropMasterRow {
+  id: string;
+  code: string;
+  name: string;
+  categoryId: string;
+  defaultUnit: string;
+  description: string | null;
+  isActive: boolean;
+  createdByName?: string | null;
+  updatedAt: string;
+}
+
+/** `Category` (GET /catalog/categories, public). `crop_master.category_id` references the same table. */
+export interface CatalogCategory {
+  id: string;
+  name: string;
+  slug: string;
+}
+
+/** `StockVerification` (docs/openapi.yaml, BR-107): the fields the Verify tab reads. */
+export interface StockVerification {
+  id: string;
+  warehouseId: string;
+  batchId: string;
+  batchCode: string;
+  cropId: string;
+  grade: string;
+  systemQtyKg: string;
+  countedQtyKg: string;
+  varianceKg: string;
+  status: string;
+  verifiedAt: string;
+  adjustmentStatus: 'PENDING' | 'APPROVED' | 'REJECTED' | null;
+}
+
+export interface StockVerificationList {
+  items: StockVerification[];
+  page: number;
+  pageSize: number;
+  total: number;
+}
+
 export interface StockLedgerFilters {
   warehouseId?: string | undefined;
   batchId?: string | undefined;
@@ -186,6 +280,73 @@ export class AdminInventoryService {
 
   listWarehouses(): Observable<{ items: Warehouse[] }> {
     return this.http.get<{ items: Warehouse[] }>('/v1/warehouses');
+  }
+
+  /** `inventory.batch.view`; figures are confined to the caller's warehouse scope server-side. */
+  getOverview(): Observable<InventoryOverview> {
+    return this.http.get<InventoryOverview>('/v1/admin/inventory/overview');
+  }
+
+  /** `warehouse.own.view`; a Sub Warehouse Admin gets 404 for any warehouse but its own. */
+  getWarehouseCapacity(warehouseId: string): Observable<WarehouseCapacity> {
+    return this.http.get<WarehouseCapacity>(`/v1/warehouses/${warehouseId}/capacity`);
+  }
+
+  /** `transfer.inter_warehouse.view`; reads one row only, for the offset-paged `total`. */
+  countTransfers(status: TransferStatus): Observable<{ total: number }> {
+    const params = new HttpParams().set('status', status).set('pageSize', '1');
+    return this.http.get<{ total: number }>('/v1/warehouse-transfers', { params });
+  }
+
+  /**
+   * `inventory.stock_ledger.view_own`, spec parameter names (`batchId`, `from`). The ledger has no
+   * `cropId` filter, so a crop's history is read one batch at a time (spec gap, see crop-detail).
+   */
+  listBatchLedger(batchId: string, opts: { from?: string | null; limit?: number } = {}): Observable<{ items: LedgerRow[] }> {
+    let params = new HttpParams().set('batchId', batchId);
+    if (opts.from) params = params.set('from', opts.from);
+    if (opts.limit) params = params.set('limit', String(opts.limit));
+    return this.http.get<{ items: LedgerRow[] }>('/v1/admin/stock-ledger', { params });
+  }
+
+  /** `admin.crop_taxonomy.manage` only; callers check `can()` first. */
+  listCropMaster(): Observable<{ items: CropMasterRow[] }> {
+    return this.http.get<{ items: CropMasterRow[] }>('/v1/admin/crop-master');
+  }
+
+  /** Public category tree; names the `categoryId` of a crop-master row. */
+  listCategories(): Observable<{ items: CatalogCategory[] }> {
+    return this.http.get<{ items: CatalogCategory[] }>('/v1/catalog/categories');
+  }
+
+  /**
+   * `GET /admin/allocation-config` (`allocation.channel_percentage.set`, Super Admin only; BR-148,
+   * BR-166). Resolves the most specific of warehouse + crop + grade, falling back to the default.
+   */
+  getAllocationConfig(dims: { warehouseId?: string | null; cropId?: string | null; grade?: string | null } = {}): Observable<AllocationConfigLike> {
+    let params = new HttpParams();
+    if (dims.warehouseId) params = params.set('warehouseId', dims.warehouseId);
+    if (dims.cropId) params = params.set('cropId', dims.cropId);
+    if (dims.grade) params = params.set('grade', dims.grade);
+    return this.http.get<AllocationConfigLike>('/v1/admin/allocation-config', { params });
+  }
+
+  /**
+   * `PATCH /admin/allocation-config` (`allocation.channel_percentage.set`; BR-12, BR-166). The
+   * Idempotency-Key is per call: a retried click is a new intent, a replayed request is not.
+   */
+  updateAllocationConfig(body: AllocationConfigUpdateBody): Observable<AllocationConfigLike> {
+    return this.http.patch<AllocationConfigLike>('/v1/admin/allocation-config', body, {
+      headers: { 'Idempotency-Key': crypto.randomUUID() },
+    });
+  }
+
+  /** `GET /admin/stock-verifications` (`inventory.stock_verification.perform`; BR-107). */
+  listStockVerifications(opts: { page?: number; pageSize?: number } = {}): Observable<StockVerificationList> {
+    let params = new HttpParams();
+    if (opts.page) params = params.set('page', String(opts.page));
+    if (opts.pageSize) params = params.set('pageSize', String(opts.pageSize));
+    return this.http.get<StockVerificationList>('/v1/admin/stock-verifications', { params });
   }
 
   getSystemConfig(key: string): Observable<{ key: string; value: number | string | boolean | null }> {
