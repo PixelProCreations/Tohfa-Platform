@@ -23,6 +23,9 @@ import { CropRecordDetailScreen } from './CropRecordDetailScreen';
 import { HarvestForecastInsightsScreen } from './HarvestForecastInsightsScreen';
 import { CropHistoryRecordsScreen } from './CropHistoryRecordsScreen';
 import { ProduceControlFiltersModal } from './ProduceControlFiltersModal';
+import { useProduceFilterOptions } from '../../api/produceHooks';
+import { useFarmerList } from '../../api/farmerHooks';
+import type { ProduceRecordSummaryDto } from '../../api/w5ProduceRecords';
 
 export type ProduceControlSubScreen =
   | 'calendar'
@@ -45,6 +48,7 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
   const [activeSubScreen, setActiveSubScreen] = useState<ProduceControlSubScreen>(initialScreen);
   const [selectedCropItem, setSelectedCropItem] = useState<CropTypeItem | undefined>(undefined);
   const [_selectedRecordId, setSelectedRecordId] = useState<string | undefined>(undefined);
+  const [selectedRecord, setSelectedRecord] = useState<ProduceRecordSummaryDto | undefined>(undefined);
   const [detailOriginScreen, setDetailOriginScreen] = useState<'zoneBreakdown' | 'cropHistory'>('zoneBreakdown');
 
   // Filters Modal State
@@ -54,6 +58,19 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
   const [selectedCrop, setSelectedCrop] = useState('All');
   const [selectedSeason, setSelectedSeason] = useState('All');
   const [selectedGrowthStage, setSelectedGrowthStage] = useState('All');
+
+  // Picker sources for the filters modal. filter-options carries zones and crops only; farmers come
+  // from the directory, which has its own permission, so without it the farmer picker stays empty.
+  const canViewProduce = can('produce.calendar.view_consolidated');
+  const filterOptions = useProduceFilterOptions({ enabled: canViewProduce });
+  const farmerList = useFarmerList(undefined, {}, { enabled: canViewProduce && can('farmer.profile.view_all') });
+  const modalZones = (filterOptions.data?.zones ?? []).map((z) => ({ id: z.id, name: z.name }));
+  const modalCrops = (filterOptions.data?.crops ?? []).map((c) => ({ id: c.id, name: c.name }));
+  const modalFarmers = farmerList.items.map((f) => ({ id: f.id, name: f.name }));
+
+  const filterFarmerId = selectedFarmer === 'All' ? undefined : selectedFarmer;
+  const filterZoneId = selectedZone === 'All' ? undefined : selectedZone;
+  const filterCropId = selectedCrop === 'All' ? undefined : selectedCrop;
 
   // Crop Data returns to the tab it was left on.
   const [cropDataSegment, setCropDataSegment] = useState<CropDataSegment>('crop_types');
@@ -113,15 +130,22 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
       <>
         <ZoneCropBreakdownScreen
           can={can}
+          farmerId={filterFarmerId}
+          zoneId={filterZoneId}
+          cropId={filterCropId}
           onBack={backToCalendar}
           onOpenFilters={() => setShowFiltersModal(true)}
-          onSelectCropRecord={(recordId) => {
+          onSelectCropRecord={(recordId, record) => {
             setSelectedRecordId(recordId);
+            setSelectedRecord(record);
             setDetailOriginScreen('zoneBreakdown');
             setActiveSubScreen('cropDetail');
           }}
         />
         <ProduceControlFiltersModal
+          zones={modalZones}
+          crops={modalCrops}
+          farmers={modalFarmers}
           visible={showFiltersModal}
           onClose={() => setShowFiltersModal(false)}
           selectedFarmer={selectedFarmer}
@@ -142,6 +166,20 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
   if (activeSubScreen === 'cropDetail') {
     return (
       <CropRecordDetailScreen
+        recordId={_selectedRecordId}
+        record={selectedRecord ? {
+          recordId: selectedRecord.id,
+          cropName: selectedRecord.crop.name,
+          farmerName: selectedRecord.farmer.name,
+          farmerId: selectedRecord.farmer.tohfaFarmerId,
+          category: undefined, // not on the DTO
+          zone: selectedRecord.zone?.name,
+          plot: selectedRecord.plot.name,
+          plantingDate: selectedRecord.plantedOn ?? undefined,
+          expectedHarvest: selectedRecord.expectedHarvestOn ?? undefined,
+          stage: undefined, // not on the DTO
+          lastUpdated: selectedRecord.updatedAt ?? undefined,
+        } : undefined}
         onBack={() => setActiveSubScreen(detailOriginScreen)}
       />
     );
@@ -153,8 +191,14 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
         <HarvestForecastInsightsScreen
           onBack={backToCalendar}
           onOpenFilters={() => setShowFiltersModal(true)}
+          farmerId={filterFarmerId}
+          zoneId={filterZoneId}
+          cropId={filterCropId}
         />
         <ProduceControlFiltersModal
+          zones={modalZones}
+          crops={modalCrops}
+          farmers={modalFarmers}
           visible={showFiltersModal}
           onClose={() => setShowFiltersModal(false)}
           selectedFarmer={selectedFarmer}
@@ -177,15 +221,22 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
       <>
         <CropHistoryRecordsScreen
           can={can}
+          farmerId={filterFarmerId}
+          zoneId={filterZoneId}
+          cropId={filterCropId}
           onBack={backToCalendar}
           onOpenFilters={() => setShowFiltersModal(true)}
-          onSelectCropRecord={(recordId) => {
+          onSelectCropRecord={(recordId, record) => {
             setSelectedRecordId(recordId);
+            setSelectedRecord(record);
             setDetailOriginScreen('cropHistory');
             setActiveSubScreen('cropDetail');
           }}
         />
         <ProduceControlFiltersModal
+          zones={modalZones}
+          crops={modalCrops}
+          farmers={modalFarmers}
           visible={showFiltersModal}
           onClose={() => setShowFiltersModal(false)}
           selectedFarmer={selectedFarmer}
@@ -214,6 +265,9 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
         onOpenCropHistory={() => setActiveSubScreen('cropHistory')}
       />
       <ProduceControlFiltersModal
+          zones={modalZones}
+          crops={modalCrops}
+          farmers={modalFarmers}
         visible={showFiltersModal}
         onClose={() => setShowFiltersModal(false)}
         selectedFarmer={selectedFarmer}

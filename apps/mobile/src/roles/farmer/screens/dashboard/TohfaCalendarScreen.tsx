@@ -10,7 +10,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { EmptyState, ModalSafeArea, SafeAreaView } from '@tohfa/mobile-ui';
+import { EmptyState, ModalSafeArea, SafeAreaView, SkeletonScreen } from '@tohfa/mobile-ui';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { t, type TranslationKey } from '../../../../i18n/farmer';
 import { authPalette as P, colors, radius, spacing, typography } from '../../theme';
@@ -232,9 +232,12 @@ export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight }:
   const renderSummary = (): React.JSX.Element => {
     if (community.state === 'loading') {
       return (
-        <View style={styles.stateCard}>
-          <ActivityIndicator testID="tohfaCalendar.loading" color={colors.brandGreen} />
-          <Text style={styles.stateText}>{t('farmer.common.loading')}</Text>
+        <View testID="tohfaCalendar.loading" style={styles.stateCard}>
+          <SkeletonScreen
+            variant="list"
+            screenName="TohfaCalendarScreen"
+            label={t('farmer.common.loading')}
+          />
         </View>
       );
     }

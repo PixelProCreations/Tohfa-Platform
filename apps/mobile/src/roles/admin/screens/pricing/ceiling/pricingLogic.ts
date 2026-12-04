@@ -22,6 +22,8 @@ import { formatAdminDay } from '../../../utils/datetime';
 
 export const FAIR_PRICE_VIEW = 'pricing.fair_price.view';
 export const RETAIL_PRICE_VIEW = 'pricing.retail_price.view';
+export const FAIR_PRICE_SET = 'pricing.fair_price.set';
+export const FAIR_PRICE_BULK_UPDATE = 'pricing.fair_price.bulk_update';
 
 export interface PricingAccess {
   canViewFair: boolean;
@@ -29,8 +31,84 @@ export interface PricingAccess {
 }
 
 export function pricingAccess(can: Can | undefined): PricingAccess {
-  if (can === undefined) return { canViewFair: false, canViewRetail: false };
-  return { canViewFair: can(FAIR_PRICE_VIEW), canViewRetail: can(RETAIL_PRICE_VIEW) };
+  if (can === undefined) {
+    return { canViewFair: false, canViewRetail: false };
+  }
+  return {
+    canViewFair: can(FAIR_PRICE_VIEW),
+    canViewRetail: can(RETAIL_PRICE_VIEW),
+  };
+}
+
+export interface PricingWriteAccess {
+  canSetFair: boolean;
+  canBulkUpdate: boolean;
+}
+
+export function pricingWriteAccess(can: Can | undefined): PricingWriteAccess {
+  if (can === undefined) return { canSetFair: false, canBulkUpdate: false };
+  return {
+    canSetFair: can(FAIR_PRICE_SET),
+    canBulkUpdate: can(FAIR_PRICE_BULK_UPDATE),
+  };
+}
+
+/** Selection handed off when editing an existing fair-price ceiling. */
+export interface CeilingEditSelection {
+  cropId: string;
+  cropName: string | null;
+  grade: PricingGrade;
+  ceilingPrice: Money | null;
+  frequency: FairPriceFrequency | null;
+}
+
+export function toCeilingEditSelection(
+  row: Pick<FairPriceRowView, 'cropId' | 'cropName' | 'grade' | 'ceilingPrice' | 'frequency'>,
+): CeilingEditSelection {
+  return {
+    cropId: row.cropId,
+    cropName: row.cropName,
+    grade: row.grade,
+    ceilingPrice: row.ceilingPrice,
+    frequency: row.frequency,
+  };
+}
+
+export interface GroupedCropCeiling {
+  cropId: string;
+  cropName: string | null;
+  primaryRow: FairPriceRowView;
+  grade1: FairPriceRowView | null;
+  grade2: FairPriceRowView | null;
+  grade3: FairPriceRowView | null;
+  frequency: FairPriceFrequency | null;
+}
+
+/** Group loaded ceiling rows by crop for the multi-grade Super Admin cards. */
+export function groupCeilingRowsByCrop(rows: readonly FairPriceRowView[]): GroupedCropCeiling[] {
+  const byCrop = new Map<string, FairPriceRowView[]>();
+  for (const row of rows) {
+    const existing = byCrop.get(row.cropId);
+    if (existing) existing.push(row);
+    else byCrop.set(row.cropId, [row]);
+  }
+  const groups: GroupedCropCeiling[] = [];
+  for (const [cropId, cropRows] of byCrop) {
+    const grade1 = cropRows.find((r) => r.grade === 'GRADE_1') ?? null;
+    const grade2 = cropRows.find((r) => r.grade === 'GRADE_2') ?? null;
+    const grade3 = cropRows.find((r) => r.grade === 'GRADE_3') ?? null;
+    const primaryRow = grade1 ?? cropRows[0]!;
+    groups.push({
+      cropId,
+      cropName: primaryRow.cropName,
+      primaryRow,
+      grade1,
+      grade2,
+      grade3,
+      frequency: primaryRow.frequency,
+    });
+  }
+  return groups;
 }
 
 /** What a ceiling row's History action hands to the history screen. */

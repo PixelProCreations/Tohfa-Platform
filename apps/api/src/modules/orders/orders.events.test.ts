@@ -99,6 +99,7 @@ describe('BR-163: fulfilment publishes dispatched / delivered after commit', () 
         status: state.status,
         fulfillmentType,
         warehouseId: 'wh',
+        deliveryDate: '2026-11-30',
         items: [],
       })),
       getOrderDeliveryOtpHolder: vi.fn(async () => ({
@@ -109,6 +110,7 @@ describe('BR-163: fulfilment publishes dispatched / delivered after commit', () 
         otpAttempts: 0,
         customerId: newId(),
         warehouseId: 'wh',
+        deliveryDate: '2026-11-30',
       })),
       getMaxOtpAttempts: vi.fn(async () => 3),
       incrementOtpAttempts: vi.fn(async () => 1),
@@ -117,7 +119,7 @@ describe('BR-163: fulfilment publishes dispatched / delivered after commit', () 
         return 1;
       }),
     } as unknown as FulfilmentRepo;
-    const tx = { query: vi.fn(async () => ({ rows: [{ id: newId() }], rowCount: 1 })) } as unknown as Executor;
+    const tx = { query: vi.fn(async () => ({ rows: [{ id: newId(), is_active: true }], rowCount: 1 })) } as unknown as Executor;
     const sent: string[] = [];
     const events: OrderEventPublisher = { publish: vi.fn(async (name) => void sent.push(name)) };
     const service = createFulfilmentService({
@@ -132,8 +134,9 @@ describe('BR-163: fulfilment publishes dispatched / delivered after commit', () 
 
   it('BR-163: dispatching a delivery order publishes order.dispatched once, not on replay', async () => {
     const h = harness('PACKED', 'DELIVERY');
-    await h.service.dispatchOrder(actor, scope, h.orderId, {}, 'k1');
-    await h.service.dispatchOrder(actor, scope, h.orderId, {}, 'k1');
+    const dpId = newId();
+    await h.service.dispatchOrder(actor, scope, h.orderId, { deliveryPartnerId: dpId }, 'k1');
+    await h.service.dispatchOrder(actor, scope, h.orderId, { deliveryPartnerId: dpId }, 'k1');
     expect(h.sent).toEqual(['order.dispatched']);
   });
 

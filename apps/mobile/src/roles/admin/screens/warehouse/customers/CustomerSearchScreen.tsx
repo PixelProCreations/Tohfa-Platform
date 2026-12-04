@@ -10,10 +10,12 @@
  * (GET /admin/sales/customers/lookup, sales.sale.create) and this screen only
  * draws it: the search box, the server's matches (masked mobile as sent,
  * BR-92g) and the loading / error / no-match states. No sample rows, recent
- * searches or scanner stub are shown then. Without `live` the old sample
- * search remains for hosts not yet moved to the wallet flow.
+ * searches or scanner stub are shown then. Without `live` the screen reads the
+ * server customer list instead (GET /admin/customers, customer.list.view, the
+ * same search the Customers list uses): loading, error and empty states, no
+ * sample rows.
  */
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Platform,
   ScrollView,
@@ -26,14 +28,47 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
 import { CustomerWalletScreen } from '../wallet-cashtopup/CustomerWalletScreen';
-import { CUSTOMER_WALLET_TRANSACTIONS } from '../wallet-cashtopup/fixtures';
 import { LOOKUP_NO_MATCH_KEY, type LookupView, type TopUpCustomer } from '../wallet-cashtopup/mappers';
+import { useAdminQuery } from '../../../api/hooks';
+import { adminKeys } from '../../../api/queryKeys';
+import type { WalletTransactionDto } from '../../../api/customers';
+import { listAdminWalletTransactions, type AdminWalletTransactionItemDto } from '../../../api/walletAdmin';
 import { t } from '../../../i18n';
 import { formatPaise } from '../../../money/paise';
 import { adminColors, adminType, adminRadius, adminSpacing } from '../../../theme';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import type { WarehouseScreenBaseProps } from '../finance-expenses';
-import type { CustomerSearchItem } from './types';
+import { customerIdParam, customerSearchQuery, toWalletScreenTransaction, toWalletTxnRow } from './mappers';
+import type { CustomerRow, CustomerSearchItem } from './types';
+import { useCustomerList } from './useCustomersData';
+
+/** Newest ledger rows shown in the customer wallet's history (server max is 100). */
+const WALLET_HISTORY_LIMIT = 50;
+
+/** Pause after the last keystroke before the list is searched (same as the Customers list). */
+const SEARCH_DEBOUNCE_MS = 300;
+
+/**
+ * The admin ledger row as the per-customer ledger row the shared mapper takes. The fields the mapper
+ * reads are identical; the admin endpoint also returns TRANSFER_OUT, which the mapper's type table
+ * does not list and shows as the 'unknown' label rather than failing.
+ */
+function toLedgerRowDto(item: AdminWalletTransactionItemDto): WalletTransactionDto {
+  return {
+    id: item.id,
+    walletId: item.walletId,
+    txnType: item.txnType as WalletTransactionDto['txnType'],
+    amount: item.amount as WalletTransactionDto['amount'],
+    balanceAfter: item.balanceAfter as WalletTransactionDto['balanceAfter'],
+    refType: item.refType,
+    refId: item.refId,
+    fiscalCashTag: item.fiscalCashTag,
+    warehouseId: item.warehouseId,
+    performedBy: item.performedBy,
+    performedAt: item.performedAt,
+    remarks: item.remarks,
+  };
+}
 
 function ArrowBackIcon({ size = 22, color = adminColors.onBrand }: { size?: number; color?: string }) {
   return (
@@ -152,15 +187,98 @@ function LiveLookupBody({ can, live }: { can: WarehouseScreenBaseProps['can']; l
   );
 }
 
-const RECENT_SEARCHES = ['Rajesh Kumar', 'CUS-00192', 'XXXXX12345'];
+/**
+ * A listed customer as the search row. The list carries no wallet balance, so `balance` is empty
+ * and the row shows none (never a made-up figure). `id` is the uuid, the only key the API looks a
+ * customer up by; `phone` is the masked mobile exactly as the server sent it (BR-92).
+ */
+function toSearchItem(row: CustomerRow): CustomerSearchItem {
+  return { name: row.name, code: row.code, id: row.id, phone: row.mobileMasked, balance: '', status: row.statusLabel };
+}
 
-const SEARCH_DATABASE: CustomerSearchItem[] = [
-  { name: 'Rajesh Kumar', code: 'CUS-00291', id: 'CUS-00291', phone: '+91 98765 43210', balance: '₹4,500', status: 'Active' },
-  { name: 'Priya Stores', code: 'CUS-00152', id: 'CUS-00152', phone: '+91 98451 12345', balance: '₹2,100', status: 'Active' },
-  { name: 'Ganesh K.', code: 'CUS-00087', id: 'CUS-00087', phone: '+91 99887 76655', balance: '₹620', status: 'Inactive' },
-  { name: 'Ramesh Patel', code: 'CUS-00192', id: 'CUS-00192', phone: '+91 98111 12345', balance: '₹1,250', status: 'Active' },
-  { name: 'Anand Kumar', code: 'CUS-00188', id: 'CUS-00188', phone: '+91 97123 67890', balance: '₹850', status: 'Active' },
-];
+/** The non-live body: the search box and the server's customer list with its states. */
+function CustomerListBody({
+  scope,
+  onPress,
+}: {
+  scope: WarehouseScreenBaseProps['scope'];
+  onPress: (customer: CustomerSearchItem) => void;
+}) {
+  const [query, setQuery] = useState('');
+  const [debounced, setDebounced] = useState<string | undefined>(undefined);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(customerSearchQuery(query)), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [query]);
+  const list = useCustomerList(scope.warehouseId, debounced);
+  const hasQuery = debounced !== undefined;
+
+  return (
+    <ScrollView
+      style={styles.scroll}
+      contentContainerStyle={styles.scrollContent}
+      keyboardShouldPersistTaps="handled"
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={styles.searchBarContainer}>
+        <SearchIcon size={18} color={adminColors.muted} />
+        <TextInput
+          style={styles.searchInput}
+          placeholder="Search Customer ID or mobile number"
+          placeholderTextColor={adminColors.placeholder}
+          value={query}
+          onChangeText={setQuery}
+          autoFocus={true}
+          autoCorrect={false}
+          clearButtonMode="while-editing"
+        />
+      </View>
+
+      {/* Read-only scope indicator, not a toggle. Main Warehouse searches every warehouse; a Sub
+          Warehouse admin is limited to their own warehouse server-side, so no pill is shown for them. */}
+      {scope.warehouseId === undefined && (
+        <View style={styles.scopePill}>
+          <Text style={styles.scopePillText}>All warehouses</Text>
+        </View>
+      )}
+
+      <View style={styles.sectionWrap}>
+        <Text style={styles.resultsHeader}>{hasQuery ? 'Matching Customers' : 'Recent / Suggested Customers'}</Text>
+        {list.items.length === 0 ? (
+          list.isLoading ? (
+            <AdminLoadingState />
+          ) : list.error !== null && list.error !== undefined ? (
+            <AdminErrorState error={list.error} onRetry={list.refresh} />
+          ) : (
+            <AdminEmptyState variant="compact" title={t(hasQuery ? 'customers.search.noMatch' : 'customers.search.noRecent')} />
+          )
+        ) : (
+          list.items.map((row) => (
+            <TouchableOpacity
+              key={row.id}
+              style={styles.customerResultCard}
+              onPress={() => onPress(toSearchItem(row))}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+            >
+              <View style={styles.flex}>
+                <Text style={styles.custResultName}>{row.name}</Text>
+                <Text style={styles.custResultSub}>
+                  {row.code} · {row.mobileMasked}
+                </Text>
+              </View>
+            </TouchableOpacity>
+          ))
+        )}
+        {list.hasMore ? (
+          <TouchableOpacity style={styles.loadMore} onPress={list.loadMore} activeOpacity={0.7} accessibilityRole="button">
+            <Text style={styles.loadMoreText}>{t('customers.loadMore')}</Text>
+          </TouchableOpacity>
+        ) : null}
+      </View>
+    </ScrollView>
+  );
+}
 
 export function CustomerSearchScreen({
   scope,
@@ -172,8 +290,23 @@ export function CustomerSearchScreen({
   live,
 }: CustomerSearchScreenProps) {
   // Hooks stay unconditional and before every early return.
-  const [query, setQuery] = useState('');
   const [selectedCustomerForWallet, setSelectedCustomerForWallet] = useState<CustomerSearchItem | null>(null);
+
+  // The selected customer's ledger (GET /admin/wallets/transactions, wallet.admin.view; the server
+  // scopes it to the caller's warehouse). Search rows carry the customer uuid; a row without one
+  // (a host-supplied customer) has nothing the API can look up, so no request is sent.
+  const walletCustomerId = customerIdParam(selectedCustomerForWallet?.id);
+  const walletHistory = useAdminQuery(
+    adminKeys.scoped('wallet', scope.warehouseId, { resource: 'customer-transactions', customerId: walletCustomerId ?? null }),
+    (signal) => listAdminWalletTransactions({ customerId: walletCustomerId, limit: WALLET_HISTORY_LIMIT }, signal),
+    { enabled: walletCustomerId !== undefined },
+  );
+  const walletTransactions = useMemo(() => {
+    // No uuid or a failed/pending read: nothing to show (the screen draws its own empty state).
+    if (walletCustomerId === undefined || walletHistory.data === undefined) return [];
+    const now = new Date();
+    return walletHistory.data.items.map((item) => toWalletScreenTransaction(toWalletTxnRow(toLedgerRowDto(item), now)));
+  }, [walletCustomerId, walletHistory.data, walletHistory.error]);
 
   if (live !== undefined) {
     return (
@@ -222,13 +355,10 @@ export function CustomerSearchScreen({
           name: selectedCustomerForWallet.name,
           id: selectedCustomerForWallet.code,
           mobile: selectedCustomerForWallet.phone,
-          balance: selectedCustomerForWallet.balance.includes('.00')
-            ? selectedCustomerForWallet.balance
-            : `${selectedCustomerForWallet.balance}.00`,
-          totalCredited: '₹25,000',
-          totalUsed: '₹20,500',
+          // The list carries no balance or totals; the screen shows an em-dash for what is absent.
+          ...(selectedCustomerForWallet.balance === '' ? {} : { balance: selectedCustomerForWallet.balance }),
         }}
-        transactions={CUSTOMER_WALLET_TRANSACTIONS}
+        transactions={walletTransactions}
         onBack={() => setSelectedCustomerForWallet(null)}
         onCashTopUp={() => {
           if (onNavigateToCashTopUp) {
@@ -267,16 +397,6 @@ export function CustomerSearchScreen({
     );
   }
 
-  const trimmed = query.trim().toLowerCase();
-  const searchResults = trimmed
-    ? SEARCH_DATABASE.filter(
-        (c) =>
-          c.name.toLowerCase().includes(trimmed) ||
-          c.code.toLowerCase().includes(trimmed) ||
-          c.phone.toLowerCase().includes(trimmed)
-      )
-    : SEARCH_DATABASE;
-
   return (
     <SafeAreaView style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
@@ -294,89 +414,7 @@ export function CustomerSearchScreen({
         <Text style={styles.headerTitle}>Search Customers</Text>
       </View>
 
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollContent}
-        keyboardShouldPersistTaps="handled"
-        showsVerticalScrollIndicator={false}
-      >
-        {/* ─── Search Bar ─── */}
-        <View style={styles.searchBarContainer}>
-          <SearchIcon size={18} color={adminColors.muted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder="Search Customer ID or mobile number"
-            placeholderTextColor={adminColors.placeholder}
-            value={query}
-            onChangeText={setQuery}
-            autoFocus={true}
-            clearButtonMode="while-editing"
-          />
-          {/* The QR scanner button was a placeholder alert with no scanner behind it; removed. */}
-        </View>
-
-        {/* Read-only scope indicator, not a toggle. Main Warehouse searches every
-            warehouse (the real search will omit the warehouseId filter; the mock
-            data has no warehouse field). A Sub Warehouse admin is limited to their
-            own warehouse server-side, so no pill is shown for them. */}
-        {scope.warehouseId === undefined && (
-          <View style={styles.scopePill}>
-            <Text style={styles.scopePillText}>All warehouses</Text>
-          </View>
-        )}
-
-        {/* ─── Customer Results ─── */}
-        <View style={styles.sectionWrap}>
-          <Text style={styles.resultsHeader}>
-            {trimmed ? 'Matching Customers' : 'Recent / Suggested Customers'}
-          </Text>
-
-          {searchResults.length > 0 ? (
-            searchResults.map((c) => (
-              <TouchableOpacity
-                key={c.code}
-                style={styles.customerResultCard}
-                onPress={() => handleCustomerPress(c)}
-                activeOpacity={0.75}
-              >
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.custResultName}>{c.name}</Text>
-                  <Text style={styles.custResultSub}>
-                    {c.code} · {c.phone}
-                  </Text>
-                </View>
-                <View style={styles.custBalancePill}>
-                  <Text style={styles.custBalanceText}>{c.balance}</Text>
-                </View>
-              </TouchableOpacity>
-            ))
-          ) : (
-            <AdminEmptyState
-              variant="compact"
-              title={t(trimmed ? 'customers.search.noMatch' : 'customers.search.noRecent')}
-            />
-          )}
-        </View>
-
-        {/* ─── Quick Recent Tags (when not typing) ─── */}
-        {!trimmed && (
-          <View style={[styles.sectionWrap, { marginTop: adminSpacing.md }]}>
-            <Text style={styles.resultsHeader}>Recent Searches</Text>
-            <View style={styles.recentTagsWrap}>
-              {RECENT_SEARCHES.map((item) => (
-                <TouchableOpacity
-                  key={item}
-                  style={styles.recentTag}
-                  onPress={() => setQuery(item)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.recentTagText}>{item}</Text>
-                </TouchableOpacity>
-              ))}
-            </View>
-          </View>
-        )}
-      </ScrollView>
+      <CustomerListBody scope={scope} onPress={handleCustomerPress} />
     </SafeAreaView>
   );
 }
@@ -518,21 +556,6 @@ const styles = StyleSheet.create({
     ...adminType.body,
     color: adminColors.muted,
   },
-  recentTagsWrap: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: adminSpacing.sm,
-  },
-  recentTag: {
-    backgroundColor: adminColors.card,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.xs,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.sm,
-  },
-  recentTagText: {
-    ...adminType.rowMeta,
-    color: adminColors.ink,
-  },
+  loadMore: { alignItems: 'center', paddingVertical: adminSpacing.md },
+  loadMoreText: { ...adminType.rowTitle, color: adminColors.brand },
 });

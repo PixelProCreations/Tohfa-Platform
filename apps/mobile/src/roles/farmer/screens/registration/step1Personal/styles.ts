@@ -1,11 +1,11 @@
 import { StyleSheet } from 'react-native';
-import { authPalette, colors as staticColors, typography, type useTheme } from '../../../theme';
+import { MIN_TOUCH_TARGET, authPalette, colors as staticColors, typography, type useTheme } from '../../../theme';
 
 type ThemeColors = ReturnType<typeof useTheme>['colors'];
 
 const INPUT_BOX = {
   width: '100%',
-  height: 46,
+  height: MIN_TOUCH_TARGET,
   borderWidth: 1.5,
   borderRadius: 12,
   paddingHorizontal: 14,
@@ -17,14 +17,17 @@ export function makeStyles(colors: ThemeColors) {
     container: { flex: 1, backgroundColor: colors.bgLight },
     keyboardContainer: { flex: 1 },
     scrollArea: { flex: 1 },
-    scrollContent: { paddingHorizontal: 24, paddingTop: 12, paddingBottom: 36 },
+    scrollContent: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 36 },
     fieldGroup: { marginBottom: 14 },
-    addressGroup: { marginBottom: 24 },
+    addressGroup: { marginBottom: 14 },
     label: { fontSize: typography.body, fontWeight: '600', marginBottom: 6, color: colors.textBody },
     requiredStar: { color: colors.requiredRed },
     input: {
       ...INPUT_BOX,
       fontSize: typography.bodyLarge,
+      paddingVertical: 0,
+      includeFontPadding: false,
+      textAlignVertical: 'center',
       borderColor: colors.borderLight,
       color: colors.textDark,
       backgroundColor: colors.white,
@@ -36,13 +39,22 @@ export function makeStyles(colors: ThemeColors) {
       backgroundColor: colors.white,
       flexDirection: 'row',
       alignItems: 'center',
-      paddingRight: 8,
+      paddingRight: 10,
     },
-    dobInput: { flex: 1, color: colors.textDark, fontSize: typography.bodyLarge, padding: 0 },
-    rowGrid: { flexDirection: 'row', gap: 12, marginBottom: 16 },
+    dobInput: {
+      flex: 1,
+      height: '100%',
+      color: colors.textDark,
+      fontSize: typography.bodyLarge,
+      padding: 0,
+      paddingVertical: 0,
+      includeFontPadding: false,
+      textAlignVertical: 'center',
+    },
+    rowGrid: { flexDirection: 'row', alignItems: 'flex-start', gap: 12, marginBottom: 14 },
     gridCol: { flex: 1, position: 'relative' },
     dropdownSelect: {
-      height: 46,
+      height: MIN_TOUCH_TARGET,
       borderWidth: 1.5,
       borderRadius: 12,
       paddingHorizontal: 14,
@@ -52,7 +64,7 @@ export function makeStyles(colors: ThemeColors) {
       borderColor: colors.borderLight,
       backgroundColor: colors.white,
     },
-    dropdownText: { fontSize: typography.bodyLarge, color: colors.onSurface },
+    dropdownText: { fontSize: typography.bodyLarge, color: colors.onSurface, includeFontPadding: false },
     dropdownArrow: { fontSize: typography.body, color: colors.textSubtle },
     // Options render in a Modal (see OptionPickerModal) so they are never clipped by the
     // ScrollView bounds, the fixed footer, or the half-width grid column.
@@ -97,10 +109,10 @@ export function makeStyles(colors: ThemeColors) {
     },
     dropdownOptionText: { fontSize: typography.body, color: colors.onSurface },
     dropdownOptionTextSelected: { fontWeight: '700', color: colors.brandGreen },
-    mobileRow: { flexDirection: 'row', gap: 8 },
+    mobileRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
     countryCodeBox: {
       width: 65,
-      height: 46,
+      height: MIN_TOUCH_TARGET,
       borderWidth: 1.5,
       borderRadius: 12,
       alignItems: 'center',
@@ -108,7 +120,7 @@ export function makeStyles(colors: ThemeColors) {
       borderColor: colors.borderLight,
       backgroundColor: colors.prefixBg,
     },
-    countryCodeText: { fontSize: typography.bodyLarge, fontWeight: '600', color: colors.textSubtle },
+    countryCodeText: { fontSize: typography.bodyLarge, fontWeight: '600', color: colors.textSubtle, includeFontPadding: false },
     mobileInput: { flex: 1 },
     aadhaarInput: { letterSpacing: 1 },
     helperText: { fontSize: typography.caption, marginTop: 5, color: colors.textSubtle },
@@ -118,7 +130,14 @@ export function makeStyles(colors: ThemeColors) {
     otpActionDisabled: { opacity: 0.5 },
     otpActionText: { color: colors.brandGreen, fontWeight: '700' },
     otpBlock: { marginTop: 12 },
-    textareaInput: { minHeight: 64, paddingTop: 12, paddingBottom: 12, lineHeight: 20 },
+    textareaInput: {
+      height: undefined,
+      minHeight: 72,
+      paddingTop: 12,
+      paddingBottom: 12,
+      lineHeight: 20,
+      textAlignVertical: 'top',
+    },
     footer: {
       paddingHorizontal: 24,
       paddingTop: 12,

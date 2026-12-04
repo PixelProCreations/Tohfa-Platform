@@ -41,6 +41,7 @@ import pricingEntryEn from './pricingEntry.en.json';
 import pricingEntryTa from './pricingEntry.ta.json';
 import pricingRetailEn from './pricingRetail.en.json';
 import pricingRetailTa from './pricingRetail.ta.json';
+import pricingOverviewEn from './pricingOverview.en.json';
 // Shared admin "More" menu catalogue.
 import moreMenuEn from './moreMenu.en.json';
 import moreMenuTa from './moreMenu.ta.json';
@@ -50,9 +51,6 @@ import warehouseOverviewTa from './warehouseOverview.ta.json';
 // Tohfa Admin Home tab catalogue.
 import tohfaHomeEn from './tohfaHome.en.json';
 import tohfaHomeTa from './tohfaHome.ta.json';
-// Tohfa Admin Accounts & Finance hub catalogue.
-import financeHubEn from './financeHub.en.json';
-import financeHubTa from './financeHub.ta.json';
 // Tohfa Admin shell (bottom tab bar) catalogue.
 import tohfaShellEn from './tohfaShell.en.json';
 import tohfaShellTa from './tohfaShell.ta.json';
@@ -94,6 +92,8 @@ import wiringPayoutsEn from './wiringPayouts.en.json';
 import wiringSalesEn from './wiringSales.en.json';
 import wiringReportsEn from './wiringReports.en.json';
 import wiringFarmersEn from './wiringFarmers.en.json';
+// Produce verification steps (grade check alert strings; the rest live in en.json).
+import produceChecksEn from './produceChecks.en.json';
 // Admin role home dashboards catalogue.
 import homeDashboardsEn from './homeDashboards.en.json';
 
@@ -109,11 +109,11 @@ export const en = {
   ...pricingCeilingEn,
   ...pricingUpdateEn,
   ...pricingRetailEn,
+  ...pricingOverviewEn,
   ...pricingEntryEn,
   ...moreMenuEn,
   ...warehouseOverviewEn,
   ...tohfaHomeEn,
-  ...financeHubEn,
   ...tohfaShellEn,
   ...workQueueEn,
   ...purchaseOrdersEn,
@@ -139,6 +139,7 @@ export const en = {
   ...wiringReportsEn,
   ...wiringFarmersEn,
   ...homeDashboardsEn,
+  ...produceChecksEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -155,7 +156,6 @@ const ta: Record<string, string> = {
   ...moreMenuTa,
   ...warehouseOverviewTa,
   ...tohfaHomeTa,
-  ...financeHubTa,
   ...tohfaShellTa,
   ...workQueueTa,
   ...purchaseOrdersTa,

@@ -19,7 +19,7 @@ import {
   Platform,
   Dimensions,
 } from 'react-native';
-import { EmptyState } from '@tohfa/mobile-ui';
+import { EmptyState, SkeletonScreen } from '@tohfa/mobile-ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { customerFonts, customerColors } from '../theme';
@@ -151,7 +151,7 @@ export function SearchScreen({ onNavigate, onBack, initialQuery = '' }: SearchSc
             }}
           >
             {results.isLoading ? (
-              <ActivityIndicator testID="search-loading" style={{ marginTop: 32 }} />
+              <SkeletonScreen variant="list" screenName="SearchScreen" testID="search-loading" />
             ) : results.isError ? (
               <View style={styles.noResultsWrap}>
                 <Text style={styles.noResultsText}>{t('customer.search.error')}</Text>

@@ -9,7 +9,7 @@ import {
   Modal,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { EmptyState, ScreenStatusBar, SafeAreaView, SkeletonScreen } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { format, fromPaise } from '@tohfa/shared-types';
 import { t } from '../../../../../i18n/farmer';
@@ -380,10 +380,11 @@ export function FarmDiaryScreen({
 
         {/* ── Entries List / Loading / Error / Empty State ── */}
         {listState === 'loading' ? (
-          <View style={styles.statusBox}>
-            <ActivityIndicator color={P.twGreen700} />
-            <Text style={styles.statusText}>{t('farmer.farmDiary.common.loadingEntries')}</Text>
-          </View>
+          <SkeletonScreen
+            variant="list"
+            screenName="FarmDiaryScreen"
+            label={t('farmer.farmDiary.common.loadingEntries')}
+          />
         ) : listState === 'error' ? (
           <View style={[styles.statusBox, styles.errorBox]}>
             <Text style={styles.errorText}>{listError}</Text>

@@ -2,9 +2,8 @@ import { beforeAll, expect, it } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
-import { pool } from '../../db/pool.js';
 import { databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
-import { inRolledBackTx, loadWarehouseIds, type WarehouseIds } from '../warehouse-ops/testkit.js';
+import { inRolledBackTx } from '../warehouse-ops/testkit.js';
 import { createInventoryOverviewService } from './inventory-overview.service.js';
 import { RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import { aScope } from '../../test/factories.js';
@@ -12,14 +11,11 @@ import { aScope } from '../../test/factories.js';
 describeIfDatabase('Critical Stock Count & Threshold (BR-165)', () => {
   const app = createApp();
   let ready = false;
-  let wh: WarehouseIds;
   let superAdminToken: string;
 
   beforeAll(async () => {
     ready = await databaseReady('inventory_batches');
     if (!ready) return;
-
-    wh = await loadWarehouseIds(pool);
 
     const superAdminUserId = newId();
     superAdminToken = signAccessToken({
@@ -52,6 +48,12 @@ describeIfDatabase('Critical Stock Count & Threshold (BR-165)', () => {
       const farmerRes = await tx.query<{ id: string }>(`SELECT id FROM farmers LIMIT 1`);
       const farmerId = farmerRes.rows[0]!.id;
 
+      const isolatedWhId = newId();
+      await tx.query(
+        `INSERT INTO warehouses (id, code, name, type) VALUES ($1, $2, 'BR-165b Warehouse', 'SUB')`,
+        [isolatedWhId, `WH-165B-${isolatedWhId.slice(0, 8)}`],
+      );
+
       // Ensure critical threshold is 10
       await tx.query(
         `INSERT INTO system_config (key, value) VALUES ('critical_stock_threshold_kg', '10')
@@ -59,22 +61,23 @@ describeIfDatabase('Critical Stock Count & Threshold (BR-165)', () => {
       );
 
       const scope = aScope({
-        level: ScopeLevel.ALL,
-        roleCode: RoleCode.SUPER_ADMIN,
+        level: ScopeLevel.OWN,
+        roleCode: RoleCode.SUB_WH_ADMIN,
         permission: 'inventory.batch.view',
+        warehouseIds: [isolatedWhId],
       });
 
       const before = await svc.get(scope);
       const initialCritical = before.criticalStockCount ?? 0;
 
-      // Insert a batch with qty 5 (below 10 kg threshold)
+      // Insert a batch with qty 5 (below 10 kg threshold) in the isolated warehouse
       const b1 = newId();
       await tx.query(
         `INSERT INTO inventory_batches (
            id, batch_code, warehouse_id, crop_id, source_farmer_id, grade, qty_received, qty_available, status
          )
          VALUES ($1, 'BATCH-CRIT-1', $2, $3, $4, 'GRADE_1', 5, 5, 'ACTIVE')`,
-        [b1, wh.ooty, cropId, farmerId],
+        [b1, isolatedWhId, cropId, farmerId],
       );
 
       const after = await svc.get(scope);

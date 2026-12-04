@@ -60,5 +60,22 @@
   "admin.audits.management.quick.schedule": "View Audit Schedule",
   "admin.audits.management.quick.history": "View Audit History",
   "admin.audits.management.quick.generateReport": "Generate Audit Report",
-  "admin.audits.management.quick.reportHistory": "Report History"
+  "admin.audits.management.quick.reportHistory": "Report History",
+  "admin.audits.management.calScreen.subtitle": "{{count}} audits scheduled this quarter · 4 audits/year, quarterly",
+  "admin.audits.management.calScreen.overdue": "{{count}} audits are overdue for this quarter’s audit — window closes in {{days}} days.",
+  "admin.audits.management.calScreen.overdueNoWindow": "{{count}} audits are overdue for this quarter’s audit.",
+  "admin.audits.management.calScreen.auditor": "Auditor: {{name}}",
+  "admin.audits.management.calScreen.badge": "Audit",
+  "admin.audits.management.calScreen.loadMore": "Load more",
+  "admin.audits.management.histScreen.subtitle": "{{farmer}} · {{farmId}} · {{count}} audits on record",
+  "admin.audits.management.histScreen.meta": "{{date}} · Auditor: {{auditor}}",
+  "admin.audits.management.histScreen.title": "Q{{quarter}} {{fiscalYear}} Audit — {{score}}",
+  "admin.audits.management.histScreen.typeInternal": "Internal",
+  "admin.audits.management.histScreen.typeExternal": "External",
+  "admin.audits.management.histScreen.violations": "{{count}} major violations",
+  "admin.audits.management.histScreen.violationsOne": "1 major violation",
+  "admin.audits.management.histScreen.trendUp": "Score has improved every audit — latest {{score}}/{{max}}.",
+  "admin.audits.management.histScreen.trendChange": "Latest score {{score}}/{{max}} ({{delta}} since the previous audit).",
+  "admin.audits.management.histScreen.emptyTitle": "No audits on record",
+  "admin.audits.management.histScreen.emptyMessage": "Completed audits for this farmer will appear here."
 }

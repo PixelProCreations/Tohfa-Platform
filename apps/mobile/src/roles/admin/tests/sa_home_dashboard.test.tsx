@@ -30,6 +30,9 @@ import type * as FarmersModule from '../api/farmers';
 import type * as ListingsModule from '../api/listings';
 import type * as NotificationsModule from '../api/notifications';
 import type * as AuditsModule from '../api/audits';
+import type * as TasksModule from '../api/tasks';
+import type * as ApprovalsModule from '../api/approvals';
+import type * as AuditLogModule from '../api/auditLog';
 
 const h = vi.hoisted(() => {
   const stub = (name: string) => {
@@ -47,6 +50,9 @@ const h = vi.hoisted(() => {
     listNotifications: vi.fn(),
     listAudits: vi.fn(),
     getAuditCompliance: vi.fn(),
+    listTasks: vi.fn(),
+    listApprovals: vi.fn(),
+    listAuditLog: vi.fn(),
   };
 });
 
@@ -69,7 +75,14 @@ vi.mock('react-native-svg', () => ({
   Path: 'Path',
   Rect: 'Rect',
 }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  buildThemeForRole: () => ({}),
+  EmptyState: 'EmptyState',
+  SkeletonScreen: 'SkeletonScreen',
+  ThemeProvider: 'ThemeProvider',
+}));
 vi.mock('../../farmer/api/auth', () => ({ fetchMe: h.fetchMe }));
 
 // The reads the Home tab may make; everything else about these modules is real.
@@ -94,20 +107,24 @@ vi.mock('../api/audits', async (importOriginal) => ({
   listAudits: h.listAudits,
   getAuditCompliance: h.getAuditCompliance,
 }));
+vi.mock('../api/tasks', async (importOriginal) => ({
+  ...(await importOriginal<typeof TasksModule>()),
+  listTasks: h.listTasks,
+}));
+vi.mock('../api/approvals', async (importOriginal) => ({
+  ...(await importOriginal<typeof ApprovalsModule>()),
+  listApprovals: h.listApprovals,
+}));
+vi.mock('../api/auditLog', async (importOriginal) => ({
+  ...(await importOriginal<typeof AuditLogModule>()),
+  listAuditLog: h.listAuditLog,
+}));
 
 // Every destination the shell can mount: stubbed. This tests the Home tab only.
 vi.mock('../screens/dashboard/AdminProfileScreen', () => ({ AdminProfileScreen: h.stub('AdminProfileScreen') }));
 vi.mock('../screens/warehouse/notifications/NotificationsFlow', () => ({ NotificationsFlow: h.stub('NotificationsFlow') }));
 vi.mock('../screens/pricing/PricingFlow', () => ({ PricingFlow: h.stub('PricingFlow') }));
-vi.mock('../screens/farmers/FarmersFlow', () => ({ FarmersFlow: h.stub('FarmersFlow') }));
 vi.mock('../screens/farmers/FarmerManagementFlow', () => ({ FarmerManagementFlow: h.stub('FarmerManagementFlow') }));
-vi.mock('../screens/config', () => ({
-  SystemConfigScreen: h.stub('SystemConfigScreen'),
-  EditChannelAllocationScreen: h.stub('EditChannelAllocationScreen'),
-  IntegrationDetailScreen: h.stub('IntegrationDetailScreen'),
-  CompanyDetailsScreen: h.stub('CompanyDetailsScreen'),
-  SystemAuditLogsScreen: h.stub('SystemAuditLogsScreen'),
-}));
 vi.mock('../screens/dashboard/CreateAdminAccountScreen', () => ({ CreateAdminAccountScreen: h.stub('CreateAdminAccountScreen') }));
 vi.mock('../screens/dashboard/ManageAdminsScreen', () => ({ ManageAdminsScreen: h.stub('ManageAdminsScreen') }));
 vi.mock('../screens/dashboard/AdminDetailProfileScreen', () => ({ AdminDetailProfileScreen: h.stub('AdminDetailProfileScreen') }));
@@ -145,7 +162,17 @@ vi.mock('../screens/audits/AuditManagementFlow', () => ({ AuditManagementFlow: h
 
 import { SuperAdminDashboardScreen } from '../screens/dashboard/SuperAdminDashboardScreen';
 import { OverviewDashboardCard } from '../components/OverviewDashboardCard';
-import { greetingNameText, lastUpdatedText, saHomeKpiValues, unreadBadgeText } from '../screens/dashboard/superAdminHomeFigures';
+import { OverviewApprovalCard, OverviewQueueCard } from '../components/OverviewSuperAdminCards';
+import {
+  adminGreetingKey,
+  adminPhaseSubtitle,
+  adminWeatherDisplay,
+  greetingNameText,
+  lastUpdatedText,
+  saHomeKpiValues,
+  unreadBadgeText,
+} from '../screens/dashboard/superAdminHomeFigures';
+import { clearAdminWeatherCache } from '../api/weather';
 import { tohfaDateStamp } from '../screens/tohfa-home/tohfaHomeLogic';
 import { ADMIN_NO_VALUE } from '../utils/noValue';
 import { en, t } from '../i18n';
@@ -260,7 +287,15 @@ function listingDto(id: string, farmerName: string) {
   };
 }
 
-const READS = () => [h.getFarmerSummary, h.listCustomers, h.listAdminListings, h.listNotifications];
+const READS = () => [
+  h.getFarmerSummary,
+  h.listCustomers,
+  h.listAdminListings,
+  h.listNotifications,
+  h.listTasks,
+  h.listApprovals,
+  h.listAuditLog,
+];
 
 beforeEach(() => {
   signedIn('Super Administrator');
@@ -286,29 +321,40 @@ beforeEach(() => {
     page: { nextCursor: null, hasMore: false },
   });
   h.listNotifications.mockResolvedValue({ items: [], page: { nextCursor: null, hasMore: false }, unreadCount: 7 });
+  h.listTasks.mockResolvedValue({ items: [], page: { nextCursor: null, hasMore: false } });
+  h.listApprovals.mockResolvedValue({
+    items: [],
+    totals: { payout: 0, listing: 0, application: 0, return: 0, expense: 0, document: 0 },
+  });
+  h.listAuditLog.mockResolvedValue({ items: [], page: { nextCursor: null, hasMore: false } });
+  clearAdminWeatherCache();
+  vi.unstubAllGlobals();
 });
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.clearAllMocks();
+});
 
 describe('Super Admin home: the greeting shows the server name, never a person', () => {
   it("shows 'Super Administrator' when that is what /auth/me returned", async () => {
     const tree = await mount();
     const text = allText(tree);
-    expect(text).toContain(t('homeDashboards.sa.greeting', { name: 'Super Administrator' }));
+    expect(text).toContain(t(adminGreetingKey(new Date()), { name: 'Super Administrator' }));
     expect(text).not.toContain('Rajesh Kumar');
   });
 
   it("shows a real admin's own name", async () => {
     signedIn('Meena Krishnan');
     const tree = await mount();
-    expect(allText(tree)).toContain(t('homeDashboards.sa.greeting', { name: 'Meena Krishnan' }));
+    expect(allText(tree)).toContain(t(adminGreetingKey(new Date()), { name: 'Meena Krishnan' }));
   });
 
   it('shows the loading state, not a placeholder person, before /auth/me answers', async () => {
     h.fetchMe.mockReturnValue(new Promise(() => undefined));
     const tree = await mount();
     const text = allText(tree);
-    expect(text).toContain(t('homeDashboards.sa.greeting', { name: t('async.loading') }));
-    expect(text).not.toContain(t('homeDashboards.sa.greeting', { name: 'Super Admin' }));
+    expect(text).toContain(t(adminGreetingKey(new Date()), { name: t('async.loading') }));
+    expect(text).not.toContain(t(adminGreetingKey(new Date()), { name: 'Super Admin' }));
     for (const fake of FABRICATIONS) expect(text).not.toContain(fake);
   });
 
@@ -317,7 +363,166 @@ describe('Super Admin home: the greeting shows the server name, never a person',
     const tree = await mount();
     const text = allText(tree);
     expect(text).not.toContain('Rajesh Kumar');
-    expect(text).toContain(t('homeDashboards.sa.greeting', { name: ADMIN_NO_VALUE }));
+    expect(text).toContain(t(adminGreetingKey(new Date()), { name: ADMIN_NO_VALUE }));
+  });
+
+  it('dynamic IST greeting and phase subtitle switch by hour of day', () => {
+    expect(adminGreetingKey(new Date('2026-12-01T03:00:00Z'))).toBe('homeDashboards.greeting.morning');
+    expect(adminGreetingKey(new Date('2026-12-01T08:45:00Z'))).toBe('homeDashboards.greeting.afternoon');
+    expect(adminGreetingKey(new Date('2026-12-01T13:30:00Z'))).toBe('homeDashboards.greeting.evening');
+    expect(adminPhaseSubtitle(new Date('2026-12-01T08:45:00Z'))).toBe(t('homeDashboards.phase.afternoon'));
+  });
+
+  it('adminWeatherDisplay formats live conditions & alerts, or dashes when unavailable', () => {
+    expect(adminWeatherDisplay(null).summaryText).toContain(ADMIN_NO_VALUE);
+    const live = adminWeatherDisplay({
+      provider: 'open-meteo-public',
+      observedAt: '2026-12-01T08:45:00Z',
+      temperatureC: 19,
+      feelsLikeC: 18,
+      minTempC: 12,
+      maxTempC: 21,
+      humidityPct: 86,
+      windKph: 10,
+      precipitationMm: 2.4,
+      condition: 'LIGHT_RAIN',
+      alert: 'HIGH_HUMIDITY',
+      hourly: [{ at: '2026-12-01T09:00:00Z', timeLabel: '02:30 PM', temperatureC: 19, condition: 'LIGHT_RAIN' }],
+    });
+    expect(live.summaryText).toContain('19°C');
+    expect(live.summaryText).toContain('Light rain');
+    expect(live.alertText).toBe('High humidity');
+    expect(live.hourly).toHaveLength(1);
+  });
+
+  it('weather drawer expands to show metrics, hourly slots, and interactive hub switching', async () => {
+    const nowPlusHour = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const fetchMock = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        current: {
+          temperature_2m: 19,
+          apparent_temperature: 18,
+          relative_humidity_2m: 72,
+          wind_speed_10m: 9,
+          precipitation: 0,
+          weather_code: 2,
+        },
+        daily: {
+          temperature_2m_min: [12],
+          temperature_2m_max: [21],
+          precipitation_sum: [0],
+        },
+        hourly: {
+          time: [nowPlusHour],
+          temperature_2m: [19],
+          weather_code: [2],
+        },
+      }),
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const tree = await mount();
+    expect(tree.root.findAllByProps({ testID: 'superAdminDashboard.weatherStrip.drawer' })).toHaveLength(0);
+
+    const toggle = tree.root.findByProps({ testID: 'superAdminDashboard.weatherStrip.toggle' });
+    await act(async () => {
+      toggle.props.onPress();
+    });
+    await flush();
+    expect(tree.root.findByProps({ testID: 'superAdminDashboard.weatherStrip.drawer' })).toBeTruthy();
+    expect(allText(tree)).toContain('19°C');
+    expect(allText(tree)).toContain('Humidity 72%');
+
+    const coonoorHub = tree.root.findByProps({ testID: 'superAdminDashboard.weatherStrip.hub.WH-COON' });
+    await act(async () => {
+      coonoorHub.props.onPress();
+    });
+    await flush();
+    expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining('latitude=11.353&longitude=76.7959'), expect.anything());
+    // Single hero reload button only (no duplicate drawer reload button when hero refresh is shown)
+    expect(tree.root.findAllByProps({ testID: 'superAdminDashboard.weatherStrip.refresh' })).toHaveLength(0);
+    expect(tree.root.findAllByProps({ testID: 'superAdminDashboard.weatherStrip.refreshDrawer' })).toHaveLength(0);
+  });
+
+  it('single hero reload button recovers weather after an initial failure without duplicate reloads', async () => {
+    const nowPlusHour = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+    const fetchMock = vi
+      .fn()
+      .mockRejectedValueOnce(new Error('network blip'))
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({
+          current: {
+            temperature_2m: 21,
+            apparent_temperature: 20,
+            relative_humidity_2m: 64,
+            wind_speed_10m: 7,
+            precipitation: 0,
+            weather_code: 1,
+          },
+          daily: {
+            temperature_2m_min: [13],
+            temperature_2m_max: [22],
+            precipitation_sum: [0],
+          },
+          hourly: {
+            time: [nowPlusHour],
+            temperature_2m: [21],
+            weather_code: [1],
+          },
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const tree = await mount();
+    expect(allText(tree)).toContain(ADMIN_NO_VALUE);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+
+    const reloadBtn = tree.root.findByProps({ testID: 'superAdminDashboard.refresh' });
+    await act(async () => {
+      reloadBtn.props.onPress();
+    });
+    await flush();
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(allText(tree)).toContain('21°C');
+    expect(allText(tree)).toContain('Humidity 64%');
+    expect(tree.root.findAllByProps({ testID: 'superAdminDashboard.refresh' })).toHaveLength(1);
+    expect(tree.root.findAllByProps({ testID: 'superAdminDashboard.weatherStrip.refresh' })).toHaveLength(0);
+  });
+
+  it('StrictMode unmount abort of first weather request does not poison shared inflight fetch', async () => {
+    const { getAdminRegionalWeather } = await import('../api/weather');
+    clearAdminWeatherCache();
+
+    let resolveFetch!: (res: unknown) => void;
+    const fetchMock = vi.fn().mockImplementation(
+      () =>
+        new Promise((res) => {
+          resolveFetch = res;
+        }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const c1 = new AbortController();
+    const p1 = getAdminRegionalWeather({ signal: c1.signal });
+    const p2 = getAdminRegionalWeather({});
+    c1.abort();
+
+    resolveFetch({
+      ok: true,
+      json: async () => ({
+        current: { temperature_2m: 18, apparent_temperature: 17, relative_humidity_2m: 70, wind_speed_10m: 6, precipitation: 0, weather_code: 1 },
+        daily: { temperature_2m_min: [11], temperature_2m_max: [20], precipitation_sum: [0] },
+        hourly: { time: [], temperature_2m: [], weather_code: [] },
+      }),
+    });
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1).toBeNull();
+    expect(r2?.temperatureC).toBe(18);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 
   it('greetingNameText never substitutes a name', () => {
@@ -540,5 +745,204 @@ describe('Super Admin home: source guard', () => {
       }
     }
     expect(missing).toEqual([]);
+  });
+});
+
+describe('Super Admin home: live preview lists show at least two recent items when available', () => {
+  const FEED_GRANTS = [...HOME_GRANTS, 'task.own.view', 'admin.approvals.view', 'auditlog.view'];
+
+  it('renders at least two recent items for Work Queue, Approval Inbox, and Recent Activity when permitted', async () => {
+    signedIn('Super Administrator', FEED_GRANTS);
+    h.listTasks.mockResolvedValue({
+      items: [
+        {
+          itemKey: 'tk1',
+          type: 'GOODS_RECEIPT_QC',
+          titleKey: 'worklist.qc',
+          refType: 'GOODS_RECEIPT',
+          refId: 'gr-1',
+          warehouseId: 'wh-1',
+          createdAt: '2026-11-20T04:00:00.000Z',
+          dueOn: null,
+          params: { grnNumber: 'GRN-101', farmerName: 'Selvam', cropName: 'Tomato', grossQtyKg: '50' },
+          state: 'OPEN',
+        },
+        {
+          itemKey: 'tk2',
+          type: 'ORDER_PACK',
+          titleKey: 'worklist.pack',
+          refType: 'ORDER',
+          refId: 'ord-2',
+          warehouseId: 'wh-1',
+          createdAt: '2026-11-20T05:00:00.000Z',
+          dueOn: null,
+          params: { orderNumber: 'ORD-202', customerName: 'Karthik' },
+          state: 'OPEN',
+        },
+      ],
+      page: { nextCursor: null, hasMore: false },
+    });
+    h.listApprovals.mockResolvedValue({
+      items: [
+        {
+          type: 'payout',
+          id: 'pay-1',
+          title: 'Farmer settlement batch',
+          status: 'PENDING_APPROVAL',
+          submittedBy: 'Kavitha',
+          submittedAt: '2026-11-20T06:00:00.000Z',
+          amount: '15000.00',
+        },
+        {
+          type: 'listing',
+          id: 'lst-2',
+          title: 'Organic Potato Grade 1',
+          status: 'PENDING',
+          submittedBy: null,
+          submittedAt: '2026-11-20T07:00:00.000Z',
+          amount: null,
+        },
+      ],
+      totals: { payout: 1, listing: 1, application: 0, return: 0, expense: 0, document: 0 },
+    });
+    h.listAuditLog.mockResolvedValue({
+      items: [
+        {
+          id: 'aud-1',
+          actorId: 'u1',
+          actorType: 'USER',
+          actorRole: 'SUPER_ADMIN',
+          action: 'pricing.fair_price.set',
+          entityType: 'FairPrice',
+          entityId: 'fp-1001',
+          warehouseId: null,
+          outcome: 'ALLOWED',
+          before: null,
+          after: null,
+          changedFields: null,
+          correlationId: null,
+          ip: null,
+          at: '2026-11-20T08:00:00.000Z',
+        },
+        {
+          id: 'aud-2',
+          actorId: 'u2',
+          actorType: 'USER',
+          actorRole: 'FARMER_ADMIN',
+          action: 'farmer.application.approve',
+          entityType: 'Application',
+          entityId: 'app-2002',
+          warehouseId: null,
+          outcome: 'ALLOWED',
+          before: null,
+          after: null,
+          changedFields: null,
+          correlationId: null,
+          ip: null,
+          at: '2026-11-20T09:00:00.000Z',
+        },
+      ],
+      page: { nextCursor: null, hasMore: false },
+    });
+
+    const tree = await mount();
+    expect(tree.root.findAllByType(OverviewQueueCard)).toHaveLength(2);
+    expect(tree.root.findAllByType(OverviewApprovalCard)).toHaveLength(2);
+    expect(tree.root.findByProps({ testID: 'superAdminDashboard.activityRow.aud-1' })).toBeTruthy();
+    expect(tree.root.findByProps({ testID: 'superAdminDashboard.activityRow.aud-2' })).toBeTruthy();
+
+    const text = allText(tree);
+    expect(text).toContain('GRN-101');
+    expect(text).toContain('ORD-202');
+    expect(text).toContain('Farmer settlement batch');
+    expect(text).toContain('Organic Potato Grade 1');
+    expect(text).toContain('Pricing fair price set');
+    expect(text).toContain('Farmer application approve');
+    expect(text).not.toContain(t('homeDashboards.sa.workQueue.notLoaded'));
+    expect(text).not.toContain(t('homeDashboards.sa.approvalInbox.notLoaded'));
+    expect(text).not.toContain(t('homeDashboards.sa.activity.notLoaded'));
+  });
+
+  it('caps previews at SA_HOME_PREVIEW_LIMIT and opens the target screen when tapped', async () => {
+    signedIn('Super Administrator', FEED_GRANTS);
+    h.listTasks.mockResolvedValue({
+      items: [1, 2, 3, 4].map((idx) => ({
+        itemKey: `tk-${idx}`,
+        type: 'ORDER_PACK' as const,
+        titleKey: 'worklist.pack',
+        refType: 'ORDER' as const,
+        refId: `ord-${idx}`,
+        warehouseId: 'wh-1',
+        createdAt: '2026-11-20T05:00:00.000Z',
+        dueOn: null,
+        params: { orderNumber: `ORD-${idx}` },
+        state: 'OPEN' as const,
+      })),
+      page: { nextCursor: null, hasMore: false },
+    });
+    h.listApprovals.mockResolvedValue({
+      items: [1, 2, 3, 4].map((idx) => ({
+        type: 'listing' as const,
+        id: `lst-${idx}`,
+        title: `Batch ${idx}`,
+        status: 'PENDING',
+        submittedBy: null,
+        submittedAt: '2026-11-20T07:00:00.000Z',
+        amount: null,
+      })),
+      totals: { payout: 0, listing: 4, application: 0, return: 0, expense: 0, document: 0 },
+    });
+    h.listAuditLog.mockResolvedValue({
+      items: [1, 2, 3, 4].map((idx) => ({
+        id: `aud-${idx}`,
+        actorId: 'u1',
+        actorType: 'USER' as const,
+        actorRole: 'SUPER_ADMIN',
+        action: `config.item_${idx}.update`,
+        entityType: 'Config',
+        entityId: `cfg-${idx}`,
+        warehouseId: null,
+        outcome: 'ALLOWED' as const,
+        before: null,
+        after: null,
+        changedFields: null,
+        correlationId: null,
+        ip: null,
+        at: '2026-11-20T08:00:00.000Z',
+      })),
+      page: { nextCursor: null, hasMore: false },
+    });
+
+    const tree = await mount();
+    expect(tree.root.findAllByType(OverviewQueueCard)).toHaveLength(3);
+    expect(tree.root.findAllByType(OverviewApprovalCard)).toHaveLength(3);
+    expect(tree.root.findByProps({ testID: 'superAdminDashboard.activityRow.aud-3' })).toBeTruthy();
+    expect(tree.root.findAllByProps({ testID: 'superAdminDashboard.activityRow.aud-4' })).toHaveLength(0);
+
+    const activityBox = tree.root.findByProps({ testID: 'superAdminDashboard.recentActivityList' });
+    await act(async () => {
+      activityBox.props.onPress();
+    });
+    expect(tree.root.findAll((n) => (n.type as unknown) === 'AdminActivityLogsScreen' || (n.type as { displayName?: string }).displayName === 'AdminActivityLogsScreen').length).toBeGreaterThan(0);
+  });
+
+  it('header search finds and opens modules from Super Admin header banner', async () => {
+    signedIn('Super Administrator', HOME_GRANTS);
+    const tree = await mount();
+    const searchInput = tree.root.findByProps({ testID: 'superAdminDashboard.header.searchInput' });
+    await act(async () => {
+      searchInput.props.onChangeText('Recent Activity');
+    });
+    const resultRow = tree.root.findByProps({ testID: 'home.search.result.recent-activity' });
+    await act(async () => {
+      resultRow.props.onPress();
+    });
+    expect(
+      tree.root.findAll(
+        (n) =>
+          (n.type as unknown) === 'AdminActivityLogsScreen' ||
+          (n.type as { displayName?: string }).displayName === 'AdminActivityLogsScreen',
+      ).length,
+    ).toBeGreaterThan(0);
   });
 });

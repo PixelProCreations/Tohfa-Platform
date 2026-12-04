@@ -25,14 +25,17 @@
  * their "View Audit" / "Review Exception" buttons) are an empty state.
  * Add Warehouse is left out of the quick actions by owner decision (BR-23b).
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import type { Can } from '../../permissions/can';
 import { t } from '../../i18n';
 import { adminColors } from '../../theme';
 import { OverviewCardsGrid, OverviewDashboardCard } from '../../components';
+import type { AdminHeaderSearchResult } from '../../components/AdminHomeBanner';
+import { OverviewApprovalCard } from '../../components/OverviewSuperAdminCards';
 import { KpiClipboardIcon, KpiUsersIcon, QuickActionIcon } from './tohfaHomeIcons';
+import { useAdminWeather } from '../../api/weather';
 import {
   TOHFA_DEFAULT_DATE_RANGE,
   TOHFA_FINANCE_GATE,
@@ -45,25 +48,38 @@ import {
   TOHFA_SALES_GATE,
   TOHFA_SEARCH_FILTER_GATE,
   gatedHandler,
+  tohfaActivityRows,
+  tohfaAttentionViews,
   tohfaDateRangeLabel,
-  tohfaDateStamp,
+  tohfaDayPhase,
+  tohfaFinanceRows,
   tohfaGreeting,
+  tohfaGreetingSubtitle,
   tohfaHeaderDate,
   tohfaKpiViews,
+  tohfaLastUpdatedText,
+  tohfaOpsRows,
+  tohfaPhaseBadge,
+  tohfaSalesRows,
+  tohfaWarehouseViews,
+  tohfaWeatherDisplay,
   visibleTohfaActions,
   type TohfaDateRange,
   type TohfaHomeCallbacks,
+  type TohfaHomeGate,
   type TohfaKpiView,
 } from './tohfaHomeLogic';
 import {
+  TohfaActivityList,
   TohfaDateRangeModal,
   TohfaEmptyCard,
   TohfaGreetingCard,
   TohfaHomeHeader,
-  TohfaSearchBar,
   TohfaSectionHeader,
   TohfaSummaryCard,
+  TohfaWarehouseList,
 } from './tohfaHomeParts';
+import { useTohfaHomeData } from './useTohfaHomeData';
 import { tohfaHomeStyles as styles } from './tohfaHomeStyles';
 
 /**
@@ -97,6 +113,17 @@ function kpiIcon(view: TohfaKpiView): React.ReactNode {
   return view.icon;
 }
 
+const ATTENTION_GATES: Record<string, TohfaHomeGate> = {
+  onOpenPayouts: { callback: 'onOpenPayouts', code: 'payout.dues.view' },
+  onOpenListingApproval: { callback: 'onOpenListingApproval', code: 'listing.queue.view_pending' },
+  onOpenPendingApplications: { callback: 'onOpenPendingApplications', code: 'farmer.application.view' },
+  onOpenFarmers: { callback: 'onOpenFarmers', code: 'farmer.profile.view_all' },
+  onOpenWorkQueue: { callback: 'onOpenWorkQueue' },
+  onOpenFinance: { callback: 'onOpenFinance', code: 'finance.sales_income.view' },
+};
+
+const WAREHOUSE_SECTION_GATE: TohfaHomeGate = { callback: 'onOpenInventory', code: 'warehouse.all.view' };
+
 export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
   const { can, user, unreadCount, now: nowProp } = props;
   const [showAllMetrics, setShowAllMetrics] = useState(false);
@@ -107,13 +134,112 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
   const now = nowProp ?? new Date();
   const dash = TOHFA_HOME_DASH;
   const press = (gate: Parameters<typeof gatedHandler>[0]) => gatedHandler(gate, can, props, showNotAvailable);
+  const weatherQuery = useAdminWeather();
+  const homeData = useTohfaHomeData(can, dateRange, now);
+  const refreshAction = press(TOHFA_REFRESH_GATE);
+  const handleRefresh = refreshAction
+    ? () => {
+        weatherQuery.refresh();
+        homeData.refresh();
+        refreshAction();
+      }
+    : undefined;
 
-  const kpis = tohfaKpiViews(can, props, showAllMetrics, showNotAvailable);
+  const kpis = tohfaKpiViews(can, props, showAllMetrics, showNotAvailable, homeData.data);
   const actions = visibleTohfaActions(can, props, showNotAvailable);
   const shownActions = showAllActions ? actions : actions.slice(0, TOHFA_HOME_COLLAPSED_COUNT);
+  const attentionItems = tohfaAttentionViews(homeData.data.approvals);
+  const opsRows = tohfaOpsRows(homeData.data);
+  const salesRows = tohfaSalesRows(homeData.data, dateRange);
+  const financeRows = tohfaFinanceRows(homeData.data);
+  const warehouseItems = tohfaWarehouseViews(homeData.data.warehouses);
+  const activityRows = tohfaActivityRows(homeData.data.auditLogs);
   const onOpenSales = press(TOHFA_SALES_GATE);
   const onOpenFinance = press(TOHFA_FINANCE_GATE);
   const onOpenOps = press(TOHFA_OPS_GATE);
+  const onOpenWarehouse = press(WAREHOUSE_SECTION_GATE);
+
+  const searchResults = useMemo<AdminHeaderSearchResult[]>(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const results: AdminHeaderSearchResult[] = [];
+    for (const qa of actions) {
+      if (qa.label.toLowerCase().includes(q)) {
+        results.push({
+          id: `action-${qa.id}`,
+          title: qa.label,
+          subtitle: t('tohfaHome.actions.title'),
+          onPress: () => {
+            setSearchQuery('');
+            qa.onPress();
+          },
+        });
+      }
+    }
+    const sectionShortcuts = [
+      { id: 'ops', title: t('tohfaHome.ops.title'), handler: onOpenOps },
+      { id: 'sales', title: t('tohfaHome.sales.title'), handler: onOpenSales },
+      { id: 'warehouse', title: t('tohfaHome.warehouse.title'), handler: onOpenWarehouse },
+    ];
+    for (const sec of sectionShortcuts) {
+      if (sec.handler && sec.title.toLowerCase().includes(q)) {
+        results.push({
+          id: `sec-${sec.id}`,
+          title: sec.title,
+          onPress: () => {
+            setSearchQuery('');
+            sec.handler?.();
+          },
+        });
+      }
+    }
+    for (const item of attentionItems) {
+      if (item.title.toLowerCase().includes(q) || item.category.toLowerCase().includes(q)) {
+        const handler = press(ATTENTION_GATES[item.callback]);
+        if (handler) {
+          results.push({
+            id: `att-${item.type}-${item.id}`,
+            title: item.title,
+            subtitle: item.category,
+            onPress: () => {
+              setSearchQuery('');
+              handler();
+            },
+          });
+        }
+      }
+    }
+    for (const wh of warehouseItems) {
+      if (wh.name.toLowerCase().includes(q) || wh.meta.toLowerCase().includes(q)) {
+        if (onOpenWarehouse) {
+          results.push({
+            id: `wh-${wh.id}`,
+            title: wh.name,
+            subtitle: wh.meta,
+            onPress: () => {
+              setSearchQuery('');
+              onOpenWarehouse();
+            },
+          });
+        }
+      }
+    }
+    activityRows.forEach((actRow, idx) => {
+      if (actRow.label.toLowerCase().includes(q) || actRow.value.toLowerCase().includes(q)) {
+        const profileHandler = press(TOHFA_HEADER_GATES.profile);
+        results.push({
+          id: `act-${idx}`,
+          title: actRow.label,
+          subtitle: actRow.value,
+          onPress: () => {
+            setSearchQuery('');
+            profileHandler?.();
+          },
+        });
+      }
+    });
+    return results;
+  }, [searchQuery, actions, attentionItems, warehouseItems, activityRows, onOpenOps, onOpenSales, onOpenWarehouse]);
 
   return (
     <SafeAreaView style={styles.root}>
@@ -121,23 +247,28 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <TohfaHomeHeader
           dateText={tohfaHeaderDate(now)}
-          unreadCount={unreadCount}
+          unreadCount={unreadCount ?? homeData.data.unreadCount}
           onOpenNotifications={press(TOHFA_HEADER_GATES.notifications)}
           onOpenProfile={press(TOHFA_HEADER_GATES.profile)}
-        />
-
-        <TohfaGreetingCard
-          greeting={tohfaGreeting(user?.fullName)}
-          dateStamp={tohfaDateStamp(now)}
-          onRefresh={press(TOHFA_REFRESH_GATE)}
-        />
-
-        <TohfaSearchBar
-          query={searchQuery}
-          onChangeQuery={setSearchQuery}
+          searchQuery={searchQuery}
+          onChangeSearchQuery={setSearchQuery}
           onOpenFilter={press(TOHFA_SEARCH_FILTER_GATE)}
           rangeLabel={tohfaDateRangeLabel(dateRange)}
           onOpenRange={() => setShowDateRangeModal(true)}
+          searchResults={searchResults}
+        />
+
+        <TohfaGreetingCard
+          phase={tohfaDayPhase(now)}
+          phaseLabel={tohfaPhaseBadge(now)}
+          greeting={tohfaGreeting(user?.fullName, now)}
+          subtitle={tohfaGreetingSubtitle(now)}
+          weather={tohfaWeatherDisplay(weatherQuery.weather)}
+          lastUpdatedText={tohfaLastUpdatedText(homeData.data.lastUpdatedAt)}
+          onRefreshWeather={weatherQuery.refresh}
+          isWeatherRefreshing={weatherQuery.isLoading}
+          onRefresh={handleRefresh}
+          isRefreshing={weatherQuery.isLoading}
         />
 
         <View style={styles.sectionContainer}>
@@ -172,7 +303,23 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
 
         <View style={styles.sectionContainer}>
           <TohfaSectionHeader title={t('tohfaHome.attention.title')} />
-          <TohfaEmptyCard text={t('tohfaHome.attention.empty')} />
+          {attentionItems.length > 0 ? (
+            <View style={styles.cardStack}>
+              {attentionItems.map((item) => (
+                <OverviewApprovalCard
+                  key={`${item.type}-${item.id}`}
+                  category={item.category}
+                  title={item.title}
+                  meta={item.meta}
+                  badgeLabel={item.badgeLabel}
+                  statusTone={item.statusTone}
+                  onPress={press(ATTENTION_GATES[item.callback])}
+                />
+              ))}
+            </View>
+          ) : (
+            <TohfaEmptyCard text={t('tohfaHome.attention.empty')} />
+          )}
         </View>
 
         {actions.length > 0 ? (
@@ -223,13 +370,7 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
             testID="home.ops.card"
             accessibilityLabel={t('tohfaHome.ops.cardA11y')}
             onPress={onOpenOps}
-            rows={[
-              { label: t('tohfaHome.ops.farmers'), value: dash },
-              { label: t('tohfaHome.ops.produce'), value: dash },
-              { label: t('tohfaHome.ops.audits'), value: dash },
-              { label: t('tohfaHome.ops.purchases'), value: dash },
-              { label: t('tohfaHome.ops.warehouse'), value: dash },
-            ]}
+            rows={opsRows}
           />
         </View>
 
@@ -244,13 +385,7 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
             testID="home.sales.card"
             accessibilityLabel={t('tohfaHome.sales.openA11y')}
             onPress={onOpenSales}
-            rows={[
-              { label: t('tohfaHome.sales.orderValue'), value: dash, big: true },
-              { label: t('tohfaHome.sales.online'), value: dash },
-              { label: t('tohfaHome.sales.liveMarket'), value: dash },
-              { label: t('tohfaHome.sales.horeca'), value: dash },
-              { label: t('tohfaHome.sales.b2b'), value: dash },
-            ]}
+            rows={salesRows}
           />
           <Text style={styles.salesSubNote}>
             {t('tohfaHome.sales.ordersNote', { placed: dash, packed: dash, ready: dash, delivered: dash })}
@@ -260,23 +395,26 @@ export function TohfaHomeScreen(props: TohfaHomeScreenProps) {
             accessibilityLabel={t('tohfaHome.finance.openA11y')}
             onPress={onOpenFinance}
             spaced
-            rows={[
-              { label: t('tohfaHome.finance.payoutsProcessing'), value: dash },
-              { label: t('tohfaHome.finance.payoutsApproval'), value: dash },
-              { label: t('tohfaHome.finance.failedHold'), value: dash },
-              { label: t('tohfaHome.finance.refunds'), value: dash },
-            ]}
+            rows={financeRows}
           />
         </View>
 
         <View style={styles.sectionContainer}>
-          <TohfaSectionHeader title={t('tohfaHome.warehouse.title')} />
-          <TohfaEmptyCard text={t('tohfaHome.warehouse.empty')} />
+          <TohfaSectionHeader title={t('tohfaHome.warehouse.title')} onOpen={warehouseItems.length > 0 ? onOpenWarehouse : undefined} />
+          {warehouseItems.length > 0 ? (
+            <TohfaWarehouseList items={warehouseItems} onPress={onOpenWarehouse} />
+          ) : (
+            <TohfaEmptyCard text={t('tohfaHome.warehouse.empty')} />
+          )}
         </View>
 
         <View style={styles.sectionContainer}>
           <TohfaSectionHeader title={t('tohfaHome.activity.title')} />
-          <TohfaEmptyCard text={t('tohfaHome.activity.empty')} />
+          {activityRows.length > 0 ? (
+            <TohfaActivityList rows={activityRows} onPress={press(TOHFA_HEADER_GATES.profile)} />
+          ) : (
+            <TohfaEmptyCard text={t('tohfaHome.activity.empty')} />
+          )}
         </View>
 
         <View style={styles.bottomSpacer} />

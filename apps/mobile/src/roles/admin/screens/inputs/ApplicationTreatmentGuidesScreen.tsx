@@ -10,6 +10,9 @@ import {
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 
+import { useAdminQuery } from '../../api/hooks';
+import { listTreatmentGuides, type TreatmentGuideView } from '../../api/pestLibrary';
+import { adminKeys } from '../../api/queryKeys';
 import {
   adminColors,
   adminOverlay,
@@ -28,7 +31,10 @@ import {
 export interface ApplicationTreatmentGuideItem {
   id: string;
   title: string;
-  guideType: 'Input Application' | 'Pest Treatment';
+  /** Display label of the guide's method, e.g. 'Preventive' or 'Integrated Pest Management'. */
+  guideType: string;
+  /** Coarse grouping derived from the method. */
+  category?: 'Input Application' | 'Pest Treatment';
   linkedItem: string;
   crops: string;
   status: 'Published' | 'Draft';
@@ -37,89 +43,42 @@ export interface ApplicationTreatmentGuideItem {
 
 export type TreatmentGuideItem = ApplicationTreatmentGuideItem;
 
-export const INITIAL_TREATMENT_GUIDES: ApplicationTreatmentGuideItem[] = [
-  {
-    id: 'g-1',
-    title: 'Neem Oil — Foliar Spray Guide',
-    guideType: 'Input Application',
-    linkedItem: 'Neem Oil Concentrate',
-    crops: 'Tomato, Cabbage',
-    status: 'Published',
-    version: 'Published v2',
-  },
-  {
-    id: 'g-2',
-    title: 'Late Blight — Organic Treatment',
-    guideType: 'Pest Treatment',
-    linkedItem: 'Late Blight',
-    crops: 'Tomato, Potato',
-    status: 'Draft',
-    version: 'Draft',
-  },
-  {
-    id: 'g-3',
-    title: 'Panchagavya — Soil Application Guide',
-    guideType: 'Input Application',
-    linkedItem: 'Panchagavya Mix',
-    crops: 'Carrot, Beans',
-    status: 'Published',
-    version: 'Published v1',
-  },
-  {
-    id: 'g-4',
-    title: 'Fruit Borer — Pheromone Trap Guide',
-    guideType: 'Pest Treatment',
-    linkedItem: 'Fruit Borer',
-    crops: 'Tomato, Brinjal',
-    status: 'Published',
-    version: 'Published v3',
-  },
-  {
-    id: 'g-5',
-    title: 'Trichoderma Seed & Root Treatment',
-    guideType: 'Input Application',
-    linkedItem: 'Trichoderma Viride',
-    crops: 'All Vegetable Crops',
-    status: 'Draft',
-    version: 'Draft',
-  },
-  {
-    id: 'g-6',
-    title: 'Baking Soda & Sulfur Spray Guide',
-    guideType: 'Pest Treatment',
-    linkedItem: 'Powdery Mildew',
-    crops: 'Pea, Cucurbits',
-    status: 'Published',
-    version: 'Published v1',
-  },
-  {
-    id: 'g-7',
-    title: 'Bio-NPK Liquid Fertigation Guide',
-    guideType: 'Input Application',
-    linkedItem: 'Bio-NPK Liquid',
-    crops: 'Tomato, Carrot, Potato',
-    status: 'Draft',
-    version: 'Draft',
-  },
-  {
-    id: 'g-8',
-    title: 'Aphid Bio-Control with Verticillium',
-    guideType: 'Pest Treatment',
-    linkedItem: 'Aphid',
-    crops: 'Carrot, Cabbage',
-    status: 'Published',
-    version: 'Published v2',
-  },
-  {
-    id: 'g-9',
-    title: 'Pseudomonas Drenching Schedule',
-    guideType: 'Input Application',
-    linkedItem: 'Pseudomonas Fluorescens',
-    crops: 'Ginger, Turmeric, Tomato',
-    status: 'Published',
-    version: 'Published v1',
-  },
-];
+/** Query-key module for the treatment-guide list; AddNewGuideScreen invalidates this prefix after a create. */
+export const TREATMENT_GUIDES_MODULE = 'treatmentGuides';
+
+/**
+ * Maps an API guide onto the card the list renders. The API stores the form's
+ * guide type as a snake_case `method`; 'organic' (legacy) and 'organic_treatment'
+ * read as an input application, every other method as a pest treatment.
+ * `pestId` is a uuid, not a name, so the card only says whether a pest is linked.
+ */
+const METHOD_LABELS: Record<string, string> = {
+  preventive: 'Preventive',
+  curative: 'Curative',
+  integrated_pest_management: 'Integrated Pest Management',
+  nutritional: 'Nutritional',
+  organic_treatment: 'Organic Treatment',
+  organic: 'Input Application',
+};
+
+function humanizeMethod(method: string): string {
+  const spaced = method.replace(/_/g, ' ').trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+export function toTreatmentGuideItem(g: TreatmentGuideView): ApplicationTreatmentGuideItem {
+  const isInputApplication = g.method === 'organic' || g.method === 'organic_treatment';
+  return {
+    id: g.id,
+    title: g.title,
+    guideType: METHOD_LABELS[g.method] ?? humanizeMethod(g.method),
+    category: isInputApplication ? 'Input Application' : 'Pest Treatment',
+    linkedItem: g.pestId ? 'Linked pest' : 'None',
+    crops: g.cropName ?? 'All crops',
+    status: g.isActive ? 'Published' : 'Draft',
+    version: g.isActive ? 'Published' : 'Draft',
+  };
+}
 
 export interface ApplicationTreatmentGuidesScreenProps {
   onBack: () => void;
@@ -136,7 +95,14 @@ export function ApplicationTreatmentGuidesScreen({
 }: ApplicationTreatmentGuidesScreenProps): React.JSX.Element {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Published' | 'Draft'>('All');
-  const [guides] = useState<ApplicationTreatmentGuideItem[]>(INITIAL_TREATMENT_GUIDES);
+  const guidesQuery = useAdminQuery(
+    adminKeys.scoped(TREATMENT_GUIDES_MODULE, undefined, { limit: 100 }),
+    (signal) => listTreatmentGuides({ limit: 100 }, signal),
+  );
+  const guides = useMemo<ApplicationTreatmentGuideItem[]>(
+    () => (guidesQuery.data?.items ?? []).map(toTreatmentGuideItem),
+    [guidesQuery.data],
+  );
 
   const filteredGuides = useMemo(() => {
     return guides.filter((g) => {
@@ -177,7 +143,9 @@ export function ApplicationTreatmentGuidesScreen({
 
           <View style={styles.headerTextGroup}>
             <Text style={styles.headerTitle}>Application & Treatment Guides</Text>
-            <Text style={styles.headerSubtitle}>9 guides · Input and pest treatment</Text>
+            <Text style={styles.headerSubtitle}>
+              {guides.length} guide{guides.length === 1 ? '' : 's'} · Input and pest treatment
+            </Text>
           </View>
 
           <TouchableOpacity
@@ -313,7 +281,22 @@ export function ApplicationTreatmentGuidesScreen({
           })}
         </View>
 
-        {filteredGuides.length === 0 && (
+        {guidesQuery.isLoading && (
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptySubtitle}>Loading guides…</Text>
+          </View>
+        )}
+
+        {guidesQuery.isError && (
+          <View style={styles.emptyContainer}>
+            <Text style={styles.emptyTitle}>Could not load guides</Text>
+            <TouchableOpacity onPress={() => void guidesQuery.refetch()} activeOpacity={0.7}>
+              <Text style={styles.clearFilterText}>Retry</Text>
+            </TouchableOpacity>
+          </View>
+        )}
+
+        {!guidesQuery.isLoading && !guidesQuery.isError && filteredGuides.length === 0 && (
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyTitle}>No application guides found</Text>
             <Text style={styles.emptySubtitle}>Try searching for another crop, pest or input name.</Text>

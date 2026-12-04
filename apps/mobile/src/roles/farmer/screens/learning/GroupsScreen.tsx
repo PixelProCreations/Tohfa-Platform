@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,6 +13,12 @@ import { t } from '../../../../i18n/farmer';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { colors, authPalette as P, typography } from '../../theme';
 import { LEARNING_SEARCH_MAX_LENGTH } from './learningValidation';
+import {
+  listGroups as fetchGroups,
+  joinGroup,
+  leaveGroup,
+  type LearningGroupDto,
+} from '../../api/learning';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -122,58 +129,27 @@ export interface GroupItem {
   recentDiscussion?: string;
 }
 
-export const INITIAL_FARMER_GROUPS: GroupItem[] = [
-  {
-    id: 'grp-1',
-    name: 'Ooty Carrot Growers',
-    membersCount: 128,
-    iconType: 'users',
-    iconBg: P.lightGreen,
-    iconColor: P.greenDeep1,
-    isJoined: true,
-    recentDiscussion: 'Kavitha R: Current harvest rates in Zone A are hitting ₹42/kg with Grade 1 sorting.',
-  },
-  {
-    id: 'grp-2',
-    name: 'Organic Certification Help',
-    membersCount: 94,
-    iconType: 'medal',
-    iconBg: P.sky100,
-    iconColor: P.sky600,
-    isJoined: false,
-    recentDiscussion: 'Dr. Anand: New checklist uploaded for renewal audits happening next month.',
-  },
-  {
-    id: 'grp-3',
-    name: 'Nilgiris Pest Watch',
-    membersCount: 156,
-    iconType: 'pest',
-    iconBg: P.twOrange100,
-    iconColor: P.twOrange600,
-    isJoined: true,
-    recentDiscussion: 'Muthu K: Whitefly sightings near Lovedale valley. Recommend applying neem spray at 5ml/L.',
-  },
-  {
-    id: 'grp-4',
-    name: 'Terrace Farming Techniques',
-    membersCount: 72,
-    iconType: 'terrace',
-    iconBg: P.tanTint11,
-    iconColor: P.brownDeep1,
-    isJoined: false,
-    recentDiscussion: 'TOHFA Team: New contour ridge trenching diagram shared in files.',
-  },
-  {
-    id: 'grp-5',
-    name: 'Market Price Talk',
-    membersCount: 210,
-    iconType: 'cash',
-    iconBg: P.twPurple100,
-    iconColor: P.twViolet600,
-    isJoined: false,
-    recentDiscussion: 'Sundaram P: Weekend customer preorder demand is highest for French Beans and Carrots.',
-  },
-];
+const GROUP_ICON_MAP: Record<string, { iconType: GroupItem['iconType']; iconBg: string; iconColor: string }> = {
+  organic: { iconType: 'medal', iconBg: '#E3F2FD', iconColor: '#1565C0' },
+  pest: { iconType: 'pest', iconBg: '#FFF3E0', iconColor: '#E65100' },
+  marketing: { iconType: 'cash', iconBg: '#F3E5F5', iconColor: '#7B1FA2' },
+  terrace: { iconType: 'terrace', iconBg: '#EFEBE9', iconColor: '#4E342E' },
+  general: { iconType: 'users', iconBg: '#E8F5E9', iconColor: '#2E7D32' },
+};
+const DEFAULT_GROUP_ICON = { iconType: 'users' as const, iconBg: '#E8F5E9', iconColor: '#2E7D32' };
+
+function mapGroupDto(dto: LearningGroupDto): GroupItem {
+  const icons = GROUP_ICON_MAP[dto.category] ?? DEFAULT_GROUP_ICON;
+  return {
+    id: dto.id,
+    name: dto.name,
+    membersCount: dto.memberCount,
+    iconType: icons.iconType,
+    iconBg: icons.iconBg,
+    iconColor: icons.iconColor,
+    isJoined: dto.isJoined,
+  };
+}
 
 import { GroupDetailScreen } from './GroupDetailScreen';
 
@@ -184,28 +160,43 @@ interface GroupsScreenProps {
 
 export function GroupsScreen({ onBack, onNavigateToGroupDetail }: GroupsScreenProps): React.JSX.Element {
   const [searchQuery, setSearchQuery] = useState('');
-  const [groups, setGroups] = useState<GroupItem[]>(INITIAL_FARMER_GROUPS);
+  const [groups, setGroups] = useState<GroupItem[]>([]);
   const [activeGroupDetail, setActiveGroupDetail] = useState<GroupItem | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const loadGroups = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetchGroups();
+      setGroups(res.items.map(mapGroupDto));
+    } catch {
+      setGroups([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => { loadGroups(); }, [loadGroups]);
 
   const filteredGroups = groups.filter((g) =>
     g.name.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const toggleJoin = (groupId: string) => {
-    setGroups((prev) =>
-      prev.map((g) => {
-        if (g.id === groupId) {
-          const nextJoined = !g.isJoined;
-          return {
-            ...g,
-            isJoined: nextJoined,
-            membersCount: nextJoined ? g.membersCount + 1 : g.membersCount - 1,
-          };
-        }
-        return g;
-      })
-    );
-  };
+  const toggleJoin = useCallback(async (groupId: string) => {
+    const group = groups.find((g) => g.id === groupId);
+    if (!group) return;
+    try {
+      if (group.isJoined) {
+        await leaveGroup(groupId);
+      } else {
+        await joinGroup(groupId);
+      }
+      const res = await fetchGroups();
+      setGroups(res.items.map(mapGroupDto));
+    } catch {
+      // Silently fail — the UI stays unchanged.
+    }
+  }, [groups]);
 
   const handleOpenGroupDetail = (group: GroupItem) => {
     if (onNavigateToGroupDetail) {
@@ -221,6 +212,26 @@ export function GroupsScreen({ onBack, onNavigateToGroupDetail }: GroupsScreenPr
         group={activeGroupDetail}
         onBack={() => setActiveGroupDetail(null)}
       />
+    );
+  }
+
+  if (loading) {
+    return (
+      <SafeAreaView style={styles.screen}>
+        <ScreenStatusBar barStyle="dark-content" backgroundColor={P.weatherCloudWhite} />
+        <View style={styles.header}>
+          <TouchableOpacity style={styles.backButton} onPress={onBack} activeOpacity={0.7} accessibilityRole="button" accessibilityLabel="Go back">
+            <ArrowBackIcon size={18} color={P.greenDeep1} />
+          </TouchableOpacity>
+          <View style={styles.headerTextWrap}>
+            <Text style={styles.headerTitle}>Groups</Text>
+            <Text style={styles.headerSubtitle}>Loading...</Text>
+          </View>
+        </View>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center' }}>
+          <ActivityIndicator size="large" color={P.greenDeep1} />
+        </View>
+      </SafeAreaView>
     );
   }
 

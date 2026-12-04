@@ -39,6 +39,9 @@ interface WarehouseRow {
   contact_phone: string | null;
   is_market_day_venue: boolean;
   market_day_of_week: number | null;
+  region: string | null;
+  assigned_admin_id: string | null;
+  occupancy_percent: string | null;
   is_active: boolean;
   created_at: Date;
   staff_count: number;
@@ -62,6 +65,9 @@ function toWarehouse(row: WarehouseRow): WarehouseDetail {
     operatingHours: row.operating_hours,
     isMarketDayVenue: row.is_market_day_venue,
     marketDayOfWeek: row.market_day_of_week,
+    region: row.region,
+    assignedAdminId: row.assigned_admin_id,
+    occupancyPercent: row.occupancy_percent === null ? null : Number(row.occupancy_percent),
     isActive: row.is_active,
     createdAt: row.created_at.toISOString(),
     staffCount: row.staff_count,
@@ -112,8 +118,22 @@ export interface WarehousesRepo {
 const SELECT_COLUMNS = `
   w.id, w.code, w.name, w.type, w.address, w.city, w.pincode, w.lat, w.lng,
   w.capacity_kg, w.operating_hours, w.contact_phone, w.is_market_day_venue,
-  w.market_day_of_week, w.is_active, w.created_at,
+  w.market_day_of_week, w.region, w.assigned_admin_id,
+  CASE
+    WHEN w.capacity_kg IS NOT NULL AND w.capacity_kg > 0
+      THEN round(used.kg * 100 / w.capacity_kg, 2)::text
+    ELSE NULL
+  END AS occupancy_percent,
+  w.is_active, w.created_at,
   COALESCE(sc.staff_count, 0) AS staff_count
+`;
+
+const OCCUPANCY_JOIN = `
+  CROSS JOIN LATERAL (
+    SELECT COALESCE(SUM(b.qty_available), 0)::numeric(14,3) AS kg
+      FROM inventory_batches b
+     WHERE b.warehouse_id = w.id AND b.status = 'ACTIVE'
+  ) used
 `;
 
 /**
@@ -182,6 +202,7 @@ export const warehousesRepo: WarehousesRepo = {
     const rows = await db.query<WarehouseRow>(
       `SELECT ${SELECT_COLUMNS}
          FROM warehouses w
+         ${OCCUPANCY_JOIN}
          ${STAFF_COUNT_JOIN}
         WHERE ${where}
         ORDER BY w.code ASC
@@ -203,6 +224,7 @@ export const warehousesRepo: WarehousesRepo = {
     const result = await db.query<WarehouseRow>(
       `SELECT ${SELECT_COLUMNS}
          FROM warehouses w
+         ${OCCUPANCY_JOIN}
          ${STAFF_COUNT_JOIN}
         WHERE w.id = $1 AND w.deleted_at IS NULL AND ${scoped.sql}
         LIMIT 1`,

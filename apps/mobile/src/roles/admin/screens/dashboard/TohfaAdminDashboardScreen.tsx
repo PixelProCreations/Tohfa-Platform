@@ -30,13 +30,12 @@ import { fetchMe, getPrimaryAdminRole, type UserMe } from '../../../farmer/api/a
 import { makeCan } from '../../permissions/can';
 import { t } from '../../i18n';
 import { adminColors } from '../../theme';
-import { FarmersFlow, type FarmersFlowEntry } from '../farmers/FarmersFlow';
-import { canOpenFarmers } from '../farmers/flow/farmersFlowNav';
+import { FarmerManagementFlow } from '../farmers/FarmerManagementFlow';
+import { canOpenFarmers, type FarmersFlowEntry } from '../farmers/flow/farmersFlowNav';
 import { PricingFlow } from '../pricing/PricingFlow';
 import { TohfaHomeScreen } from '../tohfa-home/TohfaHomeScreen';
 import { WarehouseOverviewScreen } from '../operations';
 // FinanceManagementFlow is the Finance tab: hub + all sub-screen routing.
-// (FinanceHubScreen from finance-hub/ is used inside it for the overview.)
 import { FinanceManagementFlow } from '../finance';
 import { AdminMoreMenuScreen } from '../more/AdminMoreMenuScreen';
 import { TohfaAdminSettingsScreen } from '../settings/TohfaAdminSettingsScreen';
@@ -54,7 +53,7 @@ import { StaffFlow } from '../warehouse/staff-attendance/StaffFlow';
 import { BillingFlow } from '../warehouse/billing-invoices/BillingFlow';
 import { OrdersFlow } from '../warehouse/orders/OrdersFlow';
 import { ListingsFlow } from '../listings/ListingsFlow';
-import { PurchaseOrdersFlow } from '../purchase-orders/PurchaseOrdersFlow';
+import { PurchaseSalesOrdersScreen } from '../sales/PurchaseSalesOrdersScreen';
 import { ProduceControlFlow } from '../produce';
 import { AuditManagementFlow } from '../audits/AuditManagementFlow';
 import { InputsPestManagementFlow } from '../inputs';
@@ -157,7 +156,13 @@ export function TohfaAdminDashboardScreen({
     switch (flow.kind) {
       case 'farmers':
         return canOpenFarmers(adminCan) ? (
-          <FarmersFlow key={flow.entry} can={adminCan} entry={flow.entry} onBack={closeFlow} />
+          <FarmerManagementFlow
+            key={flow.entry}
+            can={adminCan}
+            role="TOHFA_ADMIN"
+            initialTab={flow.entry === 'pendingApplications' ? 'applications' : 'farmers'}
+            onBack={closeFlow}
+          />
         ) : null;
       case 'pricing':
         return <PricingFlow can={adminCan} onBack={closeFlow} />;
@@ -213,7 +218,7 @@ export function TohfaAdminDashboardScreen({
         // owner to decide the approve destination for all-warehouses admins).
         return <ListingsFlow can={adminCan} onBack={closeFlow} />;
       case 'purchaseOrders':
-        return <PurchaseOrdersFlow can={adminCan} initialView="dual" onBack={closeFlow} />;
+        return <PurchaseSalesOrdersScreen can={adminCan} onBack={closeFlow} />;
       case 'produce':
         return <ProduceControlFlow can={adminCan} onBack={closeFlow} />;
       case 'audits':
@@ -303,6 +308,12 @@ export function TohfaAdminDashboardScreen({
             onOpenPurchaseOrders={() => open({ kind: 'purchaseOrders' })}
             onOpenWorkQueue={() => selectTab('WorkQueue')}
             onOpenOperationsOverview={() => selectTab('Inventory')}
+            onOpenAudits={() => open({ kind: 'audits' })}
+            onOpenProduceCalendar={() => open({ kind: 'produce' })}
+            onOpenPayouts={() => selectTab('Finance')}
+            onCreateChannelOrder={() => open({ kind: 'sales' })}
+            onOpenSalesFinanceOverview={() => open({ kind: 'sales' })}
+            onRefresh={() => {}}
           />
         );
     }

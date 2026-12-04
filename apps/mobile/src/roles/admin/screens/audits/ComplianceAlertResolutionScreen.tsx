@@ -162,7 +162,7 @@ export function ComplianceAlertResolutionScreen({
             <WarningTriangleIcon />
             <Text style={styles.alertTitle}>Active Non-Conformity Notice</Text>
           </View>
-          <Text style={styles.alertFarmer}>Vijay Anand · Farm #TOHFA-F-00234</Text>
+          <Text style={styles.alertFarmer}>—</Text>
           <Text style={styles.alertIssue}>
             Finding: Proximity of fertilizer storage to natural drainage ditch violated organic buffer
             standards during Q3 inspection.

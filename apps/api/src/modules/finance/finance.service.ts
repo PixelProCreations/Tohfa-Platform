@@ -39,6 +39,12 @@ import type {
   CreateExpenseBody,
   ExpenseReportResponse,
   ExpenseResponse,
+  FinanceByWarehouseQuery,
+  FinanceByWarehouseResponse,
+  FinanceSummaryQuery,
+  FinanceSummaryResponse,
+  FinanceTimeSeriesQuery,
+  FinanceTimeSeriesResponse,
   ListExpenseCategoriesResponse,
   ListExpensesQuery,
   ListExpensesResponse,
@@ -116,6 +122,9 @@ export interface FinanceService {
   getRevenue(scope: ResolvedScope, id: string): Promise<RevenueDetailResponse>;
   revenueReport(scope: ResolvedScope, query: ReportQuery): Promise<RevenueReportResponse>;
   expenseReport(scope: ResolvedScope, query: ReportQuery): Promise<ExpenseReportResponse>;
+  summary(scope: ResolvedScope, query: FinanceSummaryQuery): Promise<FinanceSummaryResponse>;
+  byWarehouse(scope: ResolvedScope, query: FinanceByWarehouseQuery): Promise<FinanceByWarehouseResponse>;
+  timeSeries(scope: ResolvedScope, query: FinanceTimeSeriesQuery): Promise<FinanceTimeSeriesResponse>;
 }
 
 export function createFinanceService(
@@ -124,11 +133,21 @@ export function createFinanceService(
   const { repo, db, runTx } = deps;
 
   /** The `finance_report_max_range_days` cap; `from`/`to` are real dates (schema), so the subtraction is exact. */
-  async function assertRangeWithinCap(query: ReportQuery): Promise<void> {
+  async function assertRangeWithinCap(query: { from?: string | undefined; to?: string | undefined }): Promise<void> {
+    if (query.from === undefined || query.to === undefined) return;
     const maxDays = await repo.getReportMaxRangeDays(db);
     const spanDays = (Date.parse(`${query.to}T00:00:00Z`) - Date.parse(`${query.from}T00:00:00Z`)) / MS_PER_DAY;
     if (spanDays > maxDays) {
       failValidation({ 'query.to': [`Date range cannot exceed ${maxDays} days.`] });
+    }
+  }
+
+  async function assertWarehouseAccessible(scope: ResolvedScope, warehouseId: string | undefined): Promise<void> {
+    if (
+      warehouseId !== undefined &&
+      (!warehouseVisible(scope, warehouseId) || !(await repo.activeWarehouseExists(db, warehouseId)))
+    ) {
+      throw notFound('Warehouse', warehouseId);
     }
   }
 
@@ -261,12 +280,7 @@ export function createFinanceService(
 
     async revenueReport(scope, query) {
       await assertRangeWithinCap(query);
-      if (
-        query.warehouseId !== undefined &&
-        (!warehouseVisible(scope, query.warehouseId) || !(await repo.activeWarehouseExists(db, query.warehouseId)))
-      ) {
-        throw notFound('Warehouse', query.warehouseId);
-      }
+      await assertWarehouseAccessible(scope, query.warehouseId);
       const byChannel = await repo.revenueByChannel(db, scope, {
         from: query.from,
         to: query.to,
@@ -285,12 +299,7 @@ export function createFinanceService(
 
     async expenseReport(scope, query) {
       await assertRangeWithinCap(query);
-      if (
-        query.warehouseId !== undefined &&
-        (!warehouseVisible(scope, query.warehouseId) || !(await repo.activeWarehouseExists(db, query.warehouseId)))
-      ) {
-        throw notFound('Warehouse', query.warehouseId);
-      }
+      await assertWarehouseAccessible(scope, query.warehouseId);
       const byDay = await repo.expenseReportByDay(db, scope, query.from, query.to, query.warehouseId);
       const byCategory = await repo.expenseReportByCategory(db, scope, query.from, query.to, query.warehouseId);
       const byPaymentMethod = await repo.expenseReportByPaymentMethod(
@@ -301,6 +310,41 @@ export function createFinanceService(
         query.warehouseId,
       );
       return { from: query.from, to: query.to, summary: sumTotals(byDay), byDay, byCategory, byPaymentMethod };
+    },
+
+    async summary(scope, query) {
+      await assertRangeWithinCap(query);
+      await assertWarehouseAccessible(scope, query.warehouseId);
+      const agg = await repo.getSummaryAggregates(db, scope, {
+        from: query.from,
+        to: query.to,
+        warehouseId: query.warehouseId,
+      });
+      return {
+        from: query.from ?? null,
+        to: query.to ?? null,
+        ...agg,
+        netSummary: fromPaise(toPaise(agg.salesRevenue) - toPaise(agg.expenses)),
+      };
+    },
+
+    async byWarehouse(scope, query) {
+      await assertRangeWithinCap(query);
+      const items = await repo.getFinanceByWarehouse(db, scope, { from: query.from, to: query.to });
+      return { from: query.from ?? null, to: query.to ?? null, items };
+    },
+
+    async timeSeries(scope, query) {
+      await assertRangeWithinCap(query);
+      await assertWarehouseAccessible(scope, query.warehouseId);
+      const buckets = await repo.getTimeSeries(db, scope, {
+        metric: query.metric,
+        period: query.period,
+        from: query.from,
+        to: query.to,
+        warehouseId: query.warehouseId,
+      });
+      return { metric: query.metric, period: query.period, buckets };
     },
   };
 }

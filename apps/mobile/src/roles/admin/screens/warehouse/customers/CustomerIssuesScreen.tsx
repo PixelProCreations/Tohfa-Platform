@@ -10,10 +10,10 @@
  * not a key: the row is keyed and opened by the return id, BR-91h), the order
  * number, the status and the reason. "Load more" pages on.
  *
- * Hidden, because the API has no such field or figure: the category tabs (an
- * issue carries a free-text reason, not a category) and the Open / In Review /
- * Resolved tiles (no issue summary; a count of the loaded pages would be
- * partial).
+ * Shown but inert, because the API has no such field or figure: the category
+ * tabs (an issue carries a free-text reason, not a category; they filter
+ * nothing) and the Open / In Review / Resolved tiles (no issue summary; they
+ * carry a dash, a count of the loaded pages would be partial).
  */
 // Design id: M7-S07
 import React from 'react';
@@ -21,10 +21,16 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 
 import { t } from '../../../i18n';
 import { adminSpacing } from '../../../theme';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
-import { cardStyles, CustomersScreen, LinkButton, StatusBadge } from './CustomersParts';
+import { cardStyles, ChipRow, CustomersScreen, LinkButton, StatTiles, StatusBadge } from './CustomersParts';
 import type { CustomerIssueRow, CustomerRef, CustomersLiveStateProps, WarehouseScreenBaseProps } from './types';
+
+/** The design's category tabs, shown but inert: an issue carries a free-text reason, not a category. */
+const CATEGORY_TABS = ['All', 'Quality', 'Quantity', 'Missing', 'Wrong', 'Damaged', 'Late'] as const;
+type CategoryTab = (typeof CATEGORY_TABS)[number];
+const noopSelect = (_tab: CategoryTab): void => undefined;
 
 export interface CustomerIssuesScreenProps extends WarehouseScreenBaseProps, CustomersLiveStateProps {
   customer?: CustomerRef | undefined;
@@ -53,6 +59,16 @@ export function CustomerIssuesScreen({
 
   return (
     <CustomersScreen title="Customer Issues" subtitle={customer?.name} onBack={onBack} onRefresh={notFound ? undefined : onRefresh} isRefreshing={isRefreshing}>
+      {/* No issue summary endpoint: the design's tiles stay, with a dash. */}
+      <StatTiles
+        items={[
+          { label: 'OPEN', value: ADMIN_NO_VALUE },
+          { label: 'IN REVIEW', value: ADMIN_NO_VALUE },
+          { label: 'RESOLVED', value: ADMIN_NO_VALUE },
+        ]}
+      />
+      <ChipRow options={CATEGORY_TABS} selected="All" onSelect={noopSelect} />
+
       {view === 'loading' ? (
         <AdminLoadingState />
       ) : view === 'error' ? (

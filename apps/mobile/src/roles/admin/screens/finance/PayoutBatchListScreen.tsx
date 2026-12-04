@@ -39,6 +39,20 @@ import {
   OverviewDashboardCard,
 } from '../../components/OverviewDashboardCard';
 import { WalletScreen } from '../warehouse/wallet-cashtopup/WalletParts';
+import { useAdminQuery } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
+import {
+  getPayoutBatch,
+  listPayoutBatches,
+  type PayoutBatchMemberDto,
+  type PayoutBatchStatus,
+  type PayoutBatchSummaryDto,
+} from '../../api/payoutBatches';
+import { t, type TranslationKey } from '../../i18n';
+import { formatAdminDate } from '../../utils/datetime';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { moneyText } from '../dashboard/saOverviewFormat';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -153,16 +167,32 @@ function RefreshSyncIcon({ size = 18, color = adminColors.brand }: { size?: numb
 
 // ─── Data Types ─────────────────────────────────────────────────────────────
 
+/** The status words the screen shows, mapped from the API's enums. */
+type StatusLabel = 'Processing' | 'Completed' | 'Awaiting Approval' | 'Failed' | 'Requested' | 'Approved';
+
+/**
+ * One batch card. Built from `PayoutBatchSummaryDto` (GET /admin/payout-batches).
+ * Money is the API's decimal string already turned into display text ("₹9,800");
+ * anything the API does not send is ADMIN_NO_VALUE, never an invented number.
+ * The optional fields below are single-payout (transaction) card fields that a
+ * batch never has; they stay so the card layout is unchanged.
+ */
 export interface BatchRecord {
   id: string;
+  /** DTO `batchNumber`. */
   batchCode: string;
+  /** DTO `farmerCount`. */
   totalFarmers: number;
-  totalAmount: number;
+  /** Display text from DTO `totalAmount`. */
+  totalAmount: string;
+  /** DTO `date` (the batch's settlement day). */
   settlementDate: string;
+  /** DTO `createdAt`. */
   submittedDate: string;
   createdBy: string;
+  /** Not on the summary DTO (the mode is per payout), so ADMIN_NO_VALUE here. */
   paymentMethod: string;
-  status: 'Processing' | 'Completed' | 'Awaiting Approval' | 'Failed';
+  status: StatusLabel;
   timestamp?: string;
   farmerName?: string;
   farmerId?: string;
@@ -171,158 +201,132 @@ export interface BatchRecord {
   settlementRef?: string;
 }
 
+/**
+ * One farmer payout inside a batch. Built from `PayoutBatchMemberDto`
+ * (GET /admin/payout-batches/{id} -> payouts[]). The API has no farmer code, PO,
+ * produce, quantity, unit price, UTR or settlement reference for a payout, so
+ * those are ADMIN_NO_VALUE.
+ */
 export interface FarmerPayoutItem {
   id: string;
   farmerName: string;
+  /**
+   * What the row shows in the "farmer id" slot: the DTO's `payoutNumber`,
+   * because the DTO's own `farmerId` is an internal UUID with no display form.
+   */
   farmerId: string;
+  /** DTO `payoutNumber`. */
+  payoutNumber: string;
+  /** DTO `farmerId` (the UUID); kept for later farmer navigation, not displayed. */
+  farmerRef: string;
+  /** Display text from DTO `amount`. */
+  amount: string;
+  /** DTO `mode` ("Bank transfer" etc.) as the server sent it. */
+  paymentMode: string;
+  /** ADMIN_NO_VALUE when the server sends a payout status this screen does not know. */
+  status: StatusLabel | typeof ADMIN_NO_VALUE;
+  /** DTO `createdAt`. */
+  createdAt: string;
   purchaseOrder: string;
-  amount: number;
-  status: 'Completed' | 'Processing' | 'Awaiting Approval' | 'Failed';
   produce: string;
-  quantityKg: number;
-  unitPrice: number;
+  quantityKg: string;
+  unitPrice: string;
   utrTxn: string;
   settlementRef: string;
   dateStr: string;
 }
 
-// ─── Fixture Data (Matches Images 2, 3, 4, 5) ────────────────────────────────
+// ─── API -> screen mapping ──────────────────────────────────────────────────
 
-const MOCK_BATCHES: BatchRecord[] = [
-  {
-    id: 'bat-1',
-    batchCode: 'BAT-2026-0028',
-    totalFarmers: 12,
-    totalAmount: 128400,
-    settlementDate: '10 Nov 2026, 05:40 PM',
-    submittedDate: '18 Nov 2026, 03:52 PM',
-    createdBy: 'Super admin',
-    paymentMethod: 'Bank Transfer',
-    status: 'Processing',
-  },
-  {
-    id: 'bat-2',
-    batchCode: 'BAT-2026-0028',
-    totalFarmers: 12,
-    totalAmount: 154300,
-    settlementDate: '10 Nov 2026, 05:40 PM',
-    submittedDate: '18 Nov 2026, 03:52 PM',
-    createdBy: 'Super admin',
-    paymentMethod: 'Bank Transfer',
-    status: 'Completed',
-    timestamp: '09 Oct 2026, 11:05 AM',
-  },
-  {
-    id: 'bat-3',
-    batchCode: 'TXN78543022',
-    farmerName: 'Suseela Devi',
-    farmerId: 'FMR-00168',
-    purchaseOrder: 'PO-2026-0041',
-    txnNumber: 'TXN78543022',
-    settlementRef: 'SET-2026-00157',
-    totalFarmers: 1,
-    totalAmount: 9800,
-    settlementDate: '09 Oct 2026, 11:05 AM',
-    submittedDate: '09 Oct 2026, 09:30 AM',
-    createdBy: 'Super admin',
-    paymentMethod: 'Bank Transfer (API)',
-    status: 'Completed',
-    timestamp: '09 Oct 2026, 11:05 AM',
-  },
-  {
-    id: 'bat-4',
-    batchCode: 'BAT-2026-0028',
-    totalFarmers: 12,
-    totalAmount: 80000,
-    settlementDate: '10 Nov 2026, 05:40 PM',
-    submittedDate: '18 Nov 2026, 03:52 PM',
-    createdBy: 'Super admin',
-    paymentMethod: 'Bank Transfer',
-    status: 'Awaiting Approval',
-  },
-  {
-    id: 'bat-5',
-    batchCode: 'BAT-2026-0028',
-    totalFarmers: 12,
-    totalAmount: 204300,
-    settlementDate: '10 Nov 2026, 05:40 PM',
-    submittedDate: '18 Nov 2026, 03:52 PM',
-    createdBy: 'Super admin',
-    paymentMethod: 'Bank Transfer',
-    status: 'Completed',
-    timestamp: '09 Oct 2026, 11:05 AM',
-  },
-  {
-    id: 'bat-6',
-    batchCode: 'BAT-2026-0028',
-    totalFarmers: 12,
-    totalAmount: 53200,
-    settlementDate: '10 Nov 2026, 05:40 PM',
-    submittedDate: '18 Nov 2026, 03:52 PM',
-    createdBy: 'Super admin',
-    paymentMethod: 'Bank Transfer',
-    status: 'Processing',
-  },
-];
+/** Batch status enum -> card wording. PENDING batches are waiting on approval. */
+const BATCH_STATUS_LABEL: Record<PayoutBatchStatus, StatusLabel> = {
+  PENDING: 'Awaiting Approval',
+  PROCESSING: 'Processing',
+  COMPLETED: 'Completed',
+  FAILED: 'Failed',
+};
 
-const MOCK_BATCH_FARMERS: FarmerPayoutItem[] = [
-  {
-    id: 'f-1',
-    farmerName: 'Kumar Farm',
-    farmerId: 'FMR-00124',
-    purchaseOrder: 'PO-2026-0038',
-    amount: 18500,
-    status: 'Completed',
-    produce: 'Beans, Tomato, Carrot',
-    quantityKg: 300,
-    unitPrice: 42,
-    utrTxn: 'TXN78543021',
-    settlementRef: 'SET-2026-00156',
-    dateStr: '09 Oct 2026, 11:05 AM',
-  },
-  {
-    id: 'f-2',
-    farmerName: 'Suseela Devi Farm house',
-    farmerId: 'FMR-00124',
-    purchaseOrder: 'PO-2026-0038',
-    amount: 9500,
-    status: 'Completed',
-    produce: 'Carrot, Potato',
-    quantityKg: 190,
-    unitPrice: 50,
-    utrTxn: 'TXN78543022',
-    settlementRef: 'SET-2026-00157',
-    dateStr: '09 Oct 2026, 11:05 AM',
-  },
-  {
-    id: 'f-3',
-    farmerName: 'Kumaran farming',
-    farmerId: 'FMR-00124',
-    purchaseOrder: 'PO-2026-0038',
-    amount: 6000,
-    status: 'Completed',
-    produce: 'Cabbage',
-    quantityKg: 200,
-    unitPrice: 30,
-    utrTxn: 'TXN78543023',
-    settlementRef: 'SET-2026-00158',
-    dateStr: '09 Oct 2026, 11:05 AM',
-  },
-  {
-    id: 'f-4',
-    farmerName: 'Lakshmi Farm house',
-    farmerId: 'FMR-00124',
-    purchaseOrder: 'PO-2026-0038',
-    amount: 12500,
-    status: 'Completed',
-    produce: 'Capsicum, Beans',
-    quantityKg: 250,
-    unitPrice: 50,
-    utrTxn: 'TXN78543024',
-    settlementRef: 'SET-2026-00159',
-    dateStr: '09 Oct 2026, 11:05 AM',
-  },
-];
+/** payout_status enum (db/migrations/0001 + 0203) -> row wording. */
+const PAYOUT_STATUS_LABEL: Record<string, StatusLabel> = {
+  REQUESTED: 'Requested',
+  PENDING_APPROVAL: 'Awaiting Approval',
+  APPROVED: 'Approved',
+  PROCESSING: 'Processing',
+  PAID: 'Completed',
+  FAILED: 'Failed',
+  REVERSED: 'Failed',
+  REJECTED: 'Failed',
+};
+
+/** "10 Nov 2026" from the API's YYYY-MM-DD; the dash when it is not a date. */
+function batchDayText(isoDay: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDay);
+  if (!match) return ADMIN_NO_VALUE;
+  return t('datetime.day', {
+    day: Number(match[3]),
+    month: t(`datetime.month.${Number(match[2])}` as TranslationKey),
+    year: Number(match[1]),
+  });
+}
+
+function instantText(iso: string, now: Date): string {
+  return formatAdminDate(iso, now) || ADMIN_NO_VALUE;
+}
+
+function textOrDash(value: string | null | undefined): string {
+  return typeof value === 'string' && value.trim().length > 0 ? value : ADMIN_NO_VALUE;
+}
+
+export function toBatchRecord(dto: PayoutBatchSummaryDto, now: Date): BatchRecord {
+  return {
+    id: dto.id,
+    batchCode: textOrDash(dto.batchNumber),
+    totalFarmers: dto.farmerCount,
+    totalAmount: moneyText(dto.totalAmount),
+    settlementDate: batchDayText(dto.date),
+    submittedDate: instantText(dto.createdAt, now),
+    createdBy: textOrDash(dto.createdBy),
+    paymentMethod: ADMIN_NO_VALUE,
+    status: BATCH_STATUS_LABEL[dto.status] ?? 'Awaiting Approval',
+  };
+}
+
+export function toFarmerPayoutItem(dto: PayoutBatchMemberDto, now: Date): FarmerPayoutItem {
+  return {
+    id: dto.id,
+    farmerName: textOrDash(dto.farmerName),
+    farmerId: textOrDash(dto.payoutNumber),
+    payoutNumber: textOrDash(dto.payoutNumber),
+    farmerRef: dto.farmerId,
+    amount: moneyText(dto.amount),
+    paymentMode: textOrDash(dto.mode),
+    status: PAYOUT_STATUS_LABEL[dto.status] ?? ADMIN_NO_VALUE,
+    createdAt: dto.createdAt,
+    purchaseOrder: ADMIN_NO_VALUE,
+    produce: ADMIN_NO_VALUE,
+    quantityKg: ADMIN_NO_VALUE,
+    unitPrice: ADMIN_NO_VALUE,
+    utrTxn: ADMIN_NO_VALUE,
+    settlementRef: ADMIN_NO_VALUE,
+    dateStr: instantText(dto.createdAt, now),
+  };
+}
+
+/** Batches are fetched page by page (max 100) up to this many pages, so the KPI counts cover them all. */
+const BATCH_PAGE_LIMIT = 100;
+const BATCH_MAX_PAGES = 10;
+
+async function fetchAllBatches(signal: AbortSignal): Promise<PayoutBatchSummaryDto[]> {
+  const all: PayoutBatchSummaryDto[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < BATCH_MAX_PAGES; i += 1) {
+    const res = await listPayoutBatches({ limit: BATCH_PAGE_LIMIT, cursor }, signal);
+    all.push(...res.items);
+    if (!res.page.hasMore || !res.page.nextCursor) break;
+    cursor = res.page.nextCursor;
+  }
+  return all;
+}
 
 type BatchFilterTab = 'All' | 'Completed' | 'Processing' | 'Awaiting Approval' | 'Failed';
 
@@ -343,8 +347,36 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
     setTimeout(() => setCopiedId(null), 2000);
   };
 
+  // The list: every batch (the KPI counts and the status pills are computed
+  // from it, so it is not a single page).
+  const batchesQuery = useAdminQuery(adminKeys.scoped('payoutBatches', undefined, { resource: 'list' }), fetchAllBatches);
+  const batches = useMemo(() => {
+    const now = new Date();
+    return (batchesQuery.data ?? []).map((dto) => toBatchRecord(dto, now));
+  }, [batchesQuery.data]);
+
+  // The detail: only fetched once a batch is opened; its payouts are the farmer rows.
+  const selectedBatchId = selectedBatch?.id;
+  const batchDetailQuery = useAdminQuery(
+    adminKeys.scoped('payoutBatches', undefined, { resource: 'detail', id: selectedBatchId ?? null }),
+    (signal) => getPayoutBatch(selectedBatchId ?? '', signal),
+    { enabled: selectedBatchId !== undefined },
+  );
+  const batchFarmers = useMemo(() => {
+    const now = new Date();
+    return (batchDetailQuery.data?.payouts ?? []).map((dto) => toFarmerPayoutItem(dto, now));
+  }, [batchDetailQuery.data]);
+
+  const statusCounts = useMemo(() => {
+    const counts = { Completed: 0, Processing: 0, 'Awaiting Approval': 0, Failed: 0, Requested: 0, Approved: 0 };
+    for (const b of batches) if (b.status in counts) counts[b.status as keyof typeof counts] += 1;
+    return counts;
+  }, [batches]);
+  // Until the list loads the KPI cards and pills show the dash, never a made-up "0".
+  const countOrDash = (n: number): string => (batchesQuery.data === undefined ? ADMIN_NO_VALUE : String(n));
+
   const filteredBatches = useMemo(() => {
-    return MOCK_BATCHES.filter((b) => {
+    return batches.filter((b) => {
       if (activeTab === 'Completed' && b.status !== 'Completed') return false;
       if (activeTab === 'Processing' && b.status !== 'Processing') return false;
       if (activeTab === 'Awaiting Approval' && b.status !== 'Awaiting Approval') return false;
@@ -360,7 +392,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
       }
       return true;
     });
-  }, [activeTab, searchQuery]);
+  }, [batches, activeTab, searchQuery]);
 
   // ═══════════════════════════════════════════════════════════════════════════
   // VIEW 3: PAYOUT TRANSACTION DETAILS (Image 5)
@@ -405,7 +437,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Payout Ref.</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.purchaseOrder}</Text>
+              <Text style={styles.detailValue}>{selectedFarmer.payoutNumber}</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Settlement Ref</Text>
@@ -425,7 +457,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Farmer</Text>
-              <Text style={styles.detailValueBold}>{selectedFarmer.farmerName} ({selectedFarmer.farmerId})</Text>
+              <Text style={styles.detailValueBold}>{selectedFarmer.farmerName}</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Purchase order</Text>
@@ -437,7 +469,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Quantity</Text>
-              <Text style={styles.detailValue}>{selectedFarmer.quantityKg}kg</Text>
+              <Text style={styles.detailValue}>{selectedFarmer.quantityKg}</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Grades</Text>
@@ -445,11 +477,11 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Unit Price</Text>
-              <Text style={styles.detailValue}>₹{selectedFarmer.unitPrice.toFixed(2)} / kg</Text>
+              <Text style={styles.detailValue}>{selectedFarmer.unitPrice}</Text>
             </View>
             <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
               <Text style={styles.detailLabel}>Purchase Value</Text>
-              <Text style={styles.detailValueBold}>₹{selectedFarmer.amount.toLocaleString('en-IN')}.00</Text>
+              <Text style={styles.detailValueBold}>{selectedFarmer.amount}</Text>
             </View>
           </View>
 
@@ -461,7 +493,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Accepted Produce Value</Text>
-              <Text style={styles.detailValue}>₹{selectedFarmer.amount.toLocaleString('en-IN')}.00</Text>
+              <Text style={styles.detailValue}>{selectedFarmer.amount}</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Purchase order</Text>
@@ -470,7 +502,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
               <Text style={[styles.detailLabel, { fontWeight: '700', color: adminColors.ink }]}>Net Payout Amount</Text>
               <Text style={[styles.detailValueBold, { color: adminColors.brand, fontSize: 16 }]}>
-                ₹{selectedFarmer.amount.toLocaleString('en-IN')}.00
+                {selectedFarmer.amount}
               </Text>
             </View>
           </View>
@@ -483,7 +515,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Payment method</Text>
-              <Text style={styles.detailValue}>Bank transfer</Text>
+              <Text style={styles.detailValue}>{selectedFarmer.paymentMode}</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>UTR / Transaction ID</Text>
@@ -509,15 +541,15 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Initiated On</Text>
-              <Text style={styles.detailValue}>9 Oct 2026, 10:30 AM</Text>
+              <Text style={styles.detailValue}>—</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Paid On</Text>
-              <Text style={styles.detailValue}>9 Oct 2026, 10:30 AM</Text>
+              <Text style={styles.detailValue}>—</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Settled Date</Text>
-              <Text style={styles.detailValue}>9 Oct 2026, 11:05 AM</Text>
+              <Text style={styles.detailValue}>—</Text>
             </View>
             <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
               <Text style={styles.detailLabel}>Reconciliation status</Text>
@@ -533,35 +565,35 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             <View style={styles.timelineItem}>
               <View style={styles.timelineDot} />
               <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>6 Oct 2026, 10:00 · TOHFA Admin</Text>
+                <Text style={styles.timelineDate}>— · TOHFA Admin</Text>
                 <Text style={styles.timelineText}>Payout requested and escalated to the Super Admin: ₹12,600.00</Text>
               </View>
             </View>
             <View style={styles.timelineItem}>
               <View style={styles.timelineDot} />
               <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>9 Oct 2026, 10:00 · Approved</Text>
+                <Text style={styles.timelineDate}>— · Approved</Text>
                 <Text style={styles.timelineText}>Payout approved by Super Admin</Text>
               </View>
             </View>
             <View style={styles.timelineItem}>
               <View style={styles.timelineDot} />
               <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>9 Oct 2026, 10:00 · Payment Initiated</Text>
+                <Text style={styles.timelineDate}>— · Payment Initiated</Text>
                 <Text style={styles.timelineText}>Payment request sent to bank</Text>
               </View>
             </View>
             <View style={styles.timelineItem}>
               <View style={styles.timelineDot} />
               <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>9 Oct 2026, 10:30 · Paid</Text>
+                <Text style={styles.timelineDate}>— · Paid</Text>
                 <Text style={styles.timelineText}>Amount transferred to farmer bank account</Text>
               </View>
             </View>
             <View style={[styles.timelineItem, { borderLeftWidth: 0 }]}>
               <View style={[styles.timelineDot, { backgroundColor: adminColors.success.text }]} />
               <View style={styles.timelineContent}>
-                <Text style={styles.timelineDate}>9 Oct 2026, 11:05 · Settled</Text>
+                <Text style={styles.timelineDate}>— · Settled</Text>
                 <Text style={styles.timelineText}>Reconciled with bank and marked as settled</Text>
               </View>
             </View>
@@ -586,6 +618,9 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
   // VIEW 2: PAYOUT BATCH DETAILS (Image 4)
   // ═══════════════════════════════════════════════════════════════════════════
   if (selectedBatch) {
+    const detailLoaded = batchDetailQuery.data !== undefined;
+    const completedCount = batchFarmers.filter((f) => f.status === 'Completed').length;
+    const failedCount = batchFarmers.filter((f) => f.status === 'Failed').length;
     return (
       <WalletScreen
         title="Payout Batch details"
@@ -645,23 +680,24 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Total payable</Text>
-              <Text style={styles.detailValueBold}>₹{selectedBatch.totalAmount.toLocaleString('en-IN')}</Text>
+              <Text style={styles.detailValueBold}>{selectedBatch.totalAmount}</Text>
             </View>
+            {/* The API does not say which payouts needed Super Admin approval or went direct. */}
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Requires SA Approval</Text>
-              <Text style={styles.detailValueBold}>3</Text>
+              <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Direct Process</Text>
-              <Text style={styles.detailValueBold}>9</Text>
+              <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
             </View>
             <View style={styles.detailRow}>
               <Text style={styles.detailLabel}>Completed</Text>
-              <Text style={styles.detailValueBold}>12</Text>
+              <Text style={styles.detailValueBold}>{detailLoaded ? completedCount : ADMIN_NO_VALUE}</Text>
             </View>
             <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
               <Text style={styles.detailLabel}>Failed</Text>
-              <Text style={styles.detailValueBold}>0</Text>
+              <Text style={styles.detailValueBold}>{detailLoaded ? failedCount : ADMIN_NO_VALUE}</Text>
             </View>
           </View>
 
@@ -675,7 +711,9 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             />
             <FilterSlidersIcon size={18} color={adminColors.brand} />
           </View>
-          <Text style={styles.payoutsCountSub}>6 payouts · 3 unrequested dues</Text>
+          <Text style={styles.payoutsCountSub}>
+            {detailLoaded ? batchFarmers.length : ADMIN_NO_VALUE} payouts
+          </Text>
 
           {/* Farmer Details Table Header */}
           <View style={styles.tableHeaderRow}>
@@ -685,36 +723,63 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
 
           {/* Farmer Details Rows */}
           <View style={styles.tableCard}>
-            {MOCK_BATCH_FARMERS.map((farmer, idx) => (
-              <TouchableOpacity
-                key={farmer.id}
-                style={[styles.farmerTableRow, idx === MOCK_BATCH_FARMERS.length - 1 && { borderBottomWidth: 0 }]}
-                onPress={() => setSelectedFarmer(farmer)}
-                activeOpacity={0.7}
-              >
-                <View style={styles.farmerAvatarWrap}>
-                  <Text style={styles.farmerAvatarText}>{farmer.farmerName.charAt(0)}</Text>
-                </View>
-                <View style={{ flex: 1, paddingRight: adminSpacing.sm }}>
-                  <Text style={styles.farmerNameText}>{farmer.farmerName}</Text>
-                  <Text style={styles.farmerSubText}>{farmer.farmerId} · {farmer.purchaseOrder}</Text>
-                </View>
-                <View style={styles.farmerAmountCol}>
-                  <Text style={styles.farmerAmountText}>₹{farmer.amount.toLocaleString('en-IN')}</Text>
-                  <View style={styles.completedSmallBadge}>
-                    <CheckCircleFilledIcon size={12} color={adminColors.success.text} />
-                    <Text style={styles.completedSmallText}>Completed</Text>
-                  </View>
-                </View>
-                <ChevronRightIcon size={16} color={adminColors.muted} />
-              </TouchableOpacity>
-            ))}
+            {batchDetailQuery.isLoading ? (
+              <AdminLoadingState variant="list" screenName="payout-batch-detail" />
+            ) : batchDetailQuery.isError ? (
+              <AdminErrorState error={batchDetailQuery.error} onRetry={() => void batchDetailQuery.refetch()} />
+            ) : batchFarmers.length === 0 ? (
+              <AdminEmptyState variant="compact" />
+            ) : (
+              batchFarmers.map((farmer, idx) => {
+                const farmerCompleted = farmer.status === 'Completed';
+                return (
+                  <TouchableOpacity
+                    key={farmer.id}
+                    style={[styles.farmerTableRow, idx === batchFarmers.length - 1 && { borderBottomWidth: 0 }]}
+                    onPress={() => setSelectedFarmer(farmer)}
+                    activeOpacity={0.7}
+                  >
+                    <View style={styles.farmerAvatarWrap}>
+                      <Text style={styles.farmerAvatarText}>{farmer.farmerName.charAt(0)}</Text>
+                    </View>
+                    <View style={{ flex: 1, paddingRight: adminSpacing.sm }}>
+                      <Text style={styles.farmerNameText}>{farmer.farmerName}</Text>
+                      <Text style={styles.farmerSubText}>{farmer.farmerId} · {farmer.paymentMode}</Text>
+                    </View>
+                    <View style={styles.farmerAmountCol}>
+                      <Text style={styles.farmerAmountText}>{farmer.amount}</Text>
+                      <View
+                        style={[
+                          styles.completedSmallBadge,
+                          !farmerCompleted && { backgroundColor: adminColors.brandTint },
+                        ]}
+                      >
+                        {farmerCompleted ? <CheckCircleFilledIcon size={12} color={adminColors.success.text} /> : null}
+                        <Text
+                          style={[
+                            styles.completedSmallText,
+                            !farmerCompleted && { color: adminColors.brandDeep },
+                          ]}
+                        >
+                          {farmer.status}
+                        </Text>
+                      </View>
+                    </View>
+                    <ChevronRightIcon size={16} color={adminColors.muted} />
+                  </TouchableOpacity>
+                );
+              })
+            )}
           </View>
 
           {/* Info Notice */}
           <View style={styles.infoNoticeBox}>
             <Text style={styles.infoNoticeText}>
-              ℹ All 12 payouts have been successfully completed and settled.
+              {!detailLoaded
+                ? `ℹ ${ADMIN_NO_VALUE}`
+                : completedCount === batchFarmers.length && batchFarmers.length > 0
+                  ? `ℹ All ${batchFarmers.length} payouts have been successfully completed and settled.`
+                  : `ℹ ${completedCount} of ${batchFarmers.length} payouts completed.`}
             </Text>
           </View>
 
@@ -746,14 +811,14 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
         {/* Top 4 KPI Cards using Reusable OverviewDashboardCard (Image 2) */}
         <OverviewCardsGrid style={styles.kpiGrid}>
           <OverviewDashboardCard
-            value="142"
+            value={countOrDash(batches.length)}
             title="Total Batches"
             subtitle="All batches"
             icon="orders"
             preserveCase
           />
           <OverviewDashboardCard
-            value="124"
+            value={countOrDash(statusCounts.Completed)}
             title="Completed"
             subtitle="Disbursed"
             icon="clipboard"
@@ -761,7 +826,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             preserveCase
           />
           <OverviewDashboardCard
-            value="6"
+            value={countOrDash(statusCounts.Processing)}
             title="Processing"
             subtitle="In transit"
             icon="clock"
@@ -769,7 +834,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             preserveCase
           />
           <OverviewDashboardCard
-            value="8"
+            value={countOrDash(statusCounts['Awaiting Approval'])}
             title="Awaiting Approval"
             subtitle="Needs review"
             icon="alert"
@@ -786,7 +851,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterPillFullText, activeTab === 'All' && styles.filterPillFullTextActive]}>
-              All Batches (142)
+              All Batches ({countOrDash(batches.length)})
             </Text>
           </TouchableOpacity>
         </View>
@@ -798,7 +863,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterPillHalfText, activeTab === 'Completed' && styles.filterPillHalfTextActive]}>
-              Completed (124)
+              Completed ({countOrDash(statusCounts.Completed)})
             </Text>
           </TouchableOpacity>
 
@@ -808,7 +873,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterPillHalfText, activeTab === 'Processing' && styles.filterPillHalfTextActive]}>
-              Processing (6)
+              Processing ({countOrDash(statusCounts.Processing)})
             </Text>
           </TouchableOpacity>
 
@@ -818,7 +883,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterPillHalfText, activeTab === 'Awaiting Approval' && styles.filterPillHalfTextActive]}>
-              Awaiting Approval (8)
+              Awaiting Approval ({countOrDash(statusCounts['Awaiting Approval'])})
             </Text>
           </TouchableOpacity>
 
@@ -828,7 +893,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             activeOpacity={0.8}
           >
             <Text style={[styles.filterPillHalfText, activeTab === 'Failed' && styles.filterPillHalfTextActive]}>
-              Failed (4)
+              Failed ({countOrDash(statusCounts.Failed)})
             </Text>
           </TouchableOpacity>
         </View>
@@ -880,11 +945,18 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
         {/* Section Header: Batches | 286 total */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionHeading}>Batches</Text>
-          <Text style={styles.sectionCountText}>286 total</Text>
+          <Text style={styles.sectionCountText}>{countOrDash(batches.length)} total</Text>
         </View>
 
         {/* Batches List Cards (Images 2 & 3) */}
         <View style={styles.batchList}>
+          {batchesQuery.isLoading ? (
+            <AdminLoadingState variant="list" screenName="payout-batch-list" />
+          ) : batchesQuery.isError ? (
+            <AdminErrorState error={batchesQuery.error} onRetry={() => void batchesQuery.refetch()} />
+          ) : filteredBatches.length === 0 ? (
+            <AdminEmptyState variant="compact" />
+          ) : null}
           {filteredBatches.map((batch) => {
             const isCompleted = batch.status === 'Completed';
             const isProcessing = batch.status === 'Processing';
@@ -928,7 +1000,7 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
                       </>
                     )}
                   </View>
-                  <Text style={styles.batchAmountText}>₹{batch.totalAmount.toLocaleString('en-IN')}</Text>
+                  <Text style={styles.batchAmountText}>{batch.totalAmount}</Text>
                 </View>
 
                 {/* Subtitle Line: Settlement Date */}

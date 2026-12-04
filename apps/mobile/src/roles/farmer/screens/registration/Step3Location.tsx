@@ -276,7 +276,10 @@ export const Step3Location: React.FC<Step3Props> = ({ initialData, onSave, onBac
    * popup with the parcel being LEFT.
    */
   function openDetailsModal(seedLabel: string, seedAreaAcresText: string) {
-    patchDetails({ isOpen: true, draftLabel: seedLabel, draftAreaAcresText: seedAreaAcresText });
+    const autoArea = !seedAreaAcresText.trim() && metrics.areaAcres > 0
+      ? metrics.areaAcres.toFixed(2)
+      : seedAreaAcresText;
+    patchDetails({ isOpen: true, draftLabel: seedLabel, draftAreaAcresText: autoArea });
   }
 
   /** Bottom card's name: reopens the popup for the parcel already on screen, to fix a typo. */

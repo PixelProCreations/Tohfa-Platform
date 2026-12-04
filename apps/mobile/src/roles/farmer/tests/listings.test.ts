@@ -11,6 +11,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   ACTIVE_LISTING_STATUSES,
+  buildCounterBackInput,
   buildCreateListingInput,
   checkAskingPrice,
   checkQuantity,
@@ -440,6 +441,24 @@ describe('Farmer listings: counter-offer state (BR-10 / BR-11 mirrors)', () => {
     expect(countdownParts(59 * 1000)).toEqual({ hours: 0, minutes: 0 });
     expect(countdownParts(0)).toEqual({ hours: 0, minutes: 0 });
     expect(countdownParts(-5000)).toEqual({ hours: 0, minutes: 0 });
+  });
+
+  it('BR-11: buildCounterBackInput validates revised price, ceiling, quantity, and optional note', () => {
+    expect(
+      buildCounterBackInput({ priceInput: '62.5', quantityInput: '700', messageInput: '  fair rate ', ceilingPrice: '65.00' }),
+    ).toEqual({
+      ok: true,
+      input: { pricePerKg: '62.50', quantityKg: '700', message: 'fair rate' },
+    });
+    expect(
+      buildCounterBackInput({ priceInput: '66.00', quantityInput: '700', ceilingPrice: '65.00' }),
+    ).toEqual({ ok: false, error: 'PRICE_ABOVE_CEILING' });
+    expect(
+      buildCounterBackInput({ priceInput: '60', quantityInput: '0', ceilingPrice: '65.00' }),
+    ).toEqual({ ok: false, error: 'QUANTITY_INVALID' });
+    expect(
+      buildCounterBackInput({ priceInput: '0', quantityInput: '10', ceilingPrice: '65.00' }),
+    ).toEqual({ ok: false, error: 'PRICE_INVALID' });
   });
 
   it('BR-11: a server COUNTER_LIMIT_REACHED surfaces as the localized no-rounds-left message (the client never decides the limit)', () => {

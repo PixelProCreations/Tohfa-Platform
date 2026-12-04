@@ -7,7 +7,7 @@ import { ADDRESS_MAX, PLACE_NAME_MAX } from './validate';
 import { fetchPublicZones } from '../../../api/registration';
 
 /** The full Aadhaar number: 12 digits plus up to two cosmetic spaces. Never stored (BR-33b). */
-const AADHAAR_INPUT_MAX_LENGTH = 14;
+const AADHAAR_INPUT_MAX_LENGTH = 12;
 
 // Proper nouns persisted as-is in the draft; deliberately not translated.
 const DISTRICT_OPTIONS = [
@@ -124,7 +124,7 @@ export const AddressSection: React.FC<SectionProps> = ({ form, styles, colors })
             errors.aadhaarNumber ? styles.inputError : null,
           ]}
           value={state.aadhaarNumber}
-          onChangeText={(text) => setField({ aadhaarNumber: text }, 'aadhaarNumber')}
+          onChangeText={(text) => setField({ aadhaarNumber: text.replace(/[^0-9]/g, '') }, 'aadhaarNumber')}
           keyboardType="number-pad"
           maxLength={AADHAAR_INPUT_MAX_LENGTH}
           placeholder={t('farmer.registration.step1.aadhaarPlaceholder')}

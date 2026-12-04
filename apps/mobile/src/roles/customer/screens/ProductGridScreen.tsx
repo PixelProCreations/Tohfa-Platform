@@ -6,7 +6,7 @@
  */
 import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { EmptyState } from '@tohfa/mobile-ui';
+import { EmptyState, SkeletonScreen } from '@tohfa/mobile-ui';
 import { t } from '../../../i18n/customer';
 import { gradeLabel, productKey, SELLABLE_GRADES, useProducts, type Product, type ProductSort, type SellableGrade } from '../api/catalog';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
@@ -108,9 +108,7 @@ export function ProductGridScreen({ categoryId, sort: initialSort, title, onNavi
       </View>
 
       {query.isLoading ? (
-        <View style={styles.center}>
-          <ActivityIndicator testID="loading-indicator" color={customerColors.primary} />
-        </View>
+        <SkeletonScreen variant="cards" screenName="ProductGridScreen" testID="loading-indicator" />
       ) : query.isError ? (
         <View style={styles.center}>
           <Text style={styles.message}>{t('catalog.common.loadError')}</Text>

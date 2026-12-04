@@ -153,7 +153,7 @@ export function HeaderBanner({ title, subtitle, onBack, status }: HeaderBannerPr
 /** A heading with no step badge (06, 07): the design sets it with no margin of its own. */
 export function SectionHeading({ label }: { label: string }) {
   return (
-    <Text style={detailStyles.sectionHeading} accessibilityRole="header">
+    <Text style={[detailStyles.sectionHeading, detailStyles.sectionHeadingStandalone]} accessibilityRole="header">
       {label}
     </Text>
   );

@@ -22,11 +22,16 @@
  * the daily cash summary).
  */
 import React, { useMemo, useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { useAdminQuery } from '../../../api/hooks';
+import { adminKeys } from '../../../api/queryKeys';
+import { listFlaggedWallets } from '../../../api/walletAdmin';
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
-import { ATTENTION_ISSUES, warehouseNameOf } from './fixtures';
+import { AdminErrorState } from '../shared/AsyncStates';
+import { warehouseNameOf } from './fixtures';
+import { toAttentionIssues } from './mappers';
 import type { AttentionCategory, AttentionIssue, WalletTransactionRecord, WarehouseScreenBaseProps } from './types';
 import {
   ChipGroup,
@@ -42,6 +47,7 @@ import {
 
 export interface WalletAttentionScreenProps extends WarehouseScreenBaseProps {
   initialCategory?: AttentionCategory | undefined;
+  /** Host override (tests, previews). Left unset, the screen reads GET /admin/wallets/flagged. */
   issues?: readonly AttentionIssue[] | undefined;
   /** Re-enter the cash top-up wizard (failed top-up). */
   onRetryTopUp?: (() => void) | undefined;
@@ -50,6 +56,9 @@ export interface WalletAttentionScreenProps extends WarehouseScreenBaseProps {
   /** Open a transaction (missing fiscal tag item). */
   onReviewTransaction?: ((transaction: WalletTransactionRecord) => void) | undefined;
 }
+
+/** One page of flagged wallets (the server caps a page at 100). */
+const FLAGGED_LIMIT = 100;
 
 const CATEGORIES: readonly AttentionCategory[] = ['all', 'pending', 'failed', 'fiscal', 'reconciliation'];
 const CATEGORY_LABEL: Record<AttentionCategory, string> = {
@@ -68,7 +77,7 @@ export function WalletAttentionScreen({
   can,
   onBack,
   initialCategory = 'all',
-  issues: sourceIssues = ATTENTION_ISSUES,
+  issues: sourceIssues,
   onRetryTopUp,
   onOpenDailyCash,
   onReviewTransaction,
@@ -79,9 +88,21 @@ export function WalletAttentionScreen({
   const canTopUp = can('wallet.cash_topup.process') && can('wallet.cash_topup.fiscal_tag');
   const canTag = can('wallet.cash_topup.fiscal_tag');
 
+  const hasOverride = sourceIssues !== undefined;
+  const flagged = useAdminQuery(
+    adminKeys.scoped('wallet', scope.warehouseId, { resource: 'flagged' }),
+    (signal) => listFlaggedWallets({ limit: FLAGGED_LIMIT }, signal),
+    { enabled: !hasOverride },
+  );
+  const liveIssues = useMemo(() => flagged.data?.items.flatMap(toAttentionIssues), [flagged.data]);
+  // No sample fallback: a pending or failed read shows its own state below, never invented items.
+  const rows: readonly AttentionIssue[] = sourceIssues ?? liveIssues ?? [];
+  const isLoading = !hasOverride && flagged.isPending;
+  const loadError = hasOverride ? null : flagged.error;
+
   const issues = useMemo(
-    () => sourceIssues.filter((item) => inScope(scope, item.warehouseId) && !resolvedIds.includes(item.id)),
-    [sourceIssues, scope, resolvedIds],
+    () => rows.filter((item) => inScope(scope, item.warehouseId) && !resolvedIds.includes(item.id)),
+    [rows, scope, resolvedIds],
   );
   const filtered = category === 'all' ? issues : issues.filter((item) => item.category === category);
   const countOf = (c: AttentionCategory) => (c === 'all' ? issues.length : issues.filter((i) => i.category === c).length);
@@ -147,7 +168,13 @@ export function WalletAttentionScreen({
         />
       </View>
       <ScrollView contentContainerStyle={walletLayout.scrollContent} showsVerticalScrollIndicator={false}>
-        {filtered.length === 0 ? (
+        {isLoading ? (
+          <View style={styles.loading}>
+            <ActivityIndicator size="small" color={adminColors.brand} />
+          </View>
+        ) : loadError !== null && loadError !== undefined ? (
+          <AdminErrorState error={loadError} onRetry={() => void flagged.refetch()} />
+        ) : filtered.length === 0 ? (
           <EmptyState iconName="check_circle" title={t('wallet.attention.empty.title')} subtitle={t('wallet.attention.empty.message')} />
         ) : (
           filtered.map((item) => {
@@ -167,7 +194,7 @@ export function WalletAttentionScreen({
                     <Text style={styles.amountText}>{item.amount}</Text>
                   </View>
                 </View>
-                {isAllWarehouses(scope) ? <Text style={styles.meta}>{warehouseNameOf(item.warehouseId)}</Text> : null}
+                {isAllWarehouses(scope) && item.warehouseId !== undefined ? <Text style={styles.meta}>{warehouseNameOf(item.warehouseId)}</Text> : null}
                 <View style={styles.descriptionBox}>
                   <Text style={styles.description}>{item.description}</Text>
                 </View>
@@ -199,6 +226,7 @@ export function WalletAttentionScreen({
 }
 
 const styles = StyleSheet.create({
+  loading: { paddingVertical: adminSpacing.lg, alignItems: 'center' },
   filterBar: {
     backgroundColor: adminColors.card,
     borderBottomWidth: 1,

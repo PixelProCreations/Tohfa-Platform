@@ -10,6 +10,7 @@
  * No raw hex or rgba color literals.
  */
 import React, { useMemo, useState } from 'react';
+import { sum, type Money } from '@tohfa/shared-types';
 import {
   ScrollView,
   StyleSheet,
@@ -35,225 +36,67 @@ import {
   SearchIcon,
 } from '../../components/AdminIcons';
 import { PurchaseOrderPayoutScreen } from '../sales/PurchaseOrderPayoutScreen';
-import type { PurchaseOrderRecord } from '../sales/PurchaseSalesOrdersScreen';
 import { WalletScreen } from '../warehouse/wallet-cashtopup/WalletParts';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import {
+  usePayoutPurchaseOrderLink,
+  usePayoutTransactionList,
+  type PayoutTransactionDto,
+} from '../../api/payoutTransactions';
+import { t } from '../../i18n';
+import { formatAdminDay } from '../../utils/datetime';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { moneyText } from '../dashboard/saOverviewFormat';
 
+/** The four statuses the design shows. The API's eight map onto them in `toStatusLabel`. */
+type PayoutStatusLabel = 'Completed' | 'Awaiting approval' | 'Processing' | 'Failed';
+
+/**
+ * One card. A payout summary row (openapi PayoutSummary) has no produce,
+ * quantity, bank or payment mode, so the card shows the dash for those rather
+ * than an invented value.
+ */
 export interface PayoutTransactionItem {
   id: string;
   payoutNumber: string;
   farmerName: string;
   farmerId: string;
-  produceName: string;
-  quantityKg: number;
-  amount: number;
-  paymentMode: 'NEFT' | 'IMPS' | 'UPI' | 'Bank Transfer';
-  bankName: string;
-  accountMasked: string;
+  amount: Money;
   dateStr: string;
-  status: 'Completed' | 'Awaiting approval' | 'Processing' | 'Failed';
-  orderRecord: PurchaseOrderRecord;
+  status: PayoutStatusLabel;
 }
 
-const PAYOUT_TRANSACTIONS_DATA: PayoutTransactionItem[] = [
-  {
-    id: 'pt-1',
-    payoutNumber: 'PY-0002',
-    farmerName: 'Kumar',
-    farmerId: 'FMR-00098',
-    produceName: 'Beans',
-    quantityKg: 300,
-    amount: 18000,
-    paymentMode: 'NEFT',
-    bankName: 'HDFC Bank',
-    accountMasked: '****0123',
-    dateStr: '8 Oct 2026, 11:20 AM',
-    status: 'Awaiting approval',
-    orderRecord: {
-      id: 'po-kum-2',
-      poNumber: 'PO-0002',
-      payoutId: 'PY-0002',
-      farmerId: 'FMR-00098',
-      farmerName: 'Kumar',
-      produceName: 'Beans',
-      grade: 'Grade 1',
-      quantityKg: 300,
-      unitPrice: 42,
-      totalPrice: 12600,
-      warehouse: 'Main Warehouse, Ooty',
-      dateStr: '8 Oct 2026',
-      purchaseStatus: 'Closed',
-      receiptStatus: 'Completed',
-      payoutStatus: 'Awaiting approval',
-      goodsReceiptId: 'GR-0002',
-      listingCode: 'LST-2902',
-    },
-  },
-  {
-    id: 'pt-2',
-    payoutNumber: 'PY-0001',
-    farmerName: 'Rajesh',
-    farmerId: 'FMR-00045',
-    produceName: 'Potato',
-    quantityKg: 60,
-    amount: 3300,
-    paymentMode: 'IMPS',
-    bankName: 'State Bank of India',
-    accountMasked: '****4821',
-    dateStr: '5 Oct 2026, 02:45 PM',
-    status: 'Completed',
-    orderRecord: {
-      id: 'po-raj-1',
-      poNumber: 'PO-0009',
-      payoutId: 'PY-0001',
-      farmerId: 'FMR-00045',
-      farmerName: 'Rajesh',
-      produceName: 'Potato',
-      grade: 'Grade 1',
-      quantityKg: 60,
-      unitPrice: 55,
-      totalPrice: 3300,
-      warehouse: 'Main Warehouse, Ooty',
-      dateStr: '5 Oct 2026',
-      purchaseStatus: 'Closed',
-      receiptStatus: 'Completed',
-      payoutStatus: 'Paid',
-      goodsReceiptId: 'GR-0001',
-      listingCode: 'LST-2901',
-    },
-  },
-  {
-    id: 'pt-3',
-    payoutNumber: 'PY-0003',
-    farmerName: 'Vijay Anand',
-    farmerId: 'FMR-00234',
-    produceName: 'Cabbage',
-    quantityKg: 200,
-    amount: 8200,
-    paymentMode: 'Bank Transfer',
-    bankName: 'ICICI Bank',
-    accountMasked: '****1920',
-    dateStr: '4 Oct 2026, 04:15 PM',
-    status: 'Completed',
-    orderRecord: {
-      id: 'po-vij-3',
-      poNumber: 'PO-0003',
-      payoutId: 'PY-0003',
-      farmerId: 'FMR-00234',
-      farmerName: 'Vijay Anand',
-      produceName: 'Cabbage',
-      grade: 'Grade 1',
-      quantityKg: 200,
-      unitPrice: 41,
-      totalPrice: 8200,
-      warehouse: 'Main Warehouse, Ooty',
-      dateStr: '4 Oct 2026',
-      purchaseStatus: 'Closed',
-      receiptStatus: 'Completed',
-      payoutStatus: 'Paid',
-      goodsReceiptId: 'GR-0003',
-      listingCode: 'LST-2903',
-    },
-  },
-  {
-    id: 'pt-4',
-    payoutNumber: 'PY-0005',
-    farmerName: 'Kumar Village Farm',
-    farmerId: 'FMR-00098',
-    produceName: 'Beans',
-    quantityKg: 60,
-    amount: 3300,
-    paymentMode: 'Bank Transfer',
-    bankName: 'HDFC Bank',
-    accountMasked: '****0123',
-    dateStr: '6 Oct 2026, 09:30 AM',
-    status: 'Failed',
-    orderRecord: {
-      id: 'po-kum-5',
-      poNumber: 'PO-0009',
-      payoutId: 'PY-0005',
-      farmerId: 'FMR-00098',
-      farmerName: 'Kumar',
-      produceName: 'Beans',
-      grade: 'Grade 2',
-      quantityKg: 60,
-      unitPrice: 55,
-      totalPrice: 3300,
-      warehouse: 'Main Warehouse, Ooty',
-      dateStr: '6 Oct 2026',
-      purchaseStatus: 'Closed',
-      receiptStatus: 'Completed',
-      payoutStatus: 'Failed',
-      goodsReceiptId: 'GR-0009',
-      listingCode: 'LST-2909',
-    },
-  },
-  {
-    id: 'pt-5',
-    payoutNumber: 'PY-0006',
-    farmerName: 'Selvi B.',
-    farmerId: 'FMR-00142',
-    produceName: 'Carrot',
-    quantityKg: 240,
-    amount: 12600,
-    paymentMode: 'NEFT',
-    bankName: 'Canara Bank',
-    accountMasked: '****7712',
-    dateStr: '9 Oct 2026, 03:00 PM',
-    status: 'Processing',
-    orderRecord: {
-      id: 'po-sel-6',
-      poNumber: 'PO-0016',
-      payoutId: 'PY-0006',
-      farmerId: 'FMR-00142',
-      farmerName: 'Selvi B.',
-      produceName: 'Carrot',
-      grade: 'Grade 1',
-      quantityKg: 240,
-      unitPrice: 52.5,
-      totalPrice: 12600,
-      warehouse: 'Main Warehouse, Ooty',
-      dateStr: '9 Oct 2026',
-      purchaseStatus: 'Open',
-      receiptStatus: 'Completed',
-      payoutStatus: 'Awaiting approval',
-      goodsReceiptId: 'GR-0016',
-      listingCode: 'LST-2916',
-    },
-  },
-  {
-    id: 'pt-6',
-    payoutNumber: 'PY-0007',
-    farmerName: 'Ramasamy S.',
-    farmerId: 'FMR-00189',
-    produceName: 'Broccoli',
-    quantityKg: 180,
-    amount: 15400,
-    paymentMode: 'NEFT',
-    bankName: 'State Bank of India',
-    accountMasked: '****3390',
-    dateStr: '10 Oct 2026, 01:10 PM',
-    status: 'Awaiting approval',
-    orderRecord: {
-      id: 'po-ram-7',
-      poNumber: 'PO-0017',
-      payoutId: 'PY-0007',
-      farmerId: 'FMR-00189',
-      farmerName: 'Ramasamy S.',
-      produceName: 'Broccoli',
-      grade: 'Grade 1',
-      quantityKg: 180,
-      unitPrice: 85.5,
-      totalPrice: 15400,
-      warehouse: 'Coonoor Warehouse',
-      dateStr: '10 Oct 2026',
-      purchaseStatus: 'Open',
-      receiptStatus: 'Completed',
-      payoutStatus: 'Awaiting approval',
-      goodsReceiptId: 'GR-0017',
-      listingCode: 'LST-2917',
-    },
-  },
-];
+/**
+ * Presentation-only grouping: REQUESTED / PENDING_APPROVAL wait for approval,
+ * APPROVED / PROCESSING are in flight, PAID is settled, and FAILED / REVERSED /
+ * REJECTED all read as "Failed" because the design has no fifth state.
+ */
+function toStatusLabel(status: PayoutTransactionDto['status']): PayoutStatusLabel {
+  switch (status) {
+    case 'PAID':
+      return 'Completed';
+    case 'REQUESTED':
+    case 'PENDING_APPROVAL':
+      return 'Awaiting approval';
+    case 'APPROVED':
+    case 'PROCESSING':
+      return 'Processing';
+    default:
+      return 'Failed';
+  }
+}
+
+function toItem(dto: PayoutTransactionDto): PayoutTransactionItem {
+  return {
+    id: dto.id,
+    payoutNumber: dto.payoutNumber,
+    farmerName: dto.farmerName,
+    farmerId: dto.farmerId,
+    amount: dto.amount,
+    dateStr: formatAdminDay(dto.requestedAt) || ADMIN_NO_VALUE,
+    status: toStatusLabel(dto.status),
+  };
+}
 
 type StatusFilter = 'All' | 'Completed' | 'Awaiting approval' | 'Processing' | 'Failed';
 
@@ -261,13 +104,43 @@ export interface PayoutTransactionsListScreenProps {
   onBack: () => void;
 }
 
+/**
+ * Opens a payout's purchase order. The list row has no PO id, so it is read
+ * from the payout detail; a payout with no purchase order goes back to the list.
+ */
+function PayoutPurchaseOrder({ payoutId, onBack }: { payoutId: string; onBack: () => void }) {
+  const link = usePayoutPurchaseOrderLink(payoutId);
+  const purchaseOrderId = link.data?.purchaseOrderId ?? null;
+  if (purchaseOrderId) {
+    return <PurchaseOrderPayoutScreen orderId={purchaseOrderId} onBack={onBack} />;
+  }
+  return (
+    <WalletScreen
+      title="Payout Transactions list"
+      subtitle="Super Admin · Disbursals & Settlements"
+      onBack={onBack}
+    >
+      {link.isPending ? (
+        <AdminLoadingState variant="detail" screenName="payout-transaction-po" />
+      ) : link.isError ? (
+        <AdminErrorState error={link.error} onRetry={() => void link.refetch()} />
+      ) : (
+        <AdminEmptyState />
+      )}
+    </WalletScreen>
+  );
+}
+
 export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedFilter, setSelectedFilter] = useState<StatusFilter>('All');
-  const [selectedOrder, setSelectedOrder] = useState<PurchaseOrderRecord | null>(null);
+  const [selectedPayoutId, setSelectedPayoutId] = useState<string | null>(null);
+
+  const list = usePayoutTransactionList();
+  const items = useMemo(() => list.items.map(toItem), [list.items]);
 
   const filteredItems = useMemo(() => {
-    return PAYOUT_TRANSACTIONS_DATA.filter((item) => {
+    return items.filter((item) => {
       const matchesFilter = selectedFilter === 'All' || item.status === selectedFilter;
       if (!matchesFilter) return false;
       if (!searchQuery.trim()) return true;
@@ -275,26 +148,26 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
       return (
         item.payoutNumber.toLowerCase().includes(q) ||
         item.farmerName.toLowerCase().includes(q) ||
-        item.produceName.toLowerCase().includes(q) ||
-        item.bankName.toLowerCase().includes(q) ||
-        item.paymentMode.toLowerCase().includes(q)
+        item.farmerId.toLowerCase().includes(q)
       );
     });
-  }, [searchQuery, selectedFilter]);
+  }, [items, searchQuery, selectedFilter]);
 
-  if (selectedOrder) {
-    return (
-      <PurchaseOrderPayoutScreen
-        order={selectedOrder}
-        onBack={() => setSelectedOrder(null)}
-      />
-    );
+  if (selectedPayoutId) {
+    return <PayoutPurchaseOrder payoutId={selectedPayoutId} onBack={() => setSelectedPayoutId(null)} />;
   }
 
-  const totalAmount = PAYOUT_TRANSACTIONS_DATA.reduce((acc, curr) => acc + curr.amount, 0);
-  const completedCount = PAYOUT_TRANSACTIONS_DATA.filter((i) => i.status === 'Completed').length;
-  const awaitingCount = PAYOUT_TRANSACTIONS_DATA.filter((i) => i.status === 'Awaiting approval').length;
-  const failedCount = PAYOUT_TRANSACTIONS_DATA.filter((i) => i.status === 'Failed').length;
+  // Counts come from the server's summary (they cover every page, not just the loaded ones).
+  const summary = list.firstPage?.summary;
+  const countOrDash = (n: number | undefined): string => (n === undefined ? ADMIN_NO_VALUE : String(n));
+  const completedCount = summary?.paid;
+  const awaitingCount = summary ? summary.requested + summary.pendingApproval : undefined;
+  const failedCount = summary ? summary.failed + summary.reversed + (summary.rejected ?? 0) : undefined;
+  // The summary has no amount, so the total is the sum of the paid rows. It is only the real total once every page is loaded.
+  const totalDisbursedText =
+    list.firstPage !== undefined && !list.hasMore
+      ? moneyText(sum(items.filter((i) => i.status === 'Completed').map((i) => i.amount)))
+      : ADMIN_NO_VALUE;
 
   return (
     <WalletScreen
@@ -306,14 +179,14 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
         {/* KPI Grid using Reusable OverviewDashboardCard */}
         <OverviewCardsGrid style={styles.kpiGrid}>
           <OverviewDashboardCard
-            value={`₹${totalAmount.toLocaleString('en-IN')}`}
+            value={totalDisbursedText}
             title="Total Disbursed"
             subtitle="Settled amounts"
             icon="wallet"
             preserveCase
           />
           <OverviewDashboardCard
-            value={String(completedCount)}
+            value={countOrDash(completedCount)}
             title="Completed"
             subtitle="Successful payouts"
             icon="clipboard"
@@ -321,7 +194,7 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
             preserveCase
           />
           <OverviewDashboardCard
-            value={String(awaitingCount)}
+            value={countOrDash(awaitingCount)}
             title="Awaiting"
             subtitle="Pending review"
             icon="clock"
@@ -329,7 +202,7 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
             preserveCase
           />
           <OverviewDashboardCard
-            value={String(failedCount)}
+            value={countOrDash(failedCount)}
             title="Failed"
             subtitle="Requires retry"
             icon="alert"
@@ -396,7 +269,7 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
               <TouchableOpacity
                 key={item.id}
                 style={styles.transactionCard}
-                onPress={() => setSelectedOrder(item.orderRecord)}
+                onPress={() => setSelectedPayoutId(item.id)}
                 activeOpacity={0.8}
               >
                 <View style={styles.cardHeaderRow}>
@@ -410,17 +283,13 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
                 </View>
 
                 <View style={styles.amountProduceRow}>
-                  <Text style={styles.amountText}>₹{item.amount.toLocaleString('en-IN')}</Text>
-                  <Text style={styles.produceText}>
-                    {item.produceName} ({item.quantityKg} kg)
-                  </Text>
+                  <Text style={styles.amountText}>{moneyText(item.amount)}</Text>
+                  <Text style={styles.produceText}>{ADMIN_NO_VALUE}</Text>
                 </View>
 
                 <View style={styles.cardFooterRow}>
-                  <Text style={styles.bankDetailText}>
-                    {item.bankName} ({item.paymentMode}) · {item.accountMasked}
-                  </Text>
-                  <Text style={styles.dateText}>{item.dateStr.split(',')[0]}</Text>
+                  <Text style={styles.bankDetailText}>{ADMIN_NO_VALUE}</Text>
+                  <Text style={styles.dateText}>{item.dateStr}</Text>
                 </View>
 
                 <View style={styles.chevronHint}>
@@ -430,11 +299,21 @@ export function PayoutTransactionsListScreen({ onBack }: PayoutTransactionsListS
             );
           })}
 
-          {filteredItems.length === 0 && (
+          {list.isLoading ? (
+            <AdminLoadingState variant="list" screenName="payout-transactions-list" />
+          ) : list.error ? (
+            <AdminErrorState error={list.error} onRetry={list.refresh} />
+          ) : filteredItems.length === 0 ? (
             <View style={styles.emptyState}>
               <Text style={styles.emptyStateText}>No payout transactions found.</Text>
             </View>
-          )}
+          ) : null}
+
+          {list.hasMore && !list.isLoading ? (
+            <TouchableOpacity style={styles.filterChip} onPress={list.loadMore} activeOpacity={0.8}>
+              <Text style={styles.filterChipText}>{t('payoutTransactions.loadMore')}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
       </ScrollView>
     </WalletScreen>

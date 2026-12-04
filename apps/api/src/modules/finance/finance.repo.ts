@@ -18,6 +18,8 @@ import type {
   ExpenseStatus,
   OrderPaymentMethod,
   SalesChannel,
+  TimeSeriesMetric,
+  TimeSeriesPeriod,
 } from './finance.schema.js';
 
 // ---------------------------------------------------------------------------
@@ -138,6 +140,28 @@ export interface ExpensePaymentMethodTotalRecord {
   paymentMethod: ExpensePaymentMethod | null;
   count: number;
   total: Money;
+}
+
+export interface FinanceSummaryRecord {
+  salesRevenue: Money;
+  farmerPurchaseValue: Money;
+  outstandingDues: Money;
+  expenses: Money;
+  walletLiability: Money;
+  pendingPayouts: MoneyCount;
+  refunds: Money;
+}
+
+export interface FinanceByWarehouseRecord {
+  warehouseId: string;
+  warehouseName: string;
+  revenue: Money;
+  expenses: Money;
+}
+
+export interface TimeSeriesBucketRecord {
+  date: string;
+  value: Money;
 }
 
 export interface Page<T, C> {
@@ -360,6 +384,47 @@ export interface FinanceRepo {
     to: string,
     warehouseId?: string,
   ): Promise<ExpensePaymentMethodTotalRecord[]>;
+  getSummaryAggregates(
+    db: Executor,
+    scope: ResolvedScope,
+    filters: { from?: string | undefined; to?: string | undefined; warehouseId?: string | undefined },
+  ): Promise<FinanceSummaryRecord>;
+  getFinanceByWarehouse(
+    db: Executor,
+    scope: ResolvedScope,
+    filters: { from?: string | undefined; to?: string | undefined },
+  ): Promise<FinanceByWarehouseRecord[]>;
+  getTimeSeries(
+    db: Executor,
+    scope: ResolvedScope,
+    filters: {
+      metric: TimeSeriesMetric;
+      period: TimeSeriesPeriod;
+      from: string;
+      to: string;
+      warehouseId?: string | undefined;
+    },
+  ): Promise<TimeSeriesBucketRecord[]>;
+}
+
+function addIstTimestampRange(
+  w: WhereBuilder,
+  column: string,
+  from?: string,
+  to?: string,
+): void {
+  if (from !== undefined) {
+    w.addParam((p) => `${column} >= (${p}::date)::timestamp AT TIME ZONE 'Asia/Kolkata'`, from);
+  }
+  if (to !== undefined) {
+    w.addParam((p) => `${column} < ((${p}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`, to);
+  }
+}
+
+function istPeriodExpr(tsExpr: string, period: TimeSeriesPeriod): string {
+  if (period === 'day') return `to_char(${tsExpr}, 'YYYY-MM-DD')`;
+  if (period === 'week') return `to_char(date_trunc('week', ${tsExpr})::date, 'YYYY-MM-DD')`;
+  return `to_char(date_trunc('month', ${tsExpr})::date, 'YYYY-MM-DD')`;
 }
 
 /** `SUM(numeric)` with a 2-decimal text result; an empty set sums to 0.00, not NULL. */
@@ -621,5 +686,176 @@ export const financeRepo: FinanceRepo = {
       count: row.count,
       total: parseMoney(row.total),
     }));
+  },
+
+  async getSummaryAggregates(db, scope, filters) {
+    const revWhere = revenueWhere(scope, filters).build();
+    const expWhere = expenseWhere(scope, filters).build();
+
+    const poW = new WhereBuilder();
+    poW.add(`po.status <> 'CANCELLED'`);
+    poW.addScope(scope, 'po.warehouse_id');
+    addIstTimestampRange(poW, 'po.created_at', filters.from, filters.to);
+    if (filters.warehouseId !== undefined) poW.addParam((p) => `po.warehouse_id = ${p}::uuid`, filters.warehouseId);
+    const poWhere = poW.build();
+
+    const duesW = new WhereBuilder();
+    duesW.add(`gr.status IN ('ACCEPTED', 'PARTIALLY_ACCEPTED', 'QC_DONE') AND gr.accepted_qty_kg > 0`);
+    duesW.addScope(scope, 'po.warehouse_id');
+    if (filters.warehouseId !== undefined) duesW.addParam((p) => `po.warehouse_id = ${p}::uuid`, filters.warehouseId);
+    const duesWhere = duesW.build();
+
+    const refW = new WhereBuilder();
+    refW.add(`r.status IN ('APPROVED', 'REFUND_PENDING_BANK', 'REFUNDED')`);
+    refW.addScope(scope, 'o.warehouse_id');
+    addIstTimestampRange(refW, 'r.created_at', filters.from, filters.to);
+    if (filters.warehouseId !== undefined) refW.addParam((p) => `o.warehouse_id = ${p}::uuid`, filters.warehouseId);
+    const refWhere = refW.build();
+
+    const [revRes, expRes, poRes, duesRes, walletRes, payoutRes, refundRes] = await Promise.all([
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('o.total_amount')} AS total FROM orders o WHERE ${revWhere.sql}`, revWhere.params),
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('e.amount')} AS total FROM expenses e WHERE ${expWhere.sql}`, expWhere.params),
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('po.total_amount')} AS total FROM purchase_orders po WHERE ${poWhere.sql}`, poWhere.params),
+      db.query<{ total: string }>(
+        `SELECT ${SUM_TEXT('GREATEST((po.price_per_kg * gr.accepted_qty_kg) - COALESCE(paid.total_paid, 0), 0)')} AS total
+           FROM goods_receipts gr
+           JOIN purchase_orders po ON po.id = gr.purchase_order_id
+      LEFT JOIN (
+             SELECT pi.goods_receipt_id, SUM(pi.amount) AS total_paid
+               FROM payout_items pi
+               JOIN payouts p ON p.id = pi.payout_id
+              WHERE p.status NOT IN ('FAILED', 'REVERSED', 'REJECTED')
+           GROUP BY pi.goods_receipt_id
+           ) paid ON paid.goods_receipt_id = gr.id
+          WHERE ${duesWhere.sql}`,
+        duesWhere.params,
+      ),
+      db.query<{ total: string }>(`SELECT ${SUM_TEXT('w.balance')} AS total FROM wallets w WHERE w.balance > 0`),
+      db.query<{ count: number; total: string }>(
+        `SELECT count(*)::int AS count, ${SUM_TEXT('p.amount')} AS total
+           FROM payouts p
+          WHERE p.status IN ('REQUESTED', 'PENDING_APPROVAL')`,
+      ),
+      db.query<{ total: string }>(
+        `SELECT ${SUM_TEXT('oi.unit_price * COALESCE(ri.accepted_qty, 0)')} AS total
+           FROM return_requests r
+           JOIN orders o ON o.id = r.order_id
+           JOIN return_request_items ri ON ri.return_request_id = r.id
+           JOIN order_items oi ON oi.id = ri.order_item_id
+          WHERE ${refWhere.sql}`,
+        refWhere.params,
+      ),
+    ]);
+
+    return {
+      salesRevenue: parseMoney(revRes.rows[0]?.total ?? '0.00'),
+      farmerPurchaseValue: parseMoney(poRes.rows[0]?.total ?? '0.00'),
+      outstandingDues: parseMoney(duesRes.rows[0]?.total ?? '0.00'),
+      expenses: parseMoney(expRes.rows[0]?.total ?? '0.00'),
+      walletLiability: parseMoney(walletRes.rows[0]?.total ?? '0.00'),
+      pendingPayouts: {
+        count: payoutRes.rows[0]?.count ?? 0,
+        total: parseMoney(payoutRes.rows[0]?.total ?? '0.00'),
+      },
+      refunds: parseMoney(refundRes.rows[0]?.total ?? '0.00'),
+    };
+  },
+
+  async getFinanceByWarehouse(db, scope, filters) {
+    const whScope = warehouseScopeFilter(scope, 'w.id', 1);
+    const params: unknown[] = [...whScope.params];
+    const revDateClauses: string[] = [];
+    const expDateClauses: string[] = [];
+    if (filters.from !== undefined) {
+      params.push(filters.from);
+      const p = `$${params.length}`;
+      revDateClauses.push(`o.completed_at >= (${p}::date)::timestamp AT TIME ZONE 'Asia/Kolkata'`);
+      expDateClauses.push(`e.expense_date >= ${p}::date`);
+    }
+    if (filters.to !== undefined) {
+      params.push(filters.to);
+      const p = `$${params.length}`;
+      revDateClauses.push(`o.completed_at < ((${p}::date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')`);
+      expDateClauses.push(`e.expense_date <= ${p}::date`);
+    }
+    const revDateSql = revDateClauses.length > 0 ? `AND ${revDateClauses.join(' AND ')}` : '';
+    const expDateSql = expDateClauses.length > 0 ? `AND ${expDateClauses.join(' AND ')}` : '';
+
+    const result = await db.query<{ warehouse_id: string; warehouse_name: string; revenue: string; expenses: string }>(
+      `SELECT w.id AS warehouse_id,
+              w.name AS warehouse_name,
+              COALESCE(rev.total, '0.00') AS revenue,
+              COALESCE(exp.total, '0.00') AS expenses
+         FROM warehouses w
+    LEFT JOIN (
+           SELECT o.warehouse_id, ${SUM_TEXT('o.total_amount')} AS total
+             FROM orders o
+            WHERE ${REVENUE_PREDICATE} ${revDateSql}
+         GROUP BY o.warehouse_id
+         ) rev ON rev.warehouse_id = w.id
+    LEFT JOIN (
+           SELECT e.warehouse_id, ${SUM_TEXT('e.amount')} AS total
+             FROM expenses e
+            WHERE e.deleted_at IS NULL ${expDateSql}
+         GROUP BY e.warehouse_id
+         ) exp ON exp.warehouse_id = w.id
+        WHERE w.deleted_at IS NULL AND w.is_active AND ${whScope.sql}
+     ORDER BY w.code ASC, w.id ASC`,
+      params,
+    );
+
+    return result.rows.map((row) => ({
+      warehouseId: row.warehouse_id,
+      warehouseName: row.warehouse_name,
+      revenue: parseMoney(row.revenue),
+      expenses: parseMoney(row.expenses),
+    }));
+  },
+
+  async getTimeSeries(db, scope, filters) {
+    if (filters.metric === 'revenue') {
+      const where = revenueWhere(scope, filters).build();
+      const bucket = istPeriodExpr("o.completed_at AT TIME ZONE 'Asia/Kolkata'", filters.period);
+      const result = await db.query<{ date: string; value: string }>(
+        `SELECT ${bucket} AS date, ${SUM_TEXT('o.total_amount')} AS value
+           FROM orders o
+          WHERE ${where.sql}
+       GROUP BY 1
+       ORDER BY 1`,
+        where.params,
+      );
+      return result.rows.map((row) => ({ date: row.date, value: parseMoney(row.value) }));
+    }
+
+    if (filters.metric === 'expenses') {
+      const where = expenseWhere(scope, filters).build();
+      const bucket = istPeriodExpr('e.expense_date::timestamp', filters.period);
+      const result = await db.query<{ date: string; value: string }>(
+        `SELECT ${bucket} AS date, ${SUM_TEXT('e.amount')} AS value
+           FROM expenses e
+          WHERE ${where.sql}
+       GROUP BY 1
+       ORDER BY 1`,
+        where.params,
+      );
+      return result.rows.map((row) => ({ date: row.date, value: parseMoney(row.value) }));
+    }
+
+    const poW = new WhereBuilder();
+    poW.add(`po.status <> 'CANCELLED'`);
+    poW.addScope(scope, 'po.warehouse_id');
+    addIstTimestampRange(poW, 'po.created_at', filters.from, filters.to);
+    if (filters.warehouseId !== undefined) poW.addParam((p) => `po.warehouse_id = ${p}::uuid`, filters.warehouseId);
+    const where = poW.build();
+    const bucket = istPeriodExpr("po.created_at AT TIME ZONE 'Asia/Kolkata'", filters.period);
+    const result = await db.query<{ date: string; value: string }>(
+      `SELECT ${bucket} AS date, ${SUM_TEXT('po.total_amount')} AS value
+         FROM purchase_orders po
+        WHERE ${where.sql}
+     GROUP BY 1
+     ORDER BY 1`,
+      where.params,
+    );
+    return result.rows.map((row) => ({ date: row.date, value: parseMoney(row.value) }));
   },
 };

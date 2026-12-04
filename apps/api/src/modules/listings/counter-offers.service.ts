@@ -922,27 +922,29 @@ export class CounterOffersService {
 
     // BR-245 (GAP 2b): Notify farmers once when a PENDING admin counter-offer is within 4h of expiry.
     try {
-      const expiringRes = await this.dbPool.query<{
-        offer_id: string;
-        listing_id: string;
-        owner_user_id: string;
-        expires_at: Date;
-      }>(
-        `SELECT co.id AS offer_id, co.listing_id, f.user_id AS owner_user_id, co.expires_at
-           FROM counter_offers co
-           JOIN produce_listings pl ON pl.id = co.listing_id
-           JOIN farmers f ON f.id = pl.farmer_id
-          WHERE co.status = 'PENDING'
-            AND co.offered_by = 'ADMIN'
-            AND co.expires_at > now()
-            AND co.expires_at <= now() + interval '4 hours'
-            AND NOT EXISTS (
-              SELECT 1 FROM notifications n
-               WHERE n.user_id = f.user_id
-                 AND n.dedupe_key = 'co-expiring-' || co.id::text
-            )
-          LIMIT $1`,
-        [SWEEP_BATCH],
+      const expiringRes = await this.runTx((tx) =>
+        tx.query<{
+          offer_id: string;
+          listing_id: string;
+          owner_user_id: string;
+          expires_at: Date;
+        }>(
+          `SELECT co.id AS offer_id, co.listing_id, f.user_id AS owner_user_id, co.expires_at
+             FROM counter_offers co
+             JOIN produce_listings pl ON pl.id = co.listing_id
+             JOIN farmers f ON f.id = pl.farmer_id
+            WHERE co.status = 'PENDING'
+              AND co.offered_by = 'ADMIN'
+              AND co.expires_at > now()
+              AND co.expires_at <= now() + interval '4 hours'
+              AND NOT EXISTS (
+                SELECT 1 FROM notifications n
+                 WHERE n.user_id = f.user_id
+                   AND n.provider_message_id = 'co-expiring-' || co.id::text
+              )
+            LIMIT $1`,
+          [SWEEP_BATCH],
+        ),
       );
       for (const row of expiringRes.rows) {
         const hoursRemaining = Math.max(

@@ -140,9 +140,12 @@ const HARVESTED_ONLY = ['HARVESTED'] as const;
 
 export interface CropHistoryRecordsScreenProps {
   can: Can;
+  farmerId?: string | undefined;
+  zoneId?: string | undefined;
+  cropId?: string | undefined;
   onBack: () => void;
   onOpenCompareModal?: () => void;
-  onSelectCropRecord: (recordId: string) => void;
+  onSelectCropRecord: (recordId: string, record: ProduceRecordSummaryDto) => void;
   onOpenFilters?: () => void;
   selectedCompareIds?: string[];
   onToggleCompare?: (recordId: string) => void;
@@ -155,6 +158,9 @@ export interface CropHistoryRecordsScreenProps {
  */
 export function CropHistoryRecordsScreen({
   can,
+  farmerId,
+  zoneId,
+  cropId,
   onBack,
   onOpenCompareModal,
   onSelectCropRecord,
@@ -177,7 +183,7 @@ export function CropHistoryRecordsScreen({
   const handleCloseCompare = () => setCompareModalVisible(false);
 
   const canView = can('produce.calendar.view_consolidated');
-  const records = useProduceRecordList({ statuses: HARVESTED_ONLY, q: searchTxt }, { enabled: canView });
+  const records = useProduceRecordList({ statuses: HARVESTED_ONLY, q: searchTxt, farmerId, zoneId, cropId }, { enabled: canView });
   const historyRecords: HistoryRecordItem[] = useMemo(() => records.items.map(toHistoryRecordItem), [records.items]);
   const total = records.firstPage?.page.total;
 
@@ -204,7 +210,11 @@ export function CropHistoryRecordsScreen({
 
           <View style={styles.historyCardActionsRow}>
             <TouchableOpacity
-              onPress={() => onSelectCropRecord(item.id)}
+              onPress={() => {
+                // The card is a view model; hand the parent the source record it was built from.
+                const source = records.items.find((r) => r.id === item.id);
+                if (source !== undefined) onSelectCropRecord(item.id, source);
+              }}
               activeOpacity={0.7}
               accessibilityRole="button"
             >
@@ -317,25 +327,31 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    letterSpacing: -0.3,
     color: adminColors.onBrand,
   },
   searchBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
+    borderRadius: adminRadius.lg,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.md,
     height: 46,
-    marginHorizontal: adminSpacing.lg,
+    marginHorizontal: adminSpacing.md,
     marginTop: adminSpacing.md,
-    marginBottom: adminSpacing.sm,
+    marginBottom: 12,
     gap: adminSpacing.xs,
   },
   searchInput: {
     flex: 1,
     ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 18,
     color: adminColors.ink,
   },
   filterTouchBtn: {
@@ -344,76 +360,90 @@ const styles = StyleSheet.create({
   comparePillButton: {
     flexDirection: 'row',
     alignItems: 'center',
-    alignSelf: 'flex-start',
+    justifyContent: 'center',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.full,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.xs,
-    marginHorizontal: adminSpacing.lg,
-    marginTop: adminSpacing.xs,
-    gap: adminSpacing.xs,
+    height: 46,
+    marginHorizontal: adminSpacing.md,
+    marginBottom: 12,
+    gap: 8,
   },
   comparePillButtonText: {
-    ...adminType.caption,
+    ...adminType.rowTitle,
+    fontSize: 14.5,
+    lineHeight: 20,
     color: adminColors.brandDeep,
     fontWeight: '700',
   },
   historyCyclesCount: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
     color: adminColors.muted,
-    marginHorizontal: adminSpacing.lg,
-    marginTop: adminSpacing.sm,
-    marginBottom: adminSpacing.sm,
+    marginHorizontal: adminSpacing.md,
+    marginBottom: 12,
   },
   historyCard: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
-    padding: adminSpacing.lg,
+    padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginHorizontal: adminSpacing.lg,
-    marginBottom: adminSpacing.sm,
+    marginHorizontal: adminSpacing.md,
+    marginBottom: 12,
     ...adminShadow.sm,
   },
   historyCardTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: adminSpacing.xs,
+    marginBottom: 8,
   },
   historyCardTitle: {
-    ...adminType.rowTitle,
+    ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
     color: adminColors.ink,
+    flex: 1,
+    paddingRight: adminSpacing.sm,
   },
   harvestedBadge: {
     backgroundColor: adminColors.success.bg,
-    borderRadius: adminRadius.full,
-    paddingHorizontal: adminSpacing.sm,
-    paddingVertical: adminSpacing.xs / 2,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   harvestedBadgeText: {
     ...adminType.caption,
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
     color: adminColors.success.text,
   },
   historyCardMeta: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12.5,
+    lineHeight: 18,
     color: adminColors.muted,
-    marginTop: 2,
+    marginBottom: 3,
   },
   historyCardActionsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: adminSpacing.md,
-    paddingTop: adminSpacing.sm,
+    marginTop: 10,
+    paddingTop: 10,
     borderTopWidth: 1,
     borderTopColor: adminColors.border,
+    gap: 20,
   },
   historyActionLink: {
-    ...adminType.caption,
-    color: adminColors.brand,
+    ...adminType.rowTitle,
+    fontSize: 14,
+    lineHeight: 19,
+    color: adminColors.brandDeep,
     fontWeight: '700',
   },
   modalBackdrop: {
@@ -426,18 +456,22 @@ const styles = StyleSheet.create({
   },
   exportModalContent: {
     backgroundColor: adminColors.card,
-    borderTopLeftRadius: adminRadius.xl,
-    borderTopRightRadius: adminRadius.xl,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: adminSpacing.lg,
+    paddingBottom: 36,
   },
   exportModalTitle: {
-    ...adminType.sectionHead,
-    color: adminColors.brandDeep,
+    ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    color: adminColors.ink,
     marginBottom: adminSpacing.md,
   },
   compareTableBox: {
-    backgroundColor: adminColors.canvas,
-    borderRadius: adminRadius.md,
+    backgroundColor: adminColors.card,
+    borderRadius: 14,
     padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
@@ -447,40 +481,52 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: adminSpacing.xs,
+    paddingVertical: 6,
   },
   compareColHeader: {
-    ...adminType.caption,
+    ...adminType.rowTitle,
+    fontSize: 13,
+    lineHeight: 18,
     fontWeight: '700',
     color: adminColors.ink,
     flex: 1,
     textAlign: 'center',
   },
   compareRowLabel: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12.5,
+    lineHeight: 17,
     color: adminColors.muted,
-    width: 85,
+    width: 88,
   },
   compareRowValue: {
-    ...adminType.caption,
+    ...adminType.rowTitle,
+    fontSize: 12.5,
+    lineHeight: 17,
     color: adminColors.ink,
     flex: 1,
     textAlign: 'center',
   },
   dottedDivider: {
-    height: 1,
-    backgroundColor: adminColors.border,
-    marginVertical: adminSpacing.xs / 2,
+    borderBottomWidth: 1,
+    borderColor: adminColors.border,
+    borderStyle: 'dashed',
+    marginVertical: 2,
   },
   closeBtn: {
-    paddingVertical: adminSpacing.md,
-    borderWidth: 1,
+    height: 48,
+    borderWidth: 1.5,
     borderColor: adminColors.border,
-    borderRadius: adminRadius.md,
+    borderRadius: 14,
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: adminColors.card,
   },
   closeBtnText: {
     ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
     color: adminColors.ink,
   },
 });

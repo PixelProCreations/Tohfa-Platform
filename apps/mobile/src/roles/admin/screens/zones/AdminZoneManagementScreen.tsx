@@ -38,6 +38,7 @@ import {
 } from '../../theme';
 import { useFarmerSummary } from '../../api/farmerHooks';
 import { useAdminZone, useAdminZones, useFarmersAllPages, useZoneWarehouses } from '../../api/zonesHooks';
+import { useTransferZoneFarmers } from '../../api/zoneWritesHooks';
 import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
@@ -282,6 +283,7 @@ export function AdminZoneManagementScreen({
 
   const warehousesWanted = currentView === 'dashboard' || currentView === 'details' || currentView === 'warehouse_mapping';
   const liveWarehouses = useZoneWarehouses({ enabled: warehousesWanted });
+  const transferFarmers = useTransferZoneFarmers(transferSelectedFarmer?.zoneId ?? '');
 
   // The selected zone: the list row, plus the detail read (manager) and its farmer list (verified / active sub-counts).
   const selectedDetail = useAdminZone(selectedZoneId ?? undefined);
@@ -3949,7 +3951,21 @@ export function AdminZoneManagementScreen({
               <TouchableOpacity
                 style={styles.primaryActionButton}
                 activeOpacity={0.8}
-                onPress={notifyUnavailable}
+                disabled={transferFarmers.isPending || !transferSelectedFarmer || transferReason.trim().length < 5}
+                onPress={() => {
+                  if (!transferSelectedFarmer || transferReason.trim().length < 5) return;
+                  const targetZoneId =
+                    findZoneByLabel(zones, warehouseSelectedZone)?.id ?? transferSelectedFarmer.zoneId;
+                  if (!targetZoneId) return;
+                  transferFarmers.mutate(
+                    {
+                      targetZoneId,
+                      farmerIds: [transferSelectedFarmer.id],
+                      reason: transferReason.trim(),
+                    },
+                    { onSuccess: () => setCurrentView('farmer_list') },
+                  );
+                }}
               >
                 <Text style={styles.primaryActionText}>Confirm Transfer</Text>
               </TouchableOpacity>

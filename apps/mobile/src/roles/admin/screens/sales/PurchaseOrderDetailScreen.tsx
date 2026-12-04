@@ -1,9 +1,10 @@
 /**
  * Purchase Order Detail: unified RBAC screen for both:
- *   1. Sales / Warehouse Purchase Order Receipt Detail (when `order` is provided;
- *      `onOpenReceipt` gated by `receiving.receipt.view` / `purchase.order.view`).
- *   2. Farmer Admin Procurement Purchase Order & Negotiation Detail (when `orderId`
- *      is provided without `order`; listing/handover gated by RBAC `can`).
+ *   1. Sales / Warehouse Purchase Order Receipt Detail (when `onOpenReceipt` is
+ *      provided; gated by `receiving.receipt.view` / `purchase.order.view`).
+ *   2. Farmer Admin Procurement Purchase Order & Negotiation Detail (otherwise;
+ *      listing/handover gated by RBAC `can`).
+ * Both modes fetch the order by `orderId` from the API.
  *
  * Absorbs `screens/dashboard/PurchaseOrderDetailScreen.tsx`.
  */
@@ -22,14 +23,16 @@ import { BackArrowIcon, CheckCircleIcon } from '../../components/AdminIcons';
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { ADMIN_BUTTON_HEIGHT, adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
-import type { PurchaseOrderRecord } from '../warehouse/sales-direct/types';
 import { usePurchaseOrderDetail } from '../../api/purchaseOrdersHooks';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { formatAdminDay } from '../../utils/datetime';
+import { AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import {
   formatMoneyOrDash,
   formatPricePerKgOrDash,
   formatQtyOrDash,
   produceLabel,
+  toDetailView,
 } from '../purchase-orders/purchaseOrdersLogic';
 
 function TargetPlusIcon({ size = 16, color = adminColors.brandDeep }: { size?: number; color?: string }) {
@@ -75,17 +78,14 @@ function HourglassIcon({ size = 16, color = adminColors.brandDeep }: { size?: nu
 export interface PurchaseOrderDetailScreenProps {
   onBack: () => void;
   can?: Can | undefined;
-  /** Warehouse/Sales PO record mode. */
-  order?: PurchaseOrderRecord | undefined;
-  onOpenReceipt?: (() => void) | undefined;
-  /** Farmer procurement PO detail mode. */
+  /** The purchase order to display (always fetched by ID from the API). */
   orderId?: string | undefined;
+  onOpenReceipt?: (() => void) | undefined;
   onViewOriginalListing?: (() => void) | undefined;
   onProcessHandover?: (() => void) | undefined;
 }
 
 export function PurchaseOrderDetailScreen({
-  order,
   orderId,
   can,
   onBack,
@@ -93,8 +93,8 @@ export function PurchaseOrderDetailScreen({
   onViewOriginalListing,
   onProcessHandover,
 }: PurchaseOrderDetailScreenProps) {
-  if (order) {
-    return <SalesPurchaseOrderDetail order={order} can={can} onBack={onBack} onOpenReceipt={onOpenReceipt} />;
+  if (onOpenReceipt !== undefined) {
+    return <SalesPurchaseOrderDetail orderId={orderId} can={can} onBack={onBack} onOpenReceipt={onOpenReceipt} />;
   }
   return (
     <ProcurementPurchaseOrderDetail
@@ -108,61 +108,88 @@ export function PurchaseOrderDetailScreen({
 }
 
 function SalesPurchaseOrderDetail({
-  order,
+  orderId,
   can,
   onBack,
   onOpenReceipt,
 }: {
-  order: PurchaseOrderRecord;
+  orderId?: string | undefined;
   can?: Can | undefined;
   onBack: () => void;
   onOpenReceipt?: (() => void) | undefined;
 }) {
   const canOpenReceipt = can ? (can('receiving.receipt.view') || can('purchase.order.view')) : true;
+  const { data, isLoading } = usePurchaseOrderDetail(undefined, orderId, { enabled: Boolean(orderId) });
+
+  const view = data ? toDetailView(data) : undefined;
+  const poNumber = view?.poNumber ?? orderId ?? ADMIN_NO_VALUE;
+  const created = data?.issuedAt ? formatAdminDay(data.issuedAt) : ADMIN_NO_VALUE;
+  const receiptStatus = data
+    ? (data.status === 'RECEIVED' ? 'Completed'
+      : data.status === 'PARTIALLY_RECEIVED' ? 'Partial'
+      : 'Not received')
+    : ADMIN_NO_VALUE;
+  const purchaseStatus = data
+    ? (data.status === 'RECEIVED' ? 'Closed'
+      : data.status === 'PARTIALLY_RECEIVED' ? 'Receipt in progress'
+      : 'Open')
+    : ADMIN_NO_VALUE;
+
+  const header = (title: string) => (
+    <View style={styles.headerBanner}>
+      <TouchableOpacity
+        style={styles.backButton}
+        onPress={onBack}
+        activeOpacity={0.8}
+        hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+        accessibilityRole="button"
+        accessibilityLabel="Back to purchase orders"
+      >
+        <BackArrowIcon size={22} color={adminColors.onBrand} />
+      </TouchableOpacity>
+      <Text style={styles.headerTitle}>{title}</Text>
+    </View>
+  );
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.root}>
+        <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
+        {header(`Purchase order ${poNumber}`)}
+        <AdminLoadingState />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
 
-      <View style={styles.headerBanner}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={onBack}
-          activeOpacity={0.8}
-          hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
-          accessibilityRole="button"
-          accessibilityLabel="Back to purchase orders"
-        >
-          <BackArrowIcon size={22} color={adminColors.onBrand} />
-        </TouchableOpacity>
-        <Text style={styles.headerTitle}>Purchase order {order.poNumber}</Text>
-      </View>
+      {header(`Purchase order ${poNumber}`)}
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        <Text style={styles.sectionHeading}>Purchase order {order.poNumber}</Text>
+        <Text style={styles.sectionHeading}>Purchase order {poNumber}</Text>
 
         <View style={styles.card}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>PO number</Text>
-            <Text style={styles.detailValueBold}>{order.poNumber}</Text>
+            <Text style={styles.detailValueBold}>{poNumber}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Source listing</Text>
-            <Text style={styles.detailValueBold}>{order.listingCode}</Text>
+            <Text style={styles.detailValueBold}>{view?.listingId ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Farmer</Text>
-            <Text style={styles.detailValueBold}>{order.farmerName}</Text>
+            <Text style={styles.detailValueBold}>{view?.farmer ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Product, grade</Text>
-            <Text style={styles.detailValueBold}>
-              {order.produceName} · {order.grade}
-            </Text>
+            <Text style={styles.detailValueBold}>{view?.produce ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Ordered quantity</Text>
-            <Text style={styles.detailValueBold}>{order.quantityKg} kg</Text>
+            <Text style={styles.detailValueBold}>{view?.agreedQty ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Original listing price</Text>
@@ -175,35 +202,33 @@ function SalesPurchaseOrderDetail({
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Final agreed terms</Text>
             <Text style={styles.detailValueBold}>
-              ₹{order.unitPrice.toFixed(2)}/kg · total ₹
-              {order.totalPrice.toLocaleString('en-IN', {
-                minimumFractionDigits: 2,
-                maximumFractionDigits: 2,
-              })}
+              {view ? `${view.agreedPrice} · total ${view.total}` : ADMIN_NO_VALUE}
             </Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Warehouse</Text>
-            <Text style={styles.detailValueBold}>{order.warehouse}</Text>
+            <Text style={styles.detailValueBold}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Created</Text>
-            <Text style={styles.detailValueBold}>{order.dateStr}</Text>
+            <Text style={styles.detailValueBold}>{created}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Receipt status</Text>
-            <Text style={styles.detailValueBold}>{order.receiptStatus}</Text>
+            <Text style={styles.detailValueBold}>{receiptStatus}</Text>
           </View>
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>PO status</Text>
-            <Text style={styles.detailValueBold}>{order.purchaseStatus}</Text>
+            <Text style={styles.detailValueBold}>{purchaseStatus}</Text>
           </View>
         </View>
 
         <Text style={[styles.sectionHeading, styles.activitySectionSpacing]}>Activity</Text>
         <View style={styles.activityBlock}>
-          <Text style={styles.activityMeta}>{order.dateStr}, 09:00 - System</Text>
-          <Text style={styles.activityTitle}>Purchase order generated: From listing {order.listingCode}</Text>
+          <Text style={styles.activityMeta}>{created !== ADMIN_NO_VALUE ? `${created}, 09:00 - System` : ADMIN_NO_VALUE}</Text>
+          <Text style={styles.activityTitle}>
+            {view ? `Purchase order generated: From listing ${view.listingId}` : ADMIN_NO_VALUE}
+          </Text>
           <View style={styles.activityDivider} />
         </View>
 

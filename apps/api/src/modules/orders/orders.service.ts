@@ -1,4 +1,4 @@
-import { lessThan, parseMoney, type Money } from '@tohfa/shared-types';
+import { fromPaise, lessThan, parseMoney, toPaise, ZERO, type Money } from '@tohfa/shared-types';
 import { logger } from '../../logger.js';
 import { parseRateBasisPoints } from '../sales/sales.math.js';
 import {
@@ -664,10 +664,11 @@ export function createOrdersService(opts: {
           [orderId, cleanReason],
         );
 
-        const refundPaise =
-          order.payment_method === 'WALLET' && order.payment_status === 'PAID'
-            ? Math.round(Number(order.total_amount ?? 0) * 100)
-            : 0;
+        const refundMoney =
+          order.payment_method === 'WALLET' && order.payment_status === 'PAID' && order.total_amount !== null
+            ? parseMoney(order.total_amount)
+            : ZERO;
+        const refundPaise = toPaise(refundMoney);
         if (refundPaise > 0 && order.payment_status === 'PAID') {
           const walletRes = await tx.query<{ id: string; balance: string }>(
             `SELECT id, balance::text AS balance
@@ -678,14 +679,14 @@ export function createOrdersService(opts: {
             [actor.customerId],
           );
           if (walletRes.rows[0]) {
-            const balanceAfter = (Number(walletRes.rows[0].balance) + refundPaise / 100).toFixed(2);
+            const balanceAfter = fromPaise(toPaise(parseMoney(walletRes.rows[0].balance)) + refundPaise);
             await tx.query(
               `INSERT INTO wallet_transactions (wallet_id, idempotency_key, direction, type, amount, balance_after, ref_type, ref_id, remarks)
-               VALUES ($1, $2, 'CREDIT', 'ORDER_REFUND', ($3::numeric / 100.0), $4::numeric, 'ORDER_CANCEL', $5, $6)`,
+               VALUES ($1, $2, 'CREDIT', 'ORDER_REFUND', $3::numeric, $4::numeric, 'ORDER_CANCEL', $5, $6)`,
               [
                 walletRes.rows[0].id,
                 `order-cancel-${orderId}`,
-                refundPaise,
+                refundMoney,
                 balanceAfter,
                 orderId,
                 `Refund for cancelled order ${order.order_number}`,

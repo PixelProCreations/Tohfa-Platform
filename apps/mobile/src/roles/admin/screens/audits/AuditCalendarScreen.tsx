@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -11,6 +12,10 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
 import { t } from '../../i18n';
 import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { istDay } from '../../utils/datetime';
+import { tm } from './AuditManagementFormat';
+import { overdueBannerText, subtitleText, toCalendarEntry } from './auditScreensFormat';
+import { useAuditCompliance, useAuditList } from './useAuditsData';
 
 // ─── Palette ──────────────────────────────────────────────────────────────────
 const PALETTE = {
@@ -36,7 +41,10 @@ const PALETTE = {
 export type FilterChip = 'All' | 'Ooty' | 'Coonoor' | 'Gudalur' | 'Kotagiri';
 
 export type AuditEntry = {
+  /** The audit's API id. */
   id: string;
+  /** The audited farmer's API id (present on live rows). */
+  farmerId?: string | undefined;
   day: string;
   month: string;
   farmerName: string;
@@ -46,40 +54,6 @@ export type AuditEntry = {
   type?: string;
   status?: string;
 };
-
-// ─── Static Data Matching Design ──────────────────────────────────────────────
-const UPCOMING: AuditEntry[] = [
-  {
-    id: '1',
-    day: '14',
-    month: 'Sep',
-    farmerName: 'Vijay Anand',
-    location: 'Ooty',
-    farmId: '#TOHFA-F-00234',
-    auditorLabel: 'Auditor: Ravi K.',
-    status: 'Audit',
-  },
-  {
-    id: '2',
-    day: '17',
-    month: 'Sep',
-    farmerName: 'Ramasamy S.',
-    location: 'Coonoor',
-    farmId: '#TOHFA-F-00189',
-    auditorLabel: 'Auditor: AgriCert Co.',
-    status: 'Audit',
-  },
-  {
-    id: '3',
-    day: '19',
-    month: 'Sep',
-    farmerName: 'Kavitha M.',
-    location: 'Gudalur',
-    farmId: '#TOHFA-F-00302',
-    auditorLabel: 'Auditor: Meena P.',
-    status: 'Audit',
-  },
-];
 
 const ALL_CHIPS: FilterChip[] = ['All', 'Ooty', 'Coonoor', 'Gudalur', 'Kotagiri'];
 
@@ -227,7 +201,17 @@ export function AuditCalendarScreen({
 }: AuditCalendarScreenProps) {
   const [activeChip, setActiveChip] = useState<FilterChip>('All');
 
-  const filtered = UPCOMING.filter((e) => {
+  // Upcoming = live audits from the start of today (IST) on. The bound is memoised so the
+  // query key stays stable across renders instead of refetching on every one.
+  const scheduledFrom = useMemo(() => `${istDay(new Date())}T00:00:00+05:30`, []);
+  const list = useAuditList({ status: ['SCHEDULED', 'IN_PROGRESS'], scheduledFrom, sort: 'scheduledFor', limit: 50 });
+  const compliance = useAuditCompliance();
+  const entries = useMemo(() => list.items.map(toCalendarEntry), [list.items]);
+  const subtitle = subtitleText(compliance.data);
+  const overdueText = overdueBannerText(compliance.data, new Date());
+
+  // Zone chips match by name: the API filters by zone id, which the chips do not carry.
+  const filtered = entries.filter((e) => {
     if (activeChip === 'All') return true;
     return e.location.toLowerCase().includes(activeChip.toLowerCase());
   });
@@ -266,9 +250,7 @@ export function AuditCalendarScreen({
       >
         {/* ─── Header Titles ─── */}
         <Text style={styles.pageTitle}>Audit Calendar</Text>
-        <Text style={styles.pageSubtitle}>
-          6 audits scheduled this quarter · 4 audits/year, quarterly
-        </Text>
+        <Text style={styles.pageSubtitle}>{subtitle}</Text>
 
         {/* ─── Filter Chips Row ─── */}
         <ScrollView
@@ -313,7 +295,8 @@ export function AuditCalendarScreen({
 
         {/* ─── Audit Cards Stack ─── */}
         <View style={styles.cardStack}>
-          {filtered.length === 0 ? <AdminEmptyState variant="compact" title={t('auditCalendar.empty.title')} subtitle={t('auditCalendar.empty.message')} /> : null}
+          {list.isLoading ? <ActivityIndicator color={PALETTE.orange} accessibilityLabel={t('async.loading')} /> : null}
+          {!list.isLoading && filtered.length === 0 ? <AdminEmptyState variant="compact" title={t('auditCalendar.empty.title')} subtitle={t('auditCalendar.empty.message')} /> : null}
           {filtered.map((entry) => (
             <AuditCardItem
               key={entry.id}
@@ -321,21 +304,26 @@ export function AuditCalendarScreen({
               onPress={() => onSelectAudit?.(entry)}
             />
           ))}
+          {list.hasMore ? (
+            <TouchableOpacity style={styles.bulkBtn} onPress={list.loadMore} activeOpacity={0.75}>
+              <Text style={styles.bulkBtnText}>{tm('admin.audits.management.calScreen.loadMore')}</Text>
+            </TouchableOpacity>
+          ) : null}
         </View>
 
         {/* ─── Overdue Warning Banner ─── */}
-        <TouchableOpacity
-          style={styles.warningBanner}
-          onPress={onResolveCompliance}
-          activeOpacity={0.75}
-        >
-          <View style={styles.warningIconWrap}>
-            <WarningTriangleIcon />
-          </View>
-          <Text style={styles.warningText}>
-            7 farms are overdue for this quarter’s audit — window closes in 5 days.
-          </Text>
-        </TouchableOpacity>
+        {overdueText !== null ? (
+          <TouchableOpacity
+            style={styles.warningBanner}
+            onPress={onResolveCompliance}
+            activeOpacity={0.75}
+          >
+            <View style={styles.warningIconWrap}>
+              <WarningTriangleIcon />
+            </View>
+            <Text style={styles.warningText}>{overdueText}</Text>
+          </TouchableOpacity>
+        ) : null}
 
         {/* ─── Bulk Reschedule Audits Button ─── */}
         <TouchableOpacity

@@ -32,7 +32,8 @@ import { monthStart } from '../finance-expenses/mappers';
 import { moneyToPaise } from '../orders/mappers';
 import type { CashTopupsReportDto } from '../../../api/reports';
 import type { WarehouseOption } from '../../../api/warehouseList';
-import type { WalletCustomer, WalletTransactionRecord, WarehouseScope } from './types';
+import type { AdminWalletTransactionItemDto, FlaggedWalletItemDto } from '../../../api/walletAdmin';
+import type { AttentionIssue, TopUpHistoryRow, WalletCustomer, WalletTransactionRecord, WarehouseScope } from './types';
 
 /** docs/openapi.yaml CashTopupCreate.fiscalCashTag minLength / maxLength (contract, not a business threshold). */
 export const FISCAL_TAG_MIN_LENGTH = 3;
@@ -306,4 +307,116 @@ export function toWalletWarehouseScopes(options: readonly WarehouseOption[]): Wa
   return options
     .filter((option) => uuidParam(option.warehouseId) !== undefined)
     .map((option) => ({ warehouseId: option.warehouseId, warehouseName: option.warehouseName, warehouseCode: option.warehouseCode }));
+}
+
+// ─── Top-Up History ──────────────────────────────────────────────────────────
+
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+
+/**
+ * An ISO instant as the design's IST date ('25 Sep 2026') and 12-hour time
+ * ('10:42 AM'). Fixed +05:30 offset (IST has no daylight saving), the same
+ * convention as finance-expenses istToday(); Intl is avoided because Hermes'
+ * locale support varies by build.
+ */
+export function formatIstDateTime(iso: string): { date: string; time: string } {
+  const ms = Date.parse(iso);
+  if (Number.isNaN(ms)) return { date: '—', time: '—' };
+  const d = new Date(ms + IST_OFFSET_MS);
+  const hours = d.getUTCHours();
+  const hour12 = hours % 12 === 0 ? 12 : hours % 12;
+  const minutes = String(d.getUTCMinutes()).padStart(2, '0');
+  return {
+    date: `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()] ?? ''} ${d.getUTCFullYear()}`,
+    time: `${hour12}:${minutes} ${hours < 12 ? 'AM' : 'PM'}`,
+  };
+}
+
+/**
+ * One GET /admin/wallets/transactions ledger row as a Top-Up History row.
+ * Ledger rows are immutable, so every listed row is Completed (the Pending /
+ * Failed statuses exist only in the sample). The amount is formatted from the
+ * server's decimal string through integer paise, never a float (CLAUDE.md 2.2).
+ */
+export function toTopUpHistoryRow(item: AdminWalletTransactionItemDto): TopUpHistoryRow {
+  const paise = moneyToPaise(item.amount);
+  const { date, time } = formatIstDateTime(item.performedAt);
+  return {
+    id: item.txnCode,
+    customerName: item.customerName ?? '—',
+    customerId: item.customerId ?? '—',
+    fiscalTag: item.fiscalCashTag ?? '',
+    amount: paise === null ? '—' : formatPaise(paise),
+    date,
+    time,
+    status: 'Completed',
+    warehouseId: item.warehouseId ?? '',
+  };
+}
+
+// ─── Wallet Needs Attention ──────────────────────────────────────────────────
+
+/** What each server risk flag (apps/api wallet.admin.ts) says on a Needs Attention card. */
+const FLAG_CARD: Record<string, { badgeLabel: string; severity: AttentionIssue['severity']; title: string; description: string }> = {
+  NEGATIVE_BALANCE: {
+    badgeLabel: 'Negative Balance',
+    severity: 'error',
+    title: 'Wallet Balance Below Zero',
+    description: 'The wallet balance derived from the ledger is negative. Review the recent ledger entries before any further debit.',
+  },
+  FROZEN: {
+    badgeLabel: 'Frozen',
+    severity: 'warning',
+    title: 'Wallet Is Frozen',
+    description: 'The wallet is frozen and cannot be credited or debited until it is reviewed.',
+  },
+  UNUSUAL_ACTIVITY: {
+    badgeLabel: 'Unusual Activity',
+    severity: 'warning',
+    title: 'Unusual Wallet Activity',
+    description: 'The wallet recorded an unusually high number of ledger entries recently.',
+  },
+  PENDING_RECONCILIATION: {
+    badgeLabel: 'Pending',
+    severity: 'warning',
+    title: 'Cash Reconciliation Pending',
+    description: 'A cash reconciliation touching this wallet has not been closed yet.',
+  },
+};
+
+const FLAG_CATEGORY: Record<string, AttentionIssue['category']> = {
+  NEGATIVE_BALANCE: 'failed',
+  FROZEN: 'pending',
+  UNUSUAL_ACTIVITY: 'fiscal',
+  PENDING_RECONCILIATION: 'reconciliation',
+};
+
+export function toAttentionIssues(item: FlaggedWalletItemDto): AttentionIssue[] {
+  const paise = moneyToPaise(item.balance);
+  const owner = item.ownerName ?? '—';
+  const ownerId = item.customerId ?? item.farmerId ?? item.walletId;
+  return item.flags.map((flag) => {
+    const card = FLAG_CARD[flag] ?? {
+      badgeLabel: 'Flagged',
+      severity: 'warning' as const,
+      title: 'Wallet Flagged For Review',
+      description: `The wallet was flagged by the server (${flag}).`,
+    };
+    return {
+      id: `${item.walletId}:${flag}`,
+      category: FLAG_CATEGORY[flag] ?? 'reconciliation',
+      badgeLabel: card.badgeLabel,
+      severity: card.severity,
+      title: card.title,
+      customer: owner,
+      customerId: ownerId,
+      amount: paise === null ? '—' : formatPaise(paise),
+      time: `${item.recentTxnCount} recent transactions`,
+      description: card.description,
+      diagnostics: `Flag: ${flag} · Wallet status: ${item.status} · Owner: ${item.ownerType}`,
+      primaryAction: 'Acknowledge & Close Day Variance',
+      ...(flag === 'PENDING_RECONCILIATION' ? { secondaryAction: 'Open Daily Cash Summary' } : {}),
+    };
+  });
 }

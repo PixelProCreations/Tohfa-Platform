@@ -1,9 +1,9 @@
-import { afterAll, expect, it } from 'vitest';
+import { expect, it } from 'vitest';
 import request from 'supertest';
 import { RoleCode } from '@tohfa/shared-types';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
-import { closePool, pool } from '../../db/pool.js';
+import { pool } from '../../db/pool.js';
 import { describeIfDatabase } from '../../test/factories.js';
 import { randomMobile } from '../../test/dbFixtures.js';
 
@@ -29,10 +29,6 @@ function me(userId: string, role: RoleCode) {
 }
 
 describeIfDatabase('BR-205: GET /v1/auth/me profileComplete (real database, real router)', () => {
-  afterAll(async () => {
-    await closePool();
-  });
-
   it('BR-205a: a customer with a placeholder name and no onboarding data is incomplete', async () => {
     const id = await createUser('CUSTOMER', 'TOHFA Customer');
     const res = await me(id, RoleCode.CUSTOMER);

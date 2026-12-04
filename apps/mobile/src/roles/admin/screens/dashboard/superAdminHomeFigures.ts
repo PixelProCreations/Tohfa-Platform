@@ -28,10 +28,21 @@
  *   Staff & Admins        NO ENDPOINT. /admin/accounts is POST-only; there is
  *                         no admin or combined staff+admin count. Dash.
  */
-import { t } from '../../i18n';
+import type { ApprovalInboxItemDto, ApprovalType } from '../../api/approvals';
+import type { AuditLogEntryDto } from '../../api/auditLog';
+import type { TaskItemDto } from '../../api/tasks';
+import type {
+  AdminWeatherAlertKind,
+  AdminWeatherCondition,
+  AdminWeatherHourlySlot,
+  AdminWeatherSnapshot,
+} from '../../api/weather';
+import { t, type TranslationKey } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
-import { formatAdminTime } from '../../utils/datetime';
-import { countText } from './saOverviewFormat';
+import { formatAdminDay, formatAdminTime, istHour } from '../../utils/datetime';
+import { countText, moneyText } from './saOverviewFormat';
+import { toWorkQueueCard, type WorkQueueCardStatus } from '../work-queue/workQueueLogic';
+import { toAuditLogRow } from './system-settings/systemSettingsLogic';
 
 /** Whether /auth/me has answered yet. */
 export type MeStatus = 'loading' | 'ready' | 'error';
@@ -46,6 +57,122 @@ export function greetingNameText(fullName: unknown, status: MeStatus): string {
   if (status === 'loading') return t('async.loading');
   if (status === 'error') return ADMIN_NO_VALUE;
   return typeof fullName === 'string' && fullName.trim() !== '' ? fullName.trim() : ADMIN_NO_VALUE;
+}
+
+export type AdminDayPhase = 'morning' | 'afternoon' | 'evening';
+
+/** Morning (< 12:00 IST), Afternoon (12:00–16:59 IST), Evening (>= 17:00 IST). */
+export function adminDayPhase(now: Date = new Date()): AdminDayPhase {
+  const hour = istHour(now);
+  if (hour < 12) return 'morning';
+  if (hour < 17) return 'afternoon';
+  return 'evening';
+}
+
+const GREETING_PHASE_KEYS: Record<AdminDayPhase, TranslationKey> = {
+  morning: 'homeDashboards.greeting.morning',
+  afternoon: 'homeDashboards.greeting.afternoon',
+  evening: 'homeDashboards.greeting.evening',
+};
+
+const PHASE_SUBTITLE_KEYS: Record<AdminDayPhase, TranslationKey> = {
+  morning: 'homeDashboards.phase.morning',
+  afternoon: 'homeDashboards.phase.afternoon',
+  evening: 'homeDashboards.phase.evening',
+};
+
+const PHASE_BADGE_KEYS: Record<AdminDayPhase, TranslationKey> = {
+  morning: 'homeDashboards.phaseBadge.morning',
+  afternoon: 'homeDashboards.phaseBadge.afternoon',
+  evening: 'homeDashboards.phaseBadge.evening',
+};
+
+export function adminGreetingKey(now: Date = new Date()): TranslationKey {
+  return GREETING_PHASE_KEYS[adminDayPhase(now)];
+}
+
+export function adminPhaseSubtitle(now: Date = new Date()): string {
+  return t(PHASE_SUBTITLE_KEYS[adminDayPhase(now)]);
+}
+
+export function adminPhaseBadge(now: Date = new Date()): string {
+  return t(PHASE_BADGE_KEYS[adminDayPhase(now)]);
+}
+
+const WEATHER_CONDITION_KEYS: Record<AdminWeatherCondition, TranslationKey> = {
+  CLEAR: 'homeDashboards.weather.condition.CLEAR',
+  CLEAR_NIGHT: 'homeDashboards.weather.condition.CLEAR_NIGHT',
+  PARTLY_CLOUDY: 'homeDashboards.weather.condition.PARTLY_CLOUDY',
+  CLOUDY: 'homeDashboards.weather.condition.CLOUDY',
+  FOG: 'homeDashboards.weather.condition.FOG',
+  LIGHT_RAIN: 'homeDashboards.weather.condition.LIGHT_RAIN',
+  RAIN: 'homeDashboards.weather.condition.RAIN',
+  THUNDERSTORM: 'homeDashboards.weather.condition.THUNDERSTORM',
+};
+
+const WEATHER_ALERT_KEYS: Record<AdminWeatherAlertKind, TranslationKey> = {
+  FROST: 'homeDashboards.weather.alert.FROST',
+  HEAVY_RAIN: 'homeDashboards.weather.alert.HEAVY_RAIN',
+  HIGH_HUMIDITY: 'homeDashboards.weather.alert.HIGH_HUMIDITY',
+};
+
+export interface AdminWeatherDisplay {
+  condition?: AdminWeatherCondition | undefined;
+  summaryText: string;
+  temperatureText?: string | undefined;
+  conditionText?: string | undefined;
+  hubText: string;
+  feelsLikeText?: string | undefined;
+  humidityText?: string | undefined;
+  windText?: string | undefined;
+  rangeText?: string | undefined;
+  forecastTitle: string;
+  detailsLabel: string;
+  hideDetailsLabel: string;
+  refreshLabel: string;
+  hourly: readonly AdminWeatherHourlySlot[];
+  alertText: string | null;
+}
+
+export function adminWeatherDisplay(
+  weather: AdminWeatherSnapshot | null | undefined,
+  hubLabel?: string,
+): AdminWeatherDisplay {
+  const hub = hubLabel !== undefined && hubLabel.trim() !== '' ? hubLabel.trim() : t('homeDashboards.weather.hub');
+  const shared = {
+    hubText: hub,
+    forecastTitle: t('homeDashboards.weather.forecastTitle'),
+    detailsLabel: t('homeDashboards.weather.details'),
+    hideDetailsLabel: t('homeDashboards.weather.hideDetails'),
+    refreshLabel: t('homeDashboards.weather.refreshLabel'),
+  };
+  if (weather === null || weather === undefined) {
+    return {
+      ...shared,
+      condition: undefined,
+      summaryText: t('homeDashboards.weather.unavailable', { hub, dash: ADMIN_NO_VALUE }),
+      hourly: [],
+      alertText: null,
+    };
+  }
+  const conditionText = t(WEATHER_CONDITION_KEYS[weather.condition]);
+  return {
+    ...shared,
+    condition: weather.condition,
+    temperatureText: `${weather.temperatureC}°C`,
+    conditionText,
+    feelsLikeText: t('homeDashboards.weather.feelsLike', { temp: String(weather.feelsLikeC) }),
+    humidityText: t('homeDashboards.weather.humidity', { pct: String(weather.humidityPct) }),
+    windText: t('homeDashboards.weather.wind', { kph: String(weather.windKph) }),
+    rangeText: t('homeDashboards.weather.range', { min: String(weather.minTempC), max: String(weather.maxTempC) }),
+    hourly: weather.hourly,
+    summaryText: t('homeDashboards.weather.summary', {
+      temp: String(weather.temperatureC),
+      condition: conditionText,
+      hub,
+    }),
+    alertText: weather.alert !== null ? t(WEATHER_ALERT_KEYS[weather.alert]) : null,
+  };
 }
 
 /** The farmer-summary fields the home cards read (GET /admin/farmers/summary). */
@@ -159,3 +286,128 @@ export function farmerInitial(farmer: string): string {
 
 /** A count figure for a card, or the dash. Re-exported so the screens have one import for figures. */
 export { countText };
+
+// ─── Super Admin home: live preview lists (up to 3 recent rows) ──────────────
+
+export const SA_HOME_PREVIEW_LIMIT = 3;
+
+export interface SaHomeWorkItem {
+  itemKey: string;
+  title: string;
+  badgeLabel: string;
+  badgeStatus: 'PENDING' | 'FLAGGED' | 'APPROVED';
+  accentTone: 'danger' | 'default';
+  meta: string;
+}
+
+const WORK_STATUS_KEY: Record<WorkQueueCardStatus, TranslationKey> = {
+  pending: 'workQueue.status.pending',
+  overdue: 'workQueue.status.overdue',
+  done: 'workQueue.status.done',
+};
+
+/** Maps live GET /admin/tasks rows for the Super Admin Home Work Queue preview. */
+export function saHomeWorkItems(items: readonly TaskItemDto[] | undefined, now: Date = new Date()): SaHomeWorkItem[] {
+  if (!items || items.length === 0) return [];
+  return items.slice(0, SA_HOME_PREVIEW_LIMIT).map((dto) => {
+    const card = toWorkQueueCard(dto, now);
+    const badgeStatus = card.status === 'overdue' ? 'FLAGGED' : card.status === 'done' ? 'APPROVED' : 'PENDING';
+    const parts = [card.code, card.person, card.detail, card.createdLine].filter(
+      (part): part is string => typeof part === 'string' && part.trim() !== '',
+    );
+    return {
+      itemKey: card.itemKey,
+      title: card.title,
+      badgeLabel: t(WORK_STATUS_KEY[card.status]),
+      badgeStatus,
+      accentTone: card.status === 'overdue' ? 'danger' : 'default',
+      meta: parts.length > 0 ? parts.join(' · ') : ADMIN_NO_VALUE,
+    };
+  });
+}
+
+export interface SaHomeApprovalItem {
+  id: string;
+  type: ApprovalType;
+  category: string;
+  title: string;
+  meta: string;
+  badgeLabel: string;
+  statusTone: 'default' | 'success' | 'warning' | 'info' | 'danger';
+}
+
+const APPROVAL_TYPE_KEY: Record<ApprovalType, TranslationKey> = {
+  payout: 'homeDashboards.sa.approvals.type.payout',
+  listing: 'homeDashboards.sa.approvals.type.listing',
+  application: 'homeDashboards.sa.approvals.type.application',
+  return: 'homeDashboards.sa.approvals.type.return',
+  expense: 'homeDashboards.sa.approvals.type.expense',
+  document: 'homeDashboards.sa.approvals.type.document',
+};
+
+function approvalStatusLabel(raw: string): string {
+  const words = raw
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((word) => word.length > 0)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase());
+  return words.length > 0 ? words.join(' ') : ADMIN_NO_VALUE;
+}
+
+function approvalStatusTone(raw: string): SaHomeApprovalItem['statusTone'] {
+  if (/reject|fail|block|overdue|flag/i.test(raw)) return 'danger';
+  if (/approv|complet|paid|settled/i.test(raw)) return 'success';
+  if (/escalat|high/i.test(raw)) return 'info';
+  return 'warning';
+}
+
+/** Maps live GET /admin/approvals rows for the Super Admin Home Approval Inbox preview. */
+export function saHomeApprovalItems(items: readonly ApprovalInboxItemDto[] | undefined): SaHomeApprovalItem[] {
+  if (!items || items.length === 0) return [];
+  return items.slice(0, SA_HOME_PREVIEW_LIMIT).map((dto) => {
+    const baseTitle = dto.title.trim() !== '' ? dto.title.trim() : ADMIN_NO_VALUE;
+    const formattedAmount = dto.amount !== undefined && dto.amount !== null ? moneyText(String(dto.amount)) : ADMIN_NO_VALUE;
+    const title = formattedAmount !== ADMIN_NO_VALUE ? `${baseTitle} · ${formattedAmount}` : baseTitle;
+    const day = formatAdminDay(dto.submittedAt);
+    const dateLabel = day !== '' ? day : ADMIN_NO_VALUE;
+    const meta =
+      typeof dto.submittedBy === 'string' && dto.submittedBy.trim() !== ''
+        ? t('homeDashboards.sa.approvals.metaBy', { who: dto.submittedBy.trim(), date: dateLabel })
+        : t('homeDashboards.sa.approvals.metaDate', { date: dateLabel });
+    return {
+      id: dto.id,
+      type: dto.type,
+      category: t(APPROVAL_TYPE_KEY[dto.type]),
+      title,
+      meta,
+      badgeLabel: approvalStatusLabel(dto.status),
+      statusTone: approvalStatusTone(dto.status),
+    };
+  });
+}
+
+export interface SaHomeActivityItem {
+  id: string;
+  title: string;
+  meta: string;
+}
+
+function humanizeAuditAction(action: string, outcome: AuditLogEntryDto['outcome']): string {
+  const words = action.replace(/[._-]+/g, ' ').trim();
+  const base = words.length > 0 ? words.charAt(0).toUpperCase() + words.slice(1) : ADMIN_NO_VALUE;
+  return outcome !== 'ALLOWED' && base !== ADMIN_NO_VALUE ? `${base} (${outcome})` : base;
+}
+
+/** Maps live GET /admin/audit-log rows for the Super Admin Home Recent Activity preview. */
+export function saHomeActivityItems(items: readonly AuditLogEntryDto[] | undefined): SaHomeActivityItem[] {
+  if (!items || items.length === 0) return [];
+  return items.slice(0, SA_HOME_PREVIEW_LIMIT).map((dto) => {
+    const row = toAuditLogRow(dto);
+    return {
+      id: row.id,
+      title: humanizeAuditAction(dto.action, dto.outcome),
+      meta: t('homeDashboards.sa.activity.meta', { subtitle: row.subtitle, time: row.timestamp }),
+    };
+  });
+}

@@ -33,6 +33,7 @@ export const PLATFORM_EVENTS_MODULE = 'platformEvents';
 // ---------------------------------------------------------------------------
 
 export interface ProduceFilters {
+  farmerId?: string | undefined;
   zoneId?: string | undefined;
   cropId?: string | undefined;
   q?: string | undefined;
@@ -87,7 +88,7 @@ export interface ProduceFilterOptionsDto {
 }
 
 function filterQuery(filters: ProduceFilters) {
-  return { zoneId: filters.zoneId, cropId: filters.cropId, q: filters.q };
+  return { farmerId: filters.farmerId, zoneId: filters.zoneId, cropId: filters.cropId, q: filters.q };
 }
 
 /** One record and the count of every record in scope (`page.total`); only the count is used. */
@@ -295,5 +296,5 @@ export const produceKeys = {
 };
 
 function filterKey(filters: ProduceFilters) {
-  return { zoneId: filters.zoneId ?? null, cropId: filters.cropId ?? null, q: filters.q ?? null };
+  return { farmerId: filters.farmerId ?? null, zoneId: filters.zoneId ?? null, cropId: filters.cropId ?? null, q: filters.q ?? null };
 }

@@ -7,7 +7,7 @@
  */
 import { isUpcoming, istDateParts, type AuditStatus, type FarmerAuditSummary } from '../../api/audits';
 import type { ActiveFarmCropsResult, FarmCropStatus, PlotFarmCrop } from '../../api/crops';
-import { parseServerTime, toIsoTimestamp, type CounterOffer, type Listing } from '../../api/listings';
+import { parseServerTime, respondableOffer, toIsoTimestamp, type CounterOffer, type Listing } from '../../api/listings';
 
 /**
  * One independently loaded dashboard widget. Each widget has its own fetch
@@ -194,10 +194,15 @@ export type PendingCounterOfferListing = Listing & { activeCounterOffer: Counter
  * `parseServerTime` because the listings repo emits Postgres text timestamps
  * (`2026-10-05 07:42:36.490266+00`) that `new Date()` cannot parse on Hermes.
  */
-export function soonestPendingCounterOffers(listings: readonly Listing[]): PendingCounterOfferListing[] {
+export function soonestPendingCounterOffers(
+  listings: readonly Listing[],
+  nowMs?: number,
+): PendingCounterOfferListing[] {
   return listings
-    .filter(
-      (l): l is PendingCounterOfferListing => l.activeCounterOffer != null && l.activeCounterOffer.status === 'PENDING',
+    .filter((l): l is PendingCounterOfferListing =>
+      nowMs === undefined
+        ? l.activeCounterOffer != null && l.activeCounterOffer.status === 'PENDING'
+        : respondableOffer(l, nowMs) !== null,
     )
     .sort((a, b) =>
       compareNumbers(serverTimeOrLast(a.activeCounterOffer.expiresAt), serverTimeOrLast(b.activeCounterOffer.expiresAt)),

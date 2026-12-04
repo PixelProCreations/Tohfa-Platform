@@ -11,6 +11,27 @@ import { uploadWithResume } from '../../../api/uploader';
 import { s4 } from './i18n';
 import type { DocType, DocState } from './types';
 
+const MIME_ALIASES: Record<string, string> = {
+  'image/jpg': 'image/jpeg',
+  'image/heif': 'image/jpeg',
+  'image/heic': 'image/jpeg',
+};
+const ALLOWED_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+
+function normalizeContentType(pickerType: string | null, fileName: string | null): string {
+  if (pickerType) {
+    const lower = pickerType.toLowerCase();
+    const mapped = MIME_ALIASES[lower] ?? lower;
+    if (ALLOWED_TYPES.has(mapped)) return mapped;
+  }
+  const ext = (fileName ?? '').split('.').pop()?.toLowerCase();
+  if (ext === 'pdf') return 'application/pdf';
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'png') return 'image/png';
+  if (ext === 'webp') return 'image/webp';
+  return 'application/pdf';
+}
+
 /** Pick a file and immediately upload it to the CDN via the presigned URL. */
 export async function pickAndUpload(
   applicationId: string,
@@ -47,10 +68,11 @@ export async function pickAndUpload(
     const buffer = await fileResp.arrayBuffer();
     const bytes = new Uint8Array(buffer);
 
+    const contentType = normalizeContentType(picked.type, picked.name);
     const signBody = {
       purpose: docType === 'CERTIFICATE' ? ('CERTIFICATE' as const) : ('FARMER_DOCUMENT' as const),
       fileName: picked.name ?? `${docType.toLowerCase()}.pdf`,
-      contentType: picked.type ?? 'application/octet-stream',
+      contentType,
       sizeBytes: bytes.length,
     };
 
@@ -97,7 +119,7 @@ export async function pickAndUpload(
       fileUrl: signed.fileUrl,
       resumable: signed.resumable ?? false,
       data: bytes,
-      contentType: picked.type ?? 'application/octet-stream',
+      contentType,
       headers: signed.headers,
       method: signed.method,
       onProgress: (pct) => {

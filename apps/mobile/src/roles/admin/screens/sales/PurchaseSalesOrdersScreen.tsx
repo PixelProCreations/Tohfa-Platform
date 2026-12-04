@@ -28,6 +28,11 @@ import { SalesInvoiceScreen } from './SalesInvoiceScreen';
 import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { usePurchaseOrderList } from '../../api/purchaseOrdersHooks';
+import {
+  formatMoneyOrDash,
+  formatPricePerKgOrDash,
+  formatQtyOrDash,
+} from '../purchase-orders/purchaseOrdersLogic';
 import { useAdminQuery } from '../../api/hooks';
 import { listAdminOrders, type OrderSummaryDto } from '../../api/orders';
 
@@ -156,23 +161,6 @@ function getFirstDayOfWeek(year: number, month: number) {
 // ─── Data Types ──────────────────────────────────────────────────────────────
 
 import type { PurchaseOrderRecord } from '../warehouse/sales-direct/types';
-export type { PurchaseOrderRecord };
-
-const DEFAULT_EMPTY_PURCHASE_ORDER: PurchaseOrderRecord = {
-  id: '',
-  poNumber: ADMIN_NO_VALUE,
-  listingCode: ADMIN_NO_VALUE,
-  farmerName: ADMIN_NO_VALUE,
-  produceName: ADMIN_NO_VALUE,
-  grade: ADMIN_NO_VALUE,
-  quantityKg: 0,
-  unitPrice: 0,
-  totalPrice: 0,
-  warehouse: ADMIN_NO_VALUE,
-  dateStr: ADMIN_NO_VALUE,
-  purchaseStatus: 'Open',
-  receiptStatus: 'Not received',
-};
 
 // ─── Filter Options (Strictly matching user screenshots) ────────────────────
 
@@ -229,7 +217,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
     (signal) => listAdminOrders({ limit: 50 }, signal)
   );
 
-  const purchaseOrdersList: PurchaseOrderRecord[] = useMemo(() => {
+  const purchaseOrdersList = useMemo(() => {
     if (!poQuery.items || poQuery.items.length === 0) return [];
     return poQuery.items.map((row) => ({
       id: row.id,
@@ -238,14 +226,13 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
       farmerName: row.farmerName ?? ADMIN_NO_VALUE,
       produceName: row.cropName ?? ADMIN_NO_VALUE,
       grade: row.grade ? row.grade.replace('_', ' ') : ADMIN_NO_VALUE,
-      quantityKg: Number(row.quantityKg) || 0,
-      unitPrice: Number(row.pricePerKg) || 0,
-      totalPrice: Number(row.totalAmount) || 0,
+      quantity: formatQtyOrDash(row.quantityKg),
+      unitPriceText: formatPricePerKgOrDash(row.pricePerKg),
+      totalText: formatMoneyOrDash(row.totalAmount),
       warehouse: ADMIN_NO_VALUE,
       dateStr: row.issuedAt ? row.issuedAt.slice(0, 10) : (row.expectedDeliveryDate ?? ADMIN_NO_VALUE),
       purchaseStatus: row.status === 'RECEIVED' ? 'Closed' : row.status === 'PARTIALLY_RECEIVED' ? 'Receipt in progress' : 'Open',
       receiptStatus: row.status === 'RECEIVED' ? 'Completed' : row.status === 'PARTIALLY_RECEIVED' ? 'Partial' : 'Not received',
-      farmerId: row.farmerId,
     }));
   }, [poQuery.items]);
 
@@ -298,7 +285,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
 
   // Subscreen navigation: 'list' | 'detail' | 'receipt' | 'payout' | 'salesDetail' | 'invoiceDetail'
   const [currentScreen, setCurrentScreen] = useState<'list' | 'detail' | 'receipt' | 'payout' | 'salesDetail' | 'invoiceDetail'>('list');
-  const [selectedOrder, setSelectedOrder] = useState<PurchaseOrderRecord>(DEFAULT_EMPTY_PURCHASE_ORDER);
+  const [selectedOrderId, setSelectedOrderId] = useState('');
   const [selectedSalesOrder, setSelectedSalesOrder] = useState<SalesOrderRecord>(DEFAULT_EMPTY_SALES_ORDER);
   const [selectedInvoice, setSelectedInvoice] = useState<InvoiceDetailData | null>(null);
   const [selectedSalesChannel, setSelectedSalesChannel] = useState<'All' | 'Online' | 'Market' | 'B2B' | 'HORECA'>('All');
@@ -467,17 +454,17 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   }, [searchQuery, selectedSalesChannel, salesOrdersList]);
 
   // Action handlers
-  const handleViewPO = (po: PurchaseOrderRecord) => {
+  const handleViewPO = (id: string) => {
     if (onNavigateOrder) {
-      onNavigateOrder(po.id);
+      onNavigateOrder(id);
     } else {
-      setSelectedOrder(po);
+      setSelectedOrderId(id);
       setCurrentScreen('detail');
     }
   };
 
-  const handleOpenReceipt = (po: PurchaseOrderRecord) => {
-    setSelectedOrder(po);
+  const handleOpenReceipt = (id: string) => {
+    setSelectedOrderId(id);
     setReceiptPreviousScreen('list');
     setCurrentScreen('receipt');
   };
@@ -487,8 +474,8 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
     setCurrentScreen('receipt');
   };
 
-  const handleViewPayout = (po: PurchaseOrderRecord) => {
-    setSelectedOrder(po);
+  const handleViewPayout = (id: string) => {
+    setSelectedOrderId(id);
     setCurrentScreen('payout');
   };
 
@@ -514,7 +501,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
       itemTotal: ADMIN_NO_VALUE,
       taxableAmount: ADMIN_NO_VALUE,
       taxText: ADMIN_NO_VALUE,
-      finalAmountText: `₹${so.totalPrice.toFixed(2)}`,
+      finalAmountText: ADMIN_NO_VALUE,
       historyEvents: [],
     };
     setSelectedInvoice(invData);
@@ -524,7 +511,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   if (currentScreen === 'detail') {
     return (
       <PurchaseOrderDetailScreen
-        order={selectedOrder}
+        orderId={selectedOrderId}
         onBack={() => setCurrentScreen('list')}
         onOpenReceipt={handleOpenReceiptFromDetail}
       />
@@ -534,7 +521,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   if (currentScreen === 'receipt') {
     return (
       <PurchaseOrderReceiptScreen
-        order={selectedOrder}
+        orderId={selectedOrderId}
         onBack={() => setCurrentScreen(receiptPreviousScreen)}
       />
     );
@@ -543,7 +530,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
   if (currentScreen === 'payout') {
     return (
       <PurchaseOrderPayoutScreen
-        order={selectedOrder}
+        orderId={selectedOrderId}
         can={can}
         onBack={() => setCurrentScreen('list')}
       />
@@ -774,14 +761,10 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
                     Listing {po.listingCode} · {po.farmerName}
                   </Text>
                   <Text style={styles.poDetailLine}>
-                    {po.produceName} · {po.grade} · {po.quantityKg} kg
+                    {po.produceName} · {po.grade} · {po.quantity}
                   </Text>
                   <Text style={styles.poDetailLine}>
-                    Unit price ₹{po.unitPrice.toFixed(2)}/kg · Total ₹
-                    {po.totalPrice.toLocaleString('en-IN', {
-                      minimumFractionDigits: 2,
-                      maximumFractionDigits: 2,
-                    })}
+                    {po.unitPriceText} · Total {po.totalText}
                   </Text>
                   <Text style={styles.poDetailLine}>
                     {po.warehouse} · {po.dateStr}
@@ -789,7 +772,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
 
                   <View style={styles.poActionsRow}>
                     <TouchableOpacity
-                      onPress={() => handleViewPO(po)}
+                      onPress={() => handleViewPO(po.id)}
                       activeOpacity={0.7}
                       hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                     >
@@ -797,7 +780,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
                     </TouchableOpacity>
 
                     <TouchableOpacity
-                      onPress={() => handleOpenReceipt(po)}
+                      onPress={() => handleOpenReceipt(po.id)}
                       activeOpacity={0.7}
                       hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                     >
@@ -806,7 +789,7 @@ export function PurchaseSalesOrdersScreen({ onBack, onNavigateOrder, can }: Purc
 
                     {isClosed && (
                       <TouchableOpacity
-                        onPress={() => handleViewPayout(po)}
+                        onPress={() => handleViewPayout(po.id)}
                         activeOpacity={0.7}
                         hitSlop={{ top: 8, bottom: 8, left: 4, right: 4 }}
                       >

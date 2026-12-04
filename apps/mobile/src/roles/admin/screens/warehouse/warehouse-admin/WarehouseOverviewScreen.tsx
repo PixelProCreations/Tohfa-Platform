@@ -32,8 +32,8 @@
  * While the alerts are unread, or without the code, the Needs Attention KPI is
  * not drawn.
  *
- * Removed with the fixtures and not yet wired, although the API carries them:
- * today's receipts (GET /warehouses/{id}/performance `receiving.goodsReceipts`,
+ * Drawn with the dash until wired, although the API carries them (design M1-S05
+ * Receipts, M15-02 hours and low-stock trigger): today's receipts (GET /warehouses/{id}/performance `receiving.goodsReceipts`,
  * already read by ./overviewFigures.ts todayReceiptsCount for the Main
  * dashboard), the low-stock trigger (GET /admin/inventory/overview
  * `thresholds.lowStockThresholdKg`) and the per-card operating hours (GET
@@ -46,6 +46,7 @@ import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-nati
 
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import { useWarehouseOptions } from '../shared/useWarehouseOptions';
@@ -292,6 +293,12 @@ function WarehouseOverviewContent({
                     <Stat label={t('warehouseAdmin.overview.stat.openIssues')} value={figureLabel(issueCounts.get(w.warehouseId), countLabel)} />
                   ) : null}
                   {staffCount !== undefined ? <Stat label={t('warehouseAdmin.overview.stat.staff')} value={countLabel(staffCount)} /> : null}
+                </View>
+                {/* Not wired yet (see the header): design stats drawn with the dash. */}
+                <View style={styles.statsRow}>
+                  <Stat label={t('warehouseAdmin.overview.stat.receipts')} value={ADMIN_NO_VALUE} />
+                  <Stat label={t('warehouseAdmin.overview.stat.lowStock')} value={ADMIN_NO_VALUE} />
+                  <Stat label={t('warehouseAdmin.overview.stat.hours')} value={ADMIN_NO_VALUE} />
                 </View>
                 {/* The SWA is on every card (design M15-01), not only while managing. */}
                 {canManage ? (

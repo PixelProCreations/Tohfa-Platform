@@ -185,16 +185,21 @@ export function HeaderIconButton({
   onPress,
   label,
   showDot = false,
+  disabled = false,
   children,
 }: {
   onPress?: (() => void) | undefined;
   label: string;
   showDot?: boolean;
+  /** Shown but inert: for a design control whose backend does not exist yet. */
+  disabled?: boolean;
   children: React.ReactNode;
 }) {
   return (
     <TouchableOpacity
-      style={styles.headerIconButton}
+      style={[styles.headerIconButton, disabled && styles.headerIconButtonDisabled]}
+      disabled={disabled}
+      accessibilityState={{ disabled }}
       onPress={onPress}
       activeOpacity={0.8}
       accessibilityRole="button"
@@ -501,6 +506,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  headerIconButtonDisabled: { opacity: 0.5 },
   headerIconDot: {
     position: 'absolute',
     top: adminSpacing.sm,

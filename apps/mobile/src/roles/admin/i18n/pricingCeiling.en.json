@@ -166,5 +166,11 @@
   "pricingCeiling.fa.priceStatus": "Price Status",
   "pricingCeiling.fa.recentUpdatedPrices": "Recently Updated Prices",
   "pricingCeiling.fa.frequency": "Frequency",
-  "pricingCeiling.fa.effectiveFrom": "Effective From"
+  "pricingCeiling.fa.effectiveFrom": "Effective From",
+  "pricingCeiling.sa.cropsCount": "{{count}} crops",
+  "pricingCeiling.sa.bulkUpdate": "Bulk Update",
+  "pricingCeiling.sa.pickCrop": "Select crop",
+  "pricingCeiling.sa.historyLink": "History",
+  "pricingCeiling.sa.detailsLink": "Details",
+  "pricingCeiling.sa.updateButton": "Update Fair Price"
 }

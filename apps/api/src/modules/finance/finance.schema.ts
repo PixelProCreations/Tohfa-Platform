@@ -253,3 +253,87 @@ export const expenseVoucherResponse = z.object({
   recordedBy: personRef,
 });
 export type ExpenseVoucherResponse = z.infer<typeof expenseVoucherResponse>;
+
+// ---------------------------------------------------------------------------
+// Batch E: Finance Dashboard Aggregation & Time-Series
+// ---------------------------------------------------------------------------
+export const financeSummaryQuery = z
+  .object({
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+    warehouseId: z.string().uuid('warehouseId must be a UUID').optional(),
+  })
+  .strict()
+  .refine(dateRange, DATE_RANGE_MESSAGE);
+export type FinanceSummaryQuery = z.infer<typeof financeSummaryQuery>;
+
+export const financeSummaryResponse = z.object({
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+  salesRevenue: moneyResponse,
+  farmerPurchaseValue: moneyResponse,
+  outstandingDues: moneyResponse,
+  expenses: moneyResponse,
+  walletLiability: moneyResponse,
+  pendingPayouts: totalSummary,
+  refunds: moneyResponse,
+  netSummary: moneyResponse,
+});
+export type FinanceSummaryResponse = z.infer<typeof financeSummaryResponse>;
+
+export const financeByWarehouseQuery = z
+  .object({
+    from: isoDate.optional(),
+    to: isoDate.optional(),
+  })
+  .strict()
+  .refine(dateRange, DATE_RANGE_MESSAGE);
+export type FinanceByWarehouseQuery = z.infer<typeof financeByWarehouseQuery>;
+
+export const financeByWarehouseItem = z.object({
+  warehouseId: z.string().uuid(),
+  warehouseName: z.string(),
+  revenue: moneyResponse,
+  expenses: moneyResponse,
+});
+export type FinanceByWarehouseItem = z.infer<typeof financeByWarehouseItem>;
+
+export const financeByWarehouseResponse = z.object({
+  from: z.string().nullable(),
+  to: z.string().nullable(),
+  items: z.array(financeByWarehouseItem),
+});
+export type FinanceByWarehouseResponse = z.infer<typeof financeByWarehouseResponse>;
+
+export const timeSeriesMetrics = ['revenue', 'expenses', 'purchase'] as const;
+export const timeSeriesMetricEnum = z.enum(timeSeriesMetrics);
+export type TimeSeriesMetric = z.infer<typeof timeSeriesMetricEnum>;
+
+export const timeSeriesPeriods = ['day', 'week', 'month'] as const;
+export const timeSeriesPeriodEnum = z.enum(timeSeriesPeriods);
+export type TimeSeriesPeriod = z.infer<typeof timeSeriesPeriodEnum>;
+
+export const financeTimeSeriesQuery = z
+  .object({
+    metric: timeSeriesMetricEnum,
+    period: timeSeriesPeriodEnum.default('day'),
+    from: isoDate,
+    to: isoDate,
+    warehouseId: z.string().uuid('warehouseId must be a UUID').optional(),
+  })
+  .strict()
+  .refine(dateRange, DATE_RANGE_MESSAGE);
+export type FinanceTimeSeriesQuery = z.infer<typeof financeTimeSeriesQuery>;
+
+export const financeTimeSeriesBucket = z.object({
+  date: z.string(),
+  value: moneyResponse,
+});
+export type FinanceTimeSeriesBucket = z.infer<typeof financeTimeSeriesBucket>;
+
+export const financeTimeSeriesResponse = z.object({
+  metric: timeSeriesMetricEnum,
+  period: timeSeriesPeriodEnum,
+  buckets: z.array(financeTimeSeriesBucket),
+});
+export type FinanceTimeSeriesResponse = z.infer<typeof financeTimeSeriesResponse>;

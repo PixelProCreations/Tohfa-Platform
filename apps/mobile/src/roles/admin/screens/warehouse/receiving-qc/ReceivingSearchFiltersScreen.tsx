@@ -9,8 +9,8 @@
  *                     GET /warehouses list (uuids)
  *   Receiving Result  `status` on GET /admin/goods-receipts, so only when opened
  *                     from Receiving History (a purchase order has no result)
- * The design's search box and Date are not drawn: neither list takes a search
- * text or a date. Shipment Type is a chip row on Incoming Shipments itself
+ * The design's search box and Date are drawn disabled (dimmed, not wired):
+ * neither list takes a search text or a date. Shipment Type is a chip row on Incoming Shipments itself
  * (incomingTransfers.ts), so a Sub admin, who is not offered this screen, has it too.
  *
  * Nothing is fetched for the lists or mutated here: Apply hands the facets to
@@ -20,9 +20,10 @@
  * Gate: inventory.batch.view or inventory.goods_receipt.record.
  */
 import React, { useState } from 'react';
-import { ScrollView, StyleSheet, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { adminColors, adminSpacing } from '../../../theme';
+import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { t } from '../../../i18n';
 import { useWarehouseOptions } from '../shared/useWarehouseOptions';
 import {
@@ -30,6 +31,7 @@ import {
   InfoNote,
   LockIcon,
   ScopeHeader,
+  SearchBar,
   SectionTitle,
   WalletButton,
   WalletFooter,
@@ -96,6 +98,11 @@ export function ReceivingSearchFiltersScreen({
       }
     >
       <ScrollView contentContainerStyle={walletLayout.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Neither list takes a search text: drawn as in the design, disabled. */}
+        <View style={styles.disabled} pointerEvents="none" accessibilityState={{ disabled: true }}>
+          <SearchBar value="" onChangeText={() => undefined} placeholder={t('receiving.filters.search')} />
+        </View>
+
         {facets.warehouse ? (
           <>
             <SectionTitle>{t('receiving.filters.warehouse')}</SectionTitle>
@@ -120,6 +127,12 @@ export function ReceivingSearchFiltersScreen({
           </>
         ) : null}
 
+        {/* Neither list takes a date: the design's dropdown, disabled. */}
+        <SectionTitle>{t('receiving.filters.date')}</SectionTitle>
+        <View style={[styles.dropdown, styles.disabled]} pointerEvents="none" accessibilityState={{ disabled: true }}>
+          <Text style={styles.dropdownText}>{ADMIN_NO_VALUE}</Text>
+        </View>
+
         <View style={styles.spacer} />
         {mainView ? (
           <InfoNote tone="brandSoft">{t('receiving.filters.saveNotBuilt')}</InfoNote>
@@ -136,4 +149,15 @@ export function ReceivingSearchFiltersScreen({
 const styles = StyleSheet.create({
   footerRow: { flexDirection: 'row', gap: adminSpacing.sm },
   spacer: { height: adminSpacing.md },
+  disabled: { opacity: 0.5 },
+  dropdown: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    padding: adminSpacing.md,
+  },
+  dropdownText: { ...adminType.body, color: adminColors.ink },
 });

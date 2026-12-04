@@ -68,7 +68,6 @@ vi.mock('../screens/warehouse/finance-expenses', () => ({
 }));
 vi.mock('../screens/warehouse/billing-invoices', () => ({ LiveInvoiceDetail: stub('LiveInvoiceDetail') }));
 vi.mock('../screens/warehouse/reports', () => ({ ReportsScreen: stub('ReportsScreen') }));
-vi.mock('../screens/finance/PreviewReportsScreen', () => ({ PreviewReportsScreen: stub('PreviewReportsScreen') }));
 vi.mock('../screens/sales/SalesOrderDetailScreen', () => ({ SalesOrderDetailScreen: stub('SalesOrderDetailScreen') }));
 vi.mock('../screens/sales/SalesInvoiceScreen', () => ({ SalesInvoiceScreen: stub('SalesInvoiceScreen') }));
 

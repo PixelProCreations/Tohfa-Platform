@@ -8,6 +8,14 @@ import { StyleSheet } from 'react-native';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
 
 export const retailStyles = StyleSheet.create({
+  /** A design element with no backend: drawn, dimmed, not pressable. */
+  disabled: { opacity: 0.5 },
+  /** The design's server-side status badge, carrying the dash until the API has one. */
+  badgeNoValue: { backgroundColor: adminColors.canvas },
+  badgeNoValueText: { color: adminColors.muted },
+  badgeRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xs },
+  /** The design's action note line under the prices. */
+  actionNote: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
   /** The design's red-bordered "Action required" card, used here for a price above its ceiling. */
   dangerCard: {
     backgroundColor: adminColors.card,

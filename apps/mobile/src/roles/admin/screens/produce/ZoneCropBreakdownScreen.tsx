@@ -23,18 +23,24 @@ import {
   FilterSlidersIcon,
   Grid4Icon,
 } from './produceIcons';
-import { useProduceRecordList } from '../../api/produceHooks';
+import { useCatalogCategories, useProduceRecordList } from '../../api/produceHooks';
+import type { ProduceRecordSummaryDto } from '../../api/w5ProduceRecords';
 import type { Can } from '../../permissions/can';
 import { formatAdminDay } from '../../utils/datetime';
 import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { todayInIndia } from '../../api/pricingMappers';
+import { countText } from './produceLogic';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
 export interface ZoneCropBreakdownScreenProps {
   can: Can;
+  farmerId?: string | undefined;
+  zoneId?: string | undefined;
+  cropId?: string | undefined;
   onBack: () => void;
   onOpenFilters: () => void;
-  onSelectCropRecord: (recordId: string) => void;
+  onSelectCropRecord: (recordId: string, record: ProduceRecordSummaryDto) => void;
 }
 
 const OPEN_STATUSES = ['GROWING', 'PLANNED'] as const;
@@ -49,15 +55,22 @@ const STAGE_SEGMENTS = [0, 1, 2, 3, 4, 5, 6] as const;
  */
 export function ZoneCropBreakdownScreen({
   can,
+  farmerId,
+  zoneId,
+  cropId,
   onBack,
   onOpenFilters,
   onSelectCropRecord,
 }: ZoneCropBreakdownScreenProps): React.JSX.Element {
-  const [selectedCategory, setSelectedCategory] = useState('Horticultural');
-  const [selectedSubCategory, setSelectedSubCategory] = useState('Vegetables');
-
   const canView = can('produce.calendar.view_consolidated');
-  const records = useProduceRecordList({ statuses: OPEN_STATUSES }, { enabled: canView });
+  // Real catalog categories. The records endpoint takes no category filter and a record summary
+  // carries no category, so the chips are display-only toggles (they do not narrow the list).
+  const categories = useCatalogCategories({ enabled: canView });
+  const categoryItems = categories.data?.items ?? [];
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string | null>(null);
+  const activeCategoryId = selectedCategoryId ?? categoryItems[0]?.id ?? null;
+  const [selectedSubCategory, setSelectedSubCategory] = useState('Vegetables');
+  const records = useProduceRecordList({ statuses: OPEN_STATUSES, farmerId, zoneId, cropId }, { enabled: canView });
   const firstZone = records.items.find((r) => r.zone !== null)?.zone ?? null;
   // The zone panel lists the farms of the first zone among the loaded records (names only; the
   // design's soil / sun / irrigation line is per plot and not on a record summary).
@@ -67,6 +80,22 @@ export function ZoneCropBreakdownScreen({
     for (const r of records.items) if (r.zone?.id === firstZone.id) seen.set(r.farm.id, r.farm.name);
     return [...seen.entries()].map(([id, name]) => ({ id, name }));
   }, [records.items, firstZone]);
+
+  const kpis = useMemo(() => {
+    const items = records.items;
+    if (items.length === 0) return null;
+    const farmIds = new Set(items.map((r) => r.farm.id));
+    const zoneIds = new Set(items.filter((r) => r.zone !== null).map((r) => r.zone!.id));
+    const growingCropIds = new Set(items.filter((r) => r.status === 'GROWING').map((r) => r.crop.id));
+    const todayIso = todayInIndia();
+    const d = new Date(todayIso + 'T00:00:00Z');
+    d.setUTCDate(d.getUTCDate() + 30);
+    const thirtyDayIso = d.toISOString().slice(0, 10);
+    const harvestIn30 = items.filter(
+      (r) => r.expectedHarvestOn !== null && r.expectedHarvestOn >= todayIso && r.expectedHarvestOn <= thirtyDayIso,
+    ).length;
+    return { farms: farmIds.size, zones: zoneIds.size, growingCrops: growingCropIds.size, harvestIn30 };
+  }, [records.items]);
 
   const day = (iso: string | null) => (iso === null ? ADMIN_NO_VALUE : formatAdminDay(iso) || ADMIN_NO_VALUE);
 
@@ -79,7 +108,7 @@ export function ZoneCropBreakdownScreen({
       <TouchableOpacity
         key={r.id}
         style={styles.cropRecordCard}
-        onPress={() => onSelectCropRecord(r.id)}
+        onPress={() => onSelectCropRecord(r.id, r)}
         activeOpacity={0.8}
         accessibilityRole="button"
       >
@@ -143,25 +172,25 @@ export function ZoneCropBreakdownScreen({
         {/* 2x2 Metric Cards Grid: no server aggregate exists for any of the four. */}
         <OverviewCardsGrid style={{ marginBottom: adminSpacing.sm }}>
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(kpis?.farms ?? null)}
             title="Farms with crop records"
             icon="orders"
             titlePosition="bottom"
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(kpis?.zones ?? null)}
             title="Zones with active plans"
             icon="inventory"
             titlePosition="bottom"
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(kpis?.growingCrops ?? null)}
             title="Crops in growth stages"
             icon="receiving"
             titlePosition="bottom"
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(kpis?.harvestIn30 ?? null)}
             subtitle={t('wiringFarmers.produce.breakdown.excluded', { count: ADMIN_NO_VALUE })}
             title="Expected harvests in 30 days"
             icon="box"
@@ -177,20 +206,19 @@ export function ZoneCropBreakdownScreen({
         {/* ─── Crops category Section ─── */}
         <Text style={styles.breakdownSectionHeader}>Crops category</Text>
 
-        {/* Category Row 1 */}
         <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScrollRow}>
-          {['Horticultural', 'Cash and Commercial', 'Oilseed', 'Pulses'].map((cat) => {
-            const isSelected = selectedCategory === cat;
+          {categoryItems.map((cat) => {
+            const isSelected = activeCategoryId === cat.id;
             return (
               <TouchableOpacity
-                key={cat}
+                key={cat.id}
                 style={[styles.categoryChip, isSelected && styles.categoryChipActive]}
-                onPress={() => setSelectedCategory(cat)}
+                onPress={() => setSelectedCategoryId(cat.id)}
                 activeOpacity={0.8}
                 accessibilityRole="button"
               >
                 <Text style={[styles.categoryChipText, isSelected && styles.categoryChipTextActive]}>
-                  {cat}
+                  {cat.name}
                 </Text>
               </TouchableOpacity>
             );
@@ -278,6 +306,10 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    letterSpacing: -0.3,
     color: adminColors.onBrand,
   },
   headerRightIconTouch: {
@@ -297,14 +329,19 @@ const styles = StyleSheet.create({
     paddingBottom: adminSpacing.xl,
   },
   breakdownFootnote: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 18,
     color: adminColors.muted,
-    lineHeight: 16,
-    marginBottom: adminSpacing.md,
+    marginVertical: adminSpacing.sm,
   },
   breakdownSectionHeader: {
     ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
     color: adminColors.brandDeep,
+    marginTop: adminSpacing.md,
     marginBottom: adminSpacing.sm,
   },
   chipScrollRow: {
@@ -313,59 +350,68 @@ const styles = StyleSheet.create({
   },
   categoryChip: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.full,
+    borderRadius: adminRadius.sm,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.xs,
-    marginRight: adminSpacing.xs,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    marginRight: 8,
   },
   categoryChipActive: {
     backgroundColor: adminColors.brand,
     borderColor: adminColors.brand,
   },
   categoryChipText: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
     color: adminColors.ink,
   },
   categoryChipTextActive: {
     color: adminColors.onBrand,
+    fontWeight: '800',
   },
   zonePanelCard: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
+    borderRadius: adminRadius.xl,
     padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.md,
+    marginBottom: adminSpacing.sm,
     ...adminShadow.sm,
   },
   zonePanelRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: adminSpacing.xs,
+    paddingVertical: 4,
   },
   zonePanelFarm: {
-    ...adminType.rowTitle,
-    color: adminColors.ink,
+    ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: adminColors.muted,
   },
   zonePanelDetail: {
-    ...adminType.caption,
-    color: adminColors.muted,
+    ...adminType.rowTitle,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '800',
+    color: adminColors.ink,
   },
   zonePanelDivider: {
     height: 1,
     backgroundColor: adminColors.border,
-    marginVertical: adminSpacing.xs / 2,
+    marginVertical: 8,
   },
   cropRecordCard: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
+    borderRadius: adminRadius.xl,
     padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.sm,
+    marginBottom: adminSpacing.md,
     ...adminShadow.sm,
   },
   cropRecordTopRow: {
@@ -376,27 +422,39 @@ const styles = StyleSheet.create({
   },
   cropRecordName: {
     ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
     color: adminColors.ink,
+    flex: 1,
+    paddingRight: adminSpacing.sm,
   },
   growingBadge: {
     backgroundColor: adminColors.success.bg,
-    borderRadius: adminRadius.full,
-    paddingHorizontal: adminSpacing.sm,
-    paddingVertical: adminSpacing.xs / 2,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
   },
   growingBadgeText: {
     ...adminType.caption,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '700',
     color: adminColors.success.text,
   },
   cropRecordSub: {
-    ...adminType.rowMeta,
+    ...adminType.body,
+    fontSize: 12.5,
+    lineHeight: 18,
     color: adminColors.muted,
-    marginBottom: adminSpacing.sm,
+    marginTop: 4,
   },
   progressBarRow: {
     flexDirection: 'row',
-    gap: adminSpacing.xs,
-    marginBottom: adminSpacing.sm,
+    alignItems: 'center',
+    gap: 4,
+    marginTop: 10,
+    marginBottom: 8,
   },
   progressSegment: {
     flex: 1,
@@ -413,7 +471,9 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.border,
   },
   cropRecordHarvest: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 17,
     color: adminColors.muted,
   },
 });

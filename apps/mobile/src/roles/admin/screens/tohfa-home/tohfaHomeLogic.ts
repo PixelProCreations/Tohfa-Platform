@@ -21,9 +21,23 @@
  *
  * No React and no react-native import, so it runs in plain-Node vitest.
  */
+import type { ApprovalInboxItemDto, ApprovalType } from '../../api/approvals';
+import type { AuditLogEntryDto } from '../../api/auditLog';
+import type { FarmerSummaryDto } from '../../api/farmers';
+import type { FinanceRevenueReportDto, RevenueChannel } from '../../api/finance';
+import type { SalesDashboardSummaryDto } from '../../api/sales';
+import type { WarehouseDto } from '../../api/warehouses';
+import type { WarehouseTransferDto } from '../../api/warehouseTransfers';
 import type { Can } from '../../permissions/can';
+import type {
+  AdminWeatherAlertKind,
+  AdminWeatherCondition,
+  AdminWeatherHourlySlot,
+  AdminWeatherSnapshot,
+} from '../../api/weather';
 import { t, type TranslationKey } from '../../i18n';
-import { formatAdminDay, istWeekday } from '../../utils/datetime';
+import { formatAdminDay, formatAdminTime, istHour, istWeekday } from '../../utils/datetime';
+import { countText, moneyText } from '../dashboard/saOverviewFormat';
 
 /** Shown for every figure that has no backend source yet. */
 export const TOHFA_HOME_DASH = '—';
@@ -134,27 +148,76 @@ export interface TohfaKpiView {
   onPress: (() => void) | undefined;
 }
 
+export interface TohfaHomeLiveData {
+  unreadCount?: number | undefined;
+  farmerSummary?: FarmerSummaryDto | undefined;
+  openTaskCount?: number | undefined;
+  pendingListingsCount?: number | undefined;
+  activeAuditsCount?: number | undefined;
+  transferDiscrepancyCount?: number | undefined;
+  payoutsAwaitingApprovalCount?: number | undefined;
+  salesSummary?: SalesDashboardSummaryDto | undefined;
+  financeRevenue?: FinanceRevenueReportDto | undefined;
+  approvals?: readonly ApprovalInboxItemDto[] | undefined;
+  warehouses?: readonly WarehouseDto[] | undefined;
+  warehousesTotal?: number | undefined;
+  auditLogs?: readonly AuditLogEntryDto[] | undefined;
+  lastUpdatedAt?: Date | undefined;
+}
+
+export const EMPTY_TOHFA_HOME_DATA: TohfaHomeLiveData = {};
+
+function kpiValueFor(id: string, data: TohfaHomeLiveData): string {
+  switch (id) {
+    case 'farmerApplications':
+      return data.farmerSummary ? countText(data.farmerSummary.pendingApplications) : TOHFA_HOME_DASH;
+    case 'activeFarmers':
+      return data.farmerSummary ? countText(data.farmerSummary.activeFarmers) : TOHFA_HOME_DASH;
+    case 'audits':
+      return countText(data.activeAuditsCount);
+    case 'openExceptions':
+      return countText(data.openTaskCount);
+    case 'produceActivity':
+      return countText(data.pendingListingsCount);
+    case 'salesOrders':
+      return data.salesSummary ? countText(data.salesSummary.count) : TOHFA_HOME_DASH;
+    case 'warehouseExceptions':
+      return countText(data.transferDiscrepancyCount);
+    case 'financeAttention':
+      return countText(data.payoutsAwaitingApprovalCount);
+    default:
+      return TOHFA_HOME_DASH;
+  }
+}
+
+function kpiIsAlert(value: string): boolean {
+  const num = Number(value);
+  return Number.isFinite(num) && num > 0;
+}
+
 /**
- * The cards to draw. The design's red tone flagged a real exception count;
- * painting '—' red would claim an exception nobody measured, so an unsourced
- * card draws in the default tone.
+ * The cards to draw. The design's red tone flagged a real non-zero exception
+ * count; painting '—' or '0' red would claim an exception when none exists.
  */
 export function tohfaKpiViews(
   can: Can | undefined,
   callbacks: TohfaHomeCallbacks,
   expanded: boolean,
   onUnavailable: () => void,
+  data: TohfaHomeLiveData = EMPTY_TOHFA_HOME_DATA,
 ): TohfaKpiView[] {
   const defs = expanded ? TOHFA_KPI_CARDS : TOHFA_KPI_CARDS.slice(0, TOHFA_HOME_COLLAPSED_COUNT);
   return defs.map((def) => {
-    const value = TOHFA_HOME_DASH;
+    const value = kpiValueFor(def.id, data);
+    const tone: TohfaKpiTone =
+      def.designTone === 'danger' && value !== TOHFA_HOME_DASH && kpiIsAlert(value) ? 'danger' : 'default';
     return {
       id: def.id,
       title: t(def.titleKey),
       value,
       subtitle: def.subtitleKey ? t(def.subtitleKey) : undefined,
       icon: def.icon,
-      tone: value === TOHFA_HOME_DASH ? 'default' : def.designTone,
+      tone,
       onPress: gatedHandler(def.gate, can, callbacks, onUnavailable),
     };
   });
@@ -273,10 +336,126 @@ export const TOHFA_HOME_CONTROLS: readonly TohfaHomeControl[] = [
 
 // ─── Greeting and dates ──────────────────────────────────────────────────────
 
-/** The design greets by first name. No name means no name: there is no fallback identity. */
-export function tohfaGreeting(fullName: string | null | undefined): string {
+export type TohfaDayPhase = 'morning' | 'afternoon' | 'evening';
+
+/** Morning (< 12:00 IST), Afternoon (12:00–16:59 IST), Evening (>= 17:00 IST). */
+export function tohfaDayPhase(now: Date): TohfaDayPhase {
+  const hour = istHour(now);
+  if (hour < 12) return 'morning';
+  if (hour < 17) return 'afternoon';
+  return 'evening';
+}
+
+const NAMED_GREETING_KEYS: Record<TohfaDayPhase, TranslationKey> = {
+  morning: 'tohfaHome.greeting.namedMorning',
+  afternoon: 'tohfaHome.greeting.namedAfternoon',
+  evening: 'tohfaHome.greeting.namedEvening',
+};
+
+const ANON_GREETING_KEYS: Record<TohfaDayPhase, TranslationKey> = {
+  morning: 'tohfaHome.greeting.anonymousMorning',
+  afternoon: 'tohfaHome.greeting.anonymousAfternoon',
+  evening: 'tohfaHome.greeting.anonymousEvening',
+};
+
+const SUBTITLE_KEYS: Record<TohfaDayPhase, TranslationKey> = {
+  morning: 'tohfaHome.greeting.subtitleMorning',
+  afternoon: 'tohfaHome.greeting.subtitleAfternoon',
+  evening: 'tohfaHome.greeting.subtitleEvening',
+};
+
+const PHASE_BADGE_KEYS: Record<TohfaDayPhase, TranslationKey> = {
+  morning: 'tohfaHome.greeting.phaseBadgeMorning',
+  afternoon: 'tohfaHome.greeting.phaseBadgeAfternoon',
+  evening: 'tohfaHome.greeting.phaseBadgeEvening',
+};
+
+const TOHFA_WEATHER_CONDITION_KEYS: Record<AdminWeatherCondition, TranslationKey> = {
+  CLEAR: 'tohfaHome.weather.condition.CLEAR',
+  CLEAR_NIGHT: 'tohfaHome.weather.condition.CLEAR_NIGHT',
+  PARTLY_CLOUDY: 'tohfaHome.weather.condition.PARTLY_CLOUDY',
+  CLOUDY: 'tohfaHome.weather.condition.CLOUDY',
+  FOG: 'tohfaHome.weather.condition.FOG',
+  LIGHT_RAIN: 'tohfaHome.weather.condition.LIGHT_RAIN',
+  RAIN: 'tohfaHome.weather.condition.RAIN',
+  THUNDERSTORM: 'tohfaHome.weather.condition.THUNDERSTORM',
+};
+
+const TOHFA_WEATHER_ALERT_KEYS: Record<AdminWeatherAlertKind, TranslationKey> = {
+  FROST: 'tohfaHome.weather.alert.FROST',
+  HEAVY_RAIN: 'tohfaHome.weather.alert.HEAVY_RAIN',
+  HIGH_HUMIDITY: 'tohfaHome.weather.alert.HIGH_HUMIDITY',
+};
+
+export interface TohfaWeatherView {
+  condition?: AdminWeatherCondition | undefined;
+  summaryText: string;
+  temperatureText?: string | undefined;
+  conditionText?: string | undefined;
+  hubText: string;
+  feelsLikeText?: string | undefined;
+  humidityText?: string | undefined;
+  windText?: string | undefined;
+  rangeText?: string | undefined;
+  forecastTitle: string;
+  detailsLabel: string;
+  hideDetailsLabel: string;
+  refreshLabel: string;
+  hourly: readonly AdminWeatherHourlySlot[];
+  alertText: string | null;
+}
+
+/** The design greets by first name and IST time of day. No name means no fallback identity. */
+export function tohfaGreeting(fullName: string | null | undefined, now: Date = new Date()): string {
+  const phase = tohfaDayPhase(now);
   const first = (fullName ?? '').trim().split(/\s+/)[0] ?? '';
-  return first ? t('tohfaHome.greeting.named', { name: first }) : t('tohfaHome.greeting.anonymous');
+  return first ? t(NAMED_GREETING_KEYS[phase], { name: first }) : t(ANON_GREETING_KEYS[phase]);
+}
+
+export function tohfaGreetingSubtitle(now: Date = new Date()): string {
+  return t(SUBTITLE_KEYS[tohfaDayPhase(now)]);
+}
+
+export function tohfaPhaseBadge(now: Date = new Date()): string {
+  return t(PHASE_BADGE_KEYS[tohfaDayPhase(now)]);
+}
+
+export function tohfaWeatherDisplay(weather: AdminWeatherSnapshot | null | undefined): TohfaWeatherView {
+  const hub = t('tohfaHome.weather.hub');
+  const shared = {
+    hubText: hub,
+    forecastTitle: t('tohfaHome.weather.forecastTitle'),
+    detailsLabel: t('tohfaHome.weather.details'),
+    hideDetailsLabel: t('tohfaHome.weather.hideDetails'),
+    refreshLabel: t('tohfaHome.weather.refreshLabel'),
+  };
+  if (weather === null || weather === undefined) {
+    return {
+      ...shared,
+      condition: undefined,
+      summaryText: t('tohfaHome.weather.unavailable', { hub, dash: TOHFA_HOME_DASH }),
+      hourly: [],
+      alertText: null,
+    };
+  }
+  const conditionText = t(TOHFA_WEATHER_CONDITION_KEYS[weather.condition]);
+  return {
+    ...shared,
+    condition: weather.condition,
+    temperatureText: `${weather.temperatureC}°C`,
+    conditionText,
+    feelsLikeText: t('tohfaHome.weather.feelsLike', { temp: String(weather.feelsLikeC) }),
+    humidityText: t('tohfaHome.weather.humidity', { pct: String(weather.humidityPct) }),
+    windText: t('tohfaHome.weather.wind', { kph: String(weather.windKph) }),
+    rangeText: t('tohfaHome.weather.range', { min: String(weather.minTempC), max: String(weather.maxTempC) }),
+    hourly: weather.hourly,
+    summaryText: t('tohfaHome.weather.summary', {
+      temp: String(weather.temperatureC),
+      condition: conditionText,
+      hub,
+    }),
+    alertText: weather.alert !== null ? t(TOHFA_WEATHER_ALERT_KEYS[weather.alert]) : null,
+  };
 }
 
 function weekdayKey(now: Date, short: boolean): TranslationKey {
@@ -292,4 +471,225 @@ export function tohfaHeaderDate(now: Date): string {
 /** Greeting-card stamp, e.g. "Wed, 11 Nov 2026 · IST". */
 export function tohfaDateStamp(now: Date): string {
   return t('tohfaHome.greeting.dateStamp', { weekday: t(weekdayKey(now, true)), day: formatAdminDay(now) });
+}
+
+// ─── Date window & live summary mappers ──────────────────────────────────────
+
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+function formatUtcYmd(shifted: Date): string {
+  const y = shifted.getUTCFullYear();
+  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+/** IST YYYY-MM-DD bounds matching the selected date-range chip. */
+export function tohfaDateWindow(range: TohfaDateRange, now: Date = new Date()): { from: string; to: string } {
+  const istNowMs = now.getTime() + IST_OFFSET_MS;
+  const istToday = new Date(istNowMs);
+  const to = formatUtcYmd(istToday);
+  if (range === 'month') {
+    const start = new Date(Date.UTC(istToday.getUTCFullYear(), istToday.getUTCMonth(), 1));
+    return { from: formatUtcYmd(start), to };
+  }
+  if (range === 'quarter') {
+    const qMonth = Math.floor(istToday.getUTCMonth() / 3) * 3;
+    const start = new Date(Date.UTC(istToday.getUTCFullYear(), qMonth, 1));
+    return { from: formatUtcYmd(start), to };
+  }
+  const backDays = range === '7d' ? 6 : range === '90d' ? 89 : 29;
+  const start = new Date(istNowMs - backDays * DAY_MS);
+  return { from: formatUtcYmd(start), to };
+}
+
+export interface TohfaSummaryRowView {
+  label: string;
+  value: string;
+  big?: boolean;
+}
+
+export function tohfaOpsRows(data: TohfaHomeLiveData): TohfaSummaryRowView[] {
+  const farmersValue = data.farmerSummary
+    ? t('tohfaHome.ops.ratio', {
+        active: countText(data.farmerSummary.activeFarmers),
+        total: countText(data.farmerSummary.totalFarmers),
+      })
+    : TOHFA_HOME_DASH;
+  return [
+    { label: t('tohfaHome.ops.farmers'), value: farmersValue },
+    { label: t('tohfaHome.ops.produce'), value: countText(data.pendingListingsCount) },
+    { label: t('tohfaHome.ops.audits'), value: countText(data.activeAuditsCount) },
+    { label: t('tohfaHome.ops.purchases'), value: TOHFA_HOME_DASH },
+    { label: t('tohfaHome.ops.warehouse'), value: countText(data.transferDiscrepancyCount) },
+  ];
+}
+
+function revenueChannelAmount(report: FinanceRevenueReportDto | undefined, channel: RevenueChannel): string {
+  if (!report) return TOHFA_HOME_DASH;
+  const match = report.byChannel.find((c) => c.channel === channel);
+  return match ? moneyText(match.total) : moneyText('0.00');
+}
+
+export function tohfaSalesRows(data: TohfaHomeLiveData, dateRange: TohfaDateRange): TohfaSummaryRowView[] {
+  const orderValueLabel =
+    dateRange === TOHFA_DEFAULT_DATE_RANGE
+      ? t('tohfaHome.sales.orderValue')
+      : t('tohfaHome.sales.orderValueRange', { range: tohfaDateRangeLabel(dateRange) });
+
+  const orderValue = data.financeRevenue
+    ? moneyText(data.financeRevenue.summary.total)
+    : data.salesSummary
+      ? moneyText(data.salesSummary.revenue)
+      : TOHFA_HOME_DASH;
+
+  const marketFallback = data.salesSummary?.byChannel.find((c) => c.channel === 'MARKET');
+  const liveMarketValue = data.financeRevenue
+    ? revenueChannelAmount(data.financeRevenue, 'MARKET')
+    : marketFallback
+      ? moneyText(marketFallback.revenue)
+      : data.salesSummary
+        ? moneyText('0.00')
+        : TOHFA_HOME_DASH;
+
+  return [
+    { label: orderValueLabel, value: orderValue, big: true },
+    { label: t('tohfaHome.sales.online'), value: revenueChannelAmount(data.financeRevenue, 'ONLINE') },
+    { label: t('tohfaHome.sales.liveMarket'), value: liveMarketValue },
+    { label: t('tohfaHome.sales.horeca'), value: revenueChannelAmount(data.financeRevenue, 'HORECA') },
+    { label: t('tohfaHome.sales.b2b'), value: revenueChannelAmount(data.financeRevenue, 'B2B') },
+  ];
+}
+
+export function tohfaFinanceRows(data: TohfaHomeLiveData): TohfaSummaryRowView[] {
+  return [
+    { label: t('tohfaHome.finance.payoutsProcessing'), value: TOHFA_HOME_DASH },
+    { label: t('tohfaHome.finance.payoutsApproval'), value: countText(data.payoutsAwaitingApprovalCount) },
+    { label: t('tohfaHome.finance.failedHold'), value: TOHFA_HOME_DASH },
+    { label: t('tohfaHome.finance.refunds'), value: TOHFA_HOME_DASH },
+  ];
+}
+
+export interface TohfaAttentionView {
+  id: string;
+  type: ApprovalType;
+  category: string;
+  title: string;
+  meta: string;
+  badgeLabel: string;
+  statusTone: 'default' | 'success' | 'warning' | 'info' | 'danger';
+  callback: TohfaHomeCallback;
+}
+
+const APPROVAL_CATEGORY_KEY: Record<ApprovalType, TranslationKey> = {
+  payout: 'tohfaHome.attention.type.payout',
+  listing: 'tohfaHome.attention.type.listing',
+  application: 'tohfaHome.attention.type.application',
+  return: 'tohfaHome.attention.type.return',
+  expense: 'tohfaHome.attention.type.expense',
+  document: 'tohfaHome.attention.type.document',
+};
+
+const APPROVAL_CALLBACK: Record<ApprovalType, TohfaHomeCallback> = {
+  payout: 'onOpenPayouts',
+  listing: 'onOpenListingApproval',
+  application: 'onOpenPendingApplications',
+  document: 'onOpenFarmers',
+  return: 'onOpenWorkQueue',
+  expense: 'onOpenFinance',
+};
+
+function formatApprovalStatus(raw: string): string {
+  const parts = raw
+    .replace(/[_-]+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w.length > 0)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+  return parts.length > 0 ? parts.join(' ') : TOHFA_HOME_DASH;
+}
+
+function approvalTone(raw: string): TohfaAttentionView['statusTone'] {
+  if (/reject|fail|block|overdue|flag/i.test(raw)) return 'danger';
+  if (/approv|complet|paid|settled/i.test(raw)) return 'success';
+  if (/escalat|high/i.test(raw)) return 'info';
+  return 'warning';
+}
+
+export function tohfaAttentionViews(items: readonly ApprovalInboxItemDto[] | undefined): TohfaAttentionView[] {
+  if (!items || items.length === 0) return [];
+  return items.slice(0, 3).map((dto) => {
+    const base = dto.title.trim() !== '' ? dto.title.trim() : TOHFA_HOME_DASH;
+    const amount = dto.amount !== undefined && dto.amount !== null ? moneyText(String(dto.amount)) : TOHFA_HOME_DASH;
+    const title = amount !== TOHFA_HOME_DASH ? `${base} · ${amount}` : base;
+    const day = formatAdminDay(dto.submittedAt);
+    const dateLabel = day !== '' ? day : TOHFA_HOME_DASH;
+    const meta =
+      typeof dto.submittedBy === 'string' && dto.submittedBy.trim() !== ''
+        ? t('tohfaHome.attention.metaBy', { who: dto.submittedBy.trim(), date: dateLabel })
+        : t('tohfaHome.attention.metaDate', { date: dateLabel });
+    return {
+      id: dto.id,
+      type: dto.type,
+      category: t(APPROVAL_CATEGORY_KEY[dto.type]),
+      title,
+      meta,
+      badgeLabel: formatApprovalStatus(dto.status),
+      statusTone: approvalTone(dto.status),
+      callback: APPROVAL_CALLBACK[dto.type],
+    };
+  });
+}
+
+export interface TohfaWarehouseView {
+  id: string;
+  name: string;
+  meta: string;
+  kindLabel: string;
+}
+
+export function tohfaWarehouseViews(items: readonly WarehouseDto[] | undefined): TohfaWarehouseView[] {
+  if (!items || items.length === 0) return [];
+  return items.slice(0, 4).map((w) => {
+    const city = typeof w.city === 'string' && w.city.trim() !== '' ? w.city.trim() : TOHFA_HOME_DASH;
+    return {
+      id: w.id,
+      name: w.name.trim() !== '' ? w.name.trim() : w.code,
+      meta: t('tohfaHome.warehouse.meta', { code: w.code, city }),
+      kindLabel: w.type === 'MAIN' ? t('tohfaHome.warehouse.kindMain') : t('tohfaHome.warehouse.kindSub'),
+    };
+  });
+}
+
+export function countTransferDiscrepancies(items: readonly WarehouseTransferDto[]): number {
+  let count = 0;
+  for (const item of items) if (item.hasDiscrepancy) count += 1;
+  return count;
+}
+
+export function tohfaActivityRows(items: readonly AuditLogEntryDto[] | undefined): TohfaSummaryRowView[] {
+  if (!items || items.length === 0) return [];
+  return items.slice(0, 3).map((dto) => {
+    const cleanAction = dto.action.replace(/[._-]+/g, ' ').trim();
+    const actionLabel =
+      cleanAction.length > 0 ? cleanAction.charAt(0).toUpperCase() + cleanAction.slice(1) : TOHFA_HOME_DASH;
+    const day = formatAdminDay(dto.at);
+    const time = formatAdminTime(dto.at);
+    const timeText = day !== '' && time !== '' ? `${day} · ${time}` : TOHFA_HOME_DASH;
+    const entity = dto.entityType.length > 0 ? dto.entityType : TOHFA_HOME_DASH;
+    const entityLabel =
+      dto.entityId !== null && dto.entityId.length > 0
+        ? t('tohfaHome.activity.entityItem', { entity, id: dto.entityId.slice(0, 8).toUpperCase() })
+        : entity;
+    return {
+      label: actionLabel,
+      value: t('tohfaHome.activity.meta', { entity: entityLabel, time: timeText }),
+    };
+  });
+}
+
+export function tohfaLastUpdatedText(at: Date | undefined): string {
+  const formatted = at ? formatAdminTime(at) : '';
+  return t('tohfaHome.greeting.lastUpdated', { value: formatted !== '' ? formatted : TOHFA_HOME_DASH });
 }

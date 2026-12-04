@@ -161,6 +161,16 @@ export const customersManagementStyles = StyleSheet.create({
     ...adminType.caption,
     color: adminColors.warning.text,
   },
+  badgeNew: {
+    backgroundColor: adminColors.info.bg,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs - 1,
+    borderRadius: adminRadius.md,
+  },
+  badgeNewText: {
+    ...adminType.caption,
+    color: adminColors.info.text,
+  },
   badgeActive: {
     backgroundColor: adminColors.success.bg,
     paddingHorizontal: adminSpacing.sm,

@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   BackHandler,
   ScrollView,
   StyleSheet,
@@ -9,8 +10,16 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, typography } from '../../../theme';
+import { listDiaryEntries, type DiaryEntrySummary } from '../../../api/farmDiary';
 import type { CropItem } from '../crops/ProduceCalendarScreen';
+import {
+  resolveDiaryEntry,
+  useDiaryReferenceData,
+  type IconComponentType,
+  type LoadState,
+} from './diaryLookups';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -56,63 +65,6 @@ function ClockIcon({ size = 18, color = P.twBlue600 }: { size?: number; color?: 
   );
 }
 
-function SproutIcon({ size = 18, color = P.twGreen700 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x="4" y="4" width="16" height="16" rx="3" stroke={color} strokeWidth="1.8" />
-      <Path
-        d="M12 16v-5M12 11c0-2 1.5-3.5 3.5-3.5 0 2-1.5 3.5-3.5 3.5zM12 13c0-1.8-1.2-3-3-3 0 1.8 1.2 3 3 3z"
-        stroke={color}
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function DropletIcon({ size = 18, color = P.twBlue600 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function ManureIcon({ size = 18, color = P.twAmber800 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth="1.8" />
-      <Path
-        d="M8 12c0-2.2 1.8-4 4-4 1.5 0 2.8.8 3.5 2M16 12c0 2.2-1.8 4-4 4-1.5 0-2.8-.8-3.5-2"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
-function PestIcon({ size = 18, color = P.twRed600 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="6" stroke={color} strokeWidth="1.8" />
-      <Path
-        d="M12 6V3M6 12H3M21 12h-3M6.34 6.34L4.22 4.22M19.78 4.22l-2.12 2.12M6.34 17.66l-2.12 2.12M19.78 19.78l-2.12-2.12"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-      />
-    </Svg>
-  );
-}
-
 function PlusIcon({ size = 22, color = P.white }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -128,68 +80,75 @@ function PlusIcon({ size = 22, color = P.white }: { size?: number; color?: strin
 }
 
 // ─────────────────────────────────────────────
-// Types & Sample Data
+// Types & data loading
 // ─────────────────────────────────────────────
 
+/** One diary row as the list renders it, resolved from a real DiaryEntrySummary. */
 export interface DiaryEntryItem {
   id: string;
-  category: 'Watering' | 'Weeding' | 'Fertilizing' | 'Inspection';
+  categoryKey: string;
+  categoryName: string;
+  Icon: IconComponentType;
   title: string;
   timestamp: string;
-  note: string;
+  /** null when the farmer logged no note; rendered as an em-dash, never invented. */
+  note: string | null;
   duration: string;
 }
 
-const INITIAL_DIARY_ENTRIES: DiaryEntryItem[] = [
-  {
-    id: 'd1',
-    category: 'Weeding',
-    title: 'Weeding',
-    timestamp: '15 Jul · 06:45 AM',
-    note: 'North row cleared',
-    duration: '50m',
-  },
-  {
-    id: 'd2',
-    category: 'Fertilizing',
-    title: 'Manure application',
-    timestamp: '15 Jul · 11:00 AM',
-    note: 'FYM, 40kg',
-    duration: '1h 15m',
-  },
-  {
-    id: 'd3',
-    category: 'Watering',
-    title: 'Watering',
-    timestamp: '13 Jul · 07:10 AM',
-    note: 'Drip line, 30 mins',
-    duration: '30m',
-  },
-  {
-    id: 'd4',
-    category: 'Inspection',
-    title: 'Pest inspection',
-    timestamp: '11 Jul · 08:30 AM',
-    note: 'Minor aphids found',
-    duration: '20m',
-  },
-  {
-    id: 'd5',
-    category: 'Watering',
-    title: 'Deep root watering',
-    timestamp: '9 Jul · 06:00 AM',
-    note: 'South quadrant regular cycle',
-    duration: '45m',
-  },
-  {
-    id: 'd6',
-    category: 'Fertilizing',
-    title: 'Bio-stimulant foliar spray',
-    timestamp: '6 Jul · 07:15 AM',
-    note: 'Panchagavya organic spray',
-    duration: '1h',
-  },
-];
+/** Filter-pill value meaning "no category filter". */
+const ALL_FILTER = 'all';
+
+/** Server max page size; see ListDiaryEntriesQuery in farm-diary.schema.ts. */
+const ENTRIES_PAGE_LIMIT = 100;
+/** Guard against a runaway cursor loop. */
+const MAX_ENTRY_PAGES = 10;
+const MS_PER_DAY = 86_400_000;
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/**
+ * GET /farmers/me/diary/entries has no `farmCropId` filter (only date / month /
+ * plotId / categoryKey), and a crop screen only has the crop's id, not its plot
+ * id. So this follows the cursor over the farmer's entries and the screen
+ * narrows to the crop client-side.
+ */
+async function fetchAllEntries(signal: AbortSignal): Promise<DiaryEntrySummary[]> {
+  const all: DiaryEntrySummary[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_ENTRY_PAGES; page++) {
+    const res = await listDiaryEntries(
+      { limit: ENTRIES_PAGE_LIMIT, ...(cursor !== undefined ? { cursor } : {}) },
+      signal,
+    );
+    all.push(...res.items);
+    if (!res.page.hasMore || res.page.nextCursor === null) break;
+    cursor = res.page.nextCursor;
+  }
+  return all;
+}
+
+/** `YYYY-MM-DD` → local-midnight Date, or null on malformed input. */
+function parseDateOnly(ymd: string): Date | null {
+  const [y, m, d] = ymd.split('-').map(Number);
+  if (!y || !m || !d) return null;
+  return new Date(y, m - 1, d);
+}
+
+/** `2026-07-15` → "15 Jul". Empty string on malformed input. */
+function formatActivityDate(ymd: string): string {
+  const date = parseDateOnly(ymd);
+  if (date === null) return '';
+  return `${date.getDate()} ${MONTHS_SHORT[date.getMonth()] ?? ''}`;
+}
+
+/** Whole local days between `ymd` and today, never negative; null on malformed input. */
+function daysSince(ymd: string): number | null {
+  const date = parseDateOnly(ymd);
+  if (date === null) return null;
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  return Math.max(0, Math.round((today.getTime() - date.getTime()) / MS_PER_DAY));
+}
 
 export interface CropDiaryEntriesScreenProps {
   crop?: CropItem | null;
@@ -202,7 +161,33 @@ export function CropDiaryEntriesScreen({
   onBack,
   onNewEntry,
 }: CropDiaryEntriesScreenProps): React.JSX.Element {
-  const [activeFilter, setActiveFilter] = useState<'All' | 'Watering' | 'Weeding' | 'Fertilizing'>('All');
+  const [activeFilter, setActiveFilter] = useState<string>(ALL_FILTER);
+  const [entriesState, setEntriesState] = useState<LoadState>('loading');
+  const [entries, setEntries] = useState<DiaryEntrySummary[]>([]);
+  const [reloadKey, setReloadKey] = useState<number>(0);
+  // Category / sub-activity names are not on the entry, only their keys.
+  const ref = useDiaryReferenceData();
+
+  const cropId = crop?.id;
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setEntriesState('loading');
+    fetchAllEntries(controller.signal)
+      .then((items) => {
+        if (controller.signal.aborted) return;
+        // With no crop in scope (the route can pass null) show the farmer's whole log.
+        setEntries(cropId === undefined ? items : items.filter((e) => e.farmCropId === cropId));
+        setActiveFilter(ALL_FILTER);
+        setEntriesState('ready');
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setEntries([]);
+        setEntriesState('error');
+      });
+    return () => controller.abort();
+  }, [cropId, reloadKey]);
 
   // Handle Android hardware back
   useEffect(() => {
@@ -216,15 +201,68 @@ export function CropDiaryEntriesScreen({
     return () => sub.remove();
   }, [onBack]);
 
-  const cropName = crop?.name ?? 'Carrot';
-  const variety = crop?.variety ?? 'Nantes';
-  const zone = crop?.zoneShort || crop?.zone || 'Zone 1';
+  const cropName = crop?.name ?? '—';
+  const variety = crop?.variety ?? '—';
+  const zone = crop?.zoneShort || crop?.zone || '—';
   const subtitle = `${cropName} — ${variety} · ${zone}`;
 
-  const filteredEntries = INITIAL_DIARY_ENTRIES.filter((entry) => {
-    if (activeFilter === 'All') return true;
-    return entry.category === activeFilter;
-  });
+  const isLoading = entriesState === 'loading' || ref.state === 'loading';
+  const hasError = !isLoading && (entriesState === 'error' || ref.state === 'error');
+
+  const rows: DiaryEntryItem[] = useMemo(() => {
+    const noCropNames = new Map<string, string>();
+    return [...entries]
+      .sort((a, b) =>
+        a.activityOn === b.activityOn
+          ? b.loggedAt.localeCompare(a.loggedAt)
+          : b.activityOn.localeCompare(a.activityOn),
+      )
+      .map((entry) => {
+        const r = resolveDiaryEntry(entry, ref, noCropNames);
+        return {
+          id: entry.id,
+          categoryKey: entry.categoryKey,
+          categoryName: r.categoryName,
+          Icon: r.Icon,
+          title: r.subActivityName ?? r.categoryName,
+          timestamp: [formatActivityDate(entry.activityOn), r.time].filter(Boolean).join(' · '),
+          note: entry.notes,
+          duration: r.duration,
+        };
+      });
+  }, [entries, ref]);
+
+  // Filter pills come from the categories this crop's entries actually use.
+  const filterOptions = useMemo(() => {
+    const seen = new Map<string, string>();
+    for (const row of rows) if (!seen.has(row.categoryKey)) seen.set(row.categoryKey, row.categoryName);
+    return [...seen].map(([key, name]) => ({ key, name }));
+  }, [rows]);
+
+  const filteredEntries =
+    activeFilter === ALL_FILTER ? rows : rows.filter((row) => row.categoryKey === activeFilter);
+
+  const latestActivityOn = entries.reduce<string | null>(
+    (latest, e) => (latest === null || e.activityOn > latest ? e.activityOn : latest),
+    null,
+  );
+  const sinceLastDays = latestActivityOn === null ? null : daysSince(latestActivityOn);
+  const sinceLastLabel =
+    sinceLastDays === null
+      ? '—'
+      : sinceLastDays === 0
+        ? t('farmer.cropDiary.sinceLastEntry.today')
+        : t(
+            sinceLastDays === 1
+              ? 'farmer.cropDiary.sinceLastEntry.day'
+              : 'farmer.cropDiary.sinceLastEntry.days',
+            { count: sinceLastDays },
+          );
+
+  const handleRetry = () => {
+    if (ref.state === 'error') ref.retry();
+    setReloadKey((k) => k + 1);
+  };
 
   const handleFabPress = () => {
     if (onNewEntry) {
@@ -253,7 +291,7 @@ export function CropDiaryEntriesScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleCol}>
-            <Text style={styles.headerTitle}>Diary Entries</Text>
+            <Text style={styles.headerTitle}>{t('farmer.cropDiary.title')}</Text>
             <Text style={styles.headerSubtitle}>{subtitle}</Text>
           </View>
         </View>
@@ -263,95 +301,111 @@ export function CropDiaryEntriesScreen({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
-          {/* ── Top Stat Cards ── */}
-          <View style={styles.statsRow}>
-            {/* Card 1: Entries Logged */}
-            <View style={styles.statCard}>
-              <View style={[styles.statIconBadge, { backgroundColor: P.twGreen100 }]}>
-                <CalendarIcon size={18} color={P.twGreen700} />
-              </View>
-              <Text style={styles.statValue}>14</Text>
-              <Text style={styles.statLabel}>Entries Logged</Text>
+          {isLoading ? (
+            <View style={styles.stateBlock}>
+              <ActivityIndicator size="large" color={P.deepGreen} />
             </View>
-
-            {/* Card 2: Days Since Last Entry */}
-            <View style={styles.statCard}>
-              <View style={[styles.statIconBadge, { backgroundColor: P.twBlue50 }]}>
-                <ClockIcon size={18} color={P.twBlue600} />
-              </View>
-              <Text style={styles.statValue}>2 days</Text>
-              <Text style={styles.statLabel}>Since Last Entry</Text>
+          ) : hasError ? (
+            <View style={styles.stateBlock}>
+              <Text style={styles.stateTitle}>{t('farmer.cropDiary.loadError')}</Text>
+              <TouchableOpacity
+                style={styles.retryButton}
+                onPress={handleRetry}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.common.retry')}
+              >
+                <Text style={styles.retryButtonText}>{t('farmer.common.retry')}</Text>
+              </TouchableOpacity>
             </View>
-          </View>
-
-          {/* ── Filter Pills ── */}
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.filterRow}
-          >
-            {(['All', 'Watering', 'Weeding', 'Fertilizing'] as const).map((filter) => {
-              const isSelected = activeFilter === filter;
-              return (
-                <TouchableOpacity
-                  key={filter}
-                  style={[
-                    styles.filterChip,
-                    isSelected ? styles.filterChipActive : styles.filterChipInactive,
-                  ]}
-                  onPress={() => setActiveFilter(filter)}
-                  activeOpacity={0.75}
-                >
-                  <Text
-                    style={[
-                      styles.filterChipText,
-                      isSelected ? styles.filterChipTextActive : styles.filterChipTextInactive,
-                    ]}
-                  >
-                    {filter}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </ScrollView>
-
-          {/* ── Diary Activity Cards List ── */}
-          <View style={styles.entriesList}>
-            {filteredEntries.map((item) => {
-              const fullSubtitle = `${item.timestamp} · ${item.note}`;
-              return (
-                <View key={item.id} style={styles.entryCard}>
-                  {/* Category-specific Icon Badge */}
-                  <View
-                    style={[
-                      styles.entryIconBadge,
-                      item.category === 'Watering' && { backgroundColor: P.twBlue50 },
-                      item.category === 'Weeding' && { backgroundColor: P.twGreen100 },
-                      item.category === 'Fertilizing' && { backgroundColor: P.twOrange100 },
-                      item.category === 'Inspection' && { backgroundColor: P.twRed50 },
-                    ]}
-                  >
-                    {item.category === 'Watering' ? (
-                      <DropletIcon size={18} color={P.twBlue600} />
-                    ) : item.category === 'Weeding' ? (
-                      <SproutIcon size={18} color={P.twGreen700} />
-                    ) : item.category === 'Fertilizing' ? (
-                      <ManureIcon size={18} color={P.twAmber800} />
-                    ) : (
-                      <PestIcon size={18} color={P.twRed600} />
-                    )}
+          ) : (
+            <>
+              {/* ── Top Stat Cards ── */}
+              <View style={styles.statsRow}>
+                {/* Card 1: Entries Logged */}
+                <View style={styles.statCard}>
+                  <View style={[styles.statIconBadge, { backgroundColor: P.twGreen100 }]}>
+                    <CalendarIcon size={18} color={P.twGreen700} />
                   </View>
-
-                  <View style={styles.entryTextCol}>
-                    <Text style={styles.entryTitle}>{item.title}</Text>
-                    <Text style={styles.entrySubtitle}>{fullSubtitle}</Text>
-                  </View>
-
-                  <Text style={styles.entryDurationText}>{item.duration}</Text>
+                  <Text style={styles.statValue}>{rows.length}</Text>
+                  <Text style={styles.statLabel}>{t('farmer.cropDiary.statEntries')}</Text>
                 </View>
-              );
-            })}
-          </View>
+
+                {/* Card 2: Days Since Last Entry */}
+                <View style={styles.statCard}>
+                  <View style={[styles.statIconBadge, { backgroundColor: P.twBlue50 }]}>
+                    <ClockIcon size={18} color={P.twBlue600} />
+                  </View>
+                  <Text style={styles.statValue}>{sinceLastLabel}</Text>
+                  <Text style={styles.statLabel}>{t('farmer.cropDiary.statSinceLast')}</Text>
+                </View>
+              </View>
+
+              {rows.length === 0 ? (
+                <View style={styles.stateBlock}>
+                  <Text style={styles.stateTitle}>{t('farmer.farmDiary.list.emptyTitle')}</Text>
+                  <Text style={styles.stateSubtitle}>{t('farmer.cropDiary.emptySubtitle')}</Text>
+                </View>
+              ) : (
+                <>
+                  {/* ── Filter Pills (categories this crop's entries use) ── */}
+                  <ScrollView
+                    horizontal
+                    showsHorizontalScrollIndicator={false}
+                    contentContainerStyle={styles.filterRow}
+                  >
+                    {[{ key: ALL_FILTER, name: t('farmer.cropDiary.filterAll') }, ...filterOptions].map(
+                      (filter) => {
+                        const isSelected = activeFilter === filter.key;
+                        return (
+                          <TouchableOpacity
+                            key={filter.key}
+                            style={[
+                              styles.filterChip,
+                              isSelected ? styles.filterChipActive : styles.filterChipInactive,
+                            ]}
+                            onPress={() => setActiveFilter(filter.key)}
+                            activeOpacity={0.75}
+                          >
+                            <Text
+                              style={[
+                                styles.filterChipText,
+                                isSelected ? styles.filterChipTextActive : styles.filterChipTextInactive,
+                              ]}
+                            >
+                              {filter.name}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      },
+                    )}
+                  </ScrollView>
+
+                  {/* ── Diary Activity Cards List ── */}
+                  <View style={styles.entriesList}>
+                    {filteredEntries.map((item) => {
+                      const fullSubtitle = [item.timestamp, item.note ?? '—'].filter(Boolean).join(' · ');
+                      return (
+                        <View key={item.id} style={styles.entryCard}>
+                          {/* Category Icon Badge (icon comes from the taxonomy's iconKey) */}
+                          <View style={[styles.entryIconBadge, { backgroundColor: P.twGreen100 }]}>
+                            <item.Icon size={18} color={P.twGreen700} />
+                          </View>
+
+                          <View style={styles.entryTextCol}>
+                            <Text style={styles.entryTitle}>{item.title}</Text>
+                            <Text style={styles.entrySubtitle}>{fullSubtitle}</Text>
+                          </View>
+
+                          <Text style={styles.entryDurationText}>{item.duration}</Text>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </>
+              )}
+            </>
+          )}
 
           <View style={styles.bottomSpacer} />
         </ScrollView>
@@ -542,6 +596,36 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     fontWeight: '700',
     color: P.twGreen700,
+  },
+  stateBlock: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 48,
+    paddingHorizontal: 24,
+  },
+  stateTitle: {
+    fontSize: typography.bodyLarge,
+    fontWeight: '700',
+    color: P.ink,
+    textAlign: 'center',
+  },
+  stateSubtitle: {
+    fontSize: typography.body,
+    color: P.twGray500,
+    textAlign: 'center',
+    marginTop: 6,
+  },
+  retryButton: {
+    marginTop: 16,
+    paddingHorizontal: 24,
+    paddingVertical: 10,
+    borderRadius: 20,
+    backgroundColor: P.deepGreen,
+  },
+  retryButtonText: {
+    color: P.white,
+    fontSize: typography.body,
+    fontWeight: '700',
   },
   bottomSpacer: {
     height: 20,

@@ -8,20 +8,29 @@
  * backend (owner decision D6), so the Categories tab is an empty state and the
  * design's category detail view (reached only from a category card) is not
  * drawn. The design's filter sheet (status, linked products, pricing records)
- * filters on data that does not exist, so its button is not drawn. No request
- * is made.
+ * filters on data that does not exist, so its header button is drawn disabled
+ * (dimmed, no sheet behind it). No request is made.
  */
 import React, { useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useCatalogCategories, useCropMasterList } from '../../../api/produceHooks';
 import { t } from '../../../i18n';
 import type { Can } from '../../../permissions/can';
 import { adminColors } from '../../../theme';
 import { AdminEmptyState } from '../../warehouse/shared/AsyncStates';
-import { SearchIcon } from '../retail/PricingIcons';
+import { HorizontalSlidersIcon, SearchIcon } from '../retail/PricingIcons';
 import { PricingScreenFrame } from '../retail/PricingScreenFrame';
 import { frameStyles } from '../retail/pricingFrameStyles';
+import { retailStyles } from '../retail/retailPricingStyles';
 import { noValue } from '../retail/retailPricingLogic';
-import { categoriesAccess, gradeCards, type CategoriesTab, type GradeCardView } from './categoriesGradesLogic';
+import {
+  categoriesAccess,
+  categoryCards,
+  gradeCards,
+  type CategoriesTab,
+  type CategoryCardView,
+  type GradeCardView,
+} from './categoriesGradesLogic';
 import { categoriesStyles as styles } from './categoriesGradesStyles';
 import { GradeDetailSheet } from './GradeDetailSheet';
 
@@ -45,6 +54,23 @@ function TabButton({ tab, active, onPress }: { tab: CategoriesTab; active: boole
         {t(tab === 'grades' ? 'pricingRetail.categories.tab.grades' : 'pricingRetail.categories.tab.categories')}
       </Text>
     </TouchableOpacity>
+  );
+}
+
+function CategoryCard({ card }: { card: CategoryCardView }) {
+  const cropsText =
+    card.activeCropCount !== null
+      ? t('pricingRetail.categories.cropsInCategory', { count: String(card.activeCropCount), crops: card.cropPreview })
+      : t('pricingRetail.categories.cropsUnavailable', { count: noValue() });
+
+  return (
+    <View style={frameStyles.card} testID={`pricingCategories.category.${card.id}`}>
+      <View style={frameStyles.cardHeaderRow}>
+        <Text style={frameStyles.cardTitle}>{card.name}</Text>
+      </View>
+      <Text style={frameStyles.cardSubtitle1}>{card.slug}</Text>
+      <Text style={frameStyles.cardSubtitle2}>{cropsText}</Text>
+    </View>
   );
 }
 
@@ -72,11 +98,27 @@ function GradeCard({ card, onPress }: { card: GradeCardView; onPress: () => void
 
 export function CategoriesGradesScreen({ onBack, can }: CategoriesGradesScreenProps) {
   const access = categoriesAccess(can);
+  const canViewCrops = access.canView && can !== undefined && can('admin.crop_taxonomy.manage');
   const [tab, setTab] = useState<CategoriesTab>('categories');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<GradeCardView | null>(null);
+  const categoriesQuery = useCatalogCategories({ enabled: access.canView });
+  const cropsQuery = useCropMasterList({ enabled: canViewCrops });
 
-  const frame = { title: t('pricingRetail.categories.title'), onBack, testIdPrefix: 'pricingCategories' };
+  // The design's filter (status, linked products, pricing records) filters on data that does not exist: drawn, disabled.
+  const headerRight = (
+    <TouchableOpacity
+      style={[frameStyles.headerFilterBtn, retailStyles.disabled]}
+      disabled
+      accessibilityRole="button"
+      accessibilityLabel={t('pricingRetail.filter.open')}
+      accessibilityState={{ disabled: true }}
+      testID="pricingCategories.filter"
+    >
+      <HorizontalSlidersIcon size={18} color={adminColors.brand} />
+    </TouchableOpacity>
+  );
+  const frame = { title: t('pricingRetail.categories.title'), onBack, headerRight, testIdPrefix: 'pricingCategories' };
 
   if (!access.canView) {
     return (
@@ -87,6 +129,9 @@ export function CategoriesGradesScreen({ onBack, can }: CategoriesGradesScreenPr
   }
 
   const cards = gradeCards(search);
+  const rawCategories = categoriesQuery.data?.items;
+  const hasCategories = rawCategories !== undefined && rawCategories.length > 0;
+  const catCards = categoryCards(rawCategories, cropsQuery.data?.items, search);
 
   return (
     <PricingScreenFrame
@@ -104,7 +149,28 @@ export function CategoriesGradesScreen({ onBack, can }: CategoriesGradesScreenPr
       </View>
 
       {tab === 'categories' ? (
-        <AdminEmptyState title={t('pricingRetail.categories.empty.title')} subtitle={t('pricingRetail.categories.empty.subtitle')} />
+        !hasCategories ? (
+          <AdminEmptyState title={t('pricingRetail.categories.empty.title')} subtitle={t('pricingRetail.categories.empty.subtitle')} />
+        ) : (
+          <>
+            <View style={frameStyles.searchBarContainer}>
+              <SearchIcon size={18} color={adminColors.muted} />
+              <TextInput
+                style={frameStyles.searchInput}
+                placeholder={t('pricingRetail.categories.searchCategories.placeholder')}
+                placeholderTextColor={adminColors.placeholder}
+                value={search}
+                onChangeText={setSearch}
+                testID="pricingCategories.categoriesSearch"
+              />
+            </View>
+            <Text style={frameStyles.recordCountText}>{t('pricingRetail.categories.count', { count: catCards.length })}</Text>
+            {catCards.length === 0 ? <AdminEmptyState title={t('pricingRetail.categories.emptySearch')} /> : null}
+            {catCards.map((card) => (
+              <CategoryCard key={card.id} card={card} />
+            ))}
+          </>
+        )
       ) : (
         <>
           <View style={frameStyles.searchBarContainer}>

@@ -4,6 +4,7 @@
  *   home ──▶ ceiling ──▶ history (crop from ceiling row)
  *    │   └──▶ retail  ──▶ markup breakdown (row from retail card)
  *    └──▶ categories
+ *    └──▶ overview ──▶ editRetailPrice / markup breakdown
  *    └──▶ history (no crop; user picks in the screen)
  *
  * Who sees what is decided entirely by `can` (from GET /auth/me). No role
@@ -19,6 +20,8 @@
 import React, { useState } from 'react';
 import type { Can } from '../../permissions/can';
 import type { RetailPriceRowView } from '../../api/pricingTypes';
+import { BulkPriceUpdateScreen } from '../dashboard/BulkPriceUpdateScreen';
+import { UpdateFairPriceScreen, type FairPriceSelection } from '../dashboard/UpdateFairPriceScreen';
 import { MarketPricingHomeScreen } from './home/MarketPricingHomeScreen';
 import { FairPriceCeilingScreen } from './ceiling/FairPriceCeilingScreen';
 import type { PricingCropSelection } from './ceiling/pricingLogic';
@@ -26,6 +29,8 @@ import { PriceHistoryScreen } from './history/PriceHistoryScreen';
 import { RetailPricingScreen } from './retail/RetailPricingScreen';
 import { CategoriesGradesScreen } from './categories/CategoriesGradesScreen';
 import { MarkupPricingBreakdownScreen } from './markup/MarkupBreakdownScreen';
+import { MarketPricingOverviewScreen, type PricingRecordItem } from './overview/MarketPricingOverviewScreen';
+import { EditRetailPriceScreen } from './overview/EditRetailPriceScreen';
 
 export interface PricingFlowProps {
   /** The signed-in admin's permission check (makeCan(/auth/me permissions)). Required: no default grant exists. */
@@ -34,18 +39,73 @@ export interface PricingFlowProps {
   onBack: () => void;
   /** The caller's warehouse, for query cache keys only; scoping is server-side. */
   warehouseId?: string | undefined;
+  /** Opens Listings / Approval Queue from the Market & Pricing Quick Actions grid. */
+  onNavigateToListingApproval?: (() => void) | undefined;
 }
 
 type PricingRoute =
   | { screen: 'home' }
   | { screen: 'ceiling' }
+  | { screen: 'updateCeiling'; selection?: FairPriceSelection; from?: 'home' | 'ceiling' }
+  | { screen: 'bulkUpdate'; from?: 'home' | 'ceiling' }
   | { screen: 'history'; crop?: PricingCropSelection; from?: 'ceiling' }
   | { screen: 'retail' }
   | { screen: 'categories' }
-  | { screen: 'markup'; row?: RetailPriceRowView };
+  | { screen: 'markup'; row?: RetailPriceRowView; from?: 'overview' }
+  | { screen: 'overview' }
+  | { screen: 'editRetailPrice'; row?: RetailPriceRowView; record?: PricingRecordItem; from?: 'retail' | 'overview' };
 
-export function PricingFlow({ can, onBack, warehouseId }: PricingFlowProps) {
+export function PricingFlow({ can, onBack, warehouseId, onNavigateToListingApproval }: PricingFlowProps) {
   const [route, setRoute] = useState<PricingRoute>({ screen: 'home' });
+
+  if (route.screen === 'overview') {
+    return (
+      <MarketPricingOverviewScreen
+        onBack={() => setRoute({ screen: 'home' })}
+        onEditRetailPrice={(record) => setRoute({ screen: 'editRetailPrice', record, from: 'overview' })}
+        onViewBreakdown={() => setRoute({ screen: 'markup', from: 'overview' })}
+      />
+    );
+  }
+
+  if (route.screen === 'editRetailPrice') {
+    const returnScreen = route.from === 'overview' ? 'overview' : 'retail';
+    return (
+      <EditRetailPriceScreen
+        can={can}
+        warehouseId={warehouseId}
+        {...(route.row ? { row: route.row } : {})}
+        {...(route.record ? { record: route.record } : {})}
+        onBack={() => setRoute({ screen: returnScreen })}
+        onSaveSuccess={() => setRoute({ screen: returnScreen })}
+      />
+    );
+  }
+
+  if (route.screen === 'updateCeiling') {
+    const returnScreen = route.from === 'ceiling' ? 'ceiling' : 'home';
+    return (
+      <UpdateFairPriceScreen
+        can={can}
+        warehouseId={warehouseId}
+        {...(route.selection ? { selection: route.selection } : {})}
+        onBack={() => setRoute({ screen: returnScreen })}
+        onSaved={() => setRoute({ screen: 'ceiling' })}
+      />
+    );
+  }
+
+  if (route.screen === 'bulkUpdate') {
+    const returnScreen = route.from === 'ceiling' ? 'ceiling' : 'home';
+    return (
+      <BulkPriceUpdateScreen
+        can={can}
+        warehouseId={warehouseId}
+        onBack={() => setRoute({ screen: returnScreen })}
+        onApplied={() => setRoute({ screen: 'ceiling' })}
+      />
+    );
+  }
 
   if (route.screen === 'ceiling') {
     return (
@@ -55,6 +115,14 @@ export function PricingFlow({ can, onBack, warehouseId }: PricingFlowProps) {
         onBack={() => setRoute({ screen: 'home' })}
         onNavigateToHistory={(crop) => setRoute({ screen: 'history', crop, from: 'ceiling' })}
         onNavigateToRetailPricing={() => setRoute({ screen: 'retail' })}
+        onUpdatePrice={(selection) =>
+          setRoute({
+            screen: 'updateCeiling',
+            ...(selection && 'cropId' in selection ? { selection } : {}),
+            from: 'ceiling',
+          })
+        }
+        onBulkUpdate={() => setRoute({ screen: 'bulkUpdate', from: 'ceiling' })}
       />
     );
   }
@@ -78,6 +146,8 @@ export function PricingFlow({ can, onBack, warehouseId }: PricingFlowProps) {
         warehouseId={warehouseId}
         onBack={() => setRoute({ screen: 'home' })}
         onSelectBreakdown={(row) => setRoute({ screen: 'markup', row })}
+        onEditRetailPrice={(row) => setRoute({ screen: 'editRetailPrice', row, from: 'retail' })}
+        onCreateRetailPrice={() => setRoute({ screen: 'editRetailPrice', from: 'retail' })}
       />
     );
   }
@@ -96,7 +166,7 @@ export function PricingFlow({ can, onBack, warehouseId }: PricingFlowProps) {
       <MarkupPricingBreakdownScreen
         can={can}
         row={route.row}
-        onBack={() => setRoute({ screen: 'retail' })}
+        onBack={() => setRoute(route.from === 'overview' ? { screen: 'overview' } : { screen: 'retail' })}
       />
     );
   }
@@ -111,9 +181,10 @@ export function PricingFlow({ can, onBack, warehouseId }: PricingFlowProps) {
       onNavigateToRetailPricing={() => setRoute({ screen: 'retail' })}
       onNavigateToCategories={() => setRoute({ screen: 'categories' })}
       onNavigateToPriceHistory={() => setRoute({ screen: 'history' })}
-      onNavigateOverview={() => setRoute({ screen: 'retail' })}
-      onSetFairPriceCeiling={() => setRoute({ screen: 'ceiling' })}
-      onBulkUpdateCeilings={() => setRoute({ screen: 'ceiling' })}
+      onNavigateToListingApproval={onNavigateToListingApproval}
+      onNavigateOverview={() => setRoute({ screen: 'overview' })}
+      onSetFairPriceCeiling={() => setRoute({ screen: 'updateCeiling', from: 'home' })}
+      onBulkUpdateCeilings={() => setRoute({ screen: 'bulkUpdate', from: 'home' })}
     />
   );
 }

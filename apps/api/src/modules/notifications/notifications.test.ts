@@ -283,8 +283,8 @@ describe('Domain Event Bus & Notification Centre (Stories S-15 & S-50)', () => {
       expect(second).toBeNull(); // Deduplicated
     });
 
-    it('all 14 domain events have a defined template code mapping', () => {
-      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(14);
+    it('all 15 domain events have a defined template code mapping', () => {
+      expect(Object.keys(EVENT_TEMPLATE_MAP)).toHaveLength(15);
       expect(EVENT_TEMPLATE_MAP['wallet.debited']).toBe('WALLET_DEBITED'); // BR-150h sender
       expect(EVENT_TEMPLATE_MAP['farmer.application.approved']).toBe('FARMER_APP_APPROVED');
       expect(EVENT_TEMPLATE_MAP['goods.received']).toBe('GOODS_RECEIVED');

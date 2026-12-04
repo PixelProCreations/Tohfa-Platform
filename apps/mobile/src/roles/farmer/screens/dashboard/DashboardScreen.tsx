@@ -37,6 +37,7 @@ import { getGreetingKey } from '../../utils/greeting';
 import { cropPhotoFor } from '../listings/cropImages';
 import type { CropItem } from '../farm/crops/ProduceCalendarScreen';
 import { toActiveCropData } from './ActiveCropsScreen';
+import { FarmerHomeWeatherCard } from './FarmerHomeWeatherCard';
 import {
   auditCountdown,
   cropCardView,
@@ -587,9 +588,9 @@ export function DashboardScreen({
         setProfile({
           id: 'farmer-default',
           tohfaFarmerId: 'TOHFA-F-2026-0001',
-          fullName: 'Kumar',
-          mobile: '9876543210',
-          aadhaarLast4: '4321',
+          fullName: '—',
+          mobile: '—',
+          aadhaarLast4: '—',
           kycStatus: 'VERIFIED',
           subscriptionTier: 'PAID',
           isMarketBlocked: false,
@@ -617,9 +618,9 @@ export function DashboardScreen({
       setProfile((prev) => prev ?? {
         id: 'farmer-default',
         tohfaFarmerId: 'TOHFA-F-2026-0001',
-        fullName: 'Kumar',
-        mobile: '9876543210',
-        aadhaarLast4: '4321',
+        fullName: '—',
+        mobile: '—',
+        aadhaarLast4: '—',
         kycStatus: 'VERIFIED',
         subscriptionTier: 'PAID',
         isMarketBlocked: false,
@@ -692,39 +693,8 @@ export function DashboardScreen({
   // BR-10/BR-11: only an offer the server still reports as PENDING is
   // actionable; the soonest-expiring one is surfaced. Expiries go through
   // parseServerTime (Postgres text timestamps are NaN to `new Date` on Hermes).
-  const pendingCounterOffers = soonestPendingCounterOffers(counterOfferListings);
+  const pendingCounterOffers = soonestPendingCounterOffers(counterOfferListings, Date.now());
   const urgentCounterOffer = pendingCounterOffers[0] ?? null;
-
-  // Neutral placeholders while the independent weather load is in flight or
-  // failed -- this card must never block or error out the rest of the
-  // dashboard (see `loadWeather` above).
-  const isRainyCondition =
-    weather?.current.condition === 'LIGHT_RAIN' ||
-    weather?.current.condition === 'RAIN' ||
-    weather?.current.condition === 'THUNDERSTORM';
-  const weatherIconName = isRainyCondition ? 'rainy' : 'wb_sunny';
-  const weatherIconColor = isRainyCondition ? P.blue700 : P.orange500;
-  const weatherTemperature = weather
-    ? t('farmer.dashboard.weather.temperature', { value: Math.round(weather.current.temperatureC) })
-    : '—';
-  const weatherCondition = weather
-    ? t(`farmer.weather.condition.${weather.current.condition}` as TranslationKey)
-    : '—';
-  const weatherHumidity = weather
-    ? t('farmer.dashboard.weather.humidityValue', { value: Math.round(weather.current.humidityPct) })
-    : '—';
-  const weatherWind = weather
-    ? t('farmer.dashboard.weather.windValue', { value: Math.round(weather.current.windKph) })
-    : '—';
-  const weatherRain = weather
-    ? t('farmer.dashboard.weather.rainValue', { value: Math.round(weather.current.precipitationChancePct) })
-    : '—';
-  // Honest signal that this isn't the farm's real live data: true whenever
-  // something loaded other than the authenticated per-farm backend call
-  // (provider === 'openweathermap' is the only genuine source -- see
-  // apps/mobile/src/roles/farmer/api/weather.ts). Suppressed while weather
-  // is still null so the '—' placeholders aren't doubly flagged.
-  const isWeatherEstimated = weather != null && weather.provider !== 'openweathermap';
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -754,7 +724,7 @@ export function DashboardScreen({
               <View>
                 <Text style={styles.greetingText}>{t(getGreetingKey())}</Text>
                 {(() => {
-                  const { base, suffix } = splitNameSuffix(profile?.fullName ?? 'Kumar');
+                  const { base, suffix } = splitNameSuffix(profile?.fullName ?? '—');
                   return (
                     <Text style={styles.nameText}>
                       {base}
@@ -834,65 +804,8 @@ export function DashboardScreen({
 
         {/* Main Content Area */}
         <View style={styles.mainContent}>
-          {/* Weather Card */}
-          <TouchableOpacity style={styles.weatherCard} activeOpacity={0.9} onPress={onNavigateToWeather}>
-            <View style={styles.weatherHeader}>
-              <View style={styles.locationRow}>
-                <Icon name="place" size={14} color={P.grey600} />
-                <Text style={styles.locationText}>{t('farmer.dashboard.weather.location')}</Text>
-              </View>
-              <TouchableOpacity
-                style={styles.forecastButton}
-                onPress={onNavigateToWeather}
-                hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-              >
-                <Text style={styles.forecastText}>{t('farmer.dashboard.weather.forecast')} {'>'}</Text>
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.weatherMain}>
-              <View style={styles.weatherIconContainer}>
-                <Icon name={weatherIconName} size={30} color={weatherIconColor} />
-              </View>
-              <View style={styles.weatherInfo}>
-                <View style={styles.tempRow}>
-                  <Text style={styles.temperature}>{weatherTemperature}</Text>
-                  <Text style={styles.condition} numberOfLines={1}>{weatherCondition}</Text>
-                </View>
-                {isWeatherEstimated ? (
-                  <Text style={styles.weatherEstimatedLabel}>
-                    {t('farmer.dashboard.weather.estimatedLabel')}
-                  </Text>
-                ) : null}
-              </View>
-            </View>
-
-            <View style={styles.weatherBottom}>
-              <View style={styles.weatherStatItem}>
-                <View style={styles.weatherStatMetric}>
-                  <Icon name="water_drop" size={14} color={P.lightBlue700} />
-                  <Text style={styles.weatherStatValue}>{weatherHumidity}</Text>
-                </View>
-                <Text style={styles.weatherStatLabel}>{t('farmer.dashboard.weather.humidity')}</Text>
-              </View>
-              <View style={styles.weatherStatDivider} />
-              <View style={styles.weatherStatItem}>
-                <View style={styles.weatherStatMetric}>
-                  <Icon name="air" size={14} color={P.blueGrey400} />
-                  <Text style={styles.weatherStatValue}>{weatherWind}</Text>
-                </View>
-                <Text style={styles.weatherStatLabel}>{t('farmer.dashboard.weather.wind')}</Text>
-              </View>
-              <View style={styles.weatherStatDivider} />
-              <View style={styles.weatherStatItem}>
-                <View style={styles.weatherStatMetric}>
-                  <Icon name="rainy" size={14} color={P.blue700} />
-                  <Text style={styles.weatherStatValue}>{weatherRain}</Text>
-                </View>
-                <Text style={styles.weatherStatLabel}>{t('farmer.dashboard.weather.rain')}</Text>
-              </View>
-            </View>
-          </TouchableOpacity>
+          {/* Animated Google-style Day/Night Weather Card */}
+          <FarmerHomeWeatherCard weather={weather} onNavigateToWeather={onNavigateToWeather} />
 
           {/* BR-01/BR-02: certificate banner. The blocked state comes from
               evalMarketBlock, which shares summarizeCertifications with the
@@ -1395,117 +1308,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     marginTop: -20,
     gap: 20,
-  },
-
-  weatherCard: {
-    backgroundColor: P.white,
-    borderRadius: 18,
-    padding: 16,
-    shadowColor: P.black,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.06,
-    shadowRadius: 8,
-    elevation: 3,
-  },
-  weatherHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 12,
-  },
-  locationRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  locationText: {
-    color: P.grey600,
-    fontSize: typography.bodySmall,
-    fontWeight: '500',
-  },
-  forecastButton: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    backgroundColor: P.lightGreen50,
-    borderRadius: 12,
-  },
-  forecastText: {
-    color: colors.brandGreen,
-    fontSize: typography.caption,
-    fontWeight: 'bold',
-  },
-  weatherMain: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 14,
-  },
-  weatherIconContainer: {
-    width: 48,
-    height: 48,
-    borderRadius: 14,
-    backgroundColor: P.orange50,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginRight: 12,
-  },
-  weatherInfo: {
-    flex: 1,
-    justifyContent: 'center',
-  },
-  tempRow: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 8,
-    flexWrap: 'wrap',
-  },
-  temperature: {
-    fontSize: 26,
-    fontWeight: 'bold',
-    color: P.grey900,
-  },
-  condition: {
-    fontSize: typography.body,
-    fontWeight: '600',
-    color: P.grey600,
-  },
-  weatherEstimatedLabel: {
-    fontSize: typography.caption,
-    fontWeight: '700',
-    color: P.orange600,
-    marginTop: 2,
-  },
-  weatherBottom: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: P.grey100,
-  },
-  weatherStatItem: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weatherStatMetric: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  weatherStatDivider: {
-    width: 1,
-    height: 22,
-    backgroundColor: P.grey200,
-  },
-  weatherStatValue: {
-    fontSize: typography.body,
-    fontWeight: 'bold',
-    color: P.grey900,
-  },
-  weatherStatLabel: {
-    fontSize: typography.caption,
-    color: P.grey600,
-    marginTop: 2,
   },
 
   alertCard: {

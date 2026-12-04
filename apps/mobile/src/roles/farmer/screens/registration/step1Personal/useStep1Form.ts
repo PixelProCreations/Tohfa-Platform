@@ -4,6 +4,7 @@ import { validateStep } from '../validation';
 import type { Step1PersonalData } from '../../../storage/registrationDraft';
 import { requestOtp, verifyOtp, renderOtpState } from '../../../api/auth';
 import { formatErrorMessage } from '../../../../../shell/api/client';
+import { OTP_CODE_LENGTH } from '../../../../../shell/otp';
 import { s1 } from './i18n';
 import {
   formatMobile,
@@ -51,6 +52,33 @@ export function useStep1Form(
     const timer = setInterval(() => dispatch({ type: 'patch', patch: { now: Date.now() } }), 1000);
     return () => clearInterval(timer);
   }, []);
+
+  // Auto-verify OTP as soon as the farmer enters all 6 digits (or mock
+  // auto-fills them). Shows the green "verified" badge immediately instead
+  // of waiting for Continue.
+  const autoVerifyingRef = useRef(false);
+  useEffect(() => {
+    const code = state.otp.trim();
+    if (
+      code.length === OTP_CODE_LENGTH &&
+      state.challengeId !== null &&
+      !isMobileVerified &&
+      !state.verifying &&
+      !autoVerifyingRef.current
+    ) {
+      autoVerifyingRef.current = true;
+      set({ verifying: true });
+      verifyOtp({ challengeId: state.challengeId, code })
+        .then(() => set({ verifiedMobile: formattedMobile }))
+        .catch((err: unknown) =>
+          mergeErrors({ otp: formatErrorMessage(err, s1('error.otpWrong')) }),
+        )
+        .finally(() => {
+          set({ verifying: false });
+          autoVerifyingRef.current = false;
+        });
+    }
+  }, [state.otp, state.challengeId, isMobileVerified, state.verifying, formattedMobile]);
 
   const otpState = renderOtpState({
     resendAvailableAt: state.resendAvailableAt,

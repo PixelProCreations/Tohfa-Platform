@@ -67,6 +67,7 @@ import {
 } from './modules/serviceability/serviceability.routes.js';
 import { adminLegalContentRouter, legalContentRouter } from './modules/legal-content/legal-content.routes.js';
 import { walletsRouter } from './modules/wallet/wallet.routes.js';
+import { adminWalletsRouter } from './modules/wallet/wallet.admin.js';
 import { adminWalletTransfersRouter, walletTransfersRouter } from './modules/wallet-transfers/wallet-transfers.routes.js';
 import {
   adminTopupRouter,
@@ -86,10 +87,15 @@ import {
   payoutDuesRouter,
   payoutsRouter,
 } from './modules/payouts/payouts.routes.js';
+import { adminPayoutBatchesRouter } from './modules/payouts/payout-batches.js';
+import { adminApprovalsRouter } from './modules/approvals/approvals.js';
+import { adminPlatformAccountsRouter } from './modules/platform-accounts/platform-accounts.js';
+import { adminPestLibraryRouter, adminTreatmentGuidesRouter } from './modules/pest/pest.admin-catalog.js';
+import { adminDisputesRouter, farmerDisputesRouter } from './modules/disputes/disputes.routes.js';
 import { invoicesRouter } from './modules/invoices/invoices.routes.js';
 import { adminFarmRatingsRouter, farmRatingsFarmerRouter } from './modules/farm-ratings/farm-ratings.routes.js';
 import { adminAuditsRouter, farmerAuditsRouter } from './modules/audits/audits.routes.js';
-import { weatherFarmerRouter } from './modules/weather/weather.routes.js';
+import { weatherAdminRouter, weatherFarmerRouter } from './modules/weather/weather.routes.js';
 import { farmDiaryRouter } from './modules/farm-diary/farm-diary.routes.js';
 import { adminDiaryTaxonomyRouter, adminFarmerDiaryRouter } from './modules/farm-diary/farm-diary.admin.routes.js';
 import { farmsRouter } from './modules/farms/farms.routes.js';
@@ -192,6 +198,7 @@ export const API_MOUNTS: ReadonlyArray<{
 }> = [
   { prefix: '/v1/warehouses', router: warehouseMarketPublicRouter },
   { prefix: '/v1/warehouses', router: warehousesRouter },
+  { prefix: '/v1/admin/warehouses', router: warehousesRouter },
   { prefix: '/v1/admin/warehouses', router: adminWarehouseMarketRouter },
   { prefix: '/v1/warehouses', router: warehouseOpsRouter },
   { prefix: '/v1/admin/sub-warehouse-admins', router: subAdminsRouter },
@@ -223,6 +230,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/inventory', router: inventoryOverviewRouter },
   { prefix: '/v1/admin/allocations', router: adminAllocationsRouter },
   { prefix: '/v1/admin/allocation-config', router: adminAllocationConfigRouter },
+  { prefix: '/v1/admin/wallets', router: adminWalletsRouter },
   { prefix: '/v1/admin', router: adminTopupRouter },
   { prefix: '/v1/admin/orders', router: adminFulfilmentRouter },
   { prefix: '/v1/admin/delivery-partners', router: adminDeliveryPartnersRouter },
@@ -264,6 +272,9 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/audit-log', router: auditLogRouter },
   { prefix: '/v1/admin/payout-dues', router: payoutDuesRouter },
   { prefix: '/v1/admin/payouts', router: payoutsRouter },
+  { prefix: '/v1/admin/payout-batches', router: adminPayoutBatchesRouter },
+  { prefix: '/v1/admin/disputes', router: adminDisputesRouter },
+  { prefix: '/v1/farmers/me/disputes', router: farmerDisputesRouter },
   { prefix: '/v1/invoices', router: invoicesRouter },
   { prefix: '/v1/admin/invoices', router: invoicesRouter },
   { prefix: '/v1/farmers/me/documents', router: farmerDocumentsRouter },
@@ -285,6 +296,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/audits', router: adminAuditsRouter },
   { prefix: '/v1/farmers/me/audits', router: farmerAuditsRouter },
   { prefix: '/v1/farmers/me/weather', router: weatherFarmerRouter },
+  { prefix: '/v1/admin/weather', router: weatherAdminRouter },
   { prefix: '/v1/farmers/me/diary', router: farmDiaryRouter },
   { prefix: '/v1/admin/diary', router: adminDiaryTaxonomyRouter },
   { prefix: '/v1/farms', router: farmsRouter },
@@ -302,6 +314,10 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/pest-library', router: pestLibraryRouter },
   { prefix: '/v1/weather-risk-notes', router: weatherRiskNotesRouter },
   { prefix: '/v1/admin/pest-incidents', router: adminPestIncidentsRouter },
+  { prefix: '/v1/admin/pest-library', router: adminPestLibraryRouter },
+  { prefix: '/v1/admin/treatment-guides', router: adminTreatmentGuidesRouter },
+  { prefix: '/v1/admin/platform-accounts', router: adminPlatformAccountsRouter },
+  { prefix: '/v1/admin/approvals', router: adminApprovalsRouter },
   { prefix: '/v1/farmers/me', router: treePlantingsRouter },
   { prefix: '/v1/farmers/me', router: cropInputsRouter },
   { prefix: '/v1/farmers/me', router: cropMilestonesRouter },

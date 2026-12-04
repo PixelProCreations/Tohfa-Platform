@@ -102,7 +102,6 @@ import {
   useLowStockAlerts,
   useStockSummary,
 } from '../warehouse/inventory/useInventoryData';
-import { formatAdminDay } from '../../utils/datetime';
 import {
   ACTIVITY_DATE_FILTERS,
   ACTIVITY_DATE_LABEL,
@@ -121,11 +120,20 @@ import {
   walletLayout,
 } from '../warehouse/wallet-cashtopup/WalletParts';
 import { t } from '../../i18n';
-import { FarmersFlow } from '../farmers/FarmersFlow';
+import { FarmerManagementFlow } from '../farmers/FarmerManagementFlow';
 import { FarmersPeopleIcon } from '../farmers/flow/FarmersEntryIcons';
 import { canOpenFarmers } from '../farmers/flow/farmersFlowNav';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
-import { OverviewDashboardCard } from '../../components';
+import { AdminHomeBanner, AdminHomeHeroCard, OverviewDashboardCard } from '../../components';
+import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
+import { useAdminWeather } from '../../api/weather';
+import {
+  adminDayPhase,
+  adminGreetingKey,
+  adminPhaseBadge,
+  adminPhaseSubtitle,
+  adminWeatherDisplay,
+} from './superAdminHomeFigures';
 
 // ─── Design Tokens (TOHFA Admin App Design System) ───────────────────────────
 const PALETTE = {
@@ -171,34 +179,6 @@ function WarehouseHeaderIcon() {
         strokeLinejoin="round"
       />
       <Path d="M9 21V12h6v9" stroke={adminColors.onBrand} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function BellIcon() {
-  return (
-    <Svg width={19} height={19} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9M13.73 21a2 2 0 0 1-3.46 0"
-        stroke={adminColors.onBrand}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function ProfileHeaderIcon() {
-  return (
-    <Svg width={19} height={19} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z"
-        stroke={adminColors.onBrand}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
     </Svg>
   );
 }
@@ -1212,6 +1192,11 @@ export function SubWarehouseAdminDashboardScreen({
   // GET /admin/sales/summary is authorised by sales.dashboard.view (BR-96), not the income code.
   const canSalesSummary = can('sales.dashboard.view');
   const warehouseProfile = useWarehouseProfile(scope.warehouseId);
+  const weatherQuery = useAdminWeather({
+    latitude: warehouseProfile.data?.latitude ?? undefined,
+    longitude: warehouseProfile.data?.longitude ?? undefined,
+  });
+  const weatherView = adminWeatherDisplay(weatherQuery.weather, warehouseShort !== '' ? warehouseShort : undefined);
 
   // Live task summary query (BR-77)
   const taskSummaryQuery = useAdminQuery(
@@ -1303,7 +1288,14 @@ export function SubWarehouseAdminDashboardScreen({
 
 
   if (showFarmersFlow && canOpenFarmers(can)) {
-    return <FarmersFlow can={can} warehouseId={scope.warehouseId} onBack={() => setShowFarmersFlow(false)} />;
+    return (
+      <FarmerManagementFlow
+        can={can}
+        role="SUB_WH_ADMIN"
+        userScope={scope.warehouseId ? { warehouseId: scope.warehouseId } : undefined}
+        onBack={() => setShowFarmersFlow(false)}
+      />
+    );
   }
 
   if (taskOrderNo !== null) {
@@ -2012,75 +2004,55 @@ export function SubWarehouseAdminDashboardScreen({
             nestedScrollEnabled={true}
           >
             {/* ─── Top Brand Header Banner (#F0562A) ─── */}
-            <View style={styles.headerBanner}>
-              <View style={styles.headerTopRow}>
-                <View style={{ flex: 1, paddingRight: 8 }}>
-                  <Text style={styles.headerGreeting}>Good Morning, {userName}</Text>
-                  <TouchableOpacity
-                    style={styles.warehouseNameRow}
-                    onPress={() => {
-                      if (onNavigate) {
-                        onNavigate('SubWarehouseOverview');
-                      } else {
-                        setHomeEntry({ screen: 'WarehouseSnapshot' });
-                      }
-                    }}
-                    activeOpacity={0.75}
-                  >
-                    <WarehouseHeaderIcon />
-                    <Text style={styles.warehouseNameText}>{warehouseLabel}</Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={styles.headerActions}>
-                  <TouchableOpacity
-                    style={styles.headerIconBtn}
-                    onPress={() => {
-                      if (onNavigate) {
-                        onNavigate('SubWarehouseNotifications');
-                      } else {
-                        setShowNotifications(true);
-                      }
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <BellIcon />
-                    {unreadNotifCount > 0 && (
-                      <View style={styles.notifBadge}>
-                        <Text style={styles.notifBadgeText}>
-                          {unreadNotifCount > 9 ? '9+' : unreadNotifCount}
-                        </Text>
-                      </View>
-                    )}
-                  </TouchableOpacity>
-
-                  <TouchableOpacity
-                    style={styles.headerIconBtn}
-                    onPress={() => {
-                      if (onNavigate) {
-                        onNavigate('SubWarehouseUserProfile');
-                      } else {
-                        setProfileInitialScreen('UserProfile');
-                        setShowProfile(true);
-                      }
-                    }}
-                    activeOpacity={0.8}
-                  >
-                    <ProfileHeaderIcon />
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              <Text style={styles.headerDate}>{formatAdminDay(new Date())}</Text>
-
-              <View style={styles.assignedWarehousePill}>
+            <AdminHomeBanner
+              title={t('profile.role.SUB_WH_ADMIN')}
+              dateText={tohfaDateStamp(new Date())}
+              icon={<WarehouseHeaderIcon />}
+              unreadBadgeText={unreadNotifCount > 0 ? (unreadNotifCount > 9 ? '9+' : String(unreadNotifCount)) : null}
+              onPressNotifications={() => {
+                if (onNavigate) {
+                  onNavigate('SubWarehouseNotifications');
+                } else {
+                  setShowNotifications(true);
+                }
+              }}
+              onPressProfile={() => {
+                if (onNavigate) {
+                  onNavigate('SubWarehouseUserProfile');
+                } else {
+                  setProfileInitialScreen('UserProfile');
+                  setShowProfile(true);
+                }
+              }}
+            >
+              <TouchableOpacity
+                style={styles.assignedWarehousePill}
+                onPress={() => {
+                  if (onNavigate) {
+                    onNavigate('SubWarehouseOverview');
+                  } else {
+                    setHomeEntry({ screen: 'WarehouseSnapshot' });
+                  }
+                }}
+                activeOpacity={0.8}
+              >
                 <LockBadgeIcon />
-                <Text style={styles.assignedWarehouseText}>Assigned Warehouse · Cannot switch</Text>
-              </View>
-            </View>
+                <Text style={styles.assignedWarehouseText}>{`${warehouseLabel} · Assigned Warehouse`}</Text>
+              </TouchableOpacity>
+            </AdminHomeBanner>
 
             {/* ─── Main Content Container ─── */}
             <View style={styles.mainContainer}>
+              <AdminHomeHeroCard
+                phase={adminDayPhase(new Date())}
+                phaseLabel={adminPhaseBadge(new Date())}
+                greeting={t(adminGreetingKey(new Date()), { name: userName })}
+                subtitle={adminPhaseSubtitle(new Date())}
+                weather={weatherView}
+                onRefreshWeather={weatherQuery.refresh}
+                isWeatherRefreshing={weatherQuery.isLoading}
+                weatherTestID="subDashboard.weatherStrip"
+              />
               {/* 1. Operational Status Card */}
               <View style={styles.statusCard}>
                 <View style={styles.statusCardLeft}>

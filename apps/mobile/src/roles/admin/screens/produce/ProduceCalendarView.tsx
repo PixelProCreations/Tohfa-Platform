@@ -7,7 +7,6 @@ import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -15,17 +14,19 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import type { Can } from '../../permissions/can';
 import { t, type TranslationKey } from '../../i18n';
 import { todayInIndia } from '../../api/pricingMappers';
+import { useFarmerList } from '../../api/farmerHooks';
 import type { ProduceEventType, ProduceFilters } from '../../api/produce';
 import {
   useProduceCalendar,
   useProduceCalendarEvents,
   useProduceFilterOptions,
   useProduceRecordCount,
+  useProduceRecordList,
 } from '../../api/produceHooks';
 import {
   BackArrowIcon,
@@ -41,6 +42,12 @@ import {
 } from './produceIcons';
 import { ProduceStatusBadge, formatProduceDate, longMonthName } from './produceParts';
 import { PRODUCE_DASH, countText, dayMarks, dayParam, monthCells, monthParam, nextOption, shiftMonth, yearMonthOf } from './produceLogic';
+
+/** The farmer a filter is set to; the name is kept so the dropdown can show it after the picker list is gone. */
+interface FarmerChoice {
+  id: string;
+  name: string;
+}
 
 export interface ProduceCalendarViewProps {
   can: Can;
@@ -92,18 +99,29 @@ export function ProduceCalendarView({
   const [searchTxt, setSearchTxt] = useState('');
   const [zoneId, setZoneId] = useState<string | undefined>(undefined);
   const [cropId, setCropId] = useState<string | undefined>(undefined);
+  const [farmer, setFarmer] = useState<FarmerChoice | undefined>(undefined);
   // Applied only on Apply, as in the design's popup.
   const [draftZoneId, setDraftZoneId] = useState<string | undefined>(undefined);
   const [draftCropId, setDraftCropId] = useState<string | undefined>(undefined);
+  const [draftFarmer, setDraftFarmer] = useState<FarmerChoice | undefined>(undefined);
+  const [pickingFarmer, setPickingFarmer] = useState(false);
+  const [farmerSearch, setFarmerSearch] = useState('');
 
   const q = searchTxt.trim();
-  const filters: ProduceFilters = { zoneId, cropId, q: q === '' ? undefined : q };
+  const filters: ProduceFilters = { farmerId: farmer?.id, zoneId, cropId, q: q === '' ? undefined : q };
   const selectedIso = dayParam(ym, selectedDay);
 
   const recordCount = useProduceRecordCount(filters, { enabled: canView });
   const calendar = useProduceCalendar(monthParam(ym), filters, { enabled: canView });
   const events = useProduceCalendarEvents(selectedIso, filters, { enabled: canView });
+  const records = useProduceRecordList(filters, { enabled: canView });
   const options = useProduceFilterOptions({ enabled: canView });
+  // filter-options carries zones and crops only, so the farmer list comes from the directory; that
+  // route has its own permission, and without it the farmer dropdown stays inert rather than 403ing.
+  const canPickFarmer = can('farmer.profile.view_all');
+  const farmerList = useFarmerList(undefined, { q: farmerSearch.trim() === '' ? undefined : farmerSearch.trim() }, {
+    enabled: canView && canPickFarmer && showFiltersModal && pickingFarmer,
+  });
 
   const total = recordCount.data?.page.total;
   const cells = monthCells(ym);
@@ -116,10 +134,29 @@ export function ProduceCalendarView({
     setSelectedDay(1);
   };
 
+  const expectedHarvestsThisMonth = useMemo(() => {
+    if (records.items.length === 0) return null;
+    const prefix = monthParam(ym);
+    return records.items.filter((r) => r.expectedHarvestOn?.startsWith(prefix)).length;
+  }, [records.items, ym]);
+
+  const missingPlantingDate = useMemo(() => {
+    if (records.items.length === 0) return null;
+    return records.items.filter((r) => r.plantedOn === null).length;
+  }, [records.items]);
+
   const openFilters = () => {
     setDraftZoneId(zoneId);
     setDraftCropId(cropId);
+    setDraftFarmer(farmer);
+    setPickingFarmer(false);
+    setFarmerSearch('');
     setShowFiltersModal(true);
+  };
+
+  const closeFilters = () => {
+    setPickingFarmer(false);
+    setShowFiltersModal(false);
   };
 
   const openQuick = (target: (() => void) | undefined) => {
@@ -163,13 +200,13 @@ export function ProduceCalendarView({
 
           <View style={styles.overviewRow}>
             <Text style={styles.overviewLabel}>{t('produce.overview.expectedHarvests')}</Text>
-            <Text style={styles.overviewValue}>{PRODUCE_DASH}</Text>
+            <Text style={styles.overviewValue}>{countText(expectedHarvestsThisMonth)}</Text>
           </View>
           <View style={styles.dottedDivider} />
 
           <View style={styles.overviewRow}>
             <Text style={styles.overviewLabel}>{t('produce.overview.missingPlanting')}</Text>
-            <Text style={styles.overviewValue}>{PRODUCE_DASH}</Text>
+            <Text style={styles.overviewValue}>{countText(missingPlantingDate)}</Text>
           </View>
           <View style={styles.dottedDivider} />
 
@@ -336,21 +373,68 @@ export function ProduceCalendarView({
         <View style={styles.bottomSpacer} />
       </ScrollView>
 
-      <Modal visible={showFiltersModal} transparent animationType="slide" onRequestClose={() => setShowFiltersModal(false)}>
+      <Modal visible={showFiltersModal} transparent animationType="slide" onRequestClose={closeFilters}>
         <View style={styles.modalOverlay}>
           <View style={styles.filterCard}>
             <View style={styles.filterModalHeader}>
               <Text style={styles.filterModalTitle}>{t('produce.filters.title')}</Text>
-              <TouchableOpacity onPress={() => setShowFiltersModal(false)} activeOpacity={0.7} accessibilityLabel={t('produce.close')}>
+              <TouchableOpacity onPress={closeFilters} activeOpacity={0.7} accessibilityLabel={t('produce.close')}>
                 <CloseIcon size={20} color={adminColors.muted} />
               </TouchableOpacity>
             </View>
 
+            {pickingFarmer ? (
+              <View>
+                <Text style={styles.filterFieldLabel}>{t('produce.filters.farmer')}</Text>
+                <TextInput
+                  style={[styles.filterDropdown, styles.filterDropdownValue]}
+                  placeholder={t('produce.filters.farmerSearch')}
+                  placeholderTextColor={adminColors.placeholder}
+                  value={farmerSearch}
+                  onChangeText={setFarmerSearch}
+                  autoCorrect={false}
+                />
+                <ScrollView style={styles.farmerPickerList} keyboardShouldPersistTaps="handled">
+                  <TouchableOpacity
+                    style={styles.filterDropdown}
+                    onPress={() => {
+                      setDraftFarmer(undefined);
+                      setPickingFarmer(false);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={styles.filterDropdownValue}>{t('produce.filters.all')}</Text>
+                  </TouchableOpacity>
+                  {farmerList.items.map((f) => (
+                    <TouchableOpacity
+                      key={f.id}
+                      style={[styles.filterDropdown, draftFarmer?.id === f.id && styles.filterDropdownSelected]}
+                      onPress={() => {
+                        setDraftFarmer({ id: f.id, name: f.name });
+                        setPickingFarmer(false);
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.filterDropdownValue}>{f.name}</Text>
+                    </TouchableOpacity>
+                  ))}
+                  {!farmerList.isLoading && farmerList.items.length === 0 && (
+                    <Text style={styles.activityMeta}>{t('produce.filters.farmerNone')}</Text>
+                  )}
+                </ScrollView>
+              </View>
+            ) : (
+              <>
             <Text style={styles.filterFieldLabel}>{t('produce.filters.farmer')}</Text>
-            <View style={styles.filterDropdown}>
-              <Text style={styles.filterDropdownValue}>{t('produce.filters.all')}</Text>
+            <TouchableOpacity
+              style={[styles.filterDropdown, !canPickFarmer && styles.filterDropdownDisabled]}
+              onPress={() => setPickingFarmer(true)}
+              disabled={!canPickFarmer}
+              activeOpacity={0.7}
+            >
+              <Text style={styles.filterDropdownValue}>{draftFarmer?.name ?? t('produce.filters.all')}</Text>
               <ChevronDownIcon size={16} color={adminColors.muted} />
-            </View>
+            </TouchableOpacity>
 
             <Text style={styles.filterFieldLabel}>{t('produce.filters.zone')}</Text>
             <TouchableOpacity
@@ -372,14 +456,15 @@ export function ProduceCalendarView({
               <ChevronDownIcon size={16} color={adminColors.muted} />
             </TouchableOpacity>
 
+            {/* Season and growth stage are not filters the produce endpoints accept, so they stay visibly inert. */}
             <Text style={styles.filterFieldLabel}>{t('produce.filters.season')}</Text>
-            <View style={styles.filterDropdown}>
+            <View style={[styles.filterDropdown, styles.filterDropdownDisabled]}>
               <Text style={styles.filterDropdownValue}>{t('produce.filters.all')}</Text>
               <ChevronDownIcon size={16} color={adminColors.muted} />
             </View>
 
             <Text style={styles.filterFieldLabel}>{t('produce.filters.growthStage')}</Text>
-            <View style={styles.filterDropdown}>
+            <View style={[styles.filterDropdown, styles.filterDropdownDisabled]}>
               <Text style={styles.filterDropdownValue}>{t('produce.filters.all')}</Text>
               <ChevronDownIcon size={16} color={adminColors.muted} />
             </View>
@@ -390,7 +475,8 @@ export function ProduceCalendarView({
                 onPress={() => {
                   setZoneId(draftZoneId);
                   setCropId(draftCropId);
-                  setShowFiltersModal(false);
+                  setFarmer(draftFarmer);
+                  closeFilters();
                 }}
                 activeOpacity={0.8}
               >
@@ -401,15 +487,19 @@ export function ProduceCalendarView({
                 onPress={() => {
                   setDraftZoneId(undefined);
                   setDraftCropId(undefined);
+                  setDraftFarmer(undefined);
                   setZoneId(undefined);
                   setCropId(undefined);
-                  setShowFiltersModal(false);
+                  setFarmer(undefined);
+                  closeFilters();
                 }}
                 activeOpacity={0.8}
               >
                 <Text style={styles.filterResetBtnText}>{t('produce.filters.reset')}</Text>
               </TouchableOpacity>
             </View>
+              </>
+            )}
           </View>
         </View>
       </Modal>
@@ -427,46 +517,80 @@ const styles = StyleSheet.create({
   },
   headerTopRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.sm },
   backBtn: { paddingRight: adminSpacing.xs, paddingVertical: adminSpacing.xs },
-  headerTitle: { ...adminType.title, color: adminColors.onBrand },
+  headerTitle: {
+    ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    letterSpacing: -0.3,
+    color: adminColors.onBrand,
+  },
   headerSubtitle: {
     ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
     color: adminOverlay.headerSubtitle,
-    marginTop: adminSpacing.xs,
-    paddingLeft: adminSpacing.xxl,
+    marginTop: 4,
+    paddingLeft: 34,
   },
   scroll: { flex: 1 },
-  scrollContent: { padding: adminSpacing.md },
+  scrollContent: {
+    paddingHorizontal: adminSpacing.lg,
+    paddingTop: adminSpacing.md,
+    paddingBottom: adminSpacing.xl,
+  },
   overviewCard: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
-    padding: adminSpacing.md,
+    borderRadius: adminRadius.xl,
+    padding: adminSpacing.lg,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.md,
+    marginBottom: adminSpacing.lg,
     ...adminShadow.sm,
   },
-  overviewTitle: { ...adminType.sectionHead, color: adminColors.ink, marginBottom: adminSpacing.sm },
-  overviewRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: adminSpacing.xs },
-  overviewLabel: { ...adminType.body, color: adminColors.muted, flexShrink: 1 },
-  overviewValue: { ...adminType.rowTitle, color: adminColors.ink },
+  overviewTitle: {
+    ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
+    color: adminColors.ink,
+    marginBottom: adminSpacing.sm,
+  },
+  overviewRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 4 },
+  overviewLabel: {
+    ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
+    color: adminColors.brandDeep,
+    flexShrink: 1,
+    paddingRight: 8,
+  },
+  overviewValue: {
+    ...adminType.rowTitle,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '800',
+    color: adminColors.ink,
+  },
   dottedDivider: {
     height: 1,
     borderBottomWidth: 1,
     borderBottomColor: adminColors.border,
     borderStyle: 'dashed',
-    marginVertical: adminSpacing.xs,
+    marginVertical: 8,
   },
   monthNavRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: adminSpacing.sm,
+    marginVertical: adminSpacing.sm,
     paddingHorizontal: adminSpacing.xs,
   },
   monthNavBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: adminRadius.sm,
+    width: 36,
+    height: 36,
+    borderRadius: 10,
     backgroundColor: adminColors.card,
     borderWidth: 1,
     borderColor: adminColors.border,
@@ -474,7 +598,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   monthNavArrow: { ...adminType.title, color: adminColors.brandDeep },
-  monthNavTitle: { ...adminType.sectionHead, color: adminColors.brandDeep },
+  monthNavTitle: {
+    ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
+    color: adminColors.brandDeep,
+  },
   calendarContainer: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.lg,
@@ -484,134 +614,249 @@ const styles = StyleSheet.create({
     marginBottom: adminSpacing.sm,
   },
   weekHeadersRow: { flexDirection: 'row', marginBottom: adminSpacing.xsSm },
-  weekHeaderCell: { flex: 1, textAlign: 'center', ...adminType.caption, color: adminColors.brandDeep },
+  weekHeaderCell: {
+    flex: 1,
+    textAlign: 'center',
+    ...adminType.rowTitle,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '800',
+    color: adminColors.brandDeep,
+  },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  calendarEmptyCell: { width: '14.28%', height: 44 },
+  calendarEmptyCell: { width: '14.28%', height: 48 },
   calendarDayCell: {
     width: '14.28%',
-    height: 44,
+    height: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: adminRadius.sm,
+    borderRadius: 10,
     backgroundColor: adminColors.card,
     marginVertical: 2,
     borderWidth: 1,
     borderColor: adminColors.border,
   },
   calendarDayCellSelected: { backgroundColor: adminColors.brandTint, borderWidth: 1.5, borderColor: adminColors.brand },
-  calendarDayCellToday: { borderWidth: 1.5, borderColor: adminColors.brandDeep },
-  calendarDayNumber: { ...adminType.caption, color: adminColors.ink },
-  calendarDayNumberSelected: { color: adminColors.brand },
-  dayDotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 2, minHeight: 6 },
+  calendarDayCellToday: { borderWidth: 2, borderColor: adminColors.brandDeep },
+  calendarDayNumber: {
+    ...adminType.body,
+    fontSize: 13,
+    lineHeight: 17,
+    fontWeight: '600',
+    color: adminColors.ink,
+  },
+  calendarDayNumberSelected: { color: adminColors.brand, fontWeight: '800' },
+  dayDotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 2, minHeight: 8 },
   calendarDot: { width: 5, height: 5, borderRadius: 3 },
   legendRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: adminSpacing.xs,
+    flexWrap: 'wrap',
+    paddingHorizontal: 2,
+    rowGap: 6,
+    marginTop: adminSpacing.xs,
     marginBottom: adminSpacing.md,
   },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xs },
-  legendDot: { width: 8, height: 8, borderRadius: 4 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
+  legendDot: { width: 7, height: 7, borderRadius: 4 },
   legendRing: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    borderWidth: 1.5,
+    width: 8.5,
+    height: 8.5,
+    borderRadius: 4.5,
+    borderWidth: 1.8,
     borderColor: adminColors.success.text,
     backgroundColor: 'transparent',
   },
-  legendText: { ...adminType.rowMeta, color: adminColors.muted },
+  legendText: {
+    ...adminType.body,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '500',
+    color: adminColors.muted,
+  },
   searchBarContainer: {
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
+    borderRadius: adminRadius.lg,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.md,
     height: 46,
     marginBottom: adminSpacing.md,
     gap: adminSpacing.xs,
   },
-  searchInput: { flex: 1, ...adminType.body, color: adminColors.ink },
+  searchInput: {
+    flex: 1,
+    ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 18,
+    color: adminColors.ink,
+  },
   filterTouchBtn: { padding: adminSpacing.xs },
-  dateSectionHeader: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.sm },
+  dateSectionHeader: {
+    ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
+    color: adminColors.brandDeep,
+    marginTop: adminSpacing.sm,
+    marginBottom: adminSpacing.sm,
+  },
   activityCard: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
+    borderRadius: adminRadius.xl,
     padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
     marginBottom: adminSpacing.sm,
   },
-  activityTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: adminSpacing.xs },
-  activityTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xsSm },
+  activityTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  activityTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.sm },
   activityDot: { width: 8, height: 8, borderRadius: 4 },
-  activityTitle: { ...adminType.sectionHead, color: adminColors.ink },
-  activityMeta: { ...adminType.body, color: adminColors.muted, marginBottom: 2 },
-  activityDate: { ...adminType.rowMeta, color: adminColors.muted },
-  explanatoryFootnote: { ...adminType.rowMeta, color: adminColors.muted, marginVertical: adminSpacing.md },
-  quickActionsSectionHeader: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.sm },
+  activityTitle: {
+    ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
+    color: adminColors.ink,
+  },
+  activityMeta: {
+    ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
+    color: adminColors.muted,
+    marginTop: 4,
+  },
+  activityDate: {
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 17,
+    color: adminColors.muted,
+    marginTop: 2,
+  },
+  explanatoryFootnote: {
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 18,
+    color: adminColors.muted,
+    marginVertical: adminSpacing.md,
+  },
+  quickActionsSectionHeader: {
+    ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
+    color: adminColors.brandDeep,
+    marginBottom: adminSpacing.sm,
+  },
   quickActionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: adminSpacing.sm },
   quickActionTile: {
     width: '48%',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
+    borderRadius: adminRadius.xl,
     borderWidth: 1,
     borderColor: adminColors.border,
-    padding: adminSpacing.md,
+    paddingVertical: adminSpacing.lg,
+    paddingHorizontal: adminSpacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    gap: adminSpacing.xs,
-    minHeight: 100,
+    gap: adminSpacing.sm,
+    minHeight: 112,
     ...adminShadow.sm,
   },
-  quickActionLabel: { ...adminType.rowTitle, color: adminColors.ink, textAlign: 'center' },
+  quickActionLabel: {
+    ...adminType.rowTitle,
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: '700',
+    color: adminColors.ink,
+    textAlign: 'center',
+  },
   bottomSpacer: { height: 70 },
   modalOverlay: { flex: 1, backgroundColor: adminOverlay.scrim, justifyContent: 'flex-end' },
   filterCard: {
     backgroundColor: adminColors.card,
-    borderTopLeftRadius: adminRadius.xl,
-    borderTopRightRadius: adminRadius.xl,
-    padding: adminSpacing.lg,
-    maxHeight: '82%',
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingHorizontal: adminSpacing.xl,
+    paddingTop: adminSpacing.xl,
+    paddingBottom: adminSpacing.xl + 20,
+    maxHeight: '85%',
   },
   filterModalHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: adminSpacing.md },
-  filterModalTitle: { ...adminType.title, color: adminColors.brandDeep },
-  filterFieldLabel: { ...adminType.caption, color: adminColors.ink, marginTop: adminSpacing.sm, marginBottom: adminSpacing.xs },
+  filterModalTitle: {
+    ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    color: adminColors.brandDeep,
+  },
+  filterFieldLabel: {
+    ...adminType.rowTitle,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '700',
+    color: adminColors.ink,
+    marginTop: adminSpacing.xs,
+    marginBottom: 4,
+  },
   filterDropdown: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    height: 44,
+    height: 48,
     backgroundColor: adminColors.canvas,
-    borderRadius: adminRadius.md,
+    borderRadius: 12,
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
-    marginBottom: adminSpacing.xs,
+    marginTop: 4,
+    marginBottom: adminSpacing.sm,
   },
-  filterDropdownValue: { ...adminType.body, color: adminColors.ink },
-  filterButtonsRow: { flexDirection: 'row', gap: adminSpacing.md, marginTop: adminSpacing.lg, marginBottom: adminSpacing.md },
+  filterDropdownValue: {
+    ...adminType.body,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '500',
+    color: adminColors.ink,
+  },
+  filterDropdownSelected: { borderColor: adminColors.brand, backgroundColor: adminColors.brandTint },
+  // Visibly inert: a control with no backing filter must not look interactive.
+  filterDropdownDisabled: { opacity: 0.5 },
+  farmerPickerList: { maxHeight: 320 },
+  filterButtonsRow: { flexDirection: 'row', gap: adminSpacing.md, marginTop: adminSpacing.md },
   filterApplyBtn: {
     flex: 1,
-    height: 46,
-    borderRadius: adminRadius.md,
+    height: 48,
+    borderRadius: 12,
     backgroundColor: adminColors.brand,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  filterApplyBtnText: { ...adminType.rowTitle, color: adminColors.onBrand },
+  filterApplyBtnText: {
+    ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
+    color: adminColors.onBrand,
+  },
   filterResetBtn: {
     flex: 1,
-    height: 46,
-    borderRadius: adminRadius.md,
+    height: 48,
+    borderRadius: 12,
     backgroundColor: adminColors.card,
-    borderWidth: 1,
+    borderWidth: 1.5,
     borderColor: adminColors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  filterResetBtnText: { ...adminType.rowTitle, color: adminColors.ink },
+  filterResetBtnText: {
+    ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
+    color: adminColors.ink,
+  },
 });

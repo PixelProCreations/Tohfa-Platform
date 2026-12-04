@@ -12,8 +12,8 @@
  * cross-role guard forbids a role-level components/ directory.
  */
 import React from 'react';
-import { ActivityIndicator, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
-import { buildThemeForRole, EmptyState, ThemeProvider } from '@tohfa/mobile-ui';
+import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { buildThemeForRole, EmptyState, SkeletonScreen, ThemeProvider, type SkeletonVariant } from '@tohfa/mobile-ui';
 import type { EmptyStateAction, EmptyStateVariant } from '@tohfa/mobile-ui';
 import { RoleCode } from '@tohfa/shared-types';
 import { adminErrorKey } from '../../../api/errors';
@@ -26,14 +26,21 @@ const ADMIN_EMPTY_THEME = buildThemeForRole(RoleCode.MAIN_WH_ADMIN);
 export interface AdminLoadingStateProps {
   /** Defaults to the generic "Loading…". */
   label?: string | undefined;
+  /** Shape of the skeleton layout (`list`, `cards`, or `detail`). */
+  variant?: SkeletonVariant | undefined;
+  /** Optional screen name recorded by the loading tracker. */
+  screenName?: string | undefined;
 }
 
-export function AdminLoadingState({ label }: AdminLoadingStateProps) {
+export function AdminLoadingState({ label, variant = 'list', screenName = 'admin' }: AdminLoadingStateProps) {
   return (
-    <View style={styles.centered} accessibilityLiveRegion="polite">
-      <ActivityIndicator size="large" color={adminColors.brand} />
-      <Text style={styles.caption}>{label ?? t('async.loading')}</Text>
-    </View>
+    <ThemeProvider theme={ADMIN_EMPTY_THEME}>
+      <SkeletonScreen
+        variant={variant}
+        screenName={screenName}
+        label={label ?? t('async.loading')}
+      />
+    </ThemeProvider>
   );
 }
 

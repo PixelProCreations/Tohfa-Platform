@@ -10,7 +10,6 @@
 
 import React, { useState } from 'react';
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -19,6 +18,8 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+
+import { AdminConfirmDialog } from '../../../components';
 
 import { ReportsScreen } from '../reports';
 import { FinanceFlow } from '../finance-expenses/FinanceFlow';
@@ -30,7 +31,7 @@ import type { WarehouseScreenBaseProps, WarehouseTab } from '../finance-expenses
 import { t } from '../../../i18n';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
 import { isMoreItemPermitted, MORE_OPTION_GROUPS, withFarmersRow } from './moreMenu';
-import { FarmersFlow } from '../../farmers/FarmersFlow';
+import { FarmerManagementFlow } from '../../farmers/FarmerManagementFlow';
 import { FarmersPeopleIcon } from '../../farmers/flow/FarmersEntryIcons';
 import { canOpenFarmers } from '../../farmers/flow/farmersFlowNav';
 import type { MoreOptionItem, OptionGroup } from './types';
@@ -453,6 +454,7 @@ export function MoreScreen({
   onLogout,
 }: MoreScreenProps) {
   const isMain = scope.warehouseId === undefined;
+  const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
   // Derived from scope, never hard-coded: Main spans every warehouse.
   const warehouseLabel = isMain ? t('more.scope.all') : scope.warehouseName ?? '';
   const roleTitle = isMain ? t('more.role.main') : t('more.role.sub');
@@ -610,21 +612,7 @@ export function MoreScreen({
   };
 
   const handleLogoutPress = () => {
-    Alert.alert(
-      t('more.logout.confirmTitle'),
-      t('more.logout.confirmMessage'),
-      [
-        { text: t('more.logout.cancel'), style: 'cancel' },
-        {
-          text: t('more.logout.confirm'),
-          style: 'destructive',
-          onPress: () => {
-            if (onLogout) onLogout();
-            else if (onBack) onBack();
-          },
-        },
-      ]
-    );
+    setShowLogoutConfirm(true);
   };
 
   const renderOptionIcon = (type: MoreOptionItem['iconType']) => {
@@ -774,7 +762,14 @@ export function MoreScreen({
   }
 
   if (showFarmersFlow && canOpenFarmers(can)) {
-    return <FarmersFlow can={can} warehouseId={scope.warehouseId} onBack={() => setShowFarmersFlow(false)} />;
+    return (
+      <FarmerManagementFlow
+        can={can}
+        role="MAIN_WH_ADMIN"
+        userScope={scope.warehouseId ? { warehouseId: scope.warehouseId } : undefined}
+        onBack={() => setShowFarmersFlow(false)}
+      />
+    );
   }
 
   if (showCustomersScreen) {
@@ -950,6 +945,22 @@ export function MoreScreen({
           <Text style={[styles.navLabel, styles.navLabelActive]}>{t('more.tab.more')}</Text>
         </TouchableOpacity>
       </View>
+
+      <AdminConfirmDialog
+        visible={showLogoutConfirm}
+        title={t('more.logout.confirmTitle')}
+        message={t('more.logout.confirmMessage')}
+        confirmLabel={t('more.logout.confirm')}
+        cancelLabel={t('more.logout.cancel')}
+        destructive
+        icon={<LogoutIcon color={adminColors.danger.text} size={20} />}
+        onConfirm={() => {
+          setShowLogoutConfirm(false);
+          if (onLogout) onLogout();
+          else if (onBack) onBack();
+        }}
+        onCancel={() => setShowLogoutConfirm(false)}
+      />
     </SafeAreaView>
   );
 }

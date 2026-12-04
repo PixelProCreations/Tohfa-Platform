@@ -42,14 +42,32 @@ vi.mock('react-native-svg', () => ({
 }));
 vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
 
-afterEach(() => vi.clearAllMocks());
+afterEach(() => {
+  vi.clearAllMocks();
+  vi.restoreAllMocks();
+});
 
+import { parseMoney } from '@tohfa/shared-types';
 import { Alert } from 'react-native';
+import * as approvalsApi from '../api/approvals';
+import * as auditLogApi from '../api/auditLog';
+import * as auditsApi from '../api/audits';
+import * as farmersApi from '../api/farmers';
+import * as financeApi from '../api/finance';
+import * as listingsApi from '../api/listings';
+import * as notificationsApi from '../api/notifications';
+import * as payoutsApi from '../api/payouts';
+import * as salesApi from '../api/sales';
+import * as tasksApi from '../api/tasks';
+import * as warehousesApi from '../api/warehouses';
+import * as warehouseTransfersApi from '../api/warehouseTransfers';
+import { OverviewApprovalCard } from '../components/OverviewSuperAdminCards';
 import { TohfaHomeScreen, type TohfaHomeScreenProps } from '../screens/tohfa-home/TohfaHomeScreen';
 import {
   TOHFA_HOME_CONTROLS,
   TOHFA_KPI_CARDS,
   TOHFA_QUICK_ACTIONS,
+  tohfaDateWindow,
   type TohfaHomeCallback,
   type TohfaHomeControl,
 } from '../screens/tohfa-home/tohfaHomeLogic';
@@ -166,10 +184,12 @@ describe('TohfaHomeScreen: figures', () => {
     expect(anonymous).not.toMatch(/Rajesh|Admin,|, Admin/);
   });
 
-  it("shows today's IST date from the clock, not a design date", () => {
+  it("shows today's IST date from the clock, not a design date, and switches greeting by IST hour", () => {
     const text = allText(mount({}));
     expect(text).toContain('11 Nov 2026');
     expect(text).toContain(CATALOGUE['tohfaHome.weekday.3']);
+    expect(allText(mount({ now: new Date('2026-11-11T08:30:00Z'), user: { fullName: 'Meena Raghavan' } }))).toContain('Good afternoon, Meena');
+    expect(allText(mount({ now: new Date('2026-11-11T13:30:00Z'), user: { fullName: 'Meena Raghavan' } }))).toContain('Good evening, Meena');
   });
 });
 
@@ -392,5 +412,219 @@ describe('tohfa home: source guard', () => {
     expect(screen).toMatch(/import \{[^}]*SafeAreaView[^}]*\} from '@tohfa\/mobile-ui'/);
     expect(screen).toMatch(/import \{[^}]*ScreenStatusBar[^}]*\} from '@tohfa\/mobile-ui'/);
     for (const f of FILES) expect(code(read(f)), f).not.toMatch(/import \{[^}]*\b(SafeAreaView|StatusBar)\b[^}]*\} from 'react-native'/);
+  });
+});
+
+async function flush() {
+  await act(async () => {
+    await Promise.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+  });
+}
+
+describe('TohfaHomeScreen: live backend wiring', () => {
+  function stubAllApis() {
+    const spies = {
+      notif: vi.spyOn(notificationsApi, 'listNotifications').mockResolvedValue({
+        items: [],
+        page: { nextCursor: null, hasMore: false },
+        unreadCount: 4,
+      }),
+      farmers: vi.spyOn(farmersApi, 'getFarmerSummary').mockResolvedValue({
+        totalFarmers: 42,
+        pendingApplications: 7,
+        activeFarmers: 35,
+        deactivatedFarmers: 2,
+        inactiveFarmers: 5,
+        expiredCertifications: 1,
+        activeSubscriptions: 20,
+        approvalInbox: 3,
+        zones: [],
+      }),
+      tasks: vi.spyOn(tasksApi, 'getTaskSummary').mockResolvedValue({ open: 5, byType: { ORDER_PACK: 5 } }),
+      listings: vi.spyOn(listingsApi, 'listAdminListings').mockResolvedValue({
+        items: [{ id: 'l1' } as never, { id: 'l2' } as never],
+        page: { nextCursor: null, hasMore: false },
+      }),
+      audits: vi.spyOn(auditsApi, 'listAudits').mockResolvedValue({
+        items: [{ id: 'a1' } as never, { id: 'a2' } as never, { id: 'a3' } as never],
+        page: { nextCursor: null, hasMore: false },
+      }),
+      warehouses: vi.spyOn(warehousesApi, 'listWarehouses').mockResolvedValue({
+        items: [
+          { id: 'wh-1', code: 'MWH-01', name: 'Ooty Central Hub', type: 'MAIN', city: 'Ooty', isActive: true, createdAt: '2026-01-01T00:00:00Z' },
+        ],
+        page: 1,
+        pageSize: 20,
+        total: 1,
+      }),
+      transfers: vi.spyOn(warehouseTransfersApi, 'listWarehouseTransfers').mockResolvedValue({
+        items: [
+          {
+            id: 'tr-1',
+            transferNumber: 'TRF-001',
+            fromWarehouseId: 'wh-1',
+            toWarehouseId: 'wh-2',
+            status: 'RECEIVED',
+            totalValue: parseMoney('1000.00'),
+            hasUnvaluedLines: false,
+            requiresApproval: false,
+            hasDiscrepancy: true,
+            vehicleNumber: null,
+            notes: null,
+            receiptNote: null,
+            cancelReason: null,
+            initiatedBy: 'u1',
+            approvedBy: null,
+            approvedAt: null,
+            dispatchedAt: null,
+            receivedBy: null,
+            receivedAt: null,
+            cancelledBy: null,
+            cancelledAt: null,
+            createdAt: '2026-11-10T10:00:00Z',
+            updatedAt: null,
+          },
+        ],
+        page: 1,
+        pageSize: 50,
+        total: 1,
+      }),
+      sales: vi.spyOn(salesApi, 'getSalesSummary').mockResolvedValue({
+        from: '2026-10-13',
+        to: '2026-11-11',
+        count: 18,
+        revenue: '45000.00',
+        byChannel: [{ channel: 'MARKET', count: 6, revenue: '12000.00' }],
+        byPaymentMethod: [],
+        needsAttention: { paymentPending: 0, stockIssues: 0, failedSales: 0, invoiceIssues: 0 },
+      }),
+      financeRev: vi.spyOn(financeApi, 'getFinanceRevenueReport').mockResolvedValue({
+        from: '2026-10-13',
+        to: '2026-11-11',
+        summary: { count: 24, total: '125000.00' },
+        byDay: [],
+        byChannel: [
+          { channel: 'ONLINE', count: 10, total: '50000.00' },
+          { channel: 'MARKET', count: 6, total: '25000.00' },
+          { channel: 'HORECA', count: 5, total: '30000.00' },
+          { channel: 'B2B', count: 3, total: '20000.00' },
+        ],
+        byPaymentMethod: [],
+      }),
+      payouts: vi.spyOn(payoutsApi, 'listPayouts').mockResolvedValue({
+        items: [{ id: 'p1' } as never, { id: 'p2' } as never],
+        nextCursor: null,
+        hasMore: false,
+      }),
+      approvals: vi.spyOn(approvalsApi, 'listApprovals').mockResolvedValue({
+        items: [
+          {
+            type: 'payout',
+            id: 'pay-9',
+            title: 'Payout Batch #9',
+            status: 'PENDING_APPROVAL',
+            submittedBy: 'Kiran',
+            submittedAt: '2026-11-10T10:00:00Z',
+            amount: '18500.00',
+          },
+        ],
+        totals: { payout: 1, listing: 0, application: 0, return: 0, expense: 0, document: 0 },
+      }),
+      auditLog: vi.spyOn(auditLogApi, 'listAuditLog').mockResolvedValue({
+        items: [
+          {
+            id: 'log-1',
+            actorId: 'u1',
+            actorType: 'USER',
+            actorRole: 'TOHFA_ADMIN',
+            action: 'payout.approved',
+            entityType: 'PAYOUT',
+            entityId: 'abcdef123456',
+            warehouseId: null,
+            outcome: 'ALLOWED',
+            before: null,
+            after: null,
+            changedFields: null,
+            correlationId: null,
+            ip: null,
+            at: '2026-11-11T04:00:00Z',
+          },
+        ],
+        page: { nextCursor: null, hasMore: false },
+      }),
+    };
+    return spies;
+  }
+
+  it('fires only RBAC-permitted endpoints', async () => {
+    const spies = stubAllApis();
+    const can: Can = (c) => c === 'farmer.profile.view_all';
+    const tree = mount({ can });
+    await flush();
+
+    expect(spies.farmers).toHaveBeenCalledTimes(1);
+    expect(spies.notif).not.toHaveBeenCalled();
+    expect(spies.sales).not.toHaveBeenCalled();
+    expect(spies.financeRev).not.toHaveBeenCalled();
+    expect(spies.payouts).not.toHaveBeenCalled();
+    expect(spies.approvals).not.toHaveBeenCalled();
+    expect(spies.warehouses).not.toHaveBeenCalled();
+    expect(kpiCard(tree, 'activeFarmers').props.value).toBe('35');
+  });
+
+  it('populates KPIs, summaries, attention cards, warehouses, and audit activity from APIs', async () => {
+    const spies = stubAllApis();
+    const cbs = allCallbacks();
+    const tree = mount({ can: allowAll, ...cbs });
+    await flush();
+
+    expect(byTestId(tree, 'home.header.unreadDot')).toHaveLength(1);
+    expect(kpiCard(tree, 'farmerApplications').props.value).toBe('7');
+    expect(kpiCard(tree, 'activeFarmers').props.value).toBe('35');
+    expect(kpiCard(tree, 'audits').props.value).toBe('3');
+    expect(kpiCard(tree, 'openExceptions').props.value).toBe('5');
+    expect(kpiCard(tree, 'openExceptions').props.tone).toBe('danger');
+    expect(kpiCard(tree, 'produceActivity').props.value).toBe('2');
+    expect(kpiCard(tree, 'salesOrders').props.value).toBe('18');
+    expect(kpiCard(tree, 'warehouseExceptions').props.value).toBe('1');
+    expect(kpiCard(tree, 'financeAttention').props.value).toBe('2');
+
+    const text = allText(tree);
+    expect(text).toContain('35 / 42');
+    expect(text).toContain('₹1,25,000');
+    expect(text).toContain('₹50,000');
+    expect(text).toContain('Ooty Central Hub');
+    expect(text).toContain('Payout approved');
+
+    const attentionCards = tree.root.findAllByType(OverviewApprovalCard);
+    expect(attentionCards).toHaveLength(1);
+    act(() => attentionCards[0]!.props.onPress());
+    expect(cbs.onOpenPayouts).toHaveBeenCalledTimes(1);
+
+    act(() => byTestId(tree, 'home.warehouse.card')[0]!.props.onPress());
+    expect(cbs.onOpenInventory).toHaveBeenCalledTimes(1);
+
+    // Changing date range updates the API query window.
+    act(() => byTestId(tree, 'home.dateRange.option.90d')[0]!.props.onPress());
+    await flush();
+    expect(spies.sales).toHaveBeenLastCalledWith(tohfaDateWindow('90d', NOW), expect.any(AbortSignal));
+    expect(spies.financeRev).toHaveBeenLastCalledWith(tohfaDateWindow('90d', NOW), expect.any(AbortSignal));
+  });
+
+  it('header search matches permitted quick actions and live items inside the header', async () => {
+    stubAllApis();
+    const cbs = allCallbacks();
+    const tree = mount({ can: allowAll, ...cbs });
+    await flush();
+
+    // Header search lives inside TohfaHomeHeader / AdminHomeBanner, not below greeting card.
+    const input = byTestId(tree, 'home.search.input')[0]!;
+    act(() => input.props.onChangeText('Ooty Central'));
+    expect(byTestId(tree, 'home.search.results')).toHaveLength(1);
+    act(() => byTestId(tree, 'home.search.result.wh-wh-1')[0]!.props.onPress());
+    expect(cbs.onOpenInventory).toHaveBeenCalledTimes(1);
+    expect(byTestId(tree, 'home.search.input')[0]!.props.value).toBe('');
   });
 });

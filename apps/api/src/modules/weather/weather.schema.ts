@@ -88,3 +88,41 @@ export const farmWeatherResponse = z.object({
   alerts: z.array(farmWeatherAlertResponse).default([]),
 });
 export type FarmWeatherResponse = z.infer<typeof farmWeatherResponse>;
+
+// ── Admin regional weather ──────────────────────────────────────────
+export const adminWeatherQuery = z.object({
+  latitude: z.coerce.number().min(-90).max(90),
+  longitude: z.coerce.number().min(-180).max(180),
+});
+
+export const adminWeatherCurrentResponse = z.object({
+  temperatureC: z.number(),
+  feelsLikeC: z.number(),
+  condition: z.enum(weatherConditions),
+  humidityPct: z.number().min(0).max(100),
+  windKph: z.number().min(0),
+  precipitationChancePct: z.number().min(0).max(100),
+});
+
+export const adminWeatherHourlyResponse = z.object({
+  at: z.string(),
+  temperatureC: z.number(),
+  condition: z.enum(weatherConditions),
+});
+
+export const adminWeatherDailyResponse = z.object({
+  date: z.string(),
+  minTempC: z.number(),
+  maxTempC: z.number(),
+  condition: z.enum(weatherConditions),
+  precipitationMm: z.number().min(0),
+});
+
+export const adminWeatherResponse = z.object({
+  provider: z.enum(weatherProviders),
+  observedAt: z.string(),
+  current: adminWeatherCurrentResponse,
+  hourly: z.array(adminWeatherHourlyResponse),
+  daily: z.array(adminWeatherDailyResponse),
+});
+export type AdminWeatherResponse = z.infer<typeof adminWeatherResponse>;

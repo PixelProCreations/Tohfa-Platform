@@ -8,7 +8,9 @@
  *   Sales revenue    GET /admin/finance/reports/revenue   finance.sales_income.view   last 30 IST days
  *   Expenses         GET /admin/finance/reports/expenses  finance.expense.log         last 30 IST days
  *   Outstanding dues GET /admin/payout-dues (totals)      payout.dues.view
- * Purchase value, pending payouts and awaiting-SA-approval have no source.
+ *   Purchase value   GET /admin/finance/summary           finance.dashboard.view      last 30 IST days
+ *   Pending payouts  GET /admin/finance/summary           finance.dashboard.view      last 30 IST days
+ * Awaiting-SA-approval has no source (needs approvals count API client).
  *
  * Payout card: the payout is the host's `awaitingPayout`, else the one waiting
  * longest for its second approval (GET /admin/payouts?status=PENDING_APPROVAL,
@@ -39,6 +41,7 @@ import { OverviewActionCard } from '../../components/OverviewSuperAdminCards';
 import { AdminStatusBadge } from '../../components/AdminStatusBadge';
 import { useAdminQuery } from '../../api/hooks';
 import { adminKeys } from '../../api/queryKeys';
+import { getFinanceSummary } from '../../api/finance';
 import { listPayoutDues } from '../../api/payoutDues';
 import { adminErrorKey } from '../../api/errors';
 import type { PayoutDto } from '../../api/payouts';
@@ -48,7 +51,7 @@ import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { istToday } from '../warehouse/finance-expenses/mappers';
 import { useFinanceReports } from '../warehouse/finance-expenses/useFinanceData';
-import { financeHubRange } from '../finance-hub/financeHubLogic';
+import { last30Range } from '../warehouse/finance-expenses/reportRanges';
 import { moneyText, paiseText } from './saOverviewFormat';
 
 /** A payout waiting on the Super Admin's second approval, as the host knows it. */
@@ -80,6 +83,7 @@ const CODES = {
   revenue: 'finance.sales_income.view',
   expenses: 'finance.expense.log',
   dues: 'payout.dues.view',
+  financeSummary: 'finance.dashboard.view',
   approvePayout: 'payout.approve_above_10k',
   viewPayouts: 'payout.view',
 } as const;
@@ -103,7 +107,7 @@ export function FinanceBusinessOverviewScreen({
   onRejectPayout,
 }: FinanceBusinessOverviewScreenProps) {
   const has = (code: string): boolean => typeof can === 'function' && can(code);
-  const range = useMemo(() => financeHubRange(istToday()), []);
+  const range = useMemo(() => last30Range(istToday()), []);
   const reports = useFinanceReports(undefined, range, { revenue: has(CODES.revenue), expenses: has(CODES.expenses) });
   const dues = useAdminQuery(
     adminKeys.scoped(MODULE, undefined, { resource: 'dues' }),
@@ -111,9 +115,20 @@ export function FinanceBusinessOverviewScreen({
     { enabled: has(CODES.dues) },
   );
 
+  const summaryEnabled = has(CODES.financeSummary);
+  const summary = useAdminQuery(
+    adminKeys.scoped(MODULE, undefined, { resource: 'summary', from: range.from, to: range.to }),
+    (signal) => getFinanceSummary({ from: range.from, to: range.to }, signal),
+    { enabled: summaryEnabled },
+  );
+
   const sales = reports.revenue.report ? paiseText(reports.revenue.report.totalPaise) : ADMIN_NO_VALUE;
   const expenses = reports.expenses.report ? paiseText(reports.expenses.report.totalPaise) : ADMIN_NO_VALUE;
   const outstanding = dues.data ? moneyText(dues.data.totals.totalDue) : ADMIN_NO_VALUE;
+  const purchaseValue = summary.data ? moneyText(summary.data.farmerPurchaseValue) : ADMIN_NO_VALUE;
+  const pendingPayoutsCount = summary.data?.pendingPayouts
+    ? `${summary.data.pendingPayouts.count}`
+    : ADMIN_NO_VALUE;
 
   const nav = (id: string): (() => void) | undefined => (onNavigateSubScreen ? () => onNavigateSubScreen(id) : undefined);
 
@@ -186,7 +201,7 @@ export function FinanceBusinessOverviewScreen({
         <OverviewCardsGrid style={styles.kpiGrid}>
           <OverviewDashboardCard
             title={t('saFinance.kpi.purchaseValue')}
-            value={ADMIN_NO_VALUE}
+            value={purchaseValue}
             titlePosition="top"
             onPress={nav('purchase_dues')}
           />
@@ -199,7 +214,7 @@ export function FinanceBusinessOverviewScreen({
           />
           <OverviewDashboardCard
             title={t('saFinance.kpi.pendingPayouts')}
-            value={ADMIN_NO_VALUE}
+            value={pendingPayoutsCount}
             titlePosition="top"
             onPress={nav('payout_processing')}
           />

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { requirePermission } from '../../rbac/requirePermission.js';
+import { counterOffersService } from './counter-offers.service.js';
 import {
   createListingBody,
   listListingsQuery,
@@ -36,6 +37,7 @@ listingsRouter.get(
   requireAuth,
   requirePermission('listing.view_own'),
   asyncHandler(async (req, res) => {
+    await counterOffersService.sweepExpiredOffers().catch(() => undefined);
     const query = listListingsQuery.parse(req.query);
     const result = await listingsService.listMyListings(req.actor!, req.scope!, query);
     res.json(result);

@@ -10,7 +10,7 @@ import {
   Platform,
   StatusBar,
 } from 'react-native';
-import { EmptyState } from '@tohfa/mobile-ui';
+import { EmptyState, SkeletonScreen } from '@tohfa/mobile-ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle } from 'react-native-svg';
 import {
@@ -236,7 +236,11 @@ export const CustomerHelpScreen: React.FC<CustomerHelpScreenProps> = ({
         </View>
 
         {query.isLoading ? (
-          <ActivityIndicator accessibilityLabel={t('customer.account.help.loadingA11y')} style={{ marginTop: 32 }} />
+          <SkeletonScreen
+            variant="list"
+            screenName="CustomerHelpScreen"
+            label={t('customer.account.help.loadingA11y')}
+          />
         ) : query.isError ? (
           <View style={{ alignItems: 'center', marginTop: 32, gap: 8 }} accessibilityRole="alert">
             <Text style={styles.answerText}>{mapProblem(query.error).message}</Text>

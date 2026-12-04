@@ -22,11 +22,15 @@ import {
   OverviewDashboardCard,
   OverviewSectionHeader,
 } from '../../components/OverviewDashboardCard';
-import { OverviewActionCard } from '../../components/OverviewSuperAdminCards';
+import { OverviewActionCard, OverviewApprovalCard, OverviewQueueCard } from '../../components/OverviewSuperAdminCards';
+import { AdminHomeBanner, type AdminHeaderSearchResult } from '../../components/AdminHomeBanner';
+import { AdminHomeHeroCard } from '../../components/AdminHomeHeroCard';
+import { useAdminWeather } from '../../api/weather';
 import {
   BellIcon,
   CalendarIcon,
   CashBillIcon,
+  ChevronRightIcon,
   EyeIcon,
   FairPriceIcon,
   FilterSlidersIcon,
@@ -40,7 +44,6 @@ import {
   PauseCircleIcon,
   PencilEditIcon,
   PieChartIcon,
-  RefreshIcon,
   ShieldIcon,
   StoreIcon,
   SwitchArrowsIcon,
@@ -56,16 +59,32 @@ import { getFarmerSummary } from '../../api/farmers';
 import { listCustomers } from '../../api/customers';
 import { listNotifications } from '../../api/notifications';
 import { useListingQueue } from '../../api/listingsHooks';
+import { listApprovals } from '../../api/approvals';
+import { listAuditLog } from '../../api/auditLog';
+import { listTasks } from '../../api/tasks';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { exactCount } from './audit-schedule/scheduleFormat';
 import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
 import {
+  SA_HOME_PREVIEW_LIMIT,
+  adminDayPhase,
+  adminGreetingKey,
+  adminPhaseBadge,
+  adminPhaseSubtitle,
+  adminWeatherDisplay,
   greetingNameText,
   lastUpdatedText,
+  saHomeActivityItems,
+  saHomeApprovalItems,
   saHomeKpiValues,
+  saHomeWorkItems,
   unreadBadgeText,
+  type AdminWeatherDisplay,
   type MeStatus,
+  type SaHomeActivityItem,
+  type SaHomeApprovalItem,
   type SaHomeKpiValues,
+  type SaHomeWorkItem,
 } from './superAdminHomeFigures';
 import type { WarehouseScope } from '../warehouse';
 import { SuperAdminMoreScreen } from './SuperAdminMoreScreen';
@@ -83,7 +102,7 @@ import { FinanceBusinessOverviewScreen } from './FinanceBusinessOverviewScreen';
 import { NotificationsFlow } from '../warehouse/notifications/NotificationsFlow';
 import { PricingFlow } from '../pricing/PricingFlow';
 import { ProduceControlFlow } from '../produce';
-import { PurchaseOrdersFlow } from '../purchase-orders/PurchaseOrdersFlow';
+import { PurchaseSalesOrdersScreen } from '../sales/PurchaseSalesOrdersScreen';
 import { CustomersManagementFlow } from '../customers-management';
 import { OrdersFlow } from '../warehouse/orders/OrdersFlow';
 import { StaffFlow } from '../warehouse/staff-attendance/StaffFlow';
@@ -99,13 +118,16 @@ import { AdminActivityLogsScreen } from './AdminActivityLogsScreen';
 import { AdminRequestsApprovalScreen } from './AdminRequestsApprovalScreen';
 import { ApprovalsInboxScreen } from './ApprovalsInboxScreen';
 import { ApprovalDetailPayoutScreen } from './ApprovalDetailPayoutScreen';
-import { AdminWorkQueueScreen } from './AdminWorkQueueScreen';
+import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
 import { AlertThresholdsScreen } from './AlertThresholdsScreen';
 import { ComplianceTierThresholdsScreen, type AlertThresholdData } from './ComplianceTierThresholdsScreen';
 import { BulkPriceUpdateScreen } from './BulkPriceUpdateScreen';
 import { FairPriceCeilingScreen } from './FairPriceCeilingScreen';
 import { RetailPricingScreen } from './RetailPricingScreen';
 import { ScheduleMarketOpenCloseScreen } from './ScheduleMarketOpenCloseScreen';
+import { UpdateFairPriceScreen, type FairPriceSelection } from './UpdateFairPriceScreen';
+import { EditRetailPriceScreen } from '../pricing/overview/EditRetailPriceScreen';
+import type { RetailPriceRowView } from '../../api/pricingTypes';
 import { TransfersFlow } from '../warehouse/transfers/TransfersFlow';
 import {
   AdminReportsMainScreen,
@@ -129,6 +151,13 @@ const SUPER_ADMIN_WAREHOUSE_OPTIONS: readonly WarehouseScope[] = [
   { warehouseId: 'WH-KOT', warehouseName: 'Kotagiri (WH-SUB2)' },
   { warehouseId: 'WH-GUD', warehouseName: 'Gudalur Market (WH-SUB3)' },
 ];
+
+const WEATHER_HUB_COORDS = [
+  { id: 'WH-MAIN', label: 'Ooty Hub', latitude: 11.4102, longitude: 76.695 },
+  { id: 'WH-COON', label: 'Coonoor Hub', latitude: 11.353, longitude: 76.7959 },
+  { id: 'WH-KOT', label: 'Kotagiri Hub', latitude: 11.4218, longitude: 76.8617 },
+  { id: 'WH-GUD', label: 'Gudalur Hub', latitude: 11.503, longitude: 76.4917 },
+] as const;
 
 export type SuperAdminTab = 'Overview' | 'Farmers' | 'Warehouse' | 'Finance' | 'Menu';
 
@@ -223,9 +252,14 @@ export function SuperAdminDashboardScreen({
     | 'payment_methods'
     | 'finance_business_overview'
     | 'bulk_price_update'
+    | 'update_fair_price'
+    | 'edit_retail_price'
     | 'compliance_tier_thresholds'
     | null
   >(null);
+
+  const [selectedFairPrice, setSelectedFairPrice] = useState<FairPriceSelection | undefined>(undefined);
+  const [selectedRetailRow, setSelectedRetailRow] = useState<RetailPriceRowView | undefined>(undefined);
 
   const [selectedAdminToEdit, setSelectedAdminToEdit] = useState<AdminAccountData | null>(null);
   const [selectedAdminProfile, setSelectedAdminProfile] = useState<AdminAccountData | null>(null);
@@ -290,6 +324,101 @@ export function SuperAdminDashboardScreen({
     () => ({ warehouseId: undefined, warehouseName: t('profile.scope.allWarehouses') }),
     [],
   );
+  const [headerSearchQuery, setHeaderSearchQuery] = useState('');
+
+  const saSearchResults = useMemo<AdminHeaderSearchResult[]>(() => {
+    const q = headerSearchQuery.trim().toLowerCase();
+    if (!q) return [];
+    const results: AdminHeaderSearchResult[] = [];
+    const shortcuts: Array<{ id: string; title: string; open: () => void }> = [
+      { id: 'pricing-flow', title: 'Market & Pricing', open: () => setActiveSubScreen('pricing_flow') },
+      { id: 'fair-prices', title: 'Fair Prices', open: () => setActiveSubScreen('fair_price_ceiling') },
+      { id: 'retail-prices', title: 'Manage Retail Prices', open: () => setActiveSubScreen('retail_pricing') },
+      { id: 'approval-inbox', title: 'Approval Inbox', open: () => setActiveSubScreen('approval_inbox') },
+      { id: 'work-queue', title: 'Work Queue', open: () => setActiveSubScreen('work_queue') },
+      { id: 'transfers', title: 'Manage Transfers', open: () => setActiveSubScreen('transfers_flow') },
+      { id: 'allocation', title: 'Configure Allocation', open: () => setActiveSubScreen('allocation') },
+      { id: 'create-admin', title: 'Create Admin', open: () => setActiveSubScreen('create_admin') },
+      { id: 'manage-admins', title: 'Manage Admins', open: () => setActiveSubScreen('manage_admins') },
+      { id: 'alert-thresholds', title: 'Alert Thresholds', open: () => setActiveSubScreen('alert_thresholds') },
+      { id: 'audits', title: 'Audit Management', open: () => setActiveSubScreen('audit_management') },
+      { id: 'produce', title: 'Produce & Crop Data', open: () => setActiveSubScreen('produce_control') },
+      { id: 'customers', title: 'Customers', open: () => setActiveSubScreen('customers') },
+      { id: 'payouts', title: 'Payouts', open: () => setActiveSubScreen('payout_processing') },
+      { id: 'reports', title: 'Reports & Analytics', open: () => setActiveSubScreen('reports_main') },
+      { id: 'recent-activity', title: 'Recent Activity', open: () => setActiveSubScreen('admin_activity') },
+      {
+        id: 'farmers-tab',
+        title: 'Farmers',
+        open: () => {
+          setFarmerInitialTab('farmers');
+          setFarmerSubView('overview');
+          setActiveTab('Farmers');
+        },
+      },
+      {
+        id: 'warehouse-tab',
+        title: 'Warehouse',
+        open: () => {
+          setWarehouseModule('admin');
+          setActiveTab('Warehouse');
+        },
+      },
+    ];
+    for (const s of shortcuts) {
+      if (s.title.toLowerCase().includes(q)) {
+        results.push({
+          id: s.id,
+          title: s.title,
+          subtitle: t('homeDashboards.sa.search.section'),
+          onPress: () => {
+            setHeaderSearchQuery('');
+            s.open();
+          },
+        });
+      }
+    }
+    for (const wq of home.workQueue) {
+      if (wq.title.toLowerCase().includes(q) || wq.meta.toLowerCase().includes(q)) {
+        results.push({
+          id: `wq-${wq.itemKey}`,
+          title: wq.title,
+          subtitle: `${t('homeDashboards.sa.search.workQueue')} · ${wq.meta}`,
+          onPress: () => {
+            setHeaderSearchQuery('');
+            setActiveSubScreen('work_queue');
+          },
+        });
+      }
+    }
+    for (const ap of home.approvals) {
+      if (ap.title.toLowerCase().includes(q) || ap.category.toLowerCase().includes(q) || ap.meta.toLowerCase().includes(q)) {
+        results.push({
+          id: `ap-${ap.type}-${ap.id}`,
+          title: ap.title,
+          subtitle: `${t('homeDashboards.sa.search.approval')} · ${ap.category}`,
+          onPress: () => {
+            setHeaderSearchQuery('');
+            setActiveSubScreen('approval_inbox');
+          },
+        });
+      }
+    }
+    for (const actItem of home.recentActivity) {
+      if (actItem.title.toLowerCase().includes(q) || actItem.meta.toLowerCase().includes(q)) {
+        results.push({
+          id: `act-${actItem.id}`,
+          title: actItem.title,
+          subtitle: `${t('homeDashboards.sa.search.activity')} · ${actItem.meta}`,
+          onPress: () => {
+            setHeaderSearchQuery('');
+            setActiveSubScreen('admin_activity');
+          },
+        });
+      }
+    }
+    return results;
+  }, [headerSearchQuery, home.workQueue, home.approvals, home.recentActivity]);
 
   // ─── Active Sub-Screens Rendering ───────────────────────────────────────────
 
@@ -304,7 +433,13 @@ export function SuperAdminDashboardScreen({
   }
 
   if (activeSubScreen === 'pricing_flow') {
-    return <PricingFlow can={activeCan} onBack={() => setActiveSubScreen(null)} />;
+    return (
+      <PricingFlow
+        can={activeCan}
+        onBack={() => setActiveSubScreen(null)}
+        onNavigateToListingApproval={() => setActiveSubScreen('work_queue')}
+      />
+    );
   }
 
   if (activeSubScreen === 'community') {
@@ -324,7 +459,7 @@ export function SuperAdminDashboardScreen({
   }
 
   if (activeSubScreen === 'purchase_orders') {
-    return <PurchaseOrdersFlow can={activeCan} initialView="dual" onBack={() => setActiveSubScreen(null)} />;
+    return <PurchaseSalesOrdersScreen can={activeCan} onBack={() => setActiveSubScreen(null)} />;
   }
 
   if (activeSubScreen === 'audit_management') {
@@ -560,20 +695,12 @@ export function SuperAdminDashboardScreen({
 
   if (activeSubScreen === 'work_queue') {
     return (
-      <AdminWorkQueueScreen
+      <WorkQueueScreen
         can={adminCan}
-        role="SUPER_ADMIN"
         onBack={() => setActiveSubScreen(null)}
-        onReviewException={() => setActiveSubScreen('purchase_orders')}
-        onReviewApplication={() => {
-          setFarmerInitialTab('applications');
-          setFarmerSubView('applications');
-          setActiveTab('Farmers');
-          setActiveSubScreen(null);
-        }}
-        onViewAudit={() => {
-          setActiveSubScreen('audit_management');
-        }}
+        onOpenOrders={() => setActiveSubScreen('orders')}
+        onOpenReceiving={() => setActiveSubScreen('purchase_orders')}
+        onOpenReturns={() => setActiveSubScreen('finance_flow')}
       />
     );
   }
@@ -614,6 +741,21 @@ export function SuperAdminDashboardScreen({
         onNavigateToRetailPricing={() => setActiveSubScreen('retail_pricing')}
         onNavigateToHistory={() => setActiveSubScreen('pricing_flow')}
         onBulkUpdate={() => setActiveSubScreen('bulk_price_update')}
+        onUpdatePrice={(selection) => {
+          setSelectedFairPrice(selection && 'cropId' in selection ? selection : undefined);
+          setActiveSubScreen('update_fair_price');
+        }}
+      />
+    );
+  }
+
+  if (activeSubScreen === 'update_fair_price') {
+    return (
+      <UpdateFairPriceScreen
+        can={adminCan}
+        selection={selectedFairPrice}
+        onBack={() => setActiveSubScreen('fair_price_ceiling')}
+        onSaved={() => setActiveSubScreen('fair_price_ceiling')}
       />
     );
   }
@@ -633,6 +775,25 @@ export function SuperAdminDashboardScreen({
       <RetailPricingScreen
         can={adminCan}
         onBack={() => setActiveSubScreen(null)}
+        onEditRetailPrice={(row) => {
+          setSelectedRetailRow(row);
+          setActiveSubScreen('edit_retail_price');
+        }}
+        onCreateRetailPrice={() => {
+          setSelectedRetailRow(undefined);
+          setActiveSubScreen('edit_retail_price');
+        }}
+      />
+    );
+  }
+
+  if (activeSubScreen === 'edit_retail_price') {
+    return (
+      <EditRetailPriceScreen
+        can={adminCan}
+        row={selectedRetailRow}
+        onBack={() => setActiveSubScreen('retail_pricing')}
+        onSaveSuccess={() => setActiveSubScreen('retail_pricing')}
       />
     );
   }
@@ -912,36 +1073,31 @@ export function SuperAdminDashboardScreen({
             setProfileInitialScreen('UserProfile');
             setActiveSubScreen('settings');
           },
+          headerSearchQuery,
+          setHeaderSearchQuery,
+          saSearchResults,
         )}
 
         <View style={styles.mainContent}>
-          {/* 1. Floating Operational Summary Card */}
-          <View style={styles.greetingCard}>
-            <View style={styles.greetingTopRow}>
-              <Text style={styles.greetingTitle} numberOfLines={1}>
-                {t('homeDashboards.sa.greeting', { name: greetingNameText(user?.fullName, meStatus) })}
-              </Text>
-              <View style={styles.roleBadgePill}>
-                <Text style={styles.roleBadgeText}>SUPER Admin</Text>
-              </View>
-            </View>
-
-            <Text style={styles.greetingSubTitle}>Today’s operational summary</Text>
-            <Text style={styles.greetingDateStamp}>{tohfaDateStamp(new Date())}</Text>
-
-            <View style={styles.greetingBottomRow}>
-              <Text style={styles.lastUpdatedText}>{home.lastUpdated}</Text>
-              <TouchableOpacity
-                style={styles.refreshButton}
-                onPress={home.refresh}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityLabel={t('homeDashboards.sa.refresh')}
-              >
-                <RefreshIcon size={16} color={adminColors.brandDeep} />
-              </TouchableOpacity>
-            </View>
-          </View>
+          {/* 1. Operational Hero & Live Weather Card */}
+          <AdminHomeHeroCard
+            phase={adminDayPhase(new Date())}
+            phaseLabel={adminPhaseBadge(new Date())}
+            greeting={t(adminGreetingKey(new Date()), { name: greetingNameText(user?.fullName, meStatus) })}
+            subtitle={adminPhaseSubtitle(new Date())}
+            weather={home.weather}
+            hubs={home.weatherHubs}
+            activeHubId={home.activeWeatherHubId}
+            onSelectHub={home.onSelectWeatherHub}
+            onRefreshWeather={home.refreshWeather}
+            isWeatherRefreshing={home.isWeatherLoading}
+            lastUpdatedText={home.lastUpdated}
+            onRefresh={home.refresh}
+            isRefreshing={home.isWeatherLoading}
+            refreshAccessibilityLabel={t('homeDashboards.sa.refresh')}
+            refreshTestID="superAdminDashboard.refresh"
+            weatherTestID="superAdminDashboard.weatherStrip"
+          />
 
           {/* ─── Platform KPIs (8 Cards) ─── */}
           <OverviewCardsGrid style={styles.kpiGrid}>
@@ -1153,13 +1309,41 @@ export function SuperAdminDashboardScreen({
           </OverviewCardsGrid>
 
           {/* ─── Work Queue ─── */}
-          <OverviewSectionHeader title={t('superAdminDashboard.section.workQueue')} />
-          {/* The design's three rows were fixtures (a payout, an application and
-              an audit). The live queue is the Work Queue screen; this preview
-              has no read of its own yet, so it says so. */}
-          <View style={styles.activityCard}>
-            <Text style={styles.activityTime}>{t('homeDashboards.sa.workQueue.notLoaded')}</Text>
-          </View>
+          <OverviewSectionHeader
+            title={t('superAdminDashboard.section.workQueue')}
+            actionLabel="View All"
+            onAction={() => setActiveSubScreen('work_queue')}
+          />
+          {home.workQueue.length > 0 ? (
+            <View style={styles.workQueueList} testID="superAdminDashboard.workQueueList">
+              {home.workQueue.map((item) => (
+                <OverviewQueueCard
+                  key={item.itemKey}
+                  title={item.title}
+                  badgeLabel={item.badgeLabel}
+                  badgeStatus={item.badgeStatus}
+                  accentTone={item.accentTone}
+                  meta={item.meta}
+                  viewDetailsLabel={t('superAdminDashboard.viewDetails')}
+                  onPress={() => setActiveSubScreen('work_queue')}
+                />
+              ))}
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.fullActionBoxCard}
+              onPress={() => setActiveSubScreen('work_queue')}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              testID="superAdminDashboard.workQueueCard"
+            >
+              <View style={styles.fullActionIconBox}>
+                <ClipboardListIcon size={18} color={adminColors.brand} />
+              </View>
+              <Text style={styles.fullActionText}>{t('homeDashboards.sa.workQueue.notLoaded')}</Text>
+              <ChevronRightIcon size={18} color={adminColors.brandDeep} />
+            </TouchableOpacity>
+          )}
 
           {/* ─── Approval Inbox ─── */}
           <OverviewSectionHeader
@@ -1167,17 +1351,79 @@ export function SuperAdminDashboardScreen({
             actionLabel="View All"
             onAction={() => setActiveSubScreen('approval_inbox')}
           />
-          {/* The design's rows were fixtures; the live list is the Approval Inbox. */}
-          <View style={styles.activityCard}>
-            <Text style={styles.activityTime}>{t('homeDashboards.sa.approvalInbox.notLoaded')}</Text>
-          </View>
+          {home.approvals.length > 0 ? (
+            <View style={styles.approvalInboxList} testID="superAdminDashboard.approvalInboxList">
+              {home.approvals.map((item) => (
+                <OverviewApprovalCard
+                  key={`${item.type}-${item.id}`}
+                  category={item.category}
+                  title={item.title}
+                  meta={item.meta}
+                  badgeLabel={item.badgeLabel}
+                  statusTone={item.statusTone}
+                  onPress={() => setActiveSubScreen('approval_inbox')}
+                />
+              ))}
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={styles.fullActionBoxCard}
+              onPress={() => setActiveSubScreen('approval_inbox')}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              testID="superAdminDashboard.approvalInboxCard"
+            >
+              <View style={styles.fullActionIconBox}>
+                <InboxTrayIcon size={18} color={adminColors.brand} />
+              </View>
+              <Text style={styles.fullActionText}>{t('homeDashboards.sa.approvalInbox.notLoaded')}</Text>
+              <ChevronRightIcon size={18} color={adminColors.brandDeep} />
+            </TouchableOpacity>
+          )}
 
           {/* ─── Recent Activity ─── */}
-          <OverviewSectionHeader title={t('superAdminDashboard.section.recentActivity')} />
-          <View style={styles.activityCard}>
-            {/* The design's three rows were fixtures; no activity feed is read here yet. */}
-            <Text style={styles.activityTime}>{t('homeDashboards.sa.activity.notLoaded')}</Text>
-          </View>
+          <OverviewSectionHeader
+            title={t('superAdminDashboard.section.recentActivity')}
+            actionLabel="View All"
+            onAction={() => setActiveSubScreen('admin_activity')}
+          />
+          {home.recentActivity.length > 0 ? (
+            <TouchableOpacity
+              style={styles.activityCard}
+              onPress={() => setActiveSubScreen('admin_activity')}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              testID="superAdminDashboard.recentActivityList"
+            >
+              {home.recentActivity.map((item) => (
+                <View key={item.id} style={styles.activityItemRow} testID={`superAdminDashboard.activityRow.${item.id}`}>
+                  <View style={styles.activityDot} />
+                  <View style={styles.activityTextCol}>
+                    <Text style={styles.activityTitle} numberOfLines={1}>
+                      {item.title}
+                    </Text>
+                    <Text style={styles.activityTime} numberOfLines={1}>
+                      {item.meta}
+                    </Text>
+                  </View>
+                </View>
+              ))}
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={styles.fullActionBoxCard}
+              onPress={() => setActiveSubScreen('admin_activity')}
+              activeOpacity={0.75}
+              accessibilityRole="button"
+              testID="superAdminDashboard.recentActivityCard"
+            >
+              <View style={styles.fullActionIconBox}>
+                <BellIcon size={18} color={adminColors.brand} />
+              </View>
+              <Text style={styles.fullActionText}>{t('homeDashboards.sa.activity.notLoaded')}</Text>
+              <ChevronRightIcon size={18} color={adminColors.brandDeep} />
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
 
@@ -1287,6 +1533,15 @@ interface SuperAdminHomeData {
   kpis: SaHomeKpiValues;
   lastUpdated: string;
   unreadBadge: string | null;
+  workQueue: SaHomeWorkItem[];
+  approvals: SaHomeApprovalItem[];
+  recentActivity: SaHomeActivityItem[];
+  weather: AdminWeatherDisplay;
+  weatherHubs: readonly { id: string; label: string }[];
+  activeWeatherHubId: string;
+  onSelectWeatherHub: (hubId: string) => void;
+  refreshWeather: () => void;
+  isWeatherLoading: boolean;
   refresh: () => void;
 }
 
@@ -1301,6 +1556,9 @@ function useSuperAdminHomeData(can: Can): SuperAdminHomeData {
   const customersAllowed = can('customer.list.view');
   const listingsAllowed = can('listing.queue.view_pending');
   const unreadAllowed = can('notification.own.view');
+  const tasksAllowed = can('task.own.view');
+  const approvalsAllowed = can('admin.approvals.view');
+  const auditAllowed = can('auditlog.view');
 
   // Same key as farmerHooks.useFarmerSummary(undefined), so the cache is shared.
   const summary = useAdminQuery(['admin', 'farmers', 'summary', 'all'], (signal) => getFarmerSummary(signal), {
@@ -1317,26 +1575,66 @@ function useSuperAdminHomeData(can: Can): SuperAdminHomeData {
     (signal) => listNotifications({ limit: 1, unreadOnly: true }, signal),
     { enabled: unreadAllowed },
   );
+  const workQueueQuery = useAdminQuery(
+    adminKeys.scoped('tasks', undefined, { view: 'saHome', state: 'open', limit: SA_HOME_PREVIEW_LIMIT }),
+    (signal) => listTasks({ state: 'open', limit: SA_HOME_PREVIEW_LIMIT }, signal),
+    { enabled: tasksAllowed },
+  );
+  const approvalsQuery = useAdminQuery(
+    adminKeys.scoped('approvals', undefined, { view: 'saHome', status: 'pending', limit: SA_HOME_PREVIEW_LIMIT }),
+    (signal) => listApprovals({ status: 'pending', limit: SA_HOME_PREVIEW_LIMIT }, signal),
+    { enabled: approvalsAllowed },
+  );
+  const activityQuery = useAdminQuery(
+    adminKeys.scoped('auditLog', undefined, { view: 'saHome', limit: SA_HOME_PREVIEW_LIMIT }),
+    (signal) => listAuditLog({ limit: SA_HOME_PREVIEW_LIMIT }, signal),
+    { enabled: auditAllowed },
+  );
+  const [weatherHubId, setWeatherHubId] = useState<string>(WEATHER_HUB_COORDS[0].id);
+  const activeHub = WEATHER_HUB_COORDS.find((h) => h.id === weatherHubId) ?? WEATHER_HUB_COORDS[0];
+  const weatherQuery = useAdminWeather({ latitude: activeHub.latitude, longitude: activeHub.longitude });
 
   const summaryOk = summaryAllowed && summary.status === 'success';
   const customersOk = customersAllowed && customers.status === 'success';
+  const tasksOk = tasksAllowed && workQueueQuery.status === 'success';
+  const approvalsOk = approvalsAllowed && approvalsQuery.status === 'success';
+  const auditOk = auditAllowed && activityQuery.status === 'success';
   const kpis = saHomeKpiValues({
     farmerSummary: summaryOk ? summary.data : undefined,
     customerTotal: customersOk ? customers.data.summary.total : undefined,
     pendingListings: listingsAllowed ? exactCount(listings) : null,
   });
-  const updatedAt = [summaryOk ? summary.dataUpdatedAt : 0, customersOk ? customers.dataUpdatedAt : 0];
+  const updatedAt = [
+    summaryOk ? summary.dataUpdatedAt : 0,
+    customersOk ? customers.dataUpdatedAt : 0,
+    tasksOk ? workQueueQuery.dataUpdatedAt : 0,
+    approvalsOk ? approvalsQuery.dataUpdatedAt : 0,
+    auditOk ? activityQuery.dataUpdatedAt : 0,
+  ];
 
   return {
     kpis,
     lastUpdated: lastUpdatedText(updatedAt),
     unreadBadge: unreadAllowed && unread.status === 'success' ? unreadBadgeText(unread.data.unreadCount) : null,
+    workQueue: tasksOk ? saHomeWorkItems(workQueueQuery.data.items) : [],
+    approvals: approvalsOk ? saHomeApprovalItems(approvalsQuery.data.items) : [],
+    recentActivity: auditOk ? saHomeActivityItems(activityQuery.data.items) : [],
+    weather: adminWeatherDisplay(weatherQuery.weather, activeHub.label),
+    weatherHubs: WEATHER_HUB_COORDS,
+    activeWeatherHubId: activeHub.id,
+    onSelectWeatherHub: setWeatherHubId,
+    refreshWeather: weatherQuery.refresh,
+    isWeatherLoading: weatherQuery.isLoading,
     // refetch() ignores `enabled`, so only the permitted reads are refetched.
     refresh: () => {
       if (summaryAllowed) void summary.refetch();
       if (customersAllowed) void customers.refetch();
       if (listingsAllowed) listings.refresh();
       if (unreadAllowed) void unread.refetch();
+      if (tasksAllowed) void workQueueQuery.refetch();
+      if (approvalsAllowed) void approvalsQuery.refetch();
+      if (auditAllowed) void activityQuery.refetch();
+      weatherQuery.refresh();
     },
   };
 }
@@ -1349,45 +1647,26 @@ function renderHeader(
   unreadBadge: string | null,
   onNavigateNotifications: () => void,
   onNavigateProfile: () => void,
+  searchQuery?: string,
+  onChangeSearchQuery?: (next: string) => void,
+  searchResults?: readonly AdminHeaderSearchResult[],
 ) {
   return (
-    <View style={styles.header}>
-      <View style={styles.headerTopRow}>
-        <View style={styles.headerLeftCol}>
-          <View style={styles.headerBrandTitleRow}>
-            <ShieldIcon size={20} color={adminColors.onBrand} />
-            <Text style={styles.headerBrandText}>{titleText}</Text>
-          </View>
-          <Text style={styles.headerDateText}>{dateStamp}</Text>
-        </View>
-
-        <View style={styles.headerIconsRow}>
-          <TouchableOpacity
-            style={styles.headerIconButton}
-            onPress={onNavigateNotifications}
-            activeOpacity={0.8}
-            accessibilityLabel="Notifications"
-          >
-            <BellIcon size={20} color={adminColors.onBrand} />
-            {/* The server's unread total; no badge when nothing is unread or it is unknown. */}
-            {unreadBadge !== null ? (
-              <View style={styles.notificationDot}>
-                <Text style={styles.notificationDotText}>{unreadBadge}</Text>
-              </View>
-            ) : null}
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.headerIconButton}
-            onPress={onNavigateProfile}
-            activeOpacity={0.8}
-            accessibilityLabel="Profile"
-          >
-            <UserAvatarIcon size={20} color={adminColors.onBrand} />
-          </TouchableOpacity>
-        </View>
-      </View>
-    </View>
+    <AdminHomeBanner
+      title={titleText}
+      dateText={dateStamp}
+      icon={<ShieldIcon size={20} color={adminColors.onBrand} />}
+      unreadBadgeText={unreadBadge}
+      onPressNotifications={onNavigateNotifications}
+      onPressProfile={onNavigateProfile}
+      notificationsAccessibilityLabel="Notifications"
+      profileAccessibilityLabel="Profile"
+      searchQuery={searchQuery}
+      onChangeSearchQuery={onChangeSearchQuery}
+      searchPlaceholder={onChangeSearchQuery ? t('homeDashboards.sa.searchPlaceholder') : undefined}
+      searchTestID="superAdminDashboard.header.searchInput"
+      searchResults={searchResults}
+    />
   );
 }
 
@@ -1861,6 +2140,32 @@ const styles = StyleSheet.create({
     borderColor: adminColors.border,
     marginBottom: adminSpacing.md,
     ...adminShadow.sm,
+  },
+  fullActionBoxCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.md,
+    paddingVertical: adminSpacing.md,
+    paddingHorizontal: adminSpacing.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    marginBottom: adminSpacing.md,
+    gap: adminSpacing.sm,
+    ...adminShadow.sm,
+  },
+  fullActionIconBox: {
+    width: 36,
+    height: 36,
+    borderRadius: adminRadius.sm,
+    backgroundColor: adminColors.brandTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fullActionText: {
+    flex: 1,
+    ...adminType.body,
+    color: adminColors.ink,
   },
   activityItemRow: {
     flexDirection: 'row',

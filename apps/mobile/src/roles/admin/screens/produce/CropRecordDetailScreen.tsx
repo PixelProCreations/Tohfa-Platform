@@ -9,6 +9,7 @@ import {
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import {
   adminColors,
+  adminOverlay,
   adminRadius,
   adminShadow,
   adminSpacing,
@@ -32,6 +33,7 @@ export interface CropRecordData {
   plantingDate?: string | undefined;
   expectedHarvest?: string | undefined;
   stage?: string | undefined;
+  lastUpdated?: string | undefined;
 }
 
 export interface CropRecordDetailScreenProps {
@@ -58,6 +60,7 @@ export function CropRecordDetailScreen({
   const plantingDate = record?.plantingDate || ADMIN_NO_VALUE;
   const expectedHarvest = record?.expectedHarvest || ADMIN_NO_VALUE;
   const stage = record?.stage || ADMIN_NO_VALUE;
+  const lastUpdated = record?.lastUpdated || ADMIN_NO_VALUE;
 
   return (
     <View style={styles.root}>
@@ -127,7 +130,7 @@ export function CropRecordDetailScreen({
 
           <View style={styles.detailRow}>
             <Text style={styles.detailRowLabel}>Last updated</Text>
-            <Text style={styles.detailRowValue}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.detailRowValue}>{lastUpdated}</Text>
           </View>
 
           <Text style={styles.detailFootnote}>
@@ -155,7 +158,7 @@ export function CropRecordDetailScreen({
               <CheckCircleIcon size={18} />
               <Text style={styles.stageNameText}>1 · Land preparation</Text>
             </View>
-            <Text style={styles.stageDateText}>26 Feb 2025</Text>
+            <Text style={styles.stageDateText}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.stageDottedDivider} />
 
@@ -164,7 +167,7 @@ export function CropRecordDetailScreen({
               <CheckCircleIcon size={18} />
               <Text style={styles.stageNameText}>2 · Planting</Text>
             </View>
-            <Text style={styles.stageDateText}>5 Mar 2025</Text>
+            <Text style={styles.stageDateText}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.stageDottedDivider} />
 
@@ -173,7 +176,7 @@ export function CropRecordDetailScreen({
               <CheckCircleIcon size={18} />
               <Text style={styles.stageNameText}>3 · Germination</Text>
             </View>
-            <Text style={styles.stageDateText}>23 Mar 2025</Text>
+            <Text style={styles.stageDateText}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.stageDottedDivider} />
 
@@ -182,7 +185,7 @@ export function CropRecordDetailScreen({
               <CheckCircleIcon size={18} />
               <Text style={styles.stageNameText}>4 · Vegetative growth</Text>
             </View>
-            <Text style={styles.stageDateText}>10 Apr 2025</Text>
+            <Text style={styles.stageDateText}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.stageDottedDivider} />
 
@@ -191,7 +194,7 @@ export function CropRecordDetailScreen({
               <CheckCircleIcon size={18} />
               <Text style={styles.stageNameText}>5 · Flowering</Text>
             </View>
-            <Text style={styles.stageDateText}>28 Apr 2025</Text>
+            <Text style={styles.stageDateText}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.stageDottedDivider} />
 
@@ -200,7 +203,7 @@ export function CropRecordDetailScreen({
               <CheckCircleIcon size={18} />
               <Text style={styles.stageNameText}>6 · Crop development</Text>
             </View>
-            <Text style={styles.stageDateText}>16 May 2025</Text>
+            <Text style={styles.stageDateText}>{ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.stageDottedDivider} />
 
@@ -211,7 +214,7 @@ export function CropRecordDetailScreen({
                 7 · Harvest (current)
               </Text>
             </View>
-            <Text style={[styles.stageDateText, styles.stageDateTextCurrent]}>3 Jun 2025</Text>
+            <Text style={[styles.stageDateText, styles.stageDateTextCurrent]}>{ADMIN_NO_VALUE}</Text>
           </View>
         </View>
 
@@ -263,14 +266,19 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    letterSpacing: -0.3,
     color: adminColors.onBrand,
   },
   headerSubtitle: {
-    ...adminType.caption,
-    color: adminColors.onBrand,
-    opacity: 0.9,
-    marginTop: adminSpacing.xs / 2,
-    paddingLeft: adminSpacing.xxl + adminSpacing.xs,
+    ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
+    color: adminOverlay.headerSubtitle,
+    marginTop: 4,
+    paddingLeft: 34,
   },
   scrollContainer: {
     flex: 1,
@@ -283,39 +291,45 @@ const styles = StyleSheet.create({
   detailCard: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
-    padding: adminSpacing.lg,
+    padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.md,
+    marginBottom: adminSpacing.xs,
     ...adminShadow.sm,
   },
   detailRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: adminSpacing.xs,
+    paddingVertical: 4,
   },
   detailRowLabel: {
     ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
     color: adminColors.muted,
   },
   detailRowValue: {
     ...adminType.rowTitle,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '800',
     color: adminColors.ink,
   },
   detailDivider: {
     height: 1,
     backgroundColor: adminColors.border,
-    marginVertical: adminSpacing.xs / 2,
+    marginVertical: 6,
   },
   detailFootnote: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 17,
     color: adminColors.muted,
-    lineHeight: 16,
-    marginTop: adminSpacing.md,
+    marginTop: 10,
   },
   openFarmerProfileTouch: {
-    marginTop: adminSpacing.md,
+    marginTop: 12,
     paddingVertical: adminSpacing.sm,
     alignItems: 'center',
     borderWidth: 1,
@@ -324,23 +338,31 @@ const styles = StyleSheet.create({
   },
   openFarmerProfileText: {
     ...adminType.rowTitle,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '800',
     color: adminColors.brand,
   },
   breakdownFootnote: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 18,
     color: adminColors.muted,
-    lineHeight: 16,
-    marginBottom: adminSpacing.md,
+    marginVertical: adminSpacing.sm,
   },
   breakdownSectionHeader: {
     ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
     color: adminColors.brandDeep,
+    marginTop: adminSpacing.md,
     marginBottom: adminSpacing.sm,
   },
   growthStagesCard: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
-    padding: adminSpacing.lg,
+    padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
     marginBottom: adminSpacing.md,
@@ -350,37 +372,49 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: adminSpacing.xs,
+    paddingVertical: 6,
   },
   stageRowCurrent: {
     backgroundColor: adminColors.brandTint,
-    borderRadius: adminRadius.sm,
-    paddingHorizontal: adminSpacing.sm,
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    marginHorizontal: -4,
   },
   stageNameWrap: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: adminSpacing.sm,
+    gap: 8,
   },
   stageNameText: {
     ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
     color: adminColors.ink,
   },
   stageNameTextCurrent: {
     ...adminType.rowTitle,
-    color: adminColors.brand,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '800',
+    color: adminColors.brandDeep,
   },
   stageDateText: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12.5,
+    lineHeight: 18,
+    fontWeight: '600',
     color: adminColors.muted,
   },
   stageDateTextCurrent: {
-    color: adminColors.brand,
+    color: adminColors.brandDeep,
+    fontWeight: '800',
   },
   stageDottedDivider: {
-    height: 1,
-    backgroundColor: adminColors.border,
-    marginVertical: adminSpacing.xs / 2,
+    borderBottomWidth: 1,
+    borderColor: adminColors.border,
+    borderStyle: 'dashed',
+    marginVertical: 4,
   },
   chipScrollRow: {
     flexDirection: 'row',
@@ -388,22 +422,26 @@ const styles = StyleSheet.create({
   },
   categoryChip: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.full,
+    borderRadius: adminRadius.sm,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.xs,
-    marginRight: adminSpacing.xs,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    marginRight: 8,
   },
   categoryChipActive: {
     backgroundColor: adminColors.brand,
     borderColor: adminColors.brand,
   },
   categoryChipText: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '600',
     color: adminColors.ink,
   },
   categoryChipTextActive: {
     color: adminColors.onBrand,
+    fontWeight: '800',
   },
 });

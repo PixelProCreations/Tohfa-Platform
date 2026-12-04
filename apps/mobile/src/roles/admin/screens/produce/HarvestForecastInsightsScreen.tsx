@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Modal,
   Pressable,
@@ -21,7 +21,9 @@ import {
   BackArrowIcon,
   DownloadIcon,
 } from './produceIcons';
-import { useProduceRecordCount } from '../../api/produceHooks';
+import { useProduceRecordCount, useProduceRecordList } from '../../api/produceHooks';
+import { todayInIndia } from '../../api/pricingMappers';
+import { countText } from './produceLogic';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 
 export interface ExportCropRecordsModalProps {
@@ -91,12 +93,18 @@ export interface HarvestForecastInsightsScreenProps {
   onBack: () => void;
   onOpenExportModal?: () => void;
   onOpenFilters?: () => void;
+  farmerId?: string | undefined;
+  zoneId?: string | undefined;
+  cropId?: string | undefined;
 }
 
 export function HarvestForecastInsightsScreen({
   onBack,
   onOpenExportModal,
   onOpenFilters: _onOpenFilters,
+  farmerId,
+  zoneId,
+  cropId,
 }: HarvestForecastInsightsScreenProps): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<'forecast' | 'insights'>('forecast');
   const [timeFilter, setTimeFilter] = useState('All');
@@ -105,6 +113,33 @@ export function HarvestForecastInsightsScreen({
   const { data: recordCountData } = useProduceRecordCount({});
   const totalRecords = recordCountData?.page?.total;
   const rowCountText = totalRecords !== undefined ? `${totalRecords} crop records` : ADMIN_NO_VALUE;
+
+  const records = useProduceRecordList({ farmerId, zoneId, cropId });
+
+  const projections = useMemo(() => {
+    const items = records.items;
+    if (items.length === 0) return null;
+    const todayIso = todayInIndia();
+    let cutoff: string | null = null;
+    if (timeFilter === 'Next 30 days' || timeFilter === 'Next 60 days' || timeFilter === 'Next 90 days') {
+      const days = timeFilter === 'Next 30 days' ? 30 : timeFilter === 'Next 60 days' ? 60 : 90;
+      const d = new Date(todayIso + 'T00:00:00Z');
+      d.setUTCDate(d.getUTCDate() + days);
+      cutoff = d.toISOString().slice(0, 10);
+    }
+    const inRange = items.filter((r) => {
+      if (r.expectedHarvestOn === null) return false;
+      if (r.expectedHarvestOn < todayIso) return false;
+      if (cutoff !== null && r.expectedHarvestOn > cutoff) return false;
+      return true;
+    });
+    const totalYield = inRange.reduce((sum, r) => sum + (r.expectedYieldKg ?? 0), 0);
+    const activeCropIds = new Set(items.filter((r) => r.status === 'GROWING').map((r) => r.crop.id));
+    return {
+      expectedVolume: totalYield > 0 ? `${Math.round(totalYield)} kg` : ADMIN_NO_VALUE,
+      activeCropTypes: activeCropIds.size,
+    };
+  }, [records.items, timeFilter]);
 
   const handleOpenExport = onOpenExportModal ?? (() => setLocalExportVisible(true));
   const handleCloseExport = () => setLocalExportVisible(false);
@@ -190,12 +225,12 @@ export function HarvestForecastInsightsScreen({
           <Text style={styles.forecastCardTitle}>Harvest Projection</Text>
           <View style={styles.trendTableRow}>
             <Text style={styles.trendRowLabel}>Expected volume</Text>
-            <Text style={styles.trendRowValue}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.trendRowValue}>{projections?.expectedVolume ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.dottedDivider} />
           <View style={styles.trendTableRow}>
             <Text style={styles.trendRowLabel}>Active crop types</Text>
-            <Text style={styles.trendRowValue}>{ADMIN_NO_VALUE}</Text>
+            <Text style={styles.trendRowValue}>{countText(projections?.activeCropTypes ?? null)}</Text>
           </View>
           <View style={styles.dottedDivider} />
           <View style={styles.trendTableRow}>
@@ -248,29 +283,37 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    letterSpacing: -0.3,
     color: adminColors.onBrand,
   },
   forecastTabsContainer: {
     flexDirection: 'row',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.full,
-    marginHorizontal: adminSpacing.lg,
+    borderRadius: 14,
+    marginHorizontal: adminSpacing.md,
     marginTop: adminSpacing.md,
-    padding: adminSpacing.xs / 2,
+    marginBottom: adminSpacing.md,
+    padding: 4,
     borderWidth: 1,
     borderColor: adminColors.border,
   },
   forecastTabButton: {
     flex: 1,
-    paddingVertical: adminSpacing.sm,
+    paddingVertical: 10,
     alignItems: 'center',
-    borderRadius: adminRadius.full,
+    justifyContent: 'center',
+    borderRadius: 10,
   },
   forecastTabButtonActive: {
     backgroundColor: adminColors.brand,
   },
   forecastTabText: {
-    ...adminType.caption,
+    ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
     color: adminColors.ink,
     fontWeight: '700',
   },
@@ -279,24 +322,29 @@ const styles = StyleSheet.create({
   },
   timeFilterRow: {
     flexDirection: 'row',
-    paddingHorizontal: adminSpacing.lg,
-    marginTop: adminSpacing.md,
-    gap: adminSpacing.xs,
+    marginHorizontal: adminSpacing.md,
+    marginBottom: adminSpacing.sm,
+    gap: 8,
   },
   timeFilterBtn: {
-    paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.xs,
-    borderRadius: adminRadius.full,
+    flex: 1,
+    paddingVertical: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
     borderWidth: 1,
     borderColor: adminColors.border,
     backgroundColor: adminColors.card,
   },
   timeFilterBtnActive: {
-    backgroundColor: adminColors.brandDeep,
-    borderColor: adminColors.brandDeep,
+    backgroundColor: adminColors.brand,
+    borderColor: adminColors.brand,
   },
   timeFilterText: {
-    ...adminType.caption,
+    ...adminType.rowTitle,
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: '700',
     color: adminColors.ink,
   },
   timeFilterTextActive: {
@@ -305,52 +353,66 @@ const styles = StyleSheet.create({
   forecastCard: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
-    padding: adminSpacing.lg,
+    padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginHorizontal: adminSpacing.lg,
-    marginTop: adminSpacing.md,
+    marginHorizontal: adminSpacing.md,
+    marginBottom: adminSpacing.sm,
     ...adminShadow.sm,
   },
   forecastCardTitle: {
     ...adminType.sectionHead,
+    fontSize: 16,
+    lineHeight: 22,
+    fontWeight: '800',
     color: adminColors.ink,
-    marginBottom: adminSpacing.sm,
+    marginBottom: 6,
   },
   trendTableRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: adminSpacing.xs,
+    paddingVertical: 8,
   },
   trendRowLabel: {
     ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
     color: adminColors.muted,
+    flex: 1,
   },
   trendRowValue: {
     ...adminType.rowTitle,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '800',
     color: adminColors.ink,
   },
   dottedDivider: {
-    height: 1,
-    backgroundColor: adminColors.border,
-    marginVertical: adminSpacing.xs / 2,
+    borderBottomWidth: 1,
+    borderColor: adminColors.border,
+    borderStyle: 'dashed',
+    marginVertical: 2,
   },
   exportActionBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: adminSpacing.sm,
-    marginHorizontal: adminSpacing.lg,
-    marginTop: adminSpacing.lg,
-    paddingVertical: adminSpacing.md,
+    gap: 8,
+    height: 50,
+    marginHorizontal: adminSpacing.md,
+    marginTop: adminSpacing.md,
     borderWidth: 1.5,
     borderColor: adminColors.brand,
-    borderRadius: adminRadius.md,
+    borderRadius: 14,
     backgroundColor: adminColors.card,
   },
   exportActionBtnText: {
     ...adminType.rowTitle,
+    fontSize: 15.5,
+    lineHeight: 20,
+    fontWeight: '700',
     color: adminColors.brand,
   },
   modalBackdrop: {
@@ -363,51 +425,67 @@ const styles = StyleSheet.create({
   },
   exportModalContent: {
     backgroundColor: adminColors.card,
-    borderTopLeftRadius: adminRadius.xl,
-    borderTopRightRadius: adminRadius.xl,
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
     padding: adminSpacing.lg,
+    paddingBottom: 36,
   },
   exportModalTitle: {
-    ...adminType.sectionHead,
-    color: adminColors.brandDeep,
+    ...adminType.title,
+    fontSize: 20,
+    lineHeight: 26,
+    fontWeight: '800',
+    color: adminColors.ink,
     marginBottom: adminSpacing.md,
   },
   exportInfoBox: {
-    backgroundColor: adminColors.canvas,
-    borderRadius: adminRadius.md,
+    backgroundColor: adminColors.card,
+    borderRadius: 14,
     padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.md,
   },
   exportInfoLabel: {
     ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 19,
+    fontWeight: '600',
     color: adminColors.muted,
   },
   exportInfoValue: {
-    ...adminType.caption,
+    ...adminType.rowTitle,
+    fontSize: 14,
+    lineHeight: 19,
+    fontWeight: '800',
     color: adminColors.ink,
   },
   exportFootnote: {
-    ...adminType.caption,
+    ...adminType.body,
+    fontSize: 12.5,
     color: adminColors.muted,
-    lineHeight: 16,
-    marginBottom: adminSpacing.lg,
+    lineHeight: 18,
+    marginTop: 14,
+    marginBottom: 20,
   },
   exportActionsRow: {
     flexDirection: 'row',
-    gap: adminSpacing.md,
+    gap: 12,
   },
   exportBtnOutline: {
     flex: 1,
-    paddingVertical: adminSpacing.md,
-    borderWidth: 1,
+    height: 48,
+    borderWidth: 1.5,
     borderColor: adminColors.border,
-    borderRadius: adminRadius.md,
+    borderRadius: 14,
     alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: adminColors.card,
   },
   exportBtnOutlineText: {
     ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
     color: adminColors.ink,
   },
 });

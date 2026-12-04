@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Alert,
   ScrollView,
@@ -10,8 +10,20 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { adminErrorKey } from '../../api/errors';
+import { countLoadedWhere } from '../../api/hookHelpers';
+import { useAdminMutation, useNumberedList } from '../../api/hooks';
+import { adminKeys, SUPPORT_TICKETS_MODULE, supportTicketKeys } from '../../api/queryKeys';
+import {
+  listSupportTickets,
+  transitionSupportTicket,
+  type SupportTicketDto,
+  type TicketStatus,
+} from '../../api/supportTickets';
 import { t } from '../../i18n';
-import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { relativeTime } from '../../utils/datetime';
+import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const PALETTE = {
@@ -137,142 +149,74 @@ function HeadsetIcon() {
   );
 }
 
-// ─── Mock Ticket Data ─────────────────────────────────────────────────────────
+// ─── Live tickets (GET /admin/support-tickets) ────────────────────────────────
+/** What the card renders. Fields the ticket endpoint does not carry hold ADMIN_NO_VALUE. */
 interface SupportTicket {
   id: string;
   ticketNo: string;
-  category: 'PAYMENT' | 'QUALITY' | 'LOGISTICS' | 'KYC';
+  /** docs support_ticket_categories code, e.g. PAYMENTS. */
+  category: string;
   priority: 'HIGH' | 'MEDIUM' | 'LOW';
+  /** The server's CLOSED shows as RESOLVED: both are finished from a helpdesk's point of view. */
   status: 'OPEN' | 'IN_PROGRESS' | 'RESOLVED';
+  /** The server status, needed to pick the legal transition path. */
+  serverStatus: TicketStatus;
   subject: string;
   description: string;
   userName: string;
-  userRole: 'Farmer' | 'B2B Buyer' | 'Wholesale Trader';
+  userRole: 'Farmer';
   userCode: string;
-  userPhone: string;
   hub: string;
   timeAgo: string;
-  relatedBatch?: string;
 }
 
-const INITIAL_TICKETS: SupportTicket[] = [
-  {
-    id: '1',
-    ticketNo: '#TCK-2041',
-    category: 'PAYMENT',
-    priority: 'HIGH',
-    status: 'OPEN',
-    subject: 'Payout delayed for Batch #CR-882 (Carrots 1,200kg)',
-    description:
-      'Bank NEFT transfer pending after warehouse gate receipt verification. Farmer needs funds for seed procurement.',
-    userName: 'Ramasamy S.',
-    userRole: 'Farmer',
-    userCode: '#TOHFA-F-00189',
-    userPhone: '+91 94431 28910',
-    hub: 'Coonoor Hub',
-    timeAgo: '15m ago',
-    relatedBatch: 'Batch #CR-882 · Carrots 1,200kg',
-  },
-  {
-    id: '2',
-    ticketNo: '#TCK-2039',
-    category: 'QUALITY',
-    priority: 'HIGH',
-    status: 'IN_PROGRESS',
-    subject: 'Grade discrepancy dispute at Secondary Hub receipt',
-    description:
-      'Dispatched Grade 1 Cabbage batch received with 2 broken crates. Discrepancy logged by hub intake supervisor.',
-    userName: 'Nilgiri Organic Mart',
-    userRole: 'B2B Buyer',
-    userCode: '#TOHFA-B-00812',
-    userPhone: '+91 98422 45120',
-    hub: 'Ooty Sub-WH',
-    timeAgo: '42m ago',
-    relatedBatch: 'Order #ORD-8419 · Cabbage 450kg',
-  },
-  {
-    id: '3',
-    ticketNo: '#TCK-2035',
-    category: 'KYC',
-    priority: 'MEDIUM',
-    status: 'OPEN',
-    subject: 'PGS Organic certificate renewal PDF upload error',
-    description:
-      'Renewal certificate PDF file size exceeded 5MB limit. Needs admin assistance or manual document attachment.',
-    userName: 'Lakshmi R.',
-    userRole: 'Farmer',
-    userCode: '#TOHFA-F-00289',
-    userPhone: '+91 97892 11045',
-    hub: 'Ooty Valley',
-    timeAgo: '1h ago',
-  },
-  {
-    id: '4',
-    ticketNo: '#TCK-2031',
-    category: 'LOGISTICS',
-    priority: 'HIGH',
-    status: 'OPEN',
-    subject: 'Reefer vehicle pickup delayed at Kotagiri pickup point',
-    description:
-      'Scheduled pickup for 200kg Tea harvest was 8:00 AM. Driver reported mechanical issue at Mettupalayam ghat.',
-    userName: 'Vijay Anand',
-    userRole: 'Farmer',
-    userCode: '#TOHFA-F-00234',
-    userPhone: '+91 94861 77230',
-    hub: 'Kotagiri WH',
-    timeAgo: '2h ago',
-    relatedBatch: 'Logistics Trip #LOG-3301',
-  },
-  {
-    id: '5',
-    ticketNo: '#TCK-2028',
-    category: 'PAYMENT',
-    priority: 'MEDIUM',
-    status: 'OPEN',
-    subject: 'GST invoice reverse-charge split correction requested',
-    description:
-      'Buyer requires revised tax invoice displaying RCM credit note before monthly closing ledger run.',
-    userName: 'Fresh Greens Horeca',
-    userRole: 'B2B Buyer',
-    userCode: '#TOHFA-H-00042',
-    userPhone: '+91 99401 55670',
-    hub: 'Coimbatore Hub',
-    timeAgo: '3h ago',
-    relatedBatch: 'Invoice #INV-2026-0914',
-  },
-  {
-    id: '6',
-    ticketNo: '#TCK-2024',
-    category: 'QUALITY',
-    priority: 'MEDIUM',
-    status: 'OPEN',
-    subject: 'Moisture content QC calibration log query',
-    description:
-      'Farmer requesting recalibration lab test certificate for CTC Tea consignment leaf grade verification.',
-    userName: 'Muthukumar S.',
-    userRole: 'Farmer',
-    userCode: '#TOHFA-F-00104',
-    userPhone: '+91 98433 90124',
-    hub: 'Kotagiri WH',
-    timeAgo: '4h ago',
-  },
-  {
-    id: '7',
-    ticketNo: '#TCK-2019',
-    category: 'LOGISTICS',
-    priority: 'LOW',
-    status: 'OPEN',
-    subject: 'Empty crate return pickup scheduling for upcoming market day',
-    description:
-      'Farmer has 30 Tohfa returnable plastic crates ready for collection before Friday harvest intake.',
-    userName: 'Kavitha M.',
-    userRole: 'Farmer',
-    userCode: '#TOHFA-F-00302',
-    userPhone: '+91 94420 88712',
-    hub: 'Coonoor Hub',
-    timeAgo: 'Yesterday',
-  },
+/** The categories the server seeds (db/migrations/0039_support_tickets.sql), in pill order. */
+const CATEGORY_FILTERS: readonly { code: string; label: string }[] = [
+  { code: 'PAYMENTS', label: 'Payment & Dues' },
+  { code: 'ACCOUNT', label: 'Account' },
+  { code: 'LISTINGS', label: 'Listings' },
+  { code: 'APP_PROBLEM', label: 'App problem' },
+  { code: 'OTHER', label: 'Other' },
 ];
+
+/** Transport page size (the server maximum), not a business threshold. */
+const TICKET_PAGE_SIZE = 100;
+
+/**
+ * Tickets are farmer tickets: the row has a farmer id but no name, code, phone,
+ * hub or batch, so those render ADMIN_NO_VALUE rather than invented values.
+ */
+export function toSupportTicket(dto: SupportTicketDto, now: Date): SupportTicket {
+  return {
+    id: dto.id,
+    ticketNo: dto.ticketNumber,
+    category: dto.categoryCode,
+    priority: dto.priority === 'HIGH' || dto.priority === 'URGENT' ? 'HIGH' : dto.priority === 'LOW' ? 'LOW' : 'MEDIUM',
+    status: dto.status === 'CLOSED' ? 'RESOLVED' : dto.status,
+    serverStatus: dto.status,
+    subject: dto.subject,
+    description: dto.description ?? ADMIN_NO_VALUE,
+    userName: ADMIN_NO_VALUE,
+    userRole: 'Farmer',
+    userCode: ADMIN_NO_VALUE,
+    hub: ADMIN_NO_VALUE,
+    timeAgo: relativeTime(dto.createdAt, now),
+  };
+}
+
+function identity(dto: SupportTicketDto): SupportTicketDto {
+  return dto;
+}
+
+function fetchTicketPage(page: number, signal: AbortSignal) {
+  return listSupportTickets(page, { limit: TICKET_PAGE_SIZE }, signal);
+}
+
+/** OPEN -> RESOLVED is not a legal server move, so an OPEN ticket goes through IN_PROGRESS first. */
+async function resolveTicket(ticket: SupportTicket): Promise<void> {
+  if (ticket.serverStatus === 'OPEN') await transitionSupportTicket(ticket.id, 'IN_PROGRESS');
+  await transitionSupportTicket(ticket.id, 'RESOLVED');
+}
 
 // ─── Props ───────────────────────────────────────────────────────────────────
 export interface AdminSupportScreenProps {
@@ -280,62 +224,70 @@ export interface AdminSupportScreenProps {
 }
 
 export function AdminSupportScreen({ onBack }: AdminSupportScreenProps) {
-  const [tickets, setTickets] = useState<SupportTicket[]>(INITIAL_TICKETS);
+  const list = useNumberedList(supportTicketKeys.list(), fetchTicketPage, identity);
+  const tickets = useMemo(() => {
+    const now = new Date();
+    return list.items.map((dto) => toSupportTicket(dto, now));
+  }, [list.items]);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState<'ALL' | 'PAYMENT' | 'QUALITY' | 'LOGISTICS' | 'KYC'>('ALL');
+  const [selectedFilter, setSelectedFilter] = useState<'ALL' | string>('ALL');
   const [priorityFilter] = useState<'ALL' | 'HIGH'>('ALL');
 
-  const openCount = tickets.filter((t) => t.status !== 'RESOLVED').length;
-  const highPriorityCount = tickets.filter((t) => t.priority === 'HIGH' && t.status !== 'RESOLVED').length;
+  // Counts are only honest once every page is loaded (countLoadedWhere), so pull the rest in.
+  useEffect(() => {
+    if (list.hasMore) list.loadMore();
+  }, [list.hasMore, list.items.length]);
+
+  const openCount = countLoadedWhere(tickets, (tk) => tk.status !== 'RESOLVED', list.allPagesLoaded);
+  const highPriorityCount = countLoadedWhere(
+    tickets,
+    (tk) => tk.priority === 'HIGH' && tk.status !== 'RESOLVED',
+    list.allPagesLoaded,
+  );
+
+  const resolveMutation = useAdminMutation({
+    mutationFn: resolveTicket,
+    invalidates: [adminKeys.module(SUPPORT_TICKETS_MODULE)],
+  });
+  const startWorkMutation = useAdminMutation({
+    mutationFn: (ticket: SupportTicket) => transitionSupportTicket(ticket.id, 'IN_PROGRESS'),
+    invalidates: [adminKeys.module(SUPPORT_TICKETS_MODULE)],
+  });
+  const showError = (error: unknown) => Alert.alert(t('async.error.title'), t(adminErrorKey(error)));
 
   const handleResolveTicket = (ticket: SupportTicket) => {
     Alert.alert(
       'Resolve Ticket',
-      `Mark ticket ${ticket.ticketNo} as resolved? Resolution notification will be sent to ${ticket.userName}.`,
+      `Mark ticket ${ticket.ticketNo} as resolved?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
           text: 'Resolve',
           style: 'default',
           onPress: () => {
-            setTickets((prev) =>
-              prev.map((t) =>
-                t.id === ticket.id ? { ...t, status: 'RESOLVED' } : t
-              )
-            );
-            Alert.alert('Ticket Resolved', `${ticket.ticketNo} has been closed.`);
+            resolveMutation.mutate(ticket, {
+              onSuccess: () => Alert.alert('Ticket Resolved', `${ticket.ticketNo} has been closed.`),
+              onError: showError,
+            });
           },
         },
       ]
     );
   };
 
-  const handleCallUser = (ticket: SupportTicket) => {
-    Alert.alert(
-      `Call ${ticket.userName}`,
-      `Dialing ${ticket.userPhone} (${ticket.userRole} · ${ticket.hub})`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        { text: 'Call Now', onPress: () => {} },
-      ]
-    );
-  };
-
   const handleReplyTicket = (ticket: SupportTicket) => {
     Alert.alert(
-      `Quick Response to ${ticket.ticketNo}`,
-      `Send automated resolution update to ${ticket.userName}?`,
+      `Update ${ticket.ticketNo}`,
+      `Mark ${ticket.ticketNo} as in progress?`,
       [
         { text: 'Cancel', style: 'cancel' },
         {
-          text: 'Send SMS & Push',
+          text: 'Mark In Progress',
           onPress: () => {
-            setTickets((prev) =>
-              prev.map((t) =>
-                t.id === ticket.id ? { ...t, status: 'IN_PROGRESS' } : t
-              )
-            );
-            Alert.alert('Update Sent', `Status updated to In Progress for ${ticket.ticketNo}.`);
+            startWorkMutation.mutate(ticket, {
+              onSuccess: () => Alert.alert('Update Sent', `Status updated to In Progress for ${ticket.ticketNo}.`),
+              onError: showError,
+            });
           },
         },
       ]
@@ -387,25 +339,25 @@ export function AdminSupportScreen({ onBack }: AdminSupportScreenProps) {
         {/* Title & Subtitle */}
         <Text style={styles.screenTitle}>Support Hub</Text>
         <Text style={styles.screenSub}>
-          {openCount} open tickets awaiting admin resolution · Nilgiris Zone
+          {openCount ?? ADMIN_NO_VALUE} open tickets awaiting admin resolution · Nilgiris Zone
         </Text>
 
         {/* 4 KPI Summary Cards */}
         <View style={styles.kpiGrid}>
           <View style={styles.kpiCard}>
-            <Text style={styles.kpiValue}>{openCount}</Text>
+            <Text style={styles.kpiValue}>{openCount ?? ADMIN_NO_VALUE}</Text>
             <Text style={styles.kpiLabel}>Open Tickets</Text>
           </View>
           <View style={styles.kpiCard}>
-            <Text style={[styles.kpiValue, { color: PALETTE.redAlert }]}>{highPriorityCount}</Text>
+            <Text style={[styles.kpiValue, { color: PALETTE.redAlert }]}>{highPriorityCount ?? ADMIN_NO_VALUE}</Text>
             <Text style={styles.kpiLabel}>High Priority</Text>
           </View>
           <View style={styles.kpiCard}>
-            <Text style={styles.kpiValue}>28m</Text>
+            <Text style={styles.kpiValue}>{ADMIN_NO_VALUE}</Text>
             <Text style={styles.kpiLabel}>Avg Response</Text>
           </View>
           <View style={styles.kpiCard}>
-            <Text style={[styles.kpiValue, { color: PALETTE.greenSuccess }]}>96%</Text>
+            <Text style={styles.kpiValue}>{ADMIN_NO_VALUE}</Text>
             <Text style={styles.kpiLabel}>Resolution</Text>
           </View>
         </View>
@@ -439,49 +391,22 @@ export function AdminSupportScreen({ onBack }: AdminSupportScreenProps) {
             activeOpacity={0.7}
           >
             <Text style={[styles.filterText, selectedFilter === 'ALL' && styles.filterTextActive]}>
-              All ({tickets.length})
+              All ({list.total ?? tickets.length})
             </Text>
           </TouchableOpacity>
 
-          <TouchableOpacity
-            style={[styles.filterPill, selectedFilter === 'PAYMENT' && styles.filterPillActive]}
-            onPress={() => setSelectedFilter('PAYMENT')}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.filterText, selectedFilter === 'PAYMENT' && styles.filterTextActive]}>
-              Payment & Dues
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterPill, selectedFilter === 'QUALITY' && styles.filterPillActive]}
-            onPress={() => setSelectedFilter('QUALITY')}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.filterText, selectedFilter === 'QUALITY' && styles.filterTextActive]}>
-              Quality / QC
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterPill, selectedFilter === 'LOGISTICS' && styles.filterPillActive]}
-            onPress={() => setSelectedFilter('LOGISTICS')}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.filterText, selectedFilter === 'LOGISTICS' && styles.filterTextActive]}>
-              Logistics
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.filterPill, selectedFilter === 'KYC' && styles.filterPillActive]}
-            onPress={() => setSelectedFilter('KYC')}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.filterText, selectedFilter === 'KYC' && styles.filterTextActive]}>
-              KYC & Docs
-            </Text>
-          </TouchableOpacity>
+          {CATEGORY_FILTERS.map((filter) => (
+            <TouchableOpacity
+              key={filter.code}
+              style={[styles.filterPill, selectedFilter === filter.code && styles.filterPillActive]}
+              onPress={() => setSelectedFilter(filter.code)}
+              activeOpacity={0.7}
+            >
+              <Text style={[styles.filterText, selectedFilter === filter.code && styles.filterTextActive]}>
+                {filter.label}
+              </Text>
+            </TouchableOpacity>
+          ))}
         </ScrollView>
 
         {/* Ticket List */}
@@ -548,12 +473,6 @@ export function AdminSupportScreen({ onBack }: AdminSupportScreenProps) {
                 <Text style={styles.subjectText}>{ticket.subject}</Text>
                 <Text style={styles.descriptionText}>{ticket.description}</Text>
 
-                {ticket.relatedBatch && (
-                  <View style={styles.batchTag}>
-                    <Text style={styles.batchTagText}>📦 {ticket.relatedBatch}</Text>
-                  </View>
-                )}
-
                 {/* Action Buttons Row */}
                 {!isResolved && (
                   <View style={styles.cardActionsRow}>
@@ -566,30 +485,27 @@ export function AdminSupportScreen({ onBack }: AdminSupportScreenProps) {
                       <Text style={styles.resolveBtnText}>Resolve</Text>
                     </TouchableOpacity>
 
-                    <TouchableOpacity
-                      style={styles.callBtn}
-                      onPress={() => handleCallUser(ticket)}
-                      activeOpacity={0.8}
-                    >
-                      <PhoneIcon />
-                      <Text style={styles.callBtnText}>Call</Text>
-                    </TouchableOpacity>
-
-                    <TouchableOpacity
-                      style={styles.replyBtn}
-                      onPress={() => handleReplyTicket(ticket)}
-                      activeOpacity={0.8}
-                    >
-                      <ChatIcon />
-                      <Text style={styles.replyBtnText}>Reply</Text>
-                    </TouchableOpacity>
+                    {ticket.serverStatus === 'OPEN' && (
+                      <TouchableOpacity
+                        style={styles.replyBtn}
+                        onPress={() => handleReplyTicket(ticket)}
+                        activeOpacity={0.8}
+                      >
+                        <ChatIcon />
+                        <Text style={styles.replyBtnText}>In Progress</Text>
+                      </TouchableOpacity>
+                    )}
                   </View>
                 )}
               </View>
             );
           })}
 
-          {filteredTickets.length === 0 && (
+          {list.isLoading ? <AdminLoadingState screenName="AdminSupport" /> : null}
+          {!list.isLoading && list.error !== null && list.error !== undefined && tickets.length === 0 ? (
+            <AdminErrorState error={list.error} onRetry={list.refresh} />
+          ) : null}
+          {!list.isLoading && !list.error && filteredTickets.length === 0 && (
             <AdminEmptyState variant="compact" title={t('adminSupport.empty.title')} subtitle={t('adminSupport.empty.message')} />
           )}
         </View>

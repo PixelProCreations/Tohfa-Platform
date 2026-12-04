@@ -16,7 +16,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import type { Express } from 'express';
 import type { Server } from 'node:http';
-import { fromPaise, parseMoney, RoleCode, ScopeLevel, toPaise } from '@tohfa/shared-types';
+import { fromPaise, parseMoney, RoleCode, ScopeLevel, toPaise, ZERO } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import { warehouseVisible } from '../../rbac/warehouseScope.js';
@@ -265,6 +265,23 @@ function makeHarness(): Harness {
       return [];
     },
     async expenseReportByPaymentMethod() {
+      return [];
+    },
+    async getSummaryAggregates() {
+      return {
+        salesRevenue: ZERO,
+        farmerPurchaseValue: ZERO,
+        outstandingDues: ZERO,
+        expenses: ZERO,
+        walletLiability: ZERO,
+        pendingPayouts: { count: 0, total: ZERO },
+        refunds: ZERO,
+      };
+    },
+    async getFinanceByWarehouse() {
+      return [];
+    },
+    async getTimeSeries() {
       return [];
     },
   };

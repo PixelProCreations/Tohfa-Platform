@@ -4,9 +4,11 @@
  *                          admin.farmer_admin.create, admin.main_wh_admin.create, admin.sub_wh_admin.create
  *   POST /admin/accounts/{id}/disable x-permission: admin.account.disable (BR-110)
  *
- * There is NO GET /admin/accounts in the shipped server (the path is POST-only),
- * so this module exports no list call and no screen can refresh an admin
- * directory from the server.
+ *   GET  /admin/accounts              x-permission-any-of: admin.staff.list_view, role.definition.view
+ *
+ * The list is a cursor-paged directory of live admin accounts. A list row has
+ * NO mobile (the server never sends it) and no warehouse binding: only the
+ * role codes and the Farmer Admin zone bindings.
  *
  * Disable: body is optional (`reason`, 1-500 chars). 403 for your own account
  * or an account not strictly below your highest role (LOWER_ROLES_ONLY), 404
@@ -29,7 +31,8 @@
  * No UI imports, so any admin area can reuse it.
  */
 import type { ErrorCode, GenericProblemCode } from '@tohfa/shared-types';
-import { adminPost } from './http';
+import type { Page } from '../../../shell/api/pagination';
+import { adminGet, adminPost } from './http';
 
 /** docs/openapi.yaml `AdminAccountCreate.role` minus SUB_WH_ADMIN (refused by this endpoint). */
 export const ADMIN_ACCOUNT_ROLES = ['SUPER_ADMIN', 'TOHFA_ADMIN', 'FARMER_ADMIN', 'MAIN_WH_ADMIN'] as const;
@@ -113,4 +116,62 @@ export function disableAdminAccount(
   const payload: DisableAdminAccountBody = {};
   if (body.reason !== undefined) payload.reason = body.reason;
   return adminPost<AdminAccountStatusDto>(`/admin/accounts/${encodeURIComponent(id)}/disable`, payload, { signal });
+}
+
+/** docs/openapi.yaml `AdminAccountZone`. */
+export interface AdminAccountZoneDto {
+  id: string;
+  code: string;
+  name: string;
+}
+
+/** docs/openapi.yaml `AdminAccountListItem`. No mobile, no admin code. */
+export interface AdminAccountListItemDto {
+  id: string;
+  fullName: string;
+  email: string | null;
+  /** The account's highest role, e.g. SUPER_ADMIN. */
+  roleCode: string;
+  roles: string[];
+  status: 'PENDING' | 'ACTIVE' | 'DISABLED';
+  zones: AdminAccountZoneDto[];
+}
+
+/** docs/openapi.yaml listAdminAccounts: `{ items, summary, page, nextCursor, hasMore }`. */
+export interface AdminAccountListPage extends Page<AdminAccountListItemDto> {
+  summary: { total: number };
+}
+
+export interface ListAdminAccountsParams {
+  role?: string | undefined;
+  status?: AdminAccountListItemDto['status'] | undefined;
+  /** 1-100 chars; a blank search is not sent. */
+  q?: string | undefined;
+  cursor?: string | undefined;
+  /** 1-100. */
+  limit?: number | undefined;
+}
+
+/** 401, 403, 422, 500. */
+export const LIST_ERROR_CODES: readonly (GenericProblemCode | ErrorCode)[] = [
+  'UNAUTHENTICATED',
+  'FORBIDDEN',
+  'VALIDATION_FAILED',
+  'INTERNAL',
+];
+
+/** Admin directory, cursor paged (admin.staff.list_view or role.definition.view). */
+export function listAdminAccounts(params: ListAdminAccountsParams = {}, signal?: AbortSignal): Promise<AdminAccountListPage> {
+  const q = params.q?.trim();
+  return adminGet<AdminAccountListPage>(
+    '/admin/accounts',
+    {
+      role: params.role,
+      status: params.status,
+      q: q === undefined || q === '' ? undefined : q,
+      cursor: params.cursor,
+      limit: params.limit,
+    },
+    signal,
+  );
 }

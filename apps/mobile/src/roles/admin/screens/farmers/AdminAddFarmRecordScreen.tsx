@@ -29,6 +29,12 @@ import {
 } from '../../components/AdminIcons';
 import { AdminCalendarPickerModal } from '../../components/AdminCalendarPickerModal';
 import type { EditFarmRecordData } from './AdminEditFarmRecordScreen';
+import {
+  useCreateAdminAnimal,
+  useCreateAdminDiaryEntry,
+  useCreateAdminFarmAsset,
+  useUpdateAdminFarmAsset,
+} from '../../api/adminFarmRecordsHooks';
 import { t } from '../../i18n';
 
 export type AddRecordTab = 'Diary' | 'Plant' | 'Crops' | 'Livestock' | 'Assets';
@@ -117,12 +123,17 @@ const DEFAULT_FIELD_OPTIONS: Record<string, string[]> = {
 export function AdminAddFarmRecordScreen({
   initialTab = 'Diary',
   farmerName: _farmerName = ADMIN_NO_VALUE,
-  farmerId: _farmerId = ADMIN_NO_VALUE,
+  farmerId = '',
   allowAddOptions = true,
   mode = 'add',
   initialRecord,
   onBack,
+  onSave,
 }: AdminAddFarmRecordScreenProps): React.JSX.Element {
+  const createDiary = useCreateAdminDiaryEntry(farmerId);
+  const createAnimal = useCreateAdminAnimal(farmerId);
+  const createAsset = useCreateAdminFarmAsset(farmerId);
+  const updateAsset = useUpdateAdminFarmAsset(farmerId);
   const isEditMode = mode === 'edit';
   const rawCropParts = (initialRecord?.subCategory ?? '')
     .split('·')
@@ -688,15 +699,27 @@ export function AdminAddFarmRecordScreen({
             {/* Bottom Button */}
             <TouchableOpacity
               testID="farmrec.add.diary.save"
-              style={[styles.primarySolidBtn, styles.actionUnavailable]}
-              disabled
+              style={styles.primarySolidBtn}
+              disabled={createDiary.isPending || !farmerId || !diaryActivity.trim()}
+              onPress={() => {
+                const payload = {
+                  activityType: diaryActivity.trim(),
+                  entryDate: diaryDate.trim() || new Date().toISOString().slice(0, 10),
+                  ...(diaryCategory.trim() ? { category: diaryCategory.trim() } : {}),
+                  ...(diaryNotes.trim() ? { notes: diaryNotes.trim() } : {}),
+                };
+                createDiary.mutate(payload, {
+                  onSuccess: () => {
+                    onSave?.('Diary', payload);
+                    onBack();
+                  },
+                });
+              }}
               accessibilityRole="button"
-              accessibilityState={{ disabled: true }}
               activeOpacity={0.8}
             >
               <Text style={styles.primarySolidBtnText}>Save</Text>
             </TouchableOpacity>
-            <Text style={styles.unavailableNote}>{t('wiringFarmers.records.saveUnavailable')}</Text>
           </View>
         )}
 
@@ -1641,15 +1664,29 @@ export function AdminAddFarmRecordScreen({
                   </TouchableOpacity>
                   <TouchableOpacity
                     testID="farmrec.add.livestock.save"
-                    style={[styles.primarySolidBtn, { flex: 1 }, styles.actionUnavailable]}
-                    disabled
+                    style={[styles.primarySolidBtn, { flex: 1 }]}
+                    disabled={createAnimal.isPending || !farmerId || !livestockSpecies.trim()}
+                    onPress={() => {
+                      const payload = {
+                        species: livestockSpecies.trim(),
+                        ...(breedType.trim() ? { breed: breedType.trim() } : {}),
+                        ...(livestockTag.trim() ? { tagNumber: livestockTag.trim() } : {}),
+                        ...(acquiredOn.trim() ? { acquisitionDate: acquiredOn.trim() } : {}),
+                        ...(healthStatus.trim() ? { healthStatus: healthStatus.trim() } : {}),
+                        ...(livestockNotes.trim() ? { notes: livestockNotes.trim() } : {}),
+                      };
+                      createAnimal.mutate(payload, {
+                        onSuccess: () => {
+                          onSave?.('Livestock', payload);
+                          onBack();
+                        },
+                      });
+                    }}
                     accessibilityRole="button"
-                    accessibilityState={{ disabled: true }}
                   >
                     <Text style={styles.primarySolidBtnText}>Save Livestock</Text>
                   </TouchableOpacity>
                 </View>
-                <Text style={styles.unavailableNote}>{t('wiringFarmers.records.saveUnavailable')}</Text>
               </View>
             )}
           </View>
@@ -1691,17 +1728,40 @@ export function AdminAddFarmRecordScreen({
 
             <TouchableOpacity
               testID="farmrec.add.assets.save"
-              style={[styles.primarySolidBtn, styles.actionUnavailable]}
-              disabled
+              style={styles.primarySolidBtn}
+              disabled={createAsset.isPending || updateAsset.isPending || !farmerId || !assetsType.trim()}
+              onPress={() => {
+                const payload = {
+                  name: assetsType.trim(),
+                  category: assetCategory.trim() || 'GENERAL',
+                  ...(assetSources.trim() ? { notes: assetSources.trim() } : {}),
+                };
+                if (isEditMode && initialRecord?.id) {
+                  updateAsset.mutate(
+                    { assetId: initialRecord.id, body: payload },
+                    {
+                      onSuccess: () => {
+                        onSave?.('Assets', payload);
+                        onBack();
+                      },
+                    },
+                  );
+                } else {
+                  createAsset.mutate(payload, {
+                    onSuccess: () => {
+                      onSave?.('Assets', payload);
+                      onBack();
+                    },
+                  });
+                }
+              }}
               accessibilityRole="button"
-              accessibilityState={{ disabled: true }}
               activeOpacity={0.8}
             >
               <Text style={styles.primarySolidBtnText}>
                 {isEditMode ? 'Save Changes' : 'Save Assets'}
               </Text>
             </TouchableOpacity>
-            <Text style={styles.unavailableNote}>{t('wiringFarmers.records.saveUnavailable')}</Text>
           </View>
         )}
       </ScrollView>

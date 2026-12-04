@@ -23,8 +23,11 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
-import type { PurchaseOrderRecord } from '../warehouse/sales-direct/types';
+import { usePurchaseOrderDetail } from '../../api/purchaseOrdersHooks';
+import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { toDetailView } from '../purchase-orders/purchaseOrdersLogic';
 
 function BackArrowWhiteIcon({ size = 22, color = adminColors.onBrand }: { size?: number; color?: string }) {
   return (
@@ -47,25 +50,33 @@ const INTIMATE_PAYOUT_CODE = 'payout.farmer.initiate';
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export interface PurchaseOrderPayoutScreenProps {
-  order: PurchaseOrderRecord;
+  orderId: string;
   /** Permission check from /auth/me. Missing denies both actions (fail closed, root CLAUDE.md 2.1). */
   can?: Can | undefined;
   onBack: () => void;
 }
 
 export function PurchaseOrderPayoutScreen({
-  order,
+  orderId,
   can,
   onBack,
 }: PurchaseOrderPayoutScreenProps) {
-  const extra = order as PurchaseOrderRecord & { payoutStatus?: string; payoutId?: string };
-  const payoutStatus = extra.payoutStatus ?? ADMIN_NO_VALUE;
-  const payoutId = extra.payoutId ?? ADMIN_NO_VALUE;
-  const goodsReceiptId = order.goodsReceiptId ?? ADMIN_NO_VALUE;
-  const farmerId = ADMIN_NO_VALUE;
+  const { data, isLoading } = usePurchaseOrderDetail(undefined, orderId);
+  const view = data ? toDetailView(data) : undefined;
+  const receipt = data?.goodsReceipts?.[0];
 
-  // The actions need the record's payout uuid; without one they stay disabled.
-  const actionPayoutId = extra.payoutId !== undefined && UUID_RE.test(extra.payoutId) ? extra.payoutId : undefined;
+  // The PO detail DTO has no payout fields — these stay as ADMIN_NO_VALUE
+  // and the action buttons remain disabled (same behavior as before).
+  const payoutStatus = ADMIN_NO_VALUE;
+  const payoutId = ADMIN_NO_VALUE;
+  const goodsReceiptId = receipt?.grnNumber ?? ADMIN_NO_VALUE;
+  const farmerId = view?.farmerId ?? ADMIN_NO_VALUE;
+
+  // No payout uuid is available from the PO detail API, so the actions stay disabled.
+  // UUID_RE is kept for when a payout id is supplied.
+  const candidatePayoutId: string | undefined = undefined;
+  const actionPayoutId: string | undefined =
+    candidatePayoutId !== undefined && UUID_RE.test(candidatePayoutId) ? candidatePayoutId : undefined;
   const rejectAllowed = typeof can === 'function' && can(REJECT_PAYOUT_CODE);
   const intimateAllowed = typeof can === 'function' && can(INTIMATE_PAYOUT_CODE);
   const rejectPayout = useRejectPayout({ enabled: rejectAllowed });
@@ -124,10 +135,29 @@ export function PurchaseOrderPayoutScreen({
       ],
     );
   };
-  const formattedAmount = `₹${order.totalPrice.toLocaleString('en-IN', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  const formattedAmount = view?.total ?? ADMIN_NO_VALUE;
+
+  if (isLoading) {
+    return (
+      <SafeAreaView style={styles.root}>
+        <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
+        <View style={styles.headerBanner}>
+          <TouchableOpacity
+            style={styles.backButton}
+            onPress={onBack}
+            activeOpacity={0.8}
+            hitSlop={{ top: 12, bottom: 12, left: 12, right: 12 }}
+            accessibilityRole="button"
+            accessibilityLabel="Back to purchase orders"
+          >
+            <BackArrowWhiteIcon size={22} color={adminColors.onBrand} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Payout</Text>
+        </View>
+        <AdminLoadingState />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.root}>
@@ -162,7 +192,7 @@ export function PurchaseOrderPayoutScreen({
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Farmer name</Text>
-            <Text style={styles.detailValueBold}>{order.farmerName}</Text>
+            <Text style={styles.detailValueBold}>{view?.farmer ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Registered contact</Text>
@@ -179,11 +209,11 @@ export function PurchaseOrderPayoutScreen({
         <View style={styles.card}>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Purchase order</Text>
-            <Text style={styles.detailValueBold}>{order.poNumber}</Text>
+            <Text style={styles.detailValueBold}>{view?.poNumber ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Purchase date</Text>
-            <Text style={styles.detailValueBold}>{order.dateStr}</Text>
+            <Text style={styles.detailValueBold}>{data?.issuedAt ? formatAdminDay(data.issuedAt) : ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Goods receipt</Text>
@@ -191,19 +221,19 @@ export function PurchaseOrderPayoutScreen({
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Produce</Text>
-            <Text style={styles.detailValueBold}>{order.produceName}</Text>
+            <Text style={styles.detailValueBold}>{view?.produce ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Accepted quantity</Text>
-            <Text style={styles.detailValueBold}>{order.quantityKg} kg</Text>
+            <Text style={styles.detailValueBold}>{view?.agreedQty ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Accepted grade</Text>
-            <Text style={styles.detailValueBold}>{order.grade}</Text>
+            <Text style={styles.detailValueBold}>{data?.grade ? data.grade.replace('_', ' ') : ADMIN_NO_VALUE}</Text>
           </View>
           <View style={styles.detailRow}>
             <Text style={styles.detailLabel}>Unit price</Text>
-            <Text style={styles.detailValueBold}>₹{order.unitPrice.toFixed(2)} per kg</Text>
+            <Text style={styles.detailValueBold}>{view?.agreedPrice ?? ADMIN_NO_VALUE}</Text>
           </View>
           <View style={[styles.detailRow, styles.detailRowLast]}>
             <Text style={styles.detailLabel}>Purchase value</Text>

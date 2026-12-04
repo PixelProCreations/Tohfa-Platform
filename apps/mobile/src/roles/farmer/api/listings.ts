@@ -613,6 +613,37 @@ export function buildCreateListingInput(form: CreateListingForm): CreateListingF
   };
 }
 
+export type CounterBackFormError = 'QUANTITY_INVALID' | 'PRICE_INVALID' | 'PRICE_ABOVE_CEILING';
+
+export type CounterBackFormResult =
+  | { ok: true; input: CounterOfferCreateInput }
+  | { ok: false; error: CounterBackFormError };
+
+/**
+ * Validates and shapes a farmer's counter-back request (`POST /listings/:id/counter-offers/:offerId/counter`)
+ * with integer-paise ceiling checks (BR-07d / BR-11).
+ */
+export function buildCounterBackInput(form: {
+  priceInput: string;
+  quantityInput: string;
+  messageInput?: string | undefined;
+  ceilingPrice: string | null;
+}): CounterBackFormResult {
+  if (checkQuantity(form.quantityInput) !== 'OK') return { ok: false, error: 'QUANTITY_INVALID' };
+  const priceCheck = checkAskingPrice(form.priceInput, form.ceilingPrice);
+  if (priceCheck === 'EMPTY' || priceCheck === 'INVALID') return { ok: false, error: 'PRICE_INVALID' };
+  if (priceCheck === 'ABOVE_CEILING') return { ok: false, error: 'PRICE_ABOVE_CEILING' };
+  const trimmedMsg = form.messageInput?.trim();
+  return {
+    ok: true,
+    input: {
+      pricePerKg: parseMoney(form.priceInput.trim()),
+      quantityKg: form.quantityInput.trim(),
+      ...(trimmedMsg ? { message: trimmedMsg } : {}),
+    },
+  };
+}
+
 /**
  * BR-10 mirror: the admin counter-offer the farmer can still answer, or null.
  * The farmer's own counter (offeredBy FARMER) is waiting on the admin, and an

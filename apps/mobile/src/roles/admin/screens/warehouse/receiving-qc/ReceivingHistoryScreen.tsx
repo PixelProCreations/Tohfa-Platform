@@ -13,7 +13,7 @@
  *
  * Each card names the receipt's warehouse (design M2-15 "Coonoor · Tomato ·
  * 445/480 KG"): for Main from GET /warehouses, for a Sub scope its own name.
- * "Received By" is not drawn: the API sends a user uuid only.
+ * "Received By" is drawn with the dash: the API sends a user uuid only, no name.
  *
  * Read-only. Gate: inventory.batch.view or inventory.goods_receipt.record; a
  * Sub scope sees only its own warehouse (BR-30).
@@ -23,6 +23,7 @@ import { ActivityIndicator, FlatList, RefreshControl, StyleSheet, Text, Touchabl
 
 import { t } from '../../../i18n';
 import { formatKg } from '../../../money/quantity';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
@@ -123,6 +124,7 @@ export function ReceivingHistoryScreen({
       {/* The row's grade is the order's listed grade (the assigned one is the batch's, BR-106). */}
       {r.grade !== '' ? <Text style={styles.meta}>{t('receiving.detail.listedGradeValue', { grade: r.grade })}</Text> : null}
       {r.warehouseName !== '' ? <Text style={styles.meta}>{r.warehouseName}</Text> : null}
+      <Text style={styles.meta}>{t('receiving.card.receivedBy', { value: ADMIN_NO_VALUE })}</Text>
       <View style={styles.stats}>
         {(
           [

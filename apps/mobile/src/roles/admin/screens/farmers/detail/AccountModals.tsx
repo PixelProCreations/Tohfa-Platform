@@ -15,6 +15,7 @@
 import React from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { FarmerDetailView } from '../../../api/farmerTypes';
+import { useUpdateFarmerStatus } from '../../../api/farmerStatusHooks';
 import { t } from '../../../i18n';
 import { adminColors } from '../../../theme';
 import { accountBadge, type DesignAction, type DesignActionState } from './model';
@@ -36,6 +37,20 @@ export function AccountModals({
   const isDeactivate = kind === 'deactivate';
   const from = accountBadge(farmer.status).label;
   const close = () => dispatch({ type: 'close' });
+  const updateStatus = useUpdateFarmerStatus(farmer.id);
+
+  const handleConfirm = () => {
+    const trimmed = state.reason.trim();
+    if (!trimmed) {
+      dispatch({ type: 'confirm' });
+      return;
+    }
+    const action = farmer.status === 'disabled' ? 'ACTIVATE' : 'DISABLE';
+    updateStatus.mutate(
+      { action, reason: trimmed },
+      { onSuccess: () => close() },
+    );
+  };
 
   return (
     <BottomSheet
@@ -91,14 +106,11 @@ export function AccountModals({
       />
       <Text style={s.inputHelper}>{t('farmerDetail.form.noteHelper')}</Text>
 
-      {/* DESIGN-ONLY: no endpoint yet, owner decision pending. The confirm only shows this note. */}
-      {state.notice ? <NoticeBox text={t('farmerDetail.designOnly.notAvailable')} /> : null}
-
       <View style={s.modalButtonsRow}>
         <TouchableOpacity
-          style={[s.primaryModalBtn, state.notice && s.modalBtnDisabled]}
-          onPress={() => dispatch({ type: 'confirm' })}
-          disabled={state.notice}
+          style={[s.primaryModalBtn, updateStatus.isPending && s.modalBtnDisabled]}
+          onPress={handleConfirm}
+          disabled={updateStatus.isPending}
           activeOpacity={0.8}
           accessibilityRole="button"
         >

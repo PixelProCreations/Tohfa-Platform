@@ -349,3 +349,24 @@ export const zoneKeys = {
   warehouses: () => adminKeys.scoped(ZONES_MODULE, undefined, { resource: 'warehouses' }),
   farmers: (zoneId: string | null) => adminKeys.scoped(ZONES_MODULE, undefined, { resource: 'farmers', zoneId }),
 };
+
+/**
+ * Admin Accounts directory (api/adminAccounts.ts). The server does not scope the
+ * directory by warehouse, so the warehouse slot is 'all'. A write (disable)
+ * invalidates `adminKeys.module(ADMIN_ACCOUNTS_MODULE)`.
+ */
+export const ADMIN_ACCOUNTS_MODULE = 'adminAccounts';
+
+export const adminAccountKeys = {
+  list: () => adminKeys.scoped(ADMIN_ACCOUNTS_MODULE, undefined, { resource: 'list' }),
+};
+
+/**
+ * Support tickets, admin view (api/supportTickets.ts). Not warehouse-scoped
+ * (tickets are farmer tickets). A status change invalidates the whole module.
+ */
+export const SUPPORT_TICKETS_MODULE = 'supportTickets';
+
+export const supportTicketKeys = {
+  list: () => adminKeys.scoped(SUPPORT_TICKETS_MODULE, undefined, { resource: 'list' }),
+};

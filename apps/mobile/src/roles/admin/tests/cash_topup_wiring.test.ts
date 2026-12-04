@@ -18,7 +18,7 @@ import { describe, expect, it } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 
-import { ATTENTION_ISSUES, TOP_UP_HISTORY, WALLET_WAREHOUSES } from '../screens/warehouse/wallet-cashtopup/fixtures';
+import { WALLET_WAREHOUSES } from '../screens/warehouse/wallet-cashtopup/fixtures';
 
 const SRC = path.join(__dirname, '..', '..', '..');
 /** Line endings normalised: a checkout with CRLF must not change what the scans match. */
@@ -170,24 +170,26 @@ describe('the wallet flow has no fixture path', () => {
   });
 });
 
-// Owner decision (2026-10-14, availability.ts): nothing is hidden for having no server API. Top-Up
-// History (no warehouse-wide top-up list endpoint) and Wallet Needs Attention (no needs-attention
-// list endpoint) are restored on their design samples and stay reachable from the wallet hub until
-// an API exists. They replace the earlier "no screen without a backend" removal.
-describe('screens without a backend stay reachable on sample data (owner decision 2026-10-14)', () => {
+// Top-Up History reads GET /admin/wallets/transactions and Wallet Needs Attention reads
+// GET /admin/wallets/flagged. Neither falls back to sample rows any more: a pending or failed read
+// shows its own loading / error state.
+describe('Top-Up History and Wallet Needs Attention read the server, with no sample fallback', () => {
   const HISTORY = read(`${WALLET}/TopUpHistoryScreen.tsx`);
   const ATTENTION = read(`${WALLET}/WalletAttentionScreen.tsx`);
   const FIXTURES = read(`${WALLET}/fixtures.ts`);
   const INDEX = code(read(`${WALLET}/index.ts`));
 
-  it('Top-Up History and Wallet Needs Attention exist and read their rows from the sample fixtures', () => {
+  it('both screens exist, read their rows from the wallet admin API and hold no sample rows', () => {
     for (const file of ['TopUpHistoryScreen.tsx', 'WalletAttentionScreen.tsx']) {
       expect(fs.existsSync(path.join(SRC, WALLET, file)), file).toBe(true);
     }
-    expect(HISTORY).toMatch(/rows = TOP_UP_HISTORY/);
-    expect(ATTENTION).toMatch(/issues: sourceIssues = ATTENTION_ISSUES/);
-    expect(FIXTURES).toMatch(/export const TOP_UP_HISTORY: readonly TopUpHistoryRow\[\]/);
-    expect(FIXTURES).toMatch(/export const ATTENTION_ISSUES: readonly AttentionIssue\[\]/);
+    expect(HISTORY).toMatch(/listAdminWalletTransactions\(/);
+    expect(ATTENTION).toMatch(/listFlaggedWallets\(/);
+    for (const source of [HISTORY, ATTENTION, FIXTURES]) {
+      expect(source).not.toMatch(/TOP_UP_HISTORY|ATTENTION_ISSUES|CUSTOMER_WALLET_TRANSACTIONS/);
+    }
+    expect(HISTORY).toMatch(/AdminErrorState/);
+    expect(ATTENTION).toMatch(/AdminErrorState/);
   });
 
   it('WalletFlow routes TopUpHistory, TopUpDetails and WalletAttention to them', () => {
@@ -221,15 +223,6 @@ describe('screens without a backend stay reachable on sample data (owner decisio
     for (const file of LIVE_WIZARD_FILES) {
       expect(read(`${WALLET}/${file}`), file).not.toMatch(/from '\.\/fixtures'/);
     }
-  });
-
-  it('every sample row belongs to a sample warehouse and every attention category has an item, so the screens render from sample data', () => {
-    const warehouseIds = new Set(WALLET_WAREHOUSES.map((w) => w.warehouseId));
-    expect(TOP_UP_HISTORY.length).toBeGreaterThan(0);
-    for (const row of TOP_UP_HISTORY) expect(warehouseIds.has(row.warehouseId), row.id).toBe(true);
-    for (const item of ATTENTION_ISSUES) expect(warehouseIds.has(item.warehouseId), item.id).toBe(true);
-    expect([...new Set(ATTENTION_ISSUES.map((item) => item.category))].sort()).toEqual(['failed', 'fiscal', 'pending', 'reconciliation']);
-    expect(new Set(TOP_UP_HISTORY.map((row) => row.status))).toEqual(new Set(['Completed', 'Pending']));
   });
 
   it('Wallet Needs Attention never offers a cash refund and gates its actions on the wallet codes', () => {

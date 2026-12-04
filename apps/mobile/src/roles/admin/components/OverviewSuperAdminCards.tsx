@@ -59,7 +59,7 @@ export interface OverviewQueueCardProps {
   style?: StyleProp<ViewStyle> | undefined;
 }
 
-/** Work Queue row: title and status badge, then "meta · View Details". */
+/** Work Queue row: title and "meta · View Details" on the left, status badge centered on the right. */
 export function OverviewQueueCard({
   title,
   badgeLabel,
@@ -79,15 +79,19 @@ export function OverviewQueueCard({
       disabled={!onPress}
       accessibilityRole={onPress ? 'button' : undefined}
     >
-      <View style={styles.queueTopRow}>
+      <View style={styles.cardContentCol}>
         <Text style={styles.queueTitle} numberOfLines={1}>
           {title}
         </Text>
-        <AdminStatusBadge status={badgeStatus ?? (isAlert ? 'FLAGGED' : 'PENDING')} label={badgeLabel} />
+        <Text style={styles.queueMeta} numberOfLines={1}>
+          {meta} · <Text style={styles.queueViewDetails}>{viewDetailsLabel}</Text>
+        </Text>
       </View>
-      <Text style={styles.queueMeta} numberOfLines={1}>
-        {meta} · <Text style={styles.queueViewDetails}>{viewDetailsLabel}</Text>
-      </Text>
+      <AdminStatusBadge
+        status={badgeStatus ?? (isAlert ? 'FLAGGED' : 'PENDING')}
+        label={badgeLabel}
+        style={styles.trailingBadge}
+      />
     </TouchableOpacity>
   );
 }
@@ -102,7 +106,7 @@ export interface OverviewApprovalCardProps {
   style?: StyleProp<ViewStyle> | undefined;
 }
 
-/** Approval Inbox row: category and status badge over title and meta. */
+/** Approval Inbox row: category, title, and meta on the left, status badge centered on the right. */
 export function OverviewApprovalCard({ category, title, meta, badgeLabel, statusTone, onPress, style }: OverviewApprovalCardProps) {
   return (
     <TouchableOpacity
@@ -112,18 +116,18 @@ export function OverviewApprovalCard({ category, title, meta, badgeLabel, status
       disabled={!onPress}
       accessibilityRole={onPress ? 'button' : undefined}
     >
-      <View style={styles.approvalCategoryRow}>
+      <View style={styles.cardContentCol}>
         <Text style={styles.approvalCategoryText} numberOfLines={1}>
           {category}
         </Text>
-        <AdminStatusBadge label={badgeLabel} tone={statusTone ?? 'warning'} />
+        <Text style={styles.approvalItemTitle} numberOfLines={1}>
+          {title}
+        </Text>
+        <Text style={styles.approvalItemMeta} numberOfLines={1}>
+          {meta}
+        </Text>
       </View>
-      <Text style={styles.approvalItemTitle} numberOfLines={1}>
-        {title}
-      </Text>
-      <Text style={styles.approvalItemMeta} numberOfLines={1}>
-        {meta}
-      </Text>
+      <AdminStatusBadge label={badgeLabel} tone={statusTone ?? 'warning'} style={styles.trailingBadge} />
     </TouchableOpacity>
   );
 }
@@ -157,6 +161,10 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   queueCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: adminSpacing.sm,
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
     padding: adminSpacing.md,
@@ -168,17 +176,17 @@ const styles = StyleSheet.create({
     borderLeftWidth: adminSpacing.xs,
     borderLeftColor: adminColors.danger.text,
   },
-  queueTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: adminSpacing.xs,
+  cardContentCol: {
+    flex: 1,
+  },
+  trailingBadge: {
+    alignSelf: 'center',
+    flexShrink: 0,
   },
   queueTitle: {
     ...adminType.rowTitle,
     color: adminColors.ink,
-    flex: 1,
-    paddingRight: adminSpacing.xs,
+    marginBottom: adminSpacing.xs,
   },
   queueMeta: {
     ...adminType.rowMeta,
@@ -189,6 +197,10 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   approvalCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: adminSpacing.sm,
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
     padding: adminSpacing.md,
@@ -196,18 +208,11 @@ const styles = StyleSheet.create({
     borderColor: adminColors.border,
     ...adminShadow.sm,
   },
-  approvalCategoryRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: adminSpacing.xs,
-  },
   approvalCategoryText: {
     ...adminType.rowMeta,
     color: adminColors.brandDeep,
     fontWeight: '700',
-    flex: 1,
-    paddingRight: adminSpacing.xs,
+    marginBottom: adminSpacing.xs,
   },
   approvalItemTitle: {
     ...adminType.rowTitle,

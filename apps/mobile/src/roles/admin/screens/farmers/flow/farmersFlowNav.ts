@@ -13,8 +13,9 @@
  */
 import type { Can } from '../../../permissions/can';
 import type { FarmerDetailTabType } from '../detail/model';
-import type { FarmersMainTab } from '../list/farmersListLogic';
-import type { FarmerListItem } from '../list/legacyFarmerListItem';
+import type { FarmerListItem } from '../AdminAllFarmersScreen';
+
+export type FarmersMainTab = 'farmers' | 'applications';
 
 /** Where the flow starts: the Farmers | Applications list, or the pending-applications queue. */
 export type FarmersFlowEntry = 'list' | 'pendingApplications';

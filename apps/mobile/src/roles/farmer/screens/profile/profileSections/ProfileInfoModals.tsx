@@ -138,20 +138,20 @@ export function BankModal({
       footer={<ModalFullWidthButton label={t('farmer.common.close')} onPress={onClose} />}
     >
       <View style={styles.bankCardPreview}>
-        <Text style={styles.bankName}>State Bank of India</Text>
-        <Text style={styles.bankBranch}>Ooty Main Branch</Text>
+        <Text style={styles.bankName}>—</Text>
+        <Text style={styles.bankBranch}>—</Text>
         <Text style={styles.bankAccountNum}>•••• •••• •••• 5821</Text>
         <View style={styles.bankFooterRow}>
           <Text style={styles.bankIfsc}>
-            {t('farmer.profile.bank.ifsc', { code: 'SBIN0000843' })}
+            {t('farmer.profile.bank.ifsc', { code: '—' })}
           </Text>
-          <Text style={styles.bankHolder}>Kumar</Text>
+          <Text style={styles.bankHolder}>—</Text>
         </View>
       </View>
 
       <View style={[styles.detailRow, styles.detailRowGapMd]}>
         <Text style={styles.detailLabel}>{t('farmer.profile.bank.upi')}</Text>
-        <Text style={styles.detailValue}>kumar.farmer@sbi</Text>
+        <Text style={styles.detailValue}>—</Text>
       </View>
       <View style={styles.detailRow}>
         <Text style={styles.detailLabel}>{t('farmer.profile.bank.schedule')}</Text>

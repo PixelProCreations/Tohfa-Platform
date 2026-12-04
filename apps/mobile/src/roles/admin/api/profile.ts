@@ -43,6 +43,7 @@ export interface RoleAssignmentDto {
   warehouseId?: string | null;
   warehouseName?: string | null;
   zoneId?: string | null;
+  zoneName?: string | null;
 }
 
 /** docs/openapi.yaml CurrentUser. */

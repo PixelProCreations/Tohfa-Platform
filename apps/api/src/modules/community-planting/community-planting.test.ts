@@ -491,12 +491,11 @@ describe('community planting routes (BR-136g)', () => {
     }
   });
 
-  it('BR-136g: every role is 403 while farmer.community.view_planting_summary is granted to no role (owner decision pending), and the service is never reached', async () => {
-    // The cross-farmer grant conflicts with BR-36 (no cross-user visibility) and is not decided
-    // (rules.md open contradiction 34), so docs/rbac.json grants it to nobody. When the owner
-    // decides, this test changes together with the grant, deliberately.
-    const everyRole = [
-      token([{ code: RoleCode.FARMER }], IDS.farmer),
+  it('BR-136g: FARMER gets past the permission gate; other roles are 403', async () => {
+    // Decided 2026-12-02: FARMER is granted farmer.community.view_planting_summary (all scope).
+    // The endpoint still returns 503 without a system_config threshold (BR-136c), but it passes
+    // the permission check. Other roles remain 403.
+    const forbiddenRoles = [
       token([{ code: RoleCode.FARMER_ADMIN, zoneId: IDS.zoneNorth }]),
       token([{ code: RoleCode.TOHFA_ADMIN }]),
       token([{ code: RoleCode.SUPER_ADMIN }]),
@@ -505,7 +504,7 @@ describe('community planting routes (BR-136g)', () => {
       token([{ code: RoleCode.MAIN_WH_ADMIN }]),
     ];
     seen.length = 0;
-    for (const auth of everyRole) {
+    for (const auth of forbiddenRoles) {
       for (const path of [SUMMARY, FILTERS]) {
         const res = await request(app).get(path).set('Authorization', auth);
         expect(res.status, path).toBe(403);
@@ -513,12 +512,21 @@ describe('community planting routes (BR-136g)', () => {
       }
     }
     expect(seen).toEqual([]);
+
+    // FARMER passes the permission gate — the service is reached (503 without config, or 200 with).
+    const farmerAuth = token([{ code: RoleCode.FARMER }], IDS.farmer);
+    for (const path of [SUMMARY, FILTERS]) {
+      const res = await request(app).get(path).set('Authorization', farmerAuth);
+      expect([200, 503]).toContain(res.status);
+    }
   });
 
-  it('BR-136g: the permission exists in docs/rbac.json and every role\'s grant is none', () => {
+  it('BR-136g: the permission exists in docs/rbac.json; FARMER is granted all, others none', () => {
     const rbac = loadRbac();
     expect(rbac.document.permissions.some((p) => p.code === 'farmer.community.view_planting_summary')).toBe(true);
+    expect(rbac.grantFor('farmer.community.view_planting_summary', RoleCode.FARMER)).toBe(ScopeLevel.ALL);
     for (const role of Object.values(RoleCode)) {
+      if (role === RoleCode.FARMER) continue;
       expect(rbac.grantFor('farmer.community.view_planting_summary', role), role).toBe(ScopeLevel.NONE);
     }
   });

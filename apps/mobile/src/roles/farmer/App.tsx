@@ -153,14 +153,6 @@ import {
   type SalesRoute,
   type SalesRouteParams,
 } from '../admin/screens/warehouse/sales-direct';
-import { MarketPricingHomeScreen } from '../admin/screens/dashboard/MarketPricingHomeScreen';
-import { FairPriceCeilingScreen } from '../admin/screens/dashboard/FairPriceCeilingScreen';
-import { UpdateFairPriceScreen } from '../admin/screens/dashboard/UpdateFairPriceScreen';
-import { BulkPriceUpdateScreen } from '../admin/screens/dashboard/BulkPriceUpdateScreen';
-import { PriceHistoryScreen } from '../admin/screens/dashboard/PriceHistoryScreen';
-import { MarketDayScheduleScreen } from '../admin/screens/dashboard/MarketDayScheduleScreen';
-import { AddMarketDayScreen } from '../admin/screens/dashboard/AddMarketDayScreen';
-import { ListingApprovalQueueScreen } from '../admin/screens/dashboard/ListingApprovalQueueScreen';
 import { AdminSupportScreen } from '../admin/screens/dashboard/AdminSupportScreen';
 import { ReportBuilderScreen } from '../admin/screens/reports';
 import { TohfaToast, type ToastData } from '../admin/components/TohfaToast';
@@ -1579,7 +1571,7 @@ export default function App(): React.JSX.Element {
           <PayoutProcessingScreen
             onBack={goBack}
             payoutAmount={selectedPayoutDue?.amount ?? 15400}
-            farmerName={selectedPayoutDue?.farmerName ?? 'Ramasamy S.'}
+            farmerName={selectedPayoutDue?.farmerName ?? '—'}
             farmerId={selectedPayoutDue?.farmId ?? '#TOHFA-F-00189'}
             zone={selectedPayoutDue?.location ?? 'Coonoor'}
             onApprovedSuccess={goBack}
@@ -1633,8 +1625,8 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AuditInspection' ? (
           <AuditInspectionScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             zone={selectedAuditEntry?.location ?? 'Ooty'}
             onSubmitted={(data: AuditReportData) => {
               setAuditReportData(data);
@@ -1651,8 +1643,9 @@ export default function App(): React.JSX.Element {
         ) : screen === 'FarmerAuditHistory' ? (
           <FarmerAuditHistoryScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerId={selectedAuditEntry?.farmerId}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             zone={selectedAuditEntry?.location ?? 'Ooty'}
             onSelectAuditRecord={(record) => {
               setSelectedAuditHistoryRecord(record);
@@ -1662,8 +1655,8 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AuditDetailRecord' ? (
           <AuditDetailRecordScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             record={selectedAuditHistoryRecord}
           />
         ) : screen === 'BulkRescheduleAudits' ? (
@@ -1674,8 +1667,8 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AuditPdfPreview' ? (
           <AuditPdfPreviewScreen
             onBack={goBack}
-            farmerName={selectedAuditEntry?.farmerName ?? 'Vijay Anand'}
-            farmId={selectedAuditEntry?.farmId ?? '#TOHFA-F-00234'}
+            farmerName={selectedAuditEntry?.farmerName ?? '—'}
+            farmId={selectedAuditEntry?.farmId ?? '—'}
             score={auditReportData?.totalScore ?? 86}
           />
         ) : screen === 'ComplianceAlertResolution' ? (
@@ -1689,47 +1682,6 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AdminComplianceTiers' ? (
           <AdminComplianceTiersScreen
             onBack={goBack}
-          />
-        ) : screen === 'MarketPricingHome' ? (
-          <MarketPricingHomeScreen
-            onBack={goBack}
-            onNavigateToFairPrice={() => navigate('FairPriceCeiling')}
-            onNavigateToMarketDay={() => navigate('MarketDaySchedule')}
-            onNavigateToListingApproval={() => navigate('ListingApprovalQueue')}
-          />
-        ) : screen === 'FairPriceCeiling' ? (
-          <FairPriceCeilingScreen
-            onBack={goBack}
-            onUpdatePrice={() => navigate('UpdateFairPrice')}
-            onBulkUpdate={() => navigate('BulkPriceUpdate')}
-            onViewHistory={() => navigate('PriceHistory')}
-          />
-        ) : screen === 'UpdateFairPrice' ? (
-          <UpdateFairPriceScreen onBack={goBack} onSaved={goBack} />
-        ) : screen === 'BulkPriceUpdate' ? (
-          <BulkPriceUpdateScreen
-            onBack={goBack}
-          />
-        ) : screen === 'PriceHistory' ? (
-          <PriceHistoryScreen
-            onBack={goBack}
-          />
-        ) : screen === 'MarketDaySchedule' ? (
-          <MarketDayScheduleScreen onBack={goBack} onAddMarketDay={() => navigate('AddMarketDay')} />
-        ) : screen === 'AddMarketDay' ? (
-          <AddMarketDayScreen onBack={goBack} />
-        ) : screen === 'ListingApprovalQueue' ? (
-          <ListingApprovalQueueScreen
-            onBack={goBack}
-            onApprove={() => {
-              // Handle approve
-            }}
-            onCounter={() => {
-              // Handle counter
-            }}
-            onReject={() => {
-              // Handle reject
-            }}
           />
         ) : screen === 'CustomerWelcome' ? (
           <CustomerWelcomeScreen onNavigate={(s) => navigate(s as ScreenName)} />

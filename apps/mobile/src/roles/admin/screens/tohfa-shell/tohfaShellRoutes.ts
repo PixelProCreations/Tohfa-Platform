@@ -9,7 +9,7 @@
  * state keeps `tab` untouched while a flow is open, so "close the flow" is
  * simply `flow: null`.
  */
-import type { FarmersFlowEntry } from '../farmers/FarmersFlow';
+import type { FarmersFlowEntry } from '../farmers/flow/farmersFlowNav';
 
 /** The design's five bottom tabs (origin/tofhafarmfin-rbac), in its order. */
 export type TohfaShellTab = 'Home' | 'WorkQueue' | 'Inventory' | 'Finance' | 'More';

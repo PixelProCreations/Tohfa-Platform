@@ -43,16 +43,13 @@ export function validateStep(step: number, data: unknown): StepValidationResult 
     if (!s1.mobile || !/^\+[1-9][0-9]{7,14}$/.test(s1.mobile.trim())) {
       errors['mobile'] = t('farmer.registration.validation.mobile');
     }
-    const aadhaarInput = (s1.aadhaarNumber || s1.aadhaarLast4 || '').replace(/\s+/g, '').trim();
+    const aadhaarInput = (s1.aadhaarNumber || s1.aadhaarLast4 || '').replace(/\D/g, '');
     if (!aadhaarInput) {
       errors['aadhaarLast4'] = t('farmer.registration.validation.aadhaarRequired');
-    } else if (!/^\d{12}$/.test(aadhaarInput)) {
-      // Accept last-4 only when restoring a draft (aadhaarNumber not present)
-      if (!s1.aadhaarNumber && aadhaarInput.length === 4 && /^\d{4}$/.test(aadhaarInput)) {
-        // draft restored — last4 only, skip full check
-      } else {
-        errors['aadhaarLast4'] = t('farmer.registration.validation.aadhaarInvalid');
-      }
+    } else if (!/^\d{12}$/.test(aadhaarInput) && !/^\d{4}$/.test(aadhaarInput)) {
+      // Accept 12 digits (full entry) or 4 digits (aadhaarLast4 in payload — BR-33b
+      // strips the full number before it reaches the server or this validator).
+      errors['aadhaarLast4'] = t('farmer.registration.validation.aadhaarInvalid');
     }
     if (s1.addressLine1 !== undefined && s1.addressLine1.trim().length === 0) {
       errors['addressLine1'] = t('farmer.registration.validation.addressLine1');

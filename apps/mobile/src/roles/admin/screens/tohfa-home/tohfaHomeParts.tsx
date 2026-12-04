@@ -7,21 +7,24 @@
  * TohfaAdminDashboardScreen, Home tab); see ./tohfaHomeStyles.ts.
  */
 import React from 'react';
-import { Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { Modal, Text, TouchableOpacity, View } from 'react-native';
 import { t } from '../../i18n';
-import { adminColors } from '../../theme';
 import {
-  BellHeaderIcon,
   CalendarIcon,
   ChevronDownIcon,
-  FilterSlidersIcon,
   HomeHeaderIcon,
-  ProfileHeaderIcon,
-  RefreshIcon,
-  SearchIcon,
 } from './tohfaHomeIcons';
-import { TOHFA_DATE_RANGES, tohfaDateRangeLabel, type TohfaDateRange } from './tohfaHomeLogic';
+import {
+  TOHFA_DATE_RANGES,
+  tohfaDateRangeLabel,
+  type TohfaDateRange,
+  type TohfaDayPhase,
+  type TohfaSummaryRowView,
+  type TohfaWarehouseView,
+  type TohfaWeatherView,
+} from './tohfaHomeLogic';
+import { AdminHomeBanner, type AdminHeaderSearchResult } from '../../components/AdminHomeBanner';
+import { AdminHomeHeroCard } from '../../components/AdminHomeHeroCard';
 import { tohfaHomeStyles as styles } from './tohfaHomeStyles';
 
 export function TohfaHomeHeader({
@@ -29,103 +32,104 @@ export function TohfaHomeHeader({
   unreadCount,
   onOpenNotifications,
   onOpenProfile,
+  searchQuery,
+  onChangeSearchQuery,
+  onOpenFilter,
+  rangeLabel,
+  onOpenRange,
+  searchResults,
 }: {
   dateText: string;
   /** Unread notifications. The design's red dot shows only for a real count above zero. */
   unreadCount: number | undefined;
   onOpenNotifications: (() => void) | undefined;
   onOpenProfile: (() => void) | undefined;
+  searchQuery: string;
+  onChangeSearchQuery: (next: string) => void;
+  onOpenFilter: (() => void) | undefined;
+  rangeLabel: string;
+  onOpenRange: () => void;
+  searchResults: readonly AdminHeaderSearchResult[];
 }) {
   return (
-    <View style={styles.headerBanner}>
-      <Svg height="100%" width="100%" style={StyleSheet.absoluteFill}>
-        <Defs>
-          <LinearGradient id="tohfaHomeGrad" x1="0" y1="0" x2="0" y2="1">
-            <Stop offset="0" stopColor={adminColors.brand} />
-            <Stop offset="1" stopColor={adminColors.brand} stopOpacity={0.92} />
-          </LinearGradient>
-        </Defs>
-        <Rect width="100%" height="100%" fill="url(#tohfaHomeGrad)" />
-      </Svg>
-
-      <View style={styles.headerTopRow}>
-        <View style={styles.headerLeftCol}>
-          <View style={styles.headerBrandTitleRow}>
-            <HomeHeaderIcon size={20} />
-            <Text style={styles.headerBrandText}>{t('tohfaHome.header.brand')}</Text>
-          </View>
-          <Text style={styles.headerDateText}>{dateText}</Text>
-        </View>
-
-        <View style={styles.headerIconsRow}>
-          {onOpenNotifications ? (
-            <TouchableOpacity
-              testID="home.header.notifications"
-              style={styles.headerIconButton}
-              onPress={onOpenNotifications}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={t('tohfaHome.header.notifications')}
-            >
-              <BellHeaderIcon size={20} />
-              {unreadCount !== undefined && unreadCount > 0 ? <View testID="home.header.unreadDot" style={styles.notificationDot} /> : null}
-            </TouchableOpacity>
-          ) : null}
-          {onOpenProfile ? (
-            <TouchableOpacity
-              testID="home.header.profile"
-              style={styles.headerIconButton}
-              onPress={onOpenProfile}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={t('tohfaHome.header.profile')}
-            >
-              <ProfileHeaderIcon size={20} />
-            </TouchableOpacity>
-          ) : null}
-        </View>
-      </View>
-    </View>
+    <AdminHomeBanner
+      title={t('tohfaHome.header.brand')}
+      dateText={dateText}
+      icon={<HomeHeaderIcon size={20} />}
+      showUnreadDot={unreadCount !== undefined && unreadCount > 0}
+      onPressNotifications={onOpenNotifications}
+      onPressProfile={onOpenProfile}
+      notificationsTestID="home.header.notifications"
+      profileTestID="home.header.profile"
+      unreadDotTestID="home.header.unreadDot"
+      notificationsAccessibilityLabel={t('tohfaHome.header.notifications')}
+      profileAccessibilityLabel={t('tohfaHome.header.profile')}
+      searchQuery={searchQuery}
+      onChangeSearchQuery={onChangeSearchQuery}
+      searchPlaceholder={t('tohfaHome.search.placeholder')}
+      searchTestID="home.search.input"
+      onOpenSearchFilter={onOpenFilter}
+      searchFilterTestID="home.search.filter"
+      searchFilterAccessibilityLabel={t('tohfaHome.search.filter')}
+      searchResults={searchResults}
+      searchTrailing={
+        <TouchableOpacity
+          testID="home.dateRange"
+          style={styles.headerDateChip}
+          onPress={onOpenRange}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel={t('tohfaHome.dateRange.a11y', { range: rangeLabel })}
+        >
+          <CalendarIcon size={14} />
+          <Text style={styles.headerDateChipText}>{rangeLabel}</Text>
+          <ChevronDownIcon size={14} />
+        </TouchableOpacity>
+      }
+    />
   );
 }
 
 export function TohfaGreetingCard({
+  phase,
+  phaseLabel,
   greeting,
-  dateStamp,
+  subtitle,
+  weather,
+  lastUpdatedText,
+  onRefreshWeather,
+  isWeatherRefreshing,
   onRefresh,
+  isRefreshing,
 }: {
+  phase: TohfaDayPhase;
+  phaseLabel: string;
   greeting: string;
-  dateStamp: string;
+  subtitle: string;
+  weather: TohfaWeatherView;
+  lastUpdatedText?: string | undefined;
+  onRefreshWeather?: (() => void) | undefined;
+  isWeatherRefreshing?: boolean | undefined;
   onRefresh: (() => void) | undefined;
+  isRefreshing?: boolean | undefined;
 }) {
   return (
-    <View style={styles.greetingCard}>
-      <View style={styles.greetingTopRow}>
-        <Text style={styles.greetingTitle} numberOfLines={1}>
-          {greeting}
-        </Text>
-        <View style={styles.roleBadgePill}>
-          <Text style={styles.roleBadgeText}>{t('tohfaHome.greeting.badge')}</Text>
-        </View>
-      </View>
-      <Text style={styles.greetingSubTitle}>{t('tohfaHome.greeting.subtitle')}</Text>
-      <Text style={styles.greetingDateStamp}>{dateStamp}</Text>
-      <View style={styles.greetingBottomRow}>
-        <Text style={styles.lastUpdatedText}>{t('tohfaHome.greeting.lastUpdated', { value: t('tohfaHome.dash') })}</Text>
-        {onRefresh ? (
-          <TouchableOpacity
-            testID="home.refresh"
-            style={styles.refreshButton}
-            onPress={onRefresh}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={t('tohfaHome.greeting.refresh')}
-          >
-            <RefreshIcon />
-          </TouchableOpacity>
-        ) : null}
-      </View>
-    </View>
+    <AdminHomeHeroCard
+      phase={phase}
+      phaseLabel={phaseLabel}
+      greeting={greeting}
+      subtitle={subtitle}
+      weather={weather}
+      onRefreshWeather={onRefreshWeather}
+      isWeatherRefreshing={isWeatherRefreshing}
+      lastUpdatedText={lastUpdatedText ?? t('tohfaHome.greeting.lastUpdated', { value: t('tohfaHome.dash') })}
+      onRefresh={onRefresh}
+      isRefreshing={isRefreshing}
+      refreshAccessibilityLabel={t('tohfaHome.greeting.refresh')}
+      refreshTestID="home.refresh"
+      weatherTestID="home.weatherStrip"
+      style={styles.heroOuterMargin}
+    />
   );
 }
 
@@ -210,65 +214,68 @@ export function TohfaEmptyCard({ text }: { text: string }) {
   );
 }
 
-/**
- * The design's search bar and date-range chip. Typing only updates the local
- * query: there is no Home search endpoint, so no results are drawn. The
- * filter button shows when `onOpenFilter` is set (always, unless gated).
- */
-export function TohfaSearchBar({
-  query,
-  onChangeQuery,
-  onOpenFilter,
-  rangeLabel,
-  onOpenRange,
+export function TohfaWarehouseList({
+  items,
+  onPress,
 }: {
-  query: string;
-  onChangeQuery: (next: string) => void;
-  onOpenFilter: (() => void) | undefined;
-  rangeLabel: string;
-  onOpenRange: () => void;
+  items: readonly TohfaWarehouseView[];
+  onPress?: (() => void) | undefined;
 }) {
+  const rows = items.map((w, i) => (
+    <React.Fragment key={w.id}>
+      {i > 0 ? <View style={styles.summaryDivider} /> : null}
+      <View testID={`home.warehouse.row.${w.id}`} style={styles.warehouseRow}>
+        <View style={styles.warehouseTextCol}>
+          <Text style={styles.warehouseName}>{w.name}</Text>
+          <Text style={styles.warehouseMeta}>{w.meta}</Text>
+        </View>
+        <View style={styles.warehouseBadgePill}>
+          <Text style={styles.warehouseBadgeText}>{w.kindLabel}</Text>
+        </View>
+      </View>
+    </React.Fragment>
+  ));
+  if (!onPress) return <View style={styles.summaryListCard}>{rows}</View>;
   return (
-    <View style={styles.searchContainer}>
-      <View style={styles.searchBar}>
-        <SearchIcon />
-        <TextInput
-          testID="home.search.input"
-          style={styles.searchInput}
-          placeholder={t('tohfaHome.search.placeholder')}
-          placeholderTextColor={adminColors.placeholder}
-          value={query}
-          onChangeText={onChangeQuery}
-          accessibilityLabel={t('tohfaHome.search.placeholder')}
-        />
-        {onOpenFilter ? (
-          <TouchableOpacity
-            testID="home.search.filter"
-            onPress={onOpenFilter}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityLabel={t('tohfaHome.search.filter')}
-          >
-            <FilterSlidersIcon />
-          </TouchableOpacity>
-        ) : null}
-      </View>
+    <TouchableOpacity
+      testID="home.warehouse.card"
+      style={styles.summaryListCard}
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+    >
+      {rows}
+    </TouchableOpacity>
+  );
+}
 
-      <View style={styles.dateFilterContainer}>
-        <TouchableOpacity
-          testID="home.dateRange"
-          style={styles.dateFilterButton}
-          onPress={onOpenRange}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityLabel={t('tohfaHome.dateRange.a11y', { range: rangeLabel })}
-        >
-          <CalendarIcon />
-          <Text style={styles.dateFilterText}>{rangeLabel}</Text>
-          <ChevronDownIcon />
-        </TouchableOpacity>
+export function TohfaActivityList({
+  rows,
+  onPress,
+}: {
+  rows: readonly TohfaSummaryRowView[];
+  onPress?: (() => void) | undefined;
+}) {
+  const body = rows.map((row, i) => (
+    <React.Fragment key={`${row.label}-${i}`}>
+      {i > 0 ? <View style={styles.summaryDivider} /> : null}
+      <View testID="home.activity.row" style={styles.activityRow}>
+        <Text style={styles.activityTitle}>{row.label}</Text>
+        <Text style={styles.activityMeta}>{row.value}</Text>
       </View>
-    </View>
+    </React.Fragment>
+  ));
+  if (!onPress) return <View style={styles.summaryListCard}>{body}</View>;
+  return (
+    <TouchableOpacity
+      testID="home.activity.card"
+      style={styles.summaryListCard}
+      onPress={onPress}
+      activeOpacity={0.8}
+      accessibilityRole="button"
+    >
+      {body}
+    </TouchableOpacity>
   );
 }
 

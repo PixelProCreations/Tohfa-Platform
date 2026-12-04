@@ -68,7 +68,6 @@ vi.mock('../../farmer/api/auth', () => ({
 vi.mock('../screens/dashboard/AdminProfileScreen', () => ({ AdminProfileScreen: h.stub('AdminProfileScreen') }));
 vi.mock('../screens/warehouse/notifications/NotificationsFlow', () => ({ NotificationsFlow: h.stub('NotificationsFlow') }));
 vi.mock('../screens/pricing/PricingFlow', () => ({ PricingFlow: h.stub('PricingFlow') }));
-vi.mock('../screens/farmers/FarmersFlow', () => ({ FarmersFlow: h.stub('FarmersFlow') }));
 vi.mock('../screens/sales', () => ({
   SalesChannelOverviewScreen: h.stub('SalesChannelOverviewScreen'),
   SalesOnlineOrdersScreen: h.stub('SalesOnlineOrdersScreen'),
@@ -78,13 +77,6 @@ vi.mock('../screens/sales', () => ({
   SalesFulfillmentAssignmentScreen: h.stub('SalesFulfillmentAssignmentScreen'),
   SalesInvoiceScreen: h.stub('SalesInvoiceScreen'),
   SalesReturnsRefundsScreen: h.stub('SalesReturnsRefundsScreen'),
-}));
-vi.mock('../screens/config', () => ({
-  SystemConfigScreen: h.stub('SystemConfigScreen'),
-  EditChannelAllocationScreen: h.stub('EditChannelAllocationScreen'),
-  IntegrationDetailScreen: h.stub('IntegrationDetailScreen'),
-  CompanyDetailsScreen: h.stub('CompanyDetailsScreen'),
-  SystemAuditLogsScreen: h.stub('SystemAuditLogsScreen'),
 }));
 vi.mock('../screens/dashboard/CreateAdminAccountScreen', () => ({ CreateAdminAccountScreen: h.stub('CreateAdminAccountScreen') }));
 vi.mock('../screens/dashboard/ManageAdminsScreen', () => ({ ManageAdminsScreen: h.stub('ManageAdminsScreen') }));
@@ -104,7 +96,7 @@ vi.mock('../screens/reports', () => ({
 }));
 vi.mock('../screens/finance', () => ({ PLStatementScreen: h.stub('PLStatementScreen') }));
 vi.mock('../screens/produce', () => ({ ProduceControlFlow: h.stub('ProduceControlFlow') }));
-vi.mock('../screens/purchase-orders/PurchaseOrdersFlow', () => ({ PurchaseOrdersFlow: h.stub('PurchaseOrdersFlow') }));
+vi.mock('../screens/sales/PurchaseSalesOrdersScreen', () => ({ PurchaseSalesOrdersScreen: h.stub('PurchaseSalesOrdersScreen') }));
 vi.mock('../screens/customers-management', () => ({
   CustomersManagementFlow: h.stub('CustomersManagementFlow'),
   CustomersManagementScreen: h.stub('CustomersManagementScreen'),
@@ -121,7 +113,7 @@ import { NotificationsFlow } from '../screens/warehouse/notifications/Notificati
 import { PricingFlow } from '../screens/pricing/PricingFlow';
 import { AdminReportsMainScreen } from '../screens/reports';
 import { ProduceControlFlow } from '../screens/produce';
-import { PurchaseOrdersFlow } from '../screens/purchase-orders/PurchaseOrdersFlow';
+import { PurchaseSalesOrdersScreen } from '../screens/sales/PurchaseSalesOrdersScreen';
 import { CustomersManagementFlow } from '../screens/customers-management';
 import { CustomersFlow } from '../screens/warehouse/customers/CustomersFlow';
 import { InventoryFlow } from '../screens/warehouse/inventory/InventoryFlow';
@@ -327,7 +319,7 @@ describe('Super Admin shell: Menu tab', () => {
       const tree = await mountWide();
       press(tree, 'saShell.tab.Menu');
       press(tree, 'moreMenu.row.purchases');
-      expect(has(tree, PurchaseOrdersFlow)).toBe(true);
+      expect(has(tree, PurchaseSalesOrdersScreen)).toBe(true);
     });
 
     // The Customers area has ONE host, CustomersManagementFlow (hub -> directory ->

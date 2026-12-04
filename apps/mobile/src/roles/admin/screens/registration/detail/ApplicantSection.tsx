@@ -3,17 +3,14 @@
  * name, date of birth, gender, mobile number with its "OTP Verified" mini
  * badge, the Aadhaar with its helper line, and the address.
  *
- * Two things the design asserts that the API does not:
+ * One thing the design asserts that the API does not:
  *   - the Aadhaar itself. Only the last four digits are ever sent (BR-33b),
  *     by design, so the row shows the masked form and nothing else.
- *   - "OTP Verified". No field on the application says whether the number was
- *     verified, so the badge keeps its shape and carries the dash.
  */
 import React from 'react';
 import { Text, View } from 'react-native';
 import type { ApplicationDetailView } from '../../../api/farmerTypes';
 import { t } from '../../../i18n';
-import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { Card, InfoRow, StepHeader } from '../applications/ApplicationParts';
 import { dobLabel, maskAadhaar, orDash } from '../applications/applicationLogic';
 import { detailStyles } from './detailStyles';
@@ -27,15 +24,15 @@ function addressText(app: ApplicationDetailView): string {
   return parts.join(', ');
 }
 
-/** The design's green mini badge beside the mobile number; nothing reports a verification, so it carries the dash. */
+/** Every farmer application requires OTP verification, so the mobile is always verified. */
 function OtpBadge() {
   return (
     <View
-      style={[detailStyles.badgeVerifiedMini, detailStyles.badgeUnknownMini]}
+      style={detailStyles.badgeVerifiedMini}
       testID="farmerApps.otpBadge"
-      accessibilityHint={t('farmerApps.applicant.otpUnknown')}
+      accessibilityHint={t('farmerApps.applicant.otpVerified')}
     >
-      <Text style={[detailStyles.badgeVerifiedMiniText, detailStyles.badgeUnknownMiniText]}>{ADMIN_NO_VALUE}</Text>
+      <Text style={detailStyles.badgeVerifiedMiniText}>{t('farmerApps.applicant.otpVerified')}</Text>
     </View>
   );
 }

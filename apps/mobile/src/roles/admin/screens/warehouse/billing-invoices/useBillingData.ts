@@ -12,18 +12,22 @@
  */
 import { useMemo } from 'react';
 import { Linking } from 'react-native';
-import { useAdminMutation, useAdminQuery, useCursorList, type CursorList } from '../../../api/hooks';
+import { useAdminMutation, useAdminQuery, useCursorList, useIdempotencyKey, type CursorList } from '../../../api/hooks';
 import {
+  createInvoice,
   getInvoice,
   getInvoiceDownloadUrl,
   getInvoiceSummary,
   listInvoices,
+  type CreateInvoiceBody,
+  type InvoiceDetailDto,
   type InvoiceDto,
   type InvoiceType,
 } from '../../../api/invoices';
 import { adminKeys } from '../../../api/queryKeys';
-import { toInvoiceDetail, toInvoiceKpis, toInvoiceRow } from './mappers';
-import type { InvoiceDetailView, InvoiceKpiView, InvoiceRow } from './types';
+import { getSale, listSales, type SaleDto, type SaleListItemDto } from '../../../api/sales';
+import { toInvoiceDetail, toInvoiceKpis, toInvoiceRow, toInvoiceTransaction, toWizardSale } from './mappers';
+import type { InvoiceDetailView, InvoiceKpiView, InvoiceRow, InvoiceTransactionRecord, WizardSaleView } from './types';
 
 const INVOICES = 'invoices';
 
@@ -118,5 +122,86 @@ export function useInvoiceDownload(): InvoiceDownload {
       reset,
     }),
     [mutate, isPending, error, reset],
+  );
+}
+
+/**
+ * The completed sales the Generate Invoice picker offers (GET /admin/sales,
+ * PICKED_UP only), newest first. The server scopes the caller (a Sub admin
+ * sees its own warehouse's sales). `enabled` is false when a host passes its
+ * own list or the caller may not generate invoices: nothing is fetched then.
+ */
+export function useInvoiceableSales(warehouseId: string | undefined, enabled: boolean): CursorList<InvoiceTransactionRecord> {
+  return useCursorList<SaleListItemDto, InvoiceTransactionRecord>(
+    adminKeys.scoped('sales', warehouseId, { resource: 'invoiceable' }),
+    (cursor, signal) => listSales({ status: 'PICKED_UP', cursor }, signal),
+    toInvoiceTransaction,
+    { enabled },
+  );
+}
+
+export interface LiveWizardSale {
+  sale: WizardSaleView | undefined;
+  isLoading: boolean;
+  error: unknown;
+  refresh: () => void;
+}
+
+/** The sale the wizard shows before it generates; `saleId` undefined (post-sale entry, no steps) fetches nothing. */
+export function useWizardSale(warehouseId: string | undefined, saleId: string | undefined): LiveWizardSale {
+  const query = useAdminQuery<SaleDto>(
+    adminKeys.scoped('sales', warehouseId, { resource: 'sale', saleId: saleId ?? null }),
+    (signal) => getSale(saleId ?? '', signal),
+    { enabled: saleId !== undefined },
+  );
+  const sale = useMemo(() => (query.data === undefined ? undefined : toWizardSale(query.data)), [query.data]);
+  return {
+    sale,
+    isLoading: saleId !== undefined && query.isPending,
+    error: query.error,
+    refresh: () => {
+      void query.refetch();
+    },
+  };
+}
+
+export interface InvoiceGeneration {
+  /** Creates the invoice; ignored while one is being created. */
+  run: (body: CreateInvoiceBody, onCreated: (invoice: InvoiceDetailDto) => void) => void;
+  isPending: boolean;
+  /** The last failure, for adminErrorKey. */
+  error: unknown;
+  reset: () => void;
+}
+
+/**
+ * POST /admin/invoices. One Idempotency-Key per body for the screen's lifetime
+ * (useIdempotencyKey), so Retry after a dropped response replays the same key
+ * and the server returns the invoice it already made instead of a second one.
+ * A new invoice makes the invoice and sales caches stale.
+ */
+export function useInvoiceGeneration(): InvoiceGeneration {
+  const keys = useIdempotencyKey();
+  const mutation = useAdminMutation<CreateInvoiceBody, InvoiceDetailDto>({
+    mutationFn: (body) => createInvoice(body, keys.keyFor(body)),
+    invalidates: [adminKeys.module(INVOICES), adminKeys.module('sales')],
+  });
+  const { mutate, isPending, error, reset } = mutation;
+  return useMemo(
+    () => ({
+      run: (body, onCreated) => {
+        if (isPending) return;
+        mutate(body, {
+          onSuccess: (invoice) => {
+            keys.reset();
+            onCreated(invoice);
+          },
+        });
+      },
+      isPending,
+      error,
+      reset,
+    }),
+    [mutate, isPending, error, reset, keys],
   );
 }

@@ -17,9 +17,9 @@
  * row of that list, drawn by the flow (`renderTabPreview`), so a tab fetches
  * only when opened.
  *
- * Hidden, because the API has no such figure: the Issues count tile, the
- * Completed / Cancelled order counts, Open Issues and the Main Primary
- * Warehouse field (the profile carries only a preferred warehouse id).
+ * Shown with a dash, because the API has no such figure: the Issues count
+ * tile and the Completed / Cancelled / Open Issues figures. Hidden: the Main
+ * Primary Warehouse field (the profile carries only a preferred warehouse id).
  */
 // Design id: M7-S03
 import React, { useState } from 'react';
@@ -28,6 +28,7 @@ import Svg, { Path } from 'react-native-svg';
 
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import {
@@ -221,6 +222,8 @@ export function CustomerDetailsScreen({
           { label: 'Orders', value: ordersCount, onPress: onNavigateToOrders ?? (() => setActiveTab('Orders')) },
           { label: 'Purchases', value: c.lifetimeValueLabel, onPress: onNavigateToPurchases ?? (() => setActiveTab('Purchases')) },
           { label: 'Wallet', value: c.walletBalanceLabel, onPress: onNavigateToWallet ?? (() => setActiveTab('Wallet')) },
+          // No issue count on the profile (no summary endpoint): the tile stays, with a dash.
+          { label: 'Issues', value: ADMIN_NO_VALUE, onPress: onNavigateToIssues ?? (() => setActiveTab('Issues')) },
         ]}
       />
 
@@ -242,6 +245,12 @@ export function CustomerDetailsScreen({
                 { label: t('customers.detail.lastOrder'), value: c.lastOrderLabel },
                 { label: t('customers.list.lastActivity'), value: c.lastActivityLabel },
               ],
+              // No completed / cancelled / open-issue figures from the API: shown with a dash.
+              [
+                { label: 'Completed', value: ADMIN_NO_VALUE },
+                { label: 'Cancelled', value: ADMIN_NO_VALUE },
+              ],
+              [{ label: 'Open Issues', value: ADMIN_NO_VALUE }],
             ]}
           />
 

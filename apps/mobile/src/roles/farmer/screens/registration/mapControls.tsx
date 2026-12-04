@@ -377,10 +377,13 @@ export const mapControlStyles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
+    height: '100%',
     fontSize: typography.body,
     color: P.nearBlack,
     marginLeft: spacing.sm,
     paddingVertical: 0,
+    includeFontPadding: false,
+    textAlignVertical: 'center',
   },
   searchSpinner: {
     marginRight: 6,

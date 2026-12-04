@@ -10,18 +10,19 @@
  * status. The search box narrows the tickets already loaded by ticket number
  * or subject. "Load more" pages on.
  *
- * Hidden, because the API has no such figure or field: the Total / Open /
- * Resolved tiles (no ticket summary) and the order reference (a ticket carries
- * no order).
+ * Shown with a dash, because the API has no such figure: the Total / Open /
+ * Resolved tiles (no ticket summary). Hidden: the order reference (a ticket
+ * carries no order).
  */
 // Design id: M7-S08
 import React, { useState } from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 
 import { t } from '../../../i18n';
+import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
-import { cardStyles, CustomersScreen, LinkButton, SearchField, StatusBadge } from './CustomersParts';
+import { cardStyles, CustomersScreen, LinkButton, SearchField, StatTiles, StatusBadge } from './CustomersParts';
 import type { CustomerRef, CustomersLiveStateProps, SupportTicketRow, WarehouseScreenBaseProps } from './types';
 
 export interface SupportHistoryScreenProps extends WarehouseScreenBaseProps, CustomersLiveStateProps {
@@ -57,6 +58,14 @@ export function SupportHistoryScreen({
 
   return (
     <CustomersScreen title="Support History" subtitle={customer?.name} onBack={onBack} onRefresh={notFound ? undefined : onRefresh} isRefreshing={isRefreshing}>
+      {/* No ticket summary endpoint: the design's tiles stay, with a dash. */}
+      <StatTiles
+        items={[
+          { label: 'TOTAL', value: ADMIN_NO_VALUE },
+          { label: 'OPEN', value: ADMIN_NO_VALUE },
+          { label: 'RESOLVED', value: ADMIN_NO_VALUE },
+        ]}
+      />
       <SearchField value={searchQuery} onChangeText={setSearchQuery} placeholder={t('customers.support.searchPlaceholder')} />
 
       {view === 'loading' ? (
