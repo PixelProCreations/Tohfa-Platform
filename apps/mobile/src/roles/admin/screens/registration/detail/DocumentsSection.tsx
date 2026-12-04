@@ -3,7 +3,8 @@
  * POST /admin/farmer-applications/{id}/documents/{documentKey}/review (BR-215).
  */
 import React, { useState } from 'react';
-import { Modal, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Image, Linking, Modal, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { API_BASE_URL } from '../../../../../shell/api/client';
 import { REJECT_REASON_MAX, REJECT_REASON_MIN } from '../../../api/farmerApplications';
 import { useReviewApplicationDocument } from '../../../api/farmerHooks';
 import type { ApplicationDetailView, ApplicationDocumentView } from '../../../api/farmerTypes';
@@ -41,6 +42,20 @@ function fileNames(documents: readonly ApplicationDocumentView[]): string {
 function fileFormat(fileName: string | null): string {
   const match = fileName === null ? null : /\.([A-Za-z0-9]{1,6})$/.exec(fileName);
   return match === null || match[1] === undefined ? ADMIN_NO_VALUE : match[1].toUpperCase();
+}
+
+/** True when the file name's extension is an image format React Native's <Image> can render. */
+function isImageFile(fileName: string | null): boolean {
+  if (fileName === null) return false;
+  const ext = fileName.split('.').pop()?.toLowerCase();
+  return ext === 'jpg' || ext === 'jpeg' || ext === 'png' || ext === 'webp';
+}
+
+function resolveFileUrl(url: string): string {
+  if (url.startsWith('http://localhost:3000/')) {
+    return url.replace('http://localhost:3000', API_BASE_URL);
+  }
+  return url;
 }
 
 function DocumentCard({
@@ -263,18 +278,43 @@ export function DocumentsSection({
                 {cardTitle(preview.key)}
               </Text>
 
-              <View style={detailStyles.docPreviewFileBox}>
-                <DocumentPdfIcon color={adminColors.muted} />
-                <Text style={detailStyles.docPreviewFileName}>
-                  {previewDoc?.fileName ?? t('farmerApps.doc.noFile')}
-                </Text>
-                <Text style={detailStyles.docPreviewFileSub}>
-                  {t('farmerApps.doc.fileMeta', {
-                    size: ADMIN_NO_VALUE,
-                    format: fileFormat(previewDoc?.fileName ?? null),
-                  })}
-                </Text>
-              </View>
+              {previewDoc?.fileUrl && isImageFile(previewDoc.fileName) ? (
+                <Image
+                  source={{ uri: resolveFileUrl(previewDoc.fileUrl) }}
+                  style={detailStyles.docPreviewImage}
+                  resizeMode="contain"
+                  testID="farmerApps.docPreviewImage"
+                />
+              ) : previewDoc?.fileUrl ? (
+                <TouchableOpacity
+                  style={detailStyles.docPreviewFileBox}
+                  onPress={() => {
+                    Linking.openURL(resolveFileUrl(previewDoc.fileUrl!)).catch(() => undefined);
+                  }}
+                  activeOpacity={0.8}
+                  accessibilityRole="link"
+                  testID="farmerApps.docPreviewOpen"
+                >
+                  <DocumentPdfIcon color={adminColors.muted} />
+                  <Text style={detailStyles.docPreviewFileName}>
+                    {previewDoc.fileName ?? t('farmerApps.doc.noFile')}
+                  </Text>
+                  <Text style={detailStyles.docPreviewOpenText}>{t('farmerApps.doc.tapToOpen')}</Text>
+                </TouchableOpacity>
+              ) : (
+                <View style={detailStyles.docPreviewFileBox}>
+                  <DocumentPdfIcon color={adminColors.muted} />
+                  <Text style={detailStyles.docPreviewFileName}>
+                    {previewDoc?.fileName ?? t('farmerApps.doc.noFile')}
+                  </Text>
+                  <Text style={detailStyles.docPreviewFileSub}>
+                    {t('farmerApps.doc.fileMeta', {
+                      size: ADMIN_NO_VALUE,
+                      format: fileFormat(previewDoc?.fileName ?? null),
+                    })}
+                  </Text>
+                </View>
+              )}
 
               <View style={detailStyles.modalButtonsRow}>
                 <TouchableOpacity

@@ -63,13 +63,11 @@ export function collectStep1Errors(
     }
   }
 
-  const cleanAadhaar = state.aadhaarNumber.replace(/\s+/g, '').trim();
+  const cleanAadhaar = state.aadhaarNumber.replace(/\D/g, '');
   if (!cleanAadhaar) {
     nextErrors.aadhaarNumber = s1('error.aadhaarRequired');
   } else if (!/^\d{12}$/.test(cleanAadhaar)) {
-    if (cleanAadhaar.length !== 4 || !/^\d{4}$/.test(cleanAadhaar)) {
-      nextErrors.aadhaarNumber = s1('error.aadhaarInvalid');
-    }
+    nextErrors.aadhaarNumber = s1('error.aadhaarInvalid');
   }
 
   if (!state.addressLine1.trim()) {

@@ -15,6 +15,7 @@ import { oauthProviderClient, type OAuthProfile, type OAuthProviderClient } from
 import { onboardingFieldsByUserId } from './customerOtp.repo.js';
 import { profileCompleteness } from '../customer-profile/customer-profile.completeness.js';
 import { otpProvider, type OtpProvider } from './otp/index.js';
+import { farmerApplicationsRepo } from '../farmer-applications/farmer-applications.repo.js';
 import type {
   ChangePasswordBody,
   ForgotPasswordBody,
@@ -351,10 +352,12 @@ export function createAuthService(
 
       if (user === null) {
         if (linkedIdentity === null) {
+          const liveApp = await farmerApplicationsRepo.findLiveByMobile(pool, challenge.mobile);
           return {
             verified: true,
             mobile: challenge.mobile,
             purpose: challenge.purpose,
+            ...(liveApp !== null ? { applicationId: liveApp.id } : {}),
           };
         }
 

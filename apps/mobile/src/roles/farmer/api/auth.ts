@@ -223,6 +223,7 @@ export interface OtpVerifiedNoAccount {
   verified: true;
   mobile: string;
   purpose: string;
+  applicationId?: string | undefined;
 }
 
 /** True for the no-account verify answer: it carries no access token. */

@@ -528,6 +528,9 @@ export const detailStyles = StyleSheet.create({
   },
   docPreviewFileName: { fontSize: FS.s14, fontWeight: '800', color: adminColors.ink, marginTop: SP.s8 },
   docPreviewFileSub: { fontSize: FS.s12, color: adminColors.muted, marginTop: SP.s2 },
+  /** The uploaded image itself; twice the map panel's height so ID cards stay legible. */
+  docPreviewImage: { width: '100%', height: BOX.map * 2, borderRadius: RAD.r8, marginBottom: SP.s12 },
+  docPreviewOpenText: { fontSize: FS.s12, color: adminColors.brand, marginTop: SP.s2 },
   modalButtonsRow: { flexDirection: 'row', gap: SP.s12 },
   modalMarkVerifiedBtn: {
     flex: 1,
@@ -578,6 +581,11 @@ export const detailStyles = StyleSheet.create({
     backgroundColor: adminColors.brand,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  locationActionBtnActive: {
+    backgroundColor: adminColors.success.bg,
+    borderWidth: 1,
+    borderColor: adminColors.success.text,
   },
   locationActionBtnText: { fontSize: FS.s11, fontWeight: '700', color: adminColors.onBrand },
   locationRejectBtn: {

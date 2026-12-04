@@ -156,14 +156,39 @@ export function FarmSection({ app, applicationId, canVerifyFmb = false }: FarmSe
   const [rejectReason, setRejectReason] = useState('');
   const [rejectProblem, setRejectProblem] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  // Toggle state: locationIds selected for verification (local only, not sent until submit)
+  const [selectedForVerify, setSelectedForVerify] = useState<Set<string>>(new Set());
+  const [showSubmitConfirm, setShowSubmitConfirm] = useState(false);
 
-  const verifyLocation = (locationId: string) => {
-    if (!canVerifyFmb || !isReviewable || reviewFmb.isPending) return;
-    setFeedback(null);
-    reviewFmb.run({ locationId, decision: 'VERIFIED' }, () => {
-      reviewFmb.finish();
-      setFeedback(t('farmerApps.fmb.verifiedSuccess'));
+  const toggleVerifySelection = (locationId: string) => {
+    setSelectedForVerify((prev) => {
+      const next = new Set(prev);
+      if (next.has(locationId)) {
+        next.delete(locationId);
+      } else {
+        next.add(locationId);
+      }
+      return next;
     });
+  };
+
+  const submitVerifications = () => {
+    const ids = Array.from(selectedForVerify);
+    if (ids.length === 0 || !canVerifyFmb || !isReviewable || reviewFmb.isPending) return;
+    setFeedback(null);
+    setShowSubmitConfirm(false);
+    const submitNext = (index: number) => {
+      if (index >= ids.length) {
+        setSelectedForVerify(new Set());
+        setFeedback(t('farmerApps.fmb.verifiedSuccess'));
+        return;
+      }
+      reviewFmb.run({ locationId: ids[index]!, decision: 'VERIFIED' }, () => {
+        reviewFmb.finish();
+        submitNext(index + 1);
+      });
+    };
+    submitNext(0);
   };
 
   const openReject = (locationId: string, name: string) => {
@@ -190,8 +215,7 @@ export function FarmSection({ app, applicationId, canVerifyFmb = false }: FarmSe
     });
   };
 
-  const firstPendingLocation = locations.find((l) => l.id !== null && l.fmbReview?.status !== 'VERIFIED');
-  const canSummaryVerify = Boolean(canVerifyFmb && isReviewable && firstPendingLocation?.id && !reviewFmb.isPending);
+  const canSummaryVerify = Boolean(canVerifyFmb && isReviewable && selectedForVerify.size > 0 && !reviewFmb.isPending);
 
   const fmbStatusText = allVerified
     ? t('farmerApps.fmb.verified')
@@ -238,7 +262,7 @@ export function FarmSection({ app, applicationId, canVerifyFmb = false }: FarmSe
               <Text style={detailStyles.zoneStatLabel}>{t('farmerApps.location.fmbStatusStat')}</Text>
               <TouchableOpacity
                 style={canSummaryVerify ? null : detailStyles.actionUnavailable}
-                onPress={canSummaryVerify && firstPendingLocation?.id ? () => verifyLocation(firstPendingLocation.id!) : undefined}
+                onPress={selectedForVerify.size > 0 ? () => setShowSubmitConfirm(true) : undefined}
                 disabled={!canSummaryVerify}
                 accessibilityRole="button"
                 accessibilityState={{ disabled: !canSummaryVerify }}
@@ -280,7 +304,6 @@ export function FarmSection({ app, applicationId, canVerifyFmb = false }: FarmSe
                     : locReview === 'PENDING'
                       ? t('farmerApps.fmb.pending')
                       : ADMIN_NO_VALUE;
-                const canVerifyLoc = Boolean(canVerifyFmb && isReviewable && locId && !locVerified && !reviewFmb.isPending);
                 const canRejectLoc = Boolean(canVerifyFmb && isReviewable && locId && !reviewFmb.isPending);
                 return (
                   <View
@@ -303,19 +326,29 @@ export function FarmSection({ app, applicationId, canVerifyFmb = false }: FarmSe
                       ) : null}
                       {locId !== null ? (
                         <View style={detailStyles.locationActionsRow}>
-                          <TouchableOpacity
-                            style={[detailStyles.locationActionBtn, canVerifyLoc ? null : detailStyles.actionUnavailable]}
-                            onPress={canVerifyLoc ? () => verifyLocation(locId) : undefined}
-                            disabled={!canVerifyLoc}
-                            activeOpacity={0.8}
-                            accessibilityRole="button"
-                            accessibilityState={{ disabled: !canVerifyLoc }}
-                            testID={`farmerApps.fmbVerify.${locId}`}
-                          >
-                            <Text style={detailStyles.locationActionBtnText}>
-                              {locVerified ? t('farmerApps.fmb.verified') : t('farmerApps.fmb.verify')}
-                            </Text>
-                          </TouchableOpacity>
+                          {!locVerified ? (
+                            <TouchableOpacity
+                              style={[
+                                detailStyles.locationActionBtn,
+                                selectedForVerify.has(locId) ? detailStyles.locationActionBtnActive : null,
+                                canVerifyFmb && isReviewable && !reviewFmb.isPending ? null : detailStyles.actionUnavailable,
+                              ]}
+                              onPress={canVerifyFmb && isReviewable && !reviewFmb.isPending ? () => toggleVerifySelection(locId) : undefined}
+                              disabled={!canVerifyFmb || !isReviewable || reviewFmb.isPending}
+                              activeOpacity={0.8}
+                              accessibilityRole="checkbox"
+                              accessibilityState={{ checked: selectedForVerify.has(locId), disabled: !canVerifyFmb || !isReviewable || reviewFmb.isPending }}
+                              testID={`farmerApps.fmbVerify.${locId}`}
+                            >
+                              <Text style={detailStyles.locationActionBtnText}>
+                                {selectedForVerify.has(locId) ? t('farmerApps.fmb.selected') : t('farmerApps.fmb.verify')}
+                              </Text>
+                            </TouchableOpacity>
+                          ) : (
+                            <View style={[detailStyles.locationActionBtn, detailStyles.actionUnavailable]}>
+                              <Text style={detailStyles.locationActionBtnText}>{t('farmerApps.fmb.verified')}</Text>
+                            </View>
+                          )}
                           <TouchableOpacity
                             style={[detailStyles.locationRejectBtn, canRejectLoc ? null : detailStyles.actionUnavailable]}
                             onPress={canRejectLoc ? () => openReject(locId, locName) : undefined}
@@ -344,7 +377,22 @@ export function FarmSection({ app, applicationId, canVerifyFmb = false }: FarmSe
             )}
           </View>
 
-          {feedback !== null ? <Text style={detailStyles.inlineSuccessText}>{feedback}</Text> : null}
+          {selectedForVerify.size > 0 && canVerifyFmb && isReviewable ? (
+            <TouchableOpacity
+              style={[detailStyles.modalMarkVerifiedBtn, reviewFmb.isPending ? detailStyles.actionUnavailable : null]}
+              onPress={() => setShowSubmitConfirm(true)}
+              disabled={reviewFmb.isPending}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              testID="farmerApps.fmbSubmitVerify"
+            >
+              <Text style={detailStyles.modalMarkVerifiedBtnText}>
+                {t('farmerApps.fmb.submitVerify', { count: selectedForVerify.size })}
+              </Text>
+            </TouchableOpacity>
+          ) : null}
+
+          {feedback !== null ?<Text style={detailStyles.inlineSuccessText}>{feedback}</Text> : null}
           {reviewFmb.error !== null && reviewFmb.error !== undefined ? (
             <Text style={detailStyles.inlineErrorText}>{t(applicationErrorKey(reviewFmb.error))}</Text>
           ) : null}
@@ -396,6 +444,40 @@ export function FarmSection({ app, applicationId, canVerifyFmb = false }: FarmSe
           </View>
         </Modal>
       )}
+      {showSubmitConfirm ? (
+        <Modal visible transparent animationType="fade" onRequestClose={() => setShowSubmitConfirm(false)}>
+          <View style={detailStyles.modalBackdrop}>
+            <View style={detailStyles.bottomSheet}>
+              <Text style={detailStyles.bottomSheetTitle}>
+                {t('farmerApps.fmb.submitVerifyTitle')}
+              </Text>
+              <Text style={detailStyles.zoneCropText}>
+                {t('farmerApps.fmb.submitVerifyMessage', { count: selectedForVerify.size })}
+              </Text>
+              <View style={detailStyles.modalButtonsRow}>
+                <TouchableOpacity
+                  style={detailStyles.modalCloseBtn}
+                  onPress={() => setShowSubmitConfirm(false)}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                >
+                  <Text style={detailStyles.modalCloseBtnText}>{t('farmerApps.doc.close')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[detailStyles.modalMarkVerifiedBtn, reviewFmb.isPending ? detailStyles.actionUnavailable : null]}
+                  onPress={submitVerifications}
+                  disabled={reviewFmb.isPending}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  testID="farmerApps.fmbVerifyConfirm"
+                >
+                  <Text style={detailStyles.modalMarkVerifiedBtnText}>{t('farmerApps.fmb.verifyConfirm')}</Text>
+                </TouchableOpacity>
+              </View>
+            </View>
+          </View>
+        </Modal>
+      ) : null}
     </>
   );
 }

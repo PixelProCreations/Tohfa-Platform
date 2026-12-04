@@ -155,6 +155,11 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
       // OtpVerifiedNoAccount). Calling /auth/me now would only 401 into the
       // refresh path and bounce to Welcome with no explanation (BR-142).
       if (isOtpVerifiedNoAccount(verified)) {
+        const appId = (verified as { applicationId?: string }).applicationId;
+        if (appId) {
+          onNavigate('ApplicationStatus', { applicationId: appId });
+          return;
+        }
         setErrorMsg(t('farmer.auth.otp.noAccount'));
         return;
       }
