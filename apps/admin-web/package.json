@@ -8,6 +8,7 @@
     "build": "ng build",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "ng test --watch=false --browsers=ChromeHeadless",
+    "test:unit": "node --import tsx --test \"test/**/*.test.ts\"",
     "tokens": "node -e \"const m=require('@tohfa/design-tokens');require('node:fs').writeFileSync('src/tokens.generated.css', m.toCssBlock())\""
   },
   "dependencies": {

@@ -1,5 +1,5 @@
 import type { CanDeactivateFn, Routes } from '@angular/router';
-import { authGuard, guestGuard, permissionGuard } from './core/permission.guard';
+import { authGuard, guestGuard, mutationGuard, permissionGuard } from './core/permission.guard';
 
 /**
  * Asks before leaving an edit screen with unsaved changes. Typed structurally so the lazily loaded
@@ -109,10 +109,92 @@ export const routes: Routes = [
       },
 
       {
+        // Add Warehouse Profile wizard. rbac.json has no warehouse-create code (BR-23b: no endpoint
+        // creates one), so it is guarded like the Inventory dashboard's "Add Warehouse" link.
+        path: 'warehouses/new',
+        canActivate: [permissionGuard('warehouse.capacity.set')],
+        loadComponent: async () =>
+          (await import('./features/warehouses/warehouse-add.component')).WarehouseAddComponent,
+      },
+
+      {
+        // Edit Warehouse (designs 16–19): one shell, one tab per child route, so switching tabs
+        // keeps the shared draft. Guarded by PATCH /warehouses/{id}'s x-permission; the leave guard
+        // asks before discarding unsaved edits (only leaving the shell triggers it, not a tab change).
+        path: 'warehouses/:id/edit',
+        canActivate: [mutationGuard('warehouse.profile.edit')],
+        canDeactivate: [unsavedChangesGuard],
+        loadComponent: async () =>
+          (await import('./features/warehouses/warehouse-edit.component')).WarehouseEditComponent,
+        children: [
+          {
+            path: '',
+            pathMatch: 'full',
+            data: { tab: 'details' },
+            loadComponent: async () =>
+              (await import('./features/warehouses/warehouse-edit-details.component')).WarehouseEditDetailsComponent,
+          },
+          {
+            path: 'contact',
+            data: { tab: 'contact' },
+            loadComponent: async () =>
+              (await import('./features/warehouses/warehouse-edit-contact.component')).WarehouseEditContactComponent,
+          },
+          {
+            path: 'storage',
+            data: { tab: 'storage' },
+            loadComponent: async () =>
+              (await import('./features/warehouses/warehouse-edit-storage.component')).WarehouseEditStorageComponent,
+          },
+          {
+            path: 'operations',
+            data: { tab: 'operations' },
+            loadComponent: async () =>
+              (await import('./features/warehouses/warehouse-edit-operations.component')).WarehouseEditOperationsComponent,
+          },
+        ],
+      },
+
+      {
         path: 'warehouses',
         canActivate: [permissionGuard('warehouse.all.view')],
         loadComponent: async () =>
           (await import('./features/warehouses/warehouses.component')).WarehousesComponent,
+      },
+
+      // Warehouse view screens. Declared after `warehouses/new` so "new" is never read as an id;
+      // each is guarded by its main GET endpoint's x-permission.
+      {
+        path: 'warehouses/:id',
+        canActivate: [permissionGuard('warehouse.own.view')],
+        loadComponent: async () =>
+          (await import('./features/warehouses/warehouse-profile.component')).WarehouseProfileComponent,
+      },
+      {
+        path: 'warehouses/:id/operating',
+        canActivate: [permissionGuard('warehouse.own.view')],
+        loadComponent: async () =>
+          (await import('./features/warehouses/warehouse-operating.component')).WarehouseOperatingComponent,
+      },
+      {
+        path: 'warehouses/:id/storage',
+        canActivate: [permissionGuard('inventory.batch.view')],
+        loadComponent: async () =>
+          (await import('./features/warehouses/warehouse-storage.component')).WarehouseStorageComponent,
+      },
+      {
+        // Read-only Warehouse Contact, designed without a reference image; guarded like the profile.
+        path: 'warehouses/:id/contact',
+        canActivate: [permissionGuard('warehouse.own.view')],
+        loadComponent: async () =>
+          (await import('./features/warehouses/warehouse-contact.component')).WarehouseContactComponent,
+      },
+      {
+        // Designed without a reference image (BR-105 has no screen); read-only.
+        path: 'warehouses/:id/documents',
+        canActivate: [permissionGuard('warehouse.document.view')],
+        loadComponent: async () =>
+          (await import('./features/warehouses/warehouse-documents.component')).WarehouseDocumentsComponent,
       },
 
       {
@@ -232,11 +314,66 @@ export const routes: Routes = [
       },
 
       {
+        // Inventory & Warehouse dashboard (KPIs, warehouse comparison, stock items, quick links).
         path: 'inventory',
+        canActivate: [permissionGuard('inventory.stock_ledger.view_own')],
+        loadComponent: async () =>
+          (await import('./features/inventory/inventory-dashboard.component'))
+            .InventoryDashboardComponent,
+      },
+
+      {
+        // Stock ledger / batches / allocations tabs, reached from the dashboard's quick links.
+        path: 'inventory/stock',
         canActivate: [permissionGuard('inventory.stock_ledger.view_own')],
         loadComponent: async () =>
           (await import('./features/inventory/inventory-shell.component'))
             .InventoryShellComponent,
+      },
+
+      {
+        // Stock Physical Count & Adjustment, opened from the Verify tab (same permission). Mock data.
+        path: 'inventory/stock/count',
+        canActivate: [permissionGuard('inventory.stock_verification.perform')],
+        loadComponent: async () =>
+          (await import('./features/inventory/stock-physical-count.component'))
+            .StockPhysicalCountComponent,
+      },
+
+      {
+        // Stock Overview: one product across all four warehouses (dashboard quick link). Mock data.
+        path: 'inventory/overview',
+        canActivate: [permissionGuard('inventory.batch.view')],
+        loadComponent: async () =>
+          (await import('./features/inventory/stock-overview.component'))
+            .StockOverviewComponent,
+      },
+
+      {
+        // Warehouse Capacity (dashboard quick link "View Capacity"). Mock data.
+        path: 'inventory/capacity',
+        canActivate: [permissionGuard('warehouse.all.view')],
+        loadComponent: async () =>
+          (await import('./features/inventory/warehouse-capacity.component'))
+            .WarehouseCapacityComponent,
+      },
+
+      {
+        // Storage Locations (dashboard quick link; Warehouse Capacity "View"). Mock data.
+        path: 'inventory/storage-locations',
+        canActivate: [permissionGuard('inventory.batch.view')],
+        loadComponent: async () =>
+          (await import('./features/inventory/storage-locations.component'))
+            .StorageLocationsComponent,
+      },
+
+      {
+        // Crop detail, reached from a dashboard Stock Items row or Stock Alert.
+        path: 'inventory/crops/:cropId',
+        canActivate: [permissionGuard('inventory.batch.view')],
+        loadComponent: async () =>
+          (await import('./features/inventory/crop-detail.component'))
+            .CropDetailComponent,
       },
 
       {
@@ -248,11 +385,63 @@ export const routes: Routes = [
       },
 
       {
+        // Inter-Warehouse Transfer list (design 22), reached from the inventory dashboard's quick link.
+        path: 'transfers',
+        canActivate: [permissionGuard('transfer.inter_warehouse.view')],
+        loadComponent: async () =>
+          (await import('./features/transfers/transfers-list.component')).TransfersListComponent,
+      },
+      {
+        // Create Transfer (design 23). Declared before `transfers/:id` so "new" is never read as an
+        // id; BR-26: only Super Admin and Main Warehouse Admin may initiate.
+        path: 'transfers/new',
+        canActivate: [mutationGuard('transfer.inter_warehouse.initiate')],
+        loadComponent: async () =>
+          (await import('./features/transfers/transfer-create.component')).TransferCreateComponent,
+      },
+      {
+        // Transfer detail (design 24).
+        path: 'transfers/:id',
+        canActivate: [permissionGuard('transfer.inter_warehouse.view')],
+        loadComponent: async () =>
+          (await import('./features/transfers/transfer-detail.component')).TransferDetailComponent,
+      },
+
+      {
+        // Reserve & Allocation opens the inventory shell on its Allocation tab ("Stock Allocation").
         path: 'allocations',
         canActivate: [permissionGuard('allocation.dashboard.view')],
+        data: { tab: 'allocation' },
         loadComponent: async () =>
-          (await import('./features/inventory/allocation-dashboard.component'))
-            .AllocationDashboardComponent,
+          (await import('./features/inventory/inventory-shell.component'))
+            .InventoryShellComponent,
+      },
+
+      {
+        // Set Channel Split, from the Stock Allocation edit pencil (BR-12: Super Admin only).
+        path: 'allocations/split',
+        canActivate: [mutationGuard('allocation.channel_percentage.set')],
+        loadComponent: async () =>
+          (await import('./features/inventory/allocation-split.component'))
+            .AllocationSplitComponent,
+      },
+
+      {
+        // Adjust by Produce; its config reads share the x-permission of /admin/allocation-config.
+        path: 'allocations/split/produce',
+        canActivate: [mutationGuard('allocation.channel_percentage.set')],
+        loadComponent: async () =>
+          (await import('./features/inventory/allocation-produce.component'))
+            .AllocationProduceComponent,
+      },
+
+      {
+        // Override Split for one produce + grade (BR-166).
+        path: 'allocations/split/produce/:cropId/override',
+        canActivate: [mutationGuard('allocation.channel_percentage.set')],
+        loadComponent: async () =>
+          (await import('./features/inventory/allocation-override.component'))
+            .AllocationOverrideComponent,
       },
 
       {
@@ -267,7 +456,178 @@ export const routes: Routes = [
         path: 'payouts',
         canActivate: [permissionGuard('payout.dues.view')],
         loadComponent: async () =>
+          (await import('./features/payouts/accounts-finance-dashboard.component'))
+            .AccountsFinanceDashboardComponent,
+      },
+
+      {
+        path: 'payouts/dues',
+        canActivate: [permissionGuard('payout.dues.view')],
+        loadComponent: async () =>
           (await import('./features/payouts/payouts.component')).PayoutsComponent,
+      },
+      // Single-payout lifecycle (designs 37, 38, 44–56, 64; MOCK DATA). Reads use GET
+      // /admin/payouts/{id}'s `payout.view`; the actions inside are gated per BR-31 and by
+      // `payout.farmer.initiate` (rbac.json has no process / settle / reject codes: spec gap).
+      {
+        path: 'payouts/request/:id/review',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-review.component')).PayoutReviewComponent,
+      },
+      {
+        path: 'payouts/request/:id',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-request-details.component')).PayoutRequestDetailsComponent,
+      },
+      {
+        path: 'payouts/request/:id/pay',
+        canActivate: [mutationGuard('payout.farmer.initiate')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-individual-payment.component')).PayoutIndividualPaymentComponent,
+      },
+      {
+        path: 'payouts/request/:id/failure',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-failure.component')).PayoutFailureComponent,
+      },
+      {
+        path: 'payouts/request/:id/processing',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-processing.component')).PayoutProcessingComponent,
+      },
+      {
+        path: 'payouts/request/:id/settlement',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-settlement.component')).PayoutSettlementComponent,
+      },
+      {
+        path: 'payouts/request/:id/settled',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-settled.component')).PayoutSettledComponent,
+      },
+      {
+        path: 'payouts/request/:id/settlement-details',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-requests/payout-settlement-details.component')).PayoutSettlementDetailsComponent,
+      },
+      // Payout batches (designs 39–43, 58–60; MOCK DATA). rbac.json has no batch codes (spec gap):
+      // the wizard uses `payout.farmer.initiate`, the read screens `payout.view`. The literal
+      // 'payouts/batches/new…' paths must stay before 'payouts/batches/:id'.
+      {
+        path: 'payouts/batches/new',
+        canActivate: [mutationGuard('payout.farmer.initiate')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/batch-create.component')).BatchCreateComponent,
+      },
+      {
+        path: 'payouts/batches/new/review',
+        canActivate: [mutationGuard('payout.farmer.initiate')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/batch-review.component')).BatchReviewComponent,
+      },
+      {
+        path: 'payouts/batches/new/submitted',
+        canActivate: [mutationGuard('payout.farmer.initiate')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/batch-submitted.component')).BatchSubmittedComponent,
+      },
+      {
+        path: 'payouts/batches/new/processing',
+        canActivate: [mutationGuard('payout.farmer.initiate')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/batch-processing.component')).BatchProcessingComponent,
+      },
+      {
+        path: 'payouts/batches/new/completed',
+        canActivate: [mutationGuard('payout.farmer.initiate')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/batch-completed.component')).BatchCompletedComponent,
+      },
+      {
+        path: 'payouts/batches',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/payout-list.component')).PayoutListComponent,
+      },
+      {
+        path: 'payouts/batches/:id',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/batch-detail.component')).BatchDetailComponent,
+      },
+      {
+        path: 'payouts/transactions',
+        canActivate: [permissionGuard('payout.view')],
+        loadComponent: async () =>
+          (await import('./features/payout-batches/payout-transactions.component')).PayoutTransactionsComponent,
+      },
+
+      // Package E (mock data): invoices (design 33) and returns (designs 35, 34).
+      {
+        path: 'finance/invoices',
+        canActivate: [permissionGuard('invoice.view_own')],
+        loadComponent: async () =>
+          (await import('./features/invoices/invoices-list.component')).InvoicesListComponent,
+      },
+      {
+        path: 'finance/returns',
+        canActivate: [permissionGuard('rma.request.process')],
+        loadComponent: async () =>
+          (await import('./features/returns/returns-list.component')).ReturnsListComponent,
+      },
+      {
+        path: 'finance/returns/:id',
+        canActivate: [permissionGuard('rma.request.process')],
+        loadComponent: async () =>
+          (await import('./features/returns/return-detail.component')).ReturnDetailComponent,
+      },
+
+      // Package D (mock data): P&L (designs 32 / 67, tab in ?tab=), sales income (36), revenue (68),
+      // expenses (69, modal 31) and expense detail (70).
+      {
+        path: 'finance/pnl',
+        canActivate: [permissionGuard('finance.pnl.view')],
+        loadComponent: async () =>
+          (await import('./features/finance-reports/pnl.component')).PnlComponent,
+      },
+      {
+        path: 'finance/sales-income',
+        canActivate: [permissionGuard('finance.sales_income.view')],
+        loadComponent: async () =>
+          (await import('./features/finance-reports/sales-income.component')).SalesIncomeComponent,
+      },
+      {
+        // GET /admin/finance/revenue is guarded by finance.sales_income.view (no revenue code exists).
+        path: 'finance/revenue',
+        canActivate: [permissionGuard('finance.sales_income.view')],
+        loadComponent: async () =>
+          (await import('./features/finance-reports/revenue.component')).RevenueComponent,
+      },
+      {
+        // finance.expense.log guards the expense reads too (openapi: a deliberate stretch, no read code).
+        path: 'finance/expenses',
+        canActivate: [permissionGuard('finance.expense.log')],
+        loadComponent: async () =>
+          (await import('./features/expenses/expenses-list.component')).ExpensesListComponent,
+      },
+      {
+        path: 'finance/expenses/new',
+        canActivate: [mutationGuard('finance.expense.log')],
+        loadComponent: async () =>
+          (await import('./features/expenses/expense-add.component')).ExpenseAddComponent,
+      },
+      {
+        path: 'finance/expenses/:id',
+        canActivate: [permissionGuard('finance.expense.log')],
+        loadComponent: async () =>
+          (await import('./features/expenses/expense-detail.component')).ExpenseDetailComponent,
       },
 
       {
@@ -283,6 +643,33 @@ export const routes: Routes = [
         canActivate: [permissionGuard('wallet.cash_topup.process')],
         loadComponent: async () =>
           (await import('./features/wallet/cash-topup.component')).CashTopupComponent,
+      },
+
+      // Accounts & Finance → Customer's Wallet (designs 66, 65, 63) and Payment methods (62 + modal 61).
+      // MOCK DATA screens; see customer-wallet.service.ts / payment-methods.service.ts.
+      {
+        path: 'wallet/customers',
+        canActivate: [permissionGuard('customer.wallet.view')],
+        loadComponent: async () =>
+          (await import('./features/customer-wallet/customer-wallet-list.component')).CustomerWalletListComponent,
+      },
+      {
+        path: 'wallet/customers/:id',
+        canActivate: [permissionGuard('customer.wallet.view')],
+        loadComponent: async () =>
+          (await import('./features/customer-wallet/customer-wallet-detail.component')).CustomerWalletDetailComponent,
+      },
+      {
+        path: 'wallet/customers/:id/deduct',
+        canActivate: [mutationGuard('wallet.manual_credit_debit')],
+        loadComponent: async () =>
+          (await import('./features/customer-wallet/customer-wallet-deduct.component')).CustomerWalletDeductComponent,
+      },
+      {
+        path: 'payments/methods',
+        canActivate: [permissionGuard('payment.method.configure')],
+        loadComponent: async () =>
+          (await import('./features/payment-methods/payment-methods.component')).PaymentMethodsComponent,
       },
 
       {
