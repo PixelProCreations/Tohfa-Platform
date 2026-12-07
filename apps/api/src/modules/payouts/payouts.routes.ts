@@ -11,6 +11,7 @@ import {
   approvePayoutSchema,
   rejectPayoutSchema,
   intimatePayoutSchema,
+  markPayoutPaidSchema,
   exportPayoutsQuerySchema,
   listPayoutsQuerySchema,
   payoutIdParamSchema,
@@ -218,6 +219,32 @@ payoutsRouter.post(
       req.scope!,
       params.id,
       body,
+    );
+    res.status(200).json(result);
+  }),
+);
+
+// ---------------------------------------------------------------------------
+// POST /admin/payouts/{id}/mark-paid  (BR-250)
+// ---------------------------------------------------------------------------
+
+payoutsRouter.post(
+  '/:id/mark-paid',
+  requireAuth,
+  requirePermission('payout.mark_paid'),
+  validate({ params: payoutIdParamSchema, body: markPayoutPaidSchema }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const params = getValidated(req, 'params', payoutIdParamSchema);
+    const body = getValidated(req, 'body', markPayoutPaidSchema);
+    const idempotencyKey = req.header('idempotency-key');
+
+    const result = await payoutsService.markPayoutPaid(
+      actor,
+      req.scope!,
+      params.id,
+      body,
+      idempotencyKey,
     );
     res.status(200).json(result);
   }),

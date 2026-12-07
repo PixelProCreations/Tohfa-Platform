@@ -3808,5 +3808,15 @@
   "farmer.applicationStatus.rejected.subtitle": "Your application could not be approved.",
   "farmer.applicationStatus.rejected.reasonLabel": "Reason",
   "farmer.registration.resubmit": "Resubmit Application",
-  "farmer.registration.resubmitBanner": "Information requested by reviewer. Update the requested step(s), then review and resubmit."
+  "farmer.registration.resubmitBanner": "Information requested by reviewer. Update the requested step(s), then review and resubmit.",
+  "farmer.soil.loadErrorTitle": "Could not load your soil data",
+  "farmer.soil.loadErrorMessage": "Something went wrong while loading your soil records. Please try again.",
+  "farmer.soil.retry": "Retry",
+  "farmer.soil.export.previewZones": "All {{count}} zones · Tests, amendments, moisture & erosion notes",
+  "farmer.soil.export.previewOneZone": "All 1 zone · Tests, amendments, moisture & erosion notes",
+  "farmer.soil.export.previewNoZones": "No zones yet · Tests, amendments, moisture & erosion notes",
+  "farmer.soil.export.previewZonesUnknown": "Tests, amendments, moisture & erosion notes",
+  "farmer.uploadSoilTest.error.uploadReport": "Could not upload the lab report, so the soil test was not saved. Tap Save to try again, or remove the document to save without it.",
+  "farmer.profile.soil.sectionSelectedResults": "TEST RESULTS",
+  "farmer.profile.soil.recordNotFound": "This soil test could not be found."
 }

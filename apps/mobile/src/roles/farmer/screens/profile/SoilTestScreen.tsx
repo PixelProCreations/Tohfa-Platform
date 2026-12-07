@@ -23,7 +23,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Polyline, Circle, Path } from 'react-native-svg';
-import { Icon, SafeAreaView, EmptyState } from '@tohfa/mobile-ui';
+import { Icon, SafeAreaView, EmptyState, ErrorState } from '@tohfa/mobile-ui';
 import { t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import { getFarms, getPlots } from '../../api/farms';
@@ -37,8 +37,18 @@ import {
 
 export interface SoilTestScreenProps {
   farmId?: string | undefined;
+  /**
+   * The test to show, when opened by tapping a row in Soil Test Records.
+   * Absent (Profile > Soil Test) means "the latest test".
+   */
+  recordId?: string | undefined;
   onNavigateBack: () => void;
-  onNavigateToNewSoilTest?: () => void;
+  /**
+   * Receives the farm this screen resolved. From Profile there is no farmId
+   * prop -- the screen picks the farmer's farm itself -- so the caller cannot
+   * know it; without this the upload screen opened with no farm at all.
+   */
+  onNavigateToNewSoilTest?: ((farmId: string) => void) | undefined;
 }
 
 /**
@@ -99,14 +109,24 @@ function nextDueText(nextDueDate: string): string | null {
     : t('farmer.profile.soil.nextDueOverdue', { date, days: Math.abs(days) });
 }
 
-export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest }: SoilTestScreenProps): React.JSX.Element {
+export function SoilTestScreen({
+  farmId,
+  recordId,
+  onNavigateBack,
+  onNavigateToNewSoilTest,
+}: SoilTestScreenProps): React.JSX.Element {
   const [tests, setTests] = useState<SoilTestRecord[]>([]);
   const [healthSummary, setHealthSummary] = useState<SoilHealthSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [resolvedFarmId, setResolvedFarmId] = useState(farmId ?? '');
+  /** Bumped by Retry to re-run the load effect. */
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoadError(false);
     void (async () => {
       try {
         let activeFarmId = farmId;
@@ -118,19 +138,23 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
           setLoading(false);
           return;
         }
+        if (!cancelled) setResolvedFarmId(activeFarmId);
 
         const plots = await getPlots(activeFarmId);
         if (cancelled) return;
 
         if (plots.length > 0) {
-          const perPlot = await Promise.all(
-            plots.map((p) => listSoilTests(activeFarmId!, p.id).catch(() => [])),
-          );
+          // No per-plot catch: a failed fetch must reach the error state below,
+          // not render as "no tests recorded" (a farmer would re-test for nothing).
+          const perPlot = await Promise.all(plots.map((p) => listSoilTests(activeFarmId!, p.id)));
           const all = perPlot.flat().sort((a, b) => (a.testDate < b.testDate ? 1 : -1));
           if (!cancelled) setTests(all);
 
           const firstPlot = plots[0];
           if (firstPlot) {
+            // Tolerated: the summary only enriches the trend cards, which fall
+            // back to the real tests above (buildTrendSeries). Its failure cannot
+            // make the screen claim there is no data that exists.
             const sum = await getSoilHealthSummary(activeFarmId, firstPlot.id).catch(() => null);
             if (!cancelled && sum) setHealthSummary(sum);
           }
@@ -145,9 +169,15 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
     return () => {
       cancelled = true;
     };
-  }, [farmId]);
+  }, [farmId, reloadKey]);
 
-  const latestTest = tests[0] ?? null;
+  /**
+   * The test on screen: the tapped record when one was passed, else the latest.
+   * A recordId that is not among the farm's tests shows "not found" rather than
+   * quietly falling back to the latest test -- that fallback was the bug.
+   */
+  const shownTest = recordId ? (tests.find((test) => test.id === recordId) ?? null) : (tests[0] ?? null);
+  const recordNotFound = !!recordId && shownTest === null;
 
   const renderTrendChart = (
     data: number[],
@@ -216,8 +246,8 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
   );
 
   // Only a real recorded pH can raise the acidity alert.
-  const isPhAcidic = latestTest?.ph != null && latestTest.ph < 6.0;
-  const nextDue = latestTest?.nextDueDate ? nextDueText(latestTest.nextDueDate) : null;
+  const isPhAcidic = shownTest?.ph != null && shownTest.ph < 6.0;
+  const nextDue = shownTest?.nextDueDate ? nextDueText(shownTest.nextDueDate) : null;
 
   /** A classification badge, rendered only when the server supplied a label. */
   const renderBadge = (label: string | null | undefined, backgroundColor: string, color: string) =>
@@ -249,17 +279,24 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
         {loading ? (
           <ActivityIndicator style={styles.loader} color={P.primary} />
         ) : loadError ? (
-          <Text style={styles.emptyText}>{t('farmer.profile.soil.loadError')}</Text>
+          <ErrorState
+            title={t('farmer.soil.loadErrorTitle')}
+            message={t('farmer.profile.soil.loadError')}
+            retryTitle={t('farmer.soil.retry')}
+            onRetry={() => setReloadKey((k) => k + 1)}
+          />
+        ) : recordNotFound ? (
+          <Text style={styles.emptyText}>{t('farmer.profile.soil.recordNotFound')}</Text>
         ) : (
           <>
             {/* Next Test Card */}
             <View style={styles.dateCard}>
               <Icon name="calendar_today" size={24} color={P.deepGreen} style={styles.dateIcon} />
               <View style={styles.dateInfo}>
-                {latestTest ? (
+                {shownTest ? (
                   <>
                     <Text style={styles.dateTitle}>
-                      {t('farmer.profile.soil.testedOn', { date: formatDate(latestTest.testDate) })}
+                      {t('farmer.profile.soil.testedOn', { date: formatDate(shownTest.testDate) })}
                     </Text>
                     {nextDue ? <Text style={styles.dateSubtitle}>{nextDue}</Text> : null}
                   </>
@@ -273,19 +310,23 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
             </View>
 
             {/* Alert Box -- only when a real reading is acidic */}
-            {isPhAcidic && latestTest && (
+            {isPhAcidic && shownTest && (
               <View style={styles.alertBox}>
                 <Text style={styles.alertIcon}>❗</Text>
                 <View style={styles.alertInfo}>
                   <Text style={styles.alertTitle}>
-                    {t('farmer.profile.soil.alertTitle', { value: String(latestTest.ph) })}
+                    {t('farmer.profile.soil.alertTitle', { value: String(shownTest.ph) })}
                   </Text>
                   <Text style={styles.alertDesc}>{t('farmer.profile.soil.alertDesc')}</Text>
                 </View>
               </View>
             )}
 
-            <Text style={styles.sectionHeading}>{t('farmer.profile.soil.sectionLatestResults')}</Text>
+            <Text style={styles.sectionHeading}>
+              {recordId
+                ? t('farmer.profile.soil.sectionSelectedResults')
+                : t('farmer.profile.soil.sectionLatestResults')}
+            </Text>
 
             {/* Results List */}
             <View style={styles.resultsCard}>
@@ -297,10 +338,10 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                 </View>
                 <View style={styles.resultValueBox}>
                   <Text style={styles.resultValue}>
-                    {formatValue(latestTest?.organicCarbonPct)}
-                    {latestTest?.organicCarbonPct != null ? <Text style={styles.resultUnit}>%</Text> : null}
+                    {formatValue(shownTest?.organicCarbonPct)}
+                    {shownTest?.organicCarbonPct != null ? <Text style={styles.resultUnit}>%</Text> : null}
                   </Text>
-                  {renderBadge(latestTest?.organicCarbonLabel, P.blue50, P.blue800)}
+                  {renderBadge(shownTest?.organicCarbonLabel, P.blue50, P.blue800)}
                 </View>
               </View>
               <View style={styles.divider} />
@@ -313,10 +354,10 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                 </View>
                 <View style={styles.resultValueBox}>
                   <Text style={[styles.resultValue, { color: isPhAcidic ? P.red800 : P.slate800 }]}>
-                    {formatValue(latestTest?.ph)}
+                    {formatValue(shownTest?.ph)}
                   </Text>
                   {renderBadge(
-                    latestTest?.phLabel,
+                    shownTest?.phLabel,
                     isPhAcidic ? P.red50 : colors.brandGreenLight,
                     isPhAcidic ? P.red800 : P.primary,
                   )}
@@ -332,10 +373,10 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                 </View>
                 <View style={styles.resultValueBox}>
                   <Text style={styles.resultValue}>
-                    {formatValue(latestTest?.ecDsPerM)}
-                    {latestTest?.ecDsPerM != null ? <Text style={styles.resultUnit}>dS/m</Text> : null}
+                    {formatValue(shownTest?.ecDsPerM)}
+                    {shownTest?.ecDsPerM != null ? <Text style={styles.resultUnit}>dS/m</Text> : null}
                   </Text>
-                  {renderBadge(latestTest?.ecLabel, colors.brandGreenLight, P.primary)}
+                  {renderBadge(shownTest?.ecLabel, colors.brandGreenLight, P.primary)}
                 </View>
               </View>
               <View style={styles.divider} />
@@ -348,10 +389,10 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                 </View>
                 <View style={styles.resultValueBox}>
                   <Text style={styles.resultValue}>
-                    {formatValue(latestTest?.nitrogenKgPerHa)}
-                    {latestTest?.nitrogenKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
+                    {formatValue(shownTest?.nitrogenKgPerHa)}
+                    {shownTest?.nitrogenKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
                   </Text>
-                  {renderBadge(latestTest?.nitrogenLabel, colors.brandGreenLight, P.primary)}
+                  {renderBadge(shownTest?.nitrogenLabel, colors.brandGreenLight, P.primary)}
                 </View>
               </View>
               <View style={styles.divider} />
@@ -364,10 +405,10 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                 </View>
                 <View style={styles.resultValueBox}>
                   <Text style={styles.resultValue}>
-                    {formatValue(latestTest?.phosphorusKgPerHa)}
-                    {latestTest?.phosphorusKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
+                    {formatValue(shownTest?.phosphorusKgPerHa)}
+                    {shownTest?.phosphorusKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
                   </Text>
-                  {renderBadge(latestTest?.phosphorusLabel, colors.brandGreenLight, P.primary)}
+                  {renderBadge(shownTest?.phosphorusLabel, colors.brandGreenLight, P.primary)}
                 </View>
               </View>
               <View style={styles.divider} />
@@ -380,10 +421,10 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                 </View>
                 <View style={styles.resultValueBox}>
                   <Text style={styles.resultValue}>
-                    {formatValue(latestTest?.potassiumKgPerHa)}
-                    {latestTest?.potassiumKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
+                    {formatValue(shownTest?.potassiumKgPerHa)}
+                    {shownTest?.potassiumKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
                   </Text>
-                  {renderBadge(latestTest?.potassiumLabel, colors.brandGreenLight, P.primary)}
+                  {renderBadge(shownTest?.potassiumLabel, colors.brandGreenLight, P.primary)}
                 </View>
               </View>
               <View style={styles.divider} />
@@ -396,10 +437,10 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                 </View>
                 <View style={styles.resultValueBox}>
                   <Text style={styles.resultValue}>
-                    {formatValue(latestTest?.tdsPpm)}
-                    {latestTest?.tdsPpm != null ? <Text style={styles.resultUnit}>ppm</Text> : null}
+                    {formatValue(shownTest?.tdsPpm)}
+                    {shownTest?.tdsPpm != null ? <Text style={styles.resultUnit}>ppm</Text> : null}
                   </Text>
-                  {renderBadge(latestTest?.tdsLabel, colors.brandGreenLight, P.primary)}
+                  {renderBadge(shownTest?.tdsLabel, colors.brandGreenLight, P.primary)}
                 </View>
               </View>
               <View style={styles.divider} />
@@ -411,9 +452,9 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
                   <Text style={styles.resultIdeal}>{t('farmer.profile.soil.calcareousness')}</Text>
                 </View>
                 <View style={styles.resultValueBox}>
-                  {latestTest?.limeStatus ? (
+                  {shownTest?.limeStatus ? (
                     <View style={[styles.badge, { backgroundColor: colors.brandGreenLight, marginLeft: 0 }]}>
-                      <Text style={[styles.badgeText, { color: P.primary }]}>{latestTest.limeStatus}</Text>
+                      <Text style={[styles.badgeText, { color: P.primary }]}>{shownTest.limeStatus}</Text>
                     </View>
                   ) : (
                     <Text style={styles.resultValue}>{EMPTY_VALUE}</Text>
@@ -448,14 +489,14 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
               an upload id into a viewable URL yet (only /uploads/sign for writing), so
               this is a status line with no open action and no invented file name/size.
             */}
-            {latestTest?.labReportUploadId ? (
+            {shownTest?.labReportUploadId ? (
               <View style={styles.documentCard}>
                 <View style={styles.docIconBox}>
                   <Icon name="description" size={20} color={P.red800} />
                 </View>
                 <View style={styles.docInfo}>
                   <Text style={styles.docName}>{t('farmer.profile.soil.labReportAttached')}</Text>
-                  <Text style={styles.docMeta}>{formatDate(latestTest.testDate)}</Text>
+                  <Text style={styles.docMeta}>{formatDate(shownTest.testDate)}</Text>
                 </View>
               </View>
             ) : null}
@@ -498,7 +539,14 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
 
       {/* Sticky Bottom Button */}
       <View style={styles.bottomBar}>
-        <TouchableOpacity style={styles.primaryButton} onPress={() => onNavigateToNewSoilTest?.()}>
+        {/* Disabled until the farm is known, so the upload screen never opens farm-less. */}
+        <TouchableOpacity
+          style={styles.primaryButton}
+          disabled={!resolvedFarmId}
+          onPress={() => {
+            if (resolvedFarmId) onNavigateToNewSoilTest?.(resolvedFarmId);
+          }}
+        >
           <Icon name="upload" size={18} color={P.white} style={styles.primaryButtonIcon} />
           <Text style={styles.primaryButtonText}>{t('farmer.profile.soil.uploadNewReport')}</Text>
         </TouchableOpacity>

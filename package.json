@@ -29,6 +29,7 @@
     "db:migrate": "pnpm --filter @tohfa/api db:migrate",
     "db:rollback": "pnpm --filter @tohfa/api db:rollback",
     "db:seed": "pnpm --filter @tohfa/api db:seed",
+    "seed:demo": "pnpm --filter @tohfa/api seed:demo",
     "db:reset": "pnpm --filter @tohfa/api db:reset",
     "rbac:check": "tsx scripts/check-rbac-drift.ts",
     "gen:demo-grants": "tsx scripts/gen-demo-grants.ts",

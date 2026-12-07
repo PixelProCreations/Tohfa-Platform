@@ -132,9 +132,23 @@ describe('writes the spec does not have are not faked', () => {
 
   it('every zone write handler reports "not available" and changes nothing', () => {
     expect(screen).toMatch(/const notifyUnavailable = \(\) =>/);
-    for (const h of ['handleSaveZone', 'handleDeactivateZone', 'handleReactivateZone', 'handleArchiveZone', 'handleSaveNewLocation', 'handleConfirmFarmerAssignment', 'handleConfirmBulkAssignment', 'handleExportReport']) {
+    for (const h of ['handleDeactivateZone', 'handleReactivateZone', 'handleArchiveZone', 'handleSaveNewLocation', 'handleConfirmFarmerAssignment', 'handleConfirmBulkAssignment', 'handleExportReport']) {
       expect(screen, h).toMatch(new RegExp(`const ${h} = .*notifyUnavailable`));
     }
+  });
+
+  it('BR-240: Edit Zone saves through PATCH /admin/zones/{id}; Add Zone and the draft save stay "not available"', () => {
+    expect(screen).toMatch(/useUpdateZone\(/);
+    expect(screen).not.toMatch(/const handleSaveZone = .*notifyUnavailable/);
+    const start = screen.indexOf('const handleSaveZone = ');
+    expect(start).toBeGreaterThan(-1);
+    const body = screen.slice(start, screen.indexOf('\n  };', start));
+    expect(body).toMatch(/currentView !== 'edit_zone'/);
+    expect(body).toMatch(/notifyUnavailable\(\)/);
+    expect(body).toMatch(/zoneEditChanges\(/);
+    expect(body).toMatch(/updateZoneMutation\.mutate\(/);
+    expect(body).toMatch(/zones\.edit\.noChanges/);
+    expect(body).toMatch(/saveInFlight\.current/);
   });
 
   it('shows no success alert for a change that never happened', () => {

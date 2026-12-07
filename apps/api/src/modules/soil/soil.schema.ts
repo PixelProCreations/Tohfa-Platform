@@ -10,7 +10,40 @@
  */
 import { z } from 'zod';
 
-const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Date must be YYYY-MM-DD');
+/**
+ * A real calendar date. `.date()` already rejects 2026-02-30 / 2026-13-01; the
+ * year-0000 refinement is because Postgres has no year zero and would answer
+ * `date/time field value out of range` (a raw 500) instead of a 422.
+ */
+const dateSchema = z
+  .string()
+  .date('Date must be a real calendar date in YYYY-MM-DD form')
+  .refine((value) => !value.startsWith('0000-'), 'Year 0000 is not a valid date');
+
+/** ISO-8601 timestamp Postgres can store (same year-0000 reason as `dateSchema`). */
+const timestampSchema = z
+  .string()
+  .datetime()
+  .refine((value) => !value.startsWith('0000-'), 'Year 0000 is not a valid timestamp');
+
+/*
+ * Upper bounds = the largest value each column in
+ * db/migrations/0021_soil_management.sql can store. Anything larger would
+ * reach Postgres and fail as `numeric field overflow` / `integer out of range`
+ * (a 500); bounding it here makes it a 422 from validate().
+ */
+const PG_INTEGER_MAX = 2147483647;
+/** numeric(5,2) */
+const EC_DS_PER_M_MAX = 999.99;
+/** numeric(6,2) */
+const NUTRIENT_KG_PER_HA_MAX = 9999.99;
+/** numeric(8,2) */
+const QUANTITY_KG_MAX = 999999.99;
+
+/** Query-string boolean: only 'true'/'false' (z.coerce.boolean() turns 'false' into true). */
+const queryBoolean = z
+  .union([z.boolean(), z.enum(['true', 'false'])])
+  .transform((value) => value === true || value === 'true');
 
 export const farmOnlyParams = z
   .object({
@@ -44,7 +77,7 @@ export const exportSoilReportQuery = z
     plotId: z.string().uuid().optional(),
     token: z.string().optional(),
     expires: z.coerce.number().optional(),
-    redirect: z.coerce.boolean().optional(),
+    redirect: queryBoolean.optional(),
   })
   .strict();
 export type ExportSoilReportQuery = z.infer<typeof exportSoilReportQuery>;
@@ -70,11 +103,11 @@ export const createSoilTestBody = z
     nextDueDate: dateSchema,
     organicCarbonPct: z.number().min(0).max(100),
     ph: z.number().min(0).max(14),
-    ecDsPerM: z.number().min(0),
-    tdsPpm: z.number().int().min(0).optional(),
-    nitrogenKgPerHa: z.number().min(0).optional(),
-    phosphorusKgPerHa: z.number().min(0).optional(),
-    potassiumKgPerHa: z.number().min(0).optional(),
+    ecDsPerM: z.number().min(0).max(EC_DS_PER_M_MAX),
+    tdsPpm: z.number().int().min(0).max(PG_INTEGER_MAX).optional(),
+    nitrogenKgPerHa: z.number().min(0).max(NUTRIENT_KG_PER_HA_MAX).optional(),
+    phosphorusKgPerHa: z.number().min(0).max(NUTRIENT_KG_PER_HA_MAX).optional(),
+    potassiumKgPerHa: z.number().min(0).max(NUTRIENT_KG_PER_HA_MAX).optional(),
     limeStatus: limeStatusSchema.optional(),
     /** Must reference an upload the caller owns — validated in the service, not just trusted (BR-36 spirit). */
     labReportUploadId: z.string().uuid().optional(),
@@ -121,6 +154,41 @@ export const listSoilTestsResponse = z.object({
 });
 export type ListSoilTestsResponse = z.infer<typeof listSoilTestsResponse>;
 
+// ---------------------------------------------------------------------------
+// Admin read-only soil view (BR-248): GET /admin/farmers/{farmerId}/soil-tests
+// ---------------------------------------------------------------------------
+
+export const adminFarmerSoilParams = z
+  .object({ farmerId: z.string().uuid('farmerId must be a UUID') })
+  .strict();
+export type AdminFarmerSoilParams = z.infer<typeof adminFarmerSoilParams>;
+
+/**
+ * One plot with its latest test. Keep aligned with docs/openapi.yaml `AdminFarmerSoilPlot`.
+ * `labReport` carries only a short-lived signed URL, never the storage key (BR-248).
+ */
+export const adminFarmerSoilPlot = z.object({
+  plotId: z.string().uuid(),
+  plotName: z.string(),
+  farmId: z.string().uuid(),
+  farmName: z.string(),
+  soilType: z.string().nullable(),
+  latestTest: soilTestRecordResponse.nullable(),
+  labReport: z
+    .object({
+      readUrl: z.string(),
+      expiresAt: z.string().datetime(),
+    })
+    .strict()
+    .nullable(),
+});
+export type AdminFarmerSoilPlot = z.infer<typeof adminFarmerSoilPlot>;
+
+export const adminFarmerSoilResponse = z.object({
+  items: z.array(adminFarmerSoilPlot),
+});
+export type AdminFarmerSoilResponse = z.infer<typeof adminFarmerSoilResponse>;
+
 const trendDirectionSchema = z.enum(['improving', 'declining', 'flat']).nullable();
 
 /**
@@ -158,7 +226,7 @@ export type SoilHealthSummaryResponse = z.infer<typeof soilHealthSummaryResponse
 export const createSoilAmendmentBody = z
   .object({
     amendmentType: z.string().trim().min(1).max(120),
-    quantityKg: z.number().positive(),
+    quantityKg: z.number().positive().max(QUANTITY_KG_MAX),
     appliedDate: dateSchema,
     notes: z.string().trim().max(2000).optional(),
   })
@@ -168,7 +236,7 @@ export type CreateSoilAmendmentBody = z.infer<typeof createSoilAmendmentBody>;
 export const updateSoilAmendmentBody = z
   .object({
     amendmentType: z.string().trim().min(1).max(120).optional(),
-    quantityKg: z.number().positive().optional(),
+    quantityKg: z.number().positive().max(QUANTITY_KG_MAX).optional(),
     appliedDate: dateSchema.optional(),
     notes: z.string().trim().max(2000).nullable().optional(),
   })
@@ -202,7 +270,7 @@ export const createSoilMoistureBody = z
   .object({
     level: moistureLevelSchema,
     /** Defaults to now() server-side when omitted. */
-    observedAt: z.string().datetime().optional(),
+    observedAt: timestampSchema.optional(),
   })
   .strict();
 export type CreateSoilMoistureBody = z.infer<typeof createSoilMoistureBody>;
@@ -239,7 +307,7 @@ export const createErosionNoteBody = z
     riskLevel: erosionRiskLevelSchema,
     practiceNotes: z.string().trim().max(2000).optional(),
     /** Defaults to now() server-side when omitted. */
-    loggedAt: z.string().datetime().optional(),
+    loggedAt: timestampSchema.optional(),
   })
   .strict();
 export type CreateErosionNoteBody = z.infer<typeof createErosionNoteBody>;
@@ -269,7 +337,7 @@ const cropRotationStatusSchema = z.enum(['CURRENT', 'NEXT', 'PLANNED']);
 
 const cropRotationEntryInput = z
   .object({
-    sequenceOrder: z.number().int().min(1),
+    sequenceOrder: z.number().int().min(1).max(PG_INTEGER_MAX),
     cropName: z.string().trim().min(1).max(120),
     plannedDate: dateSchema.optional(),
     status: cropRotationStatusSchema,

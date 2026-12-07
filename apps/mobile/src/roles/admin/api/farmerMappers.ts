@@ -21,6 +21,7 @@ import type {
   AdminFarmerLandLocationDto,
   AdminFarmerListItemDto,
   AdminFarmerPayoutDestinationDto,
+  AdminFarmerSoilPlotDto,
   AdminFarmerSubscriptionDto,
   FarmRatingDto,
   UpdateAdminFarmerBody,
@@ -36,6 +37,7 @@ import type {
   FarmerLandLocationView,
   FarmerRatingView,
   FarmerRowView,
+  FarmerSoilPlotView,
   FarmerSubscriptionView,
   FarmerUiStatus,
   PayoutDestinationView,
@@ -109,6 +111,7 @@ function toLandLocation(dto: AdminFarmerLandLocationDto): FarmerLandLocationView
     district: dto.district,
     centroid: dto.centroid === null ? null : { lat: dto.centroid.lat, lng: dto.centroid.lng },
     hasBoundary: dto.hasBoundary,
+    boundary: dto.boundary ?? null,
     isPrimary: dto.isPrimary,
     plots: dto.plots.map((p) => ({
       id: p.id,
@@ -166,7 +169,7 @@ export function toFarmerDetail(dto: AdminFarmerDetailDto): FarmerDetailView {
     ratingTierLabel: dto.rating.ratingTier?.label ?? null,
     registeredAt: dto.createdAt,
     approvedAt: dto.approvedAt,
-    farmingType: null,
+    farmingType: dto.farmingType ?? null,
     farmProfile: null,
     lifecycle: null,
     lastAuditAt: null,
@@ -286,6 +289,19 @@ export function toFarmerSubscription(dto: AdminFarmerSubscriptionDto): FarmerSub
     listingLimit: dto.freeTierLimits.listingLimit,
     planName: null,
     paymentHistory: null,
+  };
+}
+
+/** BR-248: an allow-list of the plot, the latest sample date and the signed report link. */
+export function toFarmerSoilPlot(dto: AdminFarmerSoilPlotDto): FarmerSoilPlotView {
+  return {
+    plotId: dto.plotId,
+    plotName: dto.plotName,
+    farmId: dto.farmId,
+    farmName: dto.farmName,
+    soilType: dto.soilType,
+    sampleDate: dto.latestTest?.testDate ?? null,
+    reportUrl: dto.labReport?.readUrl ?? null,
   };
 }
 

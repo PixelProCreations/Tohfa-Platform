@@ -9,7 +9,7 @@
  * Uses Admin Theme tokens strictly: adminColors, adminRadius, adminSpacing, adminType, adminShadow.
  * Uses OverviewDashboardCard & OverviewCardsGrid for KPI cards.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { DimensionValue } from 'react-native';
 import {
   Alert,
@@ -38,7 +38,9 @@ import {
 } from '../../theme';
 import { useFarmerSummary } from '../../api/farmerHooks';
 import { useAdminZone, useAdminZones, useFarmersAllPages, useZoneWarehouses } from '../../api/zonesHooks';
-import { useTransferZoneFarmers } from '../../api/zoneWritesHooks';
+import { useTransferZoneFarmers, useUpdateZone } from '../../api/zoneWritesHooks';
+import { adminErrorKey } from '../../api/errors';
+import { ApiError } from '../../../../shell/api/client';
 import { t } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
@@ -63,12 +65,14 @@ import {
   warehouseDistribution,
   warehouseMappingsFor,
   zoneFarmerCounts,
+  zoneEditChanges,
   zoneKpis,
   zoneLabel,
   type BulkFarmerItem,
   type LocationData,
   type UnassignedFarmerData,
   type ZoneData,
+  type ZoneEditFields,
   type ZoneFarmerData,
   type ZoneWarehouseMappingData,
 } from './zonesLogic';
@@ -285,6 +289,13 @@ export function AdminZoneManagementScreen({
   const liveWarehouses = useZoneWarehouses({ enabled: warehousesWanted });
   const transferFarmers = useTransferZoneFarmers(transferSelectedFarmer?.zoneId ?? '');
 
+  // Edit Zone (PATCH /admin/zones/{id}, zone.manage, BR-240). The baseline is the zone as the form was
+  // opened, so only what the admin changed is sent. The ref, not isPending, stops a double tap: isPending
+  // only flips after the next render, so two taps in one frame would both see it false.
+  const [editBaseline, setEditBaseline] = useState<ZoneEditFields | null>(null);
+  const updateZoneMutation = useUpdateZone(selectedZoneId ?? '');
+  const saveInFlight = useRef(false);
+
   // The selected zone: the list row, plus the detail read (manager) and its farmer list (verified / active sub-counts).
   const selectedDetail = useAdminZone(selectedZoneId ?? undefined);
   const selectedFarmers = useFarmersAllPages(
@@ -387,6 +398,7 @@ export function AdminZoneManagementScreen({
     setFormZoneName(zone.name);
     setFormZoneCode(zone.shortCode);
     setFormDescription(zone.description ?? '');
+    setEditBaseline({ name: zone.name, description: zone.description });
     setFormManager(zone.manager ?? '');
     setFormContact(zone.contact ?? '');
     setFormStatus(zone.status);
@@ -477,8 +489,11 @@ export function AdminZoneManagementScreen({
     setCurrentView('zone_status_deactivation');
   };
 
-  // Every write below has no endpoint in docs/openapi.yaml (zone create / edit / status, locations,
-  // farmer assignment and transfer, mapping, export). The controls stay drawn; none changes anything.
+  // Not wired yet, so each says "not available" and changes nothing: farmer assignment (single and bulk),
+  // report export and locations have no endpoint in docs/openapi.yaml; zone create (POST /admin/zones) and
+  // deactivate / reactivate (PATCH isActive) do, but their forms collect fields the spec does not accept
+  // (district, manager, draft) and are not wired here. Archive has no endpoint. Edit Zone and the farmer
+  // transfer are the two zone writes that reach the server.
   const handleConfirmFarmerAssignment = notifyUnavailable;
   const handleConfirmBulkAssignment = notifyUnavailable;
   const handleExportReport = notifyUnavailable;
@@ -487,7 +502,29 @@ export function AdminZoneManagementScreen({
   const handleArchiveZone = notifyUnavailable;
   const handleSaveNewLocation = notifyUnavailable;
   const handleRemoveLocation = (_locId: string) => notifyUnavailable();
-  const handleSaveZone = (_asDraft: boolean = false) => notifyUnavailable();
+  const zoneSaveErrorKey = (err: unknown) =>
+    err instanceof ApiError && err.problem.code === 'CONFLICT' ? 'zones.edit.error.conflict' : adminErrorKey(err);
+  const handleSaveZone = (asDraft: boolean = false) => {
+    // Add Zone and Save as Draft stay unwired (see above); only the Edit Zone form saves.
+    if (asDraft || currentView !== 'edit_zone' || selectedZoneId === null || editBaseline === null) {
+      notifyUnavailable();
+      return;
+    }
+    if (saveInFlight.current) return;
+    const changes = zoneEditChanges(editBaseline, { name: formZoneName, description: formDescription });
+    if (changes === null) {
+      Alert.alert(t('zones.edit.noChanges'));
+      return;
+    }
+    saveInFlight.current = true;
+    updateZoneMutation.mutate(changes, {
+      onSuccess: () => setCurrentView('details'),
+      onError: (err) => Alert.alert(t('zones.edit.error.title'), t(zoneSaveErrorKey(err))),
+      onSettled: () => {
+        saveInFlight.current = false;
+      },
+    });
+  };
   const handleToggleLocationStatus = (_locId: string) => notifyUnavailable();
 
   const renderLocationManagementContent = () => {
@@ -1946,6 +1983,7 @@ export function AdminZoneManagementScreen({
                 <TouchableOpacity
                   style={styles.primaryActionButton}
                   activeOpacity={0.8}
+                  disabled={updateZoneMutation.isPending}
                   onPress={() => handleSaveZone(false)}
                 >
                   <Text style={styles.primaryActionText}>Review Changes</Text>

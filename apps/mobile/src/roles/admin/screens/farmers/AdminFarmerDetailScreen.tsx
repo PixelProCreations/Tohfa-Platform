@@ -40,9 +40,10 @@ import {
   useFarmerBankAccounts,
   useFarmerDocuments,
   useFarmerRating,
-  useFarmerSubscription,
+  useFarmerSoil,
   useVerifyFarmerDocument,
 } from '../../api/farmerHooks';
+import { useCertificationList } from '../../api/certificationHooks';
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { adminColors } from '../../theme';
@@ -69,7 +70,7 @@ import {
   type FarmerDetailTab,
   type FarmerDetailTabType,
 } from './detail/model';
-import { AuditTab, HistoryTab, ProductListingTab, SoilTab, SubscriptionTab } from './detail/OtherTabs';
+import { AuditTab, HistoryTab, ProductListingTab, SoilTab } from './detail/OtherTabs';
 import { PersonalTab } from './detail/PersonalTab';
 import { RatingsTab } from './detail/RatingsTab';
 import { RecordModals } from './detail/RecordModals';
@@ -135,9 +136,14 @@ export function AdminFarmerDetailScreen({
   const live = useFarmer(warehouseId, ids.farmer);
   const documents = useFarmerDocuments(warehouseId, ids.documents);
   const bank = useFarmerBankAccounts(warehouseId, ids.bankAccounts);
-  const subscription = useFarmerSubscription(warehouseId, ids.subscription);
   const rating = useFarmerRating(warehouseId, ids.rating);
+  const soil = useFarmerSoil(warehouseId, ids.soil);
   const verify = useVerifyFarmerDocument(ids.documents);
+  const certifications = useCertificationList(
+    warehouseId,
+    { farmerId: access.canViewCertifications ? farmerId : undefined },
+    { enabled: access.canViewCertifications && farmerId !== undefined },
+  );
 
   const [activeTab, setActiveTab] = useState<FarmerDetailTab>(normalizeDetailTab(initialTab));
   const [editingRating, setEditingRating] = useState(false);
@@ -172,8 +178,9 @@ export function AdminFarmerDetailScreen({
     if (ids.farmer !== undefined) live.refresh();
     if (ids.documents !== undefined) documents.refresh();
     if (ids.bankAccounts !== undefined) bank.refresh();
-    if (ids.subscription !== undefined) subscription.refresh();
     if (ids.rating !== undefined) rating.refresh();
+    if (ids.soil !== undefined) soil.refresh();
+    if (access.canViewCertifications && farmerId !== undefined) certifications.refresh();
   };
 
   const view = farmerDetailViewState({
@@ -279,11 +286,10 @@ export function AdminFarmerDetailScreen({
           {activeTab === 'Farm & land' ? (
             <FarmLandTab farmer={farmer} access={access} onDesignAction={openDesignAction} onOpenFarmMap={onOpenFarmMap} />
           ) : null}
-          {activeTab === 'Soil' ? <SoilTab farmer={farmer} access={access} onDesignAction={openDesignAction} /> : null}
+          {activeTab === 'Soil' ? <SoilTab access={access} live={soil} onDesignAction={openDesignAction} /> : null}
           {activeTab === 'Product listing' ? <ProductListingTab /> : null}
-          {activeTab === 'KYC' ? <KycTab access={access} documents={documents} bank={bank} verify={verify} /> : null}
+          {activeTab === 'KYC' ? <KycTab access={access} documents={documents} verify={verify} certifications={certifications} farmerId={farmerId} /> : null}
           {activeTab === 'Ratings' ? <RatingsTab farmer={farmer} access={access} live={rating} /> : null}
-          {activeTab === 'Subscription' ? <SubscriptionTab access={access} live={subscription} /> : null}
           {activeTab === 'Audit' ? <AuditTab farmer={farmer} /> : null}
           {activeTab === 'Farmer Records' ? (
             <FarmRecordsSection farmerId={farmer.id} can={can} farmerName={farmer.name} farmerCode={farmer.farmerCode} />

@@ -325,7 +325,7 @@ const SALE_FROM = `
   LEFT JOIN LATERAL (
         SELECT i.id, i.invoice_number
           FROM invoices i
-         WHERE i.order_id = o.id AND i.status IN ('ISSUED', 'CREDIT_NOTED')
+         WHERE i.order_id = o.id AND i.status IN ('ISSUED', 'CREDIT_NOTED') AND i.invoice_type <> 'CREDIT_NOTE'
       ORDER BY i.created_at DESC, i.id DESC
          LIMIT 1
   ) inv ON TRUE`;
@@ -467,7 +467,7 @@ export const salesReadRepo: SalesReadRepo = {
     invoice.addScope(scope, 'o.warehouse_id');
     invoice.addNarrowing(narrow, 'o.warehouse_id');
     invoice.addDayWindow('o.completed_at', window.from, window.to);
-    invoice.add(`NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status = 'ISSUED')`);
+    invoice.add(`NOT EXISTS (SELECT 1 FROM invoices i WHERE i.order_id = o.id AND i.status = 'ISSUED' AND i.invoice_type <> 'CREDIT_NOTE')`);
 
     const [p, a, i] = await Promise.all([
       db.query<{ n: number }>(`SELECT count(*)::int AS n FROM orders o WHERE ${pending.sql}`, pending.params),

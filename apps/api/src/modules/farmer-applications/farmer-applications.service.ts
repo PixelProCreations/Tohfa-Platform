@@ -1170,11 +1170,11 @@ export function createFarmerApplicationsService(
           `INSERT INTO farmers (
              user_id, tohfa_farmer_id, zone_id, farming_experience_years,
              address_line1, village, taluk, district, aadhaar_last4,
-             dob, gender, pincode,
+             dob, gender, pincode, farming_type,
              kyc_status, application_status, is_market_blocked, market_block_reason
            )
            VALUES (
-             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12,
+             $1, $2, $3, $4, $5, $6, $7, $8, $9, $10::date, $11, $12, $13,
              'VERIFIED', 'APPROVED', true, 'No organic certifications uploaded (BR-01, BR-02)'
            )
            ON CONFLICT (user_id) DO UPDATE SET
@@ -1190,7 +1190,8 @@ export function createFarmerApplicationsService(
              aadhaar_last4 = COALESCE(farmers.aadhaar_last4, EXCLUDED.aadhaar_last4),
              dob = COALESCE(farmers.dob, EXCLUDED.dob),
              gender = COALESCE(farmers.gender, EXCLUDED.gender),
-             pincode = COALESCE(farmers.pincode, EXCLUDED.pincode)
+             pincode = COALESCE(farmers.pincode, EXCLUDED.pincode),
+             farming_type = COALESCE(farmers.farming_type, EXCLUDED.farming_type)
            RETURNING id`,
           [
             userId,
@@ -1205,6 +1206,7 @@ export function createFarmerApplicationsService(
             dob,
             gender,
             pincode,
+            (farmDetails['typeOfFarming'] as string | undefined) ?? null,
           ],
         );
         const farmerId = farmerRes.rows[0]!.id;

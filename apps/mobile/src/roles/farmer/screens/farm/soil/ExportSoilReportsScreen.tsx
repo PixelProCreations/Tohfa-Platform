@@ -16,6 +16,7 @@ import { authPalette as P, typography } from '../../../theme';
 import { getFarms, getPlots } from '../../../api/farms';
 import { getSoilReportDownloadLink } from '../../../api/soil';
 import { resolveUrl } from '../../../../../shell/api/client';
+import { t } from '../../../../../i18n/farmer';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons
@@ -116,7 +117,8 @@ export function ExportSoilReportsScreen({
   const [includeItems, setIncludeItems] = useState<IncludeItem[]>(INITIAL_INCLUDES);
   const [isDownloading, setIsDownloading] = useState(false);
   const [resolvedFarmId, setResolvedFarmId] = useState<string>(initialFarmId || '');
-  const [zoneCount, setZoneCount] = useState<number>(3);
+  /** The farm's real zone count; null while unknown (loading, failed, or no farm). */
+  const [zoneCount, setZoneCount] = useState<number | null>(null);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -147,12 +149,12 @@ export function ExportSoilReportsScreen({
 
         if (currentFarmId) {
           const plots = await getPlots(currentFarmId);
-          if (isMounted && plots.length > 0) {
+          if (isMounted) {
             setZoneCount(plots.length);
           }
         }
       } catch {
-        // Use default zone count gracefully
+        // Count stays unknown; the preview omits it rather than inventing one.
       }
     }
 
@@ -278,7 +280,13 @@ export function ExportSoilReportsScreen({
           </View>
           <Text style={styles.previewTitle}>Soil Report Preview</Text>
           <Text style={styles.previewSubtitle}>
-            {`All ${zoneCount} zone${zoneCount > 1 ? 's' : ''} · Tests, amendments, moisture & erosion notes`}
+            {zoneCount === null
+              ? t('farmer.soil.export.previewZonesUnknown')
+              : zoneCount === 0
+                ? t('farmer.soil.export.previewNoZones')
+                : zoneCount === 1
+                  ? t('farmer.soil.export.previewOneZone')
+                  : t('farmer.soil.export.previewZones', { count: zoneCount })}
           </Text>
         </View>
 

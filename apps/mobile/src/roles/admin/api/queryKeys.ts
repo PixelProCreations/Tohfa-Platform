@@ -55,6 +55,7 @@ export const farmerKeys = {
   bankAccounts: perFarmer('bankAccounts'),
   subscription: perFarmer('subscription'),
   rating: perFarmer('rating'),
+  soil: perFarmer('soil'),
 };
 
 /**

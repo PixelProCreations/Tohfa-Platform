@@ -4,11 +4,18 @@ import { parseMoney, toPaise } from '@tohfa/shared-types';
 import type { InvoiceDetailResponse, InvoiceSeller } from '../invoices.schema.js';
 
 export interface RenderPdfOptions {
-  invoice: InvoiceDetailResponse & { seller?: InvoiceSeller };
+  invoice: InvoiceDetailResponse & { seller?: InvoiceSeller; buyerName?: string | null; buyerGstin?: string | null };
   customerName?: string | null;
   customerPhone?: string | null;
   farmerName?: string | null;
 }
+
+/**
+ * A seller field the client has not supplied yet (migration 0180 ships them empty). Printed as
+ * "not configured" rather than invented: an invoice must never carry a made-up legal name or GSTIN.
+ */
+const NOT_CONFIGURED = 'not configured';
+const sellerField = (value: string | undefined): string => (value !== undefined && value.trim() !== '' ? value : NOT_CONFIGURED);
 
 export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
   return new Promise<Buffer>((resolve, reject) => {
@@ -35,16 +42,20 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
 
       doc.fillColor(primaryColor).fontSize(20).font('Helvetica-Bold')
          .text('TOHFA PLATFORM', 55, 52);
+      // BR-16b / BR-211: the seller is TOHFA, from system_config, never the farmer and never invented.
       doc.fillColor(greyText).fontSize(9).font('Helvetica')
-         .text('Tohfa Organics Pvt. Ltd. • The Nilgiris, Tamil Nadu', 55, 76)
-         .text('GSTIN: 33AAAAA0000A1Z5 • Support: support@tohfa.in', 55, 88);
+         .text(`Seller: ${sellerField(invoice.seller?.legalName)}`, 55, 76, { width: 280, lineBreak: false })
+         .text(`GSTIN: ${sellerField(invoice.seller?.gstin)}`, 55, 88, { width: 280, lineBreak: false });
 
       const isRetailSale = invoice.invoiceType === 'SALE_RETAIL';
       const isB2B = invoice.invoiceType === 'SALE_B2B';
       const isPayout = invoice.invoiceType === 'PAYOUT';
       const isPurchase = invoice.invoiceType === 'PURCHASE_FARMER';
+      const isCreditNote = invoice.invoiceType === 'CREDIT_NOTE';
 
-      const title = isRetailSale
+      const title = isCreditNote
+        ? 'CREDIT NOTE'
+        : isRetailSale
         ? 'RETAIL TAX INVOICE'
         : isB2B
           ? 'B2B TAX INVOICE'
@@ -59,6 +70,10 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
       doc.fillColor(greyText).fontSize(8).font('Helvetica')
          .text(`Invoice #: ${invoice.invoiceNumber}`, 350, 72, { width: 190, align: 'right' })
          .text(`Date: ${invoice.issueDate}`, 350, 84, { width: 190, align: 'right' });
+      if (isCreditNote && invoice.originalInvoiceNumber) {
+        // BR-252: the invoice this note credits.
+        doc.text(`Against invoice: ${invoice.originalInvoiceNumber}`, 350, 96, { width: 190, align: 'right' });
+      }
 
       // 2. Bill To / Bill From Details
       const partyY = 120;
@@ -71,8 +86,7 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
       doc.fillColor(blackText).fontSize(9).font('Helvetica')
          .text(invoice.seller?.legalName || 'TOHFA', 50, partyY + 24)
          .text(invoice.seller?.address || 'Address not configured', 50, partyY + 36, { width: 230, height: 24 })
-         
-         .text(`State Code: ${invoice.seller?.stateCode || 'not configured'}`, 50, partyY + 60);
+         .text(`State Code: ${sellerField(invoice.seller?.stateCode)}`, 50, partyY + 60);
 
       // Buyer / Recipient Block
       doc.fillColor(primaryColor).fontSize(9).font('Helvetica-Bold')
@@ -80,14 +94,17 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
       
       const recipientName = isPayout || isPurchase
         ? (farmerName ?? 'Registered Farmer')
-        : (customerName ?? 'Valued Customer');
+        : (customerName ?? invoice.buyerName ?? 'Valued Customer');
       const recipientContact = customerPhone ?? '';
+      // BR-251: the customer's own bill-to (name and delivery address) when the invoice has one.
+      const billToLine = !isPayout && !isPurchase && invoice.billTo ? invoice.billTo : null;
+      const buyerGstin = !isPayout && !isPurchase && invoice.buyerGstin ? `GSTIN: ${invoice.buyerGstin}` : null;
 
       doc.fillColor(blackText).fontSize(9).font('Helvetica')
-         .text(recipientName, 315, partyY + 24)
-         .text(recipientContact ? `Mobile: ${recipientContact}` : 'Registered Platform User', 315, partyY + 36)
-         .text(`Place of Supply: ${invoice.placeOfSupply ?? '33-Tamil Nadu'}`, 315, partyY + 48)
-         .text(invoice.gstInclusive ? 'Tax Policy: GST-Inclusive' : 'Tax Policy: GST-Exclusive', 315, partyY + 60);
+         .text(billToLine ?? recipientName, 315, partyY + 24, { width: 230, height: 22 })
+         .text(buyerGstin ?? (recipientContact ? `Mobile: ${recipientContact}` : 'Registered Platform User'), 315, partyY + 48)
+         .text(`Place of Supply: ${invoice.placeOfSupply ?? '33-Tamil Nadu'}`, 315, partyY + 60)
+         .text(invoice.gstInclusive ? 'Tax Policy: GST-Inclusive' : 'Tax Policy: GST-Exclusive', 315, partyY + 72);
 
       // 3. Line Items Table
       const tableTop = 220;
@@ -97,7 +114,7 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
       doc.text('#', 45, tableTop + 6, { width: 20 });
       doc.text('Item Description', 70, tableTop + 6, { width: 170 });
       doc.text('HSN', 245, tableTop + 6, { width: 45 });
-      doc.text('Qty (kg)', 295, tableTop + 6, { width: 45, align: 'right' });
+      doc.text('Qty', 295, tableTop + 6, { width: 45, align: 'right' });
       doc.text('Rate', 345, tableTop + 6, { width: 45, align: 'right' });
       doc.text('Taxable', 395, tableTop + 6, { width: 50, align: 'right' });
       doc.text('Tax', 450, tableTop + 6, { width: 45, align: 'right' });
@@ -114,8 +131,8 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
         doc.fillColor(blackText).fontSize(8).font('Helvetica');
         doc.text(String(line.lineNo || idx), 45, currentY + 5, { width: 20 });
         doc.text(line.description, 70, currentY + 5, { width: 170 });
-        doc.text(line.hsnCode ?? '0709', 245, currentY + 5, { width: 45 });
-        doc.text(line.qty.toFixed(2), 295, currentY + 5, { width: 45, align: 'right' });
+        doc.text(line.hsnCode ?? '', 245, currentY + 5, { width: 45 });
+        doc.text(line.unit ? `${line.qty.toFixed(2)} ${line.unit}` : line.qty.toFixed(2), 295, currentY + 5, { width: 45, align: 'right' });
         doc.text(line.unitPrice, 345, currentY + 5, { width: 45, align: 'right' });
         doc.text(line.taxable, 395, currentY + 5, { width: 50, align: 'right' });
         doc.text(line.tax, 450, currentY + 5, { width: 45, align: 'right' });

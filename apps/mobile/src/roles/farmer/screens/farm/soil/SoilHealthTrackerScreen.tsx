@@ -10,11 +10,12 @@ import {
   View,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
+import { ErrorState, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P, typography } from '../../../theme';
 import { formatErrorMessage } from '../../../../../shell/api/client';
 import { getPlots, type Plot } from '../../../api/farms';
 import { getSoilHealthSummary, listSoilTests, type SoilHealthSummary, type SoilTestRecord } from '../../../api/soil';
+import { t } from '../../../../../i18n/farmer';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -253,9 +254,12 @@ export function SoilHealthTrackerScreen({ farmId, onBack }: SoilHealthTrackerScr
     setSummaryLoading(true);
     setSummaryError(null);
     try {
+      // No per-call catch: the summary endpoint answers an empty history with
+      // null metrics (not an error), so any rejection here is a real failure and
+      // must reach the error state -- swallowing it rendered "No test history yet".
       const [summary, testRecords] = await Promise.all([
-        getSoilHealthSummary(farmId, selectedPlotId).catch(() => null),
-        listSoilTests(farmId, selectedPlotId).catch(() => []),
+        getSoilHealthSummary(farmId, selectedPlotId),
+        listSoilTests(farmId, selectedPlotId),
       ]);
       setReading(toReading(summary, testRecords));
     } catch (err) {
@@ -306,7 +310,16 @@ export function SoilHealthTrackerScreen({ farmId, onBack }: SoilHealthTrackerScr
         </View>
       ) : plotsError ? (
         <View style={styles.scrollContent}>
-          <Text style={styles.loadErrorText}>{plotsError}</Text>
+          {farmId ? (
+            <ErrorState
+              title={t('farmer.soil.loadErrorTitle')}
+              message={plotsError}
+              retryTitle={t('farmer.soil.retry')}
+              onRetry={() => void loadPlots()}
+            />
+          ) : (
+            <Text style={styles.loadErrorText}>{plotsError}</Text>
+          )}
         </View>
       ) : (
       <ScrollView
@@ -347,8 +360,17 @@ export function SoilHealthTrackerScreen({ farmId, onBack }: SoilHealthTrackerScr
           })}
         </ScrollView>
 
-        {summaryError ? <Text style={styles.loadErrorText}>{summaryError}</Text> : null}
-
+        {summaryError ? (
+          // Replaces the readings: EMPTY_READING would say "No test history yet",
+          // which is false when the history simply failed to load.
+          <ErrorState
+            title={t('farmer.soil.loadErrorTitle')}
+            message={summaryError}
+            retryTitle={t('farmer.soil.retry')}
+            onRetry={() => void loadSummary()}
+          />
+        ) : (
+        <>
         {/* ── Bar Chart Card: Soil pH ── */}
         <View style={styles.chartCard}>
           <View style={styles.chartHeader}>
@@ -464,6 +486,8 @@ export function SoilHealthTrackerScreen({ farmId, onBack }: SoilHealthTrackerScr
           </View>
           <Text style={styles.insightText}>{currentData.insight}</Text>
         </View>
+        </>
+        )}
       </ScrollView>
       )}
     </SafeAreaView>

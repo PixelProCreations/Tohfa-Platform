@@ -27,6 +27,7 @@ import {
   warehouseMappingsFor,
   zoneFarmerCounts,
   zoneKpis,
+  zoneEditChanges,
   zoneLabel,
 } from '../screens/zones/zonesLogic';
 import { ADMIN_NO_VALUE } from '../utils/noValue';
@@ -370,5 +371,36 @@ describe('zone warehouse mapping', () => {
     const none = toZoneViews([zone({ id: Z1, warehouseId: null, warehouseName: null })], undefined);
     expect(warehouseMappingsFor(none[0], list)).toEqual([]);
     expect(warehouseMappingsFor(undefined, list)).toEqual([]);
+  });
+});
+
+describe('zoneEditChanges: the Edit Zone PATCH body (BR-240)', () => {
+  const baseline = { name: 'Kotagiri', description: 'Upper slopes' };
+
+  it('BR-240: sends only the name when only the name changed, trimmed', () => {
+    expect(zoneEditChanges(baseline, { name: '  Kotagiri North ', description: 'Upper slopes' })).toEqual({ name: 'Kotagiri North' });
+  });
+
+  it('BR-240: sends only the description when only the description changed, trimmed', () => {
+    expect(zoneEditChanges(baseline, { name: 'Kotagiri', description: ' Lower slopes ' })).toEqual({ description: 'Lower slopes' });
+  });
+
+  it('BR-240: sends both when both changed', () => {
+    expect(zoneEditChanges(baseline, { name: 'Coonoor', description: 'Tea belt' })).toEqual({ name: 'Coonoor', description: 'Tea belt' });
+  });
+
+  it('BR-240: nothing changed (or only whitespace) means no request at all', () => {
+    expect(zoneEditChanges(baseline, { name: 'Kotagiri', description: 'Upper slopes' })).toBeNull();
+    expect(zoneEditChanges(baseline, { name: ' Kotagiri ', description: 'Upper slopes  ' })).toBeNull();
+    expect(zoneEditChanges({ name: 'Kotagiri', description: null }, { name: 'Kotagiri', description: '   ' })).toBeNull();
+  });
+
+  it('BR-240: clearing the description sends null (the spec allows it), never an empty string', () => {
+    expect(zoneEditChanges(baseline, { name: 'Kotagiri', description: '  ' })).toEqual({ description: null });
+  });
+
+  it('never sends a field the edit form cannot change (code, taluks, warehouse, status)', () => {
+    const body = zoneEditChanges(baseline, { name: 'Coonoor', description: 'Tea belt' }) ?? {};
+    expect(Object.keys(body).sort()).toEqual(['description', 'name']);
   });
 });

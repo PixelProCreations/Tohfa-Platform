@@ -21,7 +21,8 @@
     "db:rollback": "tsx src/db/migrate.ts --down",
     "db:seed": "tsx src/db/migrate.ts --seed",
     "clean": "rm -rf dist *.tsbuildinfo",
-    "db:reset": "tsx src/db/migrate.ts --down --all && tsx src/db/migrate.ts && tsx src/db/migrate.ts --seed"
+    "db:reset": "tsx src/db/migrate.ts --down --all && tsx src/db/migrate.ts && tsx src/db/migrate.ts --seed",
+    "seed:demo": "tsx src/seed/demo/cli.ts"
   },
   "dependencies": {
     "@azure/storage-blob": "^12.33.0",

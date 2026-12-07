@@ -97,8 +97,10 @@ const initialState: SoilTestFormState = {
   plotId: '',
   plotLoading: true,
   plotLoadError: null,
-  // Placeholder shown until the farm's real water sources load.
-  waterSourcesText: ['Borewell', 'Rainwater harvesting'].join(PRESET_WATER_SOURCES_SEPARATOR),
+  // Empty until the farm's real water sources load; the UI renders EMPTY_VALUE.
+  // This used to default to "Borewell · Rainwater harvesting", which a farmer
+  // with no recorded sources saw (and had saved into the success modal) as theirs.
+  waterSourcesText: '',
   saving: false,
   saveError: null,
   docPickError: null,
@@ -175,11 +177,9 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
         const [plots, farms] = await Promise.all([getPlots(farmId), getFarms().catch(() => [])]);
         if (cancelled) return;
         const currentFarm = farms.find((f) => f.id === farmId);
-        if (currentFarm && currentFarm.waterSources && currentFarm.waterSources.length > 0) {
-          patch({
-            waterSourcesText: currentFarm.waterSources.join(PRESET_WATER_SOURCES_SEPARATOR),
-          });
-        }
+        patch({
+          waterSourcesText: (currentFarm?.waterSources ?? []).join(PRESET_WATER_SOURCES_SEPARATOR),
+        });
         const firstPlot = plots[0];
         if (!firstPlot) {
           patch({ plotLoadError: st('error.noZones') });
@@ -296,7 +296,7 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
 
     patch({ saving: true, saveError: null });
     try {
-      // Best-effort lab report upload. POST /uploads/sign returns the
+      // Lab report upload. POST /uploads/sign returns the
       // uploads-table row id (`id`) alongside the signed target, so it can be
       // linked to this soil test record as `labReportUploadId` -- soil.service.ts's
       // requireOwnUpload looks it up by primary key and rejects anything the
@@ -327,8 +327,12 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
           });
           labReportUploadId = signed.id;
         } catch {
-          // Non-fatal: the soil test record itself is still worth saving even
-          // if the report upload failed.
+          // Stop here rather than save without the report. Saving anyway used to
+          // show the file name in the success modal, so the farmer believed the
+          // report was attached when it was not. The document stays attached, so
+          // Save retries the upload; removing it saves the test without one.
+          patch({ saveError: st('error.uploadReport') });
+          return;
         }
       }
 

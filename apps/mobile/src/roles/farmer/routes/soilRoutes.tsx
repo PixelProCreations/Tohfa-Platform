@@ -39,7 +39,7 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
         <SoilTestRecordsScreen
           farmId={farmId}
           onBack={goBack}
-          onNavigateToRecordDetail={() => navigate('SoilTest', { farmId: params['farmId'] })}
+          onNavigateToRecordDetail={(recordId) => navigate('SoilTest', { farmId: params['farmId'], recordId })}
           onUploadNewTest={() => navigate('UploadNewSoilTest', { farmId: params['farmId'] })}
         />
       );
@@ -103,8 +103,14 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
       return (
         <SoilTestScreen
           farmId={farmId}
+          // Set when opened by tapping a row in Soil Test Records; absent from Profile.
+          recordId={typeof params['recordId'] === 'string' ? params['recordId'] : undefined}
           onNavigateBack={goBack}
-          onNavigateToNewSoilTest={() => navigate('UploadNewSoilTest', { farmId: params['farmId'] })}
+          // Opened from Profile there is no farmId param -- the screen resolves the
+          // farm itself and hands it back here, so prefer its id over the param.
+          onNavigateToNewSoilTest={(resolvedFarmId) =>
+            navigate('UploadNewSoilTest', { farmId: resolvedFarmId || params['farmId'] })
+          }
         />
       );
     default:

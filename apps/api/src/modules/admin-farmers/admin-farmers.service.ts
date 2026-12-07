@@ -1,31 +1,4 @@
-/**
- * Admin farmer directory and profile (BR-108).
- *
- * SCOPE. Every read goes through `farmerScopeFilter`, a WHERE fragment, so a farmer outside the
- * caller's scope is absent from a list and is the same NOT_FOUND as a missing farmer on a
- * single-farmer route (root CLAUDE.md 2.1: a 403 would confirm the farmer exists). Which column
- * confines a scope is decided by the WINNING role's `scopeDimension` in docs/rbac.json, never by a
- * role name:
- *   - `zone_id`     (FARMER_ADMIN)  -> the farmer's CURRENT zone, `f.zone_id` (same as farm ratings)
- *   - `farmer_id`   (FARMER)        -> its own farmer row only. Since the 2026-10-23 rbac.json
- *     tightening FARMER holds `none` on `farmer.profile.edit` and `farmer.subscription.view_tier_limits`;
- *     only `farmer.document.view` (`own`) still lets a farmer reach this module (its own documents).
- *   - `null`/`warehouse_id` (SUPER, TOHFA, MAIN / SUB) -> `warehouseScopeFilter` on the zone's
- *     warehouse: `all`, and MAIN's restricted grant with no warehouse, see every farmer; SUB sees
- *     farmers whose zone belongs to its warehouse (a farmer with no zone matches no warehouse).
- *   - anything else fails closed.
- * docs/rbac.json attaches NO `OWN_ZONE_ONLY` predicate to these codes; the Farmer Admin's zone
- * confinement is its scope dimension (rbac.json scopeFilters, `scopedWhere`).
- *
- * LOCKED FIELDS (BR-33). `mobile`, `aadhaarLast4` and `aadhaar` need `farmer.profile.edit_locked_field`
- * (resolved by the route and passed in as `lockedFieldScope`). Without it the request is refused
- * FIELD_LOCKED BEFORE anything is read or written, so nothing in it is applied. The full Aadhaar
- * number is never stored (Decision 8), so `aadhaar` is refused even for a SUPER_ADMIN.
- *
- * VERIFY IS IDEMPOTENT (BR-108 item 5). The document row is locked FOR UPDATE; an already VERIFIED
- * document is returned unchanged with no write and no audit row, so a double click or a retry
- * records one verification by the first admin.
- */
+
 import { changedFields, writeAuditLog } from '../../audit/auditLog.js';
 import type { Executor } from '../../db/pool.js';
 import { pool, withTransaction } from '../../db/pool.js';
@@ -215,6 +188,7 @@ export function createAdminFarmersService(deps: Partial<AdminFarmersServiceDeps>
       dob: profile.dob,
       gender: profile.gender as AdminFarmerDetail['gender'],
       farmingExperienceYears: profile.farmingExperienceYears,
+      farmingType: profile.farmingType,
       address: {
         line1: profile.addressLine1,
         line2: profile.addressLine2,

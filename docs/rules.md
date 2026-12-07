@@ -4929,6 +4929,157 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-219a` Approval inserts one `farmer_documents` row per recognised application document with its verification status, verifier and time; a REJECTED document blocks approval and is never copied.
 - `BR-219b` A document with no matching upload is not copied and is named in the audit row.
 
+### BR-248 — Admins read a farmer's soil tests read-only, scope-confined, with a signed lab report link
+
+| | |
+|---|---|
+| **Source** | Owner approval 2026-12-04 (admin farmer-detail Soil tab) |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `GET /admin/farmers/{farmerId}/soil-tests` (`apps/api/src/modules/soil/soil.admin.routes.ts`); permission `farmer.soil.view` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. `farmer.soil.view` is granted `all` to SUPER_ADMIN and TOHFA_ADMIN and `own` (own zone) to FARMER_ADMIN; every other role is 403. A farmer outside the caller's scope (a Farmer Admin's other zones) is the same 404 as an unknown id, never 403 (BR-108a).
+2. The response lists every live plot on the farmer's live farms with that plot's latest soil test (latest `test_date`, then `created_at`), or `latestTest: null` when the plot has none.
+3. Read-only: there is no write path, so no `audit_log` row.
+4. The lab report is returned only as a signed `readUrl` valid for 15 minutes (the same lifetime as admin farmer documents, BR-54c) with its `expiresAt`; the storage key is never returned.
+5. Classification labels come from the one shared function and `system_config` bands (BR-40), so the admin sees the same label the farmer sees for the same reading.
+
+**Failure mode if unenforced.** A Farmer Admin reads soil data for farmers outside their zone, a 403 confirms the farmer exists, or a storage key leaks a permanent path to the farmer's lab report.
+
+**Test contract.** (`apps/api/src/modules/soil/soil.admin.test.ts`)
+- `BR-248a` A Farmer Admin gets 404 for a farmer in another zone; Farmer, Customer and both warehouse admins get 403.
+- `BR-248b` The lab report is a 15-minute signed `readUrl`; the storage key appears nowhere in the response.
+- `BR-248c` A plot with no test returns `latestTest: null` and `labReport: null`.
+- `BR-40b` The admin labels equal the farmer-side labels for the same reading.
+
+### BR-249 — A customer cancellation and a wallet-refunded return put stock back through the ledger, once
+| | |
+|---|---|
+| **Source** | Owner approval 2026-12-04 (bug: cancel and return refunds restored the wallet but never the stock; no code wrote a restock row) |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `ordersService.cancelOwnOrder` (`POST /v1/orders/{id}/cancel`) and `returnRequestsService.refundWallet` (`POST /admin/returns/{id}/refund/wallet`); `stock_ledger` movement type `RETURN_IN` (existing enum value, no migration) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Customer cancellation (BR-247).** When a `CONFIRMED` order is cancelled by its customer, the same transaction that sets `CANCELLED`, writes the history and audit rows and credits the wallet also inserts one `RETURN_IN` `stock_ledger` row per batch the order's checkout `SALE` rows (`ref_type` `ORDER`, `ref_id` the order) took stock from, for exactly that quantity, with `ref_type` `ORDER_CANCEL` and `ref_id` the order. A `CONFIRMED` order has not been packed, so the goods never left the warehouse.
+2. **Wallet-refunded return (BR-61).** When a return moves `APPROVED` → `REFUNDED` through the wallet refund, the same transaction as the wallet credit inserts `RETURN_IN` rows (`ref_type` `return_request`, `ref_id` the return) for the `accepted_qty` of every line inspected `GOOD`, on the batch(es) the order's `SALE` rows took that line's crop and grade from. A batch never gets back more than the order took from it, net of what a cancellation or an earlier return of the same order already put back. Quantities are computed in integer grams.
+3. **Ledger only.** Stock moves only by those INSERTs; `balance_after`, `qty_available` and a `DEPLETED` batch returning to `ACTIVE` are the existing triggers' work (`trg_stock_ledger_balance`, `trg_stock_ledger_apply`). An `EXPIRED` or `WRITTEN_OFF` batch keeps its status. The rows are append-only like every ledger row (BR-37).
+4. **Once.** A replayed cancel is refused by the `CONFIRMED` guard (row locked `FOR UPDATE`) with 409 and restocks nothing; a replayed wallet refund (same or new `Idempotency-Key`) only restocks in the call that moved the return out of `APPROVED` (the conditional status update of BR-61), so it restocks nothing a second time.
+5. **Atomic.** The restock, the status change and the wallet credit commit or roll back together: a refused credit leaves no restock row, and a refused restock leaves no credit and no status change. The refund amount and wallet behaviour are unchanged by this rule.
+
+**Not covered — owner decisions (nothing is restocked in these cases).**
+- **Damaged or spoiled returns.** A line inspected `DAMAGED` or `SPOILED` is refunded (BR-61, unchanged) but not restocked: no rule says whether such goods may be sold again, or whether they should instead be written off (`WASTAGE`). The `damaged_qty` of a `GOOD` line is not restocked either.
+- **Bank-refunded returns** (`REFUND_PENDING_BANK`) are not restocked: the wallet is not credited there and no rule says when the goods count as back.
+- **Admin cancellation** (`POST /admin/orders/{id}/cancel`, `fulfilmentService.cancelOrder`) neither refunds the wallet nor restocks; it can cancel from `PACKED`, `READY_FOR_PICKUP`, `DISPATCHED` and `OUT_FOR_DELIVERY`, where whether the goods are back on the shelf is not stated.
+- **Allocation buckets.** Checkout moved the line's quantity from `reserved_qty` to `consumed_qty` on its `ONLINE` allocation (BR-12c); a restock does not reverse that, so the restored kilograms are sellable through a DIRECT sale (BR-95k) but do not reappear in the ONLINE bucket.
+- A line sold without a batch (no `SALE` row) has nothing to put back.
+
+**Failure mode if unenforced.** Every cancelled order and refunded return permanently removes sellable stock that is physically on the shelf: the ledger and `qty_available` under-count, the batch can read `DEPLETED` while holding produce, stock verification shows phantom surpluses, and farmers' produce is neither sold nor accounted for. Restocking twice on a replay, or outside the refund's transaction, over-counts instead.
+
+**Test contract.** (`apps/api/src/modules/orders/orders.restock.db.test.ts`, `apps/api/src/modules/returnRequests/returnRequests.restock.db.test.ts`)
+- `BR-249` cancelling an order restores each consumed batch quantity through the stock ledger (one `RETURN_IN` per batch, sold-out batch back to `ACTIVE`, `qty_available` equals the ledger sum).
+- `BR-249` replaying the same cancel does not restock twice.
+- `BR-249` a rollback of the wallet credit leaves no restock row; a failed restock rolls back the cancel and its wallet credit.
+- `BR-249` a refunded return restores stock through the ledger (GOOD line, accepted quantity); a DAMAGED or SPOILED line is refunded but not restocked.
+- `BR-249` replaying the refund (same or new key) does not restock twice; a failed restock rolls back the wallet credit and the `REFUNDED` transition.
+- `BR-249` the restock rows refuse UPDATE and DELETE (BR-37).
+
+---
+
+### BR-250 — An admin marks an APPROVED payout PAID with the bank reference, once
+
+| | |
+|---|---|
+| **Source** | Owner approval 2026-12-04 (missing "mark paid" step: nothing moved a payout to PAID) |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `POST /admin/payouts/{id}/mark-paid` (`apps/api/src/modules/payouts/`); permission `payout.mark_paid`; `payouts.bank_reference` / `payouts.paid_by` (`db/migrations/0218_payout_mark_paid.sql`) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Transition.** Only an `APPROVED` payout may be marked paid; it becomes `PAID`. Every other status (`REQUESTED`, `PENDING_APPROVAL`, `PROCESSING`, `PAID`, `FAILED`, `REVERSED`, `REJECTED`) is 409 `INVALID_STATE_TRANSITION` and nothing is written. The payout row is locked for the check, and the UPDATE repeats `status = 'APPROVED'`, so two admins cannot both mark it.
+2. **Reference.** The body is `bankReference` (required, trimmed, 1 to 64 characters) and optional `paidAt` (ISO date-time, defaults to now, a future time is 422 `VALIDATION_FAILED`); unknown fields are 422. `bank_reference`, `paid_at` and `paid_by` (the acting admin) are written on the payout. A CHECK keeps `bank_reference` and `paid_by` set together, and only with `paid_at`.
+3. **Replay-safe.** `Idempotency-Key` is required (missing or blank is 422). The key is claimed in `idempotency_keys` in the same transaction (BR-72 discipline, operation `payout.mark_paid`): a replay by the same admin with the same request returns the original 200 body and writes nothing; the same key with a different request is 409 `IDEMPOTENCY_KEY_REUSED`; a refused attempt leaves no claim.
+4. **Audit.** One `audit_log` row (`payout.mark_paid`, before `APPROVED`, after `PAID` with the reference and paid time) is written in the same transaction; if anything after the UPDATE fails, neither the status, the reference nor the audit row survives.
+5. **Who.** `payout.mark_paid` is `all` for SUPER_ADMIN and TOHFA_ADMIN (UNCONFIRMED implementer default: BR-31 lets both release payouts, and the dual approval has already happened); every other role is 403. No grant is narrower than `all`, so an unknown payout id is the only 404.
+6. **No ledger movement.** Marking paid writes no `wallet_transactions` row and does not set `payouts.wallet_txn_id`: farmers are paid per accepted goods receipt (BR-144) and no rule says a payout credits or debits a farmer wallet. Whether a payout should post a `PAYOUT_DEBIT` (or anything else) to a farmer wallet is an open owner decision. Not done either: a farmer notification on PAID, completing a `payout_batches` row when all its payouts are paid, and uniqueness of a bank reference across payouts.
+
+**Failure mode if unenforced.** Payouts stay APPROVED forever (no path reaches PAID), so the farmer and finance cannot tell a paid payout from an unpaid one; or a retry or double click records the payment twice, a payout that was never approved is marked paid, or a PAID status exists with no audit trail of who recorded it.
+
+**Test contract.** (`apps/api/src/modules/payouts/payout-mark-paid.test.ts`)
+- `BR-250` mark-paid moves an APPROVED payout to PAID with the bank reference (stored `bank_reference`, `paid_by`, `paid_at`; `paidAt` defaults to now).
+- `BR-250` replaying the same Idempotency-Key changes nothing the second time; a new key is 409; a different request on the key is 409 `IDEMPOTENCY_KEY_REUSED`.
+- `BR-250` marking a payout that is not APPROVED is refused (409) and changes nothing (every other status).
+- `BR-250` writes exactly one audit_log row in the same transaction (a forced failure after the update leaves no PAID status and no audit row).
+- `BR-250` a user without the permission gets 403 and an out-of-scope (unknown) payout is 404.
+- `BR-250` no wallet ledger row is written and `audit_log` stays append-only.
+
+### BR-251 — Online checkout issues the customer's SALE_RETAIL invoice in the order transaction, farm-anonymous, GST from config
+
+| | |
+|---|---|
+| **Source** | Owner approval 2026-12-04 (online checkout issued no invoice although BR-16b assumes one); extends BR-16, BR-17, BR-98, BR-128 |
+| **Status** | DERIVED (seller legal name / GSTIN / address / state code are EMPTY until the client supplies them: owner input) |
+| **Layer** | Server-side, `ordersService.checkout` → `invoicesService.issueForOnlineOrder` (`apps/api/src/modules/invoices/`); `db/migrations/0221_invoice_credit_notes_and_payment_ref.sql` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Same transaction.** Every successful `POST /orders` (channel `ONLINE`) issues exactly one `SALE_RETAIL` invoice, status `ISSUED`, inside the checkout transaction, after the wallet debit, the order and its `SALE` stock ledger rows. If the invoice cannot be issued the whole checkout rolls back (no debit, no order, no stock movement). The order's money is unchanged: the invoice is built from the stored order.
+2. **Number.** From the existing gap-free `R` series counter (migration 0062): `TOH/<fiscal year>/R/<seq>`.
+3. **Lines.** One line per order item: description `<crop_master.name> - <grades.name>` (product and grade only), qty, unit (`crop_master.default_unit`), unit price and line total as stored on the order item, HSN from `crop_master.hsn_code` when set (else the existing `0709` default). A delivery fee and a handling fee, when charged, are one line each (qty 1, no HSN, GST rate 0: fees are not taxed, BR-200).
+4. **GST.** The goods lines carry the rate checkout priced with, `system_config.retail_gst_rate_percent` (BR-98, default 0, never a constant); the invoice GST is the order's `gst_amount` (once per invoice on the goods subtotal), split CGST/SGST to the paisa. Lines + GST must equal the order total exactly in integer paise; an order that does not add up (e.g. a non-zero discount, which an invoice line cannot carry) is refused, never invoiced with a different amount.
+5. **Payment and bill-to.** `payment_wallet_txn_id` is the checkout's `ORDER_DEBIT` wallet transaction (served as `paymentReference`). `bill_to` is the customer's `users.full_name` and, for a delivery order, their own delivery address (line1, line2, city, district, state, pincode only: never lat/lng or the free-text landmark). The buyer name and GSTIN on the detail stay live (BR-128).
+6. **Seller.** TOHFA from the `invoice_seller_*` system_config keys (migration 0180). They ship empty: the detail returns empty strings and the PDF prints "not configured"; no company name or GSTIN is ever invented.
+7. **Farm-anonymous (BR-16).** The line text and bill-to are built from an allow-list of reference and customer columns; no batch, allocation, farm or farmer column is read, so no farmer id or name, farm name, village/taluk, GPS or FMB data reaches the invoice detail, its lines or its PDF.
+8. **Idempotent.** The invoice is stored under the key `order-invoice:<orderId>`: a replayed checkout returns the original order (BR-17b) and no second invoice is issued.
+
+**Failure mode if unenforced.** A customer pays and gets no tax document; the invoice disagrees with the wallet debit; or the invoice names the farm the produce came from.
+
+**Test contract.** (`apps/api/src/modules/invoices/invoices.checkout.test.ts`, `apps/api/src/modules/orders/orders.quote.test.ts`, `apps/api/src/modules/orders/orders.test.ts`, `apps/api/src/seed/demo/demoSeedStageD.db.test.ts`)
+- `BR-251a` One line per item plus one per charged fee; totals equal the order total in paise; bill-to is the customer's name and own address; issued on the checkout transaction with the debit as payment reference; an invoice failure fails the checkout.
+- `BR-251b` GST at the configured rate equals the order GST, split CGST/SGST exactly.
+- `BR-251c` Idempotent on the order: a second issue (or a replayed checkout) inserts nothing.
+- `BR-251d` An order whose lines + GST do not equal its total, or a non-ONLINE order, is refused.
+- `BR-16` The customer's checkout invoice detail and PDF contain no farmer id, farmer name, farm/batch code or mobile; another customer gets 404. Every seeded online order has exactly one SALE_RETAIL invoice whose total equals the order total, and none contains a demo farmer's name, farm name, village, survey number or GPS.
+
+---
+
+### BR-252 — A credit note is its own invoice type, numbered CN, never exceeds what it credits, and stays farm-anonymous
+
+| | |
+|---|---|
+| **Source** | Owner approval 2026-12-04 (no credit-note type, series or code existed) |
+| **Status** | DERIVED (the reason codes and the sale-invoices-only restriction are UNCONFIRMED implementer defaults; wired into the customer cancellation and the wallet-refunded return 2026-12-04, rule 8) |
+| **Layer** | Server-side, `invoicesService.issueCreditNote(tx, ...)` and `invoicesService.creditOrderRefund(tx, ...)` (`apps/api/src/modules/invoices/invoices.service.ts`), called from `ordersService.cancelOwnOrder` and `returnRequestsService.refundWallet`; `db/migrations/0220_invoice_type_credit_note.sql`, `0221_invoice_credit_notes_and_payment_ref.sql` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Shape.** Invoice type `CREDIT_NOTE`, numbered from its own `CN` series (`TOH/<fy>/CN/<seq>`), with `original_invoice_id` (the credited invoice) and `credit_reason` (`ORDER_CANCELLED`, `RETURN_REFUND`, `ADMIN_ADJUSTMENT`). CHECKs require both on a credit note and forbid both on every other type. Amounts are positive (the 0007 CHECKs); the type carries the credit sign. `POST /admin/invoices` cannot create a `CREDIT_NOTE`.
+2. **What can be credited.** Only an `ISSUED` `SALE_RETAIL` or `SALE_B2B` invoice (other types 422 `VALIDATION_FAILED`, other statuses 409 `INVALID_STATE_TRANSITION`, unknown 404).
+3. **Amount.** No amount and no lines: a full credit (an exact copy of the original's lines and totals, or the remaining balance after earlier partial credits). `amount`: one line "Credit against invoice <number>". `lines`: named original lines with a quantity (at most the original's) and a gross amount (at most that line's share of the original total); the descriptions are copied from the original, never supplied. GST is credited in the original's taxable:GST proportion, exact in paise. The sum of an invoice's credit notes never exceeds its total (422); the original is row-locked, so concurrent credits serialize.
+4. **Status.** The original becomes `CREDIT_NOTED` when its credits reach its total; a partial credit leaves it `ISSUED`, and what remains creditable is its total minus its credit notes.
+5. **Audit and idempotency.** Runs on the caller's transaction and writes one `audit_log` row (`invoice.credit_note.issue`, before/after the original's status and credited sum) there. Idempotent on its key: a replay returns the same credit note; the key on a different invoice is 409 `IDEMPOTENCY_KEY_REUSED`.
+6. **Farm-anonymous and own-scope (BR-16, BR-36).** The credit note copies the original's customer, order and bill-to, so the customer reads it through `GET /invoices`, `GET /invoices/{id}` and `/download` (`invoice.view_own`, no new permission) and another customer gets 404. The reason is a code; the caller's free-text note goes to the audit row only, never to the invoice.
+7. **Reads of "the order's invoice"** (customer order list, sales read, revenue detail, admin order detail) ignore credit notes.
+8. **Issued when money goes back (BR-247, BR-61).** In the same transaction as the wallet credit and the restock (BR-249), against the order's checkout invoice (the `SALE_RETAIL` stored under `order-invoice:<orderId>`, BR-251):
+   - **Customer cancellation** (`POST /orders/{id}/cancel`): a full credit (the invoice's whole remaining balance, a copy of the original when nothing was credited), reason `ORDER_CANCELLED`, key `credit-note:cancel:<orderId>`, `paymentReference` the cancel's `ORDER_REFUND` wallet transaction. The original becomes `CREDIT_NOTED`.
+   - **Wallet-refunded return** (`POST /admin/returns/{id}/refund/wallet`): an amount credit equal to the refunded amount (one line "Credit against invoice <number>"), reason `RETURN_REFUND`, key `credit-note:return:<returnId>`, `paymentReference` the refund's wallet transaction; issued only by the call that moves the return out of `APPROVED`, and not at all when the refund is zero. The original stays `ISSUED` until its credits reach its total (rule 4).
+   - **Once and atomic.** The keys are fixed per cancel / per return, so a replay (a 409 cancel, a same- or new-key refund) never issues a second credit note; a refused credit note rolls back the wallet credit, the restock and the status change with it.
+   - **Skipped, not refused:** an order with no checkout invoice (placed before BR-251), or whose invoice is no longer `ISSUED` (cancelled, or already fully credited by something else), gets no credit note and the refund proceeds unchanged; the cancel / refund audit row records `creditNote: {outcome: "SKIPPED", reason}`.
+   - **Not covered:** the admin cancellation (`POST /admin/orders/{id}/cancel`) refunds nothing and so issues no credit note; a bank-refunded return (`REFUND_PENDING_BANK`) moves no money through TOHFA and issues none (owner decisions, as in BR-249).
+
+**Failure mode if unenforced.** A cancellation or return leaves a valid tax invoice for money that was refunded; an invoice is credited twice; or a credit note leaks an admin's note naming the farm.
+
+**Test contract.** (`apps/api/src/modules/invoices/invoices.checkout.test.ts`, `apps/api/src/modules/invoices/invoices.credit-note.test.ts`)
+- `BR-252a` A full credit copies the original, is numbered in the CN series, flips the original to CREDIT_NOTED, writes one audit row; a replay returns the same credit note.
+- `BR-252b` Partial credits (by amount or by lines) leave the original ISSUED until they reach its total; GST is split in proportion, exact in paise.
+- `BR-252c` Credits never exceed the total, including two concurrent credits.
+- `BR-252d` The database refuses a credit note without an original, a sale invoice with one, and an unknown reason; a key reused on another invoice is 409.
+- `BR-252e` Only an ISSUED sale invoice is creditable; the customer reads and downloads their own credit note (no farm identity, no audit note) and another customer gets 404.
+- `BR-252` (`apps/api/src/modules/invoices/invoices.refund-credit.db.test.ts`) cancelling an order issues a full credit note for the invoice in the same transaction; a refunded return issues a credit note for the refunded amount; the original becomes CREDIT_NOTED only when its credits reach its total; replaying a cancel or refund (same or new key) does not issue a second credit note; a failed credit note rolls back the wallet credit and restock (cancel and refund); an order without a checkout invoice is cancelled and refunded as before with no credit note.
+- `BR-16` the credit note issued by a cancellation (detail and PDF) contains no farmer id or name, farm name, batch code or plot.
+- `BR-252` / `BR-16` (`apps/api/src/seed/demo/demoSeedStageD.db.test.ts`) every cancelled or refunded seeded order has a credit note whose total equals the wallet refund; seeded credit notes contain no farm-identifying text.
+
 ## Open contradictions — DO NOT GUESS
 
 | # | Topic | Requirements v1.0 says | Role & Feature Matrix v1.0 says | Codebase default | Status |
@@ -4947,7 +5098,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | 12 | Farmer application approval by Farmer Admin | §6.1 `Approve farmer applications`: FA = View | §2: `Approve farmer application` FA = N, with a separate view-only queue row | FA has read-only access, no approval path (behaviourally identical) | resolved, recorded for completeness |
 | 13 | Object storage vendor | Ch.7/Ch.9: Azure Blob or Cloudinary | §15: AWS S3 or Cloudinary | Storage access is behind one adapter interface; no vendor SDK in domain code | requires client confirmation |
 | 14 | Certificate eligibility for listing (BR-01 vs BR-02) | §2.1, as transcribed into this file, gave two different tests: BR-01 blocked a farmer "whose certifications are **all** expired", BR-02 refused listing "while a farmer has no verified, unexpired PGS or NPOP certificate". The listing gate implemented neither: it refused if ANY single certificate was expired or unverified, so an old expired certificate or a pending renewal blocked a farmer who held a valid one | Not the source of the conflict (BR-02 cites §9 / P7 only for manual verification) | Eligibility is per farmer: listing is allowed iff at least one certificate is VERIFIED, unexpired (`expires_on` >= Asia/Kolkata today) and PGS/NPOP; other expired, pending or rejected certificates never block. BR-01 and BR-02 are reworded so BR-02 is the governing test and BR-01 a subset of it. When nothing qualifies: `CERT_UNVERIFIED` if an unexpired certificate awaits verification, otherwise `CERT_EXPIRED` if one has expired, otherwise `CERT_MISSING`. **Gap closed 2026-10-05:** with no certificate at all, or only unexpired `REJECTED` ones, the live gate used not to refuse; only `farmers.is_market_blocked` did (`CERT_EXPIRED`, "Farmer market access is currently blocked."), so a farmer whose flag was false with no qualifying certificate (seeded or stale data) could still list. The gate now refuses these itself with 422 `CERT_MISSING` (BR-02f, BR-02g), whatever the flag says; the flag is still checked after it. `PATCH /listings/{id}` and admin approval have never checked certificates; still unchanged | **Resolved 2026-10-05** (user-confirmed: a valid certificate permits listing; a pending renewal must not block; a farmer with no certificate, or only rejected ones, must be refused with its own error). Still open: whether the edit path (`PATCH /listings/{id}`) and admin approval should check certificates |
-| 15 | Soil classification bands (BR-40) | Not specified | Not specified | BR-40 says the bands live in `system_config`, but no authoritative values exist. Seven keys are read: `soil.classification.organic_carbon`, `.ph`, `.ec`, `.tds`, `.nitrogen`, `.phosphorus`, `.potassium`, each `{low, high, belowLabel, insideLabel, aboveLabel}`. The soil repo answers 503 naming the missing keys. The unit-test mock `BANDS` values are only proposals | requires owner to supply the values |
+| 15 | Soil classification bands (BR-40) | Not specified | Not specified | BR-40 says the bands live in `system_config`, but no authoritative values exist. Seven keys are read: `soil.classification.organic_carbon`, `.ph`, `.ec`, `.tds`, `.nitrogen`, `.phosphorus`, `.potassium`, each `{low, high, belowLabel, insideLabel, aboveLabel}`. The soil repo answers 503 naming the missing keys. Seeded by `db/migrations/0215_soil_classification_config.sql` (`ON CONFLICT DO NOTHING`; low and high are both inside): organic carbon 0.51-0.75 Low/Medium/High; pH 6.0-7.5 Acidic/Good/Alkaline; EC 1.01-2.0 Normal/Slight/Saline; TDS 0-500 Good/Good/High; N 280-560 Low/Medium/High; P 10-25 Low/Medium/High; K 110-280 Low/Good/High. EC low is 1.01, not 1.0, because the design puts exactly 1.0 dS/m in Normal and `ec_ds_per_m` is `numeric(5,2)`, so 1.00 is Normal and 1.01 is Slight. TDS `High` above 500 ppm is an owner-approved label that is not in the design (the design only defines Good for 0-500). Tests: `BR-40: ...` in `apps/api/src/modules/soil/soil.bands.db.test.ts` | **Resolved 2026-12-04** (owner approved the design values) |
 | 16 | BR-53 display-only vs payout destination (BR-70) | Not specified | Not specified | BR-53 item 1: an account with a null `account_number_token` is display-only and cannot be a payout destination. Taken literally no account could be attached to a payout, which contradicts BR-53 item 4. Tokenisation is an open owner decision, so BR-70 checks ownership and soft-delete only and does not enforce this | requires owner decision (tokenisation) |
 | 17 | Registration submit threshold (BR-69) | Spec: "GPS/FMB boundary — GPS capture with manual lat/lng fallback" | Not specified | Submit requires at least one farm location with a boundary or a GPS position (plus `ID_PROOF` and `FARM_DOC`). This is the implementer's reading of the spec. Whether `aadhaarLast4` and `dob` are required at submit is not decided | requires product confirmation |
 | 19 | Revenue definition (BR-63) | No definition of "revenue" for finance reports | No definition | Orders with `payment_status = PAID`, `status IN (DELIVERED, PICKED_UP)` and `completed_at` not null, dated by the Asia/Kolkata day of `completed_at`; the database `order_status` enum has no `COMPLETED` value | requires client confirmation |

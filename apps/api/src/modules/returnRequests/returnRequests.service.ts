@@ -22,8 +22,8 @@
  * return has left APPROVED there is no path back into it, which is what makes
  * "refunded at most once" true by construction rather than by a flag.
  */
-import { ScopeLevel, parseMoney } from '@tohfa/shared-types';
-import { kgToGrams } from '../sales/sales.math.js';
+import { ScopeLevel, parseMoney, toPaise } from '@tohfa/shared-types';
+import { gramsToKg, kgToGrams } from '../sales/sales.math.js';
 import type { Actor } from '../../auth/requireAuth.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
@@ -31,6 +31,7 @@ import { writeAuditLog } from '../../audit/auditLog.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { confineToAssignedWarehouses } from '../warehouse-ops/scope.js';
 import { walletService, type WalletService } from '../wallet/wallet.service.js';
+import { invoicesService, returnCreditNoteKey, type InvoicesService } from '../invoices/invoices.service.js';
 import { defaultBlobStorage } from '../../storage/blobStorage.js';
 import { UploadPurpose, uploadPurposeOfStorageKey } from '../uploads/uploads.schema.js';
 import {
@@ -38,6 +39,7 @@ import {
   returnRequestsRepo,
   type OrderForReturn,
   type ReturnRequestsRepo,
+  type ReturnRestockCandidate,
   type ReturnSummaryRowShape,
 } from './returnRequests.repo.js';
 import type {
@@ -71,6 +73,8 @@ export interface ReturnRequestsServiceDeps {
   findUploads: typeof findUploadsForReturn;
   /** BR-204: storage key -> short-lived signed read URL. */
   photoUrl: (storageKey: string) => Promise<string>;
+  /** BR-252: credits the order's checkout invoice on the wallet refund's transaction. */
+  creditNotes: Pick<InvoicesService, 'creditOrderRefund'>;
 }
 
 /**
@@ -131,6 +135,52 @@ function invalidTransition(id: string, current: ReturnStatus, detail: string): A
   });
 }
 
+/**
+ * BR-249: which batches a wallet-refunded return puts stock back on, and how much.
+ *
+ * Only a line inspected `GOOD` is restocked, for its accepted quantity. docs/rules.md says nothing
+ * about whether `DAMAGED` or `SPOILED` goods may be sold again, so those lines are refunded but not
+ * restocked until the owner decides (BR-249 open item) — never guessed here. Each batch gives back
+ * at most what the order's SALE rows took from it, net of what a cancellation or an earlier return
+ * already put back, so the ledger can never be restocked past the sale. Quantities are integer
+ * grams throughout (no float kg).
+ */
+export function planReturnRestock(
+  candidates: ReturnRestockCandidate[],
+): { batchId: string; warehouseId: string; qtyKg: string }[] {
+  const room = new Map<string, number>();
+  const planned = new Map<string, { warehouseId: string; grams: number }>();
+  const byItem = new Map<string, ReturnRestockCandidate[]>();
+  for (const candidate of candidates) {
+    const group = byItem.get(candidate.orderItemId) ?? [];
+    group.push(candidate);
+    byItem.set(candidate.orderItemId, group);
+  }
+
+  for (const group of byItem.values()) {
+    const line = group[0]!;
+    if (line.condition !== 'GOOD') continue;
+    let remaining = kgToGrams(line.acceptedQty ?? '0');
+    for (const candidate of group) {
+      if (remaining <= 0) break;
+      if (!room.has(candidate.batchId)) {
+        room.set(candidate.batchId, Math.max(0, kgToGrams(candidate.soldQty) - kgToGrams(candidate.restockedQty)));
+      }
+      const take = Math.min(remaining, room.get(candidate.batchId)!);
+      if (take <= 0) continue;
+      room.set(candidate.batchId, room.get(candidate.batchId)! - take);
+      remaining -= take;
+      const entry = planned.get(candidate.batchId) ?? { warehouseId: candidate.warehouseId, grams: 0 };
+      entry.grams += take;
+      planned.set(candidate.batchId, entry);
+    }
+  }
+
+  return [...planned.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([batchId, entry]) => ({ batchId, warehouseId: entry.warehouseId, qtyKg: gramsToKg(entry.grams) }));
+}
+
 export function createReturnRequestsService(
   deps: Partial<ReturnRequestsServiceDeps> = {},
 ): ReturnRequestsService {
@@ -138,6 +188,7 @@ export function createReturnRequestsService(
   const db = deps.db ?? pool;
   const runTx = deps.runTx ?? (deps.db ? <T>(fn: (tx: Executor) => Promise<T>) => fn(deps.db!) : withTransaction);
   const walletSvc = deps.walletSvc ?? walletService;
+  const creditNotes = deps.creditNotes ?? invoicesService;
   const findUploads = deps.findUploads ?? findUploadsForReturn;
   const photoUrl = deps.photoUrl ?? ((key: string) => defaultBlobStorage.generateReadUrl(key));
 
@@ -469,6 +520,26 @@ export function createReturnRequestsService(
         // wallet.move already guaranteed it did not credit twice above.
         const advanced = await repo.updateStatusIfCurrent(tx, id, 'APPROVED', 'REFUNDED');
         if (advanced) {
+          // BR-249: only the call that moved the row out of APPROVED restocks, so a replay (same or
+          // new key) cannot restock twice; it runs in this transaction, so a refused restock also
+          // undoes the wallet credit above and the transition.
+          const restock = planReturnRestock(await repo.listRestockCandidates(tx, id));
+          await repo.restockRefundedReturn(tx, { returnRequestId: id, actorUserId: actor.userId, lines: restock });
+          // BR-252: the refunded amount is credited against the order's checkout invoice, in this
+          // transaction (a refused credit note undoes the credit, the restock and the transition).
+          // Only the advancing call issues it, and its key is fixed per return, so a replay cannot
+          // issue a second one. Nothing refunded (every line rejected) credits nothing.
+          const creditNote =
+            toPaise(amount) > 0
+              ? await creditNotes.creditOrderRefund(tx, {
+                  orderId: existing.orderId,
+                  reason: 'RETURN_REFUND',
+                  amount,
+                  idempotencyKey: returnCreditNoteKey(id),
+                  paymentWalletTxnId: txn.id,
+                  actor: { userId: actor.userId, roleCode: scope.roleCode },
+                })
+              : null;
           await repo.insertStatusHistory(tx, {
             returnRequestId: id,
             fromStatus: 'APPROVED',
@@ -484,7 +555,14 @@ export function createReturnRequestsService(
             entityId: id,
             warehouseId: existing.warehouseId,
             before: { status: 'APPROVED' },
-            after: { status: 'REFUNDED', walletTxnId: txn.id, amount, clientIdempotencyKey: idempotencyKey },
+            after: {
+              status: 'REFUNDED',
+              walletTxnId: txn.id,
+              amount,
+              clientIdempotencyKey: idempotencyKey,
+              restocked: restock,
+              creditNote,
+            },
           });
         }
 

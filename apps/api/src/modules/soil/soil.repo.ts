@@ -20,11 +20,15 @@
  */
 import type { Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
+import type { ScopedWhere } from '../../rbac/requirePermission.js';
 
-/** `date` columns come back as JS Dates from `pg`; keep only the calendar date. */
-function toDateOnly(value: Date): string {
-  return value.toISOString().slice(0, 10);
-}
+/*
+ * Every `date` column below is selected `::text` ('YYYY-MM-DD'), never as a JS
+ * Date: `pg` builds a Date at the host's LOCAL midnight, so toISOString() on it
+ * shifted every date one day early on an IST (UTC+5:30) host. Same fix as
+ * pricing.repo.ts. ORDER BY clauses qualify the column with its table so they
+ * sort on the real `date`, not on the same-named text output column.
+ */
 
 // ---------------------------------------------------------------------------
 // BR-40 classification bands (system_config)
@@ -48,11 +52,12 @@ export type SoilMetricKey =
   | 'potassium';
 
 /**
- * One system_config key per metric. NOTE: no migration or seed inserts these
- * rows yet — the band values (low/high and the three labels per metric) are a
- * product/agronomy decision that no file in this repo defines (docs/rules.md
- * BR-40 only says they must live in system_config). Until the owner supplies
- * them, `getClassificationBands` fails with a clear 503 rather than guessing.
+ * One system_config key per metric. The owner-approved band values (low/high and
+ * the three labels per metric) are inserted by
+ * db/migrations/0215_soil_classification_config.sql (BR-40); an admin may change
+ * them later without a deploy. If any key is missing (an un-migrated database, or
+ * a row deleted by hand), `getClassificationBands` fails with a clear 503 rather
+ * than guessing.
  */
 export const SOIL_CLASSIFICATION_CONFIG_KEYS: Record<SoilMetricKey, string> = {
   organicCarbon: 'soil.classification.organic_carbon',
@@ -71,8 +76,8 @@ export const SOIL_CLASSIFICATION_CONFIG_KEYS: Record<SoilMetricKey, string> = {
 interface SoilTestRecordRow {
   id: string;
   plot_id: string;
-  test_date: Date;
-  next_due_date: Date;
+  test_date: string;
+  next_due_date: string;
   organic_carbon_pct: string;
   ph: string;
   ec_ds_per_m: string;
@@ -109,8 +114,8 @@ function toSoilTestRecord(row: SoilTestRecordRow): SoilTestRecord {
   return {
     id: row.id,
     plotId: row.plot_id,
-    testDate: toDateOnly(row.test_date),
-    nextDueDate: toDateOnly(row.next_due_date),
+    testDate: row.test_date,
+    nextDueDate: row.next_due_date,
     organicCarbonPct: Number(row.organic_carbon_pct),
     ph: Number(row.ph),
     ecDsPerM: Number(row.ec_ds_per_m),
@@ -126,7 +131,8 @@ function toSoilTestRecord(row: SoilTestRecordRow): SoilTestRecord {
 }
 
 const SOIL_TEST_COLUMNS = `
-  id, plot_id, test_date, next_due_date, organic_carbon_pct, ph, ec_ds_per_m, tds_ppm,
+  id, plot_id, test_date::text AS test_date, next_due_date::text AS next_due_date,
+  organic_carbon_pct, ph, ec_ds_per_m, tds_ppm,
   nitrogen_kg_per_ha, phosphorus_kg_per_ha, potassium_kg_per_ha, lime_status,
   lab_report_upload_id, created_at, updated_at
 `;
@@ -155,7 +161,7 @@ interface SoilAmendmentRow {
   plot_id: string;
   amendment_type: string;
   quantity_kg: string;
-  applied_date: Date;
+  applied_date: string;
   notes: string | null;
   created_at: Date;
   updated_at: Date | null;
@@ -178,7 +184,7 @@ function toSoilAmendment(row: SoilAmendmentRow): SoilAmendment {
     plotId: row.plot_id,
     amendmentType: row.amendment_type,
     quantityKg: Number(row.quantity_kg),
-    appliedDate: toDateOnly(row.applied_date),
+    appliedDate: row.applied_date,
     notes: row.notes,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at === null ? null : row.updated_at.toISOString(),
@@ -186,7 +192,7 @@ function toSoilAmendment(row: SoilAmendmentRow): SoilAmendment {
 }
 
 const SOIL_AMENDMENT_COLUMNS = `
-  id, plot_id, amendment_type, quantity_kg, applied_date, notes, created_at, updated_at
+  id, plot_id, amendment_type, quantity_kg, applied_date::text AS applied_date, notes, created_at, updated_at
 `;
 
 export interface InsertSoilAmendmentParams {
@@ -307,7 +313,7 @@ interface CropRotationEntryRow {
   plot_id: string;
   sequence_order: number;
   crop_name: string;
-  planned_date: Date | null;
+  planned_date: string | null;
   status: string;
   created_at: Date;
   updated_at: Date | null;
@@ -330,7 +336,7 @@ function toCropRotationEntry(row: CropRotationEntryRow): CropRotationEntry {
     plotId: row.plot_id,
     sequenceOrder: row.sequence_order,
     cropName: row.crop_name,
-    plannedDate: row.planned_date === null ? null : toDateOnly(row.planned_date),
+    plannedDate: row.planned_date,
     status: row.status,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at === null ? null : row.updated_at.toISOString(),
@@ -338,7 +344,7 @@ function toCropRotationEntry(row: CropRotationEntryRow): CropRotationEntry {
 }
 
 const CROP_ROTATION_COLUMNS = `
-  id, plot_id, sequence_order, crop_name, planned_date, status, created_at, updated_at
+  id, plot_id, sequence_order, crop_name, planned_date::text AS planned_date, status, created_at, updated_at
 `;
 
 export interface CropRotationEntryWrite {
@@ -356,8 +362,8 @@ interface CoverCropWindowRow {
   id: string;
   plot_id: string;
   cover_crop_type: string;
-  window_start: Date;
-  window_end: Date;
+  window_start: string;
+  window_end: string;
   created_at: Date;
   updated_at: Date | null;
 }
@@ -377,15 +383,16 @@ function toCoverCropWindow(row: CoverCropWindowRow): CoverCropWindow {
     id: row.id,
     plotId: row.plot_id,
     coverCropType: row.cover_crop_type,
-    windowStart: toDateOnly(row.window_start),
-    windowEnd: toDateOnly(row.window_end),
+    windowStart: row.window_start,
+    windowEnd: row.window_end,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at === null ? null : row.updated_at.toISOString(),
   };
 }
 
 const COVER_CROP_WINDOW_COLUMNS = `
-  id, plot_id, cover_crop_type, window_start, window_end, created_at, updated_at
+  id, plot_id, cover_crop_type, window_start::text AS window_start, window_end::text AS window_end,
+  created_at, updated_at
 `;
 
 export interface InsertCoverCropWindowParams {
@@ -407,8 +414,11 @@ export interface OwnedPlotArgs {
 
 export interface SoilRepo {
   findOwnedPlotId(db: Executor, args: OwnedPlotArgs): Promise<string | null>;
-  /** `undefined` = no such upload at all; `null`/a userId = its (possibly-null) owner. */
-  findUploadOwner(db: Executor, uploadId: string): Promise<string | null | undefined>;
+  /**
+   * `undefined` = no such (live) upload. `storageKey`'s first segment is the
+   * purpose it was signed for (uploads.schema.ts#uploadPurposeOfStorageKey).
+   */
+  findUpload(db: Executor, uploadId: string): Promise<UploadRef | undefined>;
   getClassificationBands(db: Executor): Promise<Record<SoilMetricKey, ClassificationBands>>;
 
   listSoilTests(db: Executor, plotId: string): Promise<SoilTestRecord[]>;
@@ -420,6 +430,11 @@ export interface SoilRepo {
     farmId: string,
     farmerId: string,
   ): Promise<FarmSummaryRow | null>;
+  /**
+   * NOT owner-filtered: only for the signed-link PDF download, whose HMAC was
+   * minted after the owner check in `getSoilReportDownloadLink`.
+   */
+  findFarmSummaryById(db: Executor, farmId: string): Promise<FarmSummaryRow | null>;
   listPlotsForFarm(db: Executor, farmId: string): Promise<FarmPlotSummary[]>;
 
   listSoilAmendments(db: Executor, plotId: string): Promise<SoilAmendment[]>;
@@ -450,6 +465,41 @@ export interface SoilRepo {
   insertCoverCropWindow(db: Executor, params: InsertCoverCropWindowParams): Promise<CoverCropWindow>;
 }
 
+export interface UploadRef {
+  uploadedBy: string | null;
+  storageKey: string;
+}
+
+// ---------------------------------------------------------------------------
+// Admin read-only soil view (BR-248)
+// ---------------------------------------------------------------------------
+
+/**
+ * One plot on a farmer's farms with that plot's latest soil test (or null). `labReportStorageKey`
+ * is for the service to SIGN, never to return (BR-248).
+ */
+export interface AdminSoilPlotRow {
+  plotId: string;
+  plotName: string;
+  farmId: string;
+  farmName: string;
+  soilType: string | null;
+  latestTest: SoilTestRecord | null;
+  labReportStorageKey: string | null;
+}
+
+/**
+ * Kept apart from `SoilRepo` on purpose: the farmer-side service never reaches a farmer by id
+ * across scope, so it never needs these, and its fakes need not implement them.
+ */
+export interface SoilAdminRepo {
+  /** The farmer id when visible under `farmerScope` (admin-farmers.service#farmerScopeFilter), else null. */
+  findVisibleFarmerId(db: Executor, farmerScope: ScopedWhere, farmerId: string): Promise<string | null>;
+  /** Every live plot on the farmer's live farms, oldest farm/plot first, each with its latest test. */
+  listLatestSoilTestsForFarmer(db: Executor, farmerId: string): Promise<AdminSoilPlotRow[]>;
+  getClassificationBands(db: Executor): Promise<Record<SoilMetricKey, ClassificationBands>>;
+}
+
 export interface FarmSummaryRow {
   farmId: string;
   farmName: string;
@@ -473,6 +523,47 @@ export interface FarmPlotSummary {
   irrigationType: string | null;
 }
 
+interface FarmSummaryDbRow {
+  farm_id: string;
+  farm_name: string;
+  district: string;
+  taluk: string | null;
+  village: string | null;
+  area_acres: string | null;
+  farmer_id: string;
+  farmer_name: string;
+  farmer_mobile: string;
+  tohfa_farmer_id: string;
+}
+
+/** `where` is one of the two fixed literals in `soilRepo` below, never caller input. */
+async function selectFarmSummary(db: Executor, where: string, params: unknown[]): Promise<FarmSummaryRow | null> {
+  const result = await db.query<FarmSummaryDbRow>(
+    `SELECT f.id AS farm_id, f.name AS farm_name, f.district, f.taluk, f.village, f.area_acres,
+            fm.id AS farmer_id, u.full_name AS farmer_name, u.mobile AS farmer_mobile, fm.tohfa_farmer_id
+       FROM farms f
+       JOIN farmers fm ON fm.id = f.farmer_id
+       JOIN users u ON u.id = fm.user_id
+      WHERE ${where} AND f.deleted_at IS NULL
+      LIMIT 1`,
+    params,
+  );
+  const row = result.rows[0];
+  if (!row) return null;
+  return {
+    farmId: row.farm_id,
+    farmName: row.farm_name,
+    district: row.district,
+    taluk: row.taluk,
+    village: row.village,
+    totalAcres: row.area_acres == null ? null : Number(row.area_acres),
+    farmerId: row.farmer_id,
+    farmerName: row.farmer_name,
+    farmerMobile: row.farmer_mobile,
+    tohfaFarmerId: row.tohfa_farmer_id,
+  };
+}
+
 export const soilRepo: SoilRepo = {
   async findOwnedPlotId(db, args) {
     const result = await db.query<{ id: string }>(
@@ -486,13 +577,14 @@ export const soilRepo: SoilRepo = {
     return result.rows[0]?.id ?? null;
   },
 
-  async findUploadOwner(db, uploadId) {
-    const result = await db.query<{ uploaded_by: string | null }>(
-      `SELECT uploaded_by FROM uploads WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+  async findUpload(db, uploadId) {
+    const result = await db.query<{ uploaded_by: string | null; storage_key: string }>(
+      `SELECT uploaded_by, storage_key FROM uploads WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
       [uploadId],
     );
-    if (result.rows.length === 0) return undefined;
-    return result.rows[0]?.uploaded_by ?? null;
+    const row = result.rows[0];
+    if (row === undefined) return undefined;
+    return { uploadedBy: row.uploaded_by, storageKey: row.storage_key };
   },
 
   /**
@@ -540,48 +632,18 @@ export const soilRepo: SoilRepo = {
     const result = await db.query<SoilTestRecordRow>(
       `SELECT ${SOIL_TEST_COLUMNS} FROM soil_test_records
         WHERE plot_id = $1
-        ORDER BY test_date DESC, created_at DESC`,
+        ORDER BY soil_test_records.test_date DESC, created_at DESC`,
       [plotId],
     );
     return result.rows.map(toSoilTestRecord);
   },
 
   async findOwnedFarmSummary(db, farmId, farmerId) {
-    const result = await db.query<{
-      farm_id: string;
-      farm_name: string;
-      district: string;
-      taluk: string | null;
-      village: string | null;
-      area_acres: string | null;
-      farmer_id: string;
-      farmer_name: string;
-      farmer_mobile: string;
-      tohfa_farmer_id: string;
-    }>(
-      `SELECT f.id AS farm_id, f.name AS farm_name, f.district, f.taluk, f.village, f.area_acres,
-              fm.id AS farmer_id, u.full_name AS farmer_name, u.mobile AS farmer_mobile, fm.tohfa_farmer_id
-         FROM farms f
-         JOIN farmers fm ON fm.id = f.farmer_id
-         JOIN users u ON u.id = fm.user_id
-        WHERE f.id = $1 AND f.farmer_id = $2 AND f.deleted_at IS NULL
-        LIMIT 1`,
-      [farmId, farmerId],
-    );
-    const row = result.rows[0];
-    if (!row) return null;
-    return {
-      farmId: row.farm_id,
-      farmName: row.farm_name,
-      district: row.district,
-      taluk: row.taluk,
-      village: row.village,
-      totalAcres: row.area_acres == null ? null : Number(row.area_acres),
-      farmerId: row.farmer_id,
-      farmerName: row.farmer_name,
-      farmerMobile: row.farmer_mobile,
-      tohfaFarmerId: row.tohfa_farmer_id,
-    };
+    return selectFarmSummary(db, 'f.id = $1 AND f.farmer_id = $2', [farmId, farmerId]);
+  },
+
+  async findFarmSummaryById(db, farmId) {
+    return selectFarmSummary(db, 'f.id = $1', [farmId]);
   },
 
   async listPlotsForFarm(db, farmId) {
@@ -653,7 +715,7 @@ export const soilRepo: SoilRepo = {
     const result = await db.query<SoilAmendmentRow>(
       `SELECT ${SOIL_AMENDMENT_COLUMNS} FROM soil_amendments
         WHERE plot_id = $1
-        ORDER BY applied_date DESC, created_at DESC`,
+        ORDER BY soil_amendments.applied_date DESC, created_at DESC`,
       [plotId],
     );
     return result.rows.map(toSoilAmendment);
@@ -825,4 +887,64 @@ export const soilRepo: SoilRepo = {
     if (row === undefined) throw new Error('cover_crop_windows insert returned no row');
     return toCoverCropWindow(row);
   },
+};
+
+type AdminSoilDbRow = { [K in keyof SoilTestRecordRow]: SoilTestRecordRow[K] | null } & {
+  p_plot_id: string;
+  p_plot_name: string;
+  p_farm_id: string;
+  p_farm_name: string;
+  p_soil_type: string | null;
+  p_lab_report_storage_key: string | null;
+};
+
+export const soilAdminRepo: SoilAdminRepo = {
+  /** Same query as farm-diary.repo#findVisibleFarmerId: `zones z` is joined for the warehouse filter. */
+  async findVisibleFarmerId(db, farmerScope, farmerId) {
+    const res = await db.query<{ id: string }>(
+      `SELECT f.id
+         FROM farmers f
+         JOIN users u ON u.id = f.user_id AND u.deleted_at IS NULL
+         LEFT JOIN zones z ON z.id = f.zone_id
+        WHERE (${farmerScope.sql}) AND f.id = $${farmerScope.nextIndex} AND f.deleted_at IS NULL`,
+      [...farmerScope.params, farmerId],
+    );
+    return res.rows[0]?.id ?? null;
+  },
+
+  /**
+   * One row per live plot. The LATERAL picks the plot's latest test with the same ordering as
+   * `listSoilTests` (test_date, then created_at), so "latest" means the same thing on both sides.
+   * A deleted upload yields no storage key, so no link is signed for it.
+   */
+  async listLatestSoilTestsForFarmer(db, farmerId) {
+    const result = await db.query<AdminSoilDbRow>(
+      `SELECT p.id AS p_plot_id, p.name AS p_plot_name, f.id AS p_farm_id, f.name AS p_farm_name,
+              p.soil_type AS p_soil_type, u.storage_key AS p_lab_report_storage_key, t.*
+         FROM farms f
+         JOIN plots p ON p.farm_id = f.id AND p.deleted_at IS NULL
+         LEFT JOIN LATERAL (
+           SELECT ${SOIL_TEST_COLUMNS}
+             FROM soil_test_records s
+            WHERE s.plot_id = p.id
+            ORDER BY s.test_date DESC, s.created_at DESC
+            LIMIT 1
+         ) t ON TRUE
+         LEFT JOIN uploads u ON u.id = t.lab_report_upload_id AND u.deleted_at IS NULL
+        WHERE f.farmer_id = $1 AND f.deleted_at IS NULL
+        ORDER BY f.created_at ASC, p.created_at ASC, p.id ASC`,
+      [farmerId],
+    );
+    return result.rows.map((row) => ({
+      plotId: row.p_plot_id,
+      plotName: row.p_plot_name,
+      farmId: row.p_farm_id,
+      farmName: row.p_farm_name,
+      soilType: row.p_soil_type,
+      latestTest: row.id === null ? null : toSoilTestRecord(row as SoilTestRecordRow),
+      labReportStorageKey: row.p_lab_report_storage_key,
+    }));
+  },
+
+  getClassificationBands: (db) => soilRepo.getClassificationBands(db),
 };

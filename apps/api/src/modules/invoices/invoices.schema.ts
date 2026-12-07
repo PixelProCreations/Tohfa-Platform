@@ -4,7 +4,7 @@ import type { InvoiceType, InvoiceStatus, Money } from '@tohfa/shared-types';
 export const listInvoicesQuery = z.object({
   cursor: z.string().optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
-  type: z.enum(['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION']).optional(),
+  type: z.enum(['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION', 'CREDIT_NOTE']).optional(),
   fromDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD').optional(),
   toDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD').optional(),
 });
@@ -18,7 +18,16 @@ export const invoiceSummaryQuery = listInvoicesQuery.pick({ type: true, fromDate
 export type InvoiceSummaryQuery = z.infer<typeof invoiceSummaryQuery>;
 
 export const invoiceStatuses = ['DRAFT', 'ISSUED', 'CANCELLED', 'CREDIT_NOTED'] as const;
-export const invoiceTypes = ['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION'] as const;
+export const invoiceTypes = ['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION', 'CREDIT_NOTE'] as const;
+/**
+ * The types POST /admin/invoices may create. Not CREDIT_NOTE: a credit note needs an original
+ * invoice and a reason, and is issued only through invoicesService.issueCreditNote (BR-252).
+ */
+export const adminCreatableInvoiceTypes = ['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION'] as const;
+
+/** BR-252: why a credit note was issued. A code, never free text (BR-16: it reaches the customer). */
+export const creditNoteReasons = ['ORDER_CANCELLED', 'RETURN_REFUND', 'ADMIN_ADJUSTMENT'] as const;
+export type CreditNoteReason = (typeof creditNoteReasons)[number];
 
 const summaryMoney = z.string().regex(/^[0-9]{1,14}\.[0-9]{2}$/);
 const summaryCount = z.number().int().min(0);
@@ -67,6 +76,8 @@ export interface InvoiceLineItem {
   taxable: Money;
   tax: Money;
   total: Money;
+  /** Unit of `qty` ('kg' for produce); null for a fee line or an invoice issued before 0221. */
+  unit: string | null;
 }
 
 export interface InvoiceSummaryResponse {
@@ -91,6 +102,13 @@ export interface InvoiceDetailResponse extends InvoiceSummaryResponse {
   sgst: Money;
   igst: Money;
   gstInclusive: boolean;
+  /** BR-252: the invoice a CREDIT_NOTE credits (id and number); null on every other type. */
+  originalInvoiceId: string | null;
+  originalInvoiceNumber: string | null;
+  /** BR-252: the credit note's reason code; null on every other type. */
+  creditReason: CreditNoteReason | null;
+  /** BR-251: the wallet transaction that paid (or, on a credit note, refunded) the invoice. */
+  paymentReference: string | null;
   lines: InvoiceLineItem[];
 }
 
@@ -98,7 +116,7 @@ const invoiceMoneyInput = z.string().regex(/^[0-9]{1,10}(\.[0-9]{1,2})?$/, 'Must
 
 export const createAdminInvoiceBody = z
   .object({
-    invoiceType: z.enum(invoiceTypes).default('SALE_RETAIL'),
+    invoiceType: z.enum(adminCreatableInvoiceTypes).default('SALE_RETAIL'),
     customerId: z.string().uuid().optional(),
     farmerId: z.string().uuid().optional(),
     orderId: z.string().uuid().optional(),

@@ -25,6 +25,7 @@ import { cartService, type CartService } from '../cart/cart.service.js';
 import { gramsToKg, kgToGrams } from '../sales/sales.math.js';
 import { createOrderEventPublisher, type OrderEventPublisher } from './orders.events.js';
 import { marketClosedError } from '../warehouses/market-control.js';
+import { cancelCreditNoteKey, invoicesService, type InvoicesService } from '../invoices/invoices.service.js';
 import {
   ordersRepo,
   type OrdersRepo,
@@ -151,6 +152,12 @@ export function createOrdersService(opts: {
   events?: OrderEventPublisher;
   cartSvc?: CartService;
   slotsSvc?: DeliverySlotsService;
+  /** BR-251: issues the checkout invoice on the order transaction. */
+  invoices?: Pick<InvoicesService, 'issueForOnlineOrder'>;
+  /** Transaction seam for cancelOwnOrder (BR-249 tests run it on a rolled-back client). */
+  runTx?: <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
+  /** BR-252: credits the order's checkout invoice on the cancel's transaction. */
+  creditNotes?: Pick<InvoicesService, 'creditOrderRefund'>;
 } = {}): OrdersService {
   const repo = opts.repo ?? ordersRepo;
   const walletSvc = opts.walletSvc ?? walletService;
@@ -159,6 +166,9 @@ export function createOrdersService(opts: {
   const events = opts.events ?? createOrderEventPublisher({ db });
   const cartSvc = opts.cartSvc ?? cartService;
   const slotsSvc = opts.slotsSvc ?? deliverySlotsService;
+  const invoices = opts.invoices ?? invoicesService;
+  const runTx = opts.runTx ?? withTransaction;
+  const creditNotes = opts.creditNotes ?? invoicesService;
 
   /** BR-15 / BR-17: wallet-only in Track 1. Shared by checkout and quote. */
   function assertPaymentMethod(input: CheckoutRequest): void {
@@ -305,7 +315,7 @@ export function createOrdersService(opts: {
       }
 
       // BR-200: the one pricing path shared with POST /orders/quote.
-      const { fulfilment, totals } = await priceCart(db, actor.customerId, cart, input);
+      const { fulfilment, totals, gstRateBasisPoints } = await priceCart(db, actor.customerId, cart, input);
       const { subtotal, deliveryFee, handlingFee, discount, gstAmount, totalAmount } = totals;
 
       // BR-210: refuse a slot whose ordering cutoff (start - delivery_slot_cutoff_minutes) passed.
@@ -351,8 +361,8 @@ export function createOrdersService(opts: {
         const orderNumber = await repo.generateOrderNumber(tx);
         const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
 
-        // Debit wallet via walletService
-        await walletSvc.move(
+        // Debit wallet via walletService (its row is the invoice's payment reference, BR-251)
+        const debit = await walletSvc.move(
           scope,
           {
             walletId: wallet.id,
@@ -403,6 +413,16 @@ export function createOrdersService(opts: {
           actor.userId,
         );
 
+        // BR-251: the customer's invoice, on THIS transaction: an order is never placed without
+        // its invoice, and a failed invoice rolls the debit, the order and the stock back with it.
+        // Built from the stored order, so its total is the debit above, paisa for paisa.
+        const invoice = await invoices.issueForOnlineOrder(tx, {
+          orderId: order.id,
+          gstRateBasisPoints,
+          paymentWalletTxnId: debit.id ?? null,
+          issuedBy: actor.userId,
+        });
+
         // Write audit log
         await writeAuditLog(tx, {
           actorId: actor.userId,
@@ -416,6 +436,8 @@ export function createOrdersService(opts: {
             totalAmount: order.totalAmount,
             status: order.status,
             paymentStatus: order.paymentStatus,
+            invoiceId: invoice.id,
+            invoiceNumber: invoice.invoiceNumber,
           },
         });
 
@@ -627,7 +649,7 @@ export function createOrdersService(opts: {
       }
       const cleanReason = reason.trim() || 'Cancelled by customer';
 
-      const outcome = await withTransaction(async (tx) => {
+      const outcome = await runTx(async (tx) => {
         const orderRes = await tx.query<{
           id: string;
           order_number: string;
@@ -664,11 +686,19 @@ export function createOrdersService(opts: {
           [orderId, cleanReason],
         );
 
+        // BR-249: the goods never left the warehouse (only CONFIRMED is cancellable here), so the
+        // stock the checkout's SALE rows took goes back to the same batches, through the ledger,
+        // in this transaction. It runs BEFORE the wallet credit on purpose: a credit that fails
+        // must take the restock down with it, and the CONFIRMED guard above (row locked FOR
+        // UPDATE) is what makes a replayed cancel a 409 instead of a second restock.
+        const restocked = await repo.restockCancelledOrder(tx, orderId, actor.userId);
+
         const refundMoney =
           order.payment_method === 'WALLET' && order.payment_status === 'PAID' && order.total_amount !== null
             ? parseMoney(order.total_amount)
             : ZERO;
         const refundPaise = toPaise(refundMoney);
+        let refundTxnId: string | null = null;
         if (refundPaise > 0 && order.payment_status === 'PAID') {
           const walletRes = await tx.query<{ id: string; balance: string }>(
             `SELECT id, balance::text AS balance
@@ -680,9 +710,10 @@ export function createOrdersService(opts: {
           );
           if (walletRes.rows[0]) {
             const balanceAfter = fromPaise(toPaise(parseMoney(walletRes.rows[0].balance)) + refundPaise);
-            await tx.query(
+            const refundRes = await tx.query<{ id: string }>(
               `INSERT INTO wallet_transactions (wallet_id, idempotency_key, direction, type, amount, balance_after, ref_type, ref_id, remarks)
-               VALUES ($1, $2, 'CREDIT', 'ORDER_REFUND', $3::numeric, $4::numeric, 'ORDER_CANCEL', $5, $6)`,
+               VALUES ($1, $2, 'CREDIT', 'ORDER_REFUND', $3::numeric, $4::numeric, 'ORDER_CANCEL', $5, $6)
+               RETURNING id`,
               [
                 walletRes.rows[0].id,
                 `order-cancel-${orderId}`,
@@ -692,8 +723,21 @@ export function createOrdersService(opts: {
                 `Refund for cancelled order ${order.order_number}`,
               ],
             );
+            refundTxnId = refundRes.rows[0]?.id ?? null;
           }
         }
+
+        // BR-252: the cancelled sale's tax invoice is credited in full, in this transaction, so a
+        // refused credit note also undoes the restock and the wallet credit above. The key is fixed
+        // per order and the CONFIRMED guard makes a replayed cancel a 409, so it is issued once.
+        // An order placed before checkout invoices existed has none: skipped, the refund stands.
+        const creditNote = await creditNotes.creditOrderRefund(tx, {
+          orderId,
+          reason: 'ORDER_CANCELLED',
+          idempotencyKey: cancelCreditNoteKey(orderId),
+          paymentWalletTxnId: refundTxnId,
+          actor: { userId: actor.userId, roleCode: 'CUSTOMER' },
+        });
 
         await tx.query(
           `INSERT INTO order_status_history (order_id, from_status, to_status, changed_by, note)
@@ -708,7 +752,7 @@ export function createOrdersService(opts: {
           entityType: 'orders',
           entityId: orderId,
           before: { status: 'CONFIRMED' },
-          after: { status: 'CANCELLED', reason: cleanReason },
+          after: { status: 'CANCELLED', reason: cleanReason, restocked, creditNote },
           changedFields: ['status', 'cancellationReason'],
         });
 

@@ -3530,5 +3530,15 @@
   "farmer.applicationStatus.rejected.subtitle": "உங்கள் விண்ணப்பம் இப்போது அங்கீகரிக்கப்படவில்லை.",
   "farmer.applicationStatus.rejected.reasonLabel": "காரணம்",
   "farmer.registration.resubmit": "விண்ணப்பத்தை மீண்டும் சமர்ப்பிக்கவும்",
-  "farmer.registration.resubmitBanner": "மதிப்பாய்வாளர் கூடுதல் தகவல் கேட்டுள்ளார். தேவையான தகவலைப் புதுப்பித்து மீண்டும் சமர்ப்பிக்கவும்."
+  "farmer.registration.resubmitBanner": "மதிப்பாய்வாளர் கூடுதல் தகவல் கேட்டுள்ளார். தேவையான தகவலைப் புதுப்பித்து மீண்டும் சமர்ப்பிக்கவும்.",
+  "farmer.soil.loadErrorTitle": "உங்கள் மண் தரவை ஏற்ற முடியவில்லை",
+  "farmer.soil.loadErrorMessage": "உங்கள் மண் பதிவுகளை ஏற்றும்போது பிழை ஏற்பட்டது. மீண்டும் முயற்சிக்கவும்.",
+  "farmer.soil.retry": "மீண்டும் முயற்சி",
+  "farmer.soil.export.previewZones": "அனைத்து {{count}} மண்டலங்கள் · பரிசோதனைகள், திருத்தங்கள், ஈரப்பதம் & மண் அரிப்பு குறிப்புகள்",
+  "farmer.soil.export.previewOneZone": "1 மண்டலம் · பரிசோதனைகள், திருத்தங்கள், ஈரப்பதம் & மண் அரிப்பு குறிப்புகள்",
+  "farmer.soil.export.previewNoZones": "இன்னும் மண்டலங்கள் இல்லை · பரிசோதனைகள், திருத்தங்கள், ஈரப்பதம் & மண் அரிப்பு குறிப்புகள்",
+  "farmer.soil.export.previewZonesUnknown": "பரிசோதனைகள், திருத்தங்கள், ஈரப்பதம் & மண் அரிப்பு குறிப்புகள்",
+  "farmer.uploadSoilTest.error.uploadReport": "ஆய்வக அறிக்கையைப் பதிவேற்ற முடியவில்லை, எனவே மண் பரிசோதனை சேமிக்கப்படவில்லை. மீண்டும் முயற்சிக்க சேமி என்பதைத் தட்டவும், அல்லது ஆவணம் இல்லாமல் சேமிக்க அதை நீக்கவும்.",
+  "farmer.profile.soil.sectionSelectedResults": "பரிசோதனை முடிவுகள்",
+  "farmer.profile.soil.recordNotFound": "இந்த மண் பரிசோதனையைக் கண்டறிய முடியவில்லை."
 }

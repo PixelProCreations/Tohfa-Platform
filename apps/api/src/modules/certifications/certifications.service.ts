@@ -268,6 +268,8 @@ export interface CertificationsService {
   ): Promise<unknown>;
   /** BR-142: GET /farmers/me/certifications/{id}/document -- a short-lived signed read URL. */
   getMyCertificationDocument(actor: Actor, id: string): Promise<CertificationDocumentResponse>;
+  /** GET /admin/certifications/{id}/document -- the same signed read URL, for any farmer's certificate. */
+  getAdminCertificationDocument(actor: Actor, id: string): Promise<CertificationDocumentResponse>;
   getConfig(actor: Actor): Promise<{
     certExpiryWarningDays: number;
     certExpiryMaxPastDays: number;
@@ -655,6 +657,28 @@ export function createCertificationsService(
       const storageKey = ref.includes('://') ? storage.storageKeyFromUrl(ref) : ref;
       if (storageKey === null) throw notFound();
       if (!(await repo.isUploadOwnedBy(readDb, storageKey, actor.userId))) throw notFound();
+
+      const expiresAt = new Date(Date.now() + DOCUMENT_READ_URL_TTL_MINUTES * 60 * 1000).toISOString();
+      const readUrl = await storage.generateReadUrl(storageKey, DOCUMENT_READ_URL_TTL_MINUTES);
+      return { readUrl, expiresAt };
+    },
+
+    async getAdminCertificationDocument(_actor, id) {
+      const notFound = () => new AppError('NOT_FOUND', { detail: 'Certification document not found.' });
+
+      // certification.view is the authorization; there is no owner to check.
+      // findByIdAdmin already returns the farmer_documents storage key as
+      // document_url (null when the certificate has no document).
+      const cert = await repo.findByIdAdmin(readDb, id);
+      const ref = cert?.document_url ?? null;
+      if (ref === null) throw notFound();
+
+      // BR-142c: the recorded value is client input. Only this storage's own
+      // URL (or a bare key) becomes a key; an external URL is never fetched or
+      // echoed. Unlike the farmer route there is no uploaded_by check -- staff
+      // may read any farmer's file by permission, not by ownership.
+      const storageKey = ref.includes('://') ? storage.storageKeyFromUrl(ref) : ref;
+      if (storageKey === null) throw notFound();
 
       const expiresAt = new Date(Date.now() + DOCUMENT_READ_URL_TTL_MINUTES * 60 * 1000).toISOString();
       const readUrl = await storage.generateReadUrl(storageKey, DOCUMENT_READ_URL_TTL_MINUTES);

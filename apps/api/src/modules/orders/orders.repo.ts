@@ -181,6 +181,18 @@ export interface OrdersRepo {
     warehouseId: string,
     actorUserId: string,
   ): Promise<void>;
+
+  /**
+   * BR-249: puts back, per batch, exactly what this order's checkout SALE rows took — one RETURN_IN
+   * row per batch (ref_type ORDER_CANCEL, ref_id the order). Insert-only: balance_after is computed
+   * by trg_stock_ledger_balance and qty_available (and DEPLETED -> ACTIVE) by trg_stock_ledger_apply.
+   * Not idempotent on its own; the caller runs it once, behind the CONFIRMED -> CANCELLED guard.
+   */
+  restockCancelledOrder(
+    db: Executor,
+    orderId: string,
+    actorUserId: string,
+  ): Promise<{ batchId: string; qtyKg: string }[]>;
 }
 
 export const ordersRepo: OrdersRepo = {
@@ -634,5 +646,27 @@ export const ordersRepo: OrdersRepo = {
         }
       }
     }
+  },
+
+  async restockCancelledOrder(db, orderId, actorUserId) {
+    const res = await db.query<{ batchId: string; qtyKg: string }>(
+      `INSERT INTO stock_ledger (
+         batch_id, warehouse_id, movement_type, qty_delta, balance_after,
+         ref_type, ref_id, remarks, created_by
+       )
+       SELECT sold.batch_id, sold.warehouse_id, 'RETURN_IN', sold.qty, 0,
+              'ORDER_CANCEL', $1, 'Restock for cancelled order', $2
+         FROM (
+           SELECT batch_id, warehouse_id, -SUM(qty_delta) AS qty
+             FROM stock_ledger
+            WHERE ref_type = 'ORDER' AND ref_id = $1 AND movement_type = 'SALE'
+            GROUP BY batch_id, warehouse_id
+         ) sold
+        WHERE sold.qty > 0
+        ORDER BY sold.batch_id
+       RETURNING batch_id AS "batchId", qty_delta::text AS "qtyKg"`,
+      [orderId, actorUserId],
+    );
+    return res.rows;
   },
 };

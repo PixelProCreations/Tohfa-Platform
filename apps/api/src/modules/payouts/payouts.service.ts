@@ -18,6 +18,7 @@ import type {
   RejectPayoutInput,
   IntimatePayoutInput,
   IntimatePayoutResponse,
+  MarkPayoutPaidInput,
   BulkCreatePayoutsInput,
   BulkCreatePayoutsResponse,
   ExportPayoutsQuery,
@@ -66,6 +67,14 @@ export interface PayoutsService {
     payoutId: string,
     input: IntimatePayoutInput,
   ): Promise<IntimatePayoutResponse>;
+
+  markPayoutPaid(
+    actor: Actor,
+    scope: ResolvedScope,
+    payoutId: string,
+    input: MarkPayoutPaidInput,
+    idempotencyKey?: string,
+  ): Promise<PayoutResponse>;
 
   createBulkPayouts(
     actor: Actor,
@@ -123,6 +132,8 @@ function toResponse(
     rejectionReason: payout.rejection_reason ?? null,
     intimatedAt: payout.intimated_at ? new Date(payout.intimated_at).toISOString() : null,
     paidAt: payout.paid_at ? new Date(payout.paid_at).toISOString() : null,
+    bankReference: payout.bank_reference ?? null,
+    paidBy: payout.paid_by ?? null,
     remarks: payout.remarks ?? null,
     createdAt: new Date(payout.created_at).toISOString(),
     updatedAt: payout.updated_at ? new Date(payout.updated_at).toISOString() : null,
@@ -652,6 +663,90 @@ export function createPayoutsService(
         intimatedBy: outcome.intimatedBy,
         note: outcome.note,
       };
+    },
+
+    // -------------------------------------------------------------------
+    // POST /admin/payouts/{id}/mark-paid  (BR-250, BR-72)
+    // -------------------------------------------------------------------
+    async markPayoutPaid(actor, scope, payoutId, input, idempotencyKey) {
+      const key = requireIdempotencyKey(idempotencyKey);
+
+      // A transfer cannot have settled in the future. Checked before the
+      // transaction: it depends on the input alone, and a refusal claims no key.
+      const paidAt = input.paidAt !== undefined ? new Date(input.paidAt) : new Date();
+      if (paidAt.getTime() > Date.now()) {
+        throw new AppError('VALIDATION_FAILED', {
+          status: 422,
+          detail: 'paidAt cannot be in the future.',
+          errors: { paidAt: ['paidAt cannot be in the future.'] },
+        });
+      }
+
+      return runTx(async (tx) => {
+        // Claim first, as approve does: a replay returns the original body
+        // instead of the 409 the now-PAID payout would otherwise give.
+        const idem = await beginIdempotent<PayoutResponse>(idempotency, tx, {
+          actorUserId: actor.userId,
+          key,
+          operation: 'payout.mark_paid',
+          request: { payoutId, bankReference: input.bankReference, paidAt: input.paidAt ?? null },
+        });
+        if (idem.replay) return idem.response;
+
+        // Row lock: two admins recording the same transfer must not both pass
+        // the APPROVED check.
+        const existing = await repo.findPayoutById(tx, payoutId, true);
+        if (!existing) {
+          throw new AppError('NOT_FOUND', {
+            status: 404,
+            detail: `Payout ${payoutId} not found.`,
+          });
+        }
+
+        const { payout } = existing;
+        // BR-250: APPROVED -> PAID is the only transition this endpoint makes.
+        if (payout.status !== 'APPROVED') {
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            status: 409,
+            detail: `Payout is in status ${payout.status}; only APPROVED payouts can be marked paid.`,
+          });
+        }
+
+        const updated = await repo.markPayoutPaid(tx, {
+          payoutId,
+          bankReference: input.bankReference,
+          paidAt,
+          paidBy: actor.userId,
+        });
+        if (!updated) {
+          // Unreachable while the row lock above is held; kept so a missed
+          // update can never be reported as a success.
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            status: 409,
+            detail: `Payout ${payout.payout_number} is no longer APPROVED.`,
+          });
+        }
+
+        await writeAuditLog(tx, {
+          actorId: actor.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'payout.mark_paid',
+          entityType: 'payouts',
+          entityId: payoutId,
+          before: { status: payout.status },
+          after: {
+            status: 'PAID',
+            bankReference: input.bankReference,
+            paidAt: paidAt.toISOString(),
+          },
+          changedFields: ['status', 'bankReference', 'paidAt', 'paidBy'],
+        });
+
+        const final = await repo.findPayoutById(tx, payoutId);
+        const result = toResponse(final!.payout, final!.approvals);
+        await idem.complete(result);
+        return result;
+      });
     },
 
     // -------------------------------------------------------------------

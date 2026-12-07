@@ -33,19 +33,26 @@ import { writeAuditLog } from '../../audit/auditLog.js';
 import { AppError } from '../../http/problem.js';
 import { config } from '../../config.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
+import { defaultBlobStorage, type BlobStorage } from '../../storage/blobStorage.js';
+import { farmerScopeFilter } from '../admin-farmers/admin-farmers.service.js';
+import { UploadPurpose, uploadPurposeOfStorageKey } from '../uploads/uploads.schema.js';
 import { renderSoilReportPdf, type SoilReportPlotData } from './pdf/soil-report-pdf.js';
 import {
+  soilAdminRepo,
   soilRepo,
   type ClassificationBands,
   type CoverCropWindow,
   type SoilAmendment,
   type SoilMetricKey,
   type SoilMoistureObservation,
+  type SoilAdminRepo,
   type SoilRepo,
   type SoilTestRecord,
   type ErosionNote,
+  type FarmSummaryRow,
 } from './soil.repo.js';
 import type {
+  AdminFarmerSoilResponse,
   CreateCoverCropWindowBody,
   CreateErosionNoteBody,
   CreateSoilAmendmentBody,
@@ -90,7 +97,11 @@ export function classifySoilMetric(
   return bands.insideLabel;
 }
 
-function withClassificationLabels(
+/**
+ * Exported so the admin read view (createAdminSoilService below) labels a reading through the
+ * very same function as the farmer endpoints (BR-40b) instead of a copy.
+ */
+export function withClassificationLabels(
   record: SoilTestRecord,
   bands: Record<SoilMetricKey, ClassificationBands>,
 ): SoilTestRecordResponse {
@@ -198,19 +209,35 @@ export function createSoilService(deps: Partial<SoilServiceDeps> = {}): SoilServ
     return ownedPlotId;
   }
 
-  /** A `labReportUploadId` must reference an upload the caller themself created. */
-  async function requireOwnUpload(tx: Executor, scope: ResolvedScope, uploadId: string): Promise<void> {
-    const ownerId = await repo.findUploadOwner(tx, uploadId);
-    if (ownerId === undefined) {
+  /**
+   * A `labReportUploadId` must reference an upload the caller themself created
+   * AND signed with purpose SOIL_TEST_REPORT (docs/openapi.yaml
+   * SoilTestRecordCreate). 422, not 404: the path resource exists, it is a body
+   * field that is invalid (same semantics as livestock/pest requireOwnUpload).
+   * Ownership is checked first so the detail never reveals what someone
+   * else's upload was signed for.
+   */
+  async function requireOwnLabReportUpload(tx: Executor, scope: ResolvedScope, uploadId: string): Promise<void> {
+    const upload = await repo.findUpload(tx, uploadId);
+    if (upload === undefined) {
       throw new AppError('VALIDATION_FAILED', {
         status: 422,
         detail: 'labReportUploadId does not reference an existing upload.',
       });
     }
-    if (ownerId !== scope.userId) {
+    if (upload.uploadedBy !== scope.userId) {
       throw new AppError('VALIDATION_FAILED', {
         status: 422,
         detail: 'labReportUploadId does not reference an upload you own.',
+      });
+    }
+    // The uploads table has no purpose column; the signer records it as the
+    // storage key's first segment. A profile/listing photo or a worker ID
+    // proof the farmer happens to own is not a lab report.
+    if (uploadPurposeOfStorageKey(upload.storageKey) !== UploadPurpose.SOIL_TEST_REPORT) {
+      throw new AppError('VALIDATION_FAILED', {
+        status: 422,
+        detail: `labReportUploadId must be an upload signed with purpose ${UploadPurpose.SOIL_TEST_REPORT}.`,
       });
     }
   }
@@ -242,7 +269,7 @@ export function createSoilService(deps: Partial<SoilServiceDeps> = {}): SoilServ
       return runTx(async (tx) => {
         await requireOwnPlot(tx, scope, farmId, plotId);
         if (body.labReportUploadId !== undefined) {
-          await requireOwnUpload(tx, scope, body.labReportUploadId);
+          await requireOwnLabReportUpload(tx, scope, body.labReportUploadId);
         }
 
         const record = await repo.insertSoilTest(tx, {
@@ -562,59 +589,25 @@ export function createSoilService(deps: Partial<SoilServiceDeps> = {}): SoilServ
       farmId: string,
       query: ExportSoilReportQuery,
     ): Promise<Buffer> {
-      let isVerified = false;
-      if (query.token && query.expires) {
-        isVerified = this.verifyDownloadSignature(farmId, query, query.token, query.expires);
-        if (!isVerified) {
+      // Two ways in (docs/openapi.yaml exportMySoilReport). A request carrying
+      // `token` is a signed link from getSoilReportDownloadLink, whose HMAC was
+      // minted only after the owner check, so it may read the farm unfiltered;
+      // a token that does not verify (tampered, expired, no `expires`) is 403.
+      // Otherwise the bearer caller's own scope decides, and another farmer's
+      // farm 404s exactly like an unknown id (BR-36).
+      let farmSummary: FarmSummaryRow | null;
+      if (query.token !== undefined) {
+        const verified =
+          query.expires !== undefined &&
+          this.verifyDownloadSignature(farmId, query, query.token, query.expires);
+        if (!verified) {
           throw new AppError('FORBIDDEN', { detail: 'Download signature is invalid or expired.' });
         }
-      } else if (scope) {
-        isVerified = true;
+        farmSummary = await repo.findFarmSummaryById(db, farmId);
+      } else if (scope !== undefined) {
+        farmSummary = await repo.findOwnedFarmSummary(db, farmId, requireFarmerId(scope));
       } else {
         throw new AppError('UNAUTHENTICATED', { detail: 'Authentication or valid signed download link required.' });
-      }
-
-      // Fetch farm details
-      let farmSummary = null;
-      if (scope?.farmerId) {
-        farmSummary = await repo.findOwnedFarmSummary(db, farmId, scope.farmerId);
-      } else {
-        const farmRes = await db.query<{
-          farm_id: string;
-          farm_name: string;
-          district: string;
-          taluk: string | null;
-          village: string | null;
-          area_acres: string | null;
-          farmer_id: string;
-          farmer_name: string;
-          farmer_mobile: string;
-          tohfa_farmer_id: string;
-        }>(
-          `SELECT f.id AS farm_id, f.name AS farm_name, f.district, f.taluk, f.village, f.area_acres,
-                  fm.id AS farmer_id, u.full_name AS farmer_name, u.mobile AS farmer_mobile, fm.tohfa_farmer_id
-             FROM farms f
-             JOIN farmers fm ON fm.id = f.farmer_id
-             JOIN users u ON u.id = fm.user_id
-            WHERE f.id = $1 AND f.deleted_at IS NULL
-            LIMIT 1`,
-          [farmId],
-        );
-        const row = farmRes.rows[0];
-        if (row) {
-          farmSummary = {
-            farmId: row.farm_id,
-            farmName: row.farm_name,
-            district: row.district,
-            taluk: row.taluk,
-            village: row.village,
-            totalAcres: row.area_acres == null ? null : Number(row.area_acres),
-            farmerId: row.farmer_id,
-            farmerName: row.farmer_name,
-            farmerMobile: row.farmer_mobile,
-            tohfaFarmerId: row.tohfa_farmer_id,
-          };
-        }
       }
 
       if (!farmSummary) {
@@ -848,3 +841,70 @@ export interface SoilService {
 
 /** The production instance. */
 export const soilService: SoilService = createSoilService();
+
+// ---------------------------------------------------------------------------
+// Admin read-only soil view (BR-248)
+// ---------------------------------------------------------------------------
+
+/** Same lifetime as the admin farmer documents link (BR-54c). */
+const LAB_REPORT_READ_URL_TTL_MINUTES = 15;
+
+export interface AdminSoilServiceDeps {
+  repo: SoilAdminRepo;
+  db: Executor;
+  storage: Pick<BlobStorage, 'generateReadUrl'>;
+}
+
+export interface AdminSoilService {
+  listFarmerSoilTests(scope: ResolvedScope, farmerId: string): Promise<AdminFarmerSoilResponse>;
+}
+
+/**
+ * BR-248. Scope first: a farmer outside the caller's scope (a Farmer Admin's other zones) is the
+ * same NOT_FOUND as an unknown id, never 403 (BR-108a). Read-only, so no audit row. The lab
+ * report's storage key is signed into a short-lived URL and never returned. Labels come from
+ * `withClassificationLabels`, the one BR-40 function, and the bands are read only when there is
+ * a reading to classify, so a farmer with no tests still loads on a deploy with no bands yet.
+ */
+export function createAdminSoilService(deps: Partial<AdminSoilServiceDeps> = {}): AdminSoilService {
+  const repo = deps.repo ?? soilAdminRepo;
+  const db = deps.db ?? pool;
+  const storage = deps.storage ?? defaultBlobStorage;
+
+  return {
+    async listFarmerSoilTests(scope, farmerId) {
+      const visibleFarmerId = await repo.findVisibleFarmerId(db, farmerScopeFilter(scope), farmerId);
+      if (visibleFarmerId === null) {
+        throw new AppError('NOT_FOUND', { detail: `No farmer with id "${farmerId}" is visible to you.` });
+      }
+
+      const rows = await repo.listLatestSoilTestsForFarmer(db, visibleFarmerId);
+      const bands = rows.some((row) => row.latestTest !== null) ? await repo.getClassificationBands(db) : null;
+
+      const items = await Promise.all(
+        rows.map(async (row) => {
+          const latestTest = row.latestTest !== null && bands !== null ? withClassificationLabels(row.latestTest, bands) : null;
+          let labReport: { readUrl: string; expiresAt: string } | null = null;
+          if (latestTest !== null && row.labReportStorageKey !== null) {
+            const expiresAt = new Date(Date.now() + LAB_REPORT_READ_URL_TTL_MINUTES * 60 * 1000).toISOString();
+            const readUrl = await storage.generateReadUrl(row.labReportStorageKey, LAB_REPORT_READ_URL_TTL_MINUTES);
+            labReport = { readUrl, expiresAt };
+          }
+          return {
+            plotId: row.plotId,
+            plotName: row.plotName,
+            farmId: row.farmId,
+            farmName: row.farmName,
+            soilType: row.soilType,
+            latestTest,
+            labReport,
+          };
+        }),
+      );
+      return { items };
+    },
+  };
+}
+
+/** The production instance. */
+export const adminSoilService: AdminSoilService = createAdminSoilService();

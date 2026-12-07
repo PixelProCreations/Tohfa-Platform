@@ -706,6 +706,21 @@
       "source": "BR-36 (own-data ownership); new soil diary tables (db/migrations/0021_soil_management.sql) introduced for requirements FR-F06"
     },
     {
+      "code": "farmer.soil.view",
+      "module": "Soil Management",
+      "description": "Read-only admin view of a farmer's plots with each plot's latest soil test and a short-lived signed lab report link (BR-248). No write path.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "own",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-248 (owner-approved 2026-12-04): admin farmer-detail Soil tab; SA/TA all, FARMER_ADMIN own zone; separate from farmer.soil.manage_own"
+    },
+    {
       "code": "farmer.pest.manage_own",
       "module": "Pest Management",
       "description": "Create, view and edit own pest detections, treatment logs and treatment reminders for plots on farms the actor owns.",
@@ -3242,6 +3257,21 @@
         "CUSTOMER": "none"
       },
       "source": "owner decision 2026-11-25 (D2): implementer default SA-only aligned with payout.approve_above_10k — UNCONFIRMED"
+    },
+    {
+      "code": "payout.mark_paid",
+      "module": "Accounts & Finance",
+      "description": "Record that an APPROVED farmer payout was paid by the bank (bank reference / UTR), moving it to PAID (BR-250).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "specification gap — owner approved the mark-paid step 2026-12-04; grants are the implementer default (BR-31: Super Admin and TOHFA Admin may initiate and release; the dual control sits at approval, already passed) — UNCONFIRMED"
     },
     {
       "code": "payment.method.configure",

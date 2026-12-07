@@ -3793,12 +3793,15 @@ paths:
         `Soil_Health_Report_<period>.pdf`). Authorised either by a valid bearer token or by
         the `token` and `expires` query parameters of a link from
         `GET /farms/{farmId}/soil-reports/download-link`; this route therefore carries
-        `security: []` and does not use `requirePermission`. With neither, it
-        is 401; a signature that is invalid or expired is 403. With `redirect=true` an
-        authenticated caller instead receives a 302 to the signed `downloadUrl`
-        (a missing farm, or one owned by another farmer, is 404 in that mode). `period`
-        defaults to `6 months`.
+        `security: []`. A request carrying `token` is a signed link: it needs no bearer
+        token, and a signature that is invalid, expired or missing `expires` is 403. Any
+        other request takes the bearer path, gated by `farmer.soil.manage_own` (403 without
+        it): the caller receives their own farm's PDF, or with `redirect=true` a 302 to a
+        freshly signed `downloadUrl`; a missing farm, or one owned by another farmer, is 404
+        in both modes (BR-36). With neither a bearer token nor `token` it is 401. `redirect`
+        accepts only `true`/`false` (`false` is honoured). `period` defaults to `6 months`.
       security: []
+      x-permission: farmer.soil.manage_own
       x-business-rules: [BR-36]
       parameters:
         - name: farmId
@@ -3889,8 +3892,8 @@ paths:
         Logs a lab soil test result for one of the caller's own zones. `labReportUploadId`,
         when supplied, must reference an upload (`POST /uploads/sign` with
         `purpose: SOIL_TEST_REPORT`) the caller themself created — an upload id that does
-        not exist, or was created by someone else, is rejected as `VALIDATION_FAILED`
-        rather than silently linked. The response carries the same BR-40 classification
+        not exist, was created by someone else, or was signed for any other purpose is
+        rejected as 422 `VALIDATION_FAILED` rather than silently linked. The response carries the same BR-40 classification
         labels as the list/detail endpoints. A farm or plot id that does not exist, or
         belongs to another farmer, 404s rather than 403 (BR-36).
       x-permission: farmer.soil.manage_own
@@ -5645,6 +5648,47 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/certifications/{id}/document:
+    get:
+      tags: [Farmer Profile & Certifications]
+      operationId: getAdminCertificationDocument
+      summary: Signed read URL for any certificate's document (TOHFA staff)
+      description: |
+        Returns a short-lived signed read URL for the file attached to any farmer's
+        certificate, so staff can review it (BR-142). Same response, 15-minute lifetime
+        and `Cache-Control: no-store` as `GET /farmers/me/certifications/{id}/document`.
+
+        * Authorized by `certification.view`; there is no ownership check, so the
+          `uploads.uploaded_by` test of BR-142c does not apply.
+        * An unknown or deleted id, a certificate with no document, and a recorded
+          `documentUrl` that is not this platform's own storage URL (or key) all return
+          404. An external URL is never fetched or echoed.
+      x-permission: certification.view
+      x-business-rules: [BR-142]
+      parameters:
+        - $ref: '#/components/parameters/IdParam'
+      responses:
+        '200':
+          description: A signed read URL for the certificate's file.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [readUrl, expiresAt]
+                properties:
+                  readUrl:
+                    type: string
+                    format: uri
+                    description: Short-lived signed URL of the file; its path keeps the file's extension.
+                  expiresAt:
+                    type: string
+                    format: date-time
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/certifications/{id}:
     get:
       tags: [Farmer Profile & Certifications]
@@ -6276,6 +6320,45 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/AdminFarmerSubscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/farmers/{farmerId}/soil-tests:
+    get:
+      tags: [Soil Management]
+      operationId: listFarmerSoilTestsAdmin
+      summary: Read a farmer's plots with each plot's latest soil test (read-only)
+      description: |
+        Every live plot on the farmer's live farms with that plot's latest soil test
+        (latest `testDate`, then `createdAt`), or `latestTest: null` when the plot has
+        none (BR-248). Read-only: no audit row. A Farmer Admin is confined to farmers in
+        their own zone(s); an unknown or out-of-scope farmer is 404, never 403 (BR-108a).
+        The lab report is returned only as a signed `readUrl` valid for 15 minutes with
+        its `expiresAt` (BR-54c lifetime); the storage key is never returned. The `*Label`
+        fields come from the one BR-40 classification function, identical to the
+        farmer-side soil test endpoints.
+      x-permission: farmer.soil.view
+      x-business-rules: [BR-40, BR-108, BR-248]
+      parameters:
+        - name: farmerId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The farmer's plots, each with its latest soil test.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AdminFarmerSoilPlot' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -14948,9 +15031,16 @@ paths:
         The configured `handling_fee` is added to every order and stored as `handlingFee`; the
         totals are computed by the same pricing path as `POST /orders/quote` (BR-200). A full or
         switched-off delivery slot is 409 `SLOT_FULL` (BR-201).
-        Money-moving — `Idempotency-Key` required; a replay never writes a second wallet debit (BR-17).
+        Invoice (BR-251): the same transaction issues the customer's `SALE_RETAIL` invoice (number
+        from the `R` series; one line per item, product and grade only, plus one line per charged
+        delivery/handling fee; GST at `retail_gst_rate_percent`; total = the order total; payment
+        reference = the wallet debit; TOHFA as seller, no farm identity, BR-16). The customer reads
+        it with `GET /invoices?…` / `GET /invoices/{id}` (its `orderId` is this order). If the
+        invoice cannot be issued, nothing is written.
+        Money-moving — `Idempotency-Key` required; a replay never writes a second wallet debit (BR-17)
+        and issues no second invoice.
       x-permission: order.place
-      x-business-rules: [BR-17, BR-21, BR-22, BR-98, BR-161, BR-163, BR-200, BR-201]
+      x-business-rules: [BR-16, BR-17, BR-21, BR-22, BR-98, BR-161, BR-163, BR-200, BR-201, BR-251]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -15506,8 +15596,16 @@ paths:
         `type: ORDER_REFUND`) and moves the return to `REFUNDED`, in one transaction.
         Replaying this call — with the same or a different `Idempotency-Key` — returns
         the same result and never credits twice (BR-61).
+        In the same transaction, the accepted quantity of every line inspected `GOOD`
+        is put back on the batch it was sold from as a `RETURN_IN` stock-ledger row;
+        `DAMAGED`/`SPOILED` lines are not restocked, and a replay restocks nothing (BR-249).
+        Also in the same transaction, a `CREDIT_NOTE` for the refunded amount (reason
+        `RETURN_REFUND`, its `paymentReference` the refund's wallet transaction) is issued against
+        the order's checkout invoice; it is issued once per return, never on a replay, and is
+        skipped when the order has no checkout invoice (BR-252). A refused credit note rolls back
+        the wallet credit, the restock and the transition.
       x-permission: rma.refund.wallet_process
-      x-business-rules: [BR-61]
+      x-business-rules: [BR-61, BR-249, BR-252]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -17397,6 +17495,48 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/payouts/{id}/mark-paid:
+    post:
+      tags: [Payouts & Invoices]
+      operationId: markPayoutPaid
+      summary: Record that an approved payout was paid by the bank (BR-250)
+      description: |
+        Moves an `APPROVED` payout to `PAID` and stores the bank transfer reference (UTR) as
+        `bankReference`, the paid time as `paidAt` (defaults to now; a future time is 422
+        `VALIDATION_FAILED`) and the acting admin as `paidBy`. Any other status is 409
+        `INVALID_STATE_TRANSITION` and nothing is written. One `payout.mark_paid` row is written
+        to `audit_log` in the same transaction. No wallet or ledger row is written (BR-250).
+
+        Replay-safe (BR-72 discipline): `Idempotency-Key` is required (missing or blank is 422
+        `VALIDATION_FAILED`). Replaying a key with the same request by the same admin returns the
+        original 200 body and writes nothing; the same key with a different request is 409
+        `IDEMPOTENCY_KEY_REUSED`. An unknown payout id is 404.
+      x-permission: payout.mark_paid
+      x-business-rules: [BR-250, BR-72]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+        - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PayoutMarkPaidRequest' }
+            example:
+              bankReference: SBIN426335012345
+              paidAt: '2026-12-03T11:20:00+05:30'
+      responses:
+        '200':
+          description: Payout marked paid.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Payout' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/payouts/{id}:
     get:
       tags: [Payouts & Invoices]
@@ -17459,7 +17599,11 @@ paths:
             schema:
               type: object
               properties:
-                invoiceType: { $ref: '#/components/schemas/InvoiceType' }
+                invoiceType:
+                  type: string
+                  enum: [SALE_RETAIL, SALE_B2B, PURCHASE_FARMER, PAYOUT, SUBSCRIPTION]
+                  default: SALE_RETAIL
+                  description: Every `InvoiceType` except `CREDIT_NOTE`, which is issued only against an original invoice (BR-252).
                 customerId: { type: string, format: uuid }
                 farmerId: { type: string, format: uuid }
                 orderId: { type: string, format: uuid }
@@ -17569,7 +17713,9 @@ paths:
       summary: Invoice detail with lines
       description: |
         Returns one invoice with its line items. A farmer or customer sees only their own, and a
-        customer invoice names TOHFA as the seller, never the farm (BR-16, BR-36).
+        customer invoice names TOHFA as the seller, never the farm (BR-16, BR-36). An online
+        order's invoice is issued at checkout (BR-251); a credit note (`CREDIT_NOTE`, BR-252) is read
+        the same way, by the same owner, and names the invoice it credits.
         Visible to exactly the callers whose `GET /invoices` returns it (same scope rules). Another
         owner's invoice, or one outside a Sub Warehouse Admin's warehouse, is 404 `NOT_FOUND` with
         the same body as an id that does not exist, never 403 (BR-30, BR-36). 401 without a bearer
@@ -23523,9 +23669,9 @@ paths:
       tags: [Cart & Orders]
       operationId: cancelOwnOrder
       summary: Cancel caller's own CONFIRMED order (BR-241)
-      description: Allows a customer to cancel their own order while status is `CONFIRMED` (before packing), refunding wallet-paid amounts and recording `order_status_history` + `audit_log`.
+      description: Allows a customer to cancel their own order while status is `CONFIRMED` (before packing), refunding wallet-paid amounts, putting the stock the checkout took back on the same batches as `RETURN_IN` stock-ledger rows (BR-249) in the same transaction, issuing a full `CREDIT_NOTE` (reason `ORDER_CANCELLED`) against the order's checkout invoice in the same transaction (BR-252; skipped when the order has no checkout invoice; a refused credit note rolls the whole cancel back), and recording `order_status_history` + `audit_log`. A repeat cancel is 409, restocks nothing and issues no second credit note.
       x-permission: order.cancel_own
-      x-business-rules: [BR-241]
+      x-business-rules: [BR-241, BR-249, BR-252]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       requestBody:
@@ -25238,7 +25384,8 @@ components:
 
     InvoiceType:
       type: string
-      enum: [SALE_RETAIL, SALE_B2B, PURCHASE_FARMER, PAYOUT, SUBSCRIPTION]
+      enum: [SALE_RETAIL, SALE_B2B, PURCHASE_FARMER, PAYOUT, SUBSCRIPTION, CREDIT_NOTE]
+      description: '`CREDIT_NOTE` (BR-252) credits an earlier sale invoice (`originalInvoiceId`); its amounts are positive and its number is in the `CN` series.'
 
     PayoutStatus:
       type: string
@@ -26607,7 +26754,7 @@ components:
       description: |
         One land location of the farmer's single operation (a live `farms` row) with its zones. Admin-only:
         BR-16 forbids every field here in a customer response.
-      required: [id, name, surveyNumber, areaAcres, address, village, taluk, district, centroid, hasBoundary, isPrimary, plots, createdAt]
+      required: [id, name, surveyNumber, areaAcres, address, village, taluk, district, centroid, hasBoundary, boundary, isPrimary, plots, createdAt]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -26626,6 +26773,11 @@ components:
                 lng: { type: number }
             - { type: 'null' }
         hasBoundary: { type: boolean, description: True when an FMB boundary polygon is recorded. }
+        boundary:
+          oneOf:
+            - type: object
+              description: GeoJSON Polygon of the farm boundary (EPSG:4326), or null when no boundary is recorded.
+            - type: 'null'
         isPrimary: { type: boolean }
         createdAt: { type: string, format: date-time }
         plots:
@@ -26658,7 +26810,7 @@ components:
       description: |
         A farmer's profile for admins (BR-108). Aadhaar is masked to its last four digits; the full number
         is never stored or returned (BR-33b).
-      required: [id, tohfaFarmerId, fullName, mobile, email, accountStatus, applicationStatus, kycStatus, zone, aadhaarLast4, dob, gender, farmingExperienceYears, address, isMarketBlocked, marketBlockReason, landLocations, certificationSummary, rating, approvedAt, createdAt]
+      required: [id, tohfaFarmerId, fullName, mobile, email, accountStatus, applicationStatus, kycStatus, zone, aadhaarLast4, dob, gender, farmingExperienceYears, farmingType, address, isMarketBlocked, marketBlockReason, landLocations, certificationSummary, rating, approvedAt, createdAt]
       properties:
         id: { type: string, format: uuid }
         tohfaFarmerId: { type: string }
@@ -26676,6 +26828,7 @@ components:
         dob: { type: [string, 'null'], format: date }
         gender: { type: [string, 'null'], enum: [MALE, FEMALE, OTHER, UNDISCLOSED, null] }
         farmingExperienceYears: { type: [integer, 'null'] }
+        farmingType: { type: [string, 'null'], description: 'Type of farming (e.g. Natural, Organic, Bio-dynamic, Others). From the registration application.' }
         address:
           type: object
           required: [line1, line2, village, taluk, district, pincode]
@@ -27868,24 +28021,53 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
 
+    AdminFarmerSoilPlot:
+      type: object
+      description: >-
+        One plot on a farmer's farm with its latest soil test, for the admin read-only
+        soil view (BR-248). `labReport` is a short-lived signed link, never the storage key.
+      required: [plotId, plotName, farmId, farmName, soilType, latestTest, labReport]
+      properties:
+        plotId: { type: string, format: uuid }
+        plotName: { type: string }
+        farmId: { type: string, format: uuid }
+        farmName: { type: string }
+        soilType: { type: [string, 'null'] }
+        latestTest:
+          oneOf:
+            - { $ref: '#/components/schemas/SoilTestRecord' }
+            - type: 'null'
+        labReport:
+          oneOf:
+            - type: object
+              additionalProperties: false
+              required: [readUrl, expiresAt]
+              properties:
+                readUrl: { type: string, description: Signed read URL, valid for 15 minutes. }
+                expiresAt: { type: string, format: date-time }
+            - type: 'null'
+
     SoilTestRecordCreate:
       type: object
       required: [testDate, nextDueDate, organicCarbonPct, ph, ecDsPerM]
       properties:
-        testDate: { type: string, format: date }
-        nextDueDate: { type: string, format: date }
+        testDate: { type: string, format: date, description: A real calendar date (2026-02-30 is 422). }
+        nextDueDate: { type: string, format: date, description: A real calendar date (2026-02-30 is 422). }
         organicCarbonPct: { type: number, minimum: 0, maximum: 100 }
         ph: { type: number, minimum: 0, maximum: 14 }
-        ecDsPerM: { type: number, minimum: 0 }
-        tdsPpm: { type: integer, minimum: 0 }
-        nitrogenKgPerHa: { type: number, minimum: 0 }
-        phosphorusKgPerHa: { type: number, minimum: 0 }
-        potassiumKgPerHa: { type: number, minimum: 0 }
+        ecDsPerM: { type: number, minimum: 0, maximum: 999.99, description: 'Column is numeric(5,2).' }
+        tdsPpm: { type: integer, minimum: 0, maximum: 2147483647 }
+        nitrogenKgPerHa: { type: number, minimum: 0, maximum: 9999.99, description: 'Column is numeric(6,2).' }
+        phosphorusKgPerHa: { type: number, minimum: 0, maximum: 9999.99, description: 'Column is numeric(6,2).' }
+        potassiumKgPerHa: { type: number, minimum: 0, maximum: 9999.99, description: 'Column is numeric(6,2).' }
         limeStatus: { type: string, enum: [Harmless, Slight, Moderate, Severe] }
         labReportUploadId:
           type: string
           format: uuid
-          description: Must reference an upload (purpose SOIL_TEST_REPORT) owned by the caller.
+          description: >-
+            Must reference an upload owned by the caller and signed with purpose
+            SOIL_TEST_REPORT; a missing upload, someone else's upload, or one signed for
+            another purpose is 422 VALIDATION_FAILED.
 
     SoilHealthSummaryMetric:
       type: object
@@ -27938,8 +28120,8 @@ components:
       required: [amendmentType, quantityKg, appliedDate]
       properties:
         amendmentType: { type: string, minLength: 1, maxLength: 120 }
-        quantityKg: { type: number, exclusiveMinimum: 0 }
-        appliedDate: { type: string, format: date }
+        quantityKg: { type: number, exclusiveMinimum: 0, maximum: 999999.99, description: 'Column is numeric(8,2).' }
+        appliedDate: { type: string, format: date, description: A real calendar date (2026-02-30 is 422). }
         notes: { type: string, maxLength: 2000 }
 
     SoilAmendmentUpdate:
@@ -27947,8 +28129,8 @@ components:
       description: Every field is optional; only the keys present in the body change.
       properties:
         amendmentType: { type: string, minLength: 1, maxLength: 120 }
-        quantityKg: { type: number, exclusiveMinimum: 0 }
-        appliedDate: { type: string, format: date }
+        quantityKg: { type: number, exclusiveMinimum: 0, maximum: 999999.99, description: 'Column is numeric(8,2).' }
+        appliedDate: { type: string, format: date, description: A real calendar date (2026-02-30 is 422). }
         notes: { type: [string, 'null'], maxLength: 2000 }
 
     SoilMoistureObservation:
@@ -28024,9 +28206,9 @@ components:
       type: object
       required: [sequenceOrder, cropName, status]
       properties:
-        sequenceOrder: { type: integer, minimum: 1 }
+        sequenceOrder: { type: integer, minimum: 1, maximum: 2147483647 }
         cropName: { type: string, minLength: 1, maxLength: 120 }
-        plannedDate: { type: string, format: date }
+        plannedDate: { type: string, format: date, description: A real calendar date (2026-02-30 is 422). }
         status: { type: string, enum: [CURRENT, NEXT, PLANNED] }
 
     CropRotationPlan:
@@ -28063,8 +28245,8 @@ components:
       required: [coverCropType, windowStart, windowEnd]
       properties:
         coverCropType: { type: string, minLength: 1, maxLength: 120 }
-        windowStart: { type: string, format: date }
-        windowEnd: { type: string, format: date, description: Must be on or after windowStart. }
+        windowStart: { type: string, format: date, description: A real calendar date (2026-02-30 is 422). }
+        windowEnd: { type: string, format: date, description: A real calendar date on or after windowStart. }
 
     PestLibraryEntry:
       type: object
@@ -31922,6 +32104,8 @@ components:
         gatewayPayoutId: { type: [string, 'null'] }
         failureReason: { type: [string, 'null'] }
         paidAt: { type: [string, 'null'], format: date-time }
+        bankReference: { type: [string, 'null'], description: Bank transfer reference (UTR) recorded when the payout was marked PAID (BR-250). }
+        paidBy: { type: [string, 'null'], format: uuid, description: The admin who marked the payout PAID; null for a gateway-settled payout (BR-250). }
 
     PayoutSummary:
       type: object
@@ -32202,7 +32386,7 @@ components:
       allOf:
         - $ref: '#/components/schemas/Invoice'
         - type: object
-          required: [buyerName, buyerGstin, seller]
+          required: [buyerName, buyerGstin, seller, originalInvoiceId, originalInvoiceNumber, creditReason, paymentReference]
           properties:
             seller:
               type: object
@@ -32221,13 +32405,21 @@ components:
             sgst: { $ref: '#/components/schemas/Money' }
             igst: { $ref: '#/components/schemas/Money' }
             gstInclusive: { type: boolean }
+            originalInvoiceId: { type: [string, 'null'], format: uuid, description: 'BR-252: the invoice a `CREDIT_NOTE` credits; null on every other type.' }
+            originalInvoiceNumber: { type: [string, 'null'], description: 'BR-252: that invoice''s number; null on every other type.' }
+            creditReason:
+              type: [string, 'null']
+              enum: [ORDER_CANCELLED, RETURN_REFUND, ADMIN_ADJUSTMENT, null]
+              description: 'BR-252: why the credit note was issued (a code, never free text); null on every other type.'
+            paymentReference: { type: [string, 'null'], format: uuid, description: 'BR-251: the wallet transaction that paid the invoice (the checkout ORDER_DEBIT), or refunded it for a credit note; null when none is recorded.' }
             lines:
               type: array
               items:
                 type: object
                 properties:
-                  description: { type: string }
+                  description: { type: string, description: 'Product and grade only on a customer invoice (BR-16); fee lines read "Delivery fee" / "Handling fee".' }
                   hsnCode: { type: [string, 'null'] }
+                  unit: { type: [string, 'null'], description: 'Unit of `qty` (`kg` for produce); null for a fee line.' }
                   qty: { $ref: '#/components/schemas/Quantity' }
                   unitPrice: { $ref: '#/components/schemas/Money' }
                   gstRate: { type: number }
@@ -35587,6 +35779,14 @@ components:
       additionalProperties: false
       properties:
         note: { type: string, maxLength: 500 }
+
+    PayoutMarkPaidRequest:
+      type: object
+      additionalProperties: false
+      required: [bankReference]
+      properties:
+        bankReference: { type: string, minLength: 1, maxLength: 64, description: Bank transfer reference (UTR); surrounding whitespace is trimmed and a blank value is 422. }
+        paidAt: { type: string, format: date-time, description: When the bank paid. Defaults to now; must not be in the future. }
 
     PayoutIntimateResponse:
       type: object

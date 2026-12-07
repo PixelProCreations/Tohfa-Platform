@@ -42,6 +42,7 @@ import {
   toFarmerDocument,
   toFarmerRating,
   toFarmerRow,
+  toFarmerSoilPlot,
   toFarmerSubscription,
   toPayoutDestination,
 } from './farmerMappers';
@@ -49,6 +50,7 @@ import {
   createFarmer,
   getFarmer,
   getFarmerRating,
+  getFarmerSoil,
   getFarmerSubscription,
   getFarmerSummary,
   listFarmerBankAccounts,
@@ -75,6 +77,7 @@ import type {
   FarmerDocumentView,
   FarmerRatingView,
   FarmerRowView,
+  FarmerSoilPlotView,
   FarmerSubscriptionView,
   PayoutDestinationView,
 } from './farmerTypes';
@@ -195,6 +198,22 @@ export function useFarmerSubscription(warehouseId: string | undefined, farmerId:
   );
   const subscription = useMemo(() => (query.data === undefined ? undefined : toFarmerSubscription(query.data)), [query.data]);
   return { ...queryState(query, enabled), subscription };
+}
+
+export interface LiveFarmerSoil extends LiveQueryState {
+  plots: FarmerSoilPlotView[] | undefined;
+}
+
+/** farmer.soil.view (BR-248, read-only). Pass farmerId undefined without the code: nothing is fetched. */
+export function useFarmerSoil(warehouseId: string | undefined, farmerId: string | undefined): LiveFarmerSoil {
+  const enabled = farmerId !== undefined;
+  const query = useAdminQuery(
+    farmerKeys.soil(warehouseId, farmerId),
+    (signal) => getFarmerSoil(farmerId ?? '', signal),
+    { enabled },
+  );
+  const plots = useMemo(() => query.data?.items.map(toFarmerSoilPlot), [query.data]);
+  return { ...queryState(query, enabled), plots };
 }
 
 export interface LiveFarmerRating extends LiveQueryState {

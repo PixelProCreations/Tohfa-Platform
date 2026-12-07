@@ -13,6 +13,7 @@ import type {
   FarmerDetailView,
   FarmerDocumentView,
   FarmerRatingView,
+  FarmerSoilPlotView,
   FarmerSubscriptionView,
   PayoutDestinationView,
 } from '../api/farmerTypes';
@@ -42,7 +43,7 @@ import {
   ratingHero,
   ratingTierCapsule,
   auditRows,
-  soilTypesLabel,
+  soilCards,
   subscriptionRows,
 } from '../screens/farmers/detail/model';
 
@@ -89,6 +90,7 @@ function farmer(over: Partial<FarmerDetailView> = {}): FarmerDetailView {
         district: 'Nilgiris',
         centroid: { lat: 11.4321, lng: 76.8765 },
         hasBoundary: true,
+        boundary: null,
         isPrimary: true,
         plots: [{ id: 'p-1', name: 'Bed A', areaAcres: 0.5, soilType: 'Clay loam', irrigationType: 'Drip', sunExposure: null }],
       },
@@ -175,6 +177,15 @@ describe('Farmer Detail access (fail closed, code-only)', () => {
     expect(farmerDetailAccess(allow([])).canUseRecordDesignActions).toBe(false);
   });
 
+  it('BR-248: the Soil tab needs farmer.soil.view on top of view_all, and fails closed without it', () => {
+    expect(FARMER_DETAIL_CODES.soilView).toBe('farmer.soil.view');
+    expect(RBAC.includes('"farmer.soil.view"')).toBe(true);
+    expect(farmerDetailAccess(undefined).canViewSoil).toBe(false);
+    expect(farmerDetailAccess(allow([FARMER_DETAIL_CODES.view])).canViewSoil).toBe(false);
+    expect(farmerDetailAccess(allow(['farmer.soil.view'])).canViewSoil).toBe(false);
+    expect(farmerDetailAccess(allow([FARMER_DETAIL_CODES.view, 'farmer.soil.view'])).canViewSoil).toBe(true);
+  });
+
   it('every code it checks exists in docs/rbac.json, except the two the owner has not defined yet', () => {
     for (const c of ALL) {
       if ((PENDING_RBAC_CODES as readonly string[]).includes(c)) continue;
@@ -187,7 +198,7 @@ describe('Farmer Detail access (fail closed, code-only)', () => {
 describe('Farmer Detail fetch gating (no API call without view_all)', () => {
   it('without view_all no query gets an id', () => {
     const ids = farmerDetailFetchIds(farmerDetailAccess(allow(ALL.filter((c) => c !== FARMER_DETAIL_CODES.view))), 'f-1');
-    expect(ids).toEqual({ farmer: undefined, documents: undefined, bankAccounts: undefined, subscription: undefined, rating: undefined });
+    expect(ids).toEqual({ farmer: undefined, documents: undefined, bankAccounts: undefined, subscription: undefined, rating: undefined, soil: undefined });
   });
 
   it('missing can: no query gets an id', () => {
@@ -197,9 +208,9 @@ describe('Farmer Detail fetch gating (no API call without view_all)', () => {
 
   it('each tab query needs its own read code too', () => {
     const ids = farmerDetailFetchIds(farmerDetailAccess(allow([FARMER_DETAIL_CODES.view])), 'f-1');
-    expect(ids).toEqual({ farmer: 'f-1', documents: undefined, bankAccounts: undefined, subscription: undefined, rating: undefined });
+    expect(ids).toEqual({ farmer: 'f-1', documents: undefined, bankAccounts: undefined, subscription: undefined, rating: undefined, soil: undefined });
     const all = farmerDetailFetchIds(farmerDetailAccess(allow(ALL)), 'f-1');
-    expect(all).toEqual({ farmer: 'f-1', documents: 'f-1', bankAccounts: 'f-1', subscription: 'f-1', rating: 'f-1' });
+    expect(all).toEqual({ farmer: 'f-1', documents: 'f-1', bankAccounts: 'f-1', subscription: 'f-1', rating: 'f-1', soil: 'f-1' });
   });
 });
 
@@ -243,7 +254,6 @@ describe('Farmer Detail tabs', () => {
       'Product listing',
       'KYC',
       'Ratings',
-      'Subscription',
       'Audit',
       'Farmer Records',
       'Payout',
@@ -311,14 +321,18 @@ describe('Personal tab', () => {
 });
 
 describe('Farm & land tab', () => {
-  it('cards come from the land locations, plots read-only; no GPS/centroid ever reaches the view', () => {
+  it('cards come from the land locations, plots read-only; admin sees coordinates from centroid', () => {
     const cards = landLocationCards(farmer());
     expect(cards).toHaveLength(1);
     expect(cards[0]?.title).toBe('North slope');
     expect(cards[0]?.plots.map((p) => p.name)).toEqual(['Bed A']);
     expect(cards[0]?.hasBoundary).toBe(true);
-    const text = JSON.stringify(cards);
-    expect(text).not.toMatch(/11\.43|76\.87|centroid|lat|lng/);
+    expect(cards[0]?.coordinates).toBe('11.43210, 76.87650');
+  });
+
+  it('coordinates are empty when centroid is null', () => {
+    const cards = landLocationCards(farmer({ landLocations: [{ ...farmer().landLocations[0]!, centroid: null }] }));
+    expect(cards[0]?.coordinates).toBe('');
   });
 
   it('plot codes and the submitted date have no API: a dash, never PLT-00124-1', () => {
@@ -327,9 +341,33 @@ describe('Farm & land tab', () => {
     expect(JSON.stringify(card)).not.toMatch(/PLT-|Tomato|Rectangular/);
   });
 
-  it('Soil shows the plot soil types the API sends, or a dash', () => {
-    expect(soilTypesLabel(farmer())).toBe('Clay loam');
-    expect(soilTypesLabel(farmer({ landLocations: [] }))).toBe(DASH);
+  it('BR-248: one Soil card per plot with its title, latest sample date and soil type from the API', () => {
+    const plot: FarmerSoilPlotView = {
+      plotId: 'p-1',
+      plotName: 'Bed A',
+      farmId: 'farm-1',
+      farmName: 'Hill Farm',
+      soilType: 'Clay loam',
+      sampleDate: '2026-04-01',
+      reportUrl: 'https://blob.test/signed/1',
+    };
+    const [card] = soilCards([plot]);
+    expect(card?.key).toBe('p-1');
+    expect(card?.title).toBe('Bed A');
+    expect(card?.soilType).toBe('Clay loam');
+    expect(card?.sampleDate).not.toBe(DASH);
+    expect(card?.reportUrl).toBe('https://blob.test/signed/1');
+  });
+
+  it('BR-248c: a plot with no soil test shows a dash for the sample date and no report link', () => {
+    const [card] = soilCards([
+      { plotId: 'p-2', plotName: ' ', farmId: 'farm-1', farmName: 'Hill Farm', soilType: null, sampleDate: null, reportUrl: null },
+    ]);
+    expect(card?.sampleDate).toBe(DASH);
+    expect(card?.soilType).toBe(DASH);
+    expect(card?.title).toBe(DASH);
+    expect(card?.reportUrl).toBeNull();
+    expect(soilCards([])).toEqual([]);
   });
 });
 

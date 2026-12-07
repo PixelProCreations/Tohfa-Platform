@@ -9,11 +9,12 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView } from '@tohfa/mobile-ui';
+import { ErrorState, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect, Polygon } from 'react-native-svg';
 import { authPalette as P, typography } from '../../../theme';
 import { getFarms, getPlots } from '../../../api/farms';
 import { listSoilTests, type SoilTestRecord } from '../../../api/soil';
+import { t } from '../../../../../i18n/farmer';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -370,9 +371,14 @@ export function SoilManagementScreen({
   const [farmId, setFarmId] = useState('');
   const [latestTest, setLatestTest] = useState<SoilTestRecord | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
+  /** Bumped by Retry to re-run the load effect. */
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoadError(false);
     void (async () => {
       try {
         const farms = await getFarms();
@@ -390,8 +396,10 @@ export function SoilManagementScreen({
 
         if (farmPlots.length > 0) {
           // Fetch tests across all plots to find the most recent test
+          // No per-plot catch: a failed fetch must surface as an error, not as
+          // the "—" stat cards that read as "never tested".
           const perPlotTests = await Promise.all(
-            farmPlots.map((plot) => listSoilTests(primaryFarmId, plot.id).catch(() => [])),
+            farmPlots.map((plot) => listSoilTests(primaryFarmId, plot.id)),
           );
           const allTests = perPlotTests.flat().sort((a, b) => (a.testDate < b.testDate ? 1 : -1));
           if (!cancelled && allTests.length > 0) {
@@ -399,7 +407,8 @@ export function SoilManagementScreen({
           }
         }
       } catch {
-        // No real test could be loaded; the stat cards show EMPTY_VALUE.
+        // Shown as an error with Retry -- distinct from the honest "—" empty state.
+        if (!cancelled) setLoadError(true);
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -407,7 +416,7 @@ export function SoilManagementScreen({
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [reloadKey]);
 
   const moduleNavigation: Record<SoilModuleId, (farmId: string) => void> = {
     records: onNavigateToSoilTestRecords,
@@ -420,11 +429,20 @@ export function SoilManagementScreen({
     export: onNavigateToExportReports,
   };
 
+  /**
+   * Every child screen is scoped to one farm and shows "No farm selected" for an
+   * empty id. Until getFarms has resolved (still loading, failed, or the farmer
+   * has no farm) the cards are disabled rather than opening that false state.
+   */
+  const navigationBlocked = !farmId;
+
   const handleModulePress = (id: SoilModuleId) => {
+    if (navigationBlocked) return;
     moduleNavigation[id](farmId);
   };
 
   const handleUploadNewTest = () => {
+    if (navigationBlocked) return;
     onNavigateToNewSoilTest(farmId);
   };
 
@@ -459,7 +477,15 @@ export function SoilManagementScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ── Top Stat Cards ── */}
+        {loadError ? (
+          <ErrorState
+            title={t('farmer.soil.loadErrorTitle')}
+            message={t('farmer.soil.loadErrorMessage')}
+            retryTitle={t('farmer.soil.retry')}
+            onRetry={() => setReloadKey((k) => k + 1)}
+          />
+        ) : (
+        /* ── Top Stat Cards ── */
         <View style={styles.statsRow}>
           {/* Card 1: Latest Soil pH */}
           <View style={styles.statCard}>
@@ -483,6 +509,7 @@ export function SoilManagementScreen({
             <Text style={styles.statLabel}>Since Last Test</Text>
           </View>
         </View>
+        )}
 
         {/* ── 8 Soil Module Navigation Cards ── */}
         <View style={styles.modulesList}>
@@ -493,6 +520,7 @@ export function SoilManagementScreen({
                 key={item.id}
                 style={styles.moduleCard}
                 onPress={() => handleModulePress(item.id)}
+                disabled={navigationBlocked}
                 activeOpacity={0.78}
                 accessibilityRole="button"
                 accessibilityLabel={`${item.title}. ${item.subtitle}`}
@@ -516,6 +544,7 @@ export function SoilManagementScreen({
         <TouchableOpacity
           style={styles.uploadBtn}
           onPress={handleUploadNewTest}
+          disabled={navigationBlocked}
           activeOpacity={0.88}
           accessibilityRole="button"
           accessibilityLabel="Upload New Soil Test"

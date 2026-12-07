@@ -5,6 +5,10 @@
  * one-permission-covers-several-tables pattern `farmer.farm.manage_own` uses
  * for farms + plots (see docs/rbac.json, soil.service.ts).
  *
+ * The one exception is the signed-link branch of `GET .../soil-reports/export`
+ * (a `token` query param): its HMAC, minted only behind this permission by
+ * `/download-link`, is the authorisation.
+ *
  * Middleware order is fixed: requireAuth -> requirePermission -> validate ->
  * asyncHandler(handler). No SQL, no ownership checks, no business rules here
  * — those live in soil.service.ts.
@@ -15,8 +19,8 @@
  * "health-summary" segment before the `testId` uuid validation ever gets a
  * chance to reject it as a 422.
  */
-import { Router } from 'express';
-import { optionalAuth, requireAuth } from '../../auth/requireAuth.js';
+import { Router, type Response } from 'express';
+import { requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
 import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
@@ -59,27 +63,54 @@ soilRouter.get(
   }),
 );
 
+function sendSoilReportPdf(res: Response, period: string, pdf: Buffer): void {
+  const periodSlug = period.replace(/\s+/g, '_');
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="Soil_Health_Report_${periodSlug}.pdf"`);
+  res.send(pdf);
+}
+
+// GET .../soil-reports/export?token=&expires= — a signed link minted by
+// /download-link (only after its owner check). The mobile app opens it outside
+// the API client, so no bearer header is sent; the HMAC is the authorisation
+// (403 when it does not verify). Anything WITHOUT `token` falls through to the
+// bearer route below — same split as invoices.routes.ts's /:id/download.
 soilRouter.get(
   '/:farmId/soil-reports/export',
-  optionalAuth,
+  (req, _res, next) => {
+    if (typeof req.query['token'] !== 'string') {
+      next('route');
+      return;
+    }
+    next();
+  },
   validate({ params: farmOnlyParams, query: exportSoilReportQuery }),
   asyncHandler(async (req, res) => {
     const { farmId } = getValidated(req, 'params', farmOnlyParams);
     const query = getValidated(req, 'query', exportSoilReportQuery);
+    sendSoilReportPdf(res, query.period, await soilService.exportSoilReportPdf(undefined, farmId, query));
+  }),
+);
 
-    if (query.redirect) {
-      const scope = requireScope(req.scope);
+// GET .../soil-reports/export — bearer route: the caller's own farm's PDF, or
+// with redirect=true a 302 to a freshly signed link. Another farmer's farm is
+// 404 in both modes (BR-36); no bearer token at all is 401 from requireAuth.
+soilRouter.get(
+  '/:farmId/soil-reports/export',
+  requireAuth,
+  requirePermission(MANAGE_OWN),
+  validate({ params: farmOnlyParams, query: exportSoilReportQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { farmId } = getValidated(req, 'params', farmOnlyParams);
+    const query = getValidated(req, 'query', exportSoilReportQuery);
+
+    if (query.redirect === true) {
       const link = await soilService.getSoilReportDownloadLink(scope, farmId, query);
-      return res.redirect(302, link.downloadUrl);
+      res.redirect(302, link.downloadUrl);
+      return;
     }
-
-    const scope = req.scope ? requireScope(req.scope) : undefined;
-    const pdfBuffer = await soilService.exportSoilReportPdf(scope, farmId, query);
-
-    const periodSlug = query.period.replace(/\s+/g, '_');
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `attachment; filename="Soil_Health_Report_${periodSlug}.pdf"`);
-    res.send(pdfBuffer);
+    sendSoilReportPdf(res, query.period, await soilService.exportSoilReportPdf(scope, farmId, query));
   }),
 );
 

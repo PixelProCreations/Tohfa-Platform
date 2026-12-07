@@ -1682,6 +1682,49 @@ const GRANT_CASES: readonly GrantCase[] = [
     expected: ScopeLevel.NONE,
     because: 'D2 implementer default: matches payout.approve_above_10k (SA only).',
   },
+  // --- BR-250: mark an APPROVED payout PAID (bank reference) ---
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-250: Super Admin records the bank transfer of an approved payout.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.TOHFA_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-250 implementer default (BR-31: TOHFA Admin may release payouts; dual approval already passed).',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.FARMER_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-250: no payout authority outside Super Admin and TOHFA Admin.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.MAIN_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'Main Warehouse Admin has no payout authority (role summary).',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.SUB_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-250: no payout authority outside Super Admin and TOHFA Admin.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.NONE,
+    because: 'A farmer cannot assert their own payout was paid.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'Customers never touch farmer payouts.',
+  },
   // --- Brief 10 D5/D6: Admin farmer farm records on behalf ---
   {
     permission: 'farmer.farm_records.manage',
@@ -1706,6 +1749,49 @@ const GRANT_CASES: readonly GrantCase[] = [
     role: RoleCode.FARMER,
     expected: ScopeLevel.NONE,
     because: 'Farmers use their own /farmers/me/* permissions, not admin behalf.',
+  },
+  // --- BR-248: admin read-only soil view (owner-approved 2026-12-04) ---
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-248: Super Admin may read any farmer\'s soil tests.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.TOHFA_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-248: TOHFA Admin may read any farmer\'s soil tests.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.FARMER_ADMIN,
+    expected: ScopeLevel.OWN,
+    because: 'BR-248: Farmer Admin reads soil tests only for farmers in their own zone.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.MAIN_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248: warehouse admins have no agronomy authority over farm soil records.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.SUB_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248: warehouse admins have no agronomy authority over farm soil records.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248: a farmer reads its own soil via farmer.soil.manage_own, never the admin view.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248 / BR-16: customers never see farm soil data.',
   },
   // --- Brief 10 D9: Subscription extend/waive widened to TOHFA Admin ---
   {

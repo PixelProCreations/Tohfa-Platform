@@ -24,6 +24,7 @@ import { createOrdersService } from './orders.service.js';
 import type { CartCheckoutItem, OrdersRepo, OrderRecord } from './orders.repo.js';
 import type { CheckoutRequest } from './orders.schema.js';
 import { cartLineTotal } from '../cart/cart.pricing.js';
+import type { InvoicesService } from '../invoices/invoices.service.js';
 
 /** Deterministic PRNG so a failure is reproducible from the seed. */
 function rng(seed: number): () => number {
@@ -42,7 +43,11 @@ interface World {
   gstPercent: string;
   slotFull: boolean;
   slotNow?: Date;
+  /** BR-251: make the invoice step throw, to prove it aborts the checkout. */
+  invoiceFails?: boolean;
 }
+
+const DEBIT_TXN_ID = '00000000-0000-4000-8000-00000000deb1';
 
 function randomWorld(r: () => number): World {
   const n = 1 + Math.floor(r() * 6);
@@ -120,11 +125,12 @@ function harness(world: World, walletBalance = '100000.00') {
       return { order, items: [] };
     },
     async convertAllocationsAndAppendStockLedger() { writes.push('convertAllocationsAndAppendStockLedger'); },
+    async restockCancelledOrder() { writes.push('restockCancelledOrder'); return []; },
   } as OrdersRepo;
 
   const walletSvc = {
     async getWalletForActor() { return { id: newId(), balance: walletBalance } as never; },
-    async move() { writes.push('wallet.move'); return {} as never; },
+    async move() { writes.push('wallet.move'); return { id: DEBIT_TXN_ID } as never; },
   } as unknown as WalletService;
 
   const slotsSvc: DeliverySlotsService = {
@@ -134,8 +140,19 @@ function harness(world: World, walletBalance = '100000.00') {
     },
   };
 
-  const service = createOrdersService({ repo, walletSvc, slotsSvc, events: { publish: async () => undefined } });
-  return { service, writes, created: () => created };
+  // BR-251: the checkout invoice; recorded, not issued (the invoice arithmetic has its own tests).
+  const invoiceCalls: Array<{ tx: unknown; input: Parameters<InvoicesService['issueForOnlineOrder']>[1] }> = [];
+  const invoices: Pick<InvoicesService, 'issueForOnlineOrder'> = {
+    async issueForOnlineOrder(tx, input) {
+      writes.push('invoice.issue');
+      invoiceCalls.push({ tx, input });
+      if (world.invoiceFails) throw new Error('INVOICE_FAULT');
+      return { id: newId(), invoiceNumber: 'TOH/2026-27/R/000001' } as never;
+    },
+  };
+
+  const service = createOrdersService({ repo, walletSvc, slotsSvc, invoices, events: { publish: async () => undefined } });
+  return { service, writes, created: () => created, invoiceCalls };
 }
 
 const actor: Actor = { userId: newId(), roles: [{ code: 'CUSTOMER' }], farmerId: null, customerId: newId() };
@@ -250,5 +267,35 @@ describe('BR-200: quote/checkout parity', () => {
       service.quote({ ...actor, customerId: null }, aScope(), { fulfillmentType: 'PICKUP', warehouseId: newId(), paymentMethod: 'WALLET' }),
     ).rejects.toMatchObject({ status: 403 });
     expect(writes).toEqual([]);
+  });
+});
+
+describe('BR-251: checkout issues the order invoice inside the order transaction', () => {
+  const world = (): World => ({
+    items: [{ id: newId(), cartId: 'c', productId: newId(), name: 'A', grade: 'GRADE_1', qtyKg: '1.000', unitPrice: '100.00', lineTotal: '100.00', allocationId: null, batchId: null }],
+    deliveryFee: '40.00', threshold: '500.00', handlingFee: '0.00', gstPercent: '5', slotFull: false,
+  });
+
+  it('BR-251a: after the order and its SALE ledger rows, on the same transaction, with the wallet debit as payment reference and the configured GST rate', async () => {
+    const h = harness(world());
+    const order = await h.service.checkout(actor, aScope(), { fulfillmentType: 'PICKUP', warehouseId: newId(), paymentMethod: 'WALLET' }, 'k-inv');
+    expect(h.writes.filter((w) => w === 'invoice.issue')).toHaveLength(1);
+    expect(h.writes.indexOf('invoice.issue')).toBeGreaterThan(h.writes.indexOf('convertAllocationsAndAppendStockLedger'));
+    expect(h.invoiceCalls).toHaveLength(1);
+    expect(h.invoiceCalls[0]!.input).toEqual({
+      orderId: order.id,
+      gstRateBasisPoints: 500,
+      paymentWalletTxnId: DEBIT_TXN_ID,
+      issuedBy: actor.userId,
+    });
+    // The order's money is untouched by the invoice step.
+    expect(order.totalAmount).toBe('105.00');
+  });
+
+  it('BR-251a: an invoice that cannot be issued fails the checkout (the order transaction rolls back with it)', async () => {
+    const h = harness({ ...world(), invoiceFails: true });
+    await expect(
+      h.service.checkout(actor, aScope(), { fulfillmentType: 'PICKUP', warehouseId: newId(), paymentMethod: 'WALLET' }, 'k-inv-2'),
+    ).rejects.toThrow('INVOICE_FAULT');
   });
 });

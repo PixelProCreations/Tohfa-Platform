@@ -1,13 +1,16 @@
 /**
  * Farm FMB & Zones for one farmer, from GET /admin/farmers/{id}.
  *
- * The API carries no plot geometry: a land location has only a centroid and a
- * `hasBoundary` flag, and a plot (a "zone" of the farm) has a name, area and
- * soil/irrigation/sun fields. So the map draws no pins (none would be real)
- * and says so; the zone list is the farmer's real plots; the FMB line reads
- * the server's `hasBoundary`, never a blanket claim.
+ * Each land location carries its stored FMB boundary as GeoJSON (`boundary`,
+ * null when none was recorded). The first location with a boundary is the
+ * map's primary polygon and every other one is a read-only overlay, so the
+ * admin sees the whole operation at once. A plot (a "zone" of the farm) has
+ * only a name, area and soil/irrigation/sun fields, no geometry of its own, so
+ * the zone list stays a list. With no boundary at all, or without a usable
+ * Mapbox build, the screen draws a plain panel and says so rather than
+ * inventing a shape; the FMB line reads the server's `hasBoundary`.
  */
-import React from 'react';
+import React, { useRef } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -15,7 +18,8 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView, FarmBoundaryMap, isFarmMapAvailable } from '@tohfa/mobile-ui';
+import type { LngLat, FarmBoundaryMapOverlay, FarmBoundaryMapHandle } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
 import {
   adminColors,
@@ -35,7 +39,37 @@ interface Props {
   onBack: () => void;
 }
 
+/** Height of the embedded map card. A map needs a definite height; it has no intrinsic one. */
+const MAP_HEIGHT = 280;
+
+/**
+ * The outer ring of a stored GeoJSON Polygon ({ type, coordinates: [[[lng, lat], ...]] }), or
+ * null. Read defensively: a ring needs at least three finite [lng, lat] points, and any malformed
+ * point drops the ring rather than drawing a shape nobody recorded.
+ */
+function extractRing(boundary: Record<string, unknown> | null): LngLat[] | null {
+  if (boundary === null || boundary.type !== 'Polygon' || !Array.isArray(boundary.coordinates)) return null;
+  const outer: unknown = boundary.coordinates[0];
+  if (!Array.isArray(outer)) return null;
+  const ring: LngLat[] = [];
+  for (const point of outer as unknown[]) {
+    if (!Array.isArray(point)) return null;
+    const [lng, lat] = point as unknown[];
+    if (typeof lng !== 'number' || typeof lat !== 'number' || !Number.isFinite(lng) || !Number.isFinite(lat)) return null;
+    ring.push([lng, lat]);
+  }
+  return ring.length >= 3 ? ring : null;
+}
+
+/** Centre of a ring's bounding box, for the initial camera. */
+function ringCenter(ring: LngLat[]): LngLat {
+  const lngs = ring.map((c) => c[0]);
+  const lats = ring.map((c) => c[1]);
+  return [(Math.min(...lngs) + Math.max(...lngs)) / 2, (Math.min(...lats) + Math.max(...lats)) / 2];
+}
+
 export const AdminFarmMapScreen: React.FC<Props> = ({ farmer, onBack }) => {
+  const mapRef = useRef<FarmBoundaryMapHandle>(null);
   const detail = useFarmer(undefined, farmer.id);
   const locations = detail.farmer?.landLocations ?? [];
   const plots = locations.flatMap((loc) => loc.plots.map((plot) => ({ plot, location: loc })));
@@ -50,6 +84,19 @@ export const AdminFarmMapScreen: React.FC<Props> = ({ farmer, onBack }) => {
       : boundaryCount > 0
         ? t('wiringFarmers.map.fmbRecorded', { count: boundaryCount, total: locations.length })
         : t('wiringFarmers.map.fmbNone');
+
+  const drawable = locations.flatMap((loc, index) => {
+    const ring = extractRing(loc.boundary);
+    return ring === null ? [] : [{ id: loc.id, ring, label: String(index + 1) }];
+  });
+  const primary = drawable[0] ?? null;
+  const overlays: FarmBoundaryMapOverlay[] = drawable.slice(1).map((d) => ({
+    id: d.id,
+    ring: d.ring,
+    color: adminColors.brand,
+    label: d.label,
+  }));
+  const mapAvailable = isFarmMapAvailable();
 
   const renderZones = () => {
     if (detail.isLoading) return <AdminLoadingState />;
@@ -109,16 +156,82 @@ export const AdminFarmMapScreen: React.FC<Props> = ({ farmer, onBack }) => {
           {farmTitle || ADMIN_NO_VALUE} · {regionText}
         </Text>
 
-        {/* Map Card: no geometry in the API, so an empty map, no pins. */}
+        {/* Map Card: the stored FMB boundaries, read-only. Placeholder when none or no map SDK. */}
         <View style={styles.mapCard}>
-          <Svg width="100%" height={210} viewBox="0 0 340 210">
-            <Path d="M 0 0 L 340 0 L 340 210 L 0 210 Z" fill={adminColors.brandDeep} />
-          </Svg>
+          {primary !== null && mapAvailable ? (
+            <View style={styles.mapBox}>
+              <FarmBoundaryMap
+                ref={mapRef}
+                key={primary.id}
+                readOnly
+                initialPolygon={primary.ring}
+                initialCenter={ringCenter(primary.ring)}
+                readOnlyOverlays={overlays}
+              />
+              <View style={styles.zoomControls}>
+                <TouchableOpacity
+                  style={styles.zoomButton}
+                  onPress={() => mapRef.current?.zoomIn()}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('wiringFarmers.map.zoomIn')}
+                >
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                    <Path d="M12 5v14M5 12h14" stroke={adminColors.ink} strokeWidth="2.4" strokeLinecap="round" />
+                  </Svg>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.zoomButton}
+                  onPress={() => mapRef.current?.zoomOut()}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('wiringFarmers.map.zoomOut')}
+                >
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                    <Path d="M5 12h14" stroke={adminColors.ink} strokeWidth="2.4" strokeLinecap="round" />
+                  </Svg>
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <>
+              <Svg width="100%" height={210} viewBox="0 0 340 210">
+                <Path d="M 0 0 L 340 0 L 340 210 L 0 210 Z" fill={adminColors.brandDeep} />
+              </Svg>
 
-          <View style={styles.mapFooter}>
-            <Text style={styles.mapFooterText}>{t('wiringFarmers.map.noGeometry')}</Text>
-          </View>
+              <View style={styles.mapFooter}>
+                <Text style={styles.mapFooterText}>
+                  {primary === null ? t('wiringFarmers.map.noGeometry') : t('wiringFarmers.map.unavailable')}
+                </Text>
+              </View>
+            </>
+          )}
         </View>
+
+        {/* Land location details */}
+        {locations.map((loc) => (
+          <View key={loc.id} style={styles.landDetailCard}>
+            <Text style={styles.landDetailName}>{loc.name ?? ADMIN_NO_VALUE}</Text>
+            <View style={styles.landDetailRow}>
+              <Text style={styles.landDetailLabel}>{t('wiringFarmers.map.landArea')}</Text>
+              <Text style={styles.landDetailValue}>
+                {loc.areaAcres !== null ? t('wiringFarmers.map.acres', { value: loc.areaAcres }) : ADMIN_NO_VALUE}
+              </Text>
+            </View>
+            <View style={styles.landDetailRow}>
+              <Text style={styles.landDetailLabel}>{t('wiringFarmers.map.place')}</Text>
+              <Text style={styles.landDetailValue}>
+                {[loc.village, loc.taluk, loc.district].filter(Boolean).join(', ') || ADMIN_NO_VALUE}
+              </Text>
+            </View>
+            {loc.centroid !== null ? (
+              <View style={styles.landDetailRow}>
+                <Text style={styles.landDetailLabel}>{t('wiringFarmers.map.coordinates')}</Text>
+                <Text style={styles.landDetailValue}>{loc.centroid.lat.toFixed(5)}, {loc.centroid.lng.toFixed(5)}</Text>
+              </View>
+            ) : null}
+          </View>
+        ))}
 
         {/* Section Title */}
         <Text style={styles.sectionTitle}>{t('wiringFarmers.map.zonesTitle')}</Text>
@@ -195,6 +308,24 @@ const styles = StyleSheet.create({
     position: 'relative',
     marginBottom: adminSpacing.lg,
   },
+  mapBox: {
+    height: MAP_HEIGHT,
+  },
+  zoomControls: {
+    position: 'absolute',
+    right: adminSpacing.sm,
+    top: adminSpacing.sm,
+    gap: adminSpacing.xs,
+  },
+  zoomButton: {
+    width: 40,
+    height: 40,
+    borderRadius: adminRadius.sm,
+    backgroundColor: adminColors.card,
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...adminShadow.sm,
+  },
   mapFooter: {
     position: 'absolute',
     bottom: 10,
@@ -206,11 +337,41 @@ const styles = StyleSheet.create({
     ...adminType.caption,
     fontWeight: '500',
   },
+  landDetailCard: {
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    padding: adminSpacing.md,
+    marginBottom: adminSpacing.sm,
+    ...adminShadow.sm,
+  },
+  landDetailName: {
+    ...adminType.body,
+    fontWeight: '700',
+    color: adminColors.ink,
+    marginBottom: adminSpacing.xs,
+  },
+  landDetailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    paddingVertical: 3,
+  },
+  landDetailLabel: {
+    ...adminType.caption,
+    color: adminColors.muted,
+  },
+  landDetailValue: {
+    ...adminType.caption,
+    fontWeight: '600',
+    color: adminColors.ink,
+  },
   sectionTitle: {
     ...adminType.title,
     fontWeight: '800',
     color: adminColors.brandDeep,
     marginBottom: adminSpacing.sm,
+    marginTop: adminSpacing.sm,
   },
   zoneCard: {
     flexDirection: 'row',

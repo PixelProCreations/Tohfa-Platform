@@ -2,7 +2,7 @@ import React from 'react';
 import { Modal, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authPalette as P } from '../../../../theme';
-import { ICON, RANGES } from './constants';
+import { EMPTY_VALUE, ICON, RANGES } from './constants';
 import { CheckCircleIcon, DocIcon } from './icons';
 import { limeLabel } from './LimeStatusField';
 import { st } from './i18n';
@@ -14,7 +14,6 @@ interface Props {
   onClose: () => void;
 }
 
-const EMPTY_VALUE = '-';
 const NUTRIENT_KEYS = ['N:', 'P:', 'K:', 'TDS:'] as const;
 
 function Chip({ label, value, unit }: { label: string; value: number; unit: string }) {
@@ -150,14 +149,12 @@ export function SuccessModal({ data, onClose }: Props): React.JSX.Element {
                 {data?.limeStatus ? limeLabel(data.limeStatus) : st('lime.notApplied')}
               </Text>
             </View>
-            {data?.waterSources ? (
-              <View style={styles.successContextRow}>
-                <Text style={styles.successContextLabel}>{st('success.waterSource')}</Text>
-                <Text style={styles.successContextVal} numberOfLines={1}>
-                  {data.waterSources}
-                </Text>
-              </View>
-            ) : null}
+            <View style={styles.successContextRow}>
+              <Text style={styles.successContextLabel}>{st('success.waterSource')}</Text>
+              <Text style={styles.successContextVal} numberOfLines={1}>
+                {data?.waterSources || EMPTY_VALUE}
+              </Text>
+            </View>
             {data?.documentName ? (
               <View style={styles.successContextRow}>
                 <Text style={styles.successContextLabel}>{st('success.report')}</Text>

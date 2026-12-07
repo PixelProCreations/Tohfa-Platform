@@ -86,6 +86,7 @@ function aProfile(overrides: Partial<FarmerProfileRow> = {}): FarmerProfileRow {
     dob: '1980-01-01',
     gender: 'MALE',
     farmingExperienceYears: 18,
+    farmingType: null,
     addressLine1: '12/3 Main Road',
     addressLine2: null,
     village: 'Ithalar',

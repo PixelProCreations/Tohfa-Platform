@@ -39,6 +39,7 @@ const hooks = vi.hoisted(() => ({
   useFarmerBankAccounts: vi.fn(),
   useFarmerDocuments: vi.fn(),
   useFarmerRating: vi.fn(),
+  useFarmerSoil: vi.fn(),
   useFarmerSubscription: vi.fn(),
   useVerifyFarmerDocument: vi.fn(),
   useFarmerPayoutList: vi.fn(),
@@ -52,6 +53,7 @@ vi.mock('../api/farmerHooks', () => ({
   useFarmerBankAccounts: hooks.useFarmerBankAccounts,
   useFarmerDocuments: hooks.useFarmerDocuments,
   useFarmerRating: hooks.useFarmerRating,
+  useFarmerSoil: hooks.useFarmerSoil,
   useFarmerSubscription: hooks.useFarmerSubscription,
   useVerifyFarmerDocument: hooks.useVerifyFarmerDocument,
 }));
@@ -206,6 +208,7 @@ beforeEach(() => {
   hooks.useFarmerBankAccounts.mockReturnValue({ ...IDLE, destinations: [] });
   hooks.useFarmerDocuments.mockReturnValue({ ...IDLE, documents: [] });
   hooks.useFarmerRating.mockReturnValue({ ...IDLE, rating: undefined });
+  hooks.useFarmerSoil.mockReturnValue({ ...IDLE, plots: undefined });
   hooks.useFarmerSubscription.mockReturnValue({ ...IDLE, subscription: undefined });
   hooks.useVerifyFarmerDocument.mockReturnValue({ run: vi.fn(), isPending: false, error: null });
   hooks.useFarmerPayoutList.mockReturnValue(LIST_IDLE);

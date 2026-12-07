@@ -39,6 +39,8 @@ export interface PayoutRow {
   rejection_reason?: string | null;
   intimated_at?: Date | null;
   paid_at: Date | null;
+  bank_reference?: string | null;
+  paid_by?: string | null;
   remarks: string | null;
   created_at: Date;
   updated_at: Date | null;
@@ -136,6 +138,16 @@ export interface PayoutRepo {
       paidAt?: Date;
     },
   ): Promise<void>;
+
+  /**
+   * BR-250: APPROVED -> PAID with the bank reference. The `status = 'APPROVED'`
+   * guard repeats the service's check at the database so a row that moved on
+   * since it was read is never overwritten; false when nothing was updated.
+   */
+  markPayoutPaid(
+    db: Executor,
+    params: { payoutId: string; bankReference: string; paidAt: Date; paidBy: string },
+  ): Promise<boolean>;
 
   isFarmerBlockedOrInactive?(db: Executor, farmerId: string): Promise<boolean>;
 
@@ -431,7 +443,8 @@ export const payoutsRepo: PayoutRepo = {
          p.requires_dual_approval, p.initiated_by, p.released_by,
          p.released_at, p.gateway_payout_id, p.failure_reason,
          p.rejected_by, p.rejected_at, p.rejection_reason, p.intimated_at,
-         p.paid_at, null::text AS remarks, p.created_at, p.updated_at
+         p.paid_at, p.bank_reference, p.paid_by,
+         null::text AS remarks, p.created_at, p.updated_at
        FROM payouts p
        JOIN farmers f ON f.id = p.farmer_id
        JOIN users u   ON u.id = f.user_id
@@ -486,6 +499,20 @@ export const payoutsRepo: PayoutRepo = {
         params.paidAt ?? null,
       ],
     );
+  },
+
+  async markPayoutPaid(db, params) {
+    const res = await db.query(
+      `UPDATE payouts SET
+         status = 'PAID',
+         bank_reference = $2,
+         paid_at = $3,
+         paid_by = $4,
+         updated_at = now()
+       WHERE id = $1 AND status = 'APPROVED'`,
+      [params.payoutId, params.bankReference, params.paidAt, params.paidBy],
+    );
+    return (res.rowCount ?? 0) === 1;
   },
 
   async isFarmerBlockedOrInactive(db, farmerId) {

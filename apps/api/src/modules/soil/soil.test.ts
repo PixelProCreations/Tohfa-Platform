@@ -44,7 +44,9 @@ import {
   createSoilAmendmentBody,
   createSoilMoistureBody,
   createSoilTestBody,
+  exportSoilReportQuery,
   putCropRotationBody,
+  updateSoilAmendmentBody,
 } from './soil.schema.js';
 import { IDS, aScope, databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
 
@@ -132,6 +134,12 @@ interface FakeRepoOptions {
   ownedPlots?: OwnedPlotArgs[];
   /** uploadId -> owning userId (or null for an owner-less upload); absent key = does not exist. */
   uploads?: Map<string, string | null>;
+  /**
+   * uploadId -> storage key. The key's first segment is the purpose it was
+   * signed for (uploads.schema.ts#uploadPurposeOfStorageKey). Absent = a
+   * SOIL_TEST_REPORT upload, the only purpose a lab report may carry.
+   */
+  uploadStorageKeys?: Map<string, string>;
   bands?: Record<SoilMetricKey, ClassificationBands>;
   soilTests?: SoilTestRecord[];
   soilAmendments?: SoilAmendment[];
@@ -155,6 +163,7 @@ interface RepoCalls {
 function fakeRepo(options: FakeRepoOptions = {}): { repo: SoilRepo; calls: RepoCalls } {
   const ownedPlots = options.ownedPlots ?? [{ farmerId: FARMER_A, farmId: FARM_A, plotId: PLOT_A }];
   const uploads = options.uploads ?? new Map<string, string | null>();
+  const uploadStorageKeys = options.uploadStorageKeys ?? new Map<string, string>();
   const bands = options.bands ?? BANDS;
   const soilTests = new Map(options.soilTests?.map((r) => [r.id, r]) ?? []);
   const soilAmendments = new Map(options.soilAmendments?.map((r) => [r.id, r]) ?? []);
@@ -212,9 +221,17 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: SoilRepo; calls: RepoC
       }));
     },
 
-    async findUploadOwner(_db, uploadId) {
+    async findFarmSummaryById(_db, farmId) {
+      const match = ownedPlots.find((p) => p.farmId === farmId);
+      return match ? this.findOwnedFarmSummary(_db, farmId, match.farmerId) : null;
+    },
+
+    async findUpload(_db, uploadId) {
       if (!uploads.has(uploadId)) return undefined;
-      return uploads.get(uploadId) ?? null;
+      return {
+        uploadedBy: uploads.get(uploadId) ?? null,
+        storageKey: uploadStorageKeys.get(uploadId) ?? `soil_test_report/${uploadId}.pdf`,
+      };
     },
 
     async getClassificationBands() {
@@ -430,6 +447,73 @@ describe('soil.schema validation', () => {
     });
     expect(result.success).toBe(false);
   });
+
+  // A value the column cannot store must be a 422 from validate(), not a raw
+  // Postgres "numeric field overflow" 500. Limits are the column types in
+  // db/migrations/0021_soil_management.sql.
+  it('createSoilTestBody rejects readings larger than their DB column can store', () => {
+    const base = { testDate: '2026-04-01', nextDueDate: '2026-10-01', organicCarbonPct: 0.6, ph: 6.8, ecDsPerM: 0.5 };
+    // ec_ds_per_m numeric(5,2)
+    expect(createSoilTestBody.safeParse({ ...base, ecDsPerM: 999.99 }).success).toBe(true);
+    expect(createSoilTestBody.safeParse({ ...base, ecDsPerM: 1000 }).success).toBe(false);
+    // nitrogen/phosphorus/potassium numeric(6,2)
+    for (const key of ['nitrogenKgPerHa', 'phosphorusKgPerHa', 'potassiumKgPerHa']) {
+      expect(createSoilTestBody.safeParse({ ...base, [key]: 9999.99 }).success, key).toBe(true);
+      expect(createSoilTestBody.safeParse({ ...base, [key]: 10000 }).success, key).toBe(false);
+    }
+    // tds_ppm integer
+    expect(createSoilTestBody.safeParse({ ...base, tdsPpm: 2147483647 }).success).toBe(true);
+    expect(createSoilTestBody.safeParse({ ...base, tdsPpm: 2147483648 }).success).toBe(false);
+  });
+
+  it('soil amendment bodies reject a quantity larger than numeric(8,2) can store', () => {
+    const base = { amendmentType: 'Compost', appliedDate: '2026-04-01' };
+    expect(createSoilAmendmentBody.safeParse({ ...base, quantityKg: 999999.99 }).success).toBe(true);
+    expect(createSoilAmendmentBody.safeParse({ ...base, quantityKg: 1000000 }).success).toBe(false);
+    expect(updateSoilAmendmentBody.safeParse({ quantityKg: 999999.99 }).success).toBe(true);
+    expect(updateSoilAmendmentBody.safeParse({ quantityKg: 1000000 }).success).toBe(false);
+  });
+
+  it('putCropRotationBody rejects a sequenceOrder larger than an integer column can store', () => {
+    const entry = { cropName: 'Carrot', status: 'CURRENT' };
+    expect(putCropRotationBody.safeParse({ sequence: [{ ...entry, sequenceOrder: 2147483647 }] }).success).toBe(true);
+    expect(putCropRotationBody.safeParse({ sequence: [{ ...entry, sequenceOrder: 2147483648 }] }).success).toBe(false);
+  });
+
+  it('every DATE field rejects a calendar-impossible date (2026-02-30, 2026-02-29, 2026-04-31, 0000-01-01) and accepts a leap day', () => {
+    const impossible = ['2026-02-30', '2026-02-29', '2026-04-31', '2026-13-01', '0000-01-01'];
+    const soilTest = { testDate: '2026-04-01', nextDueDate: '2026-10-01', organicCarbonPct: 0.6, ph: 6.8, ecDsPerM: 0.5 };
+    const amendment = { amendmentType: 'Compost', quantityKg: 10, appliedDate: '2026-04-01' };
+    const entry = { sequenceOrder: 1, cropName: 'Carrot', status: 'CURRENT' };
+    const window = { coverCropType: 'Sunn hemp', windowStart: '2026-01-01', windowEnd: '2026-12-31' };
+
+    const cases: Array<[string, (date: string) => boolean]> = [
+      ['testDate', (d) => createSoilTestBody.safeParse({ ...soilTest, testDate: d }).success],
+      ['nextDueDate', (d) => createSoilTestBody.safeParse({ ...soilTest, nextDueDate: d }).success],
+      ['appliedDate (create)', (d) => createSoilAmendmentBody.safeParse({ ...amendment, appliedDate: d }).success],
+      ['appliedDate (update)', (d) => updateSoilAmendmentBody.safeParse({ appliedDate: d }).success],
+      ['plannedDate', (d) => putCropRotationBody.safeParse({ sequence: [{ ...entry, plannedDate: d }] }).success],
+      ['windowStart', (d) => createCoverCropWindowBody.safeParse({ ...window, windowStart: d, windowEnd: '2030-01-01' }).success],
+      ['windowEnd', (d) => createCoverCropWindowBody.safeParse({ ...window, windowStart: '0001-01-01', windowEnd: d }).success],
+    ];
+    for (const [field, parses] of cases) {
+      for (const date of impossible) expect(parses(date), `${field}=${date}`).toBe(false);
+      expect(parses('2028-02-29'), `${field}=2028-02-29`).toBe(true);
+    }
+  });
+
+  it('observedAt / loggedAt reject a timestamp in year 0000, which Postgres cannot store', () => {
+    expect(createSoilMoistureBody.safeParse({ level: 'Dry', observedAt: '0000-01-01T00:00:00Z' }).success).toBe(false);
+    expect(createErosionNoteBody.safeParse({ riskLevel: 'Low Risk', loggedAt: '0000-01-01T00:00:00Z' }).success).toBe(false);
+    expect(createSoilMoistureBody.safeParse({ level: 'Dry', observedAt: '2026-04-01T06:00:00Z' }).success).toBe(true);
+  });
+
+  it('exportSoilReportQuery parses redirect as a real boolean: "false" is false, not true', () => {
+    expect(exportSoilReportQuery.parse({ redirect: 'false' }).redirect).toBe(false);
+    expect(exportSoilReportQuery.parse({ redirect: 'true' }).redirect).toBe(true);
+    expect(exportSoilReportQuery.parse({}).redirect).toBeUndefined();
+    expect(exportSoilReportQuery.safeParse({ redirect: 'yes' }).success).toBe(false);
+  });
 });
 
 // ---------------------------------------------------------------------------
@@ -602,6 +686,52 @@ describe('soil tests', () => {
 
     const record = await svc.createSoilTest(farmerScope(), FARM_A, PLOT_A, body);
     expect(record.labReportUploadId).toBe(uploadId);
+  });
+
+  it('BR-36: rejects the caller\'s own upload when it was signed for a purpose other than SOIL_TEST_REPORT', async () => {
+    for (const storageKey of ['profile_photo/abc.jpg', 'listing_photo/abc.jpg', 'worker_id_proof/abc.pdf', 'no-purpose-prefix.pdf']) {
+      const uploadId = newId();
+      const { svc, calls } = service({
+        uploads: new Map([[uploadId, USER_A]]),
+        uploadStorageKeys: new Map([[uploadId, storageKey]]),
+      });
+      const body = createSoilTestBody.parse({
+        testDate: '2026-04-01',
+        nextDueDate: '2026-10-01',
+        organicCarbonPct: 0.6,
+        ph: 6.8,
+        ecDsPerM: 0.5,
+        labReportUploadId: uploadId,
+      });
+
+      const error = await svc.createSoilTest(farmerScope(), FARM_A, PLOT_A, body).catch((e: unknown) => e);
+      expect(error, storageKey).toBeInstanceOf(AppError);
+      expect((error as AppError).code, storageKey).toBe('VALIDATION_FAILED');
+      expect((error as AppError).status, storageKey).toBe(422);
+      expect(calls.insertSoilTest, storageKey).toHaveLength(0);
+    }
+  });
+
+  it('BR-36: an upload owned by someone else is rejected for ownership before its purpose is considered', async () => {
+    const uploadId = newId();
+    const { svc, calls } = service({
+      uploads: new Map([[uploadId, newId()]]),
+      uploadStorageKeys: new Map([[uploadId, 'profile_photo/abc.jpg']]),
+    });
+    const body = createSoilTestBody.parse({
+      testDate: '2026-04-01',
+      nextDueDate: '2026-10-01',
+      organicCarbonPct: 0.6,
+      ph: 6.8,
+      ecDsPerM: 0.5,
+      labReportUploadId: uploadId,
+    });
+
+    const error = await svc.createSoilTest(farmerScope(), FARM_A, PLOT_A, body).catch((e: unknown) => e);
+    // Same answer as a non-existent upload's sibling case: the detail must not
+    // reveal what someone else's upload was signed for.
+    expect((error as AppError).detail).toBe('labReportUploadId does not reference an upload you own.');
+    expect(calls.insertSoilTest).toHaveLength(0);
   });
 
   it('getSoilTest 404s for a test id that exists on a different plot', async () => {
@@ -877,6 +1007,21 @@ describe('crop rotation + cover crop windows', () => {
       expect(pdfBuffer.length).toBeGreaterThan(1000);
       expect(pdfBuffer.toString('utf8', 0, 5)).toContain('%PDF');
     });
+
+    it('BR-36: a bearer export by a farmer for another farmer\'s farm 404s', async () => {
+      const { svc } = service({ ownedPlots: [{ farmerId: FARMER_B, farmId: FARM_A, plotId: PLOT_A }] });
+      await expect(svc.exportSoilReportPdf(farmerScope(), FARM_A, { period: 'All time' })).rejects.toMatchObject({
+        code: 'NOT_FOUND',
+        status: 404,
+      });
+    });
+
+    it('BR-36: a bearer scope with no farmerId cannot fall through to the unscoped farm lookup', async () => {
+      const { svc } = service();
+      await expect(
+        svc.exportSoilReportPdf(farmerScopeWithoutFarmerId(), FARM_A, { period: 'All time' }),
+      ).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
+    });
   });
 });
 
@@ -1006,4 +1151,108 @@ describeIfDatabase('soilService (integration against PostgreSQL)', () => {
       client.release();
     }
   });
+
+  // `pg` parses a bare DATE column into a JS Date at the host's LOCAL midnight;
+  // east of Greenwich (IST) toISOString() of that is the previous day. Mirrors
+  // pricing.test.ts's "Calendar dates round-trip as written" block.
+  it.each(['UTC', 'Asia/Kolkata', 'America/Los_Angeles'])(
+    'every soil calendar date round-trips through Postgres unchanged under TZ=%s',
+    async (tz) => {
+      const ready = await Promise.all(
+        ['plots', 'soil_test_records', 'soil_amendments', 'crop_rotation_entries', 'cover_crop_windows'].map(databaseReady),
+      );
+      if (ready.some((r) => !r)) {
+        console.warn('[skip] soil diary tables not reachable');
+        return;
+      }
+      const savedTz = process.env['TZ'];
+      process.env['TZ'] = tz;
+      const { pool } = await import('../../db/pool.js');
+      const client = await pool.connect();
+      try {
+        await client.query('BEGIN');
+        const userId = newId();
+        await client.query(
+          `INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'TZ Test Farmer', 'FARMER', 'ACTIVE')`,
+          [userId, `+9197${Math.floor(10000000 + Math.random() * 89999999)}`],
+        );
+        const farmerId = newId();
+        await client.query(`INSERT INTO farmers (id, user_id, tohfa_farmer_id) VALUES ($1, $2, $3)`, [
+          farmerId,
+          userId,
+          `TOHFA-TZ-${farmerId.slice(0, 8)}`,
+        ]);
+        const farmId = newId();
+        await client.query(
+          `INSERT INTO farms (id, farmer_id, name, district) VALUES ($1, $2, 'TZ Farm', 'The Nilgiris')`,
+          [farmId, farmerId],
+        );
+        const plotId = newId();
+        await client.query(`INSERT INTO plots (id, farm_id, name) VALUES ($1, $2, 'Zone A')`, [plotId, farmId]);
+        // test fixture only, rolled back (see the BR-40 note in the test above).
+        for (const key of Object.values(SOIL_CLASSIFICATION_CONFIG_KEYS)) {
+          await client.query(
+            `INSERT INTO system_config (key, value, data_type, description)
+             VALUES ($1, $2::jsonb, 'json', 'test fixture only (BR-40), rolled back')
+             ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+            [key, JSON.stringify({ low: 1, high: 2, belowLabel: 'B', insideLabel: 'I', aboveLabel: 'A' })],
+          );
+        }
+
+        const scope = farmerScope({ farmerId, userId });
+        const svc = createSoilService({ db: client, runTx: async (fn) => fn(client) });
+
+        const created = await svc.createSoilTest(
+          scope,
+          farmId,
+          plotId,
+          createSoilTestBody.parse({
+            testDate: '2026-04-01',
+            nextDueDate: '2026-10-01',
+            organicCarbonPct: 0.6,
+            ph: 6.8,
+            ecDsPerM: 0.5,
+          }),
+        );
+        expect([created.testDate, created.nextDueDate]).toEqual(['2026-04-01', '2026-10-01']);
+        const [listed] = await svc.listSoilTests(scope, farmId, plotId);
+        expect([listed?.testDate, listed?.nextDueDate]).toEqual(['2026-04-01', '2026-10-01']);
+        const summary = await svc.getSoilHealthSummary(scope, farmId, plotId);
+        expect(summary.ph.chartPoints.map((p) => p.month)).toEqual(['2026-04']);
+
+        const amendment = await svc.createSoilAmendment(
+          scope,
+          farmId,
+          plotId,
+          createSoilAmendmentBody.parse({ amendmentType: 'Lime', quantityKg: 20, appliedDate: '2026-04-01' }),
+        );
+        expect(amendment.appliedDate).toBe('2026-04-01');
+        expect((await svc.listSoilAmendments(scope, farmId, plotId))[0]?.appliedDate).toBe('2026-04-01');
+
+        await svc.putCropRotation(
+          scope,
+          farmId,
+          plotId,
+          putCropRotationBody.parse({
+            sequence: [{ sequenceOrder: 1, cropName: 'Carrot', plannedDate: '2026-05-15', status: 'CURRENT' }],
+          }),
+        );
+        const window = await svc.createCoverCropWindow(
+          scope,
+          farmId,
+          plotId,
+          createCoverCropWindowBody.parse({ coverCropType: 'Sunn hemp', windowStart: '2026-06-01', windowEnd: '2026-07-01' }),
+        );
+        expect([window.windowStart, window.windowEnd]).toEqual(['2026-06-01', '2026-07-01']);
+        const plan = await svc.getCropRotation(scope, farmId, plotId);
+        expect(plan.sequence[0]?.plannedDate).toBe('2026-05-15');
+        expect([plan.coverCropWindow?.windowStart, plan.coverCropWindow?.windowEnd]).toEqual(['2026-06-01', '2026-07-01']);
+      } finally {
+        await client.query('ROLLBACK');
+        client.release();
+        if (savedTz === undefined) delete process.env['TZ'];
+        else process.env['TZ'] = savedTz;
+      }
+    },
+  );
 });

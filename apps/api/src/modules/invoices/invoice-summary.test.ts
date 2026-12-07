@@ -25,7 +25,8 @@ import { invoiceSummaryResponse } from './invoices.schema.js';
 import { createInvoicesService } from './invoices.service.js';
 
 const STATUSES = ['DRAFT', 'ISSUED', 'CANCELLED', 'CREDIT_NOTED'];
-const TYPES = ['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION'];
+// CREDIT_NOTE: BR-252 (migration 0220); every InvoiceType has a tile, in enum order.
+const TYPES = ['SALE_RETAIL', 'SALE_B2B', 'PURCHASE_FARMER', 'PAYOUT', 'SUBSCRIPTION', 'CREDIT_NOTE'];
 
 // ===========================================================================
 // 1. Service (fake repo)

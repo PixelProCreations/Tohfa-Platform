@@ -75,6 +75,10 @@ describeIfDatabase('Orders Integration Tests (BR-17, BR-21, BR-15, BR-22)', () =
   let batchId: string;
   let allocationId: string;
   let addressId: string;
+  // BR-16 / BR-251: the farm identity the invoice must never show, hoisted for the invoice tests.
+  let farmerUserId: string;
+  let farmerId: string;
+  let rand: number;
 
   beforeAll(async () => {
     ready = await databaseReady('orders');
@@ -87,10 +91,10 @@ describeIfDatabase('Orders Integration Tests (BR-17, BR-21, BR-15, BR-22)', () =
     adminUserId = newId();
     warehouseId = newId();
     addressId = newId();
-    const farmerUserId = newId();
-    const farmerId = newId();
+    farmerUserId = newId();
+    farmerId = newId();
 
-    const rand = Math.floor(100000 + Math.random() * 900000);
+    rand = Math.floor(100000 + Math.random() * 900000);
     const m1 = `+919811${rand}`;
     const m2 = `+919822${rand}`;
     const m3 = `+919833${rand}`;
@@ -552,6 +556,118 @@ describeIfDatabase('Orders Integration Tests (BR-17, BR-21, BR-15, BR-22)', () =
       });
 
     expect(res.status).toBe(403);
+  });
+
+  it('BR-251: online checkout issues exactly one SALE_RETAIL invoice (R series) in the same transaction; its total is the order total and a replay issues no second invoice', async () => {
+    if (!ready) return;
+    await request(app)
+      .post('/v1/cart/items')
+      .set('Authorization', `Bearer ${customerToken2}`)
+      .send({ productId: cropId, grade: 'GRADE_1', qtyKg: '1.000', warehouseId });
+    const key = `chk-invoice-${newId()}`;
+    const body = { fulfillmentType: 'PICKUP', warehouseId, paymentMethod: 'WALLET' };
+    const placed = await request(app).post('/v1/orders').set('Authorization', `Bearer ${customerToken2}`).set('idempotency-key', key).send(body);
+    expect(placed.status).toBe(201);
+    const replay = await request(app).post('/v1/orders').set('Authorization', `Bearer ${customerToken2}`).set('idempotency-key', key).send(body);
+    expect(replay.body.id).toBe(placed.body.id);
+
+    const invoices = await pool.query<{
+      id: string; invoice_number: string; invoice_type: string; status: string; total_amount: string;
+      customer_id: string; farmer_id: string | null; payment_wallet_txn_id: string | null; idempotency_key: string;
+    }>(
+      `SELECT id, invoice_number, invoice_type::text AS invoice_type, status, total_amount::text AS total_amount,
+              customer_id, farmer_id, payment_wallet_txn_id, idempotency_key
+         FROM invoices WHERE order_id = $1`,
+      [placed.body.id],
+    );
+    expect(invoices.rows).toHaveLength(1);
+    const inv = invoices.rows[0]!;
+    expect(inv).toMatchObject({
+      invoice_type: 'SALE_RETAIL',
+      status: 'ISSUED',
+      total_amount: placed.body.totalAmount,
+      customer_id: customerId2,
+      farmer_id: null,
+      idempotency_key: `order-invoice:${placed.body.id}`,
+    });
+    expect(inv.invoice_number).toMatch(/^TOH\/\d{4}-\d{2}\/R\/\d{6,}$/);
+    // Payment reference: the wallet debit this checkout wrote.
+    const debit = await pool.query<{ id: string }>(`SELECT id FROM wallet_transactions WHERE idempotency_key = $1`, [`order_debit_${key}`]);
+    expect(inv.payment_wallet_txn_id).toBe(debit.rows[0]!.id);
+    const lines = await pool.query<{ description: string; qty: string; total: string }>(
+      `SELECT description, qty::text AS qty, total::text AS total FROM invoice_lines WHERE invoice_id = $1 ORDER BY line_no`,
+      [inv.id],
+    );
+    expect(lines.rows).toEqual([{ description: `Order Potato ${rand} - Grade 1`, qty: '1.000', total: '100.00' }]);
+  });
+
+  it('BR-251: a home-delivery order invoices the delivery fee as its own line and bills the customer at their own delivery address', async () => {
+    if (!ready) return;
+    const order = await pool.query<{ id: string; total_amount: string; delivery_fee: string }>(
+      `SELECT id, total_amount::text AS total_amount, delivery_fee::text AS delivery_fee FROM orders
+        WHERE customer_id = $1 AND fulfilment_type = 'DELIVERY' ORDER BY placed_at DESC LIMIT 1`,
+      [customerId2],
+    );
+    const o = order.rows[0]!;
+    expect(o.delivery_fee).toBe('40.00');
+    const inv = await pool.query<{ id: string; total_amount: string; bill_to: string }>(
+      `SELECT id, total_amount::text AS total_amount, bill_to FROM invoices WHERE order_id = $1`,
+      [o.id],
+    );
+    expect(inv.rows).toHaveLength(1);
+    expect(inv.rows[0]!.total_amount).toBe(o.total_amount);
+    // customer_addresses.state defaults to 'Tamil Nadu'.
+    expect(inv.rows[0]!.bill_to).toBe('Customer Order Two, 10 Fernhill Road, Ooty, Tamil Nadu 643004');
+    const lines = await pool.query<{ description: string; total: string }>(
+      `SELECT description, total::text AS total FROM invoice_lines WHERE invoice_id = $1 ORDER BY line_no`,
+      [inv.rows[0]!.id],
+    );
+    expect(lines.rows.map((l) => l.description)).toEqual([`Order Potato ${rand} - Grade 1`, 'Delivery fee']);
+    expect(lines.rows[1]!.total).toBe('40.00');
+  });
+
+  it('BR-16: the customer reads their checkout invoice (detail, lines and PDF) with TOHFA as seller and no farm identity; another customer gets 404', async () => {
+    if (!ready) return;
+    const { pdfText } = await import('../../test/pdfText.js');
+    const ids = await pool.query<{ id: string; invoice_number: string }>(
+      `SELECT i.id, i.invoice_number FROM invoices i JOIN orders o ON o.id = i.order_id WHERE o.customer_id = $1`,
+      [customerId2],
+    );
+    expect(ids.rows.length).toBeGreaterThanOrEqual(2);
+    // Everything that identifies the farm behind the stock (the batch's source farmer).
+    const forbidden = [farmerId, farmerUserId, 'Farmer Order User', `FARM-ORD-${rand}`, `BATCH-ORD-${rand}`, batchId, `+919844${rand}`];
+    for (const row of ids.rows) {
+      const detail = await request(app).get(`/v1/invoices/${row.id}`).set('Authorization', `Bearer ${customerToken2}`);
+      expect(detail.status).toBe(200);
+      const json = JSON.stringify(detail.body);
+      for (const needle of forbidden) expect(json, `detail of ${row.invoice_number} leaks ${needle}`).not.toContain(needle);
+      expect(json).not.toMatch(/farm|village|gps|fmb|latitude|longitude|batch/i);
+      expect(detail.body.buyerName).toBe('Customer Order Two');
+      expect(Object.keys(detail.body.seller).sort()).toEqual(['address', 'gstin', 'legalName', 'stateCode']);
+
+      const pdf = await request(app)
+        .get(`/v1/invoices/${row.id}/download`)
+        .set('Authorization', `Bearer ${customerToken2}`)
+        .buffer(true)
+        .parse((res, cb) => {
+          const chunks: Buffer[] = [];
+          res.on('data', (c: Buffer) => chunks.push(c));
+          res.on('end', () => cb(null, Buffer.concat(chunks)));
+        });
+      expect(pdf.status).toBe(200);
+      const text = pdfText(pdf.body as Buffer);
+      // Positive control: the decoder sees the PDF's text.
+      expect(text).toContain(row.invoice_number);
+      expect(text).toContain(`Order Potato ${rand}`);
+      expect(text).toContain('TOHFA');
+      for (const needle of forbidden) expect(text, `PDF of ${row.invoice_number} leaks ${needle}`).not.toContain(needle);
+      // No invented seller identity: the old template printed a made-up company and GSTIN.
+      expect(text).not.toContain('33AAAAA0000A1Z5');
+      expect(text).not.toContain('Tohfa Organics Pvt. Ltd.');
+
+      const other = await request(app).get(`/v1/invoices/${row.id}`).set('Authorization', `Bearer ${customerToken1}`);
+      expect(other.status).toBe(404);
+    }
   });
 
   afterAll(async () => {

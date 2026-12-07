@@ -32,7 +32,18 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-svg', () => ({
   default: 'Svg', Circle: 'Circle', Ellipse: 'Ellipse', G: 'G', Line: 'Line', Path: 'Path', Rect: 'Rect', Polyline: 'Polyline', Polygon: 'Polygon',
 }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView', Icon: 'Icon' }));
+const mapUi = vi.hoisted(() => ({ available: false }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  Icon: 'Icon',
+  FarmBoundaryMap: 'FarmBoundaryMap',
+  isFarmMapAvailable: () => mapUi.available,
+  buildThemeForRole: () => ({}),
+  ThemeProvider: 'ThemeProvider',
+  EmptyState: 'EmptyState',
+  SkeletonScreen: 'SkeletonScreen',
+}));
 vi.mock('../components/OverviewDashboardCard', () => ({
   OverviewCardsGrid: ({ children }: { children: React.ReactNode }) => React.createElement('Grid', null, children),
   OverviewDashboardCard: (p: Record<string, unknown>) => React.createElement('Card', p),
@@ -332,7 +343,7 @@ describe('Farm FMB & Zones map', () => {
   it('draws no invented pins and makes no geo-fence claim; lists the real plots', () => {
     hooks.useFarmer.mockReturnValue({
       ...IDLE,
-      farmer: { landLocations: [{ id: 'l', name: 'Hill plot', hasBoundary: false, isPrimary: true, areaAcres: 2, centroid: null, plots: [{ id: 'p1', name: 'Zone North', areaAcres: 1.5, soilType: null, irrigationType: null, sunExposure: null }] }] },
+      farmer: { landLocations: [{ id: 'l', name: 'Hill plot', hasBoundary: false, boundary: null, isPrimary: true, areaAcres: 2, centroid: null, plots: [{ id: 'p1', name: 'Zone North', areaAcres: 1.5, soilType: null, irrigationType: null, sunExposure: null }] }] },
     });
     const root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
     expect(root.findAll((n) => (n.type as unknown) === 'Circle')).toHaveLength(0);
@@ -340,6 +351,45 @@ describe('Farm FMB & Zones map', () => {
     expect(text).not.toMatch(/Geo-fenced|FMB record/);
     expect(text).toContain('Zone North');
     expect(text).toContain(t('wiringFarmers.map.noGeometry'));
+  });
+
+  const RING = [[76.7, 11.4], [76.8, 11.4], [76.8, 11.5], [76.7, 11.4]];
+  const boundaryFarmer = (boundaries: (Record<string, unknown> | null)[]) => ({
+    ...IDLE,
+    farmer: {
+      landLocations: boundaries.map((boundary, i) => ({
+        id: `l${i}`, name: `Loc ${i}`, hasBoundary: boundary !== null, boundary, isPrimary: i === 0, areaAcres: 2, centroid: null, plots: [],
+      })),
+    },
+  });
+
+  it('draws the first boundary as the primary polygon and the rest as labelled read-only overlays', () => {
+    mapUi.available = true;
+    const polygon = { type: 'Polygon', coordinates: [RING] };
+    hooks.useFarmer.mockReturnValue(boundaryFarmer([null, polygon, polygon]));
+    const root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
+    const map = root.findByType('FarmBoundaryMap' as never);
+    expect(map.props.readOnly).toBe(true);
+    expect(map.props.initialPolygon).toEqual(RING);
+    expect(map.props.initialCenter).toEqual([76.75, 11.45]);
+    expect(map.props.readOnlyOverlays).toHaveLength(1);
+    expect(map.props.readOnlyOverlays[0]).toMatchObject({ id: 'l2', label: '3' });
+    expect(allText(root)).not.toContain(t('wiringFarmers.map.noGeometry'));
+  });
+
+  it('falls back to the placeholder when the map SDK is unavailable or the boundary is malformed', () => {
+    mapUi.available = false;
+    hooks.useFarmer.mockReturnValue(boundaryFarmer([{ type: 'Polygon', coordinates: [RING] }]));
+    let root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
+    expect(root.findAll((n) => (n.type as unknown) === 'FarmBoundaryMap')).toHaveLength(0);
+    expect(allText(root)).toContain(t('wiringFarmers.map.unavailable'));
+
+    mapUi.available = true;
+    hooks.useFarmer.mockReturnValue(boundaryFarmer([{ type: 'Polygon', coordinates: [[[76.7, 'x'], [1, 2], [3, 4]]] }]));
+    root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
+    expect(root.findAll((n) => (n.type as unknown) === 'FarmBoundaryMap')).toHaveLength(0);
+    expect(allText(root)).toContain(t('wiringFarmers.map.noGeometry'));
+    mapUi.available = false;
   });
 });
 

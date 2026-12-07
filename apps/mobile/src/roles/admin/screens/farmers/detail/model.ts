@@ -27,6 +27,7 @@ import type {
   FarmerDetailView,
   FarmerDocumentView,
   FarmerRatingView,
+  FarmerSoilPlotView,
   FarmerSubscriptionView,
   FarmerUiStatus,
   PayoutDestinationView,
@@ -53,6 +54,9 @@ export const FARMER_DETAIL_CODES = {
   ratingView: 'farmer.rating.view',
   ratingEdit: 'farmer.rating.edit',
   subscriptionView: 'farmer.subscription.view_tier_limits',
+  certificationView: 'certification.view',
+  certificationVerify: 'certification.mark_verified',
+  soilView: 'farmer.soil.view',
 } as const;
 
 /**
@@ -74,6 +78,10 @@ export interface FarmerDetailAccess {
   canViewRating: boolean;
   canEditRating: boolean;
   canViewSubscription: boolean;
+  canViewCertifications: boolean;
+  canVerifyCertification: boolean;
+  /** BR-248: the Soil tab's read-only plots + latest test. */
+  canViewSoil: boolean;
   /** Plot/soil Verify, Flag, Request correction: DESIGN-ONLY, shown to whoever may view the page. */
   canUseRecordDesignActions: boolean;
 }
@@ -84,6 +92,7 @@ export function farmerDetailAccess(can: Can | undefined): FarmerDetailAccess {
   const viewAnd = (code: string): boolean => canView && has(code);
   const canEdit = viewAnd(FARMER_DETAIL_CODES.edit);
   const canViewDocuments = viewAnd(FARMER_DETAIL_CODES.documentView);
+  const canViewCertifications = viewAnd(FARMER_DETAIL_CODES.certificationView);
   return {
     canView,
     canEdit,
@@ -96,6 +105,9 @@ export function farmerDetailAccess(can: Can | undefined): FarmerDetailAccess {
     canViewRating: viewAnd(FARMER_DETAIL_CODES.ratingView),
     canEditRating: viewAnd(FARMER_DETAIL_CODES.ratingEdit),
     canViewSubscription: viewAnd(FARMER_DETAIL_CODES.subscriptionView),
+    canViewCertifications,
+    canVerifyCertification: canViewCertifications && has(FARMER_DETAIL_CODES.certificationVerify),
+    canViewSoil: viewAnd(FARMER_DETAIL_CODES.soilView),
     canUseRecordDesignActions: canView,
   };
 }
@@ -106,6 +118,7 @@ export interface FarmerDetailFetchIds {
   bankAccounts: string | undefined;
   subscription: string | undefined;
   rating: string | undefined;
+  soil: string | undefined;
 }
 
 /** The id each hook gets; undefined disables that query, so nothing is fetched without the code. */
@@ -117,6 +130,7 @@ export function farmerDetailFetchIds(access: FarmerDetailAccess, farmerId: strin
     bankAccounts: when(access.canViewBankAccounts),
     subscription: when(access.canViewSubscription),
     rating: when(access.canViewRating),
+    soil: when(access.canViewSoil),
   };
 }
 
@@ -161,7 +175,6 @@ export const FARMER_DETAIL_TABS = [
   'Product listing',
   'KYC',
   'Ratings',
-  'Subscription',
   'Audit',
   'Farmer Records',
   'Payout',
@@ -188,7 +201,6 @@ const DETAIL_TAB_LABEL_KEYS: Record<FarmerDetailTab, TranslationKey> = {
   'Product listing': 'farmerDetail.tab.Product listing',
   KYC: 'farmerDetail.tab.KYC',
   Ratings: 'farmerDetail.tab.Ratings',
-  Subscription: 'farmerDetail.tab.Subscription',
   Audit: 'farmerDetail.tab.Audit',
   'Farmer Records': 'wiringFarmers.detailTab.farmerRecords',
   Payout: 'wiringFarmers.detailTab.payout',
@@ -299,8 +311,8 @@ export function personalRows(f: FarmerDetailView): DetailRow[] {
     { label: t('farmerDetail.personal.aadhaar'), value: maskAadhaar(f.aadhaarLast4), locked: true },
     { label: t('farmerDetail.personal.address'), value: addressLabel(f.address) },
     { label: t('farmerDetail.personal.zone'), value: orDash(f.zoneName) },
-    // No API source (farmerTypes: farmingType / farmProfile are null).
-    { label: t('farmerDetail.personal.farmingType'), value: noValue() },
+    // farmProfile has no API source; farmingType is from the farmer's registration.
+    { label: t('farmerDetail.personal.farmingType'), value: orDash(f.farmingType) },
     { label: t('farmerDetail.personal.farmProfile'), value: noValue() },
     { label: t('farmerDetail.personal.registered'), value: dayOrDash(f.registeredAt) },
   ];
@@ -330,6 +342,7 @@ export interface LandLocationCard {
   id: string;
   title: string;
   location: string;
+  coordinates: string;
   meta: string;
   /** No API: always the dash. */
   submitted: string;
@@ -347,12 +360,13 @@ function joinDot(parts: readonly (string | null)[]): string {
   return kept.length === 0 ? noValue() : kept.join(' · ');
 }
 
-/** One card per land location (allow-list: never the centroid or any GPS). */
+/** One card per land location. Admin view: centroid shown as coordinates. */
 export function landLocationCards(f: Pick<FarmerDetailView, 'landLocations'>): LandLocationCard[] {
   return f.landLocations.map((loc) => ({
     id: loc.id,
     title: orDash(loc.name),
     location: joinDot([loc.village, loc.taluk, loc.district]),
+    coordinates: loc.centroid !== null ? `${loc.centroid.lat.toFixed(5)}, ${loc.centroid.lng.toFixed(5)}` : '',
     meta: joinDot([acres(loc.areaAcres), loc.surveyNumber === null ? null : t('farmerDetail.farm.survey', { value: loc.surveyNumber })]),
     submitted: noValue(),
     hasBoundary: loc.hasBoundary,
@@ -365,13 +379,25 @@ export function landLocationCards(f: Pick<FarmerDetailView, 'landLocations'>): L
   }));
 }
 
-/** The soil types the plots carry (the soil records themselves are teammate-owned, no API here). */
-export function soilTypesLabel(f: Pick<FarmerDetailView, 'landLocations'>): string {
-  const types = new Set<string>();
-  for (const loc of f.landLocations) {
-    for (const p of loc.plots) if (p.soilType !== null && p.soilType.trim() !== '') types.add(p.soilType.trim());
-  }
-  return types.size === 0 ? noValue() : [...types].join(', ');
+/** One design Soil card, filled for one plot (BR-248). */
+export interface SoilCard {
+  key: string;
+  title: string;
+  sampleDate: string;
+  soilType: string;
+  /** The signed lab report link; null hides "View report". */
+  reportUrl: string | null;
+}
+
+/** The design card repeated per plot: a never-tested plot shows the dash for its sample date (BR-248c). */
+export function soilCards(plots: readonly FarmerSoilPlotView[]): SoilCard[] {
+  return plots.map((p) => ({
+    key: p.plotId,
+    title: orDash(p.plotName),
+    sampleDate: dayOrDash(p.sampleDate),
+    soilType: orDash(p.soilType),
+    reportUrl: p.reportUrl,
+  }));
 }
 
 // ---------------------------------------------------------------------------
@@ -384,6 +410,7 @@ export interface DocumentRow {
   status: string;
   tone: AdminTone;
   canVerify: boolean;
+  readUrl: string | null;
 }
 
 const DOC_TONE: Readonly<Record<FarmerDocumentView['verificationStatus'], AdminTone>> = {
@@ -405,6 +432,7 @@ export function documentRows(docs: readonly FarmerDocumentView[], access: Farmer
     status: t(`farmerDetail.kyc.status.${d.verificationStatus}`),
     tone: DOC_TONE[d.verificationStatus],
     canVerify: access.canVerifyDocuments && d.verificationStatus === 'UNVERIFIED',
+    readUrl: d.readUrl,
   }));
 }
 
