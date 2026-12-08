@@ -5008,6 +5008,34 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-250e` A cart add for a crop with no ONLINE stock is refused (409 `STOCK_UNAVAILABLE`) and reserves nothing.
 - `BR-250f` (app) `isPurchasable` is false for `RESTOCKING_SOON` (and for coming-soon / unsalable / zero stock); the label key is the restocking-soon string; sort puts `IN_STOCK` first.
 
+---
+
+### BR-251 — A FARMER + CUSTOMER account switches between the farmer and customer app; a session keeps the role it was issued for
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 ("Switch account" in farmer and customer Settings; login through the farmer or customer entry must open that side). Extends BR-135 (one account may hold FARMER + CUSTOMER), BR-16 (customer side is farm-anonymous), BR-153 (customer OTP sign-in) |
+| **Status** | DERIVED — awaiting owner sign-off (endpoint, permission, error code, refresh binding) |
+| **Layer** | Server: `apps/api/src/modules/auth/` (`POST /auth/switch-role`, `authService.switchRole`, refresh/login/OAuth/customer-OTP role binding via the signed refresh-token `roleCode` claim in `apps/api/src/auth/jwt.ts`); `docs/rbac.json` `auth.session.switch_role_own`. Mobile: `apps/mobile/src/shell/auth/switchAccount.ts`, farmer `SettingsScreen`, customer `CustomerAccountSettingsScreen`, routing in `roles/farmer/App.tsx` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. `POST /auth/switch-role { roleCode: FARMER | CUSTOMER }` requires a signed-in session whose role holds `auth.session.switch_role_own` (FARMER, CUSTOMER) and whose session row is live. The account must hold `roleCode`: a live `user_roles` row (an account with no role rows falls back to its `user_type`, as sign-in always did), and for FARMER also a live `farmers` row. Otherwise 403 `ROLE_NOT_HELD` and nothing changes. The client's request only selects; it never grants.
+2. On success, in one transaction: a new session and token pair carrying `roleCode` alone (CUSTOMER: `customerId`, never a `farmerId`; FARMER: `farmerId`, no `customerId`), the calling session and its whole refresh-token family revoked (`ROLE_SWITCHED`), and one `auth.session.switch_role` audit row (`after.roleCode`, `after.fromRoles`). Rate-limited like the other auth endpoints.
+3. A session narrowed to one role keeps it across `POST /auth/refresh`: a password or OAuth login completed with `roleCode`, the BR-153 customer OTP sign-in (always CUSTOMER) and a switch put the role in the signed refresh token, and refresh re-reads the roles and issues only that one (401 if it is no longer held). Sessions that were not narrowed refresh exactly as before. A login `roleCode` is honoured only for a role the account holds (a role-row set that lacks it is no longer rescued by `user_type`).
+4. Mobile: the "Switch account" Settings row is shown only when the account's `/auth/me` roles include both FARMER and CUSTOMER. Switching stores the new tokens, remembers the new side as the entry role (so a cold start reopens it), drops every cached query and per-account store of the old side, and opens the other app's home. Staff/admin sessions are unaffected.
+
+**Failure mode if unenforced.** A customer-entry session silently refreshes into FARMER + CUSTOMER with a `farmerId` (observed before this rule), so the "side" chosen at sign-in is only a client-side convention; a client-side switch would have to re-ask for credentials or trust the client's claimed role; farmer data cached in the farmer app could render in the customer app.
+
+**Test contract.** `apps/api/src/modules/auth/switchRole.test.ts`; `apps/api/src/rbac/rbac.test.ts` (`auth.session.switch_role_own` rows); app side `apps/mobile/src/shell/auth/switchAccount.test.ts`.
+- `BR-251` No token is 401; a staff session is 403 `FORBIDDEN`; a `roleCode` other than FARMER/CUSTOMER is 422 and issues nothing.
+- `BR-251a` CUSTOMER -> FARMER issues FARMER only with the `farmerId` and no `customerId`; FARMER -> CUSTOMER issues CUSTOMER only with the `customerId` and no `farmerId`.
+- `BR-251b` The switched-from refresh token is refused (401), its session is revoked `ROLE_SWITCHED`, and the new refresh token works.
+- `BR-251c` A role not held, or FARMER without a live farmers row, is 403 `ROLE_NOT_HELD` and the calling session stays usable.
+- `BR-251d` Refresh keeps the bound role: after a switch, after a login with `roleCode`, and after a customer OTP sign-in of a FARMER + CUSTOMER account.
+- `BR-251e` One `auth.session.switch_role` audit row naming the new role and the previous roles.
+- `BR-251f` (app) `canSwitchAccount` is true only for FARMER + CUSTOMER; `switchTargetFor` gives the other side; the switch stores tokens, remembers the entry, clears caches, and routes to the new side's home; a failed switch changes nothing locally.
+
 ## Open contradictions — DO NOT GUESS
 
 | # | Topic | Requirements v1.0 says | Role & Feature Matrix v1.0 says | Codebase default | Status |

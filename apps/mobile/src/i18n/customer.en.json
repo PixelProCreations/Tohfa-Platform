@@ -7,7 +7,7 @@
   "catalog.card.favorite": "Add {{name}} to wishlist",
   "catalog.card.perKg": "/kg",
   "catalog.card.ratingA11y": "Rated {{rating}} out of 5",
-  "catalog.card.restockingSoon": "Restocking soon",
+  "catalog.card.restockingSoon": "Coming tomorrow",
   "catalog.card.unavailable": "Currently unavailable",
   "catalog.card.unfavorite": "Remove {{name}} from wishlist",
   "catalog.common.loadError": "Couldn't load products. Please try again.",

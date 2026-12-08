@@ -9,6 +9,7 @@ import {
   availabilityLabelKey,
   isPurchasable,
   isRestockingSoon,
+  productCardVisual,
   sortInStockFirst,
 } from '../utils/productAvailability';
 import en from '../../../i18n/customer.en.json';
@@ -81,6 +82,34 @@ describe('BR-250: restocking-soon products in the customer app', () => {
     const list = [restocking('Avocado'), product({ name: 'Leek' }), restocking('Beans'), product({ name: 'Carrot' })];
     expect(sortInStockFirst(list).map((p) => p.name)).toEqual(['Leek', 'Carrot', 'Avocado', 'Beans']);
     expect(list.map((p) => p.name)).toEqual(['Avocado', 'Leek', 'Beans', 'Carrot']);
+  });
+
+  it('BR-250f: a restocking card uses the coming-tomorrow look with the restocking pill, no price and an undimmed photo', () => {
+    const v = productCardVisual(restocking('Beans'));
+    expect(v).toEqual({ tone: 'highlight', badgeKey: 'catalog.card.restockingSoon', showPrice: false, dimImage: false });
+    // The highlight tone is the same one a coming-tomorrow card uses: identical layout, different label.
+    expect(productCardVisual(product({ comingTomorrow: true }))).toEqual({
+      tone: 'highlight',
+      badgeKey: 'catalog.card.comingTomorrow',
+      showPrice: true,
+      dimImage: false,
+    });
+  });
+
+  it('BR-250f: a restocking card never shows a price even if a malformed row carries one', () => {
+    expect(productCardVisual(product({ availability: 'RESTOCKING_SOON' })).showPrice).toBe(false);
+  });
+
+  it('BR-250f: in-stock, off-sale and missing products keep their existing card look', () => {
+    expect(productCardVisual(product())).toEqual({ tone: 'default', badgeKey: null, showPrice: true, dimImage: false });
+    expect(productCardVisual(product({ isUnsalable: true }))).toEqual({ tone: 'greyed', badgeKey: null, showPrice: true, dimImage: true });
+    expect(productCardVisual(product({ isComingSoon: true, comingTomorrow: true }))).toEqual({
+      tone: 'greyed',
+      badgeKey: 'catalog.card.comingTomorrow',
+      showPrice: true,
+      dimImage: true,
+    });
+    expect(productCardVisual(null)).toEqual({ tone: 'greyed', badgeKey: null, showPrice: false, dimImage: true });
   });
 
   it('BR-250f: the restocking strings exist in English and Tamil', () => {

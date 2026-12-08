@@ -27,7 +27,24 @@ export interface CustomerAccountSettingsScreenProps {
   onBack?: () => void;
   /** Called after the account was deleted and the session cleaned up. Falls back to onNavigate('SignOut'). */
   onAccountDeleted?: () => void;
+  /**
+   * BR-251: present only when the account also holds FARMER; the row is hidden
+   * otherwise. Rejects when the server refuses, and this screen shows why.
+   */
+  onSwitchAccount?: (() => Promise<void>) | undefined;
 }
+
+const SwitchAccountSvg = ({ color = customerColors.heading, size = 22 }: { color?: string | undefined; size?: number | undefined }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path
+      d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"
+      stroke={color}
+      strokeWidth={1.8}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+    />
+  </Svg>
+);
 
 // ── SVG ICONS ─────────────────────────────────────────────────────────────────
 
@@ -113,7 +130,18 @@ export const CustomerAccountSettingsScreen: React.FC<CustomerAccountSettingsScre
   onNavigate,
   onBack,
   onAccountDeleted,
+  onSwitchAccount,
 }) => {
+  const [switching, setSwitching] = React.useState(false);
+  const [switchError, setSwitchError] = React.useState<string | null>(null);
+  const handleSwitchAccount = () => {
+    if (onSwitchAccount === undefined || switching) return;
+    setSwitching(true);
+    setSwitchError(null);
+    onSwitchAccount()
+      .catch((err: unknown) => setSwitchError(mapProblem(err).message))
+      .finally(() => setSwitching(false));
+  };
   const [confirmOpen, setConfirmOpen] = React.useState(false);
   const [deleting, setDeleting] = React.useState(false);
   const [deleteError, setDeleteError] = React.useState<string | null>(null);
@@ -200,6 +228,40 @@ export const CustomerAccountSettingsScreen: React.FC<CustomerAccountSettingsScre
           <ChevronRightSvg color={customerColors.heading} size={18} />
         </TouchableOpacity>
         <View style={styles.rowDivider} />
+
+        {/* Switch account (BR-251): only for an account that is also a farmer */}
+        {onSwitchAccount !== undefined ? (
+          <>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={handleSwitchAccount}
+              disabled={switching}
+              style={styles.rowItem}
+              accessibilityRole="button"
+              accessibilityLabel={t('customer.account.settings.switchAccount')}
+              accessibilityState={{ busy: switching, disabled: switching }}
+            >
+              <View style={styles.iconWrap}>
+                <SwitchAccountSvg color={customerColors.heading} size={22} />
+              </View>
+              <View style={styles.textWrap}>
+                <Text style={styles.rowTitle}>{t('customer.account.settings.switchAccount')}</Text>
+                <Text style={styles.rowSubtitle}>
+                  {switching
+                    ? t('customer.account.settings.switchAccountInProgress')
+                    : t('customer.account.settings.switchAccountSub')}
+                </Text>
+                {switchError ? <Text style={styles.switchError}>{switchError}</Text> : null}
+              </View>
+              {switching ? (
+                <ActivityIndicator color={customerColors.heading} />
+              ) : (
+                <ChevronRightSvg color={customerColors.heading} size={18} />
+              )}
+            </TouchableOpacity>
+            <View style={styles.rowDivider} />
+          </>
+        ) : null}
 
         {/* Row 3: Delete account (BR-160) */}
         <TouchableOpacity
@@ -333,6 +395,12 @@ const styles = StyleSheet.create({
   },
   dangerText: {
     color: customerColors.palette.red.brick,
+  },
+  switchError: {
+    fontSize: 12.5,
+    color: customerColors.palette.red.brick,
+    fontFamily: customerFonts.regular,
+    marginTop: customerSpacing.xs,
   },
   modalBackdrop: {
     flex: 1,

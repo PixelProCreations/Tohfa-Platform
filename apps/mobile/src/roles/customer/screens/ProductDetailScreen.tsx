@@ -206,7 +206,13 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
         {topBar}
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           <View style={styles.heroContainer}>
-            {heroUri ? <Image source={{ uri: heroUri }} style={[styles.heroImage, { opacity: 0.6 }]} resizeMode="cover" /> : <View style={styles.heroImage} />}
+            {heroUri ? <Image source={{ uri: heroUri }} style={styles.heroImage} resizeMode="cover" /> : <View style={styles.heroImage} />}
+            {/* Same centred green pill as the catalog card (ProductCard comingTomorrowBadge). */}
+            <View style={styles.restockingHeroOverlay} pointerEvents="none">
+              <View style={styles.restockingHeroPill} testID="detail-restocking-pill">
+                <Text style={styles.restockingHeroPillText}>{t('catalog.card.restockingSoon')}</Text>
+              </View>
+            </View>
           </View>
           <View style={styles.contentPadding}>
             <View style={styles.titleRow}>
@@ -600,6 +606,27 @@ const styles = StyleSheet.create({
   heroImage: {
     width: '100%',
     height: '100%',
+  },
+  restockingHeroOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restockingHeroPill: {
+    backgroundColor: customerColors.legacy.greenDark,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
+    borderRadius: 16,
+    elevation: 4,
+  },
+  restockingHeroPillText: {
+    color: customerColors.white,
+    fontSize: 13,
+    fontFamily: customerFonts.bold,
   },
   organicBadge: {
     position: 'absolute',

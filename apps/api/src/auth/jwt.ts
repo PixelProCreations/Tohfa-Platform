@@ -63,6 +63,16 @@ const refreshPayloadSchema = z.object({
    * existed stay valid until they expire. See `signRefreshToken`.
    */
   nonce: z.string().min(1).optional(),
+  /**
+   * BR-251: the one role this session was issued for, when it was narrowed to
+   * one (a login completed with `roleCode`, the customer OTP sign-in, a role
+   * switch). Refresh re-reads the roles from the database as before, then keeps
+   * only this one, so a session never widens back to every role the account
+   * holds. Signed, so the client cannot change it; absent on sessions that were
+   * never narrowed (and on tokens minted before it existed), which refresh as
+   * they always did.
+   */
+  roleCode: roleAssignmentSchema.shape.code.optional(),
 });
 export type RefreshPayload = z.infer<typeof refreshPayloadSchema>;
 
@@ -91,7 +101,12 @@ export function signRefreshToken(payload: Omit<RefreshPayload, 'typ' | 'nonce'>)
   // in the same second as login (or as the previous refresh) would be byte-identical
   // to the token it replaces and collide on `refresh_tokens.token_hash` (UNIQUE).
   // The nonce makes every issued token, and therefore every stored hash, unique.
-  return sign({ ...payload, typ: 'refresh', nonce: randomUUID() }, config.JWT_REFRESH_TTL);
+  // `roleCode: undefined` is dropped rather than signed as an explicit null.
+  const { roleCode, ...rest } = payload;
+  return sign(
+    { ...rest, ...(roleCode === undefined ? {} : { roleCode }), typ: 'refresh', nonce: randomUUID() },
+    config.JWT_REFRESH_TTL,
+  );
 }
 
 export function signTokenPair(

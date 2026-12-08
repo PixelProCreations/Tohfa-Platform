@@ -7,7 +7,7 @@
   "catalog.card.favorite": "Add {{name}} to wishlist",
   "catalog.card.perKg": "/kg",
   "catalog.card.ratingA11y": "Rated {{rating}} out of 5",
-  "catalog.card.restockingSoon": "விரைவில் மீண்டும் கிடைக்கும்",
+  "catalog.card.restockingSoon": "நாளை கிடைக்கும்",
   "catalog.card.unavailable": "Currently unavailable",
   "catalog.card.unfavorite": "Remove {{name}} from wishlist",
   "catalog.common.loadError": "Couldn't load products. Please try again.",

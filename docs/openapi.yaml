@@ -562,9 +562,14 @@ paths:
       description: |
         Rotates the pair: the presented refresh token is invalidated as the new one is issued,
         so a replayed refresh token is treated as theft and revokes the whole session family.
+
+        A session issued for one role (a login or OAuth login completed with `roleCode`, the
+        customer OTP sign-in, `POST /auth/switch-role`) is refreshed for that role only, never
+        widened to every role the account holds; if the account no longer holds it the refresh
+        is 401 (BR-251).
       security: []
       x-permission: public
-      x-business-rules: []
+      x-business-rules: [BR-251]
       requestBody:
         required: true
         content:
@@ -581,6 +586,56 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/TokenPair' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /auth/switch-role:
+    post:
+      tags: [Auth]
+      operationId: switchRole
+      summary: Switch the signed-in session to another role the account holds
+      description: |
+        BR-251. For an account holding FARMER and CUSTOMER together (BR-135): re-issues the
+        caller's session for `roleCode` without re-entering credentials, so the mobile app can
+        move between the farmer and the customer app.
+
+        The user is taken from the access token only. The role must be held: a live
+        `user_roles` row, and for FARMER also a live `farmers` row; otherwise 403
+        `ROLE_NOT_HELD` and nothing changes. On success a NEW session and token pair are
+        issued carrying `roleCode` alone (a CUSTOMER session never carries a `farmerId`,
+        BR-16), the calling session and its whole refresh-token family are revoked
+        (`revoke_reason = ROLE_SWITCHED`), and an `auth.session.switch_role` audit row is
+        written in the same transaction. The new session stays on `roleCode` across
+        `POST /auth/refresh`. A revoked or expired calling session is 401.
+      x-permission: auth.session.switch_role_own
+      x-business-rules: [BR-251, BR-135, BR-16]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [roleCode]
+              properties:
+                roleCode: { type: string, enum: [FARMER, CUSTOMER] }
+            example:
+              roleCode: CUSTOMER
+      responses:
+        '200':
+          description: Switched. The previous refresh token can no longer be exchanged.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TokenPair' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403':
+          description: |
+            `FORBIDDEN` when the session's role has no `auth.session.switch_role_own` grant (staff
+            roles); `ROLE_NOT_HELD` when the account does not hold `roleCode`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -24931,6 +24986,7 @@ components:
         * `WALKIN_WALLET_NOT_ALLOWED` — a walk-in sale (no customer record) cannot be paid by WALLET (BR-86). HTTP 422.
         * `PAYMENT_PENDING` — the sale UPI payment is not yet confirmed (BR-94). HTTP 409.
         * `PASSWORD_ALREADY_SET` — `POST /auth/me/set-password` only sets a first password and this account already has one (BR-142). HTTP 409.
+        * `ROLE_NOT_HELD` — `POST /auth/switch-role` named a role the signed-in account does not hold; FARMER also needs a live farmers row (BR-251). HTTP 403.
         * `WALLET_TRANSFER_DISABLED` — customer-to-customer wallet transfers are switched off (`system_config.wallet_transfer.enabled`, BR-150). HTTP 403.
         * `WALLET_TRANSFER_LIMIT_EXCEEDED` — a wallet transfer is below the minimum, above the per-transfer maximum, or over the sender's daily maximum (BR-150). HTTP 422.
         * `WALLET_TRANSFER_SELF` — a customer tried to send wallet money to themselves (BR-150). HTTP 422.

@@ -17,7 +17,7 @@ import { catalogQueryKeys, type PackUnit, type Product, type SellableGrade } fro
 import { cartQueryKeys, useAddToCart } from '../api/cart';
 import { mapProblem } from '../api/problem';
 import { clampKg, formatRupees, type Quantity } from '../utils/money';
-import { availabilityLabelKey, isPurchasable } from '../utils/productAvailability';
+import { isPurchasable, productCardVisual } from '../utils/productAvailability';
 import { customerFonts, customerColors } from '../theme';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -171,11 +171,10 @@ export function ProductCard({
   addDisabled = false,
 }: ProductCardProps) {
   const displayName = name ?? product?.name ?? '';
-  const unavailable = product === null;
-  const comingTomorrow = product?.comingTomorrow === true;
-  // BR-250: a restocking-soon crop (admin crop, no stock) is greyed, labelled and never addable.
-  const restockingKey = availabilityLabelKey(product);
-  const greyed = unavailable || restockingKey !== null || product?.isComingSoon === true || product?.isUnsalable === true;
+  // BR-250: a restocking-soon crop (admin crop, no stock) wears the coming-tomorrow look with its
+  // own pill, shows no price and is never addable (isPurchasable is false for it).
+  const visual = productCardVisual(product);
+  const greyed = visual.tone === 'greyed';
   const addBlocked = adding || addDisabled || greyed || !isPurchasable(product);
   const rating = ratingText(product);
   const image = productImageSource(product?.photos);
@@ -192,7 +191,7 @@ export function ProductCard({
         style={[
           styles.card,
           compact && styles.cardCompact,
-          comingTomorrow && styles.cardComingTomorrow,
+          visual.tone === 'highlight' && styles.cardComingTomorrow,
           greyed && styles.cardUnsalable,
         ]}
       >
@@ -219,25 +218,27 @@ export function ProductCard({
 
         <View style={[styles.imageCenter, compact && styles.imageCenterCompact]}>
           {image ? (
-            <Image source={image} style={[compact ? styles.imageCompact : styles.image, greyed && styles.imageGreyed]} resizeMode="contain" />
+            <Image source={image} style={[compact ? styles.imageCompact : styles.image, visual.dimImage && styles.imageGreyed]} resizeMode="contain" />
           ) : (
             <View style={[compact ? styles.imageCompact : styles.image, styles.imagePlaceholder]} />
           )}
-          {restockingKey !== null ? (
-            <View style={[styles.comingTomorrowBadge, styles.restockingBadge]} testID="card-restocking-soon">
-              <Text style={styles.comingTomorrowText}>{t(restockingKey)}</Text>
+          {visual.badgeKey !== null && (
+            <View
+              style={styles.comingTomorrowBadge}
+              testID={visual.badgeKey === 'catalog.card.restockingSoon' ? 'card-restocking-soon' : undefined}
+            >
+              <Text style={styles.comingTomorrowText}>{t(visual.badgeKey)}</Text>
             </View>
-          ) : (
-            comingTomorrow && (
-              <View style={styles.comingTomorrowBadge}>
-                <Text style={styles.comingTomorrowText}>{t('catalog.card.comingTomorrow')}</Text>
-              </View>
-            )
           )}
         </View>
 
-        {restockingKey !== null ? (
-          <Text style={styles.unavailableText}>{t(restockingKey)}</Text>
+        {product && !visual.showPrice ? (
+          // BR-250: same price row as the coming-tomorrow card, minus the price (none is quoted
+          // without stock) and minus the add button.
+          <View style={styles.priceRow}>
+            <View style={styles.spacer} />
+            <Text style={[styles.unitText, compact && styles.smallText]}>{t('catalog.card.perKg')}</Text>
+          </View>
         ) : product ? (
           <View style={styles.priceRow}>
             <Text style={[styles.priceBold, compact && styles.priceBoldCompact]}>{formatRupees(product.pricePerKg)}</Text>
@@ -364,9 +365,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 4,
-  },
-  restockingBadge: {
-    backgroundColor: customerColors.neutral.neutral700,
   },
   comingTomorrowText: {
     color: customerColors.white,

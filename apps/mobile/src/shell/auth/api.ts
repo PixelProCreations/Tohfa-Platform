@@ -184,6 +184,35 @@ export function logout(): Promise<void> {
   return request<void>('/auth/logout', { method: 'POST' });
 }
 
+/** `POST /auth/switch-role` (BR-251) request body. */
+export interface SwitchRoleRequest {
+  roleCode: 'FARMER' | 'CUSTOMER';
+}
+
+/** `POST /auth/switch-role` 200 body: a new token pair for `roleCode` alone. */
+export interface SwitchRoleResponse {
+  accessToken: string;
+  refreshToken: string;
+  tokenType: 'Bearer';
+  expiresIn: number;
+  requiresRoleSelection: false;
+  user: {
+    id: string;
+    fullName: string;
+    userType: string;
+    roles: Array<{ code: string; warehouseId?: string; zoneId?: string }>;
+    preferredLocale: 'en' | 'ta';
+  };
+}
+
+/**
+ * BR-251: re-issue this session for the account's other role. The previous
+ * session is revoked server-side; 403 `ROLE_NOT_HELD` when not held.
+ */
+export function switchRole(body: SwitchRoleRequest): Promise<SwitchRoleResponse> {
+  return request<SwitchRoleResponse>('/auth/switch-role', { method: 'POST', body });
+}
+
 /**
  * BR-39: log in with a token a provider SDK already verified. Never a bypass of
  * mobile+OTP — an identity with no linked account comes back as
