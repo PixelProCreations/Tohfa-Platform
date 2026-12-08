@@ -5,6 +5,7 @@ import {
   catalogRepo,
   type CatalogRepo,
   type RawCatalogProductRow,
+  type RawRestockingRow,
 } from './catalog.repo.js';
 import type {
   BannerView,
@@ -43,6 +44,7 @@ export function serializeProduct(row: RawCatalogProductRow): ProductView {
     categoryId: row.category_id,
     grade: row.grade,
     pricePerKg: price,
+    availability: 'IN_STOCK',
     availableQty: Number(row.available_qty).toFixed(3),
     unit: 'kg',
     photos,
@@ -73,10 +75,11 @@ export function serializeVariants(rows: RawCatalogProductRow[]): ProductVariantV
   const byGrade = new Map<string, ProductVariantView>();
   for (const row of rows) {
     const p = serializeProduct(row);
-    if (byGrade.has(p.grade)) continue;
-    byGrade.set(p.grade, {
-      grade: p.grade,
-      pricePerKg: p.pricePerKg,
+    if (byGrade.has(row.grade)) continue;
+    byGrade.set(row.grade, {
+      grade: row.grade,
+      // Straight from the in-stock row: the Product type allows a null price only for BR-250 rows.
+      pricePerKg: parseMoney(row.price_per_kg),
       availableKg: p.availableQty,
       compareAtPrice: p.compareAtPrice,
       discountPercent: p.discountPercent,
@@ -84,6 +87,41 @@ export function serializeVariants(rows: RawCatalogProductRow[]): ProductVariantV
     });
   }
   return [...byGrade.values()].sort((a, b) => a.grade.localeCompare(b.grade));
+}
+
+/**
+ * BR-250 / BR-16: the RESTOCKING_SOON product, positively constructed like serializeProduct (no
+ * spread). No stock means no grade, no price and no warehouse to quote: those are null / empty
+ * rather than a fallback figure, and the MRP is withheld so no strike-through shows without a price.
+ */
+export function serializeRestockingProduct(row: RawRestockingRow): ProductView {
+  return {
+    id: row.crop_id,
+    name: row.name,
+    categoryId: row.category_id,
+    grade: null,
+    pricePerKg: null,
+    availability: 'RESTOCKING_SOON',
+    availableQty: '0.000',
+    unit: 'kg',
+    photos: [productImageUrl(row.icon_key, row.crop_id)],
+    certificationBadges: [],
+    warehouseIds: [],
+    tasteNotes: row.taste_notes ?? null,
+    shelfLifeDays: row.shelf_life_days ?? null,
+    harvestSeason: row.harvest_season ?? null,
+    originRegion: row.origin_region ?? null,
+    farmingType: (row.farming_type as ProductView['farmingType']) ?? null,
+    packSize: row.pack_size === null || row.pack_size === undefined ? null : Number(row.pack_size).toString(),
+    packUnit: (row.pack_unit as ProductView['packUnit']) ?? null,
+    compareAtPrice: null,
+    discountPercent: null,
+    isComingSoon: row.is_coming_soon ?? false,
+    comingTomorrow: row.coming_tomorrow ?? false,
+    isUnsalable: row.is_unsalable ?? false,
+    ratingAverage: row.rating_average == null ? null : Number(row.rating_average),
+    ratingCount: row.rating_count ?? 0,
+  };
 }
 
 /** BR-181: floor((mrp - price) / mrp * 100) in integer paise; null unless MRP > price. */
@@ -125,6 +163,42 @@ export class CatalogService {
     return rows.map((r) => ({ id: r.id, imageUrl: r.image_url, title: r.title, deeplink: bannerDeeplink(r) }));
   }
 
+  /**
+   * BR-250: serialize an in-stock page and, when it holds the last in-stock row of the scope
+   * (hasMore false) and still has room, append active admin crops with no stock as
+   * RESTOCKING_SOON. Excluding this page's crops is exact because the page is the whole in-stock
+   * set; a grade filter means "a sellable grade", which a restocking crop does not have.
+   */
+  private async withRestocking(
+    db: Executor,
+    page: { items: RawCatalogProductRow[]; nextCursor: string | null; hasMore: boolean },
+    limit: number,
+    scope: { categoryId?: string | undefined; q?: string | undefined; grade?: string | undefined },
+  ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
+    const items = page.items.map(serializeProduct);
+    const room = limit - items.length;
+    if (page.hasMore || room <= 0 || scope.grade !== undefined || !this.repo.listRestockingProducts) {
+      return { items, page: { nextCursor: page.nextCursor, hasMore: page.hasMore } };
+    }
+    const tail = await this.repo.listRestockingProducts(db, {
+      excludeCropIds: [...new Set(page.items.map((r) => r.crop_id))],
+      categoryId: scope.categoryId,
+      q: scope.q,
+      limit: room,
+    });
+    return {
+      items: [...items, ...tail.map(serializeRestockingProduct)],
+      page: { nextCursor: page.nextCursor, hasMore: false },
+    };
+  }
+
+  /** BR-250: the RESTOCKING_SOON view of one crop with no stock, or null when it is not eligible. */
+  private async restockingProduct(db: Executor, cropId: string): Promise<ProductView | null> {
+    if (!this.repo.listRestockingProducts) return null;
+    const rows = await this.repo.listRestockingProducts(db, { excludeCropIds: [], cropId, limit: 1 });
+    return rows[0] ? serializeRestockingProduct(rows[0]) : null;
+  }
+
   /** BR-152: live curated rails, items through the BR-16 serializer; empty rails omitted. */
   private async homeSections(db: Executor, warehouseId?: string): Promise<HomeSectionView[]> {
     if (!this.homeContent) return [];
@@ -139,12 +213,14 @@ export class CatalogService {
           sort: 'NAME_ASC',
           ...(warehouseId !== undefined ? { warehouseId } : {}),
         });
-        items = res.items.slice(0, s.max_items).map(serializeProduct);
+        const page = await this.withRestocking(db, res, s.max_items, { categoryId: s.target_category_id });
+        items = page.items.slice(0, s.max_items);
       } else {
         for (const id of s.product_ids) {
           if (items.length >= s.max_items) break;
           const row = await this.repo.getProductById(db, id);
-          if (row !== null) items.push(serializeProduct(row));
+          const product = row !== null ? serializeProduct(row) : await this.restockingProduct(db, id);
+          if (product !== null) items.push(product);
         }
       }
       if (items.length > 0) out.push({ id: s.id, title: s.title, subtitle: s.subtitle, items });
@@ -156,19 +232,16 @@ export class CatalogService {
     filters: ListProductsQuery,
     db: Executor = pool,
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
-    const { items, nextCursor, hasMore } = await this.repo.listProducts(db, filters);
-    return {
-      items: items.map(serializeProduct),
-      page: {
-        nextCursor,
-        hasMore,
-      },
-    };
+    const page = await this.repo.listProducts(db, filters);
+    return this.withRestocking(db, page, filters.limit, { categoryId: filters.categoryId, grade: filters.grade });
   }
 
   async getProductById(id: string, db: Executor = pool): Promise<ProductDetailView> {
     const row = await this.repo.getProductById(db, id);
     if (row === null) {
+      // BR-250: an eligible admin crop with no stock is shown as restocking, not 404.
+      const restocking = await this.restockingProduct(db, id);
+      if (restocking !== null) return { ...restocking, variants: [] };
       throw new AppError(GenericProblemCode.NOT_FOUND, {
         detail: 'Product not found or currently unavailable.',
       });
@@ -182,14 +255,8 @@ export class CatalogService {
     filters: SearchCatalogQuery,
     db: Executor = pool,
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
-    const { items, nextCursor, hasMore } = await this.repo.searchProducts(db, filters);
-    return {
-      items: items.map(serializeProduct),
-      page: {
-        nextCursor,
-        hasMore,
-      },
-    };
+    const page = await this.repo.searchProducts(db, filters);
+    return this.withRestocking(db, page, filters.limit, { q: filters.q });
   }
 
   async listCategories(db: Executor = pool): Promise<{ items: CategoryView[] }> {

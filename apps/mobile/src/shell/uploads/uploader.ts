@@ -5,9 +5,36 @@
  * A killed or interrupted upload resumes from the last uploaded offset instead of restarting from zero.
  */
 import {
+  ApiError,
   isAndroidLocalhostFallbackCandidate,
   toAndroidLocalhostFallbackUrl,
 } from '../api/client';
+
+/**
+ * The error for a non-2xx upload response. A problem+json body (the API's own
+ * local/mock target) becomes an ApiError so callers can branch on `code` and
+ * `formatErrorMessage` can word it; anything else (a provider's XML/HTML error
+ * page) is reduced to its status -- the raw body is never put in a message a
+ * screen might show.
+ */
+async function uploadFailure(res: Response): Promise<Error> {
+  const text = await res.text().catch(() => '');
+  try {
+    const parsed: unknown = JSON.parse(text);
+    if (
+      typeof parsed === 'object' &&
+      parsed !== null &&
+      'code' in parsed &&
+      'status' in parsed &&
+      'title' in parsed
+    ) {
+      return new ApiError(parsed as ConstructorParameters<typeof ApiError>[0]);
+    }
+  } catch {
+    // Not JSON: fall through to the status-only error.
+  }
+  return new Error(`Upload failed with status ${res.status}`);
+}
 
 export interface UploadOptions {
   uploadUrl: string;
@@ -105,6 +132,13 @@ export async function uploadWithResume(options: UploadOptions): Promise<UploadRe
 
   let currentOffset = startOffset;
 
+  // A non-resumable target (every local/mock target, and an Azure block-blob PUT) is a
+  // whole-object PUT: each request REPLACES the stored file. Splitting the file into
+  // pieces there stores only a fragment -- the server saw the first 64 KiB of a farmer's
+  // profile photo as the whole image and could not decode it (BR-248). Only a resumable
+  // target, which reassembles by Content-Range, may receive chunks.
+  const effectiveChunkSize = resumable ? chunkSize : Math.max(totalBytes, 1);
+
   // The URL this call actually fetches. Starts as the signed `uploadUrl` and,
   // if a chunk's fetch throws at the network layer (not an HTTP error status)
   // while pointing at `localhost` on an Android emulator, is swapped once for
@@ -126,7 +160,7 @@ export async function uploadWithResume(options: UploadOptions): Promise<UploadRe
       throw new Error('Upload aborted by user');
     }
 
-    const nextOffset = Math.min(currentOffset + chunkSize, totalBytes);
+    const nextOffset = Math.min(currentOffset + effectiveChunkSize, totalBytes);
     const chunk = bytes.slice(currentOffset, nextOffset);
 
     // Build headers for chunk upload. Caller-supplied headers (e.g. the presigned
@@ -177,8 +211,7 @@ export async function uploadWithResume(options: UploadOptions): Promise<UploadRe
       }
 
       if (!res.ok) {
-        const errText = await res.text().catch(() => '');
-        throw new Error(`Upload chunk failed with status ${res.status}: ${errText}`);
+        throw await uploadFailure(res);
       }
 
       currentOffset = nextOffset;

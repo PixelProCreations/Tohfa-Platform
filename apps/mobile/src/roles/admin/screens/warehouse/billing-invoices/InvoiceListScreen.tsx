@@ -3,7 +3,7 @@
  * GET /invoices (plan phase 7).
  *
  *   - 'list' (M9-S02): cards with the invoice number, type, date and total;
- *     tapping a card expands its View / Download actions.
+ *     tapping a card expands its View / Preview actions.
  *   - 'history' (M9-S07): Retail / B2B chips and cards grouped by issue day.
  *     The chips are the server's `type` filter (SALE_RETAIL / SALE_B2B).
  *
@@ -11,7 +11,7 @@
  * refresh. The search box narrows the rows already loaded by invoice number;
  * the API has no search. Scope is the server's too (BR-36): a Sub admin sees
  * the invoices of orders placed at its own warehouse, and nothing here filters
- * by warehouse. Gates: read-only; View / Download need invoice.view_own.
+ * by warehouse. Gates: read-only; View / Preview need invoice.view_own.
  *
  * Every designed element is drawn. One the API cannot back renders the dash:
  * the customer name and order number on a card and the time of day (the invoice
@@ -28,6 +28,7 @@ import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } 
 
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
+import { AdminDocumentPreviewButton } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import { useWarehouseOptions } from '../shared/useWarehouseOptions';
@@ -67,10 +68,11 @@ export interface InvoiceListScreenProps extends WarehouseScreenBaseProps, Billin
   /** The history chip, owned by the host because it is the server's type filter. */
   historyChip?: InvoiceHistoryChip | undefined;
   onHistoryChipChange?: ((chip: InvoiceHistoryChip) => void) | undefined;
-  /** Opens the invoice PDF (signed link). */
-  onDownload?: ((invoiceId: string) => void) | undefined;
-  isDownloading?: boolean | undefined;
-  downloadError?: unknown;
+  /** Shows the invoice PDF in the in-app viewer (a fresh signed link per tap, ./useBillingData.ts useInvoicePreview). */
+  onPreview?: ((invoiceId: string, invoiceNumber: string) => void) | undefined;
+  /** The invoice whose link is being fetched, or null. */
+  previewingId?: string | null | undefined;
+  previewError?: unknown;
 }
 
 const HISTORY_CHIPS: readonly InvoiceHistoryChip[] = ['All', 'Retail', 'B2B'];
@@ -86,9 +88,9 @@ export function InvoiceListScreen({
   invoices = [],
   historyChip = 'All',
   onHistoryChipChange,
-  onDownload,
-  isDownloading = false,
-  downloadError,
+  onPreview,
+  previewingId = null,
+  previewError,
   isLoading = false,
   error,
   onRetry,
@@ -149,14 +151,13 @@ export function InvoiceListScreen({
               flex
               onPress={() => onNavigateToInvoiceDetail(inv.id)}
             />
-            {onDownload ? (
-              <BillingButton
-                label={t(isDownloading ? 'billing.action.downloading' : 'billing.action.download')}
-                variant="tint"
-                compact
-                flex
-                disabled={isDownloading}
-                onPress={() => onDownload(inv.id)}
+            {onPreview ? (
+              <AdminDocumentPreviewButton
+                preview={{ openingKey: previewingId }}
+                previewKey={inv.id}
+                title={inv.invoiceNumber}
+                onPress={() => onPreview(inv.id, inv.invoiceNumber)}
+                style={styles.previewBtn}
               />
             ) : null}
           </View>
@@ -221,9 +222,9 @@ export function InvoiceListScreen({
           </View>
         ) : null}
 
-        {downloadError !== undefined && downloadError !== null ? (
+        {previewError !== undefined && previewError !== null ? (
           <View style={styles.errorWrap}>
-            <ActionError error={downloadError} />
+            <ActionError error={previewError} />
           </View>
         ) : null}
 
@@ -274,4 +275,5 @@ const styles = StyleSheet.create({
   metaText: { ...adminType.rowMeta, color: adminColors.muted, marginTop: 2 },
   amountText: { ...adminType.sectionHead, color: adminColors.ink },
   actionRow: { flexDirection: 'row', gap: adminSpacing.sm, marginTop: adminSpacing.md },
+  previewBtn: { flex: 1 },
 });

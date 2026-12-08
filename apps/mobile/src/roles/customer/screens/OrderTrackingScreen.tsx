@@ -11,7 +11,6 @@ import {
   Platform,
   StatusBar,
   Share,
-  Linking,
 } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import {
@@ -22,6 +21,8 @@ import {
 } from '../theme';
 import { tohfaMarketLogo } from '../assets/images';
 import { ApiError } from '../../../shell/api/client';
+import { DocumentPreviewButton, useDocumentPreview } from '@tohfa/mobile-ui';
+import { customerDocumentViewerLabels, isCustomerNotFound } from '../utils/documentPreview';
 import { gradeLabel, productKey, useCatalogHome } from '../api/catalog';
 import {
   isActiveStatus,
@@ -298,7 +299,20 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
   const [showQrModal, setShowQrModal] = useState(false);
   const [reorderResult, setReorderResult] = useState<ReorderResult | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [downloading, setDownloading] = useState(false);
+
+  // Invoice Preview: signed URL minted per tap, shown in the shared in-app viewer.
+  // The viewer is a second full-screen Modal; the invoice mini/full modals are closed
+  // first so two native Modals are never stacked (iOS cannot present one over another).
+  const preview = useDocumentPreview({
+    viewerLabels: customerDocumentViewerLabels,
+    isNotFound: isCustomerNotFound,
+    onNoDocument: () => setNotice(t('customer.orders.tracking.invoiceUnavailable')),
+    onFailed: (err) => {
+      const p = mapProblem(err);
+      if (!p.silent) setNotice(p.message);
+    },
+    onOpenFailed: () => setNotice(t('customer.documentPreview.openFailed.body')),
+  });
 
   const orderQuery = useOrder(orderId);
   const order = orderQuery.data;
@@ -336,18 +350,17 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
     setShowShareModal(false);
   };
 
-  const handleDownloadInvoice = async () => {
-    if (!order?.invoiceId) return;
-    setDownloading(true);
-    try {
-      const url = await getInvoiceDownloadUrl(order.invoiceId);
-      await Linking.openURL(url);
-    } catch (err) {
-      const p = mapProblem(err);
-      if (!p.silent) setNotice(err instanceof ApiError && err.status === 404 ? t('customer.orders.tracking.invoiceUnavailable') : p.message);
-    } finally {
-      setDownloading(false);
-    }
+  const handlePreviewInvoice = () => {
+    const invoiceId = order?.invoiceId;
+    if (!invoiceId) return;
+    setNotice(null);
+    setShowInvoiceModal(false);
+    setShowFullInvoiceModal(false);
+    preview.open({
+      key: invoiceId,
+      title: t('customer.orders.tracking.invoice'),
+      source: { getUrl: (signal) => getInvoiceDownloadUrl(invoiceId, undefined, signal) },
+    });
   };
 
   const handleReorder = async () => {
@@ -650,14 +663,15 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.forYouScrollContent}>
               {(homeQuery.data?.featured ?? []).map((p) => {
                 const key = productKey(p);
+                const grade = p.grade;
                 return (
                   <ProductCard
                     key={key}
                     product={p}
                     variant="rail"
                     wishlisted={wishlistKeys.has(key)}
-                    onPress={() => onNavigate?.('ProductDetail', { productId: p.id, grade: p.grade })}
-                    onToggleWishlist={() => toggleWishlist.mutate({ productId: p.id, grade: p.grade, add: !wishlistKeys.has(key), product: p })}
+                    onPress={() => onNavigate?.('ProductDetail', { productId: p.id, grade: grade ?? undefined })}
+                    onToggleWishlist={grade === null ? undefined : () => toggleWishlist.mutate({ productId: p.id, grade, add: !wishlistKeys.has(key), product: p })}
                   />
                 );
               })}
@@ -814,9 +828,17 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
                   ))}
                 </TouchableOpacity>
               ) : null}
-              <TouchableOpacity style={styles.downloadPdfBtn} activeOpacity={0.85} onPress={() => void handleDownloadInvoice()} disabled={downloading} testID="invoice-download">
-                {downloading ? <ActivityIndicator color={customerColors.white} /> : <Text style={styles.downloadPdfBtnText}>{t('customer.orders.tracking.downloadPdf')}</Text>}
-              </TouchableOpacity>
+              <DocumentPreviewButton
+                label={t('customer.documentPreview.button')}
+                accessibilityLabel={t('customer.documentPreview.a11y', { title: t('customer.orders.tracking.invoice') })}
+                busyAccessibilityLabel={t('customer.documentPreview.opening')}
+                color={customerColors.primary}
+                busy={preview.openingKey !== null && preview.openingKey === order.invoiceId}
+                disabled={!order.invoiceId}
+                style={styles.previewBtn}
+                onPress={handlePreviewInvoice}
+                testID="invoice-download"
+              />
               <TouchableOpacity
                 style={styles.closeBtnOutlined}
                 activeOpacity={0.85}
@@ -925,9 +947,17 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
                   </View>
                 )}
               </ScrollView>
-              <TouchableOpacity style={styles.downloadPdfBtn} activeOpacity={0.85} onPress={() => void handleDownloadInvoice()} disabled={downloading} testID="invoice-full-download">
-                {downloading ? <ActivityIndicator color={customerColors.white} /> : <Text style={styles.downloadPdfBtnText}>{t('customer.orders.tracking.downloadPdf')}</Text>}
-              </TouchableOpacity>
+              <DocumentPreviewButton
+                label={t('customer.documentPreview.button')}
+                accessibilityLabel={t('customer.documentPreview.a11y', { title: t('customer.orders.tracking.invoice') })}
+                busyAccessibilityLabel={t('customer.documentPreview.opening')}
+                color={customerColors.primary}
+                busy={preview.openingKey !== null && preview.openingKey === order.invoiceId}
+                disabled={!order.invoiceId}
+                style={styles.previewBtn}
+                onPress={handlePreviewInvoice}
+                testID="invoice-full-download"
+              />
               <TouchableOpacity style={styles.closeBtnOutlined} activeOpacity={0.85} onPress={() => setShowFullInvoiceModal(false)}>
                 <Text style={styles.closeBtnOutlinedText}>{t('customer.common.close')}</Text>
               </TouchableOpacity>
@@ -988,6 +1018,7 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
           </View>
         </View>
       </Modal>
+      {preview.viewer}
     </View>
   );
 };
@@ -1941,6 +1972,10 @@ const styles = StyleSheet.create({
   invFooterMeta: {
     fontSize: 7,
     color: customerColors.neutral.neutral500,
+  },
+  previewBtn: {
+    alignSelf: 'stretch',
+    marginBottom: customerSpacing[12],
   },
   downloadPdfBtn: {
     backgroundColor: customerColors.legacy.greenPine,

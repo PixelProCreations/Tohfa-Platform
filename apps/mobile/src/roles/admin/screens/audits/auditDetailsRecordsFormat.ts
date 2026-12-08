@@ -246,8 +246,12 @@ export interface DocumentCard {
  * file have no endpoint, so their cards render "Not on file" rather than a
  * sample file name.
  */
-export function documentCards(cert: CertificationDto | undefined): DocumentCard[] {
-  const certOnFile = typeof cert?.documentUrl === 'string' && cert.documentUrl !== '';
+export function documentCards(cert: CertificationDto | undefined, certificateFileOnFile?: boolean): DocumentCard[] {
+  // The screen passes whether the farmer's CERTIFICATE document has a file it
+  // can preview (utils/documentPreview certificateDocument): there is no admin
+  // read endpoint for the certification's own documentUrl, so "on file" means
+  // what the View button can actually open.
+  const certOnFile = certificateFileOnFile ?? (typeof cert?.documentUrl === 'string' && cert.documentUrl !== '');
   return [
     {
       id: 'doc.fmb',
@@ -338,6 +342,11 @@ const DOC_ROWS: ReadonlyArray<{ id: string; labelKey: AuditRecordsKey; docType: 
   // GAP: no soil-report document type exists on the farmer record.
   { id: 'documents.soil', labelKey: 'admin.audits.records.documents.soilReport', docType: null },
 ];
+
+/** The farmer document type a "Farmer record" row stands for; null for a gap row (or an unknown id). */
+export function documentRowDocType(rowId: string): string | null {
+  return DOC_ROWS.find((spec) => spec.id === rowId)?.docType ?? null;
+}
 
 /**
  * The design's three "Farmer record" rows. The label is the record's kind; the

@@ -5,6 +5,7 @@
  * they unit-test in plain Node (tests/dashboard.test.ts) -- the same reason the
  * audit screens' helpers live in api/audits.ts.
  */
+import { isMoney } from '@tohfa/shared-types';
 import { isUpcoming, istDateParts, type AuditStatus, type FarmerAuditSummary } from '../../api/audits';
 import type { ActiveFarmCropsResult, FarmCropStatus, PlotFarmCrop } from '../../api/crops';
 import { parseServerTime, respondableOffer, toIsoTimestamp, type CounterOffer, type Listing } from '../../api/listings';
@@ -207,4 +208,23 @@ export function soonestPendingCounterOffers(
     .sort((a, b) =>
       compareNumbers(serverTimeOrLast(a.activeCounterOffer.expiresAt), serverTimeOrLast(b.activeCounterOffer.expiresAt)),
     );
+}
+
+export interface CounterOfferAlert {
+  listing: PendingCounterOfferListing;
+  cropName: string;
+  /** The offer's Money string, or null when the server sent a malformed one -- never a stand-in figure. */
+  pricePerKg: string | null;
+}
+
+/**
+ * BR-10: the dashboard alert card, or null when there is nothing to answer.
+ * Only a respondable offer counts (admin-made, PENDING, not yet past
+ * `expiresAt`), so the card never renders as a placeholder.
+ */
+export function counterOfferAlert(listings: readonly Listing[], nowMs: number): CounterOfferAlert | null {
+  const urgent = soonestPendingCounterOffers(listings, nowMs)[0];
+  if (urgent === undefined) return null;
+  const price = urgent.activeCounterOffer.pricePerKg.trim();
+  return { listing: urgent, cropName: urgent.cropName, pricePerKg: isMoney(price) ? price : null };
 }

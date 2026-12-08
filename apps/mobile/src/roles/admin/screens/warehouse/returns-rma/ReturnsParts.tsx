@@ -12,12 +12,14 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 import { adminErrorKey } from '../../../api/errors';
+import { getReturn } from '../../../api/returns';
 import { t, type TranslationKey } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType, ADMIN_BUTTON_HEIGHT, type AdminTone } from '../../../theme';
 import { formatKg } from '../../../money/quantity';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
-import { conditionLabel, returnWriteErrorKey } from './mappers';
+import { conditionLabel, returnPhotoItems, returnPhotoUrlAt, returnWriteErrorKey } from './mappers';
 import type { ReturnDetailView, ReturnItemView, ReturnsLiveStateProps, ReturnTimelineEntry, WarehouseScope } from './types';
 
 const HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 12 };
@@ -411,15 +413,44 @@ export function WarehouseSelectorPlaceholder() {
   );
 }
 
-/** The customer-evidence thumbnails. The return carries no photos, so each slot shows a dash. */
-export function EvidenceThumbnails() {
+/**
+ * BR-204: the customer's return photos, one row each with a Preview that opens
+ * the shared in-app viewer. The detail response carries the photos as
+ * short-lived signed URLs; rather than reuse one that may have expired since
+ * the screen loaded, every tap re-reads GET /admin/returns/{id} (the only thing
+ * that mints them) and takes the photo at the same position. A photo gone by
+ * then, or a 404, says "no document"; any other failure alerts. The viewer is
+ * mounted here, once per screen (each screen draws this once).
+ */
+export function ReturnEvidencePhotos({ returnId, photos }: { returnId: string; photos: readonly string[] }) {
+  const preview = useAdminDocumentPreview();
+  const items = returnPhotoItems(returnId, photos);
+  if (items.length === 0) {
+    return <Text style={styles.evidenceEmpty}>{t('returns.detail.evidenceEmpty')}</Text>;
+  }
   return (
-    <View style={styles.evidenceRow}>
-      {[1, 2].map((n) => (
-        <View key={n} style={styles.evidenceBox} accessibilityLabel={t('returns.detail.evidencePhoto', { n })}>
-          <Text style={styles.evidenceDash}>{ADMIN_NO_VALUE}</Text>
+    <View style={styles.evidenceList}>
+      {items.map((item, position) => (
+        <View key={item.key} style={[styles.evidenceItem, position > 0 ? styles.evidenceItemDivider : null]}>
+          <Text style={styles.evidenceTitle} numberOfLines={1}>
+            {item.title}
+          </Text>
+          <AdminDocumentPreviewButton
+            preview={preview}
+            previewKey={item.key}
+            title={item.title}
+            onPress={() =>
+              preview.open({
+                key: item.key,
+                title: item.title,
+                source: { getUrl: async (signal) => returnPhotoUrlAt(await getReturn(returnId, signal), item.index) },
+              })
+            }
+            testID={`returns.evidence.preview.${item.index}`}
+          />
         </View>
       ))}
+      {preview.viewer}
     </View>
   );
 }
@@ -441,7 +472,6 @@ const BACK_BUTTON = 36;
 const HERO_CIRCLE = 80;
 const ICON_SIZE = 18;
 const SELECTOR_ICON = 14;
-const EVIDENCE_SIZE = 72;
 const SEARCH_HEIGHT = 48;
 
 const styles = StyleSheet.create({
@@ -604,18 +634,23 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.brandDeep,
   },
   selectorPillText: { ...adminType.rowTitle, color: adminColors.onBrand },
-  evidenceRow: { flexDirection: 'row', gap: adminSpacing.md },
-  evidenceBox: {
-    width: EVIDENCE_SIZE,
-    height: EVIDENCE_SIZE,
+  evidenceList: {
+    backgroundColor: adminColors.card,
     borderRadius: adminRadius.lg,
-    backgroundColor: adminColors.brandTint,
     borderWidth: 1,
     borderColor: adminColors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
+    paddingHorizontal: adminSpacing.lg,
   },
-  evidenceDash: { ...adminType.sectionHead, color: adminColors.muted },
+  evidenceItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+  },
+  evidenceItemDivider: { borderTopWidth: 1, borderTopColor: adminColors.border },
+  evidenceTitle: { ...adminType.rowTitle, color: adminColors.ink, flex: 1 },
+  evidenceEmpty: { ...adminType.rowMeta, color: adminColors.muted },
   noticeBox: {
     backgroundColor: adminColors.brandTint,
     borderRadius: adminRadius.md,

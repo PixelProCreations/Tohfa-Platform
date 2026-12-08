@@ -1,7 +1,6 @@
 import React, { useState } from 'react';
 import {
   Alert,
-  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -25,6 +24,7 @@ import { t, type TranslationKey } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { countText, moneyText } from '../dashboard/saOverviewFormat';
 import { LiveInvoiceDetail } from '../warehouse/billing-invoices';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
@@ -105,12 +105,16 @@ export interface InvoicesGstBillingScreenProps {
  * and GET /invoices/summary for the counter (R4: never one page's length).
  * The list row carries no buyer and no order number, so those slots are
  * dashed (R9: the order UUID is never shown in their place). Details opens
- * the live invoice detail by its real id; Download opens the signed PDF URL.
+ * the live invoice detail by its real id; Preview (the designed Download slot)
+ * asks for a fresh signed PDF URL on every tap and shows it in the in-app viewer.
  */
 export function InvoicesGstBillingScreen({ onBack, can = () => false }: InvoicesGstBillingScreenProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [openInvoiceId, setOpenInvoiceId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const preview = useAdminDocumentPreview({
+    onFailed: (error) => Alert.alert(t('wiringFinance.invoices.downloadErrorTitle'), t(adminErrorKey(error))),
+  });
 
   const listQuery = useAdminQuery(['admin', 'invoices', 'list', INVOICE_PAGE], (signal) =>
     listInvoices({ limit: INVOICE_PAGE }, signal),
@@ -139,12 +143,8 @@ export function InvoicesGstBillingScreen({ onBack, can = () => false }: Invoices
       )
     : rows;
 
-  async function handleDownload(invoiceId: string) {
-    try {
-      await Linking.openURL(await getInvoiceDownloadUrl(invoiceId));
-    } catch (error) {
-      Alert.alert(t('wiringFinance.invoices.downloadErrorTitle'), t(adminErrorKey(error)));
-    }
+  function handlePreview(invoiceId: string, invoiceNumber: string) {
+    preview.open({ key: invoiceId, source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
   }
 
   if (showHistory) {
@@ -260,21 +260,31 @@ export function InvoicesGstBillingScreen({ onBack, can = () => false }: Invoices
 
                 {/* Action Buttons Row */}
                 <View style={styles.actionsRow}>
-                  {item.actions.map((act) => (
-                    <TouchableOpacity
-                      key={act}
-                      testID={`finance.invoices.${act.toLowerCase()}.${item.dto.id}`}
-                      onPress={() => {
-                        if (act === 'History') setShowHistory(true);
-                        else if (act === 'Download') void handleDownload(item.dto.id);
-                        else setOpenInvoiceId(item.dto.id);
-                      }}
-                      activeOpacity={0.7}
-                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                    >
-                      <Text style={styles.actionBtnText}>{act}</Text>
-                    </TouchableOpacity>
-                  ))}
+                  {item.actions.map((act) =>
+                    act === 'Download' ? (
+                      <AdminDocumentPreviewButton
+                        key={act}
+                        preview={preview}
+                        previewKey={item.dto.id}
+                        title={item.dto.invoiceNumber}
+                        onPress={() => handlePreview(item.dto.id, item.dto.invoiceNumber)}
+                        testID={`finance.invoices.download.${item.dto.id}`}
+                      />
+                    ) : (
+                      <TouchableOpacity
+                        key={act}
+                        testID={`finance.invoices.${act.toLowerCase()}.${item.dto.id}`}
+                        onPress={() => {
+                          if (act === 'History') setShowHistory(true);
+                          else setOpenInvoiceId(item.dto.id);
+                        }}
+                        activeOpacity={0.7}
+                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                      >
+                        <Text style={styles.actionBtnText}>{act}</Text>
+                      </TouchableOpacity>
+                    ),
+                  )}
                 </View>
               </TouchableOpacity>
             );
@@ -283,6 +293,7 @@ export function InvoicesGstBillingScreen({ onBack, can = () => false }: Invoices
 
         <View style={{ height: adminSpacing.xxxl }} />
       </ScrollView>
+      {preview.viewer}
     </SafeAreaView>
   );
 }

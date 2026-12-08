@@ -280,6 +280,11 @@ export const updateFarmerProfileBody = z
     farmingExperienceYears: z.number().int().min(0).max(120).optional(),
     address: z.string().optional(),
     preferredLocale: z.enum(['en', 'ta']).optional(),
+    /**
+     * BR-248: id of the caller's own PROFILE_PHOTO upload (POST /uploads/sign); null removes
+     * the photo, absent leaves it unchanged. Ownership and purpose are checked in the service.
+     */
+    photoUploadId: z.string().uuid().nullable().optional(),
     // BR-33: Aadhaar and mobile are locked fields.
     mobile: z.any().optional(),
     aadhaar: z.any().optional(),

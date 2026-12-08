@@ -6,8 +6,10 @@
  *
  * The JSON client cannot hand a PDF to the OS, so download asks for the
  * redirect with the bearer token and reads the FINAL url of the followed
- * redirect (`Response.url`): that signed link needs no token and is opened
- * with Linking.openURL by the caller.
+ * redirect (`Response.url`): that signed link needs no token. The caller
+ * (OrderTrackingScreen) passes this function as the in-app document viewer's
+ * getUrl, so every tap mints a fresh link; it does not hand it to
+ * Linking.openURL.
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { Money, Problem } from '@tohfa/shared-types';

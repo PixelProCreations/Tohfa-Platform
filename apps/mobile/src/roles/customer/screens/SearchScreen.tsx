@@ -24,6 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { customerFonts, customerColors } from '../theme';
 import { productKey, useCategories, type Product } from '../api/catalog';
+import { sortInStockFirst } from '../utils/productAvailability';
 import {
   SEARCH_MAX_LENGTH,
   normalizeSearchQuery,
@@ -103,20 +104,23 @@ export function SearchScreen({ onNavigate, onBack, initialQuery = '' }: SearchSc
     if (submitted) setSubmitted('');
   };
 
-  const items: Product[] = results.data?.pages.flatMap((p) => p.items) ?? [];
+  // BR-250: in-stock matches first, then restocking-soon crops.
+  const items: Product[] = sortInStockFirst(results.data?.pages.flatMap((p) => p.items) ?? []);
   const typing = !submitted && normalizeSearchQuery(debounced).length > 0;
 
   const renderCard = (item: Product) => {
     const key = productKey(item);
     const isFav = wishlistKeys.has(key);
+    const grade = item.grade;
     return (
       <View key={key} style={styles.cardCol}>
         <ProductCard
           product={item}
           variant="grid"
           wishlisted={isFav}
-          onPress={() => onNavigate?.('ProductDetail', { productId: item.id, grade: item.grade })}
-          onToggleWishlist={() => toggleWishlist.mutate({ productId: item.id, grade: item.grade, add: !isFav, product: item })}
+          onPress={() => onNavigate?.('ProductDetail', { productId: item.id, grade: grade ?? undefined })}
+          // BR-250: a restocking-soon crop has no grade, so it cannot be wishlisted.
+          onToggleWishlist={grade === null ? undefined : () => toggleWishlist.mutate({ productId: item.id, grade, add: !isFav, product: item })}
         />
       </View>
     );

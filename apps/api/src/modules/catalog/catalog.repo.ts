@@ -37,6 +37,41 @@ export interface RawCatalogProductRow {
   rating_count?: number | undefined;
 }
 
+/**
+ * BR-250: an active admin crop with no sellable ONLINE stock. Built from crop_master + categories
+ * only (never a listing, batch, farm or farmer table, BR-16), so it carries no grade, price or stock.
+ */
+export interface RawRestockingRow {
+  crop_id: string;
+  name: string;
+  category_id: string;
+  icon_key: string | null;
+  taste_notes: string | null;
+  shelf_life_days: number | null;
+  harvest_season: string | null;
+  origin_region: string | null;
+  farming_type: string | null;
+  pack_size: string | null;
+  pack_unit: string | null;
+  compare_at_price: string | null;
+  is_coming_soon: boolean;
+  coming_tomorrow: boolean;
+  is_unsalable: boolean;
+  rating_average: string | null;
+  rating_count: number;
+}
+
+export interface RestockingFilters {
+  /** Crops already returned as IN_STOCK; a crop is never both. */
+  excludeCropIds: string[];
+  categoryId?: string | undefined;
+  /** Search term (name / slug, the same match as searchProducts). */
+  q?: string | undefined;
+  /** One crop (product detail). */
+  cropId?: string | undefined;
+  limit: number;
+}
+
 export interface CatalogRepo {
   listProducts(
     db: Executor,
@@ -58,6 +93,11 @@ export interface CatalogRepo {
   ): Promise<{ items: RawCatalogProductRow[]; nextCursor: string | null; hasMore: boolean }>;
   listCategories(db: Executor): Promise<CategoryView[]>;
   getFeaturedProducts(db: Executor, warehouseId?: string): Promise<RawCatalogProductRow[]>;
+  /**
+   * BR-250: eligible admin crops (active, not deleted, category active, not isUnsalable) for the
+   * RESTOCKING_SOON tail, by name. Optional so hand-built fakes stay valid (no restocking items).
+   */
+  listRestockingProducts?(db: Executor, filters: RestockingFilters): Promise<RawRestockingRow[]>;
 }
 
 /**
@@ -480,6 +520,46 @@ export const catalogRepo: CatalogRepo = {
     `;
 
     const res = await db.query<RawCatalogProductRow>(sql, params);
+    return res.rows;
+  },
+
+  async listRestockingProducts(db: Executor, filters: RestockingFilters): Promise<RawRestockingRow[]> {
+    // BR-250 / BR-16: crop_master and categories only. The caller excludes the crops it already
+    // returned as IN_STOCK, so this query never looks at stock (or at who supplied it).
+    const params: unknown[] = [filters.excludeCropIds];
+    const conditions: string[] = [
+      'cm.deleted_at IS NULL',
+      'cm.is_active = true',
+      'cm.is_unsalable = false',
+      'c.is_active = true',
+      'NOT (cm.id = ANY($1::uuid[]))',
+    ];
+    if (filters.categoryId !== undefined) {
+      params.push(filters.categoryId);
+      conditions.push(`cm.category_id = $${params.length}`);
+    }
+    if (filters.cropId !== undefined) {
+      params.push(filters.cropId);
+      conditions.push(`cm.id = $${params.length}`);
+    }
+    if (filters.q !== undefined) {
+      params.push(`%${filters.q}%`);
+      conditions.push(`(cm.name ILIKE $${params.length} OR cm.slug ILIKE $${params.length})`);
+    }
+    params.push(filters.limit);
+    const sql = `
+      SELECT cm.id          AS crop_id,
+             cm.name        AS name,
+             cm.category_id AS category_id,
+             cm.icon_key    AS icon_key,
+             ${PRODUCT_META_SELECT}
+        FROM crop_master cm
+        JOIN categories c ON c.id = cm.category_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY cm.name ASC, cm.id ASC
+       LIMIT $${params.length}
+    `;
+    const res = await db.query<RawRestockingRow>(sql, params);
     return res.rows;
   },
 };

@@ -1,7 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  Alert,
-  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -39,6 +37,7 @@ function DocPdfIcon({ color = '#FFFFFF', size = 16 }: { color?: string; size?: n
 }
 
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 
 export interface InvoiceItem {
   description: string;
@@ -68,21 +67,12 @@ export function SalesInvoiceScreen({
   total,
   onBack,
 }: SalesInvoiceScreenProps) {
-  const [downloading, setDownloading] = useState(false);
+  // A fresh signed PDF URL on every tap (it expires), shown in the in-app viewer.
+  const preview = useAdminDocumentPreview();
 
-  const canDownload = Boolean(invoiceId && !downloading);
-
-  const handleDownloadPdf = async () => {
-    if (!invoiceId || downloading) return;
-    setDownloading(true);
-    try {
-      const signedUrl = await getInvoiceDownloadUrl(invoiceId);
-      await Linking.openURL(signedUrl);
-    } catch {
-      Alert.alert(t('wiringSales.invoice.downloadPdf'), t('wiringSales.invoice.downloadFailed'), [{ text: 'OK' }]);
-    } finally {
-      setDownloading(false);
-    }
+  const handlePreviewPdf = () => {
+    if (!invoiceId) return;
+    preview.open({ key: invoiceId, source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
   };
 
   return (
@@ -156,16 +146,14 @@ export function SalesInvoiceScreen({
 
         {/* Action Buttons */}
         <View style={styles.actionButtonsContainer}>
-          <TouchableOpacity
-            style={[styles.generatePdfBtn, !canDownload && { opacity: 0.45 }]}
-            onPress={canDownload ? () => { void handleDownloadPdf(); } : undefined}
-            disabled={!canDownload}
-            accessibilityState={{ disabled: !canDownload }}
-            activeOpacity={0.85}
-          >
-            <DocPdfIcon color="#FFFFFF" size={16} />
-            <Text style={styles.generatePdfBtnText}>{t('wiringSales.invoice.downloadPdf')}</Text>
-          </TouchableOpacity>
+          <AdminDocumentPreviewButton
+            preview={preview}
+            previewKey={invoiceId ?? ''}
+            title={invoiceNumber}
+            onPress={handlePreviewPdf}
+            disabled={!invoiceId}
+            style={styles.previewPdfBtn}
+          />
           {!invoiceId ? (
             <Text style={styles.itemDescMuted}>{t('wiringSales.invoice.downloadUnavailable')}</Text>
           ) : null}
@@ -184,6 +172,7 @@ export function SalesInvoiceScreen({
           </TouchableOpacity>
         </View>
       </ScrollView>
+      {preview.viewer}
     </SafeAreaView>
   );
 }
@@ -331,24 +320,8 @@ const styles = StyleSheet.create({
   actionButtonsContainer: {
     gap: 12,
   },
-  generatePdfBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: SALES_PALETTE.primaryOrange,
-    borderRadius: 14,
-    paddingVertical: 15,
-    gap: 8,
-    shadowColor: SALES_PALETTE.primaryOrange,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.28,
-    shadowRadius: 8,
-    elevation: 4,
-  },
-  generatePdfBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#FFFFFF',
+  previewPdfBtn: {
+    alignSelf: 'stretch',
   },
   gstInvoiceBtn: {
     flexDirection: 'row',

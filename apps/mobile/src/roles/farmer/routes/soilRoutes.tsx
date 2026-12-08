@@ -104,7 +104,9 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
         <SoilTestScreen
           farmId={farmId}
           onNavigateBack={goBack}
-          onNavigateToNewSoilTest={() => navigate('UploadNewSoilTest', { farmId: params['farmId'] })}
+          // The screen hands back the farm it resolved (it falls back to the farmer's first
+          // farm when opened without one), so the upload form never gets an empty id.
+          onNavigateToNewSoilTest={(id) => navigate('UploadNewSoilTest', { farmId: id })}
         />
       );
     default:

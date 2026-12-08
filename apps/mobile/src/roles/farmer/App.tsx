@@ -1846,7 +1846,8 @@ export default function App(): React.JSX.Element {
                   onNavigateToPersonalDetails={() => navigate('PersonalDetails')}
                   onNavigateToAudits={() => navigate('Audits')}
                   onNavigateToFarmRatings={() => navigate('FarmRatings')}
-                  onNavigateToSoilTest={() => navigate('SoilTest')}
+                  onNavigateToSoilTest={(farmId) => navigate('SoilTest', { farmId })}
+                  onNavigateToUploadSoilTest={(farmId) => navigate('UploadNewSoilTest', { farmId })}
                   onNavigateToSettings={() => navigate('Settings')}
                   onNavigateToAboutSupport={() => navigate('AboutSupport')}
                   onNavigateToBankPayment={() => navigate('BankPayment')}

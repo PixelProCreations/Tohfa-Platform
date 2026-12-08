@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
   BackHandler,
-  Linking,
   Platform,
   ScrollView,
   StatusBar,
@@ -10,11 +9,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { SafeAreaView, appAlert } from '@tohfa/mobile-ui';
+import { DocumentPreviewButton, SafeAreaView, appAlert, useDocumentPreview } from '@tohfa/mobile-ui';
 import Svg, { Path, Rect } from 'react-native-svg';
-import { authPalette as P, typography } from '../../../theme';
+import { t } from '../../../../../i18n/farmer';
+import { authPalette as P, spacing, typography } from '../../../theme';
+import { farmerDocumentViewerLabels, isFarmerNotFound, previewFailureKey } from '../../../utils/documentPreview';
+import { EXPORT_PREVIEW_KEY, exportReportPreviewRequest } from './exportReportPreview';
 import { getFarms, getPlots } from '../../../api/farms';
-import { getSoilReportDownloadLink } from '../../../api/soil';
+import { getSoilReportDownloadLink, type SoilReportDownloadLink } from '../../../api/soil';
 import { resolveUrl } from '../../../../../shell/api/client';
 
 // ─────────────────────────────────────────────
@@ -117,6 +119,24 @@ export function ExportSoilReportsScreen({
   const [isDownloading, setIsDownloading] = useState(false);
   const [resolvedFarmId, setResolvedFarmId] = useState<string>(initialFarmId || '');
   const [zoneCount, setZoneCount] = useState<number>(3);
+  // The last generated report, so the farmer can re-open it from the Preview
+  // button after closing the viewer. The signed link is short-lived; if it has
+  // expired the viewer's own retry/error state shows and a new download mints a fresh one.
+  const [lastReport, setLastReport] = useState<SoilReportDownloadLink | null>(null);
+
+  const preview = useDocumentPreview({
+    viewerLabels: (title) => farmerDocumentViewerLabels(title),
+    isNotFound: isFarmerNotFound,
+    onNoDocument: () =>
+      appAlert(t('farmer.documentPreview.noDocument.title'), t('farmer.documentPreview.noDocument.body'), undefined, { tone: 'info' }),
+    onFailed: (error) =>
+      appAlert(t('farmer.documentPreview.failedTitle'), t(previewFailureKey(error)), undefined, { tone: 'error' }),
+    onOpenFailed: () =>
+      appAlert(t('farmer.documentViewer.openFailed.title'), t('farmer.documentViewer.openFailed.body'), undefined, { tone: 'error' }),
+  });
+
+  const openReportPreview = (link: SoilReportDownloadLink): void =>
+    preview.open(exportReportPreviewRequest(link, resolveUrl, t('farmer.exportSoilReports.previewTitle')));
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -208,28 +228,10 @@ export function ExportSoilReportsScreen({
         include: includeStr,
       });
 
-      const fullUrl = resolveUrl(response.downloadUrl);
-
-      // Open download URL in browser / PDF viewer
-      const supported = await Linking.canOpenURL(fullUrl).catch(() => true);
-      if (supported) {
-        await Linking.openURL(fullUrl);
-      }
-
-      appAlert(
-        'Soil Report Downloaded',
-        `${response.fileName} has been generated and queued for download.`,
-        [
-          {
-            text: 'Open PDF',
-            onPress: () => {
-              void Linking.openURL(fullUrl);
-            },
-          },
-          { text: 'Done', style: 'cancel' },
-        ],
-    { tone: 'success' },
-  );
+      // Show the generated PDF in the in-app viewer (PDFs render in-app; the
+      // viewer offers "Open in another app" for anything it cannot show).
+      setLastReport(response);
+      openReportPreview(response);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Could not generate report.';
       appAlert('Download Error', `Failed to generate PDF: ${message}`, undefined, { tone: 'error' });
@@ -340,6 +342,19 @@ export function ExportSoilReportsScreen({
 
       {/* ── Bottom Download Button ── */}
       <View style={styles.bottomBar}>
+        {lastReport !== null ? (
+          <DocumentPreviewButton
+            label={t('farmer.documentPreview.button')}
+            accessibilityLabel={t('farmer.documentPreview.a11y', { title: lastReport.fileName })}
+            busyAccessibilityLabel={t('farmer.documentPreview.opening')}
+            color={P.primary}
+            busy={preview.openingKey === EXPORT_PREVIEW_KEY}
+            disabled={isDownloading}
+            onPress={() => openReportPreview(lastReport)}
+            style={styles.previewLastBtn}
+            testID="exportSoilReports.preview"
+          />
+        ) : null}
         <TouchableOpacity
           style={[styles.downloadBtn, isDownloading && styles.downloadBtnDisabled]}
           onPress={handleDownload}
@@ -354,6 +369,7 @@ export function ExportSoilReportsScreen({
           </Text>
         </TouchableOpacity>
       </View>
+      {preview.viewer}
     </SafeAreaView>
   );
 }
@@ -555,6 +571,9 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 2,
     gap: 8,
+  },
+  previewLastBtn: {
+    marginBottom: spacing.sm,
   },
   downloadBtnDisabled: {
     opacity: 0.6,

@@ -9,9 +9,10 @@
  * derived by the server from system_config's warning window and shown as sent;
  * the status and type chips and the search are server filters.
  *
- * The detail is GET .../{documentId}. Open file asks for the detail again and
- * hands its signed 15-minute URL to the OS viewer (Linking), where the admin
- * can also save it; a deleted file says so instead.
+ * The detail is GET .../{documentId}. Preview asks for the detail again and
+ * shows its signed 15-minute URL in the shared in-app viewer (images and PDFs
+ * in-app, any other type offered to another app from inside the viewer); a
+ * deleted file says so instead.
  *
  * Edit metadata and Archive need warehouse.document.manage and a
  * single-warehouse scope (mappers_documents canManageDocuments): the Main
@@ -33,6 +34,7 @@ import { Alert, Modal, RefreshControl, ScrollView, StyleSheet, Text, TextInput, 
 import { adminErrorKey } from '../../../api/errors';
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
+import { AdminDocumentPreviewButton } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import {
@@ -105,7 +107,8 @@ export interface DocumentsScreenProps extends WarehouseScreenBaseProps, Warehous
   detailError?: unknown;
   onRetryDetail?: (() => void) | undefined;
 
-  onOpenFile: (documentId: string) => void;
+  /** Shows the file in the in-app viewer (./useWarehouseDocuments.ts useWarehouseDocumentPreview). */
+  onOpenFile: (documentId: string, title: string) => void;
   isOpeningFile?: boolean | undefined;
   openFileError?: unknown;
 
@@ -289,10 +292,12 @@ function DocumentDetail(
           <View style={warehouseProfileLayout.gap} />
 
           {detail.hasFile ? (
-            <WalletButton
-              label={props.isOpeningFile ? t('warehouseDocs.file.opening') : t('warehouseDocs.file.open')}
-              onPress={() => props.onOpenFile(detail.id)}
-              disabled={props.isOpeningFile ?? false}
+            <AdminDocumentPreviewButton
+              preview={{ openingKey: props.isOpeningFile ? detail.id : null }}
+              previewKey={detail.id}
+              title={detail.title}
+              onPress={() => props.onOpenFile(detail.id, detail.title)}
+              style={styles.previewBtn}
             />
           ) : (
             <InfoNote tone="warning">{t('warehouseDocs.file.missing')}</InfoNote>
@@ -394,6 +399,7 @@ function FormField({
 }
 
 const styles = StyleSheet.create({
+  previewBtn: { alignSelf: 'stretch' },
   countText: { ...adminType.rowMeta, color: adminColors.muted, marginBottom: adminSpacing.sm },
   docCard: {
     flexDirection: 'row',

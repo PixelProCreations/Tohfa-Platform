@@ -17,6 +17,7 @@ import { catalogQueryKeys, type PackUnit, type Product, type SellableGrade } fro
 import { cartQueryKeys, useAddToCart } from '../api/cart';
 import { mapProblem } from '../api/problem';
 import { clampKg, formatRupees, type Quantity } from '../utils/money';
+import { availabilityLabelKey, isPurchasable } from '../utils/productAvailability';
 import { customerFonts, customerColors } from '../theme';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
@@ -172,7 +173,10 @@ export function ProductCard({
   const displayName = name ?? product?.name ?? '';
   const unavailable = product === null;
   const comingTomorrow = product?.comingTomorrow === true;
-  const greyed = unavailable || product?.isComingSoon === true || product?.isUnsalable === true;
+  // BR-250: a restocking-soon crop (admin crop, no stock) is greyed, labelled and never addable.
+  const restockingKey = availabilityLabelKey(product);
+  const greyed = unavailable || restockingKey !== null || product?.isComingSoon === true || product?.isUnsalable === true;
+  const addBlocked = adding || addDisabled || greyed || !isPurchasable(product);
   const rating = ratingText(product);
   const image = productImageSource(product?.photos);
   const compact = variant === 'compact';
@@ -219,14 +223,22 @@ export function ProductCard({
           ) : (
             <View style={[compact ? styles.imageCompact : styles.image, styles.imagePlaceholder]} />
           )}
-          {comingTomorrow && (
-            <View style={styles.comingTomorrowBadge}>
-              <Text style={styles.comingTomorrowText}>{t('catalog.card.comingTomorrow')}</Text>
+          {restockingKey !== null ? (
+            <View style={[styles.comingTomorrowBadge, styles.restockingBadge]} testID="card-restocking-soon">
+              <Text style={styles.comingTomorrowText}>{t(restockingKey)}</Text>
             </View>
+          ) : (
+            comingTomorrow && (
+              <View style={styles.comingTomorrowBadge}>
+                <Text style={styles.comingTomorrowText}>{t('catalog.card.comingTomorrow')}</Text>
+              </View>
+            )
           )}
         </View>
 
-        {product ? (
+        {restockingKey !== null ? (
+          <Text style={styles.unavailableText}>{t(restockingKey)}</Text>
+        ) : product ? (
           <View style={styles.priceRow}>
             <Text style={[styles.priceBold, compact && styles.priceBoldCompact]}>{formatRupees(product.pricePerKg)}</Text>
             {product.compareAtPrice ? (
@@ -239,10 +251,10 @@ export function ProductCard({
               <TouchableOpacity
                 activeOpacity={0.8}
                 onPress={onAdd}
-                disabled={adding || addDisabled || greyed}
-                style={[styles.addBtn, (addDisabled || greyed) && styles.addBtnDisabled]}
+                disabled={addBlocked}
+                style={[styles.addBtn, addBlocked && !adding && styles.addBtnDisabled]}
                 accessibilityLabel={t('catalog.card.addA11y', { name: displayName })}
-                accessibilityState={{ disabled: adding || addDisabled || greyed, busy: adding }}
+                accessibilityState={{ disabled: addBlocked, busy: adding }}
               >
                 {adding ? <ActivityIndicator size="small" color={customerColors.white} /> : <Text style={styles.addBtnText}>+</Text>}
               </TouchableOpacity>
@@ -352,6 +364,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 4,
+  },
+  restockingBadge: {
+    backgroundColor: customerColors.neutral.neutral700,
   },
   comingTomorrowText: {
     color: customerColors.white,

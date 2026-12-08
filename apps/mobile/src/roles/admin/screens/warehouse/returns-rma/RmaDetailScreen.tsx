@@ -12,13 +12,15 @@
  * The same screen is Return History's detail (a closed return offers nothing).
  *
  * Drawn with a dash until the API can back them: the return-window
- * eligibility, the customer evidence photos, the issue category, the ticket,
+ * eligibility, the issue category, the ticket,
  * the requested resolution, the Main "Refund Information" card, and the
  * product name, grade, purchased quantity, unit price and line total of each
  * returned item (the order's lines carry no order-item id, so a return item
  * cannot be matched to its line). The customer, order number, date, warehouse,
  * sales channel and payment status come from the order detail when the caller
  * can read it (order.list.view_all), and are dashes while it is not loaded.
+ * The customer evidence photos (BR-204) come with the return and open in the
+ * shared viewer (ReturnEvidencePhotos).
  */
 // Design id: M10-S02
 import React from 'react';
@@ -32,12 +34,12 @@ import { adminColors, adminRadius, adminSpacing, adminType } from '../../../them
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { returnActions, totalRequestedGrams } from './mappers';
 import {
-  EvidenceThumbnails,
   InfoCard,
   isAllWarehouses,
   IssueTag,
   PermissionNote,
   ReturnDetailGate,
+  ReturnEvidencePhotos,
   ReturnItemsList,
   ReturnsButton,
   ReturnsFooter,
@@ -196,7 +198,7 @@ export function RmaDetailScreen({
             <InfoCard rows={[[{ label: t('returns.detail.reason'), value: d.reason }], ...(d.note ? [[{ label: t('returns.detail.note'), value: d.note }]] : [])]} />
 
             <SectionTitle>{t('returns.detail.evidence')}</SectionTitle>
-            <EvidenceThumbnails />
+            <ReturnEvidencePhotos returnId={d.id} photos={d.photos} />
 
             <SectionTitle>{t('returns.detail.ticketSection')}</SectionTitle>
             <InfoCard

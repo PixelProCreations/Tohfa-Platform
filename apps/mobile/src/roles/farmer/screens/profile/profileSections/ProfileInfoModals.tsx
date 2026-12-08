@@ -1,59 +1,77 @@
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
-import { ErrorState, Icon, Skeleton, EmptyState } from '@tohfa/mobile-ui';
+import {
+  DocumentPreviewButton,
+  ErrorState,
+  Icon,
+  Skeleton,
+  EmptyState,
+  appAlert,
+  useDocumentPreview,
+} from '@tohfa/mobile-ui';
 import type { deriveFarmRatingView } from '../../../api/farmer';
+import { maskAadhaar } from '../../../api/farmer';
 import type { FarmerAuditSummary } from '../../../api/audits';
+import { getMyDocuments } from '../../../api/farmerDocuments';
 import type { SoilTestRecord } from '../../../api/soil';
 import { LOCALES, setLocale, t, type Locale } from '../../../../../i18n/farmer';
 import { colors, authPalette as P } from '../../../theme';
+import {
+  farmerDocumentViewerLabels,
+  isFarmerNotFound,
+  previewFailureKey,
+} from '../../../utils/documentPreview';
 import type { WidgetState } from '../../dashboard/dashboardWidgets';
 import { AuditHistoryRow } from './AuditHistoryRow';
 import { ModalFullWidthButton, ProfileModalShell } from './ProfileModalShell';
 import { RatingBarItem } from './RatingBarItem';
 import { SoilSummaryBody } from './SoilSummaryBody';
+import {
+  freshDocumentReadUrl,
+  type ProfileDocumentRow,
+} from './profileDocuments';
 import { styles } from './profileStyles';
+import { useProfileDocuments } from './useProfileDocuments';
 
 /* The read-only / summary modals of the Profile screen: documents, bank, settings, audits,
  * farm rating and soil test. Each is a thin wrapper around ProfileModalShell. */
 
-interface DocumentRowProps {
-  icon: string;
-  iconColor: string;
-  title: string;
-  statusIcon: string;
-  statusIconColor: string;
-  statusLabel: string;
-  /** Needs-action variant: alert card colours and an orange status line. */
-  alert?: boolean;
-  action: React.ReactNode;
+const DOCUMENT_STATUS_ICON: Record<ProfileDocumentRow['status'], { name: string; color: string }> = {
+  VERIFIED: { name: 'check_circle', color: colors.brandGreen },
+  UPLOADED: { name: 'schedule', color: P.slate600 },
+  PENDING: { name: 'schedule', color: P.slate600 },
+  ACTION_NEEDED: { name: 'warning', color: P.orange900 },
+};
+
+function documentRowTitle(row: ProfileDocumentRow): string {
+  return row.labelKey !== null ? t(row.labelKey) : row.fallbackTitle;
 }
 
 function DocumentRow({
-  icon,
-  iconColor,
-  title,
-  statusIcon,
-  statusIconColor,
-  statusLabel,
-  alert = false,
+  row,
   action,
-}: DocumentRowProps): React.JSX.Element {
+}: {
+  row: ProfileDocumentRow;
+  action: React.ReactNode;
+}): React.JSX.Element {
+  const statusIcon = DOCUMENT_STATUS_ICON[row.status];
+  const statusStyle =
+    row.status === 'VERIFIED'
+      ? [styles.docStatusGreen, styles.docStatusNoMargin]
+      : row.alert
+        ? [styles.docStatusGreen, styles.docStatusWarn]
+        : [styles.docStatusGreen, styles.docStatusMuted];
   return (
-    <View style={alert ? [styles.docItemCard, styles.docCardAlert] : styles.docItemCard}>
-      <Icon name={icon} size={24} color={iconColor} />
+    <View style={row.alert ? [styles.docItemCard, styles.docCardAlert] : styles.docItemCard}>
+      <Icon name={row.icon} size={24} color={P.slate600} />
       <View style={styles.flex1}>
-        <Text style={styles.docTitle}>{title}</Text>
+        <Text style={styles.docTitle}>{documentRowTitle(row)}</Text>
+        {row.documentNumberLast4 !== null ? (
+          <Text style={styles.docMeta}>{maskAadhaar(row.documentNumberLast4)}</Text>
+        ) : null}
         <View style={[styles.iconTextRow, styles.docInfoRow]}>
-          <Icon name={statusIcon} size={11} color={statusIconColor} />
-          <Text
-            style={
-              alert
-                ? [styles.docStatusGreen, styles.docStatusWarn]
-                : [styles.docStatusGreen, styles.docStatusNoMargin]
-            }
-          >
-            {statusLabel}
-          </Text>
+          <Icon name={statusIcon.name} size={11} color={statusIcon.color} />
+          <Text style={statusStyle}>{t(row.statusKey)}</Text>
         </View>
       </View>
       {action}
@@ -61,7 +79,10 @@ function DocumentRow({
   );
 }
 
-/* MOCK: farmer documents (docType/fileUrl) are only reachable via GET /v1/admin/farmer-applications/:id, permission farmer.application.view, which docs/rbac.json grants FARMER: none. There is no farmer-facing "my documents" GET. */
+/* Real data: GET /farmers/me/documents (permission farmer.documents.view_own, BR-54), loaded
+ * each time the modal opens. Each row's readUrl is a 15-minute signed link, so Preview never
+ * uses the one from this load: every tap re-reads the list and takes that row's current URL
+ * (freshDocumentReadUrl), the same fresh-URL-per-tap rule as the audit report Preview. */
 export function DocumentsModal({
   visible,
   onClose,
@@ -69,6 +90,26 @@ export function DocumentsModal({
   visible: boolean;
   onClose: () => void;
 }): React.JSX.Element {
+  const { state, retry } = useProfileDocuments(visible);
+  const preview = useDocumentPreview({
+    viewerLabels: (title) => farmerDocumentViewerLabels(title),
+    isNotFound: isFarmerNotFound,
+    onNoDocument: () =>
+      appAlert(t('farmer.documentPreview.noDocument.title'), t('farmer.documentPreview.noDocument.body'), undefined, { tone: 'info' }),
+    onFailed: (error) =>
+      appAlert(t('farmer.documentPreview.failedTitle'), t(previewFailureKey(error)), undefined, { tone: 'error' }),
+    onOpenFailed: () =>
+      appAlert(t('farmer.documentViewer.openFailed.title'), t('farmer.documentViewer.openFailed.body'), undefined, { tone: 'error' }),
+  });
+
+  const openPreview = (row: ProfileDocumentRow): void => {
+    preview.open({
+      key: row.key,
+      source: { getUrl: freshDocumentReadUrl(row.key, getMyDocuments) },
+      title: documentRowTitle(row),
+    });
+  };
+
   return (
     <ProfileModalShell
       visible={visible}
@@ -76,47 +117,44 @@ export function DocumentsModal({
       onClose={onClose}
       footer={<ModalFullWidthButton label={t('farmer.common.done')} onPress={onClose} />}
     >
-      <DocumentRow
-        icon="badge"
-        iconColor={P.slate600}
-        title={t('farmer.profile.documents.aadhaar')}
-        statusIcon="check_circle"
-        statusIconColor={colors.brandGreen}
-        statusLabel={t('farmer.certifications.status.VERIFIED')}
-        action={<Text style={styles.docActionText}>{t('farmer.common.view')}</Text>}
-      />
-      <DocumentRow
-        icon="description"
-        iconColor={P.slate600}
-        title={t('farmer.profile.documents.patta')}
-        statusIcon="check_circle"
-        statusIconColor={colors.brandGreen}
-        statusLabel={t('farmer.certifications.status.VERIFIED')}
-        action={<Text style={styles.docActionText}>{t('farmer.common.view')}</Text>}
-      />
-      <DocumentRow
-        icon="military_tech"
-        iconColor={P.blue700}
-        title={t('farmer.profile.documents.pgsCert')}
-        statusIcon="check_circle"
-        statusIconColor={colors.brandGreen}
-        statusLabel={t('farmer.profile.stats.certValid')}
-        action={<Text style={styles.docActionText}>{t('farmer.common.download')}</Text>}
-      />
-      <DocumentRow
-        alert
-        icon="water_drop"
-        iconColor={P.lightBlue700}
-        title={t('farmer.profile.documents.soilCard')}
-        statusIcon="warning"
-        statusIconColor={P.orange900}
-        statusLabel={t('farmer.profile.documents.actionNeeded')}
-        action={
-          <TouchableOpacity style={styles.docUploadBtn}>
-            <Text style={styles.docUploadBtnText}>{t('farmer.common.upload')}</Text>
-          </TouchableOpacity>
-        }
-      />
+      {state.kind === 'loading' ? (
+        <>
+          <Skeleton height={56} style={styles.skeletonGapSm} />
+          <Skeleton height={56} style={styles.skeletonGapSm} />
+        </>
+      ) : state.kind === 'error' ? (
+        <ErrorState
+          error={state.error}
+          message={t('farmer.profile.documents.loadError')}
+          retryTitle={t('farmer.common.retry')}
+          offlineMessage={t('farmer.common.offline')}
+          onRetry={retry}
+        />
+      ) : state.data.length === 0 ? (
+        <EmptyState variant="compact" iconName={null} title={t('farmer.profile.documents.empty')} />
+      ) : (
+        state.data.map((row) => (
+          <DocumentRow
+            key={row.key}
+            row={row}
+            action={
+              row.hasFile ? (
+                <DocumentPreviewButton
+                  label={t('farmer.documentPreview.button')}
+                  accessibilityLabel={t('farmer.documentPreview.a11y', { title: documentRowTitle(row) })}
+                  busyAccessibilityLabel={t('farmer.documentPreview.opening')}
+                  color={P.primary}
+                  busy={preview.openingKey === row.key}
+                  disabled={preview.openingKey !== null}
+                  onPress={() => openPreview(row)}
+                  testID={`profile.documents.preview.${row.key}`}
+                />
+              ) : null
+            }
+          />
+        ))
+      )}
+      {preview.viewer}
     </ProfileModalShell>
   );
 }

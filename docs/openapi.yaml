@@ -2762,9 +2762,10 @@ paths:
       summary: Own farmer profile
       description: |
         Returns the caller's own farmer profile, farms and zone assignment. A farmer can never
-        read another farmer's profile through this route (BR-36).
+        read another farmer's profile through this route (BR-36). The profile photo, when set,
+        is `photoUrl`: a short-lived signed read URL, never a permanent link (BR-248).
       x-permission: farmer.profile.view_own
-      x-business-rules: [BR-36]
+      x-business-rules: [BR-36, BR-248]
       responses:
         '200':
           description: Farmer profile.
@@ -2781,8 +2782,12 @@ paths:
       description: |
         Aadhaar and mobile are locked (BR-33). Sending either field returns 422 with
         `INVALID_STATE_TRANSITION`; changing them requires an admin-driven re-verification.
+
+        `photoUploadId` sets (or, with `null`, removes) the farmer's own profile photo (BR-248):
+        the upload must be the caller's own `PROFILE_PHOTO` upload, else 422 `VALIDATION_FAILED`.
+        The response carries the photo as `photoUrl`, a short-lived signed read URL.
       x-permission: farmer.profile.edit_own
-      x-business-rules: [BR-33]
+      x-business-rules: [BR-33, BR-248, BR-16]
       requestBody:
         required: true
         content:
@@ -4001,6 +4006,66 @@ paths:
               schema: { $ref: '#/components/schemas/SoilTestRecord' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /farms/{farmId}/plots/{plotId}/soil-tests/{testId}/report:
+    get:
+      tags: [Soil Management]
+      operationId: getMySoilTestReport
+      summary: Signed read URL for a soil test's attached lab report
+      description: |
+        Returns a short-lived signed read URL for the lab report attached to one of the
+        caller's own soil tests (`labReportUploadId`, BR-249). The upload lives in a private
+        container, so the id alone is not readable; the app asks for this URL each time the
+        farmer taps Preview and opens it (an image in-app, a PDF in the phone's reader).
+
+        * `readUrl` expires 15 minutes after issue (`expiresAt`), the same lifetime as
+          `GET /farmers/me/documents` (BR-54c). It is a bearer link to the one file and is
+          sent with `Cache-Control: no-store`; clients must not log or display it. Its path
+          keeps the stored file's extension.
+        * A farm, plot or test id that does not exist or belongs to another farmer, and a
+          test with no attached report, all return 404, never 403 (BR-36, BR-249c).
+        * The upload is signed only when the caller uploaded it (`uploads.uploaded_by`) and
+          it is not deleted; anything else is 404 (BR-249d).
+      x-permission: farmer.soil.manage_own
+      x-business-rules: [BR-36, BR-249]
+      parameters:
+        - name: farmId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: plotId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: testId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: A signed read URL for the soil test's lab report.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [readUrl, expiresAt]
+                properties:
+                  readUrl:
+                    type: string
+                    format: uri
+                    description: Short-lived signed URL of the file; its path keeps the file's extension.
+                  expiresAt:
+                    type: string
+                    format: date-time
+              example:
+                readUrl: https://tohfadocs.blob.core.windows.net/uploads/soil-test-report/3f1c2a9e-5b7d-4e2a-9c1f-0a8b6d4e2f10.pdf?sv=2024-05-04&se=2026-12-07T07%3A15%3A00Z&sr=b&sp=r&sig=REDACTED
+                expiresAt: '2026-12-07T07:15:00.000Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /farms/{farmId}/plots/{plotId}/soil-amendments:
@@ -13951,10 +14016,14 @@ paths:
       tags: [Catalog]
       operationId: listProducts
       summary: Browse products
-      description: Farm-anonymous listing of what is sellable now. REJECT grade never appears.
+      description: |
+        Farm-anonymous listing of what is sellable now. REJECT grade never appears. When the
+        in-stock rows end before `limit` (and no `grade` filter is given), active admin crops with
+        no ONLINE stock in scope follow them as `availability: RESTOCKING_SOON`, sorted by name
+        (BR-250).
       security: []
       x-permission: public
-      x-business-rules: [BR-16]
+      x-business-rules: [BR-16, BR-250]
       parameters:
         - $ref: '#/components/parameters/CursorParam'
         - $ref: '#/components/parameters/LimitParam'
@@ -13986,6 +14055,7 @@ paths:
                     photos: [https://cdn.tohfa.in/products/carrot-g1.jpg]
                     certificationBadges: [PGS, NPOP]
                     warehouseIds: [3f1b7c2e-2a44-4f0e-9b1a-6b0d2f0f1a01]
+                    availability: IN_STOCK
                 page: { nextCursor: eyJpZCI6IjExMTEyMjIyIn0, hasMore: true }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -13999,9 +14069,11 @@ paths:
         anonymous: no farmer, farm, GPS or FMB field is present (BR-16). The top-level fields are
         the lowest sellable grade (unchanged); `variants` lists every sellable grade, sorted by
         grade (BR-202). There is no variety grouping on the crop master, so no `variety` field.
+        An active admin crop with no ONLINE stock is 200 with `availability: RESTOCKING_SOON` and
+        empty `variants` (BR-250); an unknown, inactive or unsalable crop is 404.
       security: []
       x-permission: public
-      x-business-rules: [BR-16, BR-202]
+      x-business-rules: [BR-16, BR-202, BR-250]
       parameters: [{ $ref: '#/components/parameters/IdParam' }]
       responses:
         '200':
@@ -14019,10 +14091,11 @@ paths:
       summary: Search products
       description: |
         Full-text search across the sellable catalog. Farm name and location are neither
-        searchable nor returned (BR-16).
+        searchable nor returned (BR-16). Matching active admin crops with no ONLINE stock follow
+        the in-stock matches as `availability: RESTOCKING_SOON` (BR-250).
       security: []
       x-permission: public
-      x-business-rules: [BR-16]
+      x-business-rules: [BR-16, BR-250]
       parameters:
         - { name: q, in: query, required: true, schema: { type: string, minLength: 1, maxLength: 80 } }
         - $ref: '#/components/parameters/CursorParam'
@@ -25811,6 +25884,15 @@ components:
         isMarketBlocked: { type: boolean, description: True while a certificate is expired or unverified (BR-01, BR-02). }
         marketBlockReason: { type: [string, 'null'] }
         preferredLocale: { $ref: '#/components/schemas/Locale' }
+        photoUrl:
+          type: [string, 'null']
+          format: uri
+          readOnly: true
+          description: |
+            BR-248: the farmer's own profile photo as a short-lived signed read URL (15 minutes),
+            or null when none is set. The storage key itself is never returned; re-read this
+            resource for a fresh URL. Only the farmer's own GET/PATCH /farmers/me carry it, and
+            no customer-facing response ever does (BR-16).
 
     FarmerBankAccount:
       type: object
@@ -26502,6 +26584,16 @@ components:
         farmingExperienceYears: { type: integer, minimum: 0, maximum: 90 }
         address: { type: string, maxLength: 300 }
         preferredLocale: { $ref: '#/components/schemas/Locale' }
+        photoUploadId:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            BR-248: id of an upload the caller signed with `POST /uploads/sign` purpose
+            `PROFILE_PHOTO` (JPEG, PNG or WebP, at most the signing limit of 25 MiB) and has
+            finished uploading. The server re-encodes it without EXIF/GPS before keeping it.
+            `null` removes the photo; omitting the field leaves it unchanged. An upload that is
+            unknown, someone else's, signed for another purpose, or not yet uploaded is 422
+            `VALIDATION_FAILED` and nothing is written.
       additionalProperties: false
 
     FarmRatingModule:
@@ -31189,14 +31281,27 @@ components:
         Customers see grade, certification badges and TOHFA branding only. Traceability
         back to the source farm lives on `Batch`, which is admin-only. `additionalProperties`
         is false so a serializer leak fails contract tests instead of shipping.
-      required: [id, name, categoryId, grade, pricePerKg, availableQty, unit]
+
+        BR-250: `availability` is `IN_STOCK` for a sellable (crop, grade) row, or `RESTOCKING_SOON`
+        for an active admin-managed crop with no ONLINE stock in scope. A `RESTOCKING_SOON` product
+        has `grade` and `pricePerKg` null, `availableQty` `0.000`, `compareAtPrice` and
+        `discountPercent` null and no `warehouseIds`; it cannot be added to a cart.
+      required: [id, name, categoryId, grade, pricePerKg, availableQty, unit, availability]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         categoryId: { type: string, format: uuid }
-        grade: { $ref: '#/components/schemas/Grade' }
-        pricePerKg: { $ref: '#/components/schemas/Money' }
+        grade:
+          description: The sellable grade; null only when `availability` is `RESTOCKING_SOON` (BR-250).
+          oneOf: [{ $ref: '#/components/schemas/Grade' }, { type: 'null' }]
+        pricePerKg:
+          description: Current retail price per kg; null only when `availability` is `RESTOCKING_SOON` (no price is quoted without stock, BR-250).
+          oneOf: [{ $ref: '#/components/schemas/Money' }, { type: 'null' }]
+        availability:
+          type: string
+          enum: [IN_STOCK, RESTOCKING_SOON]
+          description: 'BR-250. IN_STOCK = effective ONLINE stock exists (BR-100). RESTOCKING_SOON = an active admin crop with none; listed after in-stock items, never purchasable.'
         availableQty:
           $ref: '#/components/schemas/Quantity'
           description: |

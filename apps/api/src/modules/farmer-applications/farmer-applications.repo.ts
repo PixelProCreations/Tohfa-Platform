@@ -117,6 +117,11 @@ export interface FarmerProfileRow {
   dob: string | null;
   /** Mirrors the `farmers.gender` CHECK constraint (0003_farmers_and_farms.sql). */
   gender: 'MALE' | 'FEMALE' | 'OTHER' | 'UNDISCLOSED' | null;
+  /**
+   * BR-248: storage key of the farmer's own profile photo, or null. Never sent to a
+   * client -- the service turns it into a short-lived signed read URL (`photoUrl`).
+   */
+  photo_key: string | null;
   created_at: Date;
 }
 
@@ -211,6 +216,8 @@ export interface FarmerApplicationsRepo {
       farmingExperienceYears?: number | undefined;
       addressLine1?: string | undefined;
       preferredLocale?: 'en' | 'ta' | undefined;
+      /** BR-248: undefined leaves the photo unchanged; null removes it. */
+      photoKey?: string | null | undefined;
     },
   ): Promise<FarmerProfileRow | null>;
   allocateNextTohfaFarmerId(db: Executor, year: number): Promise<string>;
@@ -588,7 +595,7 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
               f.farming_experience_years, f.address_line1, f.village,
               f.taluk, f.district, f.aadhaar_last4, f.kyc_status,
               f.application_status, f.overall_rating, f.rating_tier_code, f.is_market_blocked,
-              f.market_block_reason, f.dob::text AS dob, f.gender, f.created_at
+              f.market_block_reason, f.dob::text AS dob, f.gender, f.photo_key, f.created_at
          FROM farmers f
          JOIN users u ON u.id = f.user_id
     LEFT JOIN zones z ON z.id = f.zone_id
@@ -606,7 +613,7 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
               f.farming_experience_years, f.address_line1, f.village,
               f.taluk, f.district, f.aadhaar_last4, f.kyc_status,
               f.application_status, f.overall_rating, f.rating_tier_code, f.is_market_blocked,
-              f.market_block_reason, f.dob::text AS dob, f.gender, f.created_at
+              f.market_block_reason, f.dob::text AS dob, f.gender, f.photo_key, f.created_at
          FROM farmers f
          JOIN users u ON u.id = f.user_id
     LEFT JOIN zones z ON z.id = f.zone_id
@@ -629,14 +636,23 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
       );
     }
 
+    // photo_key cannot use COALESCE like the columns above: null is a real value here
+    // (remove the photo), so "unchanged" is signalled by $5 = false instead (BR-248).
     const result = await db.query<FarmerProfileRow>(
       `UPDATE farmers
           SET farming_experience_years = COALESCE($2, farming_experience_years),
               address_line1 = COALESCE($3, address_line1),
+              photo_key = CASE WHEN $5::boolean THEN $4::text ELSE photo_key END,
               updated_at = now()
         WHERE id = $1
         RETURNING id`,
-      [farmerId, updates.farmingExperienceYears ?? null, updates.addressLine1 ?? null],
+      [
+        farmerId,
+        updates.farmingExperienceYears ?? null,
+        updates.addressLine1 ?? null,
+        updates.photoKey ?? null,
+        updates.photoKey !== undefined,
+      ],
     );
 
     if (result.rows[0] === undefined) return null;

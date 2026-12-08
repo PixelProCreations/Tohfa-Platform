@@ -48,6 +48,11 @@ export interface ReturnSummaryDto {
   status: ReturnStatus;
   reason: string;
   note?: string | null;
+  /**
+   * BR-204: short-lived signed read URLs of the customer's return photos (0-5),
+   * never storage keys. Optional in the spec, so a missing list means none.
+   */
+  photos?: string[];
   createdAt: string;
   updatedAt?: string | null;
 }

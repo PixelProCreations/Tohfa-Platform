@@ -11,10 +11,11 @@
  * Drawn with a dash until the API can back them: the issue category, the
  * inspected quantity (the return keeps accepted and damaged per item, shown in
  * the list below; which of them the design means by "inspected" is not
- * specified), the customer and inspection evidence, the inspection notes and
+ * specified), the inspection evidence, the inspection notes and
  * the Main "Refund Summary" (the server works the refund out from the order
  * price only when it is paid). Customer and order come from the order detail
- * when the caller can read it.
+ * when the caller can read it. The customer's evidence photos (BR-204) come
+ * with the return and open in the shared viewer (ReturnEvidencePhotos).
  */
 // Design id: M10-S04
 import React from 'react';
@@ -30,6 +31,7 @@ import {
   isAllWarehouses,
   PermissionNote,
   ReturnDetailGate,
+  ReturnEvidencePhotos,
   ReturnItemsList,
   ReturnsButton,
   ReturnsFooter,
@@ -106,13 +108,13 @@ export function ReviewReturnRequestScreen({
             <SectionTitle>{t('returns.review.evidenceSection')}</SectionTitle>
             <InfoCard
               rows={[
-                [
-                  { label: t('returns.review.customerEvidence'), value: noValue },
-                  { label: t('returns.review.inspectionEvidence'), value: noValue },
-                ],
+                [{ label: t('returns.review.inspectionEvidence'), value: noValue }],
                 [{ label: t('returns.review.inspectionNotes'), value: noValue }],
               ]}
             />
+
+            <SectionTitle>{t('returns.review.customerEvidence')}</SectionTitle>
+            <ReturnEvidencePhotos returnId={d.id} photos={d.photos} />
 
             {isAllWarehouses(scope) ? (
               <>

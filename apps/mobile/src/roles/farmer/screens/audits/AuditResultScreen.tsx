@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Linking,
   ScrollView,
   StyleSheet,
   Text,
@@ -8,9 +7,19 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import { EmptyState, ErrorState, Skeleton, ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
+import {
+  DocumentPreviewButton,
+  EmptyState,
+  ErrorState,
+  Skeleton,
+  ScreenStatusBar,
+  SafeAreaView,
+  appAlert,
+  useDocumentPreview,
+} from '@tohfa/mobile-ui';
 import { t, type TranslationKey } from '../../../../i18n/farmer';
-import { authPalette as P, colors, typography } from '../../theme';
+import { authPalette as P, colors, spacing, typography } from '../../theme';
+import { farmerDocumentViewerLabels, isFarmerNotFound } from '../../utils/documentPreview';
 import {
   auditConductedBy,
   auditDisplayDate,
@@ -244,8 +253,9 @@ const gaugeStyles = StyleSheet.create({
 // otherwise the screen shows the schedule and a plain "results later" note.
 //
 // Report PDFs: `getMyAuditReportUrl` resolves the authenticated report
-// endpoint to a short-lived signed URL and Linking opens it (see that
-// function for why the endpoint itself cannot be handed to Linking).
+// endpoint to a short-lived signed URL and the shared in-app viewer
+// (useDocumentPreview) shows it (see that function for why the endpoint
+// itself cannot be handed to a viewer or Linking).
 //
 // Removed from the approved design because the contract has no field or
 // endpoint for them: "time on farm", the outcome headline banner for a
@@ -285,7 +295,6 @@ function formatDueDate(isoDate: string): string {
 export function AuditResultScreen({ onBack, auditId }: AuditResultScreenProps): React.JSX.Element {
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const [openFindingIds, setOpenFindingIds] = useState<Record<string, boolean>>({});
-  const [isOpeningReport, setIsOpeningReport] = useState(false);
 
   const load = useCallback(
     async (signal?: AbortSignal) => {
@@ -318,21 +327,34 @@ export function AuditResultScreen({ onBack, auditId }: AuditResultScreenProps): 
   const audit = state.kind === 'ready' ? state.audit : null;
   const isCompleted = audit?.status === 'COMPLETED';
 
-  const handleOpenReport = async (variant: AuditReportVariant) => {
+  const reportErrorDialog = (): void => {
+    appAlert(t('farmer.auditResult.download.errorTitle'), t('farmer.auditResult.download.errorBody'), [{ text: t('farmer.common.ok') }], { tone: 'error' });
+  };
+
+  // The report endpoint needs the bearer token, so each tap mints a fresh
+  // short-lived signed URL (getMyAuditReportUrl) and the shared in-app viewer
+  // shows it; a stale URL is never reused.
+  const preview = useDocumentPreview({
+    viewerLabels: (title) => farmerDocumentViewerLabels(title),
+    isNotFound: isFarmerNotFound,
+    onNoDocument: reportErrorDialog,
+    onFailed: reportErrorDialog,
+    onOpenFailed: () =>
+      appAlert(t('farmer.documentViewer.openFailed.title'), t('farmer.documentViewer.openFailed.body'), [{ text: t('farmer.common.ok') }], { tone: 'error' }),
+  });
+  const isOpeningReport = preview.openingKey !== null;
+
+  const handleOpenReport = (variant: AuditReportVariant) => {
     if (audit === null || isOpeningReport) return;
     if (variant === 'generated' && !isCompleted) {
       appAlert(t('farmer.auditResult.download.title'), t('farmer.auditResult.download.notReady'), [{ text: t('farmer.common.ok') }]);
       return;
     }
-    setIsOpeningReport(true);
-    try {
-      const url = await getMyAuditReportUrl(audit.id, variant);
-      await Linking.openURL(url);
-    } catch {
-      appAlert(t('farmer.auditResult.download.errorTitle'), t('farmer.auditResult.download.errorBody'), [{ text: t('farmer.common.ok') }], { tone: 'error' });
-    } finally {
-      setIsOpeningReport(false);
-    }
+    preview.open({
+      key: variant,
+      source: { getUrl: () => getMyAuditReportUrl(audit.id, variant) },
+      title: variant === 'generated' ? t('farmer.auditResult.attachment.auditReport') : t('farmer.auditResult.attachment.agencyReport'),
+    });
   };
 
   const toggleFinding = (id: string) => setOpenFindingIds((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -361,7 +383,7 @@ export function AuditResultScreen({ onBack, auditId }: AuditResultScreenProps): 
       {isCompleted ? (
         <TouchableOpacity
           style={styles.downloadBtn}
-          onPress={() => void handleOpenReport('generated')}
+          onPress={() => handleOpenReport('generated')}
           activeOpacity={0.7}
           disabled={isOpeningReport}
           accessibilityRole="button"
@@ -574,35 +596,47 @@ export function AuditResultScreen({ onBack, auditId }: AuditResultScreenProps): 
             <Text style={styles.sectionHeader}>{t('farmer.auditResult.section.attachments')}</Text>
             <View style={styles.attachmentsRow}>
               {showGeneratedReport ? (
-                <TouchableOpacity
-                  style={styles.attachmentCard}
-                  activeOpacity={0.7}
-                  disabled={isOpeningReport}
-                  onPress={() => void handleOpenReport('generated')}
-                  accessibilityRole="button"
-                >
-                  <PdfFileIcon size={22} color={P.twRed600} />
-                  <View style={styles.attachmentTextCol}>
-                    <Text style={styles.attachmentName}>{t('farmer.auditResult.attachment.auditReport')}</Text>
-                    <Text style={styles.attachmentMeta}>{t('farmer.auditResult.attachment.pdf')}</Text>
+                <View style={styles.attachmentCard}>
+                  <View style={styles.attachmentInfoRow}>
+                    <PdfFileIcon size={22} color={P.twRed600} />
+                    <View style={styles.attachmentTextCol}>
+                      <Text style={styles.attachmentName}>{t('farmer.auditResult.attachment.auditReport')}</Text>
+                      <Text style={styles.attachmentMeta}>{t('farmer.auditResult.attachment.pdf')}</Text>
+                    </View>
                   </View>
-                </TouchableOpacity>
+                  <DocumentPreviewButton
+                    label={t('farmer.documentPreview.button')}
+                    accessibilityLabel={t('farmer.documentPreview.a11y', { title: t('farmer.auditResult.attachment.auditReport') })}
+                    busyAccessibilityLabel={t('farmer.documentPreview.opening')}
+                    color={P.primary}
+                    busy={preview.openingKey === 'generated'}
+                    disabled={isOpeningReport}
+                    onPress={() => handleOpenReport('generated')}
+                    testID="auditResult.preview.generated"
+                  />
+                </View>
               ) : null}
 
               {audit.hasAgencyReport ? (
-                <TouchableOpacity
-                  style={styles.attachmentCard}
-                  activeOpacity={0.7}
-                  disabled={isOpeningReport}
-                  onPress={() => void handleOpenReport('agency')}
-                  accessibilityRole="button"
-                >
-                  <PdfFileIcon size={22} color={P.twRed600} />
-                  <View style={styles.attachmentTextCol}>
-                    <Text style={styles.attachmentName}>{t('farmer.auditResult.attachment.agencyReport')}</Text>
-                    <Text style={styles.attachmentMeta}>{t('farmer.auditResult.attachment.pdf')}</Text>
+                <View style={styles.attachmentCard}>
+                  <View style={styles.attachmentInfoRow}>
+                    <PdfFileIcon size={22} color={P.twRed600} />
+                    <View style={styles.attachmentTextCol}>
+                      <Text style={styles.attachmentName}>{t('farmer.auditResult.attachment.agencyReport')}</Text>
+                      <Text style={styles.attachmentMeta}>{t('farmer.auditResult.attachment.pdf')}</Text>
+                    </View>
                   </View>
-                </TouchableOpacity>
+                  <DocumentPreviewButton
+                    label={t('farmer.documentPreview.button')}
+                    accessibilityLabel={t('farmer.documentPreview.a11y', { title: t('farmer.auditResult.attachment.agencyReport') })}
+                    busyAccessibilityLabel={t('farmer.documentPreview.opening')}
+                    color={P.primary}
+                    busy={preview.openingKey === 'agency'}
+                    disabled={isOpeningReport}
+                    onPress={() => handleOpenReport('agency')}
+                    testID="auditResult.preview.agency"
+                  />
+                </View>
               ) : null}
             </View>
           </>
@@ -634,6 +668,7 @@ export function AuditResultScreen({ onBack, auditId }: AuditResultScreenProps): 
           </>
         ) : null}
       </ScrollView>
+      {preview.viewer}
     </SafeAreaView>
   );
 }
@@ -918,14 +953,17 @@ const styles = StyleSheet.create({
   },
   attachmentCard: {
     flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+    gap: spacing.sm,
     backgroundColor: P.white,
     borderRadius: 14,
     borderWidth: 1,
     borderColor: P.twGray200,
     padding: 12,
+  },
+  attachmentInfoRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
   },
   attachmentTextCol: {
     flex: 1,

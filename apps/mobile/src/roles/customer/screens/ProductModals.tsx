@@ -25,6 +25,7 @@ import { gradeLabel, useProductDetail, useProductReviews, type Product, type Pro
 import { useAddToCart, type Cart } from '../api/cart';
 import { mapProblem } from '../api/problem';
 import { canStepDown, canStepUp, clampKg, formatKg, formatRupees, multiplyMoney, qtyToGrams, stepKg, sumMoney } from '../utils/money';
+import { isPurchasable, isRestockingSoon } from '../utils/productAvailability';
 import {
   customerColors,
   customerFonts,
@@ -71,8 +72,8 @@ interface ProductDetailsModalProps {
   visible: boolean;
   product: Product | null;
   onClose: () => void;
-  /** Open the full product page for one grade. */
-  onOpenProduct?: (productId: string, grade: SellableGrade) => void;
+  /** Open the full product page for one grade (undefined for a BR-250 restocking-soon crop). */
+  onOpenProduct?: (productId: string, grade: SellableGrade | undefined) => void;
   /** Called after every selected line was added (the cart cache is already updated). */
   onAdded?: (cart: Cart) => void;
 }
@@ -88,13 +89,15 @@ interface VariantRow {
 function variantRows(product: Product, detail: ProductDetail | undefined): VariantRow[] {
   const variants = detail?.variants ?? [];
   if (variants.length === 0) {
+    // BR-250: a restocking-soon crop has no grade and no price, so there is nothing to select.
+    if (product.grade === null || product.pricePerKg === null) return [];
     return [
       {
         grade: product.grade,
         pricePerKg: product.pricePerKg,
         compareAtPrice: product.compareAtPrice ?? null,
         availableKg: product.availableQty,
-        unavailable: product.isComingSoon || product.isUnsalable,
+        unavailable: !isPurchasable(product),
       },
     ];
   }
@@ -118,7 +121,8 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
 
   React.useEffect(() => {
     if (visible && product) {
-      setSelected({ [product.grade]: clampKg('1.000', { ...STEP, max: product.availableQty }) });
+      // BR-250: nothing is preselected for a product that cannot be bought (restocking soon).
+      setSelected(isPurchasable(product) ? { [product.grade]: clampKg('1.000', { ...STEP, max: product.availableQty }) } : {});
       setError(null);
     }
   }, [visible, product]);
@@ -126,6 +130,7 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
   if (!product) return null;
 
   const rows = variantRows(product, detailQuery.data);
+  const restocking = isRestockingSoon(product);
   const hasVarieties = rows.length > 1;
   const image = product.photos?.[0] ? { uri: product.photos[0] } : null;
   const rating = typeof product.ratingAverage === 'number' ? product.ratingAverage.toFixed(1) : null;
@@ -217,11 +222,11 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
               <ModalCloseCrossSvg size={14} color={customerColors.neutral.neutral900} />
             </TouchableOpacity>
             <View style={styles.headerRow}>
-              <TouchableOpacity style={styles.imageBox} activeOpacity={0.7} onPress={() => onOpenProduct?.(product.id, product.grade)}>
+              <TouchableOpacity style={styles.imageBox} activeOpacity={0.7} onPress={() => onOpenProduct?.(product.id, product.grade ?? undefined)}>
                 {image && <Image source={image} style={styles.productImg} resizeMode="contain" />}
               </TouchableOpacity>
               <View style={styles.titleCol}>
-                <TouchableOpacity activeOpacity={0.7} onPress={() => onOpenProduct?.(product.id, product.grade)}>
+                <TouchableOpacity activeOpacity={0.7} onPress={() => onOpenProduct?.(product.id, product.grade ?? undefined)}>
                   <Text style={styles.titleText}>{product.name}</Text>
                 </TouchableOpacity>
                 {rating !== null && (
@@ -299,7 +304,7 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
               </>
             ) : (
               <View style={styles.descAndStepperRow}>
-                <Text style={styles.descTextCompact}>{desc}</Text>
+                <Text style={styles.descTextCompact}>{restocking ? t('customer.product.detail.restockingSoonBody') : desc}</Text>
                 <View style={styles.simpleStepperCol}>{rows[0] ? renderStepper(rows[0]) : null}</View>
               </View>
             )}
@@ -312,6 +317,12 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
 
             <View style={styles.divider} />
 
+            {restocking ? (
+              // BR-250: no purchase CTA for a restocking-soon crop, only its disabled label.
+              <View style={[styles.addCartBtn, { opacity: 0.6 }]} accessibilityState={{ disabled: true }} testID="modal-restocking-soon">
+                <Text style={styles.addCartText}>{t('catalog.card.restockingSoon')}</Text>
+              </View>
+            ) : (
             <TouchableOpacity
               style={[styles.addCartBtn, (lines.length === 0 || busy) && { opacity: 0.6 }]}
               activeOpacity={0.85}
@@ -334,6 +345,7 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
               </View>
               <Text style={styles.totalPriceText}>{formatRupees(total)}</Text>
             </TouchableOpacity>
+            )}
 
             <View style={styles.guaranteeRow}>
               <Svg width={14} height={14} viewBox="0 0 24 24" fill="none">

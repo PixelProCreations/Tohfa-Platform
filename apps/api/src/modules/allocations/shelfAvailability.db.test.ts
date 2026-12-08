@@ -177,13 +177,31 @@ describeIfDatabase('BR-100 shelf-capped availability (PostgreSQL, real HTTP)', (
     const home = await request(app).get(`/v1/catalog/home?warehouseId=${warehouse}`);
     const detail = await request(app).get(`/v1/catalog/products/${crop.id}`);
     for (const res of [list, search, home]) expect(res.status, JSON.stringify(res.body)).toBe(200);
-    type P = { id: string; availableQty: string };
+    type P = { id: string; availableQty: string; availability?: string };
+    // BR-250: a crop with no sellable stock may be listed as RESTOCKING_SOON (never with a quantity).
+    const figure = (p: P | undefined): string | undefined =>
+      p === undefined ? undefined : p.availability === 'RESTOCKING_SOON' ? 'RESTOCKING_SOON' : p.availableQty;
     return {
-      list: (list.body.items as P[]).find((p) => p.id === crop.id)?.availableQty,
-      search: (search.body.items as P[]).find((p) => p.id === crop.id)?.availableQty,
-      featured: (home.body.featured as P[]).find((p) => p.id === crop.id)?.availableQty,
-      detail: detail.status === 200 ? (detail.body as P).availableQty : detail.status,
+      list: figure((list.body.items as P[]).find((p) => p.id === crop.id)),
+      search: figure((search.body.items as P[]).find((p) => p.id === crop.id)),
+      featured: figure((home.body.featured as P[]).find((p) => p.id === crop.id)),
+      detail: detail.status === 200 ? figure(detail.body as P) : detail.status,
     };
+  }
+
+  /**
+   * BR-100a as amended by BR-250: once the shelf is fully taken the product is never offered with
+   * stock: search and detail show it as RESTOCKING_SOON (not 404), featured drops it, and the list
+   * either omits it (page full of other crops) or shows it as RESTOCKING_SOON.
+   */
+  async function expectNothingOffered(crop: { id: string; slug: string }): Promise<void> {
+    const f = await catalogFigures(crop);
+    expect({ search: f['search'], featured: f['featured'], detail: f['detail'] }).toEqual({
+      search: 'RESTOCKING_SOON',
+      featured: undefined,
+      detail: 'RESTOCKING_SOON',
+    });
+    expect([undefined, 'RESTOCKING_SOON']).toContain(f['list']);
   }
 
   async function dashboard(batchId: string): Promise<Record<string, { allocatedQtyKg: string; consumedQtyKg: string; reservedQtyKg: string; availableQtyKg: string }>> {
@@ -254,7 +272,7 @@ describeIfDatabase('BR-100 shelf-capped availability (PostgreSQL, real HTTP)', (
     // The last 0.5 kg held by a pending UPI counter sale: nothing is free on the shelf, although the
     // batch is still ACTIVE and the ONLINE row still stores 7 kg available.
     await sell('DIRECT', crop.id, '0.5', 'UPI');
-    expect(await catalogFigures(crop)).toEqual({ list: undefined, search: undefined, featured: undefined, detail: 404 });
+    await expectNothingOffered(crop);
     expect((await dashboard(batch.id))['ONLINE']!.availableQtyKg).toBe('0.000');
     expect(await marketRemaining(crop.id)).toBe('0.000');
   });
@@ -285,7 +303,7 @@ describeIfDatabase('BR-100 shelf-capped availability (PostgreSQL, real HTTP)', (
     expect(gram.status).toBe(409);
     expect(gram.body.code).toBe('STOCK_UNAVAILABLE');
     expect(await reserved()).toBe('0.500');
-    expect(await catalogFigures(crop)).toEqual({ list: undefined, search: undefined, featured: undefined, detail: 404 });
+    await expectNothingOffered(crop);
   });
 
   it('BR-100e: cart reservations and pending UPI holds are claims on the shelf; the cart breakdown summed over channels never exceeds it', async () => {

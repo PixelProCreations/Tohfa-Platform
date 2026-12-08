@@ -47,6 +47,7 @@ import {
   putCropRotationBody,
 } from './soil.schema.js';
 import { IDS, aScope, databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
+import { InMemoryBlobStorage } from '../../storage/blobStorage.js';
 
 // ---------------------------------------------------------------------------
 // fixtures
@@ -132,6 +133,8 @@ interface FakeRepoOptions {
   ownedPlots?: OwnedPlotArgs[];
   /** uploadId -> owning userId (or null for an owner-less upload); absent key = does not exist. */
   uploads?: Map<string, string | null>;
+  /** uploadId -> storage key; defaults to `soil-test-report/<uploadId>.pdf`. */
+  uploadKeys?: Map<string, string>;
   bands?: Record<SoilMetricKey, ClassificationBands>;
   soilTests?: SoilTestRecord[];
   soilAmendments?: SoilAmendment[];
@@ -215,6 +218,14 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: SoilRepo; calls: RepoC
     async findUploadOwner(_db, uploadId) {
       if (!uploads.has(uploadId)) return undefined;
       return uploads.get(uploadId) ?? null;
+    },
+
+    async findUploadForRead(_db, uploadId) {
+      if (!uploads.has(uploadId)) return null;
+      return {
+        storageKey: options.uploadKeys?.get(uploadId) ?? `soil-test-report/${uploadId}.pdf`,
+        uploadedBy: uploads.get(uploadId) ?? null,
+      };
     },
 
     async getClassificationBands() {
@@ -345,12 +356,16 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: SoilRepo; calls: RepoC
   return { repo, calls };
 }
 
+const STORAGE_BASE = 'http://localhost:3000';
+const storage = new InMemoryBlobStorage(STORAGE_BASE, 'br-249-test-signing-secret-0123456789');
+
 function service(options: FakeRepoOptions = {}) {
   const { repo, calls } = fakeRepo(options);
   const svc = createSoilService({
     repo,
     db: auditDb,
     runTx: async (fn) => fn(auditDb),
+    storage,
   });
   return { svc, calls };
 }
@@ -620,6 +635,93 @@ describe('soil tests', () => {
 
     const items = await svc.listSoilTests(farmerScope(), FARM_A, PLOT_A);
     expect(items.map((r) => r.id)).toEqual([newer.id, older.id]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-249 — a soil test's lab report is read through a short-lived signed URL
+// ---------------------------------------------------------------------------
+
+describe('BR-249 — soil test lab report read URL', () => {
+  it('BR-249a: returns a short-lived signed read URL for the own attached report, never the bare key', async () => {
+    const uploadId = newId();
+    const key = `soil-test-report/${uploadId}.pdf`;
+    const record = aSoilTest({ labReportUploadId: uploadId });
+    const { svc } = service({ soilTests: [record], uploads: new Map([[uploadId, USER_A]]) });
+
+    const before = Date.now();
+    const res = await svc.getSoilTestReport(farmerScope(), FARM_A, PLOT_A, record.id);
+
+    expect(res.readUrl).toContain(`/storage/${key}?expires=`);
+    expect(res.readUrl).toContain('sig=');
+    expect(res.readUrl).not.toBe(storage.getPublicUrl(key));
+    const expiresMs = Date.parse(res.expiresAt);
+    expect(expiresMs).toBeGreaterThan(before);
+    expect(expiresMs).toBeLessThanOrEqual(before + 15 * 60 * 1000 + 1000);
+  });
+
+  it('BR-249b: a soil test with no attached report is 404', async () => {
+    const record = aSoilTest({ labReportUploadId: null });
+    const { svc } = service({ soilTests: [record] });
+
+    await expect(svc.getSoilTestReport(farmerScope(), FARM_A, PLOT_A, record.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it("BR-249c: another farmer's plot, a test on another plot and an unknown test id all 404, never 403", async () => {
+    const uploadId = newId();
+    const onOtherPlot = aSoilTest({ plotId: newId(), labReportUploadId: uploadId });
+    const foreignPlot = newId();
+    const { svc } = service({
+      ownedPlots: [
+        { farmerId: FARMER_A, farmId: FARM_A, plotId: PLOT_A },
+        { farmerId: FARMER_B, farmId: FARM_A, plotId: foreignPlot },
+      ],
+      soilTests: [onOtherPlot],
+      uploads: new Map([[uploadId, USER_A]]),
+    });
+
+    for (const [plotId, testId] of [
+      [foreignPlot, onOtherPlot.id],
+      [PLOT_A, onOtherPlot.id],
+      [PLOT_A, newId()],
+    ] as const) {
+      const err = await svc.getSoilTestReport(farmerScope(), FARM_A, plotId, testId).catch((e: unknown) => e);
+      expect(err).toBeInstanceOf(AppError);
+      expect(err).toMatchObject({ code: 'NOT_FOUND' });
+    }
+  });
+
+  it('BR-249d: an attached upload the caller did not sign, or one that no longer exists, is never signed (404)', async () => {
+    const someoneElses = newId();
+    const deleted = newId();
+    const planted = aSoilTest({ labReportUploadId: someoneElses });
+    const gone = aSoilTest({ labReportUploadId: deleted });
+    const { svc } = service({
+      soilTests: [planted, gone],
+      uploads: new Map([[someoneElses, newId()]]),
+    });
+
+    await expect(svc.getSoilTestReport(farmerScope(), FARM_A, PLOT_A, planted.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+    await expect(svc.getSoilTestReport(farmerScope(), FARM_A, PLOT_A, gone.id)).rejects.toMatchObject({
+      code: 'NOT_FOUND',
+    });
+  });
+
+  it('BR-249e: the signed URL keeps the stored file extension so the app can tell an image from a PDF', async () => {
+    const uploadId = newId();
+    const record = aSoilTest({ labReportUploadId: uploadId });
+    const { svc } = service({
+      soilTests: [record],
+      uploads: new Map([[uploadId, USER_A]]),
+      uploadKeys: new Map([[uploadId, `soil-test-report/${uploadId}.jpg`]]),
+    });
+
+    const res = await svc.getSoilTestReport(farmerScope(), FARM_A, PLOT_A, record.id);
+    expect(new URL(res.readUrl).pathname.endsWith(`${uploadId}.jpg`)).toBe(true);
   });
 });
 

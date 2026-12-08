@@ -139,6 +139,7 @@ export function useProfileData() {
               ? String(res.farmingExperienceYears)
               : prev.yearsInOrganic,
             location: res.address || prev.location,
+            photoUrl: res.photoUrl ?? null,
           }));
           if (res.preferredLocale) {
             setSelectedLocale(res.preferredLocale as Locale);

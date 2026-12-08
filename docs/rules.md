@@ -2413,7 +2413,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 **Failure mode if unenforced.** The catalog and cart offer stock a counter sale already took; customers reserve it and build a cart that fails 409 `STOCK_UNAVAILABLE` at checkout; the dashboard and market-day screens tell staff there is stock that is not on the shelf.
 
 **Test contract.**
-- `BR-100a` After a DIRECT sale takes 9.5 kg of a 10 kg batch allocated ONLINE 7 / LIVE_MARKET 1 / RESERVE 1 / BUFFER 1, the catalog list, detail, search and featured reads show `availableQty` `0.500`, not `7.000`; after the shelf is fully taken the product is not listed and the detail is 404.
+- `BR-100a` After a DIRECT sale takes 9.5 kg of a 10 kg batch allocated ONLINE 7 / LIVE_MARKET 1 / RESERVE 1 / BUFFER 1, the catalog list, detail, search and featured reads show `availableQty` `0.500`, not `7.000`; after the shelf is fully taken the product is never offered with stock: it is not featured, and list, search and detail show it only as `RESTOCKING_SOON` with no price or quantity (amended 2026-12-07 by BR-250; it used to be "not listed and the detail is 404").
 - `BR-100b` In that state a cart add of 1 kg is 409 `STOCK_UNAVAILABLE` with no reservation written; 0.5 kg succeeds; one more gram is then 409 (the shelf is held by the first cart); a request above the ONLINE bucket itself is still 409 `INSUFFICIENT_ALLOCATION` (BR-12c).
 - `BR-100c` The allocation dashboard returns `availableQtyKg` `0.500` for the ONLINE row and the stored `allocatedQtyKg`, `consumedQtyKg` and `reservedQtyKg` unchanged; no allocation row is written by the reads.
 - `BR-100d` The market-day `remainingQtyKg` is capped by the shelf in the same way (`0.500`, not the LIVE_MARKET allocation's `1.000`).
@@ -4928,6 +4928,85 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Test contract.** (`apps/api/src/modules/farmer-applications/application-review.test.ts`)
 - `BR-219a` Approval inserts one `farmer_documents` row per recognised application document with its verification status, verifier and time; a REJECTED document blocks approval and is never copied.
 - `BR-219b` A document with no matching upload is not copied and is named in the audit row.
+
+### BR-248 — A farmer's own profile photo is private, EXIF-stripped and never reaches a customer
+
+| | |
+|---|---|
+| **Source** | Derived rule (farmer mobile Personal Details, added 2026-12-07). Extends BR-16, BR-36; mirrors BR-204's upload-ownership check |
+| **Status** | DERIVED — implementer defaults, owner may overturn (see rule items 3 and 5) |
+| **Layer** | `apps/api/src/modules/farmer-applications/` (`PATCH`/`GET /farmers/me`), `uploads.service.ts` signing, migration `0214` (`farmers.photo_key`) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. `PATCH /farmers/me` (`farmer.profile.edit_own`) accepts `photoUploadId`: a uuid sets the photo, `null` removes it, absence leaves it unchanged.
+2. The upload must be one the caller signed themselves (`uploads.uploaded_by` = caller) with purpose `PROFILE_PHOTO`, and its bytes must be in storage. Anything else — unknown id, another user's upload, another purpose, not yet uploaded, bytes that are not a JPEG/PNG/WebP image — is 422 `VALIDATION_FAILED` and nothing is written.
+3. Allowed types are the signing allow-list's images (JPEG, PNG, WebP); the size limit is the signing limit (25 MiB). No profile-photo-specific limit exists yet; the app downscales before upload.
+4. Before the key is stored the server re-encodes the bytes without EXIF/GPS (`processAndSanitizeImage`, BR-16), even though the local upload route already did, because a real provider's direct PUT never passes through the API.
+5. The photo is private: `farmers.photo_key` is never returned. The farmer's own `GET`/`PATCH /farmers/me` carry `photoUrl`, a signed read URL that expires after 15 minutes. A farmer's `PROFILE_PHOTO` upload is recorded `is_public = false`.
+6. No customer-facing response (catalog, orders, invoices, support) may carry a farmer photo key or URL (BR-16). The catalog serializer is an allow-list, so this holds by construction; a regression test pins it.
+
+**Failure mode if unenforced.** A farmer's face, possibly photographed on the farm with GPS in its EXIF, becomes a permanent public link or leaks into the customer app — the farm-identity breach BR-16 forbids — or a farmer attaches someone else's upload as their photo.
+
+**Test contract.** `apps/api/src/modules/farmer-applications/farmer-profile-photo.test.ts` (`BR-248a`..`BR-248f`), `apps/api/src/modules/catalog/catalog.test.ts` (`BR-248g`).
+- `BR-248a` `GET /farmers/me` returns `photoUrl` as a short-lived signed URL (never the key), or `null`.
+- `BR-248b` An upload that is unknown, another user's, another purpose or not yet uploaded is 422 and writes nothing.
+- `BR-248c` An accepted photo is re-sanitised; the stored bytes carry no EXIF/GPS.
+- `BR-248d` `photoUploadId: null` removes the photo; omitting it leaves the photo unchanged.
+- `BR-248e` The PATCH body accepts only a uuid or `null` for `photoUploadId`.
+- `BR-248f` A farmer's `PROFILE_PHOTO` upload is recorded non-public.
+- `BR-248g` A farmer photo key/URL on a catalog row never reaches the customer serializer.
+
+### BR-249 — A soil test's attached lab report is read only by its own farmer, through a short-lived signed URL
+
+| | |
+|---|---|
+| **Source** | Derived rule (farmer mobile Profile → Soil Test → History "Preview", added 2026-12-07). Extends BR-36, BR-54c; mirrors `GET /farmers/me/certifications/{id}/document` |
+| **Status** | DERIVED — implementer default, owner may overturn |
+| **Layer** | `apps/api/src/modules/soil/` (`GET /farms/{farmId}/plots/{plotId}/soil-tests/{testId}/report`), `farmer.soil.manage_own` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. A soil test's `labReportUploadId` (purpose `SOIL_TEST_REPORT`) is a private upload; the id is never readable on its own. The farmer reads the file through `GET .../soil-tests/{testId}/report`, which returns `{ readUrl, expiresAt }`: a signed read URL that expires 15 minutes after issue (BR-54c), sent with `Cache-Control: no-store`. The storage key is never returned.
+2. Another farmer's farm/plot, a test on another plot, an unknown test, and a test with no attached report are all 404, never 403 (BR-36).
+3. The upload is signed only when it still exists (not deleted) and the caller uploaded it (`uploads.uploaded_by`); otherwise 404. `POST .../soil-tests` already refuses a foreign upload id; the read path re-checks rather than trusting the stored row.
+4. The signed URL's path keeps the stored file's extension, so the app decides image-vs-PDF from the URL (`documentKind`) without a second request.
+
+**Failure mode if unenforced.** A farmer cannot open the lab report they uploaded (the reported bug), or — if the key were returned or signed without the ownership check — a soil test row could be pointed at someone else's file and used to read it.
+
+**Test contract.** `apps/api/src/modules/soil/soil.test.ts` (`BR-249a`..`BR-249e`); app side `apps/mobile/src/roles/farmer/tests/soil_report_preview.test.ts`.
+- `BR-249a` The own attached report returns a short-lived signed read URL, never the bare key.
+- `BR-249b` A test with no attached report is 404.
+- `BR-249c` Another farmer's plot, a test on another plot and an unknown test id all 404, never 403.
+- `BR-249d` An attached upload the caller did not sign, or a deleted one, is never signed (404).
+- `BR-249e` The signed URL keeps the stored file extension.
+
+### BR-250 — Active admin crops with no sellable stock are listed as "Restocking soon" and are never purchasable
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-07 ("show the crop data type added in super admin ... like restore the stock soon"). Extends BR-16, BR-24, BR-181, BR-202; amends the "not listed / detail 404" clause of `BR-100a` |
+| **Status** | DERIVED — implementer defaults (which crops, price display, ordering) are owner-overturnable |
+| **Layer** | `apps/api/src/modules/catalog/` (list, search, detail, curated home rails), cart (existing BR-12c / BR-100b refusals); customer app `roles/customer/utils/productAvailability.ts` |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. Every catalog `Product` carries `availability`: `IN_STOCK` for a (crop, grade) row with effective ONLINE stock (BR-24, BR-100, unchanged), or `RESTOCKING_SOON` for a `crop_master` crop the Super Admin manages (`admin.crop_taxonomy.manage`) that has **no** effective ONLINE stock in the request's scope (warehouse / category / search term).
+2. A crop is eligible for `RESTOCKING_SOON` only when it is active (`is_active`, not deleted), its category is active, and it is not flagged `isUnsalable` (BR-181). A crop with stock is never also returned as `RESTOCKING_SOON`.
+3. A `RESTOCKING_SOON` product has `grade` null, `pricePerKg` null (no stock means no sale price to quote; the retail price can change before restock, so none is shown), `availableQty` `0.000`, `compareAtPrice` and `discountPercent` null, `warehouseIds` empty and the detail's `variants` empty. Crop-level display metadata (BR-181: name, photo icon, taste notes, season, region, flags, rating) is shown as for any product.
+4. `GET /catalog/products` and `GET /catalog/search` list `IN_STOCK` items first (in the requested sort), then `RESTOCKING_SOON` items by name, within the same `limit`. Restocking items fill only a page that has no further in-stock rows (`hasMore` false); a `grade` filter returns `IN_STOCK` only. `GET /catalog/products/{id}` of such a crop is 200 with `availability: RESTOCKING_SOON` instead of 404; an unknown, inactive, deleted or unsalable crop stays 404. `featured` on the home stays `IN_STOCK` only; curated rails (BR-152) may show restocking items.
+5. Not purchasable, enforced server-side: a cart add for a crop with no ONLINE stock is refused by the existing cart path (404 `NOT_FOUND` when no retail price exists for the grade, else 409 `STOCK_UNAVAILABLE`, nothing reserved; BR-12c / BR-100b), so no cart line and no order can carry it. No new error code.
+6. BR-16 holds: the `RESTOCKING_SOON` row is built from `crop_master` and `categories` only (never a listing, batch, farm or farmer table) and serialized through the same positive allow-list as every Product.
+
+**Failure mode if unenforced.** Customers see an empty shop until farmers list (the reported problem), or a restocking item shows a fabricated price (the old `50.00` fallback) or a buy button, or the "coming soon" query joins farm data and leaks the source farm.
+
+**Test contract.** `apps/api/src/modules/catalog/catalog.restocking.test.ts` (`BR-250a`..`BR-250f`); `BR-100a` in `apps/api/src/modules/allocations/shelfAvailability.db.test.ts` (now reads the emptied product as `RESTOCKING_SOON`); app side `apps/mobile/src/roles/customer/tests/br-250.test.ts`.
+- `BR-250a` A list whose in-stock rows end before `limit` appends eligible crops with no stock as `RESTOCKING_SOON`, in-stock first; a crop with stock is not duplicated.
+- `BR-250b` A `RESTOCKING_SOON` product has null grade, price, MRP and discount, `0.000` kg, no warehouses, and exactly the allow-listed keys (BR-16).
+- `BR-250c` The detail of a crop with no stock is 200 `RESTOCKING_SOON` with no variants; an unknown crop is still 404.
+- `BR-250d` Search returns matching restocking crops after the in-stock matches; a `grade` filter or a full in-stock page returns no restocking items.
+- `BR-250e` A cart add for a crop with no ONLINE stock is refused (409 `STOCK_UNAVAILABLE`) and reserves nothing.
+- `BR-250f` (app) `isPurchasable` is false for `RESTOCKING_SOON` (and for coming-soon / unsalable / zero stock); the label key is the restocking-soon string; sort puts `IN_STOCK` first.
 
 ## Open contradictions — DO NOT GUESS
 

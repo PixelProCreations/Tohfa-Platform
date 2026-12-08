@@ -56,7 +56,7 @@ import type {
   WarehouseScreenBaseProps,
   WarehouseTab,
 } from './types';
-import { useInvoice, useInvoiceDownload, useInvoiceKpis, useInvoiceList } from './useBillingData';
+import { useInvoice, useInvoiceKpis, useInvoiceList, useInvoicePreview } from './useBillingData';
 
 /** One entry of the flow's back stack. */
 export interface BillingStackEntry {
@@ -96,26 +96,29 @@ interface LiveHubRouteProps {
 function LiveHubRoute({ base, onOpenList, onOpenGstInvoices, onOpenDetail, onNavigateToNotifications }: LiveHubRouteProps) {
   const list = useInvoiceList(base.scope.warehouseId, undefined);
   const kpis = useInvoiceKpis(base.scope.warehouseId);
-  const download = useInvoiceDownload();
+  const preview = useInvoicePreview();
   return (
-    <BillingHubScreen
-      {...base}
-      kpis={kpis}
-      onNavigateToInvoiceList={() => onOpenList('list')}
-      onNavigateToInvoiceHistory={() => onOpenList('history')}
-      onNavigateToGstInvoices={onOpenGstInvoices}
-      onNavigateToInvoiceDetail={onOpenDetail}
-      onNavigateToNotifications={onNavigateToNotifications}
-      recent={list.items[0]}
-      recentLoading={list.isLoading}
-      recentError={list.error}
-      onRetryRecent={list.refresh}
-      onRefresh={list.refresh}
-      isRefreshing={list.isRefreshing}
-      onDownload={download.run}
-      isDownloading={download.isPending}
-      downloadError={download.error}
-    />
+    <>
+      <BillingHubScreen
+        {...base}
+        kpis={kpis}
+        onNavigateToInvoiceList={() => onOpenList('list')}
+        onNavigateToInvoiceHistory={() => onOpenList('history')}
+        onNavigateToGstInvoices={onOpenGstInvoices}
+        onNavigateToInvoiceDetail={onOpenDetail}
+        onNavigateToNotifications={onNavigateToNotifications}
+        recent={list.items[0]}
+        recentLoading={list.isLoading}
+        recentError={list.error}
+        onRetryRecent={list.refresh}
+        onRefresh={list.refresh}
+        isRefreshing={list.isRefreshing}
+        onPreview={preview.run}
+        previewingId={preview.openingId}
+        previewError={preview.error}
+      />
+      {preview.viewer}
+    </>
   );
 }
 
@@ -133,27 +136,30 @@ function LiveListRoute({ base, warehouseId, layout, initialChip, onOpenDetail, o
   const [chip, setChip] = useState<InvoiceHistoryChip>(initialChip ?? 'All');
   // The history chips are the server's type filter; the list layout draws no chips, so it stays 'All'.
   const list = useInvoiceList(warehouseId, historyTypeFilter(chip));
-  const download = useInvoiceDownload();
+  const preview = useInvoicePreview();
   return (
-    <InvoiceListScreen
-      {...base}
-      initialLayout={layout}
-      invoices={list.items}
-      historyChip={chip}
-      onHistoryChipChange={setChip}
-      onNavigateToInvoiceDetail={onOpenDetail}
-      onOpenFilters={onOpenFilters}
-      onDownload={download.run}
-      isDownloading={download.isPending}
-      downloadError={download.error}
-      isLoading={list.isLoading}
-      error={list.error}
-      onRetry={list.refresh}
-      onRefresh={list.refresh}
-      isRefreshing={list.isRefreshing}
-      onLoadMore={list.loadMore}
-      hasMore={list.hasMore}
-    />
+    <>
+      <InvoiceListScreen
+        {...base}
+        initialLayout={layout}
+        invoices={list.items}
+        historyChip={chip}
+        onHistoryChipChange={setChip}
+        onNavigateToInvoiceDetail={onOpenDetail}
+        onOpenFilters={onOpenFilters}
+        onPreview={preview.run}
+        previewingId={preview.openingId}
+        previewError={preview.error}
+        isLoading={list.isLoading}
+        error={list.error}
+        onRetry={list.refresh}
+        onRefresh={list.refresh}
+        isRefreshing={list.isRefreshing}
+        onLoadMore={list.loadMore}
+        hasMore={list.hasMore}
+      />
+      {preview.viewer}
+    </>
   );
 }
 
@@ -171,23 +177,26 @@ export interface LiveInvoiceDetailProps extends WarehouseScreenBaseProps {
 export function LiveInvoiceDetail({ invoiceId: requested, order, ...base }: LiveInvoiceDetailProps) {
   const invoiceId = invoiceIdParam(requested);
   const live = useInvoice(base.scope.warehouseId, invoiceId);
-  const download = useInvoiceDownload();
+  const preview = useInvoicePreview();
   return (
-    <InvoiceDetailScreen
-      {...base}
-      invoiceId={requested ?? ''}
-      invoice={live.invoice}
-      order={order}
-      notFound={invoiceId === undefined}
-      isLoading={live.isLoading}
-      error={live.error}
-      onRetry={live.refresh}
-      onRefresh={live.refresh}
-      isRefreshing={live.isRefreshing}
-      onDownload={download.run}
-      isDownloading={download.isPending}
-      downloadError={download.error}
-    />
+    <>
+      <InvoiceDetailScreen
+        {...base}
+        invoiceId={requested ?? ''}
+        invoice={live.invoice}
+        order={order}
+        notFound={invoiceId === undefined}
+        isLoading={live.isLoading}
+        error={live.error}
+        onRetry={live.refresh}
+        onRefresh={live.refresh}
+        isRefreshing={live.isRefreshing}
+        onPreview={preview.run}
+        previewingId={preview.openingId}
+        previewError={preview.error}
+      />
+      {preview.viewer}
+    </>
   );
 }
 

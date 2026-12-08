@@ -66,7 +66,7 @@ import { pickWarehouseId } from './mappers_settings';
 import { useWarehouseOptions } from '../shared/useWarehouseOptions';
 import {
   useArchiveWarehouseDocument,
-  useOpenWarehouseDocument,
+  useWarehouseDocumentPreview,
   useUpdateWarehouseDocument,
   useWarehouseDocumentDetail,
   useWarehouseDocumentList,
@@ -413,54 +413,57 @@ function LiveDocumentsRoute({ base, selection }: { base: WarehouseScreenBaseProp
     q: searchQuery,
   });
   const detail = useWarehouseDocumentDetail(warehouseId, openDocumentId);
-  const openFile = useOpenWarehouseDocument(warehouseId);
+  const openFile = useWarehouseDocumentPreview(warehouseId);
   const edit = useUpdateWarehouseDocument(warehouseId);
   const archive = useArchiveWarehouseDocument(warehouseId);
   const optionsFailed = warehouseId === undefined && pick.error !== null && pick.error !== undefined;
   return (
-    <DocumentsScreen
-      {...base}
-      warehouseOptions={pick.options}
-      selectedWarehouseId={warehouseId}
-      onSelectWarehouse={pick.onSelect}
-      headerWarehouseId={pick.headerWarehouseId}
-      unavailable={warehouseId === undefined && !optionsFailed}
-      documents={list.documents}
-      total={list.total}
-      isLoading={pick.isLoading || list.isLoading}
-      error={optionsFailed ? pick.error : list.error}
-      onRetry={optionsFailed ? pick.refresh : list.refresh}
-      onRefresh={list.refresh}
-      isRefreshing={list.isRefreshing}
-      onLoadMore={list.loadMore}
-      hasMore={list.hasMore}
-      statusFilter={statusFilter}
-      onStatusFilterChange={setStatusFilter}
-      typeFilter={typeFilter}
-      onTypeFilterChange={setTypeFilter}
-      searchQuery={searchQuery}
-      onSearchQueryChange={setSearchQuery}
-      openDocumentId={openDocumentId}
-      onOpenDocument={(id) => {
-        openFile.reset();
-        archive.reset();
-        setOpenDocumentId(id);
-      }}
-      detail={detail.document}
-      detailLoading={detail.isLoading}
-      detailError={detail.error}
-      onRetryDetail={detail.refresh}
-      onOpenFile={openFile.run}
-      isOpeningFile={openFile.isPending}
-      openFileError={openFile.error}
-      onSaveEdit={(documentId, body, onDone) => edit.run({ documentId, body }, onDone)}
-      isSavingEdit={edit.isPending}
-      saveEditError={edit.error}
-      onResetEdit={edit.reset}
-      onArchive={(documentId) => archive.run(documentId)}
-      isArchiving={archive.isPending}
-      archiveError={archive.error}
-    />
+    <>
+      <DocumentsScreen
+        {...base}
+        warehouseOptions={pick.options}
+        selectedWarehouseId={warehouseId}
+        onSelectWarehouse={pick.onSelect}
+        headerWarehouseId={pick.headerWarehouseId}
+        unavailable={warehouseId === undefined && !optionsFailed}
+        documents={list.documents}
+        total={list.total}
+        isLoading={pick.isLoading || list.isLoading}
+        error={optionsFailed ? pick.error : list.error}
+        onRetry={optionsFailed ? pick.refresh : list.refresh}
+        onRefresh={list.refresh}
+        isRefreshing={list.isRefreshing}
+        onLoadMore={list.loadMore}
+        hasMore={list.hasMore}
+        statusFilter={statusFilter}
+        onStatusFilterChange={setStatusFilter}
+        typeFilter={typeFilter}
+        onTypeFilterChange={setTypeFilter}
+        searchQuery={searchQuery}
+        onSearchQueryChange={setSearchQuery}
+        openDocumentId={openDocumentId}
+        onOpenDocument={(id) => {
+          openFile.reset();
+          archive.reset();
+          setOpenDocumentId(id);
+        }}
+        detail={detail.document}
+        detailLoading={detail.isLoading}
+        detailError={detail.error}
+        onRetryDetail={detail.refresh}
+        onOpenFile={openFile.run}
+        isOpeningFile={openFile.isPending}
+        openFileError={openFile.error}
+        onSaveEdit={(documentId, body, onDone) => edit.run({ documentId, body }, onDone)}
+        isSavingEdit={edit.isPending}
+        saveEditError={edit.error}
+        onResetEdit={edit.reset}
+        onArchive={(documentId) => archive.run(documentId)}
+        isArchiving={archive.isPending}
+        archiveError={archive.error}
+      />
+      {openFile.viewer}
+    </>
   );
 }
 

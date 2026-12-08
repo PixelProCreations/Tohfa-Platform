@@ -220,5 +220,21 @@
   "customer.orders.tracking.writeReview": "மதிப்புரை & கருத்து எழுது",
   "customer.orders.tracking.yourReview": "உங்கள் மதிப்புரை: {{rating}} ★",
   "customer.orders.tracking.sellerFallbackName": "TOHFA Market",
-  "customer.orders.tracking.sellerStateCode": "மாநிலக் குறியீடு: {{value}}"
+  "customer.orders.tracking.sellerStateCode": "மாநிலக் குறியீடு: {{value}}",
+  "customer.documentPreview.close": "மூடு",
+  "customer.documentPreview.externalBody": "இந்தக் கோப்பை இங்கே காட்ட முடியாது. வேறொரு செயலியில் திறக்கவும்.",
+  "customer.documentPreview.openExternal": "வேறொரு செயலியில் திற",
+  "customer.documentPreview.loadFailed": "இந்த ஆவணத்தை ஏற்ற முடியவில்லை. இணைப்பைச் சரிபார்த்து மீண்டும் முயற்சிக்கவும்.",
+  "customer.documentPreview.retry": "மீண்டும் முயற்சி",
+  "customer.documentPreview.imageDescription": "{{title}} முன்னோட்டம்",
+  "customer.documentPreview.loading": "ஆவணம் ஏற்றப்படுகிறது",
+  "customer.documentPreview.openInAnotherApp": "வேறொரு செயலியில் திற",
+  "customer.documentPreview.pageOf": "பக்கம் {{page}} / {{total}}",
+  "customer.documentPreview.button": "முன்னோட்டம்",
+  "customer.documentPreview.a11y": "{{title}} முன்னோட்டம்",
+  "customer.documentPreview.opening": "முன்னோட்டம் திறக்கப்படுகிறது",
+  "customer.documentPreview.openFailed.title": "திறக்க முடியவில்லை",
+  "customer.documentPreview.openFailed.body": "இந்த ஃபோனில் உள்ள எந்தச் செயலியாலும் கோப்பைத் திறக்க முடியவில்லை.",
+  "customer.documentPreview.failed.title": "முன்னோட்டம் கிடைக்கவில்லை",
+  "customer.documentPreview.failed.body": "ஆவணத்தை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்."
 }

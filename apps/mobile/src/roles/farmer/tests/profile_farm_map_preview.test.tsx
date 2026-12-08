@@ -53,8 +53,6 @@ vi.mock('@tohfa/mobile-ui', () => ({
   Skeleton: 'Skeleton',
 }));
 
-vi.mock('../assets/farmer-kumar.jpg', () => ({ default: 1 }));
-
 const farmsApi = vi.hoisted(() => ({ getFarms: vi.fn(), getPlots: vi.fn(), updateFarm: vi.fn() }));
 vi.mock('../api/farms', () => farmsApi);
 vi.mock('../api/soil', () => ({ listSoilTests: vi.fn().mockResolvedValue([]) }));

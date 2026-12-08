@@ -219,6 +219,7 @@ function mockFarmerApplicationsRepo(
     market_block_reason: null,
     dob: null,
     gender: null,
+    photo_key: null,
     created_at: new Date(),
     ...profileOverrides,
   };
