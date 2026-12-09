@@ -249,6 +249,7 @@ export function FarmerManagementFlow({
         type={selectedAuditRecord?.type ?? ADMIN_NO_VALUE}
         score={meta?.ratingScore ?? ADMIN_NO_VALUE}
         record={selectedAuditRecord}
+        can={can}
         onBack={() => setSubView(auditRecordReturnView)}
       />
     );

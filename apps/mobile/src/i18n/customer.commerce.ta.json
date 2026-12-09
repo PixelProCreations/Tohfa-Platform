@@ -240,6 +240,8 @@
   "customer.product.detail.title": "பொருள் விவரங்கள்",
   "customer.product.detail.total": "மொத்தம் {{amount}}",
   "customer.product.detail.unavailable": "தற்போது கிடைக்கவில்லை",
+  "customer.product.detail.restockingSoon": "விரைவில் மீண்டும் கிடைக்கும்",
+  "customer.product.detail.restockingSoonBody": "தற்போது கையிருப்பில் இல்லை. புதிய அறுவடை வந்தவுடன் மீண்டும் கிடைக்கும்.",
   "customer.product.detail.verified": " சரிபார்க்கப்பட்ட வாங்கல்",
   "customer.product.detail.wishAdd": "விருப்பப் பட்டியலில் சேர்",
   "customer.product.detail.wishRemove": "விருப்பப் பட்டியலிலிருந்து நீக்கு",

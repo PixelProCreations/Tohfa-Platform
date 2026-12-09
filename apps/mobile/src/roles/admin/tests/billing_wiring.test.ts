@@ -96,8 +96,14 @@ describe('the live data (BR-30, BR-36)', () => {
     expect(DATA).toMatch(/enabled: invoiceId !== undefined/);
   });
 
-  it('BR-36: Download opens the signed link from GET /invoices/{id}/download?redirect=true, nothing else', () => {
-    expect(DATA).toMatch(/Linking\.openURL\(await getInvoiceDownloadUrl\(invoiceId\)\)/);
+  it('BR-36: Preview shows the signed link from GET /invoices/{id}/download?redirect=true, fresh on every tap, in the in-app viewer', () => {
+    expect(DATA).toMatch(/source: \{ getUrl: \(\) => getInvoiceDownloadUrl\(invoiceId\) \}/);
+    // No hand-off to the OS and no cached link: the viewer gets a URL minted for this tap.
+    expect(code(DATA)).not.toMatch(/Linking/);
+    for (const host of ['LiveHubRoute', 'LiveListRoute', 'LiveInvoiceDetail']) {
+      expect(functionBody(FLOW, host)).toMatch(/const preview = useInvoicePreview\(\);/);
+      expect(functionBody(FLOW, host)).toMatch(/\{preview\.viewer\}/);
+    }
     expect(DETAIL).not.toMatch(/Invoice downloaded|Alert\.alert\('Share'/);
   });
 

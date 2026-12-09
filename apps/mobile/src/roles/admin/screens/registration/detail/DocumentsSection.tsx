@@ -1,9 +1,14 @@
 /**
  * 04 · KYC & Farm Documents (step 4 of 5), wired to
  * POST /admin/farmer-applications/{id}/documents/{documentKey}/review (BR-215).
+ *
+ * A card whose document has a file opens it with Preview in the shared in-app
+ * viewer (images and PDFs in-app, any other type offered to another app from
+ * inside the viewer). A supplied document without a file opens the sheet that
+ * says so, with its review action.
  */
 import React, { useState } from 'react';
-import { Image, Linking, Modal, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { Modal, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { API_BASE_URL } from '../../../../../shell/api/client';
 import { REJECT_REASON_MAX, REJECT_REASON_MIN } from '../../../api/farmerApplications';
 import { useReviewApplicationDocument } from '../../../api/farmerHooks';
@@ -11,6 +16,7 @@ import type { ApplicationDetailView, ApplicationDocumentView } from '../../../ap
 import { t, type TranslationKey } from '../../../i18n';
 import { adminColors } from '../../../theme';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { CheckCircleIcon, DocumentPdfIcon, StepHeader } from '../applications/ApplicationParts';
 import { applicationErrorKey, documentTypeLabel, orDash, rejectReasonMessage, validateRejectReason } from '../applications/applicationLogic';
 import { SP } from '../designMetrics';
@@ -44,13 +50,6 @@ function fileFormat(fileName: string | null): string {
   return match === null || match[1] === undefined ? ADMIN_NO_VALUE : match[1].toUpperCase();
 }
 
-/** True when the file name's extension is an image format React Native's <Image> can render. */
-function isImageFile(fileName: string | null): boolean {
-  if (fileName === null) return false;
-  const ext = fileName.split('.').pop()?.toLowerCase();
-  return ext === 'jpg' || ext === 'jpeg' || ext === 'png' || ext === 'webp';
-}
-
 function resolveFileUrl(url: string): string {
   if (url.startsWith('http://localhost:3000/')) {
     return url.replace('http://localhost:3000', API_BASE_URL);
@@ -63,6 +62,7 @@ function DocumentCard({
   canVerify,
   isReviewable,
   isPending,
+  openingKey,
   onPreview,
   onVerify,
   onReject,
@@ -71,6 +71,8 @@ function DocumentCard({
   canVerify: boolean;
   isReviewable: boolean;
   isPending: boolean;
+  /** The card whose file is being opened (useAdminDocumentPreview), or null. */
+  openingKey: string | null;
   onPreview: () => void;
   onVerify: (documentKey: string) => void;
   onReject: (doc: ApplicationDocumentView, title: string) => void;
@@ -132,19 +134,15 @@ function DocumentCard({
       </View>
 
       <View style={detailStyles.docButtonsRow}>
-        <TouchableOpacity
-          style={[detailStyles.previewBtn, supplied ? null : detailStyles.actionUnavailable]}
-          onPress={supplied ? onPreview : undefined}
+        <AdminDocumentPreviewButton
+          preview={{ openingKey }}
+          previewKey={card.key}
+          title={cardTitle(card.key)}
+          onPress={onPreview}
           disabled={!supplied}
-          activeOpacity={0.8}
-          accessibilityRole="button"
-          accessibilityState={{ disabled: !supplied }}
+          style={detailStyles.previewBtn}
           testID="farmerApps.preview"
-        >
-          <Text style={detailStyles.previewBtnText}>
-            {isCertificate ? t('farmerApps.doc.previewCertificate') : t('farmerApps.doc.preview')}
-          </Text>
-        </TouchableOpacity>
+        />
         {isCertificate && !supplied ? null : (
           <>
             <TouchableOpacity
@@ -198,6 +196,23 @@ export function DocumentsSection({
   const [rejectReason, setRejectReason] = useState('');
   const [rejectProblem, setRejectProblem] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [previewProblem, setPreviewProblem] = useState<string | null>(null);
+  // The file opens in the shared viewer; a problem shows inline, like this section's other errors.
+  const filePreview = useAdminDocumentPreview({
+    onNoDocument: () => setPreviewProblem(t('farmerApps.doc.noFile')),
+    onFailed: (err) => setPreviewProblem(t(applicationErrorKey(err))),
+  });
+
+  /** A file opens in the viewer; a supplied document without one opens the sheet that says so. */
+  const openPreview = (card: DocumentCardView) => {
+    const fileUrl = card.documents[0]?.fileUrl ?? null;
+    setPreviewProblem(null);
+    if (fileUrl === null || fileUrl === '') {
+      setPreview(card);
+      return;
+    }
+    filePreview.open({ key: card.key, source: { url: resolveFileUrl(fileUrl) }, title: cardTitle(card.key) });
+  };
 
   const reviewDoc = useReviewApplicationDocument(canVerifyDocument ? (applicationId ?? app.id) : undefined);
   const isReviewable = !app.isDraft && (app.status === 'DOCS_REVIEW' || app.status === 'FARM_VERIFICATION');
@@ -259,13 +274,15 @@ export function DocumentsSection({
           canVerify={canVerifyDocument}
           isReviewable={isReviewable}
           isPending={reviewDoc.isPending}
-          onPreview={() => setPreview(card)}
+          openingKey={filePreview.openingKey}
+          onPreview={() => openPreview(card)}
           onVerify={handleVerify}
           onReject={openReject}
         />
       ))}
 
       {feedback !== null ? <Text style={detailStyles.inlineSuccessText}>{feedback}</Text> : null}
+      {previewProblem !== null ? <Text style={detailStyles.inlineErrorText}>{previewProblem}</Text> : null}
       {reviewDoc.error !== null && reviewDoc.error !== undefined ? (
         <Text style={detailStyles.inlineErrorText}>{t(applicationErrorKey(reviewDoc.error))}</Text>
       ) : null}
@@ -278,43 +295,19 @@ export function DocumentsSection({
                 {cardTitle(preview.key)}
               </Text>
 
-              {previewDoc?.fileUrl && isImageFile(previewDoc.fileName) ? (
-                <Image
-                  source={{ uri: resolveFileUrl(previewDoc.fileUrl) }}
-                  style={detailStyles.docPreviewImage}
-                  resizeMode="contain"
-                  testID="farmerApps.docPreviewImage"
-                />
-              ) : previewDoc?.fileUrl ? (
-                <TouchableOpacity
-                  style={detailStyles.docPreviewFileBox}
-                  onPress={() => {
-                    Linking.openURL(resolveFileUrl(previewDoc.fileUrl!)).catch(() => undefined);
-                  }}
-                  activeOpacity={0.8}
-                  accessibilityRole="link"
-                  testID="farmerApps.docPreviewOpen"
-                >
-                  <DocumentPdfIcon color={adminColors.muted} />
-                  <Text style={detailStyles.docPreviewFileName}>
-                    {previewDoc.fileName ?? t('farmerApps.doc.noFile')}
-                  </Text>
-                  <Text style={detailStyles.docPreviewOpenText}>{t('farmerApps.doc.tapToOpen')}</Text>
-                </TouchableOpacity>
-              ) : (
-                <View style={detailStyles.docPreviewFileBox}>
-                  <DocumentPdfIcon color={adminColors.muted} />
-                  <Text style={detailStyles.docPreviewFileName}>
-                    {previewDoc?.fileName ?? t('farmerApps.doc.noFile')}
-                  </Text>
-                  <Text style={detailStyles.docPreviewFileSub}>
-                    {t('farmerApps.doc.fileMeta', {
-                      size: ADMIN_NO_VALUE,
-                      format: fileFormat(previewDoc?.fileName ?? null),
-                    })}
-                  </Text>
-                </View>
-              )}
+              {/* Only a document without a file opens this sheet (a file opens in the viewer). */}
+              <View style={detailStyles.docPreviewFileBox}>
+                <DocumentPdfIcon color={adminColors.muted} />
+                <Text style={detailStyles.docPreviewFileName}>
+                  {previewDoc?.fileName ?? t('farmerApps.doc.noFile')}
+                </Text>
+                <Text style={detailStyles.docPreviewFileSub}>
+                  {t('farmerApps.doc.fileMeta', {
+                    size: ADMIN_NO_VALUE,
+                    format: fileFormat(previewDoc?.fileName ?? null),
+                  })}
+                </Text>
+              </View>
 
               <View style={detailStyles.modalButtonsRow}>
                 <TouchableOpacity
@@ -388,6 +381,8 @@ export function DocumentsSection({
           </View>
         </Modal>
       )}
+
+      {filePreview.viewer}
     </>
   );
 }

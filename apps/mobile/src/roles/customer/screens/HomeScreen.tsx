@@ -392,6 +392,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
   const renderProductCard = (item: Product) => {
     const key = productKey(item);
     const isFav = wishlistKeys.has(key);
+    const grade = item.grade;
     return (
       <ProductCard
         key={key}
@@ -400,7 +401,8 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
         wishlisted={isFav}
         onPress={() => setSelectedProductForModal(item)}
         onPressRating={() => setSelectedProductForReviews(item)}
-        onToggleWishlist={() => toggleWishlist.mutate({ productId: item.id, grade: item.grade, add: !isFav, product: item })}
+        // BR-261: a restocking-soon crop has no grade, so it cannot be wishlisted (a wishlist row is crop + grade).
+        onToggleWishlist={grade === null ? undefined : () => toggleWishlist.mutate({ productId: item.id, grade, add: !isFav, product: item })}
       />
     );
   };
@@ -957,7 +959,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
       <RatingsReviewsModal
         visible={!!selectedProductForReviews}
         productId={selectedProductForReviews?.id ?? null}
-        grade={selectedProductForReviews?.grade}
+        grade={selectedProductForReviews?.grade ?? undefined}
         onClose={() => setSelectedProductForReviews(null)}
         onWriteReview={() => {
           setSelectedProductForReviews(null);

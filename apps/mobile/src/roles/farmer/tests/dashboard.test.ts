@@ -13,6 +13,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   auditCountdown,
+  counterOfferAlert,
   cropCardView,
   DASHBOARD_CROP_PREVIEW_LIMIT,
   istDayDiff,
@@ -774,6 +775,97 @@ describe('Dashboard: counter-offer alert ordering', () => {
       NOW.getTime(),
     );
     expect(result.map((l) => l.id)).toEqual(['activeAdmin']);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Counter-offer alert card: shown only for a real, respondable PENDING offer
+// ---------------------------------------------------------------------------
+
+describe('Dashboard: counter-offer alert card', () => {
+  const nowMs = NOW.getTime();
+  const futureAt = new Date(nowMs + 60 * 60_000).toISOString();
+  const pastAt = new Date(nowMs - 60_000).toISOString();
+
+  it('BR-10: dashboard shows no counter-offer alert when there is no PENDING offer', () => {
+    expect(counterOfferAlert([], nowMs)).toBeNull();
+    expect(counterOfferAlert([listing('plain', null)], nowMs)).toBeNull();
+  });
+
+  it('BR-10: an expired or non-PENDING offer does not show the alert', () => {
+    for (const status of ['ACCEPTED', 'REJECTED', 'COUNTERED', 'LAPSED'] as const) {
+      expect(counterOfferAlert([listing(status, offer({ status, expiresAt: futureAt }))], nowMs), status).toBeNull();
+    }
+    // Still PENDING on the server, but its window has passed on the clock.
+    expect(counterOfferAlert([listing('expired', offer({ expiresAt: pastAt }))], nowMs)).toBeNull();
+    // The farmer's own counter is not an offer for the farmer to answer.
+    expect(counterOfferAlert([listing('own', offer({ offeredBy: 'FARMER', expiresAt: futureAt }))], nowMs)).toBeNull();
+  });
+
+  it('BR-10: a respondable PENDING offer shows the alert with its real price and crop, soonest first', () => {
+    const alert = counterOfferAlert(
+      [
+        listing('later', offer({ id: 'o1', pricePerKg: '50.00', expiresAt: new Date(nowMs + 5 * 60 * 60_000).toISOString() })),
+        { ...listing('sooner', offer({ id: 'o2', pricePerKg: '34.50', expiresAt: futureAt })), cropName: 'Carrot' },
+      ],
+      nowMs,
+    );
+    expect(alert).not.toBeNull();
+    expect(alert?.listing.id).toBe('sooner');
+    expect(alert?.cropName).toBe('Carrot');
+    expect(alert?.pricePerKg).toBe('34.50');
+  });
+
+  it('BR-10: a malformed offer price is reported as unknown (null), never replaced by a made-up figure', () => {
+    const alert = counterOfferAlert([listing('bad', offer({ pricePerKg: '', expiresAt: futureAt }))], nowMs);
+    expect(alert?.pricePerKg).toBeNull();
+  });
+
+  it('the alert copy carries no hard-coded price or response window', () => {
+    for (const catalogue of [en as Record<string, string>, ta as Record<string, string>]) {
+      expect(catalogue['farmer.dashboard.alerts.counterOfferBodyGeneric']).toBeUndefined();
+      expect(catalogue['farmer.dashboard.alerts.counterOfferBody24h']).toBeUndefined();
+      for (const key of ['farmer.dashboard.alerts.counterOfferBody', 'farmer.dashboard.alerts.counterOfferBodyNoPrice']) {
+        const text = catalogue[key];
+        expect(text, key).toBeTruthy();
+        expect(text, key).not.toMatch(/\d/);
+      }
+    }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Grid tiles with no data source: neutral copy, no invented counts or status
+// ---------------------------------------------------------------------------
+
+describe('Dashboard: tiles without a data source', () => {
+  const REMOVED = [
+    'farmer.dashboard.menu.inventorySubtitle',
+    'farmer.dashboard.menu.calendarSubtitle',
+    'farmer.dashboard.menu.learningSubtitle',
+  ];
+  const NEUTRAL = [
+    'farmer.dashboard.menu.inventoryDescription',
+    'farmer.dashboard.menu.calendarDescription',
+    'farmer.dashboard.menu.learningDescription',
+  ];
+
+  it('the fake status / count subtitles are gone from English and Tamil', () => {
+    for (const catalogue of [en as Record<string, string>, ta as Record<string, string>]) {
+      for (const key of REMOVED) expect(catalogue[key], key).toBeUndefined();
+    }
+  });
+
+  it('the neutral descriptions exist, are translated, and contain no numbers', () => {
+    const enCatalogue = en as Record<string, string>;
+    const taCatalogue = ta as Record<string, string>;
+    for (const key of NEUTRAL) {
+      expect(enCatalogue[key], key).toBeTruthy();
+      expect(taCatalogue[key], key).toBeTruthy();
+      expect(taCatalogue[key], key).not.toBe(enCatalogue[key]);
+      expect(enCatalogue[key], key).not.toMatch(/\d|\{\{/);
+      expect(taCatalogue[key], key).not.toMatch(/\d|\{\{/);
+    }
   });
 });
 

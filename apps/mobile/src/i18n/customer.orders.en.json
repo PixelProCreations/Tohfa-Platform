@@ -220,5 +220,21 @@
   "customer.orders.tracking.writeReview": "Write a Review & Feedback",
   "customer.orders.tracking.yourReview": "Your review: {{rating}} ★",
   "customer.orders.tracking.sellerFallbackName": "TOHFA Market",
-  "customer.orders.tracking.sellerStateCode": "State code: {{value}}"
+  "customer.orders.tracking.sellerStateCode": "State code: {{value}}",
+  "customer.documentPreview.close": "Close",
+  "customer.documentPreview.externalBody": "This file cannot be shown here. Open it in another app.",
+  "customer.documentPreview.openExternal": "Open in another app",
+  "customer.documentPreview.loadFailed": "We could not load this document. Check your connection and try again.",
+  "customer.documentPreview.retry": "Retry",
+  "customer.documentPreview.imageDescription": "Preview of {{title}}",
+  "customer.documentPreview.loading": "Loading document",
+  "customer.documentPreview.openInAnotherApp": "Open in another app",
+  "customer.documentPreview.pageOf": "Page {{page}} of {{total}}",
+  "customer.documentPreview.button": "Preview",
+  "customer.documentPreview.a11y": "Preview {{title}}",
+  "customer.documentPreview.opening": "Opening preview",
+  "customer.documentPreview.openFailed.title": "Could not open",
+  "customer.documentPreview.openFailed.body": "No app on this phone could open the file.",
+  "customer.documentPreview.failed.title": "Preview unavailable",
+  "customer.documentPreview.failed.body": "We could not load the document. Please try again."
 }

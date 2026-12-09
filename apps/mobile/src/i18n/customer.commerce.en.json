@@ -240,6 +240,8 @@
   "customer.product.detail.title": "Product Details",
   "customer.product.detail.total": "Total {{amount}}",
   "customer.product.detail.unavailable": "Currently unavailable",
+  "customer.product.detail.restockingSoon": "Restocking soon",
+  "customer.product.detail.restockingSoonBody": "Out of stock right now. It will be back as soon as fresh harvest arrives.",
   "customer.product.detail.verified": " Verified purchase",
   "customer.product.detail.wishAdd": "Add to wishlist",
   "customer.product.detail.wishRemove": "Remove from wishlist",

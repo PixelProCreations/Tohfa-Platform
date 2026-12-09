@@ -85,10 +85,9 @@ describe('Resumable Uploads (S-46)', () => {
     const totalData = new Uint8Array(128 * 1024);
     const chunkSize = 64 * 1024;
 
-    let calls = 0;
+    // A non-resumable target is one whole-object PUT (never chunked -- each PUT replaces
+    // the blob; see upload_single_put.test.ts), so the interruption hits that one request.
     global.fetch = vi.fn(async () => {
-      calls++;
-      if (calls === 1) return new Response(null, { status: 200 });
       throw new Error('Interrupted');
     });
 
@@ -110,8 +109,10 @@ describe('Resumable Uploads (S-46)', () => {
 
     // Retry should start from zero
     let secondTryCalls = 0;
-    global.fetch = vi.fn(async () => {
+    const secondTryBodies: Uint8Array[] = [];
+    global.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {
       secondTryCalls++;
+      secondTryBodies.push(init?.body as Uint8Array);
       return new Response(null, { status: 200 });
     });
 
@@ -126,6 +127,8 @@ describe('Resumable Uploads (S-46)', () => {
 
     expect(result.resumed).toBe(false);
     expect(result.resumedFromByte).toBe(0);
-    expect(secondTryCalls).toBe(2); // Both chunks uploaded
+    // The whole file again, from byte zero, in one request.
+    expect(secondTryCalls).toBe(1);
+    expect(secondTryBodies[0]?.length).toBe(totalData.length);
   });
 });

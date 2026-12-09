@@ -6,7 +6,8 @@ import { configureTokenStorage, setOnAuthFailure } from '../../shell/api/client'
 import { SessionQueryProvider } from '../../shell/api/SessionQueryProvider';
 import { configureApiFromEnv } from '../../shell/config/env';
 import { tokenStorage } from './storage/tokenStorage';
-import { fetchMe, hasSessionCredentials, logout } from './api/auth';
+import { fetchMe, hasSessionCredentials, logout, resolveRouteAfterLogin, switchAccountWithProfile } from './api/auth';
+import { canSwitchAccount, type SwitchSide } from '../../shell/auth/switchAccount';
 import { useWarehousePermissions } from '../admin/permissions/useWarehousePermissions';
 import {
   FARM_SETUP_FLOW,
@@ -713,6 +714,49 @@ export default function App(): React.JSX.Element {
         },
         leave: () => navigate(target),
       });
+    },
+    [navigate],
+  );
+
+  /**
+   * BR-262: whether this account may Switch account (holds FARMER and
+   * CUSTOMER). Read from /auth/me, which lists every role the account holds,
+   * when either side's Settings can be reached; re-read on every new session.
+   * Only shows or hides the row -- the server decides the switch itself.
+   */
+  const [switchAvailable, setSwitchAvailable] = useState(false);
+  const switchCheckScreen = screen === 'Settings' || screen === 'CustomerMain';
+  useEffect(() => {
+    if (!switchCheckScreen) return undefined;
+    let cancelled = false;
+    fetchMe()
+      .then((me) => {
+        if (!cancelled) setSwitchAvailable(canSwitchAccount(me.roles));
+      })
+      .catch(() => {
+        if (!cancelled) setSwitchAvailable(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [switchCheckScreen, sessionEpoch]);
+
+  /**
+   * BR-262: move to the account's other app. switchAccount() has the server
+   * re-issue the session, stores it, remembers the side and clears the old
+   * side's caches; the epoch bump here replaces the farmer per-session query
+   * client. Then the new side's home opens on a fresh stack. Rejects (and
+   * changes nothing) when the server refuses; the Settings screen shows why.
+   */
+  const switchAccountTo = useCallback(
+    async (target: SwitchSide) => {
+      const { session, me } = await switchAccountWithProfile(target);
+      setLastAdminRole(undefined);
+      setSessionEpoch((n) => n + 1);
+      const route = resolveRouteAfterLogin(session, me);
+      setCurrentTab('Home');
+      navigate(route.name, route.params);
+      setHistory([]);
     },
     [navigate],
   );
@@ -1713,7 +1757,10 @@ export default function App(): React.JSX.Element {
         ) : screen === 'CustomerLoadingMarket' ? (
           <CustomerLoadingMarketScreen onNavigate={(s) => navigate(s as ScreenName)} />
         ) : screen === 'CustomerMain' ? (
-          <CustomerMainApp onSignOut={() => signOutTo('Welcome')} />
+          <CustomerMainApp
+            onSignOut={() => signOutTo('Welcome')}
+            onSwitchAccount={switchAvailable ? () => switchAccountTo('FARMER') : undefined}
+          />
         ) : screen === 'Unsupported' || screen === 'AdminMain' ? (
           // 'AdminMain' reaches here only when adminShell is null (an unknown or
           // missing role): fail closed with the unsupported-account message and
@@ -1769,6 +1816,7 @@ export default function App(): React.JSX.Element {
             onNavigateToChangePassword={() => navigate('ChangePassword')}
             onNavigateToAboutSupport={() => navigate('AboutSupport')}
             onSignOut={() => signOutTo('Welcome')}
+            onSwitchAccount={switchAvailable ? () => switchAccountTo('CUSTOMER') : undefined}
           />
         ) : (
           /* MainTabs layout */
@@ -1846,7 +1894,8 @@ export default function App(): React.JSX.Element {
                   onNavigateToPersonalDetails={() => navigate('PersonalDetails')}
                   onNavigateToAudits={() => navigate('Audits')}
                   onNavigateToFarmRatings={() => navigate('FarmRatings')}
-                  onNavigateToSoilTest={() => navigate('SoilTest')}
+                  onNavigateToSoilTest={(farmId) => navigate('SoilTest', { farmId })}
+                  onNavigateToUploadSoilTest={(farmId) => navigate('UploadNewSoilTest', { farmId })}
                   onNavigateToSettings={() => navigate('Settings')}
                   onNavigateToAboutSupport={() => navigate('AboutSupport')}
                   onNavigateToBankPayment={() => navigate('BankPayment')}

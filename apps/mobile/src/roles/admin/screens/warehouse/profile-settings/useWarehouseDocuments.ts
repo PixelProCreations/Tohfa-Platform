@@ -6,15 +6,17 @@
  * Every hook takes the warehouse uuid the flow picked (a Sub scope is always
  * its own, BR-30) and fetches nothing without one.
  *
- * Opening a file asks for the document detail AGAIN right before handing the
- * signed URL to the OS: the URL lives 15 minutes, so a cached one may already
- * be dead (the same rule as the invoice download in billing-invoices).
+ * Previewing a file asks for the document detail AGAIN right before showing
+ * its signed URL in the in-app viewer: the URL lives 15 minutes, so a cached
+ * one may already be dead (the same rule as the invoice preview in
+ * billing-invoices).
  */
-import { useCallback, useMemo } from 'react';
-import { Linking } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import type { DocumentPreview } from '@tohfa/mobile-ui';
 import { keepPreviousData, useInfiniteQuery, type InfiniteData, type QueryKey } from '@tanstack/react-query';
-import { useAdminMutation, useAdminQuery } from '../../../api/hooks';
+import { useAdminQuery } from '../../../api/hooks';
 import { adminKeys } from '../../../api/queryKeys';
+import { useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import {
   archiveWarehouseDocument,
   getWarehouseDocument,
@@ -109,7 +111,7 @@ export function useWarehouseDocumentDetail(warehouseId: string | undefined, docu
   return { ...queryState(query), isLoading: enabled && query.isPending, document };
 }
 
-/** Thrown when the document's file was deleted (fileUrl null): there is nothing to open. */
+/** The document's file was deleted (fileUrl null, or a 404): there is nothing to show. */
 export class DocumentFileMissingError extends Error {
   constructor() {
     super('the document has no file to open');
@@ -117,35 +119,38 @@ export class DocumentFileMissingError extends Error {
   }
 }
 
-export interface DocumentFileOpen {
-  /** Opens the document's file in the device's viewer. Ignored while one is opening. */
-  run: (documentId: string) => void;
+export interface DocumentFilePreview {
+  /** Shows the document's file in the in-app viewer. Ignored while one is opening. */
+  run: (documentId: string, title: string) => void;
   isPending: boolean;
+  /** The last failure, for the detail's inline error (DocumentFileMissingError when the file is gone). */
   error: unknown;
   reset: () => void;
+  /** The viewer modal: render it once in the screen. */
+  viewer: DocumentPreview['viewer'];
 }
 
-/** Fresh detail -> signed URL -> the OS viewer. Nothing is cached: the link expires. */
-export function useOpenWarehouseDocument(warehouseId: string | undefined): DocumentFileOpen {
-  const { mutate, isPending, error, reset } = useAdminMutation<string, void>({
-    mutationFn: async (documentId) => {
-      const detail = await getWarehouseDocument(warehouseId ?? '', documentId);
-      const url = openableFileUrl(detail);
-      if (url === null) throw new DocumentFileMissingError();
-      await Linking.openURL(url);
-    },
+/** Fresh detail -> signed URL -> the in-app viewer. Nothing is cached: the link expires. */
+export function useWarehouseDocumentPreview(warehouseId: string | undefined): DocumentFilePreview {
+  const [error, setError] = useState<unknown>(null);
+  const { open, openingKey, viewer } = useAdminDocumentPreview({
+    onNoDocument: () => setError(new DocumentFileMissingError()),
+    onFailed: setError,
   });
-  return useMemo(
-    () => ({
-      run: (documentId: string) => {
-        if (!isPending && warehouseId !== undefined) mutate(documentId);
-      },
-      isPending,
-      error,
-      reset,
-    }),
-    [mutate, isPending, error, reset, warehouseId],
+  const run = useCallback(
+    (documentId: string, title: string) => {
+      if (warehouseId === undefined) return;
+      setError(null);
+      open({
+        key: documentId,
+        source: { getUrl: async (signal) => openableFileUrl(await getWarehouseDocument(warehouseId ?? '', documentId, signal)) },
+        title,
+      });
+    },
+    [open, warehouseId],
   );
+  const reset = useCallback(() => setError(null), []);
+  return { run, isPending: openingKey !== null, error, reset, viewer };
 }
 
 export interface DocumentEdit {

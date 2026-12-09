@@ -140,6 +140,22 @@ soilRouter.get(
   }),
 );
 
+// BR-260: a fresh signed read URL for the test's attached lab report.
+soilRouter.get(
+  '/:farmId/plots/:plotId/soil-tests/:testId/report',
+  requireAuth,
+  requirePermission(MANAGE_OWN),
+  validate({ params: soilTestIdParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { farmId, plotId, testId } = getValidated(req, 'params', soilTestIdParams);
+    const result = await soilService.getSoilTestReport(scope, farmId, plotId, testId);
+    // A signed URL is a bearer credential for the file until it expires.
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
+  }),
+);
+
 // ---------------------------------------------------------------------------
 // soil_amendments
 // ---------------------------------------------------------------------------

@@ -94,6 +94,17 @@ export const refreshTokenBody = z.object({
 });
 export type RefreshTokenBody = z.infer<typeof refreshTokenBody>;
 
+/**
+ * BR-262: the role to make active. Only the two BR-135 roles that each have
+ * their own app on mobile; a staff role is never switched into.
+ */
+export const switchRoleBody = z
+  .object({
+    roleCode: z.enum(['FARMER', 'CUSTOMER']),
+  })
+  .strict();
+export type SwitchRoleBody = z.infer<typeof switchRoleBody>;
+
 export const forgotPasswordBody = z.object({
   mobile: z.string().regex(mobileRegex, { message: 'Must be a valid E.164 mobile number (+91...)' }),
 });

@@ -18,6 +18,7 @@ import {
   resetPasswordBody,
   sendOtpBody,
   setPasswordBody,
+  switchRoleBody,
   terminateSessionParams,
   updateMeBody,
   verifyOtpBody,
@@ -100,6 +101,22 @@ authRouter.post(
     const body = getValidated(req, 'body', refreshTokenBody);
     const result = await authService.refreshToken(body.refreshToken);
     res.json(result);
+  }),
+);
+
+// BR-262: a FARMER + CUSTOMER account (BR-135) moves its session to its other
+// role without re-entering credentials. The user id comes from the token only;
+// the service checks the role is held and revokes the calling session.
+authRouter.post(
+  '/switch-role',
+  requireAuth,
+  requirePermission('auth.session.switch_role_own'),
+  validate({ body: switchRoleBody }),
+  authRateLimit(),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const body = getValidated(req, 'body', switchRoleBody);
+    res.json(await authService.switchRole(actor, body, req.ip, req.headers['user-agent']));
   }),
 );
 

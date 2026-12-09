@@ -148,14 +148,15 @@ describe('SoilTestScreen honest empty state', () => {
 
     expectNoFakeValues(text);
     expect(text).toContain(t('farmer.profile.soil.noTestYet'));
-    expect(text).toContain(t('farmer.profile.soil.noHistory'));
-    expect(text).toContain('—');
+    // No test at all: no "Latest results" block (not even dashes), no trend, no history list --
+    // only the honest empty state (see soil_history_latest_results.test.tsx).
+    expect(text).not.toContain(t('farmer.profile.soil.sectionLatestResults'));
+    expect(text).not.toContain('—');
     // No real acidic pH, so no acidity alert.
     expect(text.join('\n')).not.toContain(t('farmer.profile.soil.alertDesc'));
     // No real report, so no report card.
     expect(text).not.toContain(t('farmer.profile.soil.labReportAttached'));
-    // Fewer than two real tests: trend cards show their empty state, not a line.
-    expect(text.filter((s) => s === t('farmer.profile.soil.trendNotEnoughData'))).toHaveLength(2);
+    expect(text).not.toContain(t('farmer.profile.soil.trendNotEnoughData'));
     expect(tree.root.findAllByType('Polyline' as unknown as React.ElementType)).toHaveLength(0);
   });
 

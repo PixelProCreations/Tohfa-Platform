@@ -60,6 +60,9 @@ describe('uploadWithResume: Android emulator localhost fallback', () => {
       data,
       contentType: 'application/octet-stream',
       chunkSize: 10,
+      // Only a resumable target is chunked (a non-resumable one is a single whole-object PUT,
+      // upload_single_put.test.ts), and this test needs two requests to prove the latch.
+      resumable: true,
     });
 
     expect(result.totalBytes).toBe(20);

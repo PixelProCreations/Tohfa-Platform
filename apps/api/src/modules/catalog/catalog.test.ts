@@ -273,6 +273,7 @@ describe('CatalogService (Unit & Business Rules S-29)', () => {
       const keys = Object.keys(serialized).sort();
       expect(keys).toEqual(
         [
+          'availability',
           'availableQty',
           'categoryId',
           'certificationBadges',
@@ -300,6 +301,38 @@ describe('CatalogService (Unit & Business Rules S-29)', () => {
         ].sort(),
       );
 
+      assertNoDenylistKeys(serialized);
+    });
+
+    it('BR-259g / BR-16: a farmer profile photo on a catalog row never reaches the customer serializer', () => {
+      // Regression guard for BR-259: farmers.photo_key exists now. Even if a future catalog query
+      // joins it in, the allow-list serializer must drop it (and any signed URL built from it).
+      const farmerPhotoKey = 'profile_photo/5f0c2a8e-0000-4000-8000-000000000001.jpg';
+      const row = {
+        crop_id: IDS.cropCarrot,
+        name: 'Nilgiris Carrot',
+        category_id: IDS.categoryVeg,
+        grade: 'GRADE_1' as ProductGrade,
+        price_per_kg: '69.00',
+        available_qty: '154.000',
+        unit: 'kg' as const,
+        icon_key: 'carrot',
+        photo_url: 'https://cdn.tohfa.in/products/carrot.jpg',
+        certification_badges: ['PGS'],
+        warehouse_ids: [IDS.warehouseOoty],
+        created_at: new Date(),
+        photo_key: farmerPhotoKey,
+        farmer_photo_key: farmerPhotoKey,
+        farmer_photo_url: `https://blob.test/${farmerPhotoKey}?sig=x`,
+        photoUrl: `https://blob.test/${farmerPhotoKey}?sig=x`,
+      };
+
+      const serialized = serializeProduct(row as unknown as RawCatalogProductRow);
+
+      for (const key of ['photoKey', 'photo_key', 'farmerPhotoKey', 'farmer_photo_key', 'farmerPhotoUrl', 'photoUrl']) {
+        expect(serialized).not.toHaveProperty(key);
+      }
+      expect(JSON.stringify(serialized)).not.toContain('profile_photo/');
       assertNoDenylistKeys(serialized);
     });
 

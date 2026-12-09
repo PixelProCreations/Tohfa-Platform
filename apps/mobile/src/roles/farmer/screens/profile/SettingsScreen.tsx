@@ -17,7 +17,7 @@ import { useFieldValidation } from '../../utils/validation';
 import { PASSWORD_MAX_LENGTH, passwordRules, type PasswordField } from './profileValidation';
 
 const PASSWORD_FIELD_ORDER: readonly PasswordField[] = ['currentPassword', 'newPassword', 'confirmPassword'];
-import { formatErrorMessage } from '../../../../shell/api/client';
+import { ApiError, formatErrorMessage } from '../../../../shell/api/client';
 import {
   getMyFarmerProfile,
   maskMobile,
@@ -289,6 +289,21 @@ function SignOutIcon({ size = 20, color = P.twRed600 }: { size?: number; color?:
   );
 }
 
+/** BR-262: two opposing arrows, the "switch" glyph. */
+function SwitchAccountIcon({ size = 20, color = colors.brandGreen }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M7 4 3 8l4 4M3 8h14M17 20l4-4-4-4M21 16H7"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 /**
  * Same two-letter initials convention used across the farmer app's other
  * avatar badges (e.g. WorkforceScreen/PayrollScreen's `initialsOf`) -- kept
@@ -350,6 +365,12 @@ interface SettingsScreenProps {
   onNavigateToChangePassword?: (() => void) | undefined;
   onNavigateToAboutSupport?: (() => void) | undefined;
   onSignOut: () => void;
+  /**
+   * BR-262: present only when the account holds FARMER and CUSTOMER (App.tsx
+   * decides with canSwitchAccount); the row is hidden otherwise. Rejects when
+   * the server refuses, and this screen shows why.
+   */
+  onSwitchAccount?: (() => Promise<void>) | undefined;
 }
 
 export function SettingsScreen({
@@ -358,8 +379,26 @@ export function SettingsScreen({
   onNavigateToChangePassword,
   onNavigateToAboutSupport,
   onSignOut,
+  onSwitchAccount,
 }: SettingsScreenProps): React.JSX.Element {
   const [selectedLocale, setSelectedLocale] = useState<Locale>('en');
+  const [switching, setSwitching] = useState(false);
+
+  const handleSwitchAccount = () => {
+    if (onSwitchAccount === undefined || switching) return;
+    setSwitching(true);
+    onSwitchAccount()
+      .catch((err: unknown) => {
+        // The refusal gets its translated text; anything else (offline,
+        // server error) the usual formatted message.
+        const message =
+          err instanceof ApiError && err.is('ROLE_NOT_HELD')
+            ? t('error.ROLE_NOT_HELD')
+            : formatErrorMessage(err, t('error.generic'));
+        appAlert(t('farmer.profile.settings.switchAccountFailedTitle'), message, undefined, { tone: 'error' });
+      })
+      .finally(() => setSwitching(false));
+  };
 
   // Real farmer identity for the profile banner card (BR-36: GET /farmers/me),
   // plus the signed-in farmer's primary farm name/location (GET /farms) --
@@ -818,6 +857,34 @@ export function SettingsScreen({
 
         {/* ── SECTION 4: ACCOUNT ── */}
         <Text style={styles.sectionHeaderTitle}>{t('farmer.profile.settings.sectionAccount')}</Text>
+
+        {/* Switch account (BR-262): only for an account that is also a customer */}
+        {onSwitchAccount !== undefined ? (
+          <TouchableOpacity
+            style={styles.settingCard}
+            activeOpacity={0.85}
+            onPress={handleSwitchAccount}
+            disabled={switching}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.profile.settings.switchAccount')}
+            accessibilityState={{ busy: switching, disabled: switching }}
+          >
+            <View style={[styles.iconBox, { backgroundColor: P.lightGreen }]}>
+              <SwitchAccountIcon size={22} color={colors.brandGreen} />
+            </View>
+
+            <View style={styles.settingInfo}>
+              <Text style={styles.settingTitle}>{t('farmer.profile.settings.switchAccount')}</Text>
+              <Text style={styles.settingSubtitle}>
+                {switching
+                  ? t('farmer.profile.settings.switchAccountInProgress')
+                  : t('farmer.profile.settings.switchAccountToCustomer')}
+              </Text>
+            </View>
+
+            <ChevronRightIcon size={18} color={P.twGray400} />
+          </TouchableOpacity>
+        ) : null}
 
         {/* Sign Out */}
         <TouchableOpacity

@@ -23,15 +23,19 @@ import {
 import Svg, { Path, Circle } from 'react-native-svg';
 import { ApiError } from '../../../shell/api/client';
 import { t, type TranslationKey } from '../../../i18n/customer';
-import { gradeLabel, useProductDetail, useProductReviews, type ProductVariant, type SellableGrade } from '../api/catalog';
+import { gradeLabel, useProductDetail, useProductReviews, type Product, type ProductVariant, type SellableGrade } from '../api/catalog';
 import { useAddToCart } from '../api/cart';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
 import { mapProblem } from '../api/problem';
 import { canStepDown, canStepUp, clampKg, formatKg, formatRupees, multiplyMoney, qtyToGrams, stepKg } from '../utils/money';
 import { packLabel } from '../components/ProductCard';
+import { isRestockingSoon } from '../utils/productAvailability';
 import {
   customerFonts,
   customerColors,
+  customerRadius,
+  customerSpacing,
+  customerType,
 } from '../theme';
 
 interface ProductDetailScreenProps {
@@ -53,6 +57,19 @@ const CERT_KEY: Record<string, TranslationKey> = {
   NPOP: 'customer.product.detail.cert.npop',
   OTHER: 'customer.product.detail.cert.other',
 };
+
+/** The crop-level "Information" rows (BR-181 metadata); the stock row is added by the caller. */
+function productInfoRows(product: Product): [string, string][] {
+  const pack = packLabel(product);
+  const rows: [string, string][] = [];
+  if (product.originRegion) rows.push([t('customer.product.detail.info.origin'), product.originRegion]);
+  const farmingKey = product.farmingType ? FARMING_KEY[product.farmingType] : undefined;
+  if (product.farmingType) rows.push([t('customer.product.detail.info.farming'), farmingKey ? t(farmingKey) : product.farmingType]);
+  if (product.harvestSeason) rows.push([t('customer.product.detail.info.season'), product.harvestSeason]);
+  if (product.shelfLifeDays) rows.push([t('customer.product.detail.info.shelf'), t('customer.product.detail.info.shelfDays', { days: product.shelfLifeDays })]);
+  if (pack) rows.push([t('customer.product.detail.info.pack'), pack]);
+  return rows;
+}
 
 function formatReviewDate(iso: string): string {
   const d = new Date(iso);
@@ -76,6 +93,8 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
   const variants: ProductVariant[] = useMemo(() => {
     if (!product) return [];
     if (product.variants && product.variants.length > 0) return product.variants;
+    // BR-261: a restocking-soon crop has no grade and no price, so it has no variant to sell.
+    if (product.grade === null || product.pricePerKg === null) return [];
     return [
       {
         grade: product.grade,
@@ -180,6 +199,63 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
     );
   }
 
+  // BR-261: an admin crop with no stock shows its details and a "Restocking soon" label; never a
+  // price, quantity stepper or purchase button (the cart API refuses it as well).
+  if (product && isRestockingSoon(product)) {
+    const restockInfo = productInfoRows(product);
+    return (
+      <View style={styles.container}>
+        <StatusBar barStyle="dark-content" />
+        {topBar}
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+          <View style={styles.heroContainer}>
+            {heroUri ? <Image source={{ uri: heroUri }} style={[styles.heroImage, styles.heroImageGreyed]} resizeMode="cover" /> : <View style={styles.heroImage} />}
+            <View style={styles.restockingHeroOverlay} pointerEvents="none">
+              <View style={styles.restockingHeroPill} testID="detail-restocking-pill">
+                <Text style={styles.restockingHeroPillText}>{t('catalog.card.restockingSoon')}</Text>
+              </View>
+            </View>
+          </View>
+          <View style={styles.contentPadding}>
+            <View style={styles.titleRow}>
+              <Text style={styles.productTitle}>{product.name}</Text>
+            </View>
+            <View style={styles.priceRow}>
+              <Text style={styles.priceMain} testID="detail-restocking">
+                {t('customer.product.detail.restockingSoon')}
+              </Text>
+            </View>
+            <Text style={styles.reviewsCountText}>{t('customer.product.detail.restockingSoonBody')}</Text>
+            {!!product.tasteNotes && (
+              <>
+                <Text style={styles.sectionTitle}>{t('customer.product.detail.about')}</Text>
+                <Text style={styles.aboutText}>{product.tasteNotes}</Text>
+              </>
+            )}
+            {restockInfo.length > 0 && (
+              <>
+                <Text style={styles.sectionTitle}>{t('customer.product.detail.information')}</Text>
+                <View style={styles.infoTable}>
+                  {restockInfo.map(([k, v]) => (
+                    <View key={k} style={styles.infoTableRow}>
+                      <Text style={styles.infoKey}>{k}</Text>
+                      <Text style={styles.infoVal}>{v}</Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            )}
+          </View>
+        </ScrollView>
+        <View style={styles.fixedBottomBar}>
+          <View style={[styles.buyNowSolidBtn, { opacity: 0.5 }]} accessibilityState={{ disabled: true }} testID="detail-restocking-cta">
+            <Text style={styles.buyNowSolidText}>{t('catalog.card.restockingSoon')}</Text>
+          </View>
+        </View>
+      </View>
+    );
+  }
+
   if (detail.isError || !product || !variant) {
     const notFound = detail.error instanceof ApiError && detail.error.status === 404;
     return (
@@ -197,14 +273,7 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
     );
   }
 
-  const pack = packLabel(product);
-  const infoRows: [string, string][] = [];
-  if (product.originRegion) infoRows.push([t('customer.product.detail.info.origin'), product.originRegion]);
-  const farmingKey = product.farmingType ? FARMING_KEY[product.farmingType] : undefined;
-  if (product.farmingType) infoRows.push([t('customer.product.detail.info.farming'), farmingKey ? t(farmingKey) : product.farmingType]);
-  if (product.harvestSeason) infoRows.push([t('customer.product.detail.info.season'), product.harvestSeason]);
-  if (product.shelfLifeDays) infoRows.push([t('customer.product.detail.info.shelf'), t('customer.product.detail.info.shelfDays', { days: product.shelfLifeDays })]);
-  if (pack) infoRows.push([t('customer.product.detail.info.pack'), pack]);
+  const infoRows = productInfoRows(product);
   infoRows.push([t('customer.product.detail.info.available'), formatKg(variant.availableKg)]);
 
   return (
@@ -539,6 +608,30 @@ const styles = StyleSheet.create({
   heroImage: {
     width: '100%',
     height: '100%',
+  },
+  heroImageGreyed: {
+    opacity: 0.6,
+  },
+  restockingHeroOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  restockingHeroPill: {
+    backgroundColor: customerColors.neutral.neutral700,
+    paddingHorizontal: customerSpacing.md,
+    paddingVertical: customerSpacing.xs,
+    borderRadius: customerRadius.md,
+    elevation: 4,
+  },
+  restockingHeroPillText: {
+    color: customerColors.white,
+    fontSize: customerType.meta.fontSize,
+    fontFamily: customerFonts.bold,
   },
   organicBadge: {
     position: 'absolute',

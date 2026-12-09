@@ -58,6 +58,22 @@ export interface ReturnItemView {
 export interface ReturnDetailView extends ReturnRowView {
   customerId: string;
   items: readonly ReturnItemView[];
+  /**
+   * BR-204: the customer's photos as the detail response's signed read URLs,
+   * in server order. They expire, so a Preview re-reads the return for a fresh
+   * one (returnPhotoUrlAt) and these are only used to count and order them.
+   */
+  photos: readonly string[];
+}
+
+/** One customer return photo as the evidence list draws it (returnPhotoItems). No URL: it expires. */
+export interface ReturnPhotoItem {
+  /** `returnPhoto:<returnId>:<index>`: the Preview button's key. */
+  key: string;
+  /** Position in the return's photo list, used to pick the fresh URL on tap. */
+  index: number;
+  /** "Customer Photo 1", for the row and the viewer header. */
+  title: string;
 }
 
 /**

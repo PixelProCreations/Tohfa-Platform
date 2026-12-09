@@ -399,6 +399,11 @@ export interface InsertCoverCropWindowParams {
 // repo
 // ---------------------------------------------------------------------------
 
+export interface UploadForRead {
+  storageKey: string;
+  uploadedBy: string | null;
+}
+
 export interface OwnedPlotArgs {
   farmerId: string;
   farmId: string;
@@ -409,6 +414,8 @@ export interface SoilRepo {
   findOwnedPlotId(db: Executor, args: OwnedPlotArgs): Promise<string | null>;
   /** `undefined` = no such upload at all; `null`/a userId = its (possibly-null) owner. */
   findUploadOwner(db: Executor, uploadId: string): Promise<string | null | undefined>;
+  /** The live upload's storage key and owner, for signing a read URL (BR-260); null if absent/deleted. */
+  findUploadForRead(db: Executor, uploadId: string): Promise<UploadForRead | null>;
   getClassificationBands(db: Executor): Promise<Record<SoilMetricKey, ClassificationBands>>;
 
   listSoilTests(db: Executor, plotId: string): Promise<SoilTestRecord[]>;
@@ -493,6 +500,15 @@ export const soilRepo: SoilRepo = {
     );
     if (result.rows.length === 0) return undefined;
     return result.rows[0]?.uploaded_by ?? null;
+  },
+
+  async findUploadForRead(db, uploadId) {
+    const result = await db.query<{ storage_key: string; uploaded_by: string | null }>(
+      `SELECT storage_key, uploaded_by FROM uploads WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+      [uploadId],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : { storageKey: row.storage_key, uploadedBy: row.uploaded_by };
   },
 
   /**

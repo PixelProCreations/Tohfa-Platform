@@ -41,6 +41,7 @@ import type {
   ReturnDetailView,
   ReturnItemView,
   ReturnOrderView,
+  ReturnPhotoItem,
   ReturnRowView,
   ReturnTimelineEntry,
 } from './types';
@@ -225,8 +226,32 @@ export function toReturnItem(item: ReturnRequestDto['items'][number]): ReturnIte
   };
 }
 
+/** BR-204: the photo URLs the server sent, blanks dropped; a missing list (optional in the spec) is none. */
+function returnPhotoUrls(dto: Pick<ReturnSummaryDto, 'photos'>): string[] {
+  return (dto.photos ?? []).filter((url): url is string => typeof url === 'string' && url.trim() !== '');
+}
+
 export function toReturnDetail(dto: ReturnRequestDto, now: Date): ReturnDetailView {
-  return { ...toReturnRow(dto, now), customerId: dto.customerId, items: dto.items.map(toReturnItem) };
+  return { ...toReturnRow(dto, now), customerId: dto.customerId, items: dto.items.map(toReturnItem), photos: returnPhotoUrls(dto) };
+}
+
+/**
+ * BR-204: one evidence row per customer photo. The row carries a key and a
+ * title, never the URL: signed URLs are short-lived, so the Preview re-reads
+ * the return and takes the photo at the same index (returnPhotoUrlAt). The
+ * server keeps the photos in filing order, so the index is stable.
+ */
+export function returnPhotoItems(returnId: string, photos: readonly string[]): ReturnPhotoItem[] {
+  return photos.map((_url, index) => ({
+    key: `returnPhoto:${returnId}:${index}`,
+    index,
+    title: t('returns.detail.evidencePhoto', { n: index + 1 }),
+  }));
+}
+
+/** BR-204: the photo at `index` of a freshly read return, or null when there is none (the Preview then says so). */
+export function returnPhotoUrlAt(dto: Pick<ReturnSummaryDto, 'photos'>, index: number): string | null {
+  return returnPhotoUrls(dto)[index] ?? null;
 }
 
 /** The status trail, oldest first, as the server keeps it. */

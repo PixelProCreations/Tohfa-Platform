@@ -14,7 +14,7 @@ import * as client from '../../../shell/api/client';
 import { OrderHistoryScreen } from '../screens/OrderHistoryScreen';
 import { OrderTrackingScreen, buildTimeline } from '../screens/OrderTrackingScreen';
 import { orderStatusLabel, formatIstDate } from '../utils/orderFormat';
-import { byTestId, hasTestId, mockGet, newQueryClient, press, problem, renderWith, textOf } from './helpers/harness';
+import { byTestId, flush, hasTestId, mockGet, newQueryClient, press, problem, renderWith, textOf } from './helpers/harness';
 
 const SUMMARY = (over: Record<string, unknown>) => ({
   id: 'o1', orderNumber: 'TOH-2026-0000001', status: 'CONFIRMED', fulfillmentType: 'DELIVERY', warehouseId: 'w1', itemCount: 2,
@@ -155,7 +155,7 @@ describe('OrderTracking', () => {
       '/orders/o9': { ...ORDER, status: 'PICKED_UP', invoiceId: 'inv1' },
       '/invoices/inv1': {
         id: 'inv1', invoiceNumber: 'TOH/2026-27/R/000001', invoiceType: 'SALE_RETAIL', issueDate: '2026-11-18', totalAmount: '149.90', status: 'ISSUED',
-        gstApplicable: false, buyerName: 'Meena', buyerGstin: null, lines: [{ description: 'Carrot', qty: '2.000', unitPrice: '69.00', total: '138.00' }],
+        gstApplicable: false, seller: { legalName: 'TOHFA Market', gstin: '', address: '', stateCode: '' }, buyerName: 'Meena', buyerGstin: null, lines: [{ description: 'Carrot', qty: '2.000', unitPrice: '69.00', total: '138.00' }],
       },
     });
     const fetchSpy = vi.fn().mockResolvedValue({ ok: true, status: 200, url: 'https://files/inv1.pdf?token=t&expires=1', json: async () => ({}) });
@@ -166,7 +166,11 @@ describe('OrderTracking', () => {
     await press(root, 'invoice-view');
     expect(textOf(root)).toContain('GST not applicable');
     await press(root, 'invoice-full-download');
-    expect(Linking.openURL).toHaveBeenCalledWith('https://files/inv1.pdf?token=t&expires=1');
+    await flush();
+    // The signed link is minted for the in-app viewer; it is never handed to the OS browser.
+    expect(fetchSpy).toHaveBeenCalledWith(expect.stringContaining('/invoices/inv1/download?redirect=true'), expect.anything());
+    expect(Linking.openURL).not.toHaveBeenCalled();
+    expect(hasTestId(root, 'invoice-full')).toBe(false);
     vi.unstubAllGlobals();
   });
 

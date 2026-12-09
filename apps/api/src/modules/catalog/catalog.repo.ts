@@ -37,6 +37,43 @@ export interface RawCatalogProductRow {
   rating_count?: number | undefined;
 }
 
+/**
+ * BR-261: an active admin crop with no sellable ONLINE stock. Built from crop_master + categories
+ * only (never a listing, batch, farm or farmer table, BR-16), so it carries no grade, price or stock.
+ */
+export interface RawRestockingRow {
+  crop_id: string;
+  name: string;
+  category_id: string;
+  icon_key: string | null;
+  taste_notes: string | null;
+  shelf_life_days: number | null;
+  harvest_season: string | null;
+  origin_region: string | null;
+  farming_type: string | null;
+  pack_size: string | null;
+  pack_unit: string | null;
+  compare_at_price: string | null;
+  is_coming_soon: boolean;
+  coming_tomorrow: boolean;
+  is_unsalable: boolean;
+  rating_average: string | null;
+  rating_count: number;
+}
+
+export interface RestockingFilters {
+  /** Crops already returned as IN_STOCK; a crop is never both. */
+  excludeCropIds: string[];
+  categoryId?: string | undefined;
+  warehouseId?: string | undefined;
+  /** Search term (name / slug, the same match as searchProducts). */
+  q?: string | undefined;
+  /** One crop (product detail). */
+  cropId?: string | undefined;
+  limit: number;
+  offset?: number | undefined;
+}
+
 export interface CatalogRepo {
   listProducts(
     db: Executor,
@@ -58,6 +95,11 @@ export interface CatalogRepo {
   ): Promise<{ items: RawCatalogProductRow[]; nextCursor: string | null; hasMore: boolean }>;
   listCategories(db: Executor): Promise<CategoryView[]>;
   getFeaturedProducts(db: Executor, warehouseId?: string): Promise<RawCatalogProductRow[]>;
+  /**
+   * BR-261: eligible admin crops (active, not deleted, category active, not isUnsalable) for the
+   * RESTOCKING_SOON tail, by name. Optional so hand-built fakes stay valid (no restocking items).
+   */
+  listRestockingProducts?(db: Executor, filters: RestockingFilters): Promise<RawRestockingRow[]>;
 }
 
 /**
@@ -95,17 +137,35 @@ const PRODUCT_META_SELECT = `cm.taste_notes AS taste_notes,
 function buildSortClause(sort: ProductSort): string {
   switch (sort) {
     case 'PRICE_ASC':
-      return 'ORDER BY price_per_kg ASC, cm.name ASC, cm.id ASC';
+      return 'ORDER BY price_per_kg ASC, cm.name ASC, cm.id ASC, b.grade ASC';
     case 'PRICE_DESC':
-      return 'ORDER BY price_per_kg DESC, cm.name ASC, cm.id ASC';
+      return 'ORDER BY price_per_kg DESC, cm.name ASC, cm.id ASC, b.grade ASC';
     case 'just_arrived':
-      return 'ORDER BY MAX(a.created_at) DESC, cm.name ASC, cm.id ASC';
+      return 'ORDER BY MAX(a.created_at) DESC, cm.name ASC, cm.id ASC, b.grade ASC';
     case 'NEWEST':
-      return 'ORDER BY MIN(b.created_at) DESC, cm.name ASC, cm.id ASC';
+      return 'ORDER BY MIN(b.created_at) DESC, cm.name ASC, cm.id ASC, b.grade ASC';
     case 'NAME_ASC':
     default:
       return 'ORDER BY cm.name ASC, b.grade ASC, cm.id ASC';
   }
+}
+
+function encodeOffsetCursor(offset: number): string {
+  return Buffer.from(JSON.stringify({ offset }), 'utf8').toString('base64url');
+}
+
+function decodeOffsetCursor(raw: string | undefined): number {
+  if (!raw) return 0;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (typeof parsed === 'object' && parsed !== null && typeof (parsed as { offset?: unknown }).offset === 'number') {
+      const offset = Math.trunc((parsed as { offset: number }).offset);
+      return Number.isFinite(offset) && offset >= 0 ? offset : 0;
+    }
+  } catch {
+    // Non-JSON cursor strings (legacy or malformed) safely fall back to page start.
+  }
+  return 0;
 }
 
 /**
@@ -194,9 +254,12 @@ export const catalogRepo: CatalogRepo = {
     const whereClause = conditions.join(' AND ');
     const sortClause = buildSortClause(filters.sort);
     const limit = filters.limit;
+    const offset = decodeOffsetCursor(filters.cursor);
 
     params.push(limit + 1);
     const limitParam = params.length;
+    params.push(offset);
+    const offsetParam = params.length;
 
     // BR-24: Stock is consolidated and pooled across batches and farmers.
     // Farmer identity is NEVER joined (BR-16).
@@ -243,15 +306,14 @@ export const catalogRepo: CatalogRepo = {
        GROUP BY cm.id, cm.name, cm.category_id, b.grade, rp.price, fp.ceiling_price, cm.icon_key
        HAVING SUM(${ONLINE_EFFECTIVE}) > 0
        ${sortClause}
-       LIMIT $${limitParam}
+       LIMIT $${limitParam} OFFSET $${offsetParam}
     `;
 
     const res = await db.query<RawCatalogProductRow>(sql, params);
     const rows = res.rows;
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
-    const nextCursor =
-      hasMore && items.length > 0 ? Buffer.from(items[items.length - 1]!.crop_id).toString('base64') : null;
+    const nextCursor = hasMore && items.length > 0 ? encodeOffsetCursor(offset + items.length) : null;
 
     return { items, nextCursor, hasMore };
   },
@@ -323,9 +385,12 @@ export const catalogRepo: CatalogRepo = {
 
     const whereClause = conditions.join(' AND ');
     const limit = filters.limit;
+    const offset = decodeOffsetCursor(filters.cursor);
 
     params.push(limit + 1);
     const limitParam = params.length;
+    params.push(offset);
+    const offsetParam = params.length;
 
     const sql = `
       WITH active_retail_prices AS (
@@ -369,16 +434,15 @@ export const catalogRepo: CatalogRepo = {
        WHERE ${whereClause}
        GROUP BY cm.id, cm.name, cm.category_id, b.grade, rp.price, fp.ceiling_price, cm.icon_key
        HAVING SUM(${ONLINE_EFFECTIVE}) > 0
-       ORDER BY cm.name ASC, b.grade ASC
-       LIMIT $${limitParam}
+       ORDER BY cm.name ASC, b.grade ASC, cm.id ASC
+       LIMIT $${limitParam} OFFSET $${offsetParam}
     `;
 
     const res = await db.query<RawCatalogProductRow>(sql, params);
     const rows = res.rows;
     const hasMore = rows.length > limit;
     const items = hasMore ? rows.slice(0, limit) : rows;
-    const nextCursor =
-      hasMore && items.length > 0 ? Buffer.from(items[items.length - 1]!.crop_id).toString('base64') : null;
+    const nextCursor = hasMore && items.length > 0 ? encodeOffsetCursor(offset + items.length) : null;
 
     return { items, nextCursor, hasMore };
   },
@@ -480,6 +544,70 @@ export const catalogRepo: CatalogRepo = {
     `;
 
     const res = await db.query<RawCatalogProductRow>(sql, params);
+    return res.rows;
+  },
+
+  async listRestockingProducts(db: Executor, filters: RestockingFilters): Promise<RawRestockingRow[]> {
+    // BR-261 / BR-16: crop_master and categories only for output; exclude any crop that currently
+    // has sellable ONLINE stock across the full scope (not just the last in-stock page) so crops
+    // from earlier pages never reappear as RESTOCKING_SOON.
+    const params: unknown[] = [filters.excludeCropIds];
+    const stockConditions: string[] = [
+      'b.crop_id = cm.id',
+      "a.channel = 'ONLINE'",
+      "b.status = 'ACTIVE'",
+      "b.grade IN ('GRADE_1', 'GRADE_2', 'GRADE_3')",
+      'a.available_qty > 0',
+    ];
+    if (filters.warehouseId !== undefined) {
+      params.push(filters.warehouseId);
+      stockConditions.push(`a.warehouse_id = $${params.length}`);
+    }
+    const conditions: string[] = [
+      'cm.deleted_at IS NULL',
+      'cm.is_active = true',
+      'cm.is_unsalable = false',
+      'c.is_active = true',
+      'NOT (cm.id = ANY($1::uuid[]))',
+      `NOT EXISTS (
+        SELECT 1
+          FROM allocations a
+          JOIN inventory_batches b ON b.id = a.batch_id
+         WHERE ${stockConditions.join(' AND ')}
+         GROUP BY b.crop_id, b.grade
+        HAVING SUM(${ONLINE_EFFECTIVE}) > 0
+      )`,
+    ];
+    if (filters.categoryId !== undefined) {
+      params.push(filters.categoryId);
+      conditions.push(`cm.category_id = $${params.length}`);
+    }
+    if (filters.cropId !== undefined) {
+      params.push(filters.cropId);
+      conditions.push(`cm.id = $${params.length}`);
+    }
+    if (filters.q !== undefined) {
+      params.push(`%${filters.q}%`);
+      conditions.push(`(cm.name ILIKE $${params.length} OR cm.slug ILIKE $${params.length})`);
+    }
+    const offset = Math.max(0, Math.trunc(filters.offset ?? 0));
+    params.push(filters.limit);
+    const limitParam = params.length;
+    params.push(offset);
+    const offsetParam = params.length;
+    const sql = `
+      SELECT cm.id          AS crop_id,
+             cm.name        AS name,
+             cm.category_id AS category_id,
+             cm.icon_key    AS icon_key,
+             ${PRODUCT_META_SELECT}
+        FROM crop_master cm
+        JOIN categories c ON c.id = cm.category_id
+       WHERE ${conditions.join(' AND ')}
+       ORDER BY cm.name ASC, cm.id ASC
+       LIMIT $${limitParam} OFFSET $${offsetParam}
+    `;
+    const res = await db.query<RawRestockingRow>(sql, params);
     return res.rows;
   },
 };

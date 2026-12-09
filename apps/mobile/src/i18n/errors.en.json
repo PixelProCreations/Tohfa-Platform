@@ -10,6 +10,7 @@
   "error.OTP_LOCKED": "Verification locked due to too many failed attempts.",
   "error.OTP_RESEND_TOO_SOON": "Please wait before requesting another OTP.",
   "error.PASSWORD_ALREADY_SET": "This account already has a password. Sign in with it, or use Forgot password.",
+  "error.ROLE_NOT_HELD": "This account is not registered for that side of TOHFA, so it cannot switch to it.",
   "error.PRICE_ABOVE_CEILING": "This price is above the fair price ceiling for this crop.",
   "error.STOCK_UNAVAILABLE": "Sorry, that quantity just sold out.",
   "error.UNAUTHORIZED": "Invalid mobile number or password.",

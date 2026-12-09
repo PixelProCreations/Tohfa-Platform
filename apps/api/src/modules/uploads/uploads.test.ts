@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { beforeAll, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import sharp from 'sharp';
@@ -307,6 +308,42 @@ describe('Uploads Module & BR-16 Privacy Test Contract', () => {
 
       expect(res.status).toBe(422);
       expect(res.body.code).toBe('VALIDATION_FAILED');
+    });
+
+    /** A WebP comfortably larger than the mobile uploader's 64 KiB chunk (random pixels do not compress). */
+    async function largeWebp(): Promise<Buffer> {
+      const side = 256;
+      const pixels = randomBytes(side * side * 3);
+      const webp = await sharp(pixels, { raw: { width: side, height: side, channels: 3 } }).webp({ lossless: true }).toBuffer();
+      expect(webp.length).toBeGreaterThan(64 * 1024);
+      return webp;
+    }
+
+    it('BR-259: a whole WebP profile photo larger than 64 KiB PUT in one request is stored (201)', async () => {
+      const webp = await largeWebp();
+      const storageKey = `profile_photo/br248-route-${Date.now()}.webp`;
+      const res = await request(app).put(`/v1/uploads/mock/${storageKey}`).set('Content-Type', 'image/webp').send(webp);
+      try {
+        expect(res.status).toBe(201);
+        const stored = await defaultBlobStorage.download(storageKey);
+        expect((await sharp(stored!).metadata()).format).toBe('webp');
+      } finally {
+        await defaultBlobStorage.delete(storageKey);
+      }
+    });
+
+    it('BR-259: a truncated image (e.g. only the first 64 KiB chunk of a WebP) is a 422 the client can explain, never a 500', async () => {
+      // The reported phone bug: the app PUT the photo in 64 KiB pieces to this whole-object target,
+      // so the first PUT carried a valid WebP header and a cut-off body; sharp threw while decoding
+      // and the route answered 500 INTERNAL.
+      const truncated = (await largeWebp()).subarray(0, 64 * 1024);
+      const storageKey = `profile_photo/br248-route-truncated-${Date.now()}.webp`;
+      const res = await request(app).put(`/v1/uploads/mock/${storageKey}`).set('Content-Type', 'image/webp').send(truncated);
+
+      expect(res.status).toBe(422);
+      expect(res.body.code).toBe('VALIDATION_FAILED');
+      expect(String(res.body.detail)).toMatch(/incomplete|could not be read/i);
+      expect(await defaultBlobStorage.download(storageKey)).toBeNull();
     });
   });
 

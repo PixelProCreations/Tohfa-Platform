@@ -9,7 +9,16 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { t } from '../../i18n';
+import { adminColors, adminSpacing, adminType } from '../../theme';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import type { AuditReportData } from './AuditReportScreen';
+import {
+  AUDIT_REPORT_PREVIEW_KEY,
+  AUDIT_REPORT_PREVIEW_KEYS,
+  auditReportAction,
+  auditReportPreviewSource,
+} from './auditReportAction';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const PALETTE = {
@@ -136,12 +145,20 @@ export function AuditPdfPreviewScreen({
   const maxScore = report?.maxScore ?? 60;
   const violations = report?.majorViolations ?? 0;
 
-  function handleDownload() {
-    Alert.alert(
-      'Report Downloaded Successfully',
-      `Audit_Certificate_${farmId.replace('#', '')}_Q3_2026.pdf has been downloaded to your device documents folder.`,
-      [{ text: 'OK' }],
-    );
+  // The only real file is the audit's generated report, and only a caller that
+  // hands over the completed audit (report.entry.id) gives this screen one.
+  // Without it the action is unavailable rather than a pretend download.
+  const reportAction = auditReportAction(report?.entry?.id);
+  const preview = useAdminDocumentPreview();
+  const reportTitle = t(AUDIT_REPORT_PREVIEW_KEYS.title);
+
+  function handlePreviewReport() {
+    if (reportAction.kind !== 'preview') return;
+    preview.open({
+      key: AUDIT_REPORT_PREVIEW_KEY,
+      source: auditReportPreviewSource(reportAction.auditId),
+      title: reportTitle,
+    });
   }
 
   function handleShare() {
@@ -256,15 +273,24 @@ export function AuditPdfPreviewScreen({
 
         <View style={{ height: 16 }} />
 
-        {/* CTA 1: Download PDF */}
+        {/* CTA 1: Download PDF (opens real generated report PDF in shared viewer) */}
         <TouchableOpacity
-          style={styles.primaryBtn}
-          onPress={handleDownload}
+          style={[styles.primaryBtn, (reportAction.kind !== 'preview' || preview.openingKey !== null) && styles.btnDisabled]}
+          onPress={handlePreviewReport}
+          disabled={reportAction.kind !== 'preview' || preview.openingKey !== null}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: reportAction.kind !== 'preview' || preview.openingKey !== null,
+            busy: preview.openingKey === AUDIT_REPORT_PREVIEW_KEY,
+          }}
         >
           <DownloadIcon />
           <Text style={styles.primaryBtnText}>Download PDF Certificate</Text>
         </TouchableOpacity>
+        {reportAction.kind !== 'preview' ? (
+          <Text style={styles.unavailableNote}>{t(AUDIT_REPORT_PREVIEW_KEYS.unavailable)}</Text>
+        ) : null}
 
         {/* CTA 2: Share via WhatsApp */}
         <TouchableOpacity
@@ -278,6 +304,7 @@ export function AuditPdfPreviewScreen({
 
         <View style={{ height: 48 }} />
       </ScrollView>
+      {preview.viewer}
     </SafeAreaView>
   );
 }
@@ -523,6 +550,15 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.2,
+  },
+  btnDisabled: {
+    opacity: 0.45,
+  },
+  unavailableNote: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    textAlign: 'center',
+    marginBottom: adminSpacing.md,
   },
   secondaryBtn: {
     flexDirection: 'row',

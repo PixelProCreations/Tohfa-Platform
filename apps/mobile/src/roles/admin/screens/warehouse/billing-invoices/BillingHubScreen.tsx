@@ -5,8 +5,8 @@
  * Scope is the server's (BR-36, BR-30): a Sub admin sees the invoices of
  * orders placed at its own warehouse, the Main admin every invoice. The most
  * recent invoice is the first row of the live list (newest first); View opens
- * the detail and Download the signed PDF link. Gates: View / Download need
- * invoice.view_own.
+ * the detail and Preview the signed PDF link in the in-app viewer. Gates:
+ * View / Preview need invoice.view_own.
  *
  * Every designed element is drawn. A figure the API cannot supply renders the
  * dash, never disappears:
@@ -75,10 +75,11 @@ export interface BillingHubScreenProps extends WarehouseScreenBaseProps {
   onRetryRecent?: (() => void) | undefined;
   onRefresh?: (() => void) | undefined;
   isRefreshing?: boolean | undefined;
-  /** Opens the invoice PDF (signed link). */
-  onDownload?: ((invoiceId: string) => void) | undefined;
-  isDownloading?: boolean | undefined;
-  downloadError?: unknown;
+  /** Shows the invoice PDF in the in-app viewer (a fresh signed link per tap, ./useBillingData.ts useInvoicePreview). */
+  onPreview?: ((invoiceId: string, invoiceNumber: string) => void) | undefined;
+  /** The invoice whose link is being fetched, or null. */
+  previewingId?: string | null | undefined;
+  previewError?: unknown;
 }
 
 function BellIcon() {
@@ -164,9 +165,9 @@ export function BillingHubScreen({
   onRetryRecent,
   onRefresh,
   isRefreshing = false,
-  onDownload,
-  isDownloading = false,
-  downloadError,
+  onPreview,
+  previewingId = null,
+  previewError,
 }: BillingHubScreenProps) {
   const canView = can('invoice.view_own');
   const canGenerate = can('invoice.generate');
@@ -226,21 +227,21 @@ export function BillingHubScreen({
               flex
               onPress={() => onNavigateToInvoiceDetail(recent.id)}
             />
-            {onDownload ? (
+            {onPreview ? (
               <BillingButton
-                label={t(isDownloading ? 'billing.action.downloading' : 'billing.action.download')}
+                label={t(previewingId === recent.id ? 'billing.action.downloading' : 'billing.action.download')}
                 variant="tint"
                 compact
                 flex
-                disabled={isDownloading}
-                onPress={() => onDownload(recent.id)}
+                disabled={previewingId !== null}
+                onPress={() => onPreview(recent.id, recent.invoiceNumber)}
               />
             ) : null}
           </View>
         ) : null}
-        {downloadError !== undefined && downloadError !== null ? (
+        {previewError !== undefined && previewError !== null ? (
           <View style={styles.errorWrap}>
-            <ActionError error={downloadError} />
+            <ActionError error={previewError} />
           </View>
         ) : null}
       </View>

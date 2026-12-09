@@ -1,6 +1,5 @@
 import React, { useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,11 +8,12 @@ import {
   Modal,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, ScreenStatusBar, SafeAreaView, SkeletonScreen } from '@tohfa/mobile-ui';
+import { Button, EmptyState, ScreenStatusBar, SafeAreaView, SkeletonScreen } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { format, fromPaise } from '@tohfa/shared-types';
 import { t } from '../../../../../i18n/farmer';
-import { authPalette as P, colors, typography } from '../../../theme';
+import { authPalette as P, colors, spacing, typography } from '../../../theme';
+import { diaryAddActions } from './diaryAddActions';
 import {
   formatMinutes,
   resolveDiaryEntry,
@@ -276,6 +276,11 @@ export function FarmDiaryScreen({
   const fieldsCovered = statsReady ? String(new Set(day.entries.map((e) => e.plotId)).size) : '–';
   const formattedFullDate = `${t(DAY_KEYS[selectedDate.getDay()] ?? DAY_KEYS[0])}, ${selectedDate.getDate()} ${t(MONTH_KEYS[selectedDate.getMonth()] ?? MONTH_KEYS[0])} ${selectedDate.getFullYear()}`;
   const hasActiveFilter = selectedPlotId !== null || selectedCrop !== null;
+  const { showFab, showBottomAddButton } = diaryAddActions({
+    listState,
+    visibleEntryCount: filteredEntries.length,
+    canAddEntry: onNavigateToNewEntry !== undefined,
+  });
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -342,7 +347,16 @@ export function FarmDiaryScreen({
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={[
+          styles.scrollContent,
+          // Without the FAB there is nothing floating to clear, and the empty
+          // state grows to fill the space above the pinned button so it stays
+          // centred between the filters and the button.
+          showBottomAddButton && styles.scrollContentWithBottomButton,
+        ]}
+        showsVerticalScrollIndicator={false}
+      >
         {/* ── Filters Row (Interactive Dropdowns) ── */}
         <View style={styles.filtersRow}>
           <TouchableOpacity
@@ -399,6 +413,8 @@ export function FarmDiaryScreen({
             </TouchableOpacity>
           </View>
         ) : filteredEntries.length === 0 ? (
+          // The add-entry action is not passed here: on an empty day it is
+          // pinned at the bottom of the screen instead (see diaryAddActions).
           <EmptyState
             variant="screen"
             iconName={hasActiveFilter ? 'search' : 'menu_book'}
@@ -408,15 +424,7 @@ export function FarmDiaryScreen({
                 ? t('farmer.farmDiary.list.emptyFilteredSubtitle')
                 : t('farmer.farmDiary.list.emptySubtitle')
             }
-            action={
-              onNavigateToNewEntry
-                ? {
-                    label: t('farmer.farmDiary.list.emptyAddEntry'),
-                    onPress: onNavigateToNewEntry,
-                    testID: 'farmDiary.empty.add',
-                  }
-                : undefined
-            }
+            style={styles.emptyStateFill}
           />
         ) : (
           <View style={styles.entriesList}>
@@ -517,11 +525,29 @@ export function FarmDiaryScreen({
         )}
       </ScrollView>
 
+      {/* ── Pinned bottom add button (empty day only) ──
+          A normal flex sibling below the ScrollView, not absolutely positioned,
+          so it can never cover list content. The bottom system inset is already
+          reserved by the root (NavigationBarInset on Android, SafeAreaView
+          padding on iOS), so it is not added again here. */}
+      {showBottomAddButton && onNavigateToNewEntry && (
+        <View style={styles.bottomAddBar}>
+          <Button
+            title={t('farmer.farmDiary.list.emptyAddEntry')}
+            onPress={onNavigateToNewEntry}
+            variant="primary"
+            testID="farmDiary.empty.add"
+          />
+        </View>
+      )}
+
       {/* ── Floating Action Button ── */}
-      <TouchableOpacity style={styles.fab} activeOpacity={0.85} onPress={onNavigateToNewEntry}>
-        <Text style={styles.fabIcon}>+</Text>
-        <Text style={styles.fabText}>{t('farmer.farmDiary.list.newEntryFab')}</Text>
-      </TouchableOpacity>
+      {showFab && (
+        <TouchableOpacity style={styles.fab} activeOpacity={0.85} onPress={onNavigateToNewEntry}>
+          <Text style={styles.fabIcon}>+</Text>
+          <Text style={styles.fabText}>{t('farmer.farmDiary.list.newEntryFab')}</Text>
+        </TouchableOpacity>
+      )}
 
       {/* ── Field Filter Modal ── */}
       <Modal statusBarTranslucent navigationBarTranslucent
@@ -890,6 +916,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
     paddingTop: 16,
     paddingBottom: 90,
+  },
+  scrollContentWithBottomButton: {
+    flexGrow: 1,
+    paddingBottom: spacing.lg,
+  },
+  emptyStateFill: {
+    flex: 1,
+  },
+  bottomAddBar: {
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.md,
+    paddingBottom: spacing.lg,
+    backgroundColor: P.lightSurfaceAlt,
   },
   filtersRow: {
     flexDirection: 'row',

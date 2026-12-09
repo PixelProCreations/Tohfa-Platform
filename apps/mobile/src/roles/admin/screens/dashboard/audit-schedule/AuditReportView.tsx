@@ -1,17 +1,17 @@
 /**
- * "Farmer Audit Report" (design: currentView 'audit_report'). Download PDF
- * asks GET /admin/audits/{id}/report for a signed URL (audit.report.generate);
- * the server only renders it once the audit is COMPLETED.
+ * "Farmer Audit Report" (design: currentView 'audit_report'). Preview asks
+ * GET /admin/audits/{id}/report for a fresh signed URL on every tap
+ * (audit.report.generate) and shows the PDF in the shared in-app viewer; the
+ * server only renders it once the audit is COMPLETED.
  */
 import React from 'react';
-import { Alert, Linking, ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
-import { adminErrorKey } from '../../../api/errors';
-import { t } from '../../../i18n';
 import type { Can } from '../../../permissions/can';
 import { adminColors } from '../../../theme';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { formatAdminDay } from '../../../utils/datetime';
+import { useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { AdminErrorState, AdminLoadingState } from '../../warehouse/shared/AsyncStates';
 import { useAuditReport } from '../../audits/useAuditsData';
 import { ds } from './i18n';
@@ -31,7 +31,7 @@ export interface AuditReportViewProps {
   onNavigateFarmerProfile?: ((farmerId: string) => void) | undefined;
 }
 
-/** Whether Download PDF is live: the permission, a COMPLETED audit, and no request in flight. */
+/** Whether the report's Preview is live: the permission, a COMPLETED audit, and no request in flight. */
 export function canDownloadReport(can: Can, status: string | undefined, pending: boolean): boolean {
   return can('audit.report.generate') && status === 'COMPLETED' && !pending;
 }
@@ -45,11 +45,12 @@ export function AuditReportView(props: AuditReportViewProps) {
   const farmerEnabled = a !== undefined && props.onNavigateFarmerProfile !== undefined;
   const v = styles.reportMetaValBold;
 
-  const download = () => {
-    report
-      .mutateAsync('generated')
-      .then((url) => Linking.openURL(url))
-      .catch((err: unknown) => Alert.alert(ds('admin.audits.dashSchedule.report.downloadFailed'), t(adminErrorKey(err))));
+  const preview = useAdminDocumentPreview();
+  const reportTitle = ds('admin.audits.dashSchedule.header.farmerAuditReport');
+
+  const previewReport = () => {
+    if (!downloadEnabled) return;
+    preview.open({ key: 'report', contentType: 'application/pdf', source: { getUrl: () => report.mutateAsync('generated') }, title: reportTitle });
   };
 
   return (
@@ -167,15 +168,21 @@ export function AuditReportView(props: AuditReportViewProps) {
 
       <View style={styles.reportBottomStickyBar}>
         <TouchableOpacity
-          style={[styles.downloadPdfBtn, !downloadEnabled && parts.disabled]}
-          disabled={!downloadEnabled}
-          onPress={download}
+          style={[styles.downloadPdfBtn, (!downloadEnabled || preview.openingKey !== null) && parts.disabled]}
+          disabled={!downloadEnabled || preview.openingKey !== null}
+          onPress={previewReport}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: !downloadEnabled || preview.openingKey !== null,
+            busy: preview.openingKey === 'report',
+          }}
         >
           <DownloadIcon size={18} color={adminColors.onBrand} />
           <Text style={styles.downloadPdfBtnText}>{ds('admin.audits.dashSchedule.report.downloadPdf')}</Text>
         </TouchableOpacity>
       </View>
+      {preview.viewer}
     </SafeAreaView>
   );
 }

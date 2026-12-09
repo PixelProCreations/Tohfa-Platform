@@ -14,8 +14,11 @@
 import React from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import type { EditFarmerFormValues, FarmerDetailView, FarmerDocumentView } from '../../../api/farmerTypes';
+import { listFarmerDocuments } from '../../../api/farmers';
 import { t } from '../../../i18n';
 import { adminColors } from '../../../theme';
+import { freshDocumentReadUrl, hasDocumentFile, readUrlOfDocumentId } from '../../../utils/documentPreview';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { LockIcon } from '../detail/icons';
 import { documentRows, landLocationCards, maskAadhaar, noValue, type FarmerDetailAccess } from '../detail/model';
 import { Pill } from '../detail/parts';
@@ -255,15 +258,34 @@ export function PlotsSection({ farmer }: { farmer: FarmerDetailView }) {
   );
 }
 
+/**
+ * Read-only document cards. A document with a file gets "Preview"; the read
+ * URL lives 15 minutes (BR-54c), so a tap re-reads the list and opens the URL
+ * from that fresh response.
+ */
 export function DocumentsSection({
+  farmerId,
   documents,
   detailAccess,
 }: {
+  /** The farmer's UUID, to re-read the document list on each Preview tap. */
+  farmerId: string;
   documents: FarmerDocumentView[] | undefined;
   detailAccess: FarmerDetailAccess;
 }) {
+  const preview = useAdminDocumentPreview();
   if (!detailAccess.canViewDocuments) return null;
   const docs = documents ?? [];
+  const openPreview = (id: string, title: string) => {
+    preview.open({
+      key: id,
+      source: {
+        getUrl: (signal) =>
+          freshDocumentReadUrl((sig) => listFarmerDocuments(farmerId, sig), (items) => readUrlOfDocumentId(items, id), signal),
+      },
+      title,
+    });
+  };
   // Verify is not offered on the edit form (it lives on the KYC tab), so access here is view-only.
   const rows = documentRows(docs, { ...detailAccess, canVerifyDocuments: false });
   return (
@@ -284,10 +306,20 @@ export function DocumentsSection({
               <Pill label={row.status} tone={row.tone} />
             </View>
             <Text style={e.listMeta}>{t('farmerDetail.edit.uploaded', { date: day === '' ? noValue() : day })}</Text>
+            {hasDocumentFile(docs[i]) ? (
+              <AdminDocumentPreviewButton
+                preview={preview}
+                previewKey={row.id}
+                title={row.label}
+                onPress={() => openPreview(row.id, row.label)}
+                testID={`farmerDetail.edit.preview.${row.id}`}
+              />
+            ) : null}
           </View>
         );
       })}
       <Text style={e.helper}>{t('farmerDetail.edit.documentsNote')}</Text>
+      {preview.viewer}
     </>
   );
 }

@@ -13,6 +13,8 @@ export interface PersonalDetailsData {
   farmingType: string;
   farmName: string;
   location: string;
+  /** BR-259: the farmer's own photo (short-lived signed URL from GET /farmers/me), or null. */
+  photoUrl?: string | null;
 }
 
 export interface FarmDetailsData {
@@ -169,3 +171,30 @@ export function ratingBarColor(score: number | null): string {
 
 /** Extra touch area around the small text-link action on each Profile card header. */
 export const CARD_ACTION_HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 } as const;
+
+/**
+ * The Soil Test card's History and Upload actions. Both open the farm the card's
+ * latest-test summary reads (useProfileData's fetchSoilTest uses farms[0]): History
+ * used to navigate with no farm at all, so its own "Upload New Report" then opened
+ * the upload form with an empty farm id. A farmer with no farm still gets '' --
+ * UploadNewSoilTest's "no farm" error explains that, a missing button would not.
+ */
+export function soilCardActions({
+  farms,
+  onNavigateToSoilTest,
+  onNavigateToUploadSoilTest,
+  showSoilModal,
+}: {
+  farms: readonly { id: string }[];
+  onNavigateToSoilTest?: ((farmId: string) => void) | undefined;
+  onNavigateToUploadSoilTest?: ((farmId: string) => void) | undefined;
+  showSoilModal: () => void;
+}): { onHistory: () => void; onUploadSoilTest: (() => void) | undefined } {
+  const farmId = farms[0]?.id ?? '';
+  return {
+    onHistory: () => (onNavigateToSoilTest ? onNavigateToSoilTest(farmId) : showSoilModal()),
+    onUploadSoilTest: onNavigateToUploadSoilTest
+      ? () => onNavigateToUploadSoilTest(farmId)
+      : undefined,
+  };
+}
