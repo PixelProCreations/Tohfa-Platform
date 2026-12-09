@@ -29,6 +29,7 @@ import { RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import { createApp } from './app.js';
 import { signAccessToken } from './auth/jwt.js';
 import { pool } from './db/pool.js';
+import { plantFarmCrop } from './test/dbFixtures.js';
 import { aScope, databaseReady, describeIfDatabase, newId } from './test/factories.js';
 import { inventoryService } from './modules/inventory/inventory.service.js';
 
@@ -330,6 +331,8 @@ describeIfDatabase('S-39 — Golden Thread Full Lifecycle E2E Suite', () => {
       );
       cropCarrotId = insCrop.rows[0]!.id;
     }
+    // BR-253: the farmer grows the carrot it lists below.
+    await plantFarmCrop(pool, farmerId, cropCarrotId, 'GROWING');
 
     // 9. Customer User & Customer Record
     customerUserId = newId();
@@ -674,6 +677,7 @@ describeIfDatabase('S-39 — Golden Thread Full Lifecycle E2E Suite', () => {
       const checkoutRes = await request(app)
         .post('/v1/orders')
         .set('Authorization', `Bearer ${customerToken}`)
+        .set('Idempotency-Key', newId())
         .send({
           fulfillmentType: 'PICKUP',
           warehouseId: warehouseOotyId,

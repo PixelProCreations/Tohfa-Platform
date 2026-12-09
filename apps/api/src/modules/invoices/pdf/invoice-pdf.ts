@@ -1,7 +1,66 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import PDFDocument from 'pdfkit';
 import { tokens } from '@tohfa/design-tokens';
 import { parseMoney, toPaise } from '@tohfa/shared-types';
+import { API_ROOT } from '../../../paths.js';
 import type { InvoiceDetailResponse, InvoiceSeller } from '../invoices.schema.js';
+
+/**
+ * WHY an embedded font: the built-in PDF fonts (Helvetica) are WinAnsi-encoded and have no `₹`
+ * (U+20B9), so PDFKit wrote its low byte, 0xB9, which readers show as `¹`. The amounts are set in
+ * Poppins instead, the brand font named in design-tokens (`font.*`), which has the glyph. The files
+ * are the SIL Open Font License Poppins 4.004 (Indian Type Foundry) already shipped with the mobile
+ * app (apps/mobile/src/assets/fonts), copied into apps/api/assets/fonts so the API needs no other
+ * package at runtime. PDFKit embeds only the glyphs used (a subset). Read once, lazily.
+ */
+const MONEY_FONT = 'TohfaMoney';
+const MONEY_FONT_BOLD = 'TohfaMoney-Bold';
+let moneyFonts: { regular: Buffer; bold: Buffer } | null = null;
+function loadMoneyFonts(): { regular: Buffer; bold: Buffer } {
+  moneyFonts ??= {
+    regular: readFileSync(join(API_ROOT, 'assets', 'fonts', 'Poppins-Regular.ttf')),
+    bold: readFileSync(join(API_ROOT, 'assets', 'fonts', 'Poppins-Bold.ttf')),
+  };
+  return moneyFonts;
+}
+
+/** Asia/Kolkata is UTC+05:30 all year (no daylight saving), so a fixed offset is exact. */
+const IST_OFFSET_MS = (5 * 60 + 30) * 60 * 1000;
+/** Fixed English abbreviations, not Intl: the printed date must not depend on the server's locale. */
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'] as const;
+const CALENDAR_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+/**
+ * The invoice date as `DD MMM YYYY` (`04 Dec 2026`) on the Asia/Kolkata calendar day.
+ *
+ * `issueDate` is typed as a string, but node-postgres returns the `date` column as a JS Date at
+ * local midnight, and a template literal printed that as `Fri Dec 04 2026 00:00:00 GMT+0530 ...`.
+ * A bare `YYYY-MM-DD` is already a calendar day and is used as is. Anything else is an instant and
+ * is shifted to IST before taking the day (a server running in UTC or IST maps pg's local midnight
+ * to the same day). Unparseable input is printed unchanged rather than failing the download.
+ */
+export function formatInvoiceDate(value: string | Date): string {
+  let year: number;
+  let month: number;
+  let day: number;
+  const calendar = typeof value === 'string' ? CALENDAR_DATE.exec(value) : null;
+  if (calendar) {
+    year = Number(calendar[1]);
+    month = Number(calendar[2]);
+    day = Number(calendar[3]);
+  } else {
+    const instant = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(instant.getTime())) return String(value);
+    const ist = new Date(instant.getTime() + IST_OFFSET_MS);
+    year = ist.getUTCFullYear();
+    month = ist.getUTCMonth() + 1;
+    day = ist.getUTCDate();
+  }
+  const name = MONTHS[month - 1];
+  if (name === undefined) return String(value);
+  return `${String(day).padStart(2, '0')} ${name} ${year}`;
+}
 
 export interface RenderPdfOptions {
   invoice: InvoiceDetailResponse & { seller?: InvoiceSeller; buyerName?: string | null; buyerGstin?: string | null };
@@ -27,6 +86,10 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
       doc.on('data', (chunk: Buffer) => chunks.push(chunk));
       doc.on('end', () => resolve(Buffer.concat(chunks)));
       doc.on('error', (err: Error) => reject(err));
+
+      const fonts = loadMoneyFonts();
+      doc.registerFont(MONEY_FONT, fonts.regular);
+      doc.registerFont(MONEY_FONT_BOLD, fonts.bold);
 
       const primaryColor = tokens.color.primary.hex;
       const primaryDark = tokens.color.primaryDark.hex;
@@ -69,7 +132,7 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
          .text(title, 350, 55, { width: 190, align: 'right' });
       doc.fillColor(greyText).fontSize(8).font('Helvetica')
          .text(`Invoice #: ${invoice.invoiceNumber}`, 350, 72, { width: 190, align: 'right' })
-         .text(`Date: ${invoice.issueDate}`, 350, 84, { width: 190, align: 'right' });
+         .text(`Date: ${formatInvoiceDate(invoice.issueDate)}`, 350, 84, { width: 190, align: 'right' });
       if (isCreditNote && invoice.originalInvoiceNumber) {
         // BR-252: the invoice this note credits.
         doc.text(`Against invoice: ${invoice.originalInvoiceNumber}`, 350, 96, { width: 190, align: 'right' });
@@ -147,8 +210,10 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
       const summaryLeft = 320;
       doc.rect(summaryLeft, currentY, 235, 100).stroke(greyBorder);
 
+      // The whole summary row is set in the embedded font, label included, so label and amount
+      // share one baseline (Poppins and Helvetica have different ascents).
       const addSummaryRow = (label: string, val: string, yPos: number, isBold = false) => {
-        doc.fillColor(blackText).fontSize(8).font(isBold ? 'Helvetica-Bold' : 'Helvetica')
+        doc.fillColor(blackText).fontSize(8).font(isBold ? MONEY_FONT_BOLD : MONEY_FONT)
            .text(label, summaryLeft + 10, yPos);
         doc.text(`₹ ${val}`, summaryLeft + 130, yPos, { width: 95, align: 'right' });
       };
@@ -162,7 +227,7 @@ export function renderInvoicePdf(options: RenderPdfOptions): Promise<Buffer> {
       }
 
       doc.rect(summaryLeft, currentY + 62, 235, 1).stroke(greyBorder);
-      doc.fillColor(primaryColor).fontSize(10).font('Helvetica-Bold')
+      doc.fillColor(primaryColor).fontSize(10).font(MONEY_FONT_BOLD)
          .text('Total Amount (INR):', summaryLeft + 10, currentY + 75);
       doc.text(`₹ ${invoice.totalAmount}`, summaryLeft + 130, currentY + 75, { width: 95, align: 'right' });
 

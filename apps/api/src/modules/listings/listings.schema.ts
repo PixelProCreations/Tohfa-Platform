@@ -49,3 +49,22 @@ export const listingIdParam = z.object({
   id: z.string().uuid(),
 });
 export type ListingIdParam = z.infer<typeof listingIdParam>;
+
+/**
+ * GET /listings/growable-crops (BR-253): the crops the caller grows, for the Create Listing
+ * picker. An allow-list: only what the picker renders, never the plot, farm or planting.
+ */
+export const growableCrop = z.object({
+  id: z.string().uuid(),
+  slug: z.string(),
+  name: z.string(),
+  nameTa: z.string().nullable(),
+  /** BR-263: the crop type's image, a short-lived signed URL (never the storage key), or null. */
+  imageUrl: z.string().url().nullable(),
+});
+export type GrowableCrop = z.infer<typeof growableCrop>;
+
+export const listGrowableCropsResponse = z.object({
+  items: z.array(growableCrop),
+});
+export type ListGrowableCropsResponse = z.infer<typeof listGrowableCropsResponse>;

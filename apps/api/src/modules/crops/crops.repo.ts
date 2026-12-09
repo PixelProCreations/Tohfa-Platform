@@ -28,6 +28,59 @@ import type {
 } from './crops.schema.js';
 
 // ---------------------------------------------------------------------------
+// BR-257 — admin crop-master extras and the crop's own milestone template
+// ---------------------------------------------------------------------------
+
+/**
+ * BR-263: a crop_master row as the repo returns it. The response's `imageUrl` is a signed URL the
+ * SERVICE mints from `imageKey` (cropImage.ts); the repo never signs and never sees a URL. Optional
+ * so a fake that knows nothing of images reads as "no image".
+ */
+export type CropMasterRecord = Omit<CropMasterResponse, 'imageUrl'> & { imageKey?: string | null | undefined };
+
+/** A crop_master row as the admin endpoints see it, before the growth stages are attached. */
+export type CropMasterAdminBase = CropMasterRecord & {
+  family: string | null;
+  classification: string | null;
+  variety: string | null;
+  suitableZones: string[] | null;
+  suitableSoils: string[] | null;
+  notes: string | null;
+  /**
+   * BR-264: the growth pattern the admin last picked (display only). Optional so a fake that
+   * predates BR-264 reads as "none"; the service always answers it (null when absent).
+   */
+  growthPatternKey?: string | null | undefined;
+};
+
+/** One `crop_milestone_templates` row to write for a crop (the service computes every value). */
+export interface TemplateStageRow {
+  stageCode: string;
+  stageName: string;
+  /**
+   * BR-264: the Tamil stage name. Absent on BR-257's legacy rows (written as NULL), so those rows
+   * are exactly what they were before BR-264.
+   */
+  stageNameTa?: string | null | undefined;
+  sequenceOrder: number;
+  expectedDaysAfterPlanting: number;
+}
+
+/** BR-264: one growth pattern (reference data that pre-fills the admin crop form), with its stages in order. */
+export interface CropGrowthPatternRecord {
+  key: string;
+  name: string;
+  nameTa: string | null;
+  sortOrder: number;
+  stages: Array<{ name: string; nameTa: string | null; sortOrder: number }>;
+}
+
+/** A crop's own template row as read back (never a universal one: those have no crop). */
+export interface OwnTemplateRow extends TemplateStageRow {
+  cropMasterId: string;
+}
+
+// ---------------------------------------------------------------------------
 // Domain inputs / results
 // ---------------------------------------------------------------------------
 
@@ -72,8 +125,12 @@ export interface ListFarmCropsResult {
   next: FarmCropCursor | null;
 }
 
-export interface CreateCropMasterData extends CreateCropMasterBody {
+export interface CreateCropMasterData extends Omit<CreateCropMasterBody, 'growthStages' | 'imageUploadId' | 'slug'> {
+  /** Always set by the time it reaches the repo: the client's, or the one the service derived (BR-257k). */
+  slug: string;
   createdBy?: string | null | undefined;
+  /** BR-263: the resolved storage key of the crop's image (never the upload id). */
+  imageKey?: string | null | undefined;
 }
 
 export interface UpdateCropMasterPatch {
@@ -90,6 +147,17 @@ export interface UpdateCropMasterPatch {
   storageTemp?: string | null | undefined;
   description?: string | null | undefined;
   deactivationReason?: string | null | undefined;
+  // BR-257 botanical / growing fields.
+  family?: string | null | undefined;
+  classification?: string | null | undefined;
+  variety?: string | null | undefined;
+  suitableZones?: string[] | null | undefined;
+  suitableSoils?: string[] | null | undefined;
+  notes?: string | null | undefined;
+  // BR-263: the crop's image storage key; null removes it.
+  imageKey?: string | null | undefined;
+  // BR-264: the growth pattern last picked; null clears it.
+  growthPatternKey?: string | null | undefined;
   // BR-181 display metadata.
   tasteNotes?: string | null | undefined;
   harvestSeason?: string | null | undefined;
@@ -126,19 +194,55 @@ export interface CropsRepo {
    * Returns false when no live row owned by farmerId matched. Throws the raw
    * pg error (23505) on a BR-46 violation — the service translates it into
    * `CROP_PLOT_ALREADY_GROWING`.
+   *
+   * `expectedStatus` (BR-254 only) adds `AND status = $expected`, so a status
+   * another request changed since the caller read it is not overwritten: the
+   * row does not match and false comes back. Omitted, the SQL is unchanged.
    */
-  updateFarmCrop(db: Executor, farmerId: string, farmCropId: string, patch: UpdateFarmCropPatch): Promise<boolean>;
+  updateFarmCrop(
+    db: Executor,
+    farmerId: string,
+    farmCropId: string,
+    patch: UpdateFarmCropPatch,
+    expectedStatus?: FarmCropStatus,
+  ): Promise<boolean>;
 
   /** Most-recent-first planting history for a plot (BR-46's "one GROWING at a time" is what makes this a clean timeline). */
   getPlotRotationHistory(db: Executor, plotId: string): Promise<PlotRotationHistoryResponse['history']>;
 
   // --- Admin crop taxonomy ---
-  listCropMaster(db: Executor, activeOnly: boolean): Promise<CropMasterResponse[]>;
+  listCropMaster(db: Executor, activeOnly: boolean): Promise<CropMasterRecord[]>;
   /** Any crop_master row (active or not) by id — used both for admin reads and the create-time existence check. */
-  findCropMaster(db: Executor, id: string): Promise<CropMasterResponse | null>;
-  findCropMasterBySlug(db: Executor, slug: string): Promise<CropMasterResponse | null>;
-  createCropMaster(db: Executor, data: CreateCropMasterData): Promise<CropMasterResponse>;
-  updateCropMaster(db: Executor, id: string, patch: UpdateCropMasterPatch): Promise<CropMasterResponse | null>;
+  findCropMaster(db: Executor, id: string): Promise<CropMasterRecord | null>;
+  findCropMasterBySlug(db: Executor, slug: string): Promise<CropMasterRecord | null>;
+  /**
+   * BR-257k: every slug equal to `base` or of the form `base-<something>`, soft-deleted crops
+   * included (the unique constraint covers them), so the service can pick the next free suffix.
+   */
+  findTakenCropSlugs(db: Executor, base: string): Promise<string[]>;
+  createCropMaster(db: Executor, data: CreateCropMasterData): Promise<CropMasterAdminBase>;
+  updateCropMaster(db: Executor, id: string, patch: UpdateCropMasterPatch): Promise<CropMasterAdminBase | null>;
+
+  // --- BR-257: admin-only shape and the crop's own growth stages ---
+  /** Every crop, with the admin-only fields. The farmer list keeps using `listCropMaster`. */
+  listCropMasterAdmin(db: Executor): Promise<CropMasterAdminBase[]>;
+  findCropMasterAdmin(db: Executor, id: string): Promise<CropMasterAdminBase | null>;
+  /** The own (crop-specific) template rows of these crops, in one query, ordered by stage order. */
+  listOwnMilestoneTemplates(db: Executor, cropIds: string[]): Promise<OwnTemplateRow[]>;
+  /**
+   * Makes the crop's own template exactly `stages` (empty = none, so BR-57b falls back to the
+   * universal one). Stages that stay keep their row (so farm milestones already pointing at them
+   * are not touched); stages that go are deleted. Never writes farm_crop_milestones.
+   */
+  replaceOwnMilestoneTemplate(db: Executor, cropId: string, stages: TemplateStageRow[]): Promise<void>;
+  /** Stamps `updated_at`: a template-only edit changes no crop_master column, but is still an edit. */
+  touchCropMaster(db: Executor, id: string): Promise<void>;
+
+  // --- BR-264: growth patterns (reference data) ---
+  /** Every ACTIVE pattern in sort order, each with its stages in order: two queries, never one per pattern. */
+  listGrowthPatterns(db: Executor): Promise<CropGrowthPatternRecord[]>;
+  /** True when `key` is an existing, active pattern (the only kind a crop may be saved with). */
+  isActiveGrowthPattern(db: Executor, key: string): Promise<boolean>;
 }
 
 // ---------------------------------------------------------------------------
@@ -167,6 +271,18 @@ interface CropMasterRow {
   created_by_name: string | null;
   created_at: Date;
   updated_at: Date | null;
+  image_key: string | null;
+}
+
+/** BR-257: the same row plus the admin-only columns (selected only by CROP_MASTER_ADMIN_COLUMNS). */
+interface CropMasterAdminRow extends CropMasterRow {
+  family?: string | null;
+  classification?: string | null;
+  variety?: string | null;
+  suitable_zones?: string[] | null;
+  suitable_soils?: string[] | null;
+  notes?: string | null;
+  growth_pattern_key?: string | null;
 }
 
 interface FarmCropRow {
@@ -205,7 +321,7 @@ interface RotationRow {
   status: FarmCropStatus;
 }
 
-function toCropMaster(row: CropMasterRow): CropMasterResponse {
+function toCropMaster(row: CropMasterRow): CropMasterRecord {
   return {
     id: row.id,
     code: row.code,
@@ -228,6 +344,20 @@ function toCropMaster(row: CropMasterRow): CropMasterResponse {
     createdByName: row.created_by_name,
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at === null ? null : row.updated_at.toISOString(),
+    imageKey: row.image_key,
+  };
+}
+
+function toCropMasterAdmin(row: CropMasterAdminRow): CropMasterAdminBase {
+  return {
+    ...toCropMaster(row),
+    family: row.family ?? null,
+    classification: row.classification ?? null,
+    variety: row.variety ?? null,
+    suitableZones: row.suitable_zones ?? null,
+    suitableSoils: row.suitable_soils ?? null,
+    notes: row.notes ?? null,
+    growthPatternKey: row.growth_pattern_key ?? null,
   };
 }
 
@@ -272,7 +402,13 @@ function toFarmCrop(row: FarmCropRow): FarmCropResponse {
  */
 const CROP_MASTER_COLUMNS =
   'id, code, slug, name, name_ta, category_id, botanical_name, default_unit, season_months, shelf_life_days, icon_key, is_active, grade_system, duration_days, storage_temp, description, deactivation_reason, created_by, ' +
-  '(SELECT u.full_name FROM users u WHERE u.id = crop_master.created_by) AS created_by_name, created_at, updated_at';
+  '(SELECT u.full_name FROM users u WHERE u.id = crop_master.created_by) AS created_by_name, created_at, updated_at, image_key';
+
+/**
+ * BR-257: the admin endpoints' column list. Kept apart from CROP_MASTER_COLUMNS (which the farmer
+ * list and every other module read) so the new fields cannot reach a farmer response.
+ */
+const CROP_MASTER_ADMIN_COLUMNS = `${CROP_MASTER_COLUMNS}, family, classification, variety, suitable_zones, suitable_soils, notes, growth_pattern_key`;
 
 /**
  * Joined to crop_master for the display fields the mobile crop screens
@@ -347,6 +483,14 @@ const CROP_MASTER_PATCH_COLUMNS: Record<string, { column: string; cast?: string 
   storageTemp: { column: 'storage_temp' },
   description: { column: 'description' },
   deactivationReason: { column: 'deactivation_reason' },
+  family: { column: 'family' },
+  classification: { column: 'classification' },
+  variety: { column: 'variety' },
+  suitableZones: { column: 'suitable_zones', cast: '::text[]' },
+  suitableSoils: { column: 'suitable_soils', cast: '::text[]' },
+  notes: { column: 'notes' },
+  imageKey: { column: 'image_key' },
+  growthPatternKey: { column: 'growth_pattern_key' },
   tasteNotes: { column: 'taste_notes' },
   harvestSeason: { column: 'harvest_season' },
   originRegion: { column: 'origin_region' },
@@ -454,21 +598,27 @@ export const cropsRepo: CropsRepo = {
     };
   },
 
-  async updateFarmCrop(db, farmerId, farmCropId, patch) {
+  async updateFarmCrop(db, farmerId, farmCropId, patch, expectedStatus) {
     const set = buildSet({ ...patch }, FARM_CROP_PATCH_COLUMNS, 3);
     const setSql = set.sql.length > 0 ? `${set.sql}, updated_at = now()` : 'updated_at = now()';
+    const params: unknown[] = [farmCropId, farmerId, ...set.params];
+    let statusSql = '';
+    if (expectedStatus !== undefined) {
+      params.push(expectedStatus);
+      statusSql = ` AND status = $${params.length}`;
+    }
     // Ownership is re-derived through the same plots/farms join as the read
     // path — a farmCropId belonging to a different farmer matches nothing
     // here either (root CLAUDE.md §2.1).
     const result = await db.query(
       `UPDATE farm_crops
           SET ${setSql}
-        WHERE id = $1 AND deleted_at IS NULL
+        WHERE id = $1 AND deleted_at IS NULL${statusSql}
           AND plot_id IN (
             SELECT p.id FROM plots p JOIN farms f ON f.id = p.farm_id
              WHERE f.farmer_id = $2 AND p.deleted_at IS NULL AND f.deleted_at IS NULL
           )`,
-      [farmCropId, farmerId, ...set.params],
+      params,
     );
     return (result.rowCount ?? 0) > 0;
   },
@@ -522,6 +672,15 @@ export const cropsRepo: CropsRepo = {
     return row === undefined ? null : toCropMaster(row);
   },
 
+  async findTakenCropSlugs(db, base) {
+    // `base` is only [a-z0-9-] (deriveCropSlugBase), so it carries no LIKE wildcard.
+    const result = await db.query<{ slug: string }>(
+      `SELECT slug FROM crop_master WHERE slug = $1 OR slug LIKE $2`,
+      [base, `${base}-%`],
+    );
+    return result.rows.map((r) => r.slug);
+  },
+
   async createCropMaster(db, data) {
     await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('crop_master.code', 0))`);
     const maxRes = await db.query<{ max_seq: string }>(
@@ -531,18 +690,22 @@ export const cropsRepo: CropsRepo = {
     const nextNum = Math.max(Number(maxRes.rows[0]?.max_seq ?? 0) + 1, Number(seqRes.rows[0]?.val ?? 1));
     const code = `CRP-${String(nextNum).padStart(3, '0')}`;
 
-    const result = await db.query<CropMasterRow>(
+    const result = await db.query<CropMasterAdminRow>(
       `INSERT INTO crop_master (
          code, slug, name, name_ta, category_id, botanical_name,
          default_unit, season_months, shelf_life_days, icon_key,
-         grade_system, duration_days, storage_temp, description, created_by
+         grade_system, duration_days, storage_temp, description, created_by,
+         family, classification, variety, suitable_zones, suitable_soils, notes,
+         image_key, growth_pattern_key
        )
        VALUES (
          $1, $2, $3, $4, $5, $6,
          $7, $8::smallint[], $9, $10,
-         $11, $12, $13, $14, $15
+         $11, $12, $13, $14, $15,
+         $16, $17, $18, $19::text[], $20::text[], $21,
+         $22, $23
        )
-       RETURNING ${CROP_MASTER_COLUMNS}`,
+       RETURNING ${CROP_MASTER_ADMIN_COLUMNS}`,
       [
         code,
         data.slug,
@@ -559,19 +722,135 @@ export const cropsRepo: CropsRepo = {
         data.storageTemp ?? null,
         data.description ?? null,
         data.createdBy ?? null,
+        data.family ?? null,
+        data.classification ?? null,
+        data.variety ?? null,
+        data.suitableZones ?? null,
+        data.suitableSoils ?? null,
+        data.notes ?? null,
+        data.imageKey ?? null,
+        data.growthPatternKey ?? null,
       ],
     );
-    return toCropMaster(result.rows[0]!);
+    return toCropMasterAdmin(result.rows[0]!);
   },
 
   async updateCropMaster(db, id, patch) {
     const set = buildSet({ ...patch }, CROP_MASTER_PATCH_COLUMNS, 2);
-    if (set.sql.length === 0) return cropsRepo.findCropMaster(db, id);
-    const result = await db.query<CropMasterRow>(
-      `UPDATE crop_master SET ${set.sql} WHERE id = $1 AND deleted_at IS NULL RETURNING ${CROP_MASTER_COLUMNS}`,
+    if (set.sql.length === 0) return cropsRepo.findCropMasterAdmin(db, id);
+    const result = await db.query<CropMasterAdminRow>(
+      `UPDATE crop_master SET ${set.sql} WHERE id = $1 AND deleted_at IS NULL RETURNING ${CROP_MASTER_ADMIN_COLUMNS}`,
       [id, ...set.params],
     );
     const row = result.rows[0];
-    return row === undefined ? null : toCropMaster(row);
+    return row === undefined ? null : toCropMasterAdmin(row);
+  },
+
+  async listCropMasterAdmin(db) {
+    const result = await db.query<CropMasterAdminRow>(
+      `SELECT ${CROP_MASTER_ADMIN_COLUMNS} FROM crop_master WHERE deleted_at IS NULL ORDER BY name`,
+    );
+    return result.rows.map(toCropMasterAdmin);
+  },
+
+  async findCropMasterAdmin(db, id) {
+    const result = await db.query<CropMasterAdminRow>(
+      `SELECT ${CROP_MASTER_ADMIN_COLUMNS} FROM crop_master WHERE id = $1 AND deleted_at IS NULL`,
+      [id],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : toCropMasterAdmin(row);
+  },
+
+  async listOwnMilestoneTemplates(db, cropIds) {
+    if (cropIds.length === 0) return [];
+    const result = await db.query<{
+      crop_master_id: string;
+      stage_code: string;
+      stage_name: string;
+      stage_name_ta: string | null;
+      sequence_order: number;
+      expected_days_after_planting: number | null;
+    }>(
+      `SELECT crop_master_id, stage_code, stage_name, stage_name_ta, sequence_order, expected_days_after_planting
+         FROM crop_milestone_templates
+        WHERE crop_master_id = ANY($1::uuid[])
+        ORDER BY crop_master_id, sequence_order, created_at`,
+      [cropIds],
+    );
+    return result.rows.map((r) => ({
+      cropMasterId: r.crop_master_id,
+      stageCode: r.stage_code,
+      stageName: r.stage_name,
+      stageNameTa: r.stage_name_ta,
+      sequenceOrder: Number(r.sequence_order),
+      expectedDaysAfterPlanting: Number(r.expected_days_after_planting ?? 0),
+    }));
+  },
+
+  async replaceOwnMilestoneTemplate(db, cropId, stages) {
+    // Upsert the stages that stay (same row id, so a farm milestone already pointing at the
+    // template keeps its template_id), then delete only the stages that went. A plain
+    // delete-all-and-insert would null template_id on every existing farm_crop_milestones row
+    // (ON DELETE SET NULL), which this write must not do for a stage that is still there.
+    for (const stage of stages) {
+      // BR-264: stage_name_ta is written like stage_name (NULL for a legacy BR-257 row).
+      await db.query(
+        `INSERT INTO crop_milestone_templates
+           (crop_master_id, stage_code, stage_name, stage_name_ta, sequence_order, expected_days_after_planting)
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (crop_master_id, stage_code) DO UPDATE
+            SET stage_name = EXCLUDED.stage_name,
+                stage_name_ta = EXCLUDED.stage_name_ta,
+                sequence_order = EXCLUDED.sequence_order,
+                expected_days_after_planting = EXCLUDED.expected_days_after_planting`,
+        [cropId, stage.stageCode, stage.stageName, stage.stageNameTa ?? null, stage.sequenceOrder, stage.expectedDaysAfterPlanting],
+      );
+    }
+    await db.query(
+      `DELETE FROM crop_milestone_templates
+        WHERE crop_master_id = $1 AND NOT (stage_code = ANY($2::text[]))`,
+      [cropId, stages.map((s) => s.stageCode)],
+    );
+  },
+
+  async touchCropMaster(db, id) {
+    await db.query(`UPDATE crop_master SET updated_at = now() WHERE id = $1 AND deleted_at IS NULL`, [id]);
+  },
+
+  async listGrowthPatterns(db) {
+    const patterns = await db.query<{ key: string; name: string; name_ta: string | null; sort_order: number }>(
+      `SELECT key, name, name_ta, sort_order
+         FROM crop_growth_patterns
+        WHERE is_active = true
+        ORDER BY sort_order, key`,
+    );
+    if (patterns.rows.length === 0) return [];
+    // One read for every pattern's stages, folded in below: never one query per pattern.
+    const stages = await db.query<{ pattern_key: string; name: string; name_ta: string | null; sort_order: number }>(
+      `SELECT pattern_key, name, name_ta, sort_order
+         FROM crop_growth_pattern_stages
+        WHERE pattern_key = ANY($1::text[])
+        ORDER BY pattern_key, sort_order`,
+      [patterns.rows.map((p) => p.key)],
+    );
+    const byPattern = new Map<string, CropGrowthPatternRecord['stages']>();
+    for (const st of stages.rows) {
+      const list = byPattern.get(st.pattern_key) ?? [];
+      list.push({ name: st.name, nameTa: st.name_ta, sortOrder: Number(st.sort_order) });
+      byPattern.set(st.pattern_key, list);
+    }
+    return patterns.rows.map((p) => ({
+      key: p.key,
+      name: p.name,
+      nameTa: p.name_ta,
+      sortOrder: Number(p.sort_order),
+      stages: byPattern.get(p.key) ?? [],
+    }));
+  },
+
+  async isActiveGrowthPattern(db, key) {
+    const result = await db.query(`SELECT 1 FROM crop_growth_patterns WHERE key = $1 AND is_active = true`, [key]);
+    return (result.rowCount ?? 0) > 0;
   },
 };

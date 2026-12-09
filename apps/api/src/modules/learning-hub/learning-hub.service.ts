@@ -2,11 +2,16 @@ import { changedFields, writeAuditLog } from '../../audit/auditLog.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
+import { defaultBlobStorage, type BlobStorage } from '../../storage/blobStorage.js';
+import { uploadsRepo, type UploadsRepo } from '../uploads/uploads.repo.js';
+import { UploadPurpose, uploadPurposeOfStorageKey } from '../uploads/uploads.schema.js';
 import {
   learningHubRepo,
   type ArticleRow,
   type ArticleSummaryRow,
   type EnrollmentRow,
+  type GroupPostCommentRow,
+  type GroupPostRow,
   type GroupRow,
   type LearningHubRepo,
   type ReviewStatus,
@@ -16,8 +21,12 @@ import {
 import type {
   CreateArticleBody,
   CreateGroupBody,
+  CreateGroupPostBody,
+  CreateGroupPostCommentBody,
   CreateTrainingBody,
   CreateVideoBody,
+  GroupPostCommentResponse,
+  GroupPostResponse,
   LearningArticleResponse,
   LearningArticleSummaryResponse,
   LearningContentType,
@@ -29,6 +38,7 @@ import type {
   ListAdminTrainingsQuery,
   ListAdminVideosQuery,
   ListArticlesQuery,
+  ListGroupPostsQuery,
   ListGroupsQuery,
   ListTrainingsQuery,
   ListVideosQuery,
@@ -46,7 +56,11 @@ export interface LearningHubServiceDeps {
   repo: LearningHubRepo;
   db: Executor;
   runTx: TransactionRunner;
+  storage?: Pick<BlobStorage, 'generateReadUrl'>;
+  uploads?: Pick<UploadsRepo, 'findById'>;
 }
+
+const GROUP_POST_MEDIA_READ_TTL_MINUTES = 15;
 
 function mapReviewFields(row: {
   review_status?: ReviewStatus | undefined;
@@ -208,6 +222,66 @@ function mapAdminGroup(row: GroupRow): LearningGroupResponse {
     result.communityId = row.community_id;
   }
   return result;
+}
+
+interface FeedViewer {
+  farmerId?: string | undefined;
+  userId?: string | undefined;
+}
+
+function isRowByViewer(
+  row: { farmer_id: string | null; author_user_id: string | null },
+  viewer: FeedViewer,
+): boolean {
+  if (viewer.farmerId !== undefined && row.farmer_id === viewer.farmerId) return true;
+  if (viewer.userId !== undefined && row.author_user_id === viewer.userId) return true;
+  return false;
+}
+
+async function mapGroupPost(
+  row: GroupPostRow,
+  viewer: FeedViewer,
+  readUrlFor: (key: string) => Promise<string>,
+): Promise<GroupPostResponse> {
+  const media =
+    row.media_upload_id !== null && row.media_storage_key !== null
+      ? {
+          uploadId: row.media_upload_id,
+          url: await readUrlFor(row.media_storage_key),
+          mimeType: row.media_mime_type ?? 'application/octet-stream',
+          sizeBytes: Number(row.media_size_bytes ?? 0),
+        }
+      : null;
+
+  return {
+    id: row.id,
+    groupId: row.group_id,
+    authorFarmerId: row.farmer_id,
+    authorRole: row.author_role,
+    authorName: row.author_name,
+    isSelf: isRowByViewer(row, viewer),
+    body: row.body,
+    media,
+    commentsCount: Number(row.comments_count ?? 0),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapGroupPostComment(
+  row: GroupPostCommentRow,
+  viewer: FeedViewer,
+): GroupPostCommentResponse {
+  return {
+    id: row.id,
+    postId: row.post_id,
+    authorFarmerId: row.farmer_id,
+    authorRole: row.author_role,
+    authorName: row.author_name,
+    isSelf: isRowByViewer(row, viewer),
+    body: row.body,
+    createdAt: row.created_at,
+  };
 }
 
 export class LearningHubService {
@@ -806,6 +880,253 @@ export class LearningHubService {
       throw new AppError('NOT_FOUND', { detail: 'Learning group not found' });
     }
     return mapGroup(row);
+  }
+
+  private mediaReadUrl(key: string): Promise<string> {
+    const storage = this.deps.storage ?? defaultBlobStorage;
+    return storage.generateReadUrl(key, GROUP_POST_MEDIA_READ_TTL_MINUTES);
+  }
+
+  private async assertGroupMemberWritable(
+    tx: Executor,
+    scope: ResolvedScope,
+    groupId: string,
+  ): Promise<string> {
+    const farmerId = scope.farmerId;
+    if (!farmerId) {
+      throw new AppError('FORBIDDEN', { detail: 'Only farmers can participate in group discussions' });
+    }
+    const group = await this.deps.repo.findGroupById(tx, groupId, farmerId);
+    if (!group) {
+      throw new AppError('NOT_FOUND', { detail: 'Community group not found' });
+    }
+    if (group.archived_at) {
+      throw new AppError('CONFLICT', { detail: 'This group has been archived.' });
+    }
+    const isMember = await this.deps.repo.isGroupMember(tx, groupId, farmerId);
+    if (!isMember) {
+      throw new AppError('FORBIDDEN', { detail: 'Join the group before posting or commenting.' });
+    }
+    return farmerId;
+  }
+
+  private async validateMediaUploadId(
+    tx: Executor,
+    scope: ResolvedScope,
+    mediaUploadId: string | undefined,
+  ): Promise<void> {
+    if (mediaUploadId === undefined) return;
+    const uploads = this.deps.uploads ?? uploadsRepo;
+    const upload = await uploads.findById(tx, mediaUploadId);
+    if (!upload) {
+      throw new AppError('VALIDATION_FAILED', {
+        status: 422,
+        detail: 'mediaUploadId does not reference an existing upload.',
+      });
+    }
+    if (upload.uploaded_by !== scope.userId) {
+      throw new AppError('VALIDATION_FAILED', {
+        status: 422,
+        detail: 'mediaUploadId does not reference an upload you own.',
+      });
+    }
+    if (uploadPurposeOfStorageKey(upload.storage_key) !== UploadPurpose.GROUP_POST_MEDIA) {
+      throw new AppError('VALIDATION_FAILED', {
+        status: 422,
+        detail: 'mediaUploadId must be an upload signed with purpose GROUP_POST_MEDIA.',
+      });
+    }
+  }
+
+  async listGroupPosts(viewer: FeedViewer, groupId: string, query: ListGroupPostsQuery) {
+    const group = await this.deps.repo.findGroupById(this.deps.db, groupId, viewer.farmerId);
+    if (!group) {
+      throw new AppError('NOT_FOUND', { detail: 'Community group not found' });
+    }
+    const { rows, total } = await this.deps.repo.findGroupPosts(this.deps.db, groupId, query);
+    const items = await Promise.all(
+      rows.map((row) => mapGroupPost(row, viewer, (key) => this.mediaReadUrl(key))),
+    );
+    return { items, total, page: query.page, limit: query.limit };
+  }
+
+  async createGroupPost(scope: ResolvedScope, groupId: string, body: CreateGroupPostBody) {
+    return this.deps.runTx(async (tx) => {
+      const farmerId = await this.assertGroupMemberWritable(tx, scope, groupId);
+      await this.validateMediaUploadId(tx, scope, body.mediaUploadId);
+
+      const created = await this.deps.repo.createGroupPost(tx, {
+        groupId,
+        farmerId,
+        authorUserId: scope.userId,
+        body: body.body,
+        mediaUploadId: body.mediaUploadId ?? null,
+      });
+
+      await writeAuditLog(tx, {
+        actorId: scope.userId,
+        actorRole: scope.roleCode,
+        actionCode: 'learning.group_post.create',
+        entityType: 'learning_group_post',
+        entityId: created.id,
+        after: { groupId, farmerId, hasMedia: created.media_upload_id !== null },
+      });
+
+      return mapGroupPost(created, { farmerId, userId: scope.userId }, (key) => this.mediaReadUrl(key));
+    });
+  }
+
+  async createAdminGroupPost(scope: ResolvedScope, groupId: string, body: CreateGroupPostBody) {
+    return this.deps.runTx(async (tx) => {
+      const group = await this.deps.repo.findGroupById(tx, groupId);
+      if (!group) {
+        throw new AppError('NOT_FOUND', { detail: 'Community group not found' });
+      }
+      if (group.archived_at) {
+        throw new AppError('CONFLICT', { detail: 'This group has been archived.' });
+      }
+      await this.validateMediaUploadId(tx, scope, body.mediaUploadId);
+
+      const created = await this.deps.repo.createGroupPost(tx, {
+        groupId,
+        farmerId: null,
+        authorUserId: scope.userId,
+        body: body.body,
+        mediaUploadId: body.mediaUploadId ?? null,
+      });
+
+      await writeAuditLog(tx, {
+        actorId: scope.userId,
+        actorRole: scope.roleCode,
+        actionCode: 'learning.group_post.admin_create',
+        entityType: 'learning_group_post',
+        entityId: created.id,
+        after: { groupId, hasMedia: created.media_upload_id !== null },
+      });
+
+      return mapGroupPost(created, { userId: scope.userId }, (key) => this.mediaReadUrl(key));
+    });
+  }
+
+  async deleteGroupPost(scope: ResolvedScope, groupId: string, postId: string) {
+    const farmerId = scope.farmerId;
+    if (!farmerId) {
+      throw new AppError('FORBIDDEN', { detail: 'Only farmers can manage their group posts' });
+    }
+    return this.deps.runTx(async (tx) => {
+      const post = await this.deps.repo.findGroupPostById(tx, groupId, postId);
+      if (!post) {
+        throw new AppError('NOT_FOUND', { detail: 'Group post not found' });
+      }
+      if (post.farmer_id !== farmerId) {
+        throw new AppError('FORBIDDEN', { detail: 'You can only delete your own posts.' });
+      }
+      await this.deps.repo.softDeleteGroupPost(tx, groupId, postId);
+      await writeAuditLog(tx, {
+        actorId: scope.userId,
+        actorRole: scope.roleCode,
+        actionCode: 'learning.group_post.delete',
+        entityType: 'learning_group_post',
+        entityId: postId,
+        before: { groupId, farmerId },
+      });
+    });
+  }
+
+  async deleteAdminGroupPost(scope: ResolvedScope, groupId: string, postId: string) {
+    return this.deps.runTx(async (tx) => {
+      const post = await this.deps.repo.findGroupPostById(tx, groupId, postId);
+      if (!post) {
+        throw new AppError('NOT_FOUND', { detail: 'Group post not found' });
+      }
+      await this.deps.repo.softDeleteGroupPost(tx, groupId, postId);
+      await writeAuditLog(tx, {
+        actorId: scope.userId,
+        actorRole: scope.roleCode,
+        actionCode: 'learning.group_post.admin_delete',
+        entityType: 'learning_group_post',
+        entityId: postId,
+        before: { groupId, authorFarmerId: post.farmer_id },
+      });
+    });
+  }
+
+  async listGroupPostComments(viewer: FeedViewer, groupId: string, postId: string) {
+    const post = await this.deps.repo.findGroupPostById(this.deps.db, groupId, postId);
+    if (!post) {
+      throw new AppError('NOT_FOUND', { detail: 'Group post not found' });
+    }
+    const rows = await this.deps.repo.findGroupPostComments(this.deps.db, postId);
+    return {
+      items: rows.map((row) => mapGroupPostComment(row, viewer)),
+      total: rows.length,
+    };
+  }
+
+  async createGroupPostComment(
+    scope: ResolvedScope,
+    groupId: string,
+    postId: string,
+    body: CreateGroupPostCommentBody,
+  ) {
+    return this.deps.runTx(async (tx) => {
+      const farmerId = await this.assertGroupMemberWritable(tx, scope, groupId);
+      const post = await this.deps.repo.findGroupPostById(tx, groupId, postId);
+      if (!post) {
+        throw new AppError('NOT_FOUND', { detail: 'Group post not found' });
+      }
+      const created = await this.deps.repo.createGroupPostComment(tx, {
+        postId,
+        farmerId,
+        authorUserId: scope.userId,
+        body: body.body,
+      });
+      await writeAuditLog(tx, {
+        actorId: scope.userId,
+        actorRole: scope.roleCode,
+        actionCode: 'learning.group_post_comment.create',
+        entityType: 'learning_group_post_comment',
+        entityId: created.id,
+        after: { groupId, postId, farmerId },
+      });
+      return mapGroupPostComment(created, { farmerId, userId: scope.userId });
+    });
+  }
+
+  async createAdminGroupPostComment(
+    scope: ResolvedScope,
+    groupId: string,
+    postId: string,
+    body: CreateGroupPostCommentBody,
+  ) {
+    return this.deps.runTx(async (tx) => {
+      const group = await this.deps.repo.findGroupById(tx, groupId);
+      if (!group) {
+        throw new AppError('NOT_FOUND', { detail: 'Community group not found' });
+      }
+      if (group.archived_at) {
+        throw new AppError('CONFLICT', { detail: 'This group has been archived.' });
+      }
+      const post = await this.deps.repo.findGroupPostById(tx, groupId, postId);
+      if (!post) {
+        throw new AppError('NOT_FOUND', { detail: 'Group post not found' });
+      }
+      const created = await this.deps.repo.createGroupPostComment(tx, {
+        postId,
+        farmerId: null,
+        authorUserId: scope.userId,
+        body: body.body,
+      });
+      await writeAuditLog(tx, {
+        actorId: scope.userId,
+        actorRole: scope.roleCode,
+        actionCode: 'learning.group_post_comment.admin_create',
+        entityType: 'learning_group_post_comment',
+        entityId: created.id,
+        after: { groupId, postId },
+      });
+      return mapGroupPostComment(created, { userId: scope.userId });
+    });
   }
 
   // ── Content Review Workflow (BR-59t) ──────────────────────────────────────

@@ -4,7 +4,8 @@
  *
  *   SUPER_ADMIN    pricingService.createFairPrice (BR-07 ceilings) and createRetailPrice (BR-09)
  *                  cropTaxonomyAdminService.update (display metadata on empty fields only)
- *   FARMER         listingsService.createListing (cert, market-block and ceiling gates),
+ *   FARMER         listingsService.createListing (cert, market-block, grown-crop BR-253 and
+ *                  ceiling gates; every listed crop is planted for its farmer in stage A),
  *                  withdrawListing, counterOffersService.respondAccept / respondReject
  *   TOHFA_ADMIN    counterOffersService.sendCounterOffer / rejectListing / approveListing
  *                  (approval creates the purchase order in the same transaction)

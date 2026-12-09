@@ -5,22 +5,26 @@
  *
  * WHY a crop x grade of its own: every crop x grade of the real plan already carries the seed's
  * own ceiling after the first run, and ceilings are append-only (BR-08c), so a "pre-existing lower
- * ceiling" can only be staged on a pair the real plan never prices. Radish GRADE_1 is such a pair;
- * the test plants the lower ceiling once (as a Super Admin, through the pricing service) and runs
- * stage B with a one-listing plan priced above it.
+ * ceiling" can only be staged on a pair the real plan never prices. Carrot GRADE_3 is such a pair
+ * (the plan prices GRADE_1 and GRADE_2 only); the test plants the lower ceiling once (as a Super
+ * Admin, through the pricing service) and runs stage B with a one-listing plan priced above it.
+ *
+ * WHY carrot (it was radish): BR-253 lets a farmer list only a crop they grow, and stage A gives
+ * farmer-kotagiri a GROWING carrot but no radish. A crop the farmer grows keeps the listing legal
+ * without planting anything extra (which would also change stage A's per-farmer crop counts).
  */
 import { beforeAll, expect, it } from 'vitest';
 import type { DemoListingSpec, DemoPriceSpec } from './stageB.data.js';
 import { describeIfScratch, purgeHarnessOrphans } from './testSupport.js';
 
-const CROP = 'radish';
-const GRADE = 'GRADE_1' as const;
+const CROP = 'carrot';
+const GRADE = 'GRADE_3' as const;
 /** The "owner's" ceiling, already in effect before the seed runs. */
 const EXISTING_CEILING = '20.00';
 
 const PLANNED_PRICE: DemoPriceSpec = { cropSlug: CROP, grade: GRADE, ceiling: '40.00', retail: '38.00' };
 const PLANNED_LISTING: DemoListingSpec = {
-  key: 'adapt-test-radish-g1',
+  key: 'adapt-test-carrot-g3',
   farmerKey: 'farmer-kotagiri',
   cropSlug: CROP,
   grade: GRADE,
@@ -62,7 +66,7 @@ describeIfScratch('demo seed stage B over pre-existing pricing (scratch database
           effectiveFrom: addDays(todayKolkata(), -30),
           notes: 'Pre-existing ceiling below the demo plan (stage B adaptation test)',
         },
-        'test:demo-seed:stage-b-adapt:radish-g1-ceiling',
+        'test:demo-seed:stage-b-adapt:carrot-g3-ceiling',
       );
     }
 

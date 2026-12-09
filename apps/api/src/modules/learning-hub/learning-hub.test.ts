@@ -12,12 +12,15 @@ import type {
   ArticleSummaryRow,
   CropRefRow,
   EnrollmentRow,
+  GroupPostCommentRow,
+  GroupPostRow,
   GroupRow,
   LearningHubRepo,
   MembershipRow,
   TrainingRow,
   VideoRow,
 } from './learning-hub.repo.js';
+import type { UploadRow } from '../uploads/uploads.repo.js';
 import { createLearningHubService, learningHubService } from './learning-hub.service.js';
 
 const FARMER_A = IDS.farmer;
@@ -60,6 +63,9 @@ interface FakeDbState {
   crops: Map<string, { ref: CropRefRow; deleted: boolean }>;
   articleCrops: Map<string, string[]>;
   videoCrops: Map<string, string[]>;
+  groupPosts: Map<string, GroupPostRow & { deleted?: boolean }>;
+  groupPostComments: Map<string, GroupPostCommentRow[]>;
+  uploads: Map<string, UploadRow>;
   auditLogs: unknown[][];
 }
 
@@ -424,6 +430,84 @@ function createFakeRepo(state: FakeDbState): LearningHubRepo {
       return state.memberships.delete(key);
     },
 
+    async isGroupMember(_db, groupId, farmerId) {
+      return state.memberships.has(`${groupId}:${farmerId}`);
+    },
+
+    async findGroupPosts(_db, groupId, { page, limit }) {
+      const list = Array.from(state.groupPosts.values())
+        .filter((p) => p.group_id === groupId && !p.deleted)
+        .sort((a, b) => b.created_at.localeCompare(a.created_at))
+        .map((p) => ({
+          ...p,
+          comments_count: (state.groupPostComments.get(p.id) ?? []).length,
+        }));
+      const offset = (page - 1) * limit;
+      return { rows: list.slice(offset, offset + limit), total: list.length };
+    },
+
+    async findGroupPostById(_db, groupId, postId) {
+      const p = state.groupPosts.get(postId);
+      if (!p || p.group_id !== groupId || p.deleted) return null;
+      return {
+        ...p,
+        comments_count: (state.groupPostComments.get(p.id) ?? []).length,
+      };
+    },
+
+    async createGroupPost(_db, params) {
+      const id = newId();
+      const now = new Date().toISOString();
+      const upload = params.mediaUploadId ? state.uploads.get(params.mediaUploadId) ?? null : null;
+      const authorRole = params.farmerId ? 'FARMER' : 'ADMIN';
+      const row: GroupPostRow = {
+        id,
+        group_id: params.groupId,
+        farmer_id: params.farmerId ?? null,
+        author_user_id: params.authorUserId ?? null,
+        author_role: authorRole,
+        author_name: authorRole === 'ADMIN' ? 'Admin User' : 'Test Farmer',
+        body: params.body,
+        media_upload_id: params.mediaUploadId,
+        media_storage_key: upload?.storage_key ?? null,
+        media_mime_type: upload?.mime_type ?? null,
+        media_size_bytes: upload?.size_bytes ?? null,
+        comments_count: 0,
+        created_at: now,
+        updated_at: now,
+      };
+      state.groupPosts.set(id, row);
+      return row;
+    },
+
+    async softDeleteGroupPost(_db, groupId, postId) {
+      const p = state.groupPosts.get(postId);
+      if (!p || p.group_id !== groupId || p.deleted) return false;
+      p.deleted = true;
+      return true;
+    },
+
+    async findGroupPostComments(_db, postId) {
+      return [...(state.groupPostComments.get(postId) ?? [])];
+    },
+
+    async createGroupPostComment(_db, params) {
+      const authorRole = params.farmerId ? 'FARMER' : 'ADMIN';
+      const row: GroupPostCommentRow = {
+        id: newId(),
+        post_id: params.postId,
+        farmer_id: params.farmerId ?? null,
+        author_user_id: params.authorUserId ?? null,
+        author_role: authorRole,
+        author_name: authorRole === 'ADMIN' ? 'Admin User' : 'Test Farmer',
+        body: params.body,
+        created_at: new Date().toISOString(),
+      };
+      const existing = state.groupPostComments.get(params.postId) ?? [];
+      state.groupPostComments.set(params.postId, [...existing, row]);
+      return row;
+    },
+
     async submitReview(_db, type, id, note) {
       const now = new Date().toISOString();
       if (type === 'articles') {
@@ -517,6 +601,9 @@ function createTestContext() {
     crops: new Map(),
     articleCrops: new Map(),
     videoCrops: new Map(),
+    groupPosts: new Map(),
+    groupPostComments: new Map(),
+    uploads: new Map(),
     auditLogs: [],
   };
   const repo = createFakeRepo(state);
@@ -533,6 +620,16 @@ function createTestContext() {
     repo,
     db: fakeTx,
     runTx: async (fn) => fn(fakeTx),
+    storage: {
+      async generateReadUrl(key: string) {
+        return `https://signed.example.com/${key}`;
+      },
+    },
+    uploads: {
+      async findById(_db, id: string) {
+        return state.uploads.get(id) ?? null;
+      },
+    },
   });
 
   return { state, repo, service, audits: state.auditLogs };
@@ -1371,5 +1468,183 @@ describe('Learning Hub Content Review Workflow (BR-59t)', () => {
     });
     expect(notSubmittedOnly.items).toHaveLength(1);
     expect(notSubmittedOnly.items[0]!.id).toBe(art1.id);
+  });
+});
+
+describe('Group feed posts, media uploads, and comments', () => {
+  it('requires group membership to post/comment, validates own GROUP_POST_MEDIA upload, and supports read/comment/delete', async () => {
+    const { service, state } = createTestContext();
+    const grp = await service.createGroup(adminScope(), {
+      name: 'Tomato Growers',
+      category: 'general',
+      description: 'Tips for tomato farmers',
+    });
+
+    const farmerA = farmerScope(FARMER_A, 'farmer.learning.participate_own');
+    const farmerB = farmerScope(FARMER_B, 'farmer.learning.participate_own');
+
+    // Posting before joining -> 403
+    await expect(
+      service.createGroupPost(farmerA, grp.id, { body: 'Hello group' }),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+    // Join group as Farmer A
+    await service.joinGroup(farmerA, grp.id);
+
+    // Media upload belonging to someone else -> 422
+    const foreignUploadId = newId();
+    state.uploads.set(foreignUploadId, {
+      id: foreignUploadId,
+      storage_key: 'group_post_media/foreign.jpg',
+      bucket: 'b',
+      mime_type: 'image/jpeg',
+      size_bytes: '2048',
+      checksum: null,
+      entity_type: null,
+      entity_id: null,
+      is_public: false,
+      uploaded_by: farmerB.userId,
+      created_at: new Date(),
+    });
+    await expect(
+      service.createGroupPost(farmerA, grp.id, { body: 'Look at this', mediaUploadId: foreignUploadId }),
+    ).rejects.toMatchObject({ status: 422, code: 'VALIDATION_FAILED' });
+
+    // Upload with wrong purpose -> 422
+    const wrongPurposeId = newId();
+    state.uploads.set(wrongPurposeId, {
+      id: wrongPurposeId,
+      storage_key: 'diary_photo/abc.jpg',
+      bucket: 'b',
+      mime_type: 'image/jpeg',
+      size_bytes: '2048',
+      checksum: null,
+      entity_type: null,
+      entity_id: null,
+      is_public: false,
+      uploaded_by: farmerA.userId,
+      created_at: new Date(),
+    });
+    await expect(
+      service.createGroupPost(farmerA, grp.id, { body: 'Look at this', mediaUploadId: wrongPurposeId }),
+    ).rejects.toMatchObject({ status: 422, code: 'VALIDATION_FAILED' });
+
+    // Valid upload by Farmer A -> 201 with signed read URL
+    const validUploadId = newId();
+    state.uploads.set(validUploadId, {
+      id: validUploadId,
+      storage_key: 'group_post_media/leaf.jpg',
+      bucket: 'b',
+      mime_type: 'image/jpeg',
+      size_bytes: '4096',
+      checksum: null,
+      entity_type: null,
+      entity_id: null,
+      is_public: false,
+      uploaded_by: farmerA.userId,
+      created_at: new Date(),
+    });
+    const post = await service.createGroupPost(farmerA, grp.id, {
+      body: 'Healthy leaves this morning',
+      mediaUploadId: validUploadId,
+    });
+    expect(post.isSelf).toBe(true);
+    expect(post.media).toEqual({
+      uploadId: validUploadId,
+      url: 'https://signed.example.com/group_post_media/leaf.jpg',
+      mimeType: 'image/jpeg',
+      sizeBytes: 4096,
+    });
+
+    // Feed shows post with signed URL and isSelf per viewer
+    const feedB = await service.listGroupPosts({ farmerId: FARMER_B }, grp.id, { page: 1, limit: 20 });
+    expect(feedB.items).toHaveLength(1);
+    expect(feedB.items[0]!.isSelf).toBe(false);
+    expect(feedB.items[0]!.authorRole).toBe('FARMER');
+
+    // Farmer B must join before commenting
+    await expect(
+      service.createGroupPostComment(farmerB, grp.id, post.id, { body: 'Nice crop!' }),
+    ).rejects.toMatchObject({ status: 403, code: 'FORBIDDEN' });
+
+    await service.joinGroup(farmerB, grp.id);
+    const comment = await service.createGroupPostComment(farmerB, grp.id, post.id, { body: 'Nice crop!' });
+    expect(comment.body).toBe('Nice crop!');
+    expect(comment.authorRole).toBe('FARMER');
+
+    const commentsRes = await service.listGroupPostComments({ farmerId: FARMER_A }, grp.id, post.id);
+    expect(commentsRes.items).toHaveLength(1);
+
+    // Farmer B cannot delete Farmer A's post -> 403; Farmer A can -> deleted
+    await expect(service.deleteGroupPost(farmerB, grp.id, post.id)).rejects.toMatchObject({
+      status: 403,
+      code: 'FORBIDDEN',
+    });
+    await service.deleteGroupPost(farmerA, grp.id, post.id);
+    const afterDelete = await service.listGroupPosts({ farmerId: FARMER_A }, grp.id, { page: 1, limit: 20 });
+    expect(afterDelete.items).toHaveLength(0);
+  });
+
+  it('allows admin to read farmer posts, post with media, reply to farmer posts, and moderate/delete posts', async () => {
+    const { service, state } = createTestContext();
+    const grp = await service.createGroup(adminScope(), {
+      name: 'Organic Composting',
+      category: 'general',
+    });
+
+    const farmerA = farmerScope(FARMER_A, 'farmer.learning.participate_own');
+    await service.joinGroup(farmerA, grp.id);
+    const farmerPost = await service.createGroupPost(farmerA, grp.id, { body: 'Need compost advice' });
+
+    // Admin views group feed -> sees farmer post with authorRole = FARMER, isSelf = false
+    const admin = adminScope();
+    const adminFeed1 = await service.listGroupPosts({ userId: admin.userId }, grp.id, { page: 1, limit: 20 });
+    expect(adminFeed1.items).toHaveLength(1);
+    expect(adminFeed1.items[0]!.id).toBe(farmerPost.id);
+    expect(adminFeed1.items[0]!.authorRole).toBe('FARMER');
+    expect(adminFeed1.items[0]!.isSelf).toBe(false);
+
+    // Admin replies to farmer's post
+    const adminReply = await service.createAdminGroupPostComment(admin, grp.id, farmerPost.id, {
+      body: 'Use a 30:1 carbon to nitrogen ratio.',
+    });
+    expect(adminReply.authorRole).toBe('ADMIN');
+    expect(adminReply.authorFarmerId).toBeNull();
+    expect(adminReply.isSelf).toBe(true);
+
+    // Farmer sees admin reply cleanly with authorRole = ADMIN and isSelf = false
+    const farmerComments = await service.listGroupPostComments({ farmerId: FARMER_A }, grp.id, farmerPost.id);
+    expect(farmerComments.items).toHaveLength(1);
+    expect(farmerComments.items[0]!.authorRole).toBe('ADMIN');
+    expect(farmerComments.items[0]!.isSelf).toBe(false);
+
+    // Admin creates a post with GROUP_POST_MEDIA
+    const adminUploadId = newId();
+    state.uploads.set(adminUploadId, {
+      id: adminUploadId,
+      storage_key: 'group_post_media/guide.pdf',
+      bucket: 'b',
+      mime_type: 'application/pdf',
+      size_bytes: '8192',
+      checksum: null,
+      entity_type: null,
+      entity_id: null,
+      is_public: false,
+      uploaded_by: admin.userId,
+      created_at: new Date(),
+    });
+    const adminPost = await service.createAdminGroupPost(admin, grp.id, {
+      body: 'Compost starter guide',
+      mediaUploadId: adminUploadId,
+    });
+    expect(adminPost.authorRole).toBe('ADMIN');
+    expect(adminPost.authorFarmerId).toBeNull();
+    expect(adminPost.isSelf).toBe(true);
+    expect(adminPost.media?.url).toBe('https://signed.example.com/group_post_media/guide.pdf');
+
+    // Admin can delete any post (including farmer's post)
+    await service.deleteAdminGroupPost(admin, grp.id, farmerPost.id);
+    const adminFeed2 = await service.listGroupPosts({ userId: admin.userId }, grp.id, { page: 1, limit: 20 });
+    expect(adminFeed2.items.map((p) => p.id)).toEqual([adminPost.id]);
   });
 });

@@ -5,8 +5,22 @@ import { beginIdempotent, idempotencyStore, requireIdempotencyKey, type Idempote
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { LISTING_QUALIFYING_CERT_TYPES } from '../certifications/certifications.schema.js';
+import type { FarmCropStatus } from '../crops/crops.schema.js';
+import { signCropImage as defaultCropImageSigner, type CropImageSigner } from '../crops/cropImage.js';
 import { listingsRepo, type ListingRollup, type ListingRow } from './listings.repo.js';
-import type { CreateListingBody, ListListingsQuery, UpdateListingBody } from './listings.schema.js';
+import type {
+  CreateListingBody,
+  ListGrowableCropsResponse,
+  ListListingsQuery,
+  UpdateListingBody,
+} from './listings.schema.js';
+
+/**
+ * BR-253: the planting statuses under which a farmer "grows" a crop and may list it. A crop
+ * still PLANNED has nothing to sell yet, and a FAILED one has nothing at all. A subset of the
+ * farm_crops status enum (crops.schema farmCropStatuses), bound into the SQL by the repo.
+ */
+export const LISTABLE_FARM_CROP_STATUSES: readonly FarmCropStatus[] = ['GROWING', 'HARVESTED'];
 
 /**
  * A client-supplied price as exact Money (integer paise underneath — see
@@ -44,6 +58,7 @@ export class ListingsService {
     private readonly runTx: TransactionRunner = withTransaction,
     private readonly dbPool: Executor = pool,
     private readonly idempotency: IdempotencyStore = idempotencyStore,
+    private readonly signCropImage: CropImageSigner = defaultCropImageSigner,
   ) {}
 
   private async resolveFarmer(db: Executor, actor: Actor): Promise<{ id: string; userId: string; isMarketBlocked: boolean }> {
@@ -164,7 +179,23 @@ export class ListingsService {
         });
       }
 
-      // Gate 4: Fair Price Ceiling Check (BR-07a, BR-07b, BR-07c)
+      // Gate 4: the farmer grows this crop (BR-253). Before the ceiling lookup so a crop the
+      // farmer does not grow is reported as such, never as a missing or exceeded ceiling. A
+      // replay never reaches here (BR-68 above), so a created listing stays created.
+      const grows = await this.repo.farmerGrowsCrop(
+        client,
+        farmer.id,
+        body.cropId,
+        LISTABLE_FARM_CROP_STATUSES,
+      );
+      if (!grows) {
+        throw new AppError('LISTING_CROP_NOT_GROWN', {
+          status: 422,
+          detail: 'You can list only a crop that is growing or harvested on your own farm.',
+        });
+      }
+
+      // Gate 5: Fair Price Ceiling Check (BR-07a, BR-07b, BR-07c)
       const effectiveDate = body.availableFrom || getTodayKolkata();
       const ceiling = await this.repo.findEffectiveFairPrice(
         client,
@@ -213,6 +244,27 @@ export class ListingsService {
       await idem.complete(listing);
       return listing;
     });
+  }
+
+  /**
+   * BR-253: the crops the caller grows, for the Create Listing picker. Takes the scope, not the
+   * actor: a caller with no farmer profile (or any out-of-scope caller) gets an empty list, never
+   * a 403. Mapped field by field so a column added to the repo query cannot reach the response.
+   */
+  async listGrowableCrops(scope: ResolvedScope): Promise<ListGrowableCropsResponse> {
+    if (scope.farmerId === undefined) return { items: [] };
+    const rows = await this.repo.listGrowableCrops(this.dbPool, scope.farmerId, LISTABLE_FARM_CROP_STATUSES);
+    return {
+      items: await Promise.all(
+        rows.map(async (row) => ({
+          id: row.id,
+          slug: row.slug,
+          name: row.name,
+          nameTa: row.nameTa,
+          imageUrl: await this.signCropImage(row.imageKey), // BR-263
+        })),
+      ),
+    };
   }
 
   async listMyListings(

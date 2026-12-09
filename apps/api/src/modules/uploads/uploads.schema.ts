@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { UPLOAD_MAX_BYTES, UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
 import { ALLOWED_MIME_TYPES } from '../../storage/imageProcessor.js';
 
 export const UploadPurpose = {
@@ -22,6 +23,10 @@ export const UploadPurpose = {
   WAREHOUSE_DOCUMENT: 'WAREHOUSE_DOCUMENT',
   /** Supporting document/image attached to an approved inputs catalogue item (D11). */
   INPUT_DOCUMENT: 'INPUT_DOCUMENT',
+  /** Photo or PDF document shared by a farmer in a learning group post. */
+  GROUP_POST_MEDIA: 'GROUP_POST_MEDIA',
+  /** BR-263: the one image of a crop type (crop_master.image_key), uploaded by an admin. */
+  CROP_IMAGE: 'CROP_IMAGE',
 } as const;
 
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
@@ -49,6 +54,22 @@ export function uploadPurposeOfStorageKey(storageKey: string): UploadPurpose | n
   return null;
 }
 
+/**
+ * Purposes that may only carry an image (JPEG/PNG/WebP), never a PDF. Checked when signing, so a
+ * wrong file type is refused before any bytes move.
+ */
+export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([UploadPurpose.CROP_IMAGE]);
+
+/**
+ * BR-263: purposes whose signing needs a permission BEYOND `upload.signed_url.create` (the route's
+ * gate, granted to every role). The extra code is the one that guards what the upload will be
+ * attached to, read from docs/rbac.json like any other check (resolveScope), never a role test:
+ * a CROP_IMAGE can only become a crop type's image, which only `admin.crop_taxonomy.manage` may set.
+ */
+export const PURPOSE_SIGN_PERMISSION: Readonly<Partial<Record<UploadPurpose, string>>> = {
+  [UploadPurpose.CROP_IMAGE]: 'admin.crop_taxonomy.manage',
+};
+
 export const signUploadBody = z.object({
   purpose: z.enum([
     UploadPurpose.FARMER_DOCUMENT,
@@ -68,14 +89,16 @@ export const signUploadBody = z.object({
     UploadPurpose.AUDIT_REPORT,
     UploadPurpose.WAREHOUSE_DOCUMENT,
     UploadPurpose.INPUT_DOCUMENT,
+    UploadPurpose.GROUP_POST_MEDIA,
+    UploadPurpose.CROP_IMAGE,
   ]),
   contentType: z.enum(ALLOWED_MIME_TYPES, {
     errorMap: () => ({
       message: `contentType must be one of: ${ALLOWED_MIME_TYPES.join(', ')}`,
     }),
   }),
-  sizeBytes: z.number().int().min(1).max(26_214_400, {
-    message: 'File size must not exceed 25 MiB (26214400 bytes).',
+  sizeBytes: z.number().int().min(1).max(UPLOAD_MAX_BYTES, {
+    message: `File size must not exceed ${UPLOAD_MAX_MEBIBYTES} MiB (${UPLOAD_MAX_BYTES} bytes).`,
   }),
   fileName: z.string().max(200).optional(),
 });

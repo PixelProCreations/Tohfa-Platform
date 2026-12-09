@@ -13,6 +13,7 @@
  * crops.service.ts, exactly as farm-diary.schema.ts does for BR-42c/BR-44a/b.
  */
 import { z } from 'zod';
+import { deriveStageCode, normaliseStageName } from './growthStageKey.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a date in YYYY-MM-DD format');
 
@@ -128,14 +129,116 @@ export type ListFarmCropsQuery = z.infer<typeof listFarmCropsQuery>;
 // Admin crop taxonomy (crop_master)
 // ---------------------------------------------------------------------------
 
+/**
+ * BR-257: the seven growth stages of the admin crop form, in their fixed order. The crop's own
+ * milestone template is built from them (crops.service.ts), so this list IS the template order.
+ */
+export const growthStageCodes = [
+  'seeding',
+  'germination',
+  'vegetative',
+  'flowering',
+  'fruit_setting',
+  'ripening',
+  'harvest',
+] as const;
+export type GrowthStageCode = (typeof growthStageCodes)[number];
+
+/** Typical days spent IN one stage (not days since planting; the template stores the running total). */
+const stageDays = z.number().int('days must be a whole number').min(0).max(3650);
+
+/** BR-257's legacy item: one of the seven fixed stages. Still accepted (BR-264). */
+export const growthStageInput = z
+  .object({
+    stageCode: z.enum(growthStageCodes),
+    days: stageDays,
+  })
+  .strict();
+export type LegacyGrowthStageInput = z.infer<typeof growthStageInput>;
+
+/** BR-264: the most stages one crop's template may have (named shape). */
+export const MAX_NAMED_GROWTH_STAGES = 20;
+
+/**
+ * BR-264's named item: any stage the admin typed (or kept from a growth pattern's prefill), in
+ * the order sent. The name is trimmed with inner whitespace collapsed BEFORE the length check, so
+ * what is checked is what is stored. Its stage code is derived from it (growthStageKey.ts).
+ */
+export const namedGrowthStageInput = z
+  .object({
+    name: z.string().transform(normaliseStageName).pipe(z.string().min(1).max(80)),
+    nameTa: z.string().trim().min(1).max(80).nullable().optional(),
+    days: stageDays,
+  })
+  .strict();
+export type NamedGrowthStageInput = z.infer<typeof namedGrowthStageInput>;
+
+export type GrowthStageInput = LegacyGrowthStageInput | NamedGrowthStageInput;
+
+/** True when every item is BR-257's legacy `{stageCode, days}` (an empty list counts as legacy). */
+export function isLegacyGrowthStages(stages: ReadonlyArray<GrowthStageInput>): stages is LegacyGrowthStageInput[] {
+  return stages.every((s) => 'stageCode' in s);
+}
+
+/**
+ * Either shape, never both in one list (a zod failure here is the standard 422 VALIDATION_FAILED,
+ * keyed under `growthStages`). Legacy: at most seven, each code once (BR-257i, unchanged). Named:
+ * at most 20, no two names equal ignoring case, and no two names deriving the same stage code
+ * (e.g. 'Fruit setting' and 'Fruit-setting'), because the code keys the template row.
+ */
+const growthStagesInput = z
+  .array(z.union([growthStageInput, namedGrowthStageInput]))
+  .max(MAX_NAMED_GROWTH_STAGES)
+  .superRefine((stages, ctx) => {
+    const legacy = stages.filter((s): s is LegacyGrowthStageInput => 'stageCode' in s);
+    if (legacy.length > 0 && legacy.length < stages.length) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Send either {stageCode, days} items or {name, days} items, not both' });
+      return;
+    }
+    if (legacy.length > 0) {
+      if (legacy.length > growthStageCodes.length) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: `At most ${growthStageCodes.length} {stageCode, days} items` });
+      }
+      if (new Set(legacy.map((s) => s.stageCode)).size !== legacy.length) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'Each growth stage may appear only once' });
+      }
+      return;
+    }
+    const names = new Set<string>();
+    const codes = new Set<string>();
+    stages.forEach((s, i) => {
+      if ('stageCode' in s) return;
+      const lower = s.name.toLowerCase();
+      const code = deriveStageCode(s.name);
+      if (names.has(lower)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, 'name'], message: 'Each stage name may appear only once' });
+      } else if (codes.has(code)) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: [i, 'name'], message: 'This name is too close to another stage name (same stage code)' });
+      }
+      names.add(lower);
+      codes.add(code);
+    });
+  });
+
+/** BR-264: a `crop_growth_patterns.key` (the same CHECK as the table). */
+const growthPatternKey = z.string().regex(/^[a-z0-9_]{1,40}$/, 'growthPatternKey must be a growth pattern key');
+
+// BR-257 botanical / growing fields (admin-only; never on the farmer crop list).
+const cropFamily = z.string().trim().min(1).max(120);
+const labelList = z.array(z.string().trim().min(1).max(80)).max(20);
+const cropNotes = z.string().trim().min(1).max(2000);
+
 export const createCropMasterBody = z
   .object({
+    // BR-257k: optional. Absent, the server derives it from `name` (the admin form has no Crop Code
+    // field; the visible CRP-nnn code is generated by the repo either way).
     slug: z
       .string()
       .trim()
       .min(1)
       .max(80)
-      .regex(/^[a-z0-9-]+$/, 'slug must be lowercase letters, digits and "-"'),
+      .regex(/^[a-z0-9-]+$/, 'slug must be lowercase letters, digits and "-"')
+      .optional(),
     name: z.string().trim().min(1).max(120),
     nameTa: z.string().trim().min(1).max(120).optional(),
     categoryId: z.string().uuid('categoryId must be a UUID'),
@@ -148,6 +251,17 @@ export const createCropMasterBody = z
     durationDays: z.string().trim().min(1).max(120).optional(),
     storageTemp: z.string().trim().min(1).max(120).optional(),
     description: z.string().trim().max(2000).optional(),
+    family: cropFamily.optional(),
+    classification: cropFamily.optional(),
+    variety: cropFamily.optional(),
+    suitableZones: labelList.optional(),
+    suitableSoils: labelList.optional(),
+    notes: cropNotes.optional(),
+    growthStages: growthStagesInput.optional(),
+    // BR-264: the growth pattern the admin picked (display / prefill only; must be an active one).
+    growthPatternKey: growthPatternKey.optional(),
+    // BR-263: the crop type's one image -- the id of the caller's own completed CROP_IMAGE upload.
+    imageUploadId: z.string().uuid('imageUploadId must be a UUID').optional(),
   })
   .strict();
 export type CreateCropMasterBody = z.infer<typeof createCropMasterBody>;
@@ -167,6 +281,18 @@ export const updateCropMasterBody = z
     storageTemp: z.string().trim().min(1).max(120).nullable().optional(),
     description: z.string().trim().max(2000).nullable().optional(),
     deactivationReason: z.string().trim().max(1000).nullable().optional(),
+    // BR-257: null clears a text field; for growthStages null = leave the template alone, [] = remove it.
+    family: cropFamily.nullable().optional(),
+    classification: cropFamily.nullable().optional(),
+    variety: cropFamily.nullable().optional(),
+    suitableZones: labelList.nullable().optional(),
+    suitableSoils: labelList.nullable().optional(),
+    notes: cropNotes.nullable().optional(),
+    growthStages: growthStagesInput.nullable().optional(),
+    // BR-264: null clears the remembered pattern; absent leaves it.
+    growthPatternKey: growthPatternKey.nullable().optional(),
+    // BR-263: an upload id sets/replaces the image, null removes it, absent leaves it alone.
+    imageUploadId: z.string().uuid('imageUploadId must be a UUID').nullable().optional(),
     // BR-181: display-only catalog metadata, set by admin (never echoed on farmer endpoints).
     tasteNotes: z.string().trim().min(1).max(300).nullable().optional(),
     harvestSeason: z.string().trim().min(1).max(80).nullable().optional(),
@@ -226,11 +352,75 @@ export const cropMasterResponse = z.object({
   createdByName: z.string().nullable().optional(),
   createdAt: z.string(),
   updatedAt: z.string().nullable(),
+  /**
+   * BR-263: the crop type's image as a short-lived (15 min) signed read URL, or null when it has
+   * none. Never the storage key. The same field on the admin, farmer and customer shapes.
+   */
+  imageUrl: z.string().url().nullable(),
 });
 export type CropMasterResponse = z.infer<typeof cropMasterResponse>;
 
 export const listCropMasterResponse = z.object({ items: z.array(cropMasterResponse) });
 export type ListCropMasterResponse = z.infer<typeof listCropMasterResponse>;
+
+/**
+ * BR-257: what the ADMIN crop-master endpoints return — the farmer shape plus the botanical /
+ * growing fields and the crop's own growth stages. A separate schema (not extra optional keys on
+ * `cropMasterResponse`) so GET /farmers/me/crop-master cannot pick the new fields up by accident.
+ */
+export const growthStageResponse = z.object({
+  /**
+   * BR-264: the legacy lowercase code when the stage is one of BR-257's seven (its template code
+   * is `STAGE_<CODE>`), else null. Every own template row is reported, in sequence order.
+   */
+  stageCode: z.enum(growthStageCodes).nullable(),
+  name: z.string(),
+  nameTa: z.string().nullable(),
+  days: z.number().int().min(0),
+});
+export type GrowthStageResponse = z.infer<typeof growthStageResponse>;
+
+export const adminCropMasterResponse = cropMasterResponse.extend({
+  family: z.string().nullable(),
+  classification: z.string().nullable(),
+  variety: z.string().nullable(),
+  suitableZones: z.array(z.string()).nullable(),
+  suitableSoils: z.array(z.string()).nullable(),
+  notes: z.string().nullable(),
+  growthStages: z.array(growthStageResponse),
+  /** BR-264: the growth pattern the admin last picked, or null (display only). */
+  growthPatternKey: z.string().nullable(),
+});
+export type AdminCropMasterResponse = z.infer<typeof adminCropMasterResponse>;
+
+/**
+ * BR-264: GET /admin/crop-growth-patterns. Reference data that pre-fills the admin crop form's
+ * stages; active patterns only, in sort order, each with its stages in order. Strict: nothing else.
+ */
+export const cropGrowthPatternStageResponse = z
+  .object({
+    name: z.string(),
+    nameTa: z.string().nullable(),
+    sortOrder: z.number().int(),
+  })
+  .strict();
+
+export const cropGrowthPatternResponse = z
+  .object({
+    key: z.string(),
+    name: z.string(),
+    nameTa: z.string().nullable(),
+    sortOrder: z.number().int(),
+    stages: z.array(cropGrowthPatternStageResponse),
+  })
+  .strict();
+export type CropGrowthPatternResponse = z.infer<typeof cropGrowthPatternResponse>;
+
+export const listCropGrowthPatternsResponse = z.object({ items: z.array(cropGrowthPatternResponse) }).strict();
+export type ListCropGrowthPatternsResponse = z.infer<typeof listCropGrowthPatternsResponse>;
+
+export const listAdminCropMasterResponse = z.object({ items: z.array(adminCropMasterResponse) });
+export type ListAdminCropMasterResponse = z.infer<typeof listAdminCropMasterResponse>;
 
 /**
  * A farm_crops row plus the crop_master fields the mobile crop screens

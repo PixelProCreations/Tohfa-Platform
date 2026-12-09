@@ -83,6 +83,34 @@ export interface MembershipRow {
   id: string; group_id: string; farmer_id: string; joined_at: string;
 }
 
+export interface GroupPostRow {
+  id: string;
+  group_id: string;
+  farmer_id: string | null;
+  author_user_id: string | null;
+  author_role: 'FARMER' | 'ADMIN';
+  author_name: string;
+  body: string;
+  media_upload_id: string | null;
+  media_storage_key: string | null;
+  media_mime_type: string | null;
+  media_size_bytes: string | number | null;
+  comments_count: string | number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupPostCommentRow {
+  id: string;
+  post_id: string;
+  farmer_id: string | null;
+  author_user_id: string | null;
+  author_role: 'FARMER' | 'ADMIN';
+  author_name: string;
+  body: string;
+  created_at: string;
+}
+
 function escapeIlike(str: string): string {
   return str.replace(/([\\%_])/g, '\\$1');
 }
@@ -199,6 +227,43 @@ export interface LearningHubRepo {
     farmerId: string,
   ): Promise<{ membership: MembershipRow; created: boolean }>;
   leaveGroup(db: Executor, groupId: string, farmerId: string): Promise<boolean>;
+  isGroupMember(db: Executor, groupId: string, farmerId: string): Promise<boolean>;
+
+  // Group Feed Posts & Comments
+  findGroupPosts(
+    db: Executor,
+    groupId: string,
+    params: { page: number; limit: number },
+  ): Promise<{ rows: GroupPostRow[]; total: number }>;
+  findGroupPostById(db: Executor, groupId: string, postId: string): Promise<GroupPostRow | null>;
+  createGroupPost(
+    db: Executor,
+    params: {
+      groupId: string;
+      farmerId: string | null;
+      authorUserId: string;
+      body: string;
+      mediaUploadId: string | null;
+    },
+  ): Promise<GroupPostRow>;
+  softDeleteGroupPost(
+    db: Executor,
+    groupId: string,
+    postId: string,
+  ): Promise<boolean>;
+  findGroupPostComments(
+    db: Executor,
+    postId: string,
+  ): Promise<GroupPostCommentRow[]>;
+  createGroupPostComment(
+    db: Executor,
+    params: {
+      postId: string;
+      farmerId: string | null;
+      authorUserId: string;
+      body: string;
+    },
+  ): Promise<GroupPostCommentRow>;
 
   // Content Review (BR-59t)
   submitReview(
@@ -245,6 +310,26 @@ async function replaceContentCrops(
   );
   return res.rows;
 }
+
+const GROUP_POST_SELECT = `
+  SELECT p.id, p.group_id, p.farmer_id, p.author_user_id,
+         CASE WHEN p.farmer_id IS NULL THEN 'ADMIN' ELSE 'FARMER' END AS author_role,
+         u.full_name AS author_name, p.body,
+         p.media_upload_id,
+         up.storage_key AS media_storage_key,
+         up.mime_type AS media_mime_type,
+         up.size_bytes::text AS media_size_bytes,
+         (
+           SELECT count(*)::int
+           FROM learning_group_post_comments c
+           WHERE c.post_id = p.id AND c.deleted_at IS NULL
+         ) AS comments_count,
+         p.created_at, p.updated_at
+  FROM learning_group_posts p
+  LEFT JOIN farmers f ON f.id = p.farmer_id
+  JOIN users u ON u.id = COALESCE(p.author_user_id, f.user_id)
+  LEFT JOIN uploads up ON up.id = p.media_upload_id AND up.deleted_at IS NULL
+`;
 
 export const learningHubRepo: LearningHubRepo = {
   // ── Crop tagging (BR-59r) ──────────────────────────────────────────────────
@@ -963,6 +1048,104 @@ export const learningHubRepo: LearningHubRepo = {
       [groupId, farmerId],
     );
     return (res.rowCount ?? 0) > 0;
+  },
+
+  async isGroupMember(db, groupId, farmerId) {
+    const res = await db.query<{ is_member: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM learning_group_memberships
+         WHERE group_id = $1 AND farmer_id = $2
+       ) AS is_member`,
+      [groupId, farmerId],
+    );
+    return res.rows[0]?.is_member ?? false;
+  },
+
+  async findGroupPosts(db, groupId, params) {
+    const { page, limit } = params;
+    const countRes = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total
+       FROM learning_group_posts
+       WHERE group_id = $1 AND deleted_at IS NULL`,
+      [groupId],
+    );
+    const total = countRes.rows[0]?.total ?? 0;
+    const offset = (page - 1) * limit;
+
+    const res = await db.query<GroupPostRow>(
+      `${GROUP_POST_SELECT}
+       WHERE p.group_id = $1 AND p.deleted_at IS NULL
+       ORDER BY p.created_at DESC, p.id ASC
+       LIMIT $2 OFFSET $3`,
+      [groupId, limit, offset],
+    );
+    return { rows: res.rows, total };
+  },
+
+  async findGroupPostById(db, groupId, postId) {
+    const res = await db.query<GroupPostRow>(
+      `${GROUP_POST_SELECT}
+       WHERE p.group_id = $1 AND p.id = $2 AND p.deleted_at IS NULL
+       LIMIT 1`,
+      [groupId, postId],
+    );
+    return res.rows[0] ?? null;
+  },
+
+  async createGroupPost(db, params) {
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO learning_group_posts (group_id, farmer_id, author_user_id, body, media_upload_id)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id`,
+      [params.groupId, params.farmerId, params.authorUserId, params.body, params.mediaUploadId],
+    );
+    const created = await this.findGroupPostById(db, params.groupId, inserted.rows[0]!.id);
+    return created!;
+  },
+
+  async softDeleteGroupPost(db, groupId, postId) {
+    const res = await db.query(
+      `UPDATE learning_group_posts
+       SET deleted_at = now(), updated_at = now()
+       WHERE group_id = $1 AND id = $2 AND deleted_at IS NULL`,
+      [groupId, postId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  },
+
+  async findGroupPostComments(db, postId) {
+    const res = await db.query<GroupPostCommentRow>(
+      `SELECT c.id, c.post_id, c.farmer_id, c.author_user_id,
+              CASE WHEN c.farmer_id IS NULL THEN 'ADMIN' ELSE 'FARMER' END AS author_role,
+              u.full_name AS author_name, c.body, c.created_at
+       FROM learning_group_post_comments c
+       LEFT JOIN farmers f ON f.id = c.farmer_id
+       JOIN users u ON u.id = COALESCE(c.author_user_id, f.user_id)
+       WHERE c.post_id = $1 AND c.deleted_at IS NULL
+       ORDER BY c.created_at ASC, c.id ASC`,
+      [postId],
+    );
+    return res.rows;
+  },
+
+  async createGroupPostComment(db, params) {
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO learning_group_post_comments (post_id, farmer_id, author_user_id, body)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id`,
+      [params.postId, params.farmerId, params.authorUserId, params.body],
+    );
+    const res = await db.query<GroupPostCommentRow>(
+      `SELECT c.id, c.post_id, c.farmer_id, c.author_user_id,
+              CASE WHEN c.farmer_id IS NULL THEN 'ADMIN' ELSE 'FARMER' END AS author_role,
+              u.full_name AS author_name, c.body, c.created_at
+       FROM learning_group_post_comments c
+       LEFT JOIN farmers f ON f.id = c.farmer_id
+       JOIN users u ON u.id = COALESCE(c.author_user_id, f.user_id)
+       WHERE c.id = $1`,
+      [inserted.rows[0]!.id],
+    );
+    return res.rows[0]!;
   },
 
   // ── Content Review (BR-59t) ────────────────────────────────────────────────

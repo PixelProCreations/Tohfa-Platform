@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isCalendarDate } from '../certifications/certifications.schema.js';
+import { farmCropStatuses } from '../crops/crops.schema.js';
 
 // Real calendar dates only: the regex alone let 2026-02-30 through to Postgres, which answered 500.
 const isoDate = z
@@ -49,6 +50,8 @@ export const cropMilestoneResponse = z.object({
   templateId: z.string().uuid().nullable(),
   stageCode: z.string(),
   stageName: z.string(),
+  /** BR-264: Tamil stage name copied from the template at initialisation; null when none. */
+  stageNameTa: z.string().nullable(),
   sequenceOrder: z.number().int(),
   status: milestoneStatusEnum,
   targetDate: z.string().nullable(),
@@ -59,11 +62,19 @@ export const cropMilestoneResponse = z.object({
 });
 export type CropMilestoneResponse = z.infer<typeof cropMilestoneResponse>;
 
+/** BR-254: the crop's status AFTER the call, so the app can refresh the crop without another request. */
+const cropStatus = z.enum(farmCropStatuses);
+
+/** PATCH answers the milestone plus the crop's status after the update (BR-254). */
+export const cropMilestoneUpdateResponse = cropMilestoneResponse.extend({ cropStatus });
+export type CropMilestoneUpdateResponse = z.infer<typeof cropMilestoneUpdateResponse>;
+
 export const cropMilestonesListResponse = z.object({
   items: z.array(cropMilestoneResponse),
   totalCount: z.number().int(),
   completedCount: z.number().int(),
   progressPct: z.number(),
+  cropStatus,
 });
 export type CropMilestonesListResponse = z.infer<typeof cropMilestonesListResponse>;
 
@@ -72,6 +83,8 @@ export const cropMilestoneTemplateResponse = z.object({
   cropMasterId: z.string().uuid().nullable(),
   stageCode: z.string(),
   stageName: z.string(),
+  /** BR-264: Tamil stage name; null when none. */
+  stageNameTa: z.string().nullable(),
   description: z.string().nullable(),
   sequenceOrder: z.number().int(),
   expectedDaysAfterPlanting: z.number().int().nullable(),

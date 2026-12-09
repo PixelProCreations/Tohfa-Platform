@@ -18,6 +18,10 @@ const TOUCHED_TABLES = [
   'farms',
   'plots',
   'farm_crops',
+  'diary_entries',
+  'diary_entry_workers',
+  'farm_crop_milestones',
+  'crop_inputs',
   'farmer_documents',
   'certifications',
   'farmer_bank_accounts',
@@ -223,4 +227,232 @@ describeIfScratch('demo seed stage A (scratch database only)', () => {
       }
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // Crop history: every demo planting carries diary entries, milestones and input applications
+  // that agree with its status and its planted -> harvest (or planted -> today) window.
+  // ---------------------------------------------------------------------------
+
+  it('BR-57: every demo farm crop has milestones consistent with its status (HARVESTED all completed by harvest day, GROWING an in-order completed prefix up to today)', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const crops = await demoCrops();
+    for (const crop of crops) {
+      const res = await pool.query<{ sequence_order: number; status: string; completed_on: string | null }>(
+        `SELECT sequence_order, status, completed_on::text FROM farm_crop_milestones
+          WHERE farm_crop_id = $1 AND deleted_at IS NULL ORDER BY sequence_order`,
+        [crop.id],
+      );
+      const label = `${crop.farmer} ${crop.plot} ${crop.slug} (${crop.status})`;
+      const ms = res.rows;
+      expect(ms.length, `${label} has milestones`).toBeGreaterThanOrEqual(2);
+      const completed = ms.filter((m) => m.status === 'COMPLETED');
+      // Strictly sequenced: every COMPLETED milestone precedes every PENDING one.
+      const firstPending = ms.findIndex((m) => m.status !== 'COMPLETED');
+      expect(ms.slice(firstPending === -1 ? ms.length : firstPending).every((m) => m.status === 'PENDING'), `${label} completed prefix`).toBe(true);
+      let previous = crop.planted_on;
+      for (const m of completed) {
+        expect(m.completed_on, `${label} stage ${m.sequence_order} has a completion date`).not.toBeNull();
+        expect(m.completed_on! >= previous, `${label} stage ${m.sequence_order} on ${m.completed_on} not before ${previous}`).toBe(true);
+        expect(m.completed_on! <= crop.window_end, `${label} stage ${m.sequence_order} on ${m.completed_on} after ${crop.window_end}`).toBe(true);
+        previous = m.completed_on!;
+      }
+      if (crop.status === 'HARVESTED') {
+        expect(completed.length, `${label} every stage completed`).toBe(ms.length);
+        expect(ms[ms.length - 1]!.completed_on, `${label} harvest stage on the harvest day`).toBe(crop.actual_harvest_on);
+      } else {
+        expect(completed.length, `${label} has progress`).toBeGreaterThanOrEqual(1);
+        expect(ms[ms.length - 1]!.status, `${label} not yet harvested`).toBe('PENDING');
+      }
+    }
+  });
+
+  it('BR-42: every demo diary entry sits on a crop that was GROWING at its date and uses a valid category/sub-activity pair', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const crops = await demoCrops();
+    const res = await pool.query<{
+      farm_crop_id: string;
+      plot_id: string;
+      crop_plot_id: string;
+      category_key: string;
+      sub_activity_key: string;
+      valid_pair: boolean;
+      minutes: number;
+      activity_on: string;
+    }>(
+      `SELECT e.farm_crop_id, e.plot_id, fc.plot_id AS crop_plot_id, e.category_key, e.sub_activity_key,
+              EXISTS (SELECT 1 FROM diary_sub_activities s
+                       WHERE s.key = e.sub_activity_key AND s.category_key = e.category_key AND s.is_active) AS valid_pair,
+              e.minutes, e.activity_on::text
+         FROM diary_entries e JOIN farm_crops fc ON fc.id = e.farm_crop_id
+        WHERE e.farm_crop_id = ANY($1::uuid[]) AND e.deleted_at IS NULL`,
+      [crops.map((c) => c.id)],
+    );
+    // Positive control: at least three entries per demo crop.
+    expect(res.rows.length).toBeGreaterThanOrEqual(crops.length * 3);
+    for (const e of res.rows) {
+      const crop = crops.find((c) => c.id === e.farm_crop_id)!;
+      const label = `${crop.farmer} ${crop.plot} ${crop.slug} ${e.sub_activity_key} on ${e.activity_on}`;
+      expect(e.valid_pair, `${label}: ${e.category_key}/${e.sub_activity_key} is a valid pair`).toBe(true);
+      expect(e.minutes, label).toBeGreaterThan(0);
+      expect(e.plot_id, `${label} is on its crop's plot`).toBe(e.crop_plot_id);
+      expect(e.activity_on >= crop.planted_on && e.activity_on <= crop.window_end, `${label} within ${crop.planted_on}..${crop.window_end}`).toBe(true);
+    }
+  });
+
+  it('BR-46: the demo plantings of one plot never overlap in time (one GROWING crop per plot at any date)', async () => {
+    const crops = await demoCrops();
+    for (const a of crops) {
+      for (const b of crops) {
+        if (a.id >= b.id || a.plot_id !== b.plot_id) continue;
+        const overlap = a.planted_on <= b.window_end && b.planted_on <= a.window_end;
+        expect(overlap, `${a.farmer} ${a.plot}: ${a.slug} ${a.planted_on}..${a.window_end} vs ${b.slug} ${b.planted_on}..${b.window_end}`).toBe(false);
+      }
+    }
+  });
+
+  it('BR-56: every demo crop has one to three organic input applications with positive quantity inside its window', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const crops = await demoCrops();
+    for (const crop of crops) {
+      const res = await pool.query<{ input_type: string; quantity: string; applied_on: string }>(
+        `SELECT input_type, quantity::text, applied_on::text FROM crop_inputs
+          WHERE farm_crop_id = $1 AND deleted_at IS NULL`,
+        [crop.id],
+      );
+      const label = `${crop.farmer} ${crop.plot} ${crop.slug}`;
+      expect(res.rows.length, `${label} inputs`).toBeGreaterThanOrEqual(1);
+      expect(res.rows.length, `${label} inputs`).toBeLessThanOrEqual(3);
+      for (const input of res.rows) {
+        expect(Number(input.quantity), label).toBeGreaterThan(0);
+        // Certified-organic farmers: manures, bio-inputs and organic fertilisers only.
+        expect(['MANURE', 'BIO_INPUT', 'FERTILIZER'], label).toContain(input.input_type);
+        expect(input.applied_on >= crop.planted_on && input.applied_on <= crop.window_end, `${label} applied ${input.applied_on}`).toBe(true);
+      }
+    }
+  });
+
+  it('demo crop history: every demo crop has between 3 and 6 diary entries, and no two crops share the same history', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const crops = await demoCrops();
+    const fingerprints = new Set<string>();
+    for (const crop of crops) {
+      const res = await pool.query<{ sub_activity_key: string; minutes: number; notes: string | null }>(
+        `SELECT sub_activity_key, minutes, notes FROM diary_entries
+          WHERE farm_crop_id = $1 AND deleted_at IS NULL ORDER BY activity_on, sub_activity_key`,
+        [crop.id],
+      );
+      const label = `${crop.farmer} ${crop.plot} ${crop.slug}`;
+      expect(res.rows.length, `${label} diary entries`).toBeGreaterThanOrEqual(3);
+      expect(res.rows.length, `${label} diary entries`).toBeLessThanOrEqual(6);
+      fingerprints.add(JSON.stringify(res.rows));
+    }
+    expect(fingerprints.size).toBe(crops.length);
+  });
+
+  it('demo crop history: an already-seeded HARVESTED crop that lost its history gets it back on a re-run, keeping its dates and yield, while the plot\'s GROWING crop stays GROWING', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const { runDemoSeed } = await import('./index.js');
+    const { loadActor, scopeFor } = await import('./context.js');
+    const { demoId } = await import('./ids.js');
+    const { farmDiaryService } = await import('../../modules/farm-diary/farm-diary.service.js');
+    const { cropInputsService } = await import('../../modules/crop-inputs/crop-inputs.service.js');
+    const { cropMilestonesService } = await import('../../modules/crop-milestones/crop-milestones.service.js');
+
+    const crops = await demoCrops();
+    // Upper terrace, farmer-kotagiri: beans HARVESTED, then carrot GROWING on the same plot.
+    const beans = crops.find((c) => c.farmer === 'farmer-kotagiri' && c.plot === 'Upper terrace' && c.slug === 'beans')!;
+    const carrot = crops.find((c) => c.farmer === 'farmer-kotagiri' && c.plot === 'Upper terrace' && c.slug === 'carrot')!;
+    expect(beans.status).toBe('HARVESTED');
+    expect(carrot.status).toBe('GROWING');
+
+    // Strip the beans history the way the farmer app would (soft deletes, milestones back to PENDING).
+    const farmer = await loadActor(pool, demoId('user:farmer-kotagiri'));
+    const entries = await pool.query<{ id: string }>(
+      `SELECT id FROM diary_entries WHERE farm_crop_id = $1 AND deleted_at IS NULL`,
+      [beans.id],
+    );
+    for (const e of entries.rows) await farmDiaryService.deleteEntry(scopeFor(farmer, 'farmer.diary.delete_own'), e.id);
+    const inputs = await pool.query<{ id: string }>(
+      `SELECT id FROM crop_inputs WHERE farm_crop_id = $1 AND deleted_at IS NULL`,
+      [beans.id],
+    );
+    const inputScope = scopeFor(farmer, 'farmer.crop_input.manage_own');
+    for (const i of inputs.rows) await cropInputsService.deleteCropInput(inputScope, beans.id, i.id);
+    const milestoneScope = scopeFor(farmer, 'farmer.crop_milestone.manage_own');
+    const milestones = await cropMilestonesService.listMilestones(milestoneScope, beans.id);
+    const lastMilestone = milestones.items[milestones.items.length - 1]!;
+    for (const m of milestones.items) {
+      if (m.id === lastMilestone.id) continue;
+      await cropMilestonesService.updateMilestone(milestoneScope, beans.id, m.id, { status: 'PENDING', completedOn: null });
+    }
+    // BR-254: reverting the last milestone would re-open beans as GROWING beside the GROWING carrot,
+    // so the farmer app is refused (BR-46) and nothing changes. The row is reset directly instead,
+    // standing in for a history stripped before BR-254 existed.
+    await expect(
+      cropMilestonesService.updateMilestone(milestoneScope, beans.id, lastMilestone.id, { status: 'PENDING', completedOn: null }),
+    ).rejects.toMatchObject({ code: 'CROP_PLOT_ALREADY_GROWING', status: 409 });
+    expect((await demoCrops()).find((c) => c.id === beans.id)).toEqual(beans);
+    await pool.query(
+      `UPDATE farm_crop_milestones SET status = 'PENDING', completed_on = NULL, updated_at = now() WHERE id = $1`,
+      [lastMilestone.id],
+    );
+    const liveCount = async (table: string) =>
+      (await pool.query<{ n: number }>(`SELECT count(*)::int AS n FROM ${table} WHERE farm_crop_id = $1 AND deleted_at IS NULL`, [beans.id])).rows[0]!.n;
+    expect(await liveCount('diary_entries')).toBe(0);
+    expect(await liveCount('crop_inputs')).toBe(0);
+
+    await runDemoSeed(pool, { stages: ['A'], log: () => undefined });
+
+    const after = await demoCrops();
+    const beansAfter = after.find((c) => c.id === beans.id)!;
+    const carrotAfter = after.find((c) => c.id === carrot.id)!;
+    expect(beansAfter).toEqual(beans);
+    expect(carrotAfter).toEqual(carrot);
+    expect(await liveCount('diary_entries')).toBeGreaterThanOrEqual(3);
+    expect(await liveCount('crop_inputs')).toBeGreaterThanOrEqual(1);
+    const restored = await cropMilestonesService.listMilestones(milestoneScope, beans.id);
+    expect(restored.items.every((m) => m.status === 'COMPLETED')).toBe(true);
+  }, 120_000);
 });
+
+interface DemoCropRow {
+  id: string;
+  farmer: string;
+  plot_id: string;
+  plot: string;
+  slug: string;
+  status: string;
+  planted_on: string;
+  actual_harvest_on: string | null;
+  actual_yield_kg: string | null;
+  /** The crop's GROWING window ends here: the harvest day, or today (Asia/Kolkata) while it grows. */
+  window_end: string;
+}
+
+/** Every live farm crop of the four stage-A farmers; fails unless all planned crops are there. */
+async function demoCrops(): Promise<DemoCropRow[]> {
+  const { pool } = await import('../../db/pool.js');
+  const { STAGE_A_FARMERS } = await import('./stageA.data.js');
+  const { demoId } = await import('./ids.js');
+  const keyByUser = new Map(STAGE_A_FARMERS.map((spec) => [demoId(`user:${spec.key}`), spec.key]));
+  const res = await pool.query<Omit<DemoCropRow, 'farmer'> & { user_id: string }>(
+    `SELECT f.user_id::text, fc.id::text, p.id::text AS plot_id, p.name AS plot, cm.slug, fc.status,
+            fc.planted_on::text, fc.actual_harvest_on::text, fc.actual_yield_kg::text,
+            coalesce(fc.actual_harvest_on, (now() AT TIME ZONE 'Asia/Kolkata')::date)::text AS window_end
+       FROM farm_crops fc
+       JOIN plots p ON p.id = fc.plot_id
+       JOIN farms fm ON fm.id = p.farm_id
+       JOIN farmers f ON f.id = fm.farmer_id
+       JOIN crop_master cm ON cm.id = fc.crop_id
+      WHERE f.user_id = ANY($1::uuid[]) AND f.deleted_at IS NULL
+        AND fc.deleted_at IS NULL AND p.deleted_at IS NULL AND fm.deleted_at IS NULL
+   ORDER BY f.user_id, p.name, fc.planted_on`,
+    [[...keyByUser.keys()]],
+  );
+  const planned = STAGE_A_FARMERS.reduce(
+    (n, spec) => n + spec.locations.reduce((m, l) => m + l.plots.reduce((k, p) => k + p.crops.length, 0), 0),
+    0,
+  );
+  expect(res.rows.length, 'every planned demo crop exists').toBe(planned);
+  return res.rows.map(({ user_id, ...row }) => ({ ...row, farmer: keyByUser.get(user_id)! }));
+}

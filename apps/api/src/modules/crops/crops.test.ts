@@ -22,6 +22,7 @@ import { insertCrop, insertFarmerWithPlot, requireDatabaseTables } from '../../t
 import type {
   CreateCropMasterData,
   CreateFarmCropData,
+  CropMasterRecord,
   CropsRepo,
   ListFarmCropsArgs,
   UpdateCropMasterPatch,
@@ -31,7 +32,6 @@ import {
   createCropMasterBody,
   cropMasterResponse,
   type CreateFarmCropBody,
-  type CropMasterResponse,
   type FarmCropResponse,
 } from './crops.schema.js';
 import { createCropsService, createCropTaxonomyAdminService, type TransactionRunner } from './crops.service.js';
@@ -92,6 +92,8 @@ class FakeUniqueViolation extends Error {
   readonly code = '23505';
 }
 
+const ADMIN_EXTRAS_NULL = { family: null, classification: null, variety: null, suitableZones: null, suitableSoils: null, notes: null };
+
 /**
  * Stateful fake. Mirrors the real repo's ownership derivation (plots ->
  * farms.farmer_id) and BR-46's partial unique index (one live GROWING crop
@@ -103,7 +105,7 @@ function createFakeRepo() {
     [PLOT_A, FARMER_A],
     [PLOT_B, FARMER_B],
   ]);
-  const cropMaster = new Map<string, CropMasterResponse>([
+  const cropMaster = new Map<string, CropMasterRecord>([
     [
       CROP_MASTER_CARROT,
       {
@@ -305,8 +307,12 @@ function createFakeRepo() {
       return c === undefined ? null : { ...c };
     },
 
+    async findTakenCropSlugs(_db, base) {
+      return [...cropMaster.values()].map((x) => x.slug).filter((s) => s === base || s.startsWith(`${base}-`));
+    },
+
     async createCropMaster(_db, data: CreateCropMasterData) {
-      const c: CropMasterResponse = {
+      const c: CropMasterRecord = {
         id: newId(),
         code: `CRP-${String(cropMaster.size + 1).padStart(3, '0')}`,
         slug: data.slug,
@@ -330,7 +336,7 @@ function createFakeRepo() {
         updatedAt: null,
       };
       cropMaster.set(c.id, c);
-      return { ...c };
+      return { ...c, ...ADMIN_EXTRAS_NULL };
     },
 
     async updateCropMaster(_db, id, patch: UpdateCropMasterPatch) {
@@ -351,7 +357,28 @@ function createFakeRepo() {
       if (patch.description !== undefined) next.description = patch.description;
       if (patch.deactivationReason !== undefined) next.deactivationReason = patch.deactivationReason;
       cropMaster.set(id, next);
-      return { ...next };
+      return { ...next, ...ADMIN_EXTRAS_NULL };
+    },
+
+    // BR-257 admin shape: the existing tests do not exercise the new fields (crops.growth-stages.test.ts does).
+    async listCropMasterAdmin() {
+      return [...cropMaster.values()].map((c) => ({ ...c, ...ADMIN_EXTRAS_NULL }));
+    },
+    async findCropMasterAdmin(_db, id) {
+      const c = cropMaster.get(id);
+      return c === undefined ? null : { ...c, ...ADMIN_EXTRAS_NULL };
+    },
+    async listOwnMilestoneTemplates() {
+      return [];
+    },
+    async replaceOwnMilestoneTemplate() {},
+    async touchCropMaster() {},
+    // BR-264: growth patterns are not exercised here (crops.growth-patterns.test.ts covers them).
+    async listGrowthPatterns() {
+      return [];
+    },
+    async isActiveGrowthPattern() {
+      return false;
     },
   };
 
@@ -715,6 +742,7 @@ describe('crops — crop_master response shape', () => {
       createdByName: 'Asha Admin',
       createdAt: '2026-11-01T10:00:00.000Z',
       updatedAt: null,
+      imageUrl: null, // BR-263: required on the published shape (signed URL or null)
     };
     const parsed = cropMasterResponse.parse(base);
     expect(parsed.createdAt).toBe('2026-11-01T10:00:00.000Z');
@@ -750,8 +778,10 @@ describe('crops — crop_master response shape', () => {
       updatedAt: '2026-11-20T08:30:00.000Z',
     });
     expect(Object.keys(item ?? {})).not.toContain('hsnCode');
-    // The mapped row must satisfy the published response schema.
-    expect(cropMasterResponse.safeParse(item).success).toBe(true);
+    // The mapped row must satisfy the published response schema once the service has swapped the
+    // repo's imageKey for the signed imageUrl (BR-263; the repo never signs).
+    const { imageKey: _imageKey, ...shape } = item!;
+    expect(cropMasterResponse.safeParse({ ...shape, imageUrl: null }).success).toBe(true);
   });
 
   it('BR-150n: a crop with no creator (created_by NULL) or never edited (updated_at NULL) maps to nulls, not a crash', async () => {
@@ -762,7 +792,8 @@ describe('crops — crop_master response shape', () => {
     expect(item?.createdByName).toBeNull();
     expect(item?.updatedAt).toBeNull();
     expect(item?.createdAt).toBe('2026-11-01T10:00:00.000Z');
-    expect(cropMasterResponse.safeParse(item).success).toBe(true);
+    const { imageKey: _imageKey, ...shape } = item!; // BR-263: the service signs imageKey into imageUrl
+    expect(cropMasterResponse.safeParse({ ...shape, imageUrl: null }).success).toBe(true);
   });
 
   it('BR-150n: INSERT ... RETURNING and UPDATE ... RETURNING return the same shape, including the creator name', async () => {

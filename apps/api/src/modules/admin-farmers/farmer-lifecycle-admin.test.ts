@@ -8,6 +8,7 @@ import { RoleCode } from '@tohfa/shared-types';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
 import { pool } from '../../db/pool.js';
+import { plantFarmCrop } from '../../test/dbFixtures.js';
 import { describeIfDatabase, newId } from '../../test/factories.js';
 
 function randomMobile(): string {
@@ -108,6 +109,8 @@ describeIfDatabase('Farmer account disable cascade & subscription actions (BR-23
         [fairPriceId, actualCropId, superAdminId],
       );
     }
+    // BR-253: the farmer grows the crop it lists after reactivation.
+    await plantFarmCrop(pool, farmerId, actualCropId, 'GROWING');
     const activeFairPriceId = fpRes.rows[0]?.id ?? fairPriceId;
     (globalThis as Record<string, unknown>)['__lifecycle_fp_id'] = activeFairPriceId;
   });
@@ -119,6 +122,7 @@ describeIfDatabase('Farmer account disable cascade & subscription actions (BR-23
       await pool.query(`DELETE FROM payouts WHERE farmer_id = $1`, [farmerId]);
       await pool.query(`DELETE FROM produce_listings WHERE farmer_id = $1`, [farmerId]);
       await pool.query(`DELETE FROM certifications WHERE farmer_id = $1`, [farmerId]);
+      await pool.query(`DELETE FROM farms WHERE farmer_id = $1`, [farmerId]);
     } finally {
       server?.close();
     }

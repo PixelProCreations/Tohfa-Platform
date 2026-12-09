@@ -265,11 +265,14 @@ describe('CatalogService (Unit & Business Rules S-29)', () => {
         batch_id: IDS.batch1,
         batch_code: 'BAT-2026-001',
         listing_id: 'lst-123',
+        // BR-263: the crop image's storage key is internal too; only the signed URL may leave.
+        crop_image_key: 'crop_image/secret-key.jpg',
       };
 
       const serialized = serializeProduct(rawRowWithSensitiveFields as unknown as RawCatalogProductRow);
+      expect(JSON.stringify(serialized)).not.toContain('crop_image/secret-key.jpg');
 
-      // Exactly the permitted allow-list keys (original 10 + BR-181 display metadata)
+      // Exactly the permitted allow-list keys (original 10 + BR-181 display metadata + BR-263 imageUrl)
       const keys = Object.keys(serialized).sort();
       expect(keys).toEqual(
         [
@@ -283,6 +286,7 @@ describe('CatalogService (Unit & Business Rules S-29)', () => {
           'grade',
           'harvestSeason',
           'id',
+          'imageUrl',
           'isComingSoon',
           'isUnsalable',
           'name',

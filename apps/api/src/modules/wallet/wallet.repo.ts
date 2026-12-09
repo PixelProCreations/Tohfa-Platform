@@ -76,6 +76,22 @@ export function toWalletTransactionResponse(row: WalletTransactionRow): WalletTr
   };
 }
 
+/**
+ * BR-197: the order number an own-ledger row refers to, or null. A row joined straight to its order
+ * keeps that order's number. An online-checkout ORDER_DEBIT (ref_id = cart id) takes the number only
+ * when its cart produced exactly one order: zero or several is ambiguous, and a wrong order number
+ * on a payment line is worse than none.
+ */
+export function ledgerOrderNumber(row: {
+  type: string;
+  order_number: string | null;
+  cart_order_numbers: string[] | null;
+}): string | null {
+  if (row.order_number) return row.order_number;
+  if (row.type === 'ORDER_DEBIT' && row.cart_order_numbers?.length === 1) return row.cart_order_numbers[0] ?? null;
+  return null;
+}
+
 export interface InsertTransactionData {
   walletId: string;
   idempotencyKey: string;
@@ -275,18 +291,35 @@ export const walletRepo: WalletRepo = {
     const limit = filters.limit;
     params.push(limit + 1);
 
+    // BR-197: `o` matches rows whose ref_id IS the order (counter-sale debits). The online checkout's
+    // ORDER_DEBIT stores the CART id in ref_id instead, and the ledger is append-only, so the order
+    // is found at read time through orders.cart_id (`cart_orders`), limited to the wallet owner's
+    // own orders. Only the order number is read: nothing about farms reaches this row (BR-16).
     const querySql = `
       SELECT t.*, tu.fiscal_cash_tag, tu.warehouse_id, o.order_number AS order_number,
+             cart_orders.numbers AS cart_order_numbers,
              to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
         FROM wallet_transactions t
+        JOIN wallets w ON w.id = t.wallet_id
         LEFT JOIN topups tu ON tu.wallet_txn_id = t.id
         LEFT JOIN orders o ON upper(t.ref_type) = 'ORDER' AND o.id = t.ref_id
+        LEFT JOIN LATERAL (
+          SELECT array_agg(oc.order_number ORDER BY oc.order_number) AS numbers
+            FROM orders oc
+           WHERE o.id IS NULL
+             AND t.type = 'ORDER_DEBIT'
+             AND upper(t.ref_type) = 'ORDER'
+             AND oc.cart_id = t.ref_id
+             AND oc.customer_id = w.customer_id
+        ) cart_orders ON true
        WHERE ${where}
        ORDER BY t.created_at DESC, t.id DESC
        LIMIT $${params.length}
     `;
 
-    const result = await db.query<WalletTransactionRow & { cursor_ts: string; order_number: string | null }>(querySql, params);
+    const result = await db.query<
+      WalletTransactionRow & { cursor_ts: string; order_number: string | null; cart_order_numbers: string[] | null }
+    >(querySql, params);
     const rows = result.rows;
     const hasMore = rows.length > limit;
     const itemsToReturn = hasMore ? rows.slice(0, limit) : rows;
@@ -298,7 +331,7 @@ export const walletRepo: WalletRepo = {
       items: itemsToReturn.map((r) => ({
         ...toWalletTransactionResponse(r),
         txnCode: walletTxnCode(r.id),
-        orderNumber: r.order_number ?? null,
+        orderNumber: ledgerOrderNumber(r),
       })),
       nextCursor,
       hasMore,

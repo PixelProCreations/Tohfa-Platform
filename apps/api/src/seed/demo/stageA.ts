@@ -12,6 +12,9 @@
  *                 with its PostGIS boundary, and copies the reviewed documents)
  *   land          farmsService.update (taluk, water sources, FMB note) / createPlot
  *   crops         cropsService.createFarmCrop / updateFarmCrop (GROWING, HARVESTED + actual yield)
+ *   crop history  farmDiaryService.createEntry, cropMilestonesService, cropInputsService
+ *                 (stageA.history.ts: every planting's diary, milestones and organic inputs; a
+ *                 HARVESTED crop's diary is written while it is GROWING, BR-42b)
  *   certificate   certificationsService.createCertification (farmer) -> verifyCertification (admin),
  *                 which recomputes farmers.is_market_blocked
  *   payout        farmerBankAccountsService.createMyBankAccount (farmer)
@@ -52,6 +55,7 @@ import {
 } from './context.js';
 import { demoId, demoIdempotencyKey } from './ids.js';
 import { ensureStaff, ensureUser } from './accounts.js';
+import { cropHistoryFor, ensureCropLifecycle } from './stageA.history.js';
 import {
   DEMO_VERIFIER,
   STAGE_A_FARMERS,
@@ -317,13 +321,14 @@ async function ensurePlotsAndCrops(
     for (const crop of plotSpec.crops) {
       const cropMasterId = cropIdBySlug.get(crop.cropSlug);
       if (cropMasterId === undefined) throw new Error(`demo seed: crop_master has no slug "${crop.cropSlug}"`);
+      const history = cropHistoryFor(spec.key, plotSpec.name, crop.cropSlug);
 
-      const existing = await ctx.db.query<{ id: string; status: string }>(
-        `SELECT id, status FROM farm_crops WHERE plot_id = $1 AND crop_id = $2 AND deleted_at IS NULL`,
+      const existing = await ctx.db.query<{ id: string }>(
+        `SELECT id FROM farm_crops WHERE plot_id = $1 AND crop_id = $2 AND deleted_at IS NULL`,
         [plotId, cropMasterId],
       );
-      let farmCrop = existing.rows[0];
-      if (farmCrop === undefined) {
+      let farmCropId = existing.rows[0]?.id;
+      if (farmCropId === undefined) {
         const created = await cropsService.createFarmCrop(scopeFor(farmer, 'farmer.crops.create_own'), plotId, {
           cropMasterId,
           plantedOn: addDays(today, -crop.plantedDaysAgo),
@@ -333,20 +338,12 @@ async function ensurePlotsAndCrops(
           ...(crop.seedCompany !== undefined ? { seedCompany: crop.seedCompany } : {}),
           expectedGrade: crop.expectedGrade,
         });
-        farmCrop = { id: created.id, status: created.status };
+        farmCropId = created.id;
       }
-      if (farmCrop.status === crop.status) continue;
 
-      const edit = scopeFor(farmer, 'farmer.crops.edit_own');
-      if (crop.status === 'HARVESTED') {
-        await cropsService.updateFarmCrop(edit, farmCrop.id, {
-          status: 'HARVESTED',
-          actualHarvestOn: addDays(today, -(crop.harvestedDaysAgo ?? 0)),
-          actualYieldKg: crop.actualYieldKg ?? crop.expectedYieldKg,
-        });
-      } else {
-        await cropsService.updateFarmCrop(edit, farmCrop.id, { status: 'GROWING' });
-      }
+      // Status, diary, milestones and inputs (stageA.history.ts): a HARVESTED crop's diary is
+      // written while it is GROWING (BR-42b) and the crop is closed afterwards.
+      await ensureCropLifecycle(ctx, farmer, plotId, farmCropId, crop, history, today);
     }
   }
   ctx.log(`  ${spec.key}: land "${location.label}" ready`);

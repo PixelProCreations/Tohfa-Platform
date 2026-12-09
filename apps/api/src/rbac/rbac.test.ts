@@ -1844,6 +1844,22 @@ const GRANT_CASES: readonly GrantCase[] = [
     expected: ScopeLevel.NONE,
     because: 'D11: Customers have no access to agricultural inputs catalogue.',
   },
+  // --- BR-256: GET /v1/admin/diary/categories shares the BR-45 write permission. ---
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-256: Super Admin lists and manages the whole diary taxonomy.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-256: TOHFA Admin lists and manages the whole diary taxonomy.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-256: Farmer Admin cannot read the admin taxonomy list.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-256: Main Warehouse Admin cannot read the admin taxonomy list.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-256: Sub Warehouse Admin cannot read the admin taxonomy list.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-256: A farmer reads only the active taxonomy through GET /farmers/me/diary/taxonomy, never the admin list (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-256: A customer has no diary access at all (403).' },
+  // --- BR-258: POST /v1/admin/diary/activities (category + crop-linked activities in one call) reuses the same permission. ---
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-258: Super Admin creates diary activities with crop links.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-258: TOHFA Admin creates diary activities with crop links.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-258: Farmer Admin cannot create diary activities (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-258: Main Warehouse Admin cannot create diary activities (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-258: Sub Warehouse Admin cannot create diary activities (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-258: A farmer only reads the links through GET /farmers/me/diary/taxonomy, never writes them (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-258: A customer has no diary access at all (403).' },
 ];
 
 describe('docs/rbac.json grants', () => {

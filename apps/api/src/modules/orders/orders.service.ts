@@ -283,16 +283,15 @@ export function createOrdersService(opts: {
 
       assertPaymentMethod(input);
 
-      // Check idempotency replay before cart lookup
-      if (idempotencyKey) {
-        const existing = await repo.findOrderByCartOrIdempotencyKey(
-          db,
-          actor.customerId,
-          idempotencyKey,
-        );
-        if (existing) {
-          return mapOrderResponse(existing.order, existing.items);
-        }
+      // BR-17b / CLAUDE.md 2.4: checkout moves money, so the key is REQUIRED (422 without one,
+      // the shared helper's contract). It used to be optional with a cart-derived fallback, which
+      // let a client that forgot the header debit a wallet with no retry key it controls.
+      const key = requireIdempotencyKey(idempotencyKey);
+
+      // Replay check before the cart lookup: a replay returns the original order and writes nothing.
+      const existing = await repo.findOrderByCartOrIdempotencyKey(db, actor.customerId, key);
+      if (existing) {
+        return mapOrderResponse(existing.order, existing.items);
       }
 
       const cart = await repo.findCartForCheckout(db, actor.customerId);
@@ -371,9 +370,7 @@ export function createOrdersService(opts: {
             amount: totalAmount,
             refType: 'ORDER',
             refId: cart.id,
-            idempotencyKey: idempotencyKey
-              ? `order_debit_${idempotencyKey}`
-              : `order_debit_cart_${cart.id}_${actor.userId}`,
+            idempotencyKey: `order_debit_${key}`,
             remarks: `Payment for order ${orderNumber}`,
             createdBy: actor.userId,
           },

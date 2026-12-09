@@ -9,7 +9,13 @@ import type {
   CropMilestonesRepo,
   FarmCropBasicInfo,
 } from './crop-milestones.repo.js';
-import { updateMilestoneBody } from './crop-milestones.schema.js';
+import type { CropsRepo, UpdateFarmCropPatch } from '../crops/crops.repo.js';
+import type { FarmCropResponse } from '../crops/crops.schema.js';
+import {
+  cropMilestoneUpdateResponse,
+  cropMilestonesListResponse,
+  updateMilestoneBody,
+} from './crop-milestones.schema.js';
 import { createCropMilestonesService } from './crop-milestones.service.js';
 
 function todayIst(): string {
@@ -44,12 +50,34 @@ function farmerScope(farmerId: string, permission = 'farmer.crop_milestone.manag
   });
 }
 
+type FakeCropStatus = 'PLANNED' | 'GROWING' | 'HARVESTED' | 'FAILED';
+
+/** The farm_crops columns BR-254 reads and writes. */
+interface FakeCrop {
+  id: string;
+  farmerId: string;
+  plotId: string;
+  status: FakeCropStatus;
+  plantedOn: string | null;
+  actualHarvestOn: string | null;
+  actualYieldKg: number | null;
+}
+
 interface FakeDbState {
   milestones: Map<string, CropMilestoneRecord>;
   templates: CropMilestoneTemplateRecord[];
+  crops: Map<string, FakeCrop>;
   audits: unknown[][];
   lockedFarmers: string[];
+  cropWrites: Array<{ farmCropId: string; patch: UpdateFarmCropPatch }>;
+  /** BR-254g: the next crop write fails as if a concurrent transaction had just committed a GROWING crop. */
+  raceOnNextCropWrite: boolean;
+  /** BR-254k: just before the next crop write, a concurrent request moves CROP_A to this status. */
+  statusChangeBeforeNextCropWrite: FakeCropStatus | null;
 }
+
+const PLOT_1 = '60000000-0000-4000-8000-000000000001';
+const PLOT_2 = '60000000-0000-4000-8000-000000000002';
 
 function createFakeRepo(state: FakeDbState): CropMilestonesRepo {
   return {
@@ -58,16 +86,15 @@ function createFakeRepo(state: FakeDbState): CropMilestonesRepo {
     },
 
     async getFarmCropBasicInfo(_db, farmerId, farmCropId): Promise<FarmCropBasicInfo | null> {
-      if (farmerId === FARMER_A && farmCropId === CROP_A) {
-        return { id: CROP_A, cropId: MASTER_CROP, plantedOn: '2026-09-01' };
-      }
-      if (farmerId === FARMER_A && farmCropId === CROP_LATE) {
-        return { id: CROP_LATE, cropId: MASTER_CROP, plantedOn: '9999-12-31' };
-      }
-      if (farmerId === FARMER_B && farmCropId === CROP_B) {
-        return { id: CROP_B, cropId: MASTER_CROP, plantedOn: '2026-09-15' };
-      }
-      return null;
+      const crop = state.crops.get(farmCropId);
+      if (crop === undefined || crop.farmerId !== farmerId) return null;
+      return {
+        id: crop.id,
+        cropId: MASTER_CROP,
+        plantedOn: crop.plantedOn,
+        actualHarvestOn: crop.actualHarvestOn,
+        status: crop.status,
+      };
     },
 
     async listMilestonesForCrop(_db, farmerId, farmCropId) {
@@ -134,8 +161,82 @@ function createFakeRepo(state: FakeDbState): CropMilestonesRepo {
   };
 }
 
+/**
+ * The two crops-repo calls the shared BR-46 helper makes. Like the database's partial unique
+ * index, a second live GROWING crop on a plot is refused with a raw 23505.
+ */
+function createFakeCropsRepo(state: FakeDbState): CropsRepo {
+  const view = (crop: FakeCrop) => ({ ...crop }) as unknown as FarmCropResponse;
+  const fake: Pick<CropsRepo, 'findFarmCrop' | 'updateFarmCrop'> = {
+    async findFarmCrop(_db, farmerId, farmCropId) {
+      const crop = state.crops.get(farmCropId);
+      return crop === undefined || crop.farmerId !== farmerId ? null : view(crop);
+    },
+    async updateFarmCrop(_db, farmerId, farmCropId, patch, expectedStatus) {
+      const crop = state.crops.get(farmCropId);
+      if (crop === undefined || crop.farmerId !== farmerId) return false;
+      if (state.statusChangeBeforeNextCropWrite !== null) {
+        crop.status = state.statusChangeBeforeNextCropWrite;
+        state.statusChangeBeforeNextCropWrite = null;
+      }
+      // `AND status = $expected`: a row whose status moved meanwhile is not updated.
+      if (expectedStatus !== undefined && crop.status !== expectedStatus) return false;
+      const raced = state.raceOnNextCropWrite;
+      state.raceOnNextCropWrite = false;
+      // farm_crops_harvest_after_planting_chk (migration 0004): the database answers 23514.
+      const planted = 'plantedOn' in patch ? (patch.plantedOn ?? null) : crop.plantedOn;
+      const harvested = 'actualHarvestOn' in patch ? (patch.actualHarvestOn ?? null) : crop.actualHarvestOn;
+      if (planted !== null && harvested !== null && harvested < planted) {
+        throw Object.assign(new Error('new row violates check constraint'), {
+          code: '23514',
+          constraint: 'farm_crops_harvest_after_planting_chk',
+        });
+      }
+      if (patch.status === 'GROWING') {
+        const other = Array.from(state.crops.values()).some(
+          (c) => c.id !== farmCropId && c.plotId === crop.plotId && c.status === 'GROWING',
+        );
+        if (other || raced) {
+          throw Object.assign(new Error('duplicate key value violates unique constraint'), {
+            code: '23505',
+            constraint: 'uq_farm_crops_one_growing_per_plot',
+          });
+        }
+      }
+      state.cropWrites.push({ farmCropId, patch: { ...patch } });
+      if (patch.status !== undefined) crop.status = patch.status;
+      if ('plantedOn' in patch) crop.plantedOn = patch.plantedOn ?? null;
+      if ('actualHarvestOn' in patch) crop.actualHarvestOn = patch.actualHarvestOn ?? null;
+      if ('actualYieldKg' in patch) crop.actualYieldKg = patch.actualYieldKg ?? null;
+      return true;
+    },
+  };
+  return fake as CropsRepo;
+}
+
+function aCrop(id: string, farmerId: string, overrides: Partial<FakeCrop> = {}): FakeCrop {
+  return {
+    id,
+    farmerId,
+    plotId: PLOT_1,
+    status: 'GROWING',
+    plantedOn: '2026-09-01',
+    actualHarvestOn: null,
+    actualYieldKg: null,
+    ...overrides,
+  };
+}
+
 function createTestContext() {
   const state: FakeDbState = {
+    crops: new Map([
+      [CROP_A, aCrop(CROP_A, FARMER_A)],
+      [CROP_LATE, aCrop(CROP_LATE, FARMER_A, { plotId: PLOT_2, plantedOn: '9999-12-31' })],
+      [CROP_B, aCrop(CROP_B, FARMER_B, { plotId: '60000000-0000-4000-8000-0000000000bb', plantedOn: '2026-09-15' })],
+    ]),
+    cropWrites: [],
+    raceOnNextCropWrite: false,
+    statusChangeBeforeNextCropWrite: null,
     milestones: new Map(),
     templates: [
       {
@@ -185,10 +286,29 @@ function createTestContext() {
       return { rows: [{ id: newId() }], rowCount: 1 } as never;
     },
   };
+  // Like a real transaction, a throw rolls back every milestone, crop and audit write made inside it.
+  const runTx = async <T>(fn: (tx: Executor) => Promise<T>): Promise<T> => {
+    const milestones = new Map(Array.from(state.milestones, ([k, v]) => [k, { ...v }]));
+    const crops = new Map(Array.from(state.crops, ([k, v]) => [k, { ...v }]));
+    const audits = state.audits.length;
+    const writes = state.cropWrites.length;
+    try {
+      return await fn(fakeTx);
+    } catch (error) {
+      state.milestones.clear();
+      for (const [k, v] of milestones) state.milestones.set(k, v);
+      state.crops.clear();
+      for (const [k, v] of crops) state.crops.set(k, v);
+      state.audits.length = audits;
+      state.cropWrites.length = writes;
+      throw error;
+    }
+  };
   const service = createCropMilestonesService({
     repo,
+    cropsRepo: createFakeCropsRepo(state),
     db: fakeTx,
-    runTx: async (fn) => fn(fakeTx),
+    runTx,
   });
 
   return { state, repo, service, audits: state.audits };
@@ -417,6 +537,362 @@ describe('Crop Milestones (BR-57)', () => {
 
     expect(state.lockedFarmers).toEqual([FARMER_A]);
     expect(auditsOf(audits, 'crop_milestone.update').length).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-254: completing the first / last milestone moves the crop's status
+// ---------------------------------------------------------------------------
+
+describe('Crop milestones drive the crop status (BR-254)', () => {
+  /** CROP_A on PLOT_1 with `crop` applied, its four milestones initialised, and `completed` stages pre-completed. */
+  async function cropWithMilestones(crop: Partial<FakeCrop>, completed: number[] = []) {
+    const ctx = createTestContext();
+    Object.assign(ctx.state.crops.get(CROP_A)!, crop);
+    const scope = farmerScope(FARMER_A);
+    const { items } = await ctx.service.initializeMilestones(scope, CROP_A).then((r) => r.milestones);
+    for (const index of completed) {
+      const m = ctx.state.milestones.get(items[index]!.id)!;
+      m.status = 'COMPLETED';
+      m.completedOn = '2026-09-10';
+    }
+    ctx.state.cropWrites.length = 0;
+    ctx.audits.length = 0;
+    const ids = items.map((m) => m.id);
+    return { ...ctx, scope, ids, first: ids[0]!, last: ids[ids.length - 1]!, crop: ctx.state.crops.get(CROP_A)! };
+  }
+
+  /** A second crop on the same plot, already GROWING (BR-46 then refuses a second one). */
+  function growElsewhereOnPlot(state: FakeDbState) {
+    state.crops.set(CROP_LATE, aCrop(CROP_LATE, FARMER_A, { plotId: PLOT_1, status: 'GROWING' }));
+  }
+
+  const auditAfter = (audits: unknown[][]) => {
+    const rows = auditsOf(audits, 'crop_milestone.update');
+    expect(rows.length).toBe(1);
+    return JSON.parse(String(rows[0]![9])) as Record<string, unknown>;
+  };
+
+  it('BR-254a: completing the first milestone of a PLANNED crop moves it to GROWING and sets planted_on to the completion date when it was empty', async () => {
+    const { service, scope, first, crop } = await cropWithMilestones({ status: 'PLANNED', plantedOn: null });
+
+    const res = await service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-03' });
+
+    expect(res.status).toBe('COMPLETED');
+    expect(res.cropStatus).toBe('GROWING');
+    expect(crop.status).toBe('GROWING');
+    expect(crop.plantedOn).toBe('2026-09-03');
+  });
+
+  it('BR-254a: an existing planted_on is never overwritten, and with no date sent the start uses today (Asia/Kolkata)', async () => {
+    const kept = await cropWithMilestones({ status: 'PLANNED', plantedOn: '2026-08-20' });
+    await kept.service.updateMilestone(kept.scope, CROP_A, kept.first, { status: 'COMPLETED', completedOn: '2026-09-03' });
+    expect(kept.crop.status).toBe('GROWING');
+    expect(kept.crop.plantedOn).toBe('2026-08-20');
+    expect(kept.state.cropWrites[0]?.patch).toEqual({ status: 'GROWING' });
+
+    const today = await cropWithMilestones({ status: 'PLANNED', plantedOn: null });
+    await today.service.updateMilestone(today.scope, CROP_A, today.first, { status: 'COMPLETED' });
+    expect(today.crop.plantedOn).toBe(todayIst());
+  });
+
+  it('BR-254b: when the plot already grows another crop the whole update is 409 CROP_PLOT_ALREADY_GROWING and nothing changes', async () => {
+    const { service, scope, first, crop, state, audits } = await cropWithMilestones({ status: 'PLANNED', plantedOn: null });
+    growElsewhereOnPlot(state);
+
+    await expectAppError(
+      service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-03' }),
+      'CROP_PLOT_ALREADY_GROWING',
+      409,
+    );
+    expect(state.milestones.get(first)?.status).toBe('PENDING');
+    expect(state.milestones.get(first)?.completedOn).toBeNull();
+    expect(crop.status).toBe('PLANNED');
+    expect(crop.plantedOn).toBeNull();
+    expect(auditsOf(audits, 'crop_milestone.update').length).toBe(0);
+  });
+
+  it('BR-254c: completing the last milestone of a GROWING crop moves it to HARVESTED on the completion date and leaves the yield alone', async () => {
+    const { service, scope, last, crop } = await cropWithMilestones({ status: 'GROWING', actualYieldKg: 120 }, [0, 1, 2]);
+
+    const res = await service.updateMilestone(scope, CROP_A, last, { status: 'COMPLETED', completedOn: '2026-11-20' });
+
+    expect(res.cropStatus).toBe('HARVESTED');
+    expect(crop.status).toBe('HARVESTED');
+    expect(crop.actualHarvestOn).toBe('2026-11-20');
+    expect(crop.actualYieldKg).toBe(120);
+    expect(crop.plantedOn).toBe('2026-09-01');
+  });
+
+  it('BR-254c: with no completion date sent, the harvest date is today (Asia/Kolkata) and no yield is invented', async () => {
+    const { service, scope, last, crop, state } = await cropWithMilestones({ status: 'GROWING' }, [0, 1, 2]);
+
+    await service.updateMilestone(scope, CROP_A, last, { status: 'COMPLETED' });
+
+    expect(crop.status).toBe('HARVESTED');
+    expect(crop.actualHarvestOn).toBe(todayIst());
+    expect(crop.actualYieldKg).toBeNull();
+    expect(state.cropWrites[0]?.patch).not.toHaveProperty('actualYieldKg');
+  });
+
+  it('BR-254d: reverting the last milestone of a HARVESTED crop to PENDING moves it back to GROWING and clears actual_harvest_on', async () => {
+    const { service, scope, last, crop } = await cropWithMilestones(
+      { status: 'HARVESTED', actualHarvestOn: '2026-11-20', actualYieldKg: 90 },
+      [0, 1, 2, 3],
+    );
+
+    const res = await service.updateMilestone(scope, CROP_A, last, { status: 'PENDING' });
+
+    expect(res.cropStatus).toBe('GROWING');
+    expect(crop.status).toBe('GROWING');
+    expect(crop.actualHarvestOn).toBeNull();
+    expect(crop.actualYieldKg).toBe(90);
+  });
+
+  it('BR-254d: reverting the last milestone is 409 when another crop now grows on the plot, and nothing changes', async () => {
+    const { service, scope, last, crop, state } = await cropWithMilestones(
+      { status: 'HARVESTED', actualHarvestOn: '2026-11-20' },
+      [0, 1, 2, 3],
+    );
+    growElsewhereOnPlot(state);
+
+    await expectAppError(service.updateMilestone(scope, CROP_A, last, { status: 'PENDING' }), 'CROP_PLOT_ALREADY_GROWING', 409);
+    expect(state.milestones.get(last)?.status).toBe('COMPLETED');
+    expect(crop.status).toBe('HARVESTED');
+    expect(crop.actualHarvestOn).toBe('2026-11-20');
+  });
+
+  it('BR-254d: reverting the first milestone of a GROWING crop moves it back to PLANNED only when no other milestone is completed', async () => {
+    const alone = await cropWithMilestones({ status: 'GROWING' }, [0]);
+    const res = await alone.service.updateMilestone(alone.scope, CROP_A, alone.first, { status: 'PENDING' });
+    expect(res.cropStatus).toBe('PLANNED');
+    expect(alone.crop.status).toBe('PLANNED');
+    expect(alone.crop.plantedOn).toBe('2026-09-01');
+
+    const withOthers = await cropWithMilestones({ status: 'GROWING' }, [0, 1]);
+    const kept = await withOthers.service.updateMilestone(withOthers.scope, CROP_A, withOthers.first, { status: 'PENDING' });
+    expect(kept.cropStatus).toBe('GROWING');
+    expect(withOthers.state.cropWrites).toEqual([]);
+  });
+
+  it('BR-254d: any other revert changes no status (a middle milestone; the first on a HARVESTED crop; COMPLETED to SKIPPED)', async () => {
+    const middle = await cropWithMilestones({ status: 'GROWING' }, [0, 1]);
+    expect((await middle.service.updateMilestone(middle.scope, CROP_A, middle.ids[1]!, { status: 'PENDING' })).cropStatus).toBe('GROWING');
+    expect(middle.state.cropWrites).toEqual([]);
+
+    const harvested = await cropWithMilestones({ status: 'HARVESTED', actualHarvestOn: '2026-11-20' }, [0, 1, 2, 3]);
+    expect((await harvested.service.updateMilestone(harvested.scope, CROP_A, harvested.first, { status: 'PENDING' })).cropStatus).toBe(
+      'HARVESTED',
+    );
+    expect((await harvested.service.updateMilestone(harvested.scope, CROP_A, harvested.last, { status: 'SKIPPED' })).cropStatus).toBe(
+      'HARVESTED',
+    );
+    expect(harvested.state.cropWrites).toEqual([]);
+    expect(harvested.crop.actualHarvestOn).toBe('2026-11-20');
+  });
+
+  it('BR-254e: SKIPPED never moves the crop, on the first or the last milestone', async () => {
+    const planned = await cropWithMilestones({ status: 'PLANNED' });
+    expect((await planned.service.updateMilestone(planned.scope, CROP_A, planned.first, { status: 'SKIPPED' })).cropStatus).toBe('PLANNED');
+
+    const growing = await cropWithMilestones({ status: 'GROWING' }, [0, 1, 2]);
+    expect((await growing.service.updateMilestone(growing.scope, CROP_A, growing.last, { status: 'SKIPPED' })).cropStatus).toBe('GROWING');
+
+    expect(planned.state.cropWrites).toEqual([]);
+    expect(growing.state.cropWrites).toEqual([]);
+  });
+
+  it('BR-254e: a FAILED crop never moves, whichever milestone is completed or reverted', async () => {
+    const { service, scope, first, last, crop, state } = await cropWithMilestones({ status: 'FAILED' }, [1]);
+
+    await service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-03' });
+    await service.updateMilestone(scope, CROP_A, last, { status: 'COMPLETED', completedOn: '2026-09-04' });
+    await service.updateMilestone(scope, CROP_A, last, { status: 'PENDING' });
+    expect((await service.updateMilestone(scope, CROP_A, first, { status: 'PENDING' })).cropStatus).toBe('FAILED');
+
+    expect(crop.status).toBe('FAILED');
+    expect(state.cropWrites).toEqual([]);
+  });
+
+  it('BR-254e: a middle milestone never moves the crop, and order is not enforced (completing the last of a PLANNED crop does nothing)', async () => {
+    const { service, scope, ids, last, crop, state } = await cropWithMilestones({ status: 'PLANNED' });
+
+    await service.updateMilestone(scope, CROP_A, ids[1]!, { status: 'COMPLETED', completedOn: '2026-09-03' });
+    expect((await service.updateMilestone(scope, CROP_A, last, { status: 'COMPLETED', completedOn: '2026-09-04' })).cropStatus).toBe(
+      'PLANNED',
+    );
+
+    expect(state.milestones.get(last)?.status).toBe('COMPLETED');
+    expect(crop.status).toBe('PLANNED');
+    expect(state.cropWrites).toEqual([]);
+  });
+
+  it('BR-254e: a transition to the status the crop already has is a silent no-op, so re-running over seeded data writes no crop row', async () => {
+    // First milestone of a crop already GROWING (no planted_on is filled in either).
+    const growing = await cropWithMilestones({ status: 'GROWING', plantedOn: null });
+    expect((await growing.service.updateMilestone(growing.scope, CROP_A, growing.first, { status: 'COMPLETED' })).cropStatus).toBe('GROWING');
+    expect(growing.crop.plantedOn).toBeNull();
+
+    // Last milestone of a crop already HARVESTED.
+    const harvested = await cropWithMilestones({ status: 'HARVESTED', actualHarvestOn: '2026-11-20' }, [0, 1, 2]);
+    await harvested.service.updateMilestone(harvested.scope, CROP_A, harvested.last, { status: 'COMPLETED', completedOn: '2026-11-25' });
+    expect(harvested.crop.actualHarvestOn).toBe('2026-11-20');
+
+    // Re-completing an already COMPLETED last milestone of a GROWING crop is not a completion.
+    const recomplete = await cropWithMilestones({ status: 'GROWING' }, [0, 1, 2, 3]);
+    expect(
+      (await recomplete.service.updateMilestone(recomplete.scope, CROP_A, recomplete.last, { status: 'COMPLETED', notes: 'again' })).cropStatus,
+    ).toBe('GROWING');
+
+    expect(growing.state.cropWrites).toEqual([]);
+    expect(harvested.state.cropWrites).toEqual([]);
+    expect(recomplete.state.cropWrites).toEqual([]);
+  });
+
+  it('BR-254f: the BR-57e audit row is written once, under the farmer lock, and its after-image records the crop status transition', async () => {
+    const { service, scope, first, state, audits } = await cropWithMilestones({ status: 'PLANNED', plantedOn: null });
+    state.lockedFarmers.length = 0;
+
+    await service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-03' });
+
+    expect(state.lockedFarmers).toEqual([FARMER_A]);
+    const after = auditAfter(audits);
+    expect(after['cropStatusTransition']).toEqual({ from: 'PLANNED', to: 'GROWING' });
+    expect(after['status']).toBe('COMPLETED');
+    // Status codes only: no dates or crop row in the transition.
+    expect(Object.keys(after['cropStatusTransition'] as object).sort()).toEqual(['from', 'to']);
+  });
+
+  it('BR-254f: an update that moves no status records no transition', async () => {
+    const { service, scope, ids, audits } = await cropWithMilestones({ status: 'GROWING' });
+    await service.updateMilestone(scope, CROP_A, ids[1]!, { status: 'COMPLETED', completedOn: '2026-09-03' });
+    expect(auditAfter(audits)).not.toHaveProperty('cropStatusTransition');
+  });
+
+  it('BR-254g: a unique-index violation from a concurrent GROWING write is translated to 409 CROP_PLOT_ALREADY_GROWING and rolls the milestone back', async () => {
+    const { service, scope, first, crop, state } = await cropWithMilestones({ status: 'PLANNED' });
+    state.raceOnNextCropWrite = true;
+
+    await expect(
+      service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-03' }),
+    ).rejects.toMatchObject({ name: 'AppError', code: 'CROP_PLOT_ALREADY_GROWING', status: 409, meta: { plotId: PLOT_1 } });
+    expect(state.milestones.get(first)?.status).toBe('PENDING');
+    expect(crop.status).toBe('PLANNED');
+  });
+
+  const expectCompletedOnRejected = async (promise: Promise<unknown>, message: string) => {
+    await expect(promise).rejects.toMatchObject({
+      name: 'AppError',
+      code: 'VALIDATION_FAILED',
+      status: 422,
+      errors: { 'body.completedOn': [expect.stringContaining(message)] },
+    });
+  };
+
+  it('BR-254i: finishing with a completion date before the planting date is 422 VALIDATION_FAILED on body.completedOn, and nothing is written', async () => {
+    const { service, scope, last, crop, state, audits } = await cropWithMilestones({ status: 'GROWING', plantedOn: '2026-09-01' }, [0, 1, 2]);
+
+    await expectCompletedOnRejected(
+      service.updateMilestone(scope, CROP_A, last, { status: 'COMPLETED', completedOn: '2026-08-15' }),
+      "before the crop's planting date",
+    );
+    expect(state.milestones.get(last)).toMatchObject({ status: 'PENDING', completedOn: null });
+    expect(crop).toMatchObject({ status: 'GROWING', actualHarvestOn: null });
+    expect(state.cropWrites).toEqual([]);
+    expect(auditsOf(audits, 'crop_milestone.update').length).toBe(0);
+  });
+
+  it('BR-254i: re-completing a last milestone whose stored date is older than the planting date is 422, not a database error', async () => {
+    const { service, scope, last, crop, state } = await cropWithMilestones({ status: 'GROWING', plantedOn: '2026-09-01' }, [0, 1, 2]);
+    Object.assign(state.milestones.get(last)!, { status: 'SKIPPED', completedOn: '2026-08-01' });
+
+    await expectCompletedOnRejected(
+      service.updateMilestone(scope, CROP_A, last, { status: 'COMPLETED' }),
+      "before the crop's planting date",
+    );
+    expect(state.milestones.get(last)?.status).toBe('SKIPPED');
+    expect(crop.status).toBe('GROWING');
+  });
+
+  it('BR-254i: the planting day itself is a valid harvest day, and a backdated date on an update that moves nothing is unchanged behaviour', async () => {
+    const same = await cropWithMilestones({ status: 'GROWING', plantedOn: '2026-09-01' }, [0, 1, 2]);
+    expect((await same.service.updateMilestone(same.scope, CROP_A, same.last, { status: 'COMPLETED', completedOn: '2026-09-01' })).cropStatus).toBe(
+      'HARVESTED',
+    );
+    expect(same.crop.actualHarvestOn).toBe('2026-09-01');
+
+    const middle = await cropWithMilestones({ status: 'GROWING', plantedOn: '2026-09-01' });
+    const res = await middle.service.updateMilestone(middle.scope, CROP_A, middle.ids[1]!, { status: 'COMPLETED', completedOn: '2026-08-01' });
+    expect(res).toMatchObject({ status: 'COMPLETED', completedOn: '2026-08-01', cropStatus: 'GROWING' });
+  });
+
+  it('BR-254j: starting a crop whose new planting date would fall after its recorded harvest date is 422 VALIDATION_FAILED on body.completedOn, and nothing is written', async () => {
+    const { service, scope, first, state, audits } = await cropWithMilestones({
+      status: 'PLANNED',
+      plantedOn: null,
+      actualHarvestOn: '2026-09-02',
+    });
+
+    await expectCompletedOnRejected(
+      service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-05' }),
+      'after its harvest date',
+    );
+    expect(state.milestones.get(first)?.status).toBe('PENDING');
+    expect(state.crops.get(CROP_A)).toMatchObject({ status: 'PLANNED', plantedOn: null });
+    expect(auditsOf(audits, 'crop_milestone.update').length).toBe(0);
+
+    // The harvest day itself is allowed.
+    expect((await service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-02' })).cropStatus).toBe('GROWING');
+    expect(state.crops.get(CROP_A)?.plantedOn).toBe('2026-09-02');
+  });
+
+  it('BR-254k: when a concurrent request changed the crop status after it was read, the move is 409 CONFLICT and the milestone is rolled back (no lost update)', async () => {
+    const { service, scope, last, state, audits } = await cropWithMilestones({ status: 'GROWING' }, [0, 1, 2]);
+    state.statusChangeBeforeNextCropWrite = 'FAILED';
+
+    await expect(
+      service.updateMilestone(scope, CROP_A, last, { status: 'COMPLETED', completedOn: '2026-11-20' }),
+    ).rejects.toMatchObject({ name: 'AppError', code: 'CONFLICT', status: 409 });
+    expect(state.milestones.get(last)?.status).toBe('PENDING');
+    // Never HARVESTED over the other request's status (the fake rolls its own change back too).
+    expect(state.crops.get(CROP_A)).toMatchObject({ status: 'GROWING', actualHarvestOn: null });
+    expect(state.cropWrites).toEqual([]);
+    expect(auditsOf(audits, 'crop_milestone.update').length).toBe(0);
+  });
+
+  it('BR-254h: the list returned by an auto-initialising GET carries the status read under the lock', async () => {
+    const ctx = createTestContext();
+    ctx.state.crops.get(CROP_A)!.status = 'PLANNED';
+    const repo = ctx.repo;
+    // A concurrent request starts the crop between the GET's unlocked read and its locked initialise.
+    let first = true;
+    const originalBasic = repo.getFarmCropBasicInfo.bind(repo);
+    repo.getFarmCropBasicInfo = async (db, farmerId, farmCropId) => {
+      const info = await originalBasic(db, farmerId, farmCropId);
+      if (first) {
+        first = false;
+        ctx.state.crops.get(CROP_A)!.status = 'GROWING';
+      }
+      return info;
+    };
+    const listed = await ctx.service.listMilestones(farmerScope(FARMER_A), CROP_A);
+    expect(listed.cropStatus).toBe('GROWING');
+  });
+
+  it('BR-254h: the update and list responses carry cropStatus (the status after the call) and match their schemas', async () => {
+    const { service, scope, first } = await cropWithMilestones({ status: 'PLANNED' });
+
+    const listed = await service.listMilestones(scope, CROP_A);
+    expect(listed.cropStatus).toBe('PLANNED');
+    expect(cropMilestonesListResponse.strict().safeParse(listed).success).toBe(true);
+
+    const updated = await service.updateMilestone(scope, CROP_A, first, { status: 'COMPLETED', completedOn: '2026-09-03' });
+    expect(updated.cropStatus).toBe('GROWING');
+    expect(cropMilestoneUpdateResponse.strict().safeParse(updated).success).toBe(true);
+
+    expect((await service.listMilestones(scope, CROP_A)).cropStatus).toBe('GROWING');
+    const init = await service.initializeMilestones(scope, CROP_A);
+    expect(init.milestones.cropStatus).toBe('GROWING');
   });
 });
 

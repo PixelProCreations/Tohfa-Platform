@@ -6,8 +6,15 @@ import { pool } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import { defaultBlobStorage, type BlobStorage } from '../../storage/blobStorage.js';
 import { isAllowedMimeType, sniffMimeType, stripExifAndGps } from '../../storage/imageProcessor.js';
+import { resolveScope } from '../../rbac/requirePermission.js';
 import { uploadsRepo, type UploadsRepo } from './uploads.repo.js';
-import { storageKeyPrefixFor, type SignUploadBody, type SignUploadResponse } from './uploads.schema.js';
+import {
+  IMAGE_ONLY_PURPOSES,
+  PURPOSE_SIGN_PERMISSION,
+  storageKeyPrefixFor,
+  type SignUploadBody,
+  type SignUploadResponse,
+} from './uploads.schema.js';
 
 function getExtension(mimeType: string, fileName?: string): string {
   if (fileName !== undefined && fileName.length > 0) {
@@ -73,6 +80,11 @@ export function createUploadsService(
         detail: `contentType '${input.contentType}' is not permitted.`,
       });
     }
+    // BR-263: an image-only purpose refuses a PDF here, before a target exists to PUT to.
+    if (IMAGE_ONLY_PURPOSES.has(input.purpose) && !input.contentType.startsWith('image/')) {
+      const detail = `purpose ${input.purpose} accepts only JPEG, PNG or WebP images.`;
+      throw new AppError('VALIDATION_FAILED', { detail, errors: { 'body.contentType': [detail] } });
+    }
 
     // Generate server-side UUID storage key to prevent path traversal
     const ext = getExtension(input.contentType, input.fileName);
@@ -106,6 +118,15 @@ export function createUploadsService(
 
   return {
     async signUpload(actor, input) {
+      // BR-263: some purposes need the permission of the record they will be attached to, on top
+      // of the route's `upload.signed_url.create`. Resolved from docs/rbac.json, not a role test.
+      const extraPermission = PURPOSE_SIGN_PERMISSION[input.purpose];
+      if (extraPermission !== undefined && resolveScope(actor, extraPermission) === null) {
+        throw new AppError('FORBIDDEN', {
+          detail: `Uploading a ${input.purpose} needs the ${extraPermission} permission.`,
+        });
+      }
+
       const isPublic =
         input.purpose === 'LISTING_PHOTO' ||
         input.purpose === 'PROFILE_PHOTO' ||

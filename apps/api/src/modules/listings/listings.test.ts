@@ -5,6 +5,7 @@ import type { Actor } from '../../auth/requireAuth.js';
 import { pool, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
+import { plantFarmCrop } from '../../test/dbFixtures.js';
 import { databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
 import { createInMemoryIdempotencyStore } from '../../test/idempotencyStore.js';
 import { certificationsRepo } from '../certifications/certifications.repo.js';
@@ -91,6 +92,9 @@ describe('ListingsService (Unit & Business Rules)', () => {
       return null;
     },
     countActiveListings: async () => 2,
+    // BR-253: the farmer grows the crop (the gate itself is pinned in listings-crop-grown.test.ts).
+    farmerGrowsCrop: async () => true,
+    listGrowableCrops: async () => [],
     findEffectiveFairPrice: async () => ({
       id: '33333333-3333-3333-3333-333333333333',
       ceilingPrice: '52.00',
@@ -991,6 +995,8 @@ describeIfDatabase('BR-01/BR-02 listing certificate eligibility (integration aga
          VALUES ($1, 'GRADE_1', '52.00', '2020-01-01', $2)`,
         [cropId, userId],
       );
+      // BR-253: the farmer grows the crop, so only the certificate gate decides these cases.
+      await plantFarmCrop(client, farmerId, cropId, 'GROWING');
 
       const today = getTodayKolkata();
       for (const cert of certs) {

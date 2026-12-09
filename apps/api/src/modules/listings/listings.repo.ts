@@ -78,6 +78,16 @@ export interface ListingCertEligibility {
   expiredCert: { certType: string; certNumber: string; expiresOn: string } | null;
 }
 
+/** One crop the farmer grows, as the Create Listing picker needs it (BR-253). */
+export interface GrowableCropRow {
+  id: string;
+  slug: string;
+  name: string;
+  nameTa: string | null;
+  /** BR-263: the crop type's image storage key; the service signs it, it never leaves the API. */
+  imageKey: string | null;
+}
+
 export interface FairPriceLookup {
   id: string;
   ceilingPrice: string;
@@ -226,6 +236,71 @@ export const listingsRepo = {
       [farmerId],
     );
     return parseInt(res.rows[0]?.count ?? '0', 10);
+  },
+
+  /**
+   * BR-253: does this farmer grow this crop? True iff a live `farm_crops` row for the crop, in
+   * one of `statuses`, sits on one of the farmer's own plots. "Own" is the same test as
+   * crops.repo isPlotOwnedByFarmer: plot -> farm -> farmer, neither plot nor farm soft-deleted.
+   *
+   * `statuses` is bound as $3 by the service (LISTABLE_FARM_CROP_STATUSES) so this SQL holds no
+   * second copy of which planting statuses count.
+   */
+  async farmerGrowsCrop(
+    db: Executor,
+    farmerId: string,
+    cropId: string,
+    statuses: readonly string[],
+  ): Promise<boolean> {
+    const res = await db.query<{ grows: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM farm_crops fc
+           JOIN plots p ON p.id = fc.plot_id
+           JOIN farms f ON f.id = p.farm_id
+          WHERE f.farmer_id = $1
+            AND fc.crop_id = $2
+            AND fc.status = ANY($3::text[])
+            AND fc.deleted_at IS NULL
+            AND p.deleted_at IS NULL
+            AND f.deleted_at IS NULL
+       ) AS grows`,
+      [farmerId, cropId, [...statuses]],
+    );
+    return res.rows[0]?.grows === true;
+  },
+
+  /**
+   * BR-253: the crops this farmer grows (same definition as farmerGrowsCrop), each once,
+   * restricted to active, non-deleted crop_master rows (the same filter as the full picker,
+   * crops.repo listCropMaster(activeOnly)). Selects only what the picker shows.
+   */
+  async listGrowableCrops(
+    db: Executor,
+    farmerId: string,
+    statuses: readonly string[],
+  ): Promise<GrowableCropRow[]> {
+    const res = await db.query<GrowableCropRow>(
+      `SELECT cm.id, cm.slug, cm.name, cm.name_ta AS "nameTa", cm.image_key AS "imageKey"
+         FROM crop_master cm
+        WHERE cm.deleted_at IS NULL
+          AND cm.is_active = true
+          AND EXISTS (
+            SELECT 1
+              FROM farm_crops fc
+              JOIN plots p ON p.id = fc.plot_id
+              JOIN farms f ON f.id = p.farm_id
+             WHERE fc.crop_id = cm.id
+               AND f.farmer_id = $1
+               AND fc.status = ANY($2::text[])
+               AND fc.deleted_at IS NULL
+               AND p.deleted_at IS NULL
+               AND f.deleted_at IS NULL
+          )
+        ORDER BY cm.name, cm.id`,
+      [farmerId, [...statuses]],
+    );
+    return res.rows;
   },
 
   async findEffectiveFairPrice(

@@ -74,6 +74,11 @@ export const productSchema = z
     isUnsalable: z.boolean(),
     ratingAverage: z.number().nullable(),
     ratingCount: z.number().int(),
+    /**
+     * BR-263: the crop type's admin-uploaded image, a short-lived signed URL, or null. A generic
+     * crop picture (no farm, farmer or GPS: EXIF is stripped), so it is allowed here (BR-16).
+     */
+    imageUrl: z.string().url().nullable(),
   })
   .strict();
 export type ProductView = z.infer<typeof productSchema>;

@@ -401,3 +401,66 @@ export const learningGroupResponse = z.object({
   updatedAt: z.string(),
 });
 export type LearningGroupResponse = z.infer<typeof learningGroupResponse>;
+
+// ── Group Feed Posts & Comments ──────────────────────────────────────────────
+
+export const groupPostParams = z.object({
+  id: z.string().uuid(),
+  postId: z.string().uuid(),
+}).strict();
+export type GroupPostParams = z.infer<typeof groupPostParams>;
+
+export const listGroupPostsQuery = z.object({
+  page: z.coerce.number().int().min(1).max(10000).default(1),
+  limit: z.coerce.number().int().min(1).max(100).default(20),
+}).strict();
+export type ListGroupPostsQuery = z.infer<typeof listGroupPostsQuery>;
+
+export const createGroupPostBody = z.object({
+  body: z.string().trim().max(L.description).default(''),
+  mediaUploadId: z.string().uuid().optional(),
+}).strict().refine(
+  (data) => data.body.length > 0 || data.mediaUploadId !== undefined,
+  { message: 'Post text or media attachment is required' },
+);
+export type CreateGroupPostBody = z.infer<typeof createGroupPostBody>;
+
+export const createGroupPostCommentBody = z.object({
+  body: requiredText(1000),
+}).strict();
+export type CreateGroupPostCommentBody = z.infer<typeof createGroupPostCommentBody>;
+
+export const groupPostMediaResponse = z.object({
+  uploadId: z.string().uuid(),
+  url: z.string(),
+  mimeType: z.string(),
+  sizeBytes: z.number().int(),
+});
+export type GroupPostMediaResponse = z.infer<typeof groupPostMediaResponse>;
+
+export const groupPostResponse = z.object({
+  id: z.string().uuid(),
+  groupId: z.string().uuid(),
+  authorFarmerId: z.string().uuid().nullable(),
+  authorRole: z.enum(['FARMER', 'ADMIN']),
+  authorName: z.string(),
+  isSelf: z.boolean(),
+  body: z.string(),
+  media: groupPostMediaResponse.nullable(),
+  commentsCount: z.number().int(),
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type GroupPostResponse = z.infer<typeof groupPostResponse>;
+
+export const groupPostCommentResponse = z.object({
+  id: z.string().uuid(),
+  postId: z.string().uuid(),
+  authorFarmerId: z.string().uuid().nullable(),
+  authorRole: z.enum(['FARMER', 'ADMIN']),
+  authorName: z.string(),
+  isSelf: z.boolean(),
+  body: z.string(),
+  createdAt: z.string(),
+});
+export type GroupPostCommentResponse = z.infer<typeof groupPostCommentResponse>;

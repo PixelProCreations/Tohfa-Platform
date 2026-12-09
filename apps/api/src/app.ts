@@ -100,7 +100,7 @@ import { farmDiaryRouter } from './modules/farm-diary/farm-diary.routes.js';
 import { adminDiaryTaxonomyRouter, adminFarmerDiaryRouter } from './modules/farm-diary/farm-diary.admin.routes.js';
 import { farmsRouter } from './modules/farms/farms.routes.js';
 import { cropsRouter } from './modules/crops/crops.routes.js';
-import { adminCropMasterRouter, adminFarmerCropsRouter } from './modules/crops/crops.admin.routes.js';
+import { adminCropGrowthPatternsRouter, adminCropMasterRouter, adminFarmerCropsRouter } from './modules/crops/crops.admin.routes.js';
 import { adminProduceRouter } from './modules/admin-produce/admin-produce.routes.js';
 import { livestockRouter } from './modules/livestock/livestock.routes.js';
 import { livestockAdminRouter } from './modules/livestock/livestock.admin.routes.js';
@@ -304,6 +304,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/farmers/me', router: cropsRouter },
   { prefix: '/v1/admin/farmers', router: adminFarmerCropsRouter },
   { prefix: '/v1/admin/crop-master', router: adminCropMasterRouter },
+  { prefix: '/v1/admin/crop-growth-patterns', router: adminCropGrowthPatternsRouter },
   { prefix: '/v1/admin/produce', router: adminProduceRouter },
   { prefix: '/v1/farmers/me', router: farmAssetsRouter },
   { prefix: '/v1/admin/farmers', router: adminFarmAssetsRouter },

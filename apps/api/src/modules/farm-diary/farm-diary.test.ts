@@ -33,13 +33,25 @@ import type {
   WorkerRowInput,
 } from './farm-diary.repo.js';
 import {
+  adminDiaryCategoriesListResponse,
+  adminDiaryTaxonomyListSchema,
+  createDiaryActivitiesBody,
+  createDiaryActivitiesResponse,
   createDiaryEntryBody,
+  createDiarySubActivityBody,
   type CreateDiaryEntryBody,
   type DiaryCategoryResponse,
   type DiaryEntryResponse,
   type DiarySubActivityResponse,
+  diaryTaxonomySubActivityResponse,
+  updateDiarySubActivityBody,
 } from './farm-diary.schema.js';
-import { createDiaryTaxonomyAdminService, createFarmDiaryService, type TransactionRunner } from './farm-diary.service.js';
+import {
+  createAdminFarmerDiaryService,
+  createDiaryTaxonomyAdminService,
+  createFarmDiaryService,
+  type TransactionRunner,
+} from './farm-diary.service.js';
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -53,6 +65,12 @@ const PLOT_B = '50000000-0000-4000-8000-00000000000b';
 const CROP_A = '60000000-0000-4000-8000-00000000000a';
 const CROP_A_PLANNED = '60000000-0000-4000-8000-0000000000a2';
 const CROP_B = '60000000-0000-4000-8000-00000000000b';
+// BR-258: crop types (crop_master ids) behind the fake farm crops.
+const CM_CARROT = '80000000-0000-4000-8000-000000000001';
+const CM_CABBAGE = '80000000-0000-4000-8000-000000000002';
+const CM_BEANS = '80000000-0000-4000-8000-000000000003';
+const CM_DELETED = '80000000-0000-4000-8000-000000000004';
+const CROP_A_GREENHOUSE = '60000000-0000-4000-8000-0000000000a3';
 
 // Farms/plots fixtures for the diary's plot/active-crop pickers, which now
 // call the real farms/crops modules instead of returning fixed fixtures.
@@ -289,12 +307,17 @@ function createFakeRepo() {
     [PLOT_A, FARMER_A],
     [PLOT_A_NO_CROP, FARMER_A],
     [PLOT_B, FARMER_B],
+    [PLOT_GREENHOUSE, FARMER_A],
   ]);
   const crops = [
-    { id: CROP_A, plotId: PLOT_A, status: 'GROWING' },
-    { id: CROP_A_PLANNED, plotId: PLOT_A_NO_CROP, status: 'PLANNED' },
-    { id: CROP_B, plotId: PLOT_B, status: 'GROWING' },
+    { id: CROP_A, plotId: PLOT_A, status: 'GROWING', cropMasterId: CM_CARROT },
+    { id: CROP_A_PLANNED, plotId: PLOT_A_NO_CROP, status: 'PLANNED', cropMasterId: CM_CABBAGE },
+    { id: CROP_B, plotId: PLOT_B, status: 'GROWING', cropMasterId: CM_CABBAGE },
+    { id: CROP_A_GREENHOUSE, plotId: PLOT_GREENHOUSE, status: 'GROWING', cropMasterId: CM_BEANS },
   ];
+  // BR-258: live crop_master ids (CM_DELETED is soft-deleted) and diary_sub_activity_crops.
+  const liveCropMasters = new Set([CM_CARROT, CM_CABBAGE, CM_BEANS]);
+  const cropLinks = new Map<string, Set<string>>();
   const entries = new Map<string, StoredEntry>();
   let workers: StoredWorker[] = [];
   let photos: StoredPhoto[] = [];
@@ -347,11 +370,24 @@ function createFakeRepo() {
 
   const repo: FarmDiaryRepo = {
     async listActiveTaxonomy() {
-      const activeCats = [...categories.values()].filter((c) => c.isActive).sort((a, b) => a.sortOrder - b.sortOrder);
+      // Mirrors the real repo's ORDER BY sort_order, key for both queries.
+      const byOrder = <T extends { sortOrder: number; key: string }>(a: T, b: T): number =>
+        a.sortOrder - b.sortOrder || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+      const activeCats = [...categories.values()].filter((c) => c.isActive).sort(byOrder);
       const activeKeys = new Set(activeCats.map((c) => c.key));
       return {
         categories: activeCats,
-        subActivities: [...subs.values()].filter((s) => s.isActive && activeKeys.has(s.categoryKey)),
+        subActivities: [...subs.values()].filter((s) => s.isActive && activeKeys.has(s.categoryKey)).sort(byOrder),
+      };
+    },
+    // Same contract as the real repo (BR-256): every row, inactive included, categories and
+    // sub-activities each ordered by sortOrder then key (as listActiveTaxonomy).
+    async listAllTaxonomy() {
+      const byOrder = <T extends { sortOrder: number; key: string }>(a: T, b: T): number =>
+        a.sortOrder - b.sortOrder || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+      return {
+        categories: [...categories.values()].sort(byOrder).map((c) => ({ ...c })),
+        subActivities: [...subs.values()].sort(byOrder).map((s) => ({ ...s })),
       };
     },
     async isActiveSubActivityOfCategory(_db, categoryKey, subActivityKey) {
@@ -535,18 +571,49 @@ function createFakeRepo() {
     async findVisibleFarmerId(_db, _farmerScope, farmerId) {
       return farmerId;
     },
+    // BR-258: same contracts as the real repo.
+    async cropIdsBySubActivity(_db, subActivityKeys) {
+      const out = new Map<string, string[]>();
+      for (const key of subActivityKeys) {
+        const set = cropLinks.get(key);
+        if (set !== undefined && set.size > 0) out.set(key, [...set].sort());
+      }
+      return out;
+    },
+    async insertSubActivityCrops(_db, subActivityKey, cropIds) {
+      if (cropIds.length === 0) return; // same as the real repo
+      const set = cropLinks.get(subActivityKey) ?? new Set<string>();
+      for (const id of cropIds) set.add(id);
+      cropLinks.set(subActivityKey, set);
+    },
+    async replaceSubActivityCrops(_db, subActivityKey, cropIds) {
+      if (cropIds.length === 0) cropLinks.delete(subActivityKey);
+      else cropLinks.set(subActivityKey, new Set(cropIds));
+    },
+    async findLiveCropIds(_db, cropIds) {
+      return cropIds.filter((id) => liveCropMasters.has(id));
+    },
+    async isSubActivityAllowedForFarmCrop(_db, subActivityKey, farmCropId) {
+      const set = cropLinks.get(subActivityKey);
+      if (set === undefined || set.size === 0) return true;
+      const crop = crops.find((c) => c.id === farmCropId);
+      return crop !== undefined && set.has(crop.cropMasterId);
+    },
   };
 
-  return { repo, entries, calls, getWorkers: () => workers };
+  return { repo, entries, calls, getWorkers: () => workers, cropLinks, categories, subs };
 }
 
 /** A transaction client that records every SQL string sent through it. */
-function recordingTx(): Executor & { sql: string[] } {
+function recordingTx(): Executor & { sql: string[]; params: unknown[][] } {
   const sql: string[] = [];
+  const params: unknown[][] = [];
   return {
     sql,
-    query: (async (text: string) => {
+    params,
+    query: (async (text: string, values?: unknown[]) => {
       sql.push(text);
+      params.push(values ?? []);
       return { rows: [{ id: newId() }], rowCount: 1 };
     }) as unknown as Executor['query'],
   };
@@ -930,6 +997,519 @@ describe('farm diary — BR-45 admin-managed taxonomy', () => {
     expect(result.retiredActivities).toBe(result.items.filter((c) => !c.isActive).length);
     expect(result.counts.totalActivityTypes).toBe(result.totalActivityTypes);
     expect(result.items[0]).toHaveProperty('subActivityCount');
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-256 — admin list of the whole taxonomy, nested, inactive included
+// ---------------------------------------------------------------------------
+
+describe('farm diary — BR-256 admin taxonomy list', () => {
+  it('BR-256a: returns every category with its nested sub-activities, inactive ones included, ordered by sortOrder then key (the farmer taxonomy order)', async () => {
+    const { admin, service } = setup();
+    // Ties on sortOrder are broken by KEY, deliberately against the name order.
+    await admin.createCategory(adminScope, { key: 'zzz', name: 'Alpha', sortOrder: 2 }); // ties with sowing; name 'Alpha' would sort first, key 'zzz' sorts after
+    await admin.createSubActivity(adminScope, 'land_prep', { key: 'land_prep.aaa_mulch', name: 'Mulching', sortOrder: 2 }); // ties with levelling; name sorts after, key sorts first
+    await admin.updateSubActivity(adminScope, 'land_prep.levelling', { isActive: false });
+
+    const { categories } = await admin.listCategories(adminScope);
+    expect(categories.map((c) => c.key)).toEqual(['land_prep', 'sowing', 'zzz']);
+    const landPrep = categories[0]!;
+    expect(landPrep.subActivities.map((s) => [s.key, s.isActive])).toEqual([
+      ['land_prep.ploughing', true],
+      ['land_prep.aaa_mulch', true],
+      ['land_prep.levelling', false],
+    ]);
+
+    // The farmer's New Entry list shows the active rows in the same relative order.
+    const farmer = await service.getTaxonomy(farmerScope(FARMER_A));
+    expect(farmer.categories.map((c) => c.key)).toEqual(categories.filter((c) => c.isActive).map((c) => c.key));
+    expect(farmer.categories[0]!.subActivities.map((s) => s.key)).toEqual(
+      landPrep.subActivities.filter((s) => s.isActive).map((s) => s.key),
+    );
+    expect(landPrep.subActivities.every((s) => s.categoryKey === 'land_prep')).toBe(true);
+    expect(categories[1]!.subActivities.map((s) => s.key)).toEqual(['sowing.direct_seeding']);
+  });
+
+  it('BR-256b: a category with no sub-activities lists an empty array, not a missing key', async () => {
+    const { admin } = setup();
+    await admin.createCategory(adminScope, { key: 'livestock', name: 'Livestock', sortOrder: 9 });
+    const { categories } = await admin.listCategories(adminScope);
+    const livestock = categories.find((c) => c.key === 'livestock');
+    expect(livestock?.subActivities).toEqual([]);
+  });
+
+  it('BR-256c: a category and sub-activity created by the admin service appear at once in the admin list, and in the farmer taxonomy while active', async () => {
+    const { admin, service } = setup();
+    await admin.createCategory(adminScope, { key: 'livestock', name: 'Livestock', nameTa: 'கால்நடை', sortOrder: 9 });
+    await admin.createSubActivity(adminScope, 'livestock', { key: 'livestock.feeding', name: 'Feeding', sortOrder: 1 });
+
+    const adminList = await admin.listCategories(adminScope);
+    const adminCat = adminList.categories.find((c) => c.key === 'livestock');
+    expect(adminCat?.nameTa).toBe('கால்நடை');
+    expect(adminCat?.subActivities.map((s) => s.key)).toEqual(['livestock.feeding']);
+
+    const farmerList = await service.getTaxonomy(farmerScope(FARMER_A));
+    const farmerCat = farmerList.categories.find((c) => c.key === 'livestock');
+    expect(farmerCat?.subActivities.map((s) => s.key)).toEqual(['livestock.feeding']);
+  });
+
+  it('BR-256d: deactivated rows stay in the admin list with isActive=false and are absent from the farmer list', async () => {
+    const { admin, service } = setup();
+    await admin.updateSubActivity(adminScope, 'land_prep.levelling', { isActive: false });
+    await admin.updateCategory(adminScope, 'sowing', { isActive: false });
+
+    const { categories } = await admin.listCategories(adminScope);
+    expect(categories.find((c) => c.key === 'sowing')?.isActive).toBe(false);
+    expect(categories.find((c) => c.key === 'sowing')?.subActivities.map((s) => s.key)).toEqual(['sowing.direct_seeding']);
+    expect(categories.find((c) => c.key === 'land_prep')?.subActivities.find((s) => s.key === 'land_prep.levelling')?.isActive).toBe(false);
+
+    const farmer = await service.getTaxonomy(farmerScope(FARMER_A));
+    expect(farmer.categories.map((c) => c.key)).toEqual(['land_prep']);
+    expect(farmer.categories[0]!.subActivities.map((s) => s.key)).toEqual(['land_prep.ploughing']);
+  });
+
+  it('BR-256e: FARMER and CUSTOMER get 403 on GET /v1/admin/diary/categories before any handler runs; no token is 401', async () => {
+    const app = createApp();
+    const farmerToken = signAccessToken({ sub: newId(), roles: [{ code: RoleCode.FARMER }], customerId: null, farmerId: newId() });
+    const customerToken = signAccessToken({ sub: newId(), roles: [{ code: RoleCode.CUSTOMER }], customerId: newId(), farmerId: null });
+    for (const token of [farmerToken, customerToken]) {
+      const res = await request(app).get('/v1/admin/diary/categories').set('Authorization', `Bearer ${token}`);
+      expect(res.status).toBe(403);
+    }
+    expect((await request(app).get('/v1/admin/diary/categories')).status).toBe(401);
+    // The middleware layer, per role: the same permission the writes use (BR-45a).
+    for (const actor of [aFarmer(), anActor({ userId: newId(), roles: [{ code: RoleCode.CUSTOMER }], customerId: IDS.customer })]) {
+      expect((runPermission('admin.diary_taxonomy.manage', actor, 'GET') as AppError).status).toBe(403);
+    }
+  });
+
+  it('BR-256f: the response validates against the strict zod schema, with subActivities on every category', async () => {
+    const { admin } = setup();
+    await admin.createCategory(adminScope, { key: 'livestock', name: 'Livestock', sortOrder: 9 });
+    const result = await admin.listCategories(adminScope);
+    const strict = adminDiaryTaxonomyListSchema; // strict all the way down (see the schema)
+    const parsed = strict.safeParse({ categories: result.categories });
+    expect(parsed.success).toBe(true);
+    // Extra keys on a nested sub-activity are rejected.
+    const tampered = structuredClone(result.categories);
+    (tampered[0]!.subActivities[0] as Record<string, unknown>)['farmerId'] = 'x';
+    expect(strict.safeParse({ categories: tampered }).success).toBe(false);
+    // The pre-existing BR-146 summary fields are still served next to `categories`.
+    expect(adminDiaryCategoriesListResponse.safeParse(result).success).toBe(true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-258 — diary activities created in one admin operation, optionally linked to crops
+// ---------------------------------------------------------------------------
+
+describe('farm diary — BR-258 activities with optional crop links', () => {
+  const auditCount = (tx: { sql: string[] }): number => tx.sql.filter((q) => q.includes('INSERT INTO audit_log')).length;
+
+  it('BR-258a: a new category and two activities are created in one call, with slug keys, sort orders after the last and created=true', async () => {
+    const { admin, tx, txsOpened, categories, subs } = setup();
+    const result = await admin.createActivities(adminScope, {
+      category: { name: '  Pest   Control ', nameTa: 'பூச்சி கட்டுப்பாடு' },
+      activities: [{ name: 'Neem Spray' }, { name: 'Pheromone Traps', nameTa: 'பொறிகள்' }],
+      cropIds: [],
+    });
+    expect(result.category).toEqual({
+      key: 'pest_control',
+      name: 'Pest Control',
+      nameTa: 'பூச்சி கட்டுப்பாடு',
+      iconKey: null,
+      sortOrder: 3, // after sowing (2)
+      isActive: true,
+      created: true,
+    });
+    expect(result.activities).toEqual([
+      { key: 'pest_control.neem_spray', categoryKey: 'pest_control', name: 'Neem Spray', nameTa: null, sortOrder: 1, isActive: true, cropIds: [] },
+      { key: 'pest_control.pheromone_traps', categoryKey: 'pest_control', name: 'Pheromone Traps', nameTa: 'பொறிகள்', sortOrder: 2, isActive: true, cropIds: [] },
+    ]);
+    expect(categories.has('pest_control')).toBe(true);
+    expect(subs.has('pest_control.pheromone_traps')).toBe(true);
+    expect(createDiaryActivitiesResponse.safeParse(result).success).toBe(true);
+    // One transaction; one audit row for the category and one per activity, on that client (BR-258g).
+    expect(txsOpened).toHaveLength(1);
+    expect(auditCount(tx)).toBe(3);
+  });
+
+  it('BR-258a: a name whose slug collides with a different category\'s key gets a unique key', async () => {
+    const { admin } = setup();
+    const result = await admin.createActivities(adminScope, {
+      category: { name: 'Land-Prep' }, // slug land_prep is taken by "Land Preparation"
+      activities: [{ name: 'Stone picking' }],
+      cropIds: [],
+    });
+    expect(result.category).toMatchObject({ key: 'land_prep_2', name: 'Land-Prep', created: true });
+    expect(result.activities[0]!.key).toBe('land_prep_2.stone_picking');
+  });
+
+  it('BR-258b: an existing category is reused by case- and space-insensitive name, and by key, with created=false', async () => {
+    const { admin, tx, categories } = setup();
+    const byName = await admin.createActivities(adminScope, {
+      category: { name: '  land   PREPARATION ' },
+      activities: [{ name: 'Mulching' }],
+      cropIds: [],
+    });
+    expect(byName.category).toEqual({ key: 'land_prep', name: 'Land Preparation', nameTa: null, iconKey: null, sortOrder: 1, isActive: true, created: false });
+    expect(byName.activities).toEqual([
+      { key: 'land_prep.mulching', categoryKey: 'land_prep', name: 'Mulching', nameTa: null, sortOrder: 3, isActive: true, cropIds: [] },
+    ]);
+    expect(auditCount(tx)).toBe(1); // only the activity: no category row was created
+
+    const byKey = await admin.createActivities(adminScope, {
+      category: { key: 'sowing', name: 'ignored when key is given' },
+      activities: [{ name: 'Transplanting' }],
+      cropIds: [],
+    });
+    expect(byKey.category).toMatchObject({ key: 'sowing', name: 'Sowing / Planting', created: false });
+    expect(byKey.activities[0]).toMatchObject({ key: 'sowing.transplanting', sortOrder: 2 });
+    expect(categories.size).toBe(2);
+  });
+
+  it('BR-258b: an unknown category key is 422 naming body.category.key and saves nothing', async () => {
+    const { admin, tx, categories, subs } = setup();
+    const error = await errorOf(
+      admin.createActivities(adminScope, { category: { key: 'no_such', name: 'X' }, activities: [{ name: 'Y' }], cropIds: [] }),
+    );
+    expect(error.code).toBe('VALIDATION_FAILED');
+    expect(error.status).toBe(422);
+    expect(error.errors).toHaveProperty(['body.category.key']);
+    expect(categories.size).toBe(2);
+    expect(subs.size).toBe(3);
+    expect(auditCount(tx)).toBe(0);
+  });
+
+  it('BR-258c: a duplicate activity (existing key, existing name in any case, or a repeat in the request) is 409 CONFLICT and saves nothing, not even a new category', async () => {
+    const { admin, tx, categories, subs } = setup();
+    // An existing sub-activity whose key is not the slug of its name, so the NAME check is what catches it.
+    await admin.createSubActivity(adminScope, 'sowing', { key: 'sowing.custom_bc', name: 'Broadcasting', sortOrder: 5 });
+    const auditBefore = auditCount(tx);
+    const subsBefore = subs.size;
+
+    const cases = [
+      { category: { name: 'Land Preparation' }, activities: [{ name: 'Mulching' }, { name: 'ploughing' }] }, // existing key land_prep.ploughing
+      { category: { key: 'sowing', name: 'Sowing' }, activities: [{ name: ' BROADCASTING ' }] }, // existing name, different key
+      { category: { name: 'Brand New Type' }, activities: [{ name: 'Weeding' }, { name: 'weeding' }] }, // repeat in the request
+    ];
+    for (const body of cases) {
+      const error = await errorOf(admin.createActivities(adminScope, { ...body, cropIds: [CM_CARROT] }));
+      expect(error.code).toBe('CONFLICT');
+      expect(error.status).toBe(409);
+    }
+    expect(categories.has('brand_new_type')).toBe(false);
+    expect(categories.size).toBe(2);
+    expect(subs.size).toBe(subsBefore);
+    expect(subs.has('land_prep.mulching')).toBe(false);
+    expect(auditCount(tx)).toBe(auditBefore);
+  });
+
+  it('BR-258d: crop links are stored for every activity and returned as cropIds; duplicates collapse', async () => {
+    const { admin, cropLinks } = setup();
+    const result = await admin.createActivities(adminScope, {
+      category: { name: 'Pest Control' },
+      activities: [{ name: 'Neem Spray' }, { name: 'Sticky Traps' }],
+      cropIds: [CM_CABBAGE, CM_CARROT, CM_CABBAGE],
+    });
+    const expected = [CM_CARROT, CM_CABBAGE].sort();
+    expect(result.activities.map((a) => a.cropIds)).toEqual([expected, expected]);
+    expect([...(cropLinks.get('pest_control.neem_spray') ?? [])].sort()).toEqual(expected);
+    expect([...(cropLinks.get('pest_control.sticky_traps') ?? [])].sort()).toEqual(expected);
+  });
+
+  it('BR-258d: an unknown or deleted crop id is 422 naming body.cropIds and saves nothing', async () => {
+    const { admin, tx, categories, subs, cropLinks } = setup();
+    for (const bad of [newId(), CM_DELETED]) {
+      const error = await errorOf(
+        admin.createActivities(adminScope, { category: { name: 'Pest Control' }, activities: [{ name: 'Neem Spray' }], cropIds: [CM_CARROT, bad] }),
+      );
+      expect(error.code).toBe('VALIDATION_FAILED');
+      expect(error.errors).toHaveProperty(['body.cropIds']);
+    }
+    expect(categories.has('pest_control')).toBe(false);
+    expect(subs.size).toBe(3);
+    expect(cropLinks.size).toBe(0);
+    expect(auditCount(tx)).toBe(0);
+  });
+
+  it('BR-258e: the admin list and the farmer taxonomy carry cropIds on every sub-activity; an unlinked one has []', async () => {
+    const { admin, service } = setup();
+    await admin.createActivities(adminScope, { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Mulching' }], cropIds: [CM_BEANS] });
+
+    const adminCat = (await admin.listCategories(adminScope)).categories.find((c) => c.key === 'land_prep')!;
+    expect(adminCat.subActivities.map((s) => [s.key, s.cropIds])).toEqual([
+      ['land_prep.ploughing', []],
+      ['land_prep.levelling', []],
+      ['land_prep.mulching', [CM_BEANS]],
+    ]);
+    expect(adminDiaryTaxonomyListSchema.safeParse({ categories: (await admin.listCategories(adminScope)).categories }).success).toBe(true);
+
+    const farmerCat = (await service.getTaxonomy(farmerScope(FARMER_A))).categories.find((c) => c.key === 'land_prep')!;
+    expect(farmerCat.subActivities.map((s) => [s.key, s.cropIds])).toEqual([
+      ['land_prep.ploughing', []],
+      ['land_prep.levelling', []],
+      ['land_prep.mulching', [CM_BEANS]],
+    ]);
+  });
+
+  it('BR-258f: a linked activity is rejected for another crop (422 naming subActivityKey) and accepted for its crop; an unlinked one is accepted for every crop', async () => {
+    const { admin, service, entries } = setup();
+    await admin.createActivities(adminScope, { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Mulching' }], cropIds: [CM_BEANS] });
+    const createScope = farmerScope(FARMER_A, 'farmer.diary.create_own');
+
+    // PLOT_A grows carrot: the beans-only activity is refused, nothing is written.
+    const error = await errorOf(service.createEntry(createScope, validBody({ plotId: PLOT_A, subActivityKey: 'land_prep.mulching' })));
+    expect(error.code).toBe('VALIDATION_FAILED');
+    expect(error.status).toBe(422);
+    expect(error.errors).toHaveProperty(['body.subActivityKey']);
+    expect(entries.size).toBe(0);
+
+    // The greenhouse grows beans: accepted.
+    const ok = await service.createEntry(createScope, validBody({ plotId: PLOT_GREENHOUSE, subActivityKey: 'land_prep.mulching' }));
+    expect(ok.farmCropId).toBe(CROP_A_GREENHOUSE);
+
+    // Unlinked activity: every crop.
+    for (const plotId of [PLOT_A, PLOT_GREENHOUSE]) {
+      await service.createEntry(createScope, validBody({ plotId, subActivityKey: 'land_prep.ploughing' }));
+    }
+    expect(entries.size).toBe(3);
+
+    // Editing an entry onto a linked activity its crop is not allowed is refused the same way.
+    const carrotEntry = await service.createEntry(createScope, validBody({ plotId: PLOT_A, subActivityKey: 'land_prep.levelling' }));
+    const editError = await errorOf(
+      service.updateEntry(farmerScope(FARMER_A, 'farmer.diary.edit_own'), carrotEntry.id, { subActivityKey: 'land_prep.mulching' }),
+    );
+    expect(editError.code).toBe('VALIDATION_FAILED');
+    expect((await service.getEntry(farmerScope(FARMER_A), carrotEntry.id)).subActivityKey).toBe('land_prep.levelling');
+  });
+
+  it('BR-258f: an admin entry on a farmer\'s behalf gets the same check', async () => {
+    const fake = setup();
+    await fake.admin.createActivities(adminScope, { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Mulching' }], cropIds: [CM_BEANS] });
+    const onBehalf = createAdminFarmerDiaryService({ repo: fake.repo, db: noopDb, runTx: async (fn) => fn(fake.tx) });
+    const adminFarmScope = aScope({ level: ScopeLevel.ALL, permission: 'farmer.farm_records.manage', roleCode: RoleCode.SUPER_ADMIN, userId: IDS.userSuperAdmin });
+    const error = await errorOf(onBehalf.createEntry(adminFarmScope, FARMER_A, validBody({ plotId: PLOT_A, subActivityKey: 'land_prep.mulching' })));
+    expect(error.code).toBe('VALIDATION_FAILED');
+    expect(error.errors).toHaveProperty(['body.subActivityKey']);
+    const ok = await onBehalf.createEntry(adminFarmScope, FARMER_A, validBody({ plotId: PLOT_GREENHOUSE, subActivityKey: 'land_prep.mulching' }));
+    expect(ok.addedOnBehalf).toBe(true);
+  });
+
+  it('BR-258g: a failed create writes no audit row; a successful one writes all of them on the one transaction client', async () => {
+    const { admin, tx, txsOpened } = setup();
+    await errorOf(admin.createActivities(adminScope, { category: { name: 'New' }, activities: [{ name: 'A' }, { name: 'a' }], cropIds: [] }));
+    expect(auditCount(tx)).toBe(0);
+    await admin.createActivities(adminScope, { category: { name: 'New' }, activities: [{ name: 'A' }, { name: 'B' }], cropIds: [CM_CARROT] });
+    expect(auditCount(tx)).toBe(3);
+    expect(txsOpened.every((t) => t === tx)).toBe(true);
+  });
+
+  it('BR-258h: FARMER and CUSTOMER get 403 on POST /v1/admin/diary/activities, no token is 401; only Super and Tohfa admins hold the permission', async () => {
+    const app = createApp();
+    const farmerToken = signAccessToken({ sub: newId(), roles: [{ code: RoleCode.FARMER }], customerId: null, farmerId: newId() });
+    const customerToken = signAccessToken({ sub: newId(), roles: [{ code: RoleCode.CUSTOMER }], customerId: newId(), farmerId: null });
+    const body = { category: { name: 'X' }, activities: [{ name: 'Y' }] };
+    for (const token of [farmerToken, customerToken]) {
+      const res = await request(app).post('/v1/admin/diary/activities').set('Authorization', `Bearer ${token}`).send(body);
+      expect(res.status).toBe(403);
+    }
+    expect((await request(app).post('/v1/admin/diary/activities').send(body)).status).toBe(401);
+    for (const role of [RoleCode.FARMER_ADMIN, RoleCode.MAIN_WH_ADMIN, RoleCode.SUB_WH_ADMIN]) {
+      expect((runPermission('admin.diary_taxonomy.manage', anActor({ roles: [{ code: role }] }), 'POST') as AppError).status).toBe(403);
+    }
+    for (const role of [RoleCode.SUPER_ADMIN, RoleCode.TOHFA_ADMIN]) {
+      expect(runPermission('admin.diary_taxonomy.manage', anActor({ roles: [{ code: role }] }), 'POST')).toBeUndefined();
+    }
+  });
+
+  it('BR-258i: the farmer taxonomy exposes exactly the old fields plus cropIds, nothing else', async () => {
+    const { admin, service } = setup();
+    await admin.createActivities(adminScope, { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Mulching' }], cropIds: [CM_BEANS] });
+    const taxonomy = await service.getTaxonomy(farmerScope(FARMER_A));
+    expect(Object.keys(taxonomy).sort()).toEqual(['categories']);
+    for (const category of taxonomy.categories) {
+      expect(Object.keys(category).sort()).toEqual(['iconKey', 'isActive', 'key', 'name', 'nameTa', 'sortOrder', 'subActivities']);
+      for (const sub of category.subActivities) {
+        expect(Object.keys(sub).sort()).toEqual(['categoryKey', 'cropIds', 'isActive', 'key', 'name', 'nameTa', 'sortOrder']);
+      }
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // BR-258 extension: an admin EDITS an activity's crop links
+  // -------------------------------------------------------------------------
+
+  const auditRows = (tx: { sql: string[]; params: unknown[][] }): Array<{ action: string; before: unknown; after: unknown; changed: unknown }> =>
+    tx.sql.flatMap((q, i) =>
+      q.includes('INSERT INTO audit_log')
+        ? [
+            {
+              action: tx.params[i]![3] as string,
+              before: tx.params[i]![8] === null ? null : JSON.parse(tx.params[i]![8] as string),
+              after: tx.params[i]![9] === null ? null : JSON.parse(tx.params[i]![9] as string),
+              changed: tx.params[i]![10],
+            },
+          ]
+        : [],
+    );
+
+  it('BR-258j: PATCH with cropIds REPLACES the linked crop set; [] makes the activity available for every crop; the response and the audit row carry cropIds', async () => {
+    const { admin, tx, cropLinks } = setup();
+    await admin.createActivities(adminScope, { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Mulching' }], cropIds: [CM_BEANS] });
+    const key = 'land_prep.mulching';
+
+    const replaced = await admin.updateSubActivity(adminScope, key, { cropIds: [CM_CARROT, CM_CABBAGE, CM_CARROT] });
+    expect(replaced.cropIds).toEqual([CM_CARROT, CM_CABBAGE].sort());
+    expect([...(cropLinks.get(key) ?? [])].sort()).toEqual([CM_CARROT, CM_CABBAGE].sort()); // CM_BEANS is gone
+    expect(diaryTaxonomySubActivityResponse.safeParse(replaced).success).toBe(true);
+
+    // One audit row for the update, with before/after crop ids (after the 3 creation rows).
+    const audit = auditRows(tx).filter((a) => a.action === 'diary_taxonomy.sub_activity.update');
+    expect(audit).toHaveLength(1);
+    expect((audit[0]!.before as { cropIds: string[] }).cropIds).toEqual([CM_BEANS]);
+    expect((audit[0]!.after as { cropIds: string[] }).cropIds).toEqual([CM_CARROT, CM_CABBAGE].sort());
+    expect(audit[0]!.changed).toEqual(['cropIds']);
+
+    // Name-only edit leaves the links alone and still reports them.
+    const renamed = await admin.updateSubActivity(adminScope, key, { name: 'Mulch laying' });
+    expect(renamed.name).toBe('Mulch laying');
+    expect(renamed.cropIds).toEqual([CM_CARROT, CM_CABBAGE].sort());
+
+    // Name and links in one call.
+    const both = await admin.updateSubActivity(adminScope, key, { name: 'Mulching', cropIds: [CM_BEANS] });
+    expect(both).toMatchObject({ name: 'Mulching', cropIds: [CM_BEANS] });
+
+    // [] clears: available for all crops.
+    const cleared = await admin.updateSubActivity(adminScope, key, { cropIds: [] });
+    expect(cleared.cropIds).toEqual([]);
+    expect(cropLinks.has(key)).toBe(false);
+
+    // A cropIds-only patch is a valid patch (the "at least one field" rule counts it).
+    expect(updateDiarySubActivityBody.safeParse({ cropIds: [] }).success).toBe(true);
+  });
+
+  it('BR-258j: an unknown or deleted crop id on PATCH is 422 naming body.cropIds; nothing (name, links, audit) is changed', async () => {
+    const { admin, tx, subs, cropLinks } = setup();
+    await admin.createActivities(adminScope, { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Mulching' }], cropIds: [CM_BEANS] });
+    const key = 'land_prep.mulching';
+    const auditBefore = auditRows(tx).length;
+    for (const bad of [newId(), CM_DELETED]) {
+      const error = await errorOf(admin.updateSubActivity(adminScope, key, { name: 'Renamed', cropIds: [CM_CARROT, bad] }));
+      expect(error.code).toBe('VALIDATION_FAILED');
+      expect(error.status).toBe(422);
+      expect(error.errors).toHaveProperty(['body.cropIds']);
+    }
+    expect(subs.get(key)!.name).toBe('Mulching');
+    expect([...(cropLinks.get(key) ?? [])]).toEqual([CM_BEANS]);
+    expect(auditRows(tx)).toHaveLength(auditBefore);
+    // An unknown activity is still 404, not a crop error.
+    expect((await errorOf(admin.updateSubActivity(adminScope, 'land_prep.nope', { cropIds: [CM_CARROT] }))).status).toBe(404);
+  });
+
+  it('BR-258k: POST .../sub-activities accepts optional cropIds, links them in the same transaction, and returns cropIds ([] when omitted)', async () => {
+    const { admin, tx, txsOpened, cropLinks } = setup();
+    const linked = await admin.createSubActivity(adminScope, 'land_prep', {
+      key: 'land_prep.mulching',
+      name: 'Mulching',
+      sortOrder: 3,
+      cropIds: [CM_BEANS, CM_CARROT, CM_BEANS],
+    });
+    expect(linked).toEqual({
+      key: 'land_prep.mulching',
+      categoryKey: 'land_prep',
+      name: 'Mulching',
+      nameTa: null,
+      sortOrder: 3,
+      isActive: true,
+      cropIds: [CM_CARROT, CM_BEANS].sort(),
+    });
+    expect([...(cropLinks.get('land_prep.mulching') ?? [])].sort()).toEqual([CM_CARROT, CM_BEANS].sort());
+    expect(txsOpened).toHaveLength(1);
+    const audit = auditRows(tx);
+    expect(audit).toHaveLength(1);
+    expect((audit[0]!.after as { cropIds: string[] }).cropIds).toEqual([CM_CARROT, CM_BEANS].sort());
+
+    const open = await admin.createSubActivity(adminScope, 'land_prep', { key: 'land_prep.weeding', name: 'Weeding', sortOrder: 4 });
+    expect(open.cropIds).toEqual([]);
+    expect(cropLinks.has('land_prep.weeding')).toBe(false);
+  });
+
+  it('BR-258k: an unknown or deleted crop id on POST .../sub-activities is 422 naming body.cropIds and creates nothing', async () => {
+    const { admin, tx, subs, cropLinks } = setup();
+    for (const bad of [newId(), CM_DELETED]) {
+      const error = await errorOf(
+        admin.createSubActivity(adminScope, 'land_prep', { key: 'land_prep.mulching', name: 'Mulching', sortOrder: 3, cropIds: [CM_CARROT, bad] }),
+      );
+      expect(error.code).toBe('VALIDATION_FAILED');
+      expect(error.status).toBe(422);
+      expect(error.errors).toHaveProperty(['body.cropIds']);
+    }
+    expect(subs.has('land_prep.mulching')).toBe(false);
+    expect(cropLinks.size).toBe(0);
+    expect(auditRows(tx)).toHaveLength(0);
+  });
+
+  it('BR-258l: changing an activity\'s cropIds changes what a farmer entry is allowed (422 before, accepted after, and back)', async () => {
+    const { admin, service, entries } = setup();
+    const createScope = farmerScope(FARMER_A, 'farmer.diary.create_own');
+    const key = 'land_prep.ploughing'; // seeded, unlinked: PLOT_A (carrot) and the greenhouse (beans) both accept it
+    expect((await service.createEntry(createScope, validBody({ plotId: PLOT_A, subActivityKey: key }))).farmCropId).toBe(CROP_A);
+
+    // Limit it to beans: the carrot plot is now refused (422), the beans plot still accepted.
+    await admin.updateSubActivity(adminScope, key, { cropIds: [CM_BEANS] });
+    const refused = await errorOf(service.createEntry(createScope, validBody({ plotId: PLOT_A, subActivityKey: key })));
+    expect(refused.code).toBe('VALIDATION_FAILED');
+    expect(refused.status).toBe(422);
+    expect(refused.errors).toHaveProperty(['body.subActivityKey']);
+    await service.createEntry(createScope, validBody({ plotId: PLOT_GREENHOUSE, subActivityKey: key }));
+
+    // Editing an existing carrot entry onto it is refused too.
+    const carrotEntry = await service.createEntry(createScope, validBody({ plotId: PLOT_A, subActivityKey: 'land_prep.levelling' }));
+    expect(
+      (await errorOf(service.updateEntry(farmerScope(FARMER_A, 'farmer.diary.edit_own'), carrotEntry.id, { subActivityKey: key }))).code,
+    ).toBe('VALIDATION_FAILED');
+
+    // Re-link it to carrot instead: the carrot plot is accepted, the beans plot refused.
+    await admin.updateSubActivity(adminScope, key, { cropIds: [CM_CARROT] });
+    await service.createEntry(createScope, validBody({ plotId: PLOT_A, subActivityKey: key }));
+    expect((await errorOf(service.createEntry(createScope, validBody({ plotId: PLOT_GREENHOUSE, subActivityKey: key })))).status).toBe(422);
+
+    // Clear the links: every crop again.
+    await admin.updateSubActivity(adminScope, key, { cropIds: [] });
+    await service.createEntry(createScope, validBody({ plotId: PLOT_GREENHOUSE, subActivityKey: key }));
+    expect(entries.size).toBe(5);
+  });
+
+  it('BR-258j/k: cropIds on the sub-activity bodies is a bounded, strict uuid array', () => {
+    const base = { key: 'land_prep.mulching', name: 'Mulching', sortOrder: 3 };
+    expect(createDiarySubActivityBody.safeParse(base).success).toBe(true);
+    expect(createDiarySubActivityBody.safeParse({ ...base, cropIds: [] }).success).toBe(true);
+    expect(createDiarySubActivityBody.safeParse({ ...base, cropIds: [newId()] }).success).toBe(true);
+    for (const cropIds of [['nope'], Array.from({ length: 51 }, () => newId()), 'x', [null]]) {
+      expect(createDiarySubActivityBody.safeParse({ ...base, cropIds }).success).toBe(false);
+      expect(updateDiarySubActivityBody.safeParse({ cropIds }).success).toBe(false);
+    }
+    expect(updateDiarySubActivityBody.safeParse({}).success).toBe(false);
+  });
+
+  it('BR-258: the request schema is strict and bounded', () => {
+    const ok = { category: { name: 'Pest Control' }, activities: [{ name: 'Neem Spray' }] };
+    expect(createDiaryActivitiesBody.parse(ok).cropIds).toEqual([]);
+    const bad: unknown[] = [
+      { ...ok, extra: 1 },
+      { ...ok, category: { name: 'x', iconKey: 'bug' } },
+      { ...ok, activities: [] },
+      { ...ok, activities: Array.from({ length: 21 }, (_, i) => ({ name: `a${i}` })) },
+      { ...ok, activities: [{ name: 'a', key: 'x.a' }] },
+      { ...ok, activities: [{ name: '   ' }] },
+      { ...ok, category: { name: 'x'.repeat(121) } },
+      { ...ok, cropIds: ['not-a-uuid'] },
+      { ...ok, cropIds: Array.from({ length: 51 }, () => newId()) },
+      { activities: ok.activities },
+    ];
+    for (const body of bad) expect(createDiaryActivitiesBody.safeParse(body).success).toBe(false);
   });
 });
 

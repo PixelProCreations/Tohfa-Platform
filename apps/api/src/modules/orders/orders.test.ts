@@ -440,7 +440,7 @@ describeIfDatabase('Orders Integration Tests (BR-17, BR-21, BR-15, BR-22)', () =
         fulfillmentType: 'PICKUP',
         warehouseId,
         paymentMethod: 'WALLET',
-      }),
+      }, `chk-fault-${newId()}`),
     ).rejects.toThrow('FAULT_INJECTION_MID_TRANSACTION_FAILURE');
 
     // Assert: wallet balance is unchanged
@@ -482,6 +482,7 @@ describeIfDatabase('Orders Integration Tests (BR-17, BR-21, BR-15, BR-22)', () =
     const deliveryCheckoutRes = await request(app)
       .post('/v1/orders')
       .set('Authorization', `Bearer ${customerToken2}`)
+      .set('idempotency-key', `chk-delivery-${newId()}`)
       .send({
         fulfillmentType: 'HOME_DELIVERY',
         warehouseId,

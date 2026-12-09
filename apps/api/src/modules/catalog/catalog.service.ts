@@ -19,6 +19,7 @@ import type {
   SearchCatalogQuery,
 } from './catalog.schema.js';
 import { productImageUrl } from './catalog.image.js';
+import { signCropImage as defaultCropImageSigner, type CropImageSigner } from '../crops/cropImage.js';
 import { homeContentRepo, type HomeContentSource } from '../home-content/home-content.repo.js';
 import { bannerDeeplink } from '../home-content/home-content.service.js';
 
@@ -27,7 +28,7 @@ import { bannerDeeplink } from '../home-content/home-content.service.js';
  * Positively constructs every Product with exactly the permitted allow-list fields.
  * NO object spread (...row), NO key deletion (delete row.x).
  */
-export function serializeProduct(row: RawCatalogProductRow): ProductView {
+export function serializeProduct(row: RawCatalogProductRow, imageUrl: string | null = null): ProductView {
   const photos = row.photo_url
     ? [row.photo_url]
     : [productImageUrl(row.icon_key, row.crop_id)];
@@ -62,6 +63,8 @@ export function serializeProduct(row: RawCatalogProductRow): ProductView {
     isUnsalable: row.is_unsalable ?? false,
     ratingAverage: row.rating_average == null ? null : Number(row.rating_average),
     ratingCount: row.rating_count ?? 0,
+    // BR-263: the signed URL the service minted from crop_image_key; never the key itself.
+    imageUrl,
   };
 }
 
@@ -114,7 +117,17 @@ export class CatalogService {
   constructor(
     private readonly repo: CatalogRepo = catalogRepo,
     private readonly homeContent?: HomeContentSource,
+    private readonly signCropImage: CropImageSigner = defaultCropImageSigner,
   ) {}
+
+  /** BR-16 serializer + BR-263 signed crop image, for one row. */
+  private async serialize(row: RawCatalogProductRow): Promise<ProductView> {
+    return serializeProduct(row, await this.signCropImage(row.crop_image_key));
+  }
+
+  private serializeAll(rows: RawCatalogProductRow[]): Promise<ProductView[]> {
+    return Promise.all(rows.map((row) => this.serialize(row)));
+  }
 
   /** BR-152: live admin banners, or the static placeholders when none is live. */
   private async heroBanners(db: Executor): Promise<HeroBannerView[]> {
@@ -139,12 +152,12 @@ export class CatalogService {
           sort: 'NAME_ASC',
           ...(warehouseId !== undefined ? { warehouseId } : {}),
         });
-        items = res.items.slice(0, s.max_items).map(serializeProduct);
+        items = await this.serializeAll(res.items.slice(0, s.max_items));
       } else {
         for (const id of s.product_ids) {
           if (items.length >= s.max_items) break;
           const row = await this.repo.getProductById(db, id);
-          if (row !== null) items.push(serializeProduct(row));
+          if (row !== null) items.push(await this.serialize(row));
         }
       }
       if (items.length > 0) out.push({ id: s.id, title: s.title, subtitle: s.subtitle, items });
@@ -158,7 +171,7 @@ export class CatalogService {
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
     const { items, nextCursor, hasMore } = await this.repo.listProducts(db, filters);
     return {
-      items: items.map(serializeProduct),
+      items: await this.serializeAll(items),
       page: {
         nextCursor,
         hasMore,
@@ -175,7 +188,7 @@ export class CatalogService {
     }
     // BR-202: every sellable grade; a repo without the method (test fakes) yields the one row.
     const grades = this.repo.listProductGrades ? await this.repo.listProductGrades(db, id) : [row];
-    return { ...serializeProduct(row), variants: serializeVariants(grades.length > 0 ? grades : [row]) };
+    return { ...(await this.serialize(row)), variants: serializeVariants(grades.length > 0 ? grades : [row]) };
   }
 
   async searchCatalog(
@@ -184,7 +197,7 @@ export class CatalogService {
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
     const { items, nextCursor, hasMore } = await this.repo.searchProducts(db, filters);
     return {
-      items: items.map(serializeProduct),
+      items: await this.serializeAll(items),
       page: {
         nextCursor,
         hasMore,
@@ -216,7 +229,7 @@ export class CatalogService {
       heroBanners,
       sections,
       categories,
-      featured: featuredRows.map(serializeProduct),
+      featured: await this.serializeAll(featuredRows),
       nearestWarehouseId: warehouseId ?? null,
     };
   }

@@ -106,6 +106,35 @@ describeIfScratch('demo seed reconciliation: ledgers, money and BR-16 across sta
     for (const r of rows.rows) expect(r.balance, `wallet ${r.id} (${r.owner_type}) balance = ledger`).toBe(r.ledger);
   });
 
+  it('BR-253: every listing\'s crop is grown by its farmer (a live GROWING or HARVESTED planting on the farmer\'s own plot)', async () => {
+    const rows = await inSnapshot((db) =>
+      db.query<{ listing_number: string; farmer: string; crop: string; grown: boolean }>(
+        `SELECT l.listing_number, u.full_name AS farmer, cm.slug AS crop,
+                EXISTS (
+                  SELECT 1
+                    FROM farm_crops fc
+                    JOIN plots p ON p.id = fc.plot_id
+                    JOIN farms f ON f.id = p.farm_id
+                   WHERE f.farmer_id = l.farmer_id
+                     AND fc.crop_id = l.crop_id
+                     AND fc.status IN ('GROWING', 'HARVESTED')
+                     AND fc.deleted_at IS NULL AND p.deleted_at IS NULL AND f.deleted_at IS NULL
+                ) AS grown
+           FROM produce_listings l
+           JOIN farmers fr ON fr.id = l.farmer_id
+           JOIN users u ON u.id = fr.user_id
+           JOIN crop_master cm ON cm.id = l.crop_id
+          WHERE u.email LIKE '%@tohfa.demo' AND l.deleted_at IS NULL
+       ORDER BY l.listing_number`,
+      ),
+    );
+    // Positive control: stage B lists produce for every demo farmer.
+    expect(rows.rows.length).toBeGreaterThan(0);
+    const notGrown = rows.rows.filter((r) => !r.grown);
+    record('0 listings', 'demo listings whose crop the farmer does not grow', String(notGrown.length), '0');
+    expect(notGrown.map((r) => `${r.listing_number} ${r.farmer} ${r.crop}`)).toEqual([]);
+  });
+
   it('ledger: every inventory batch qty_available equals the sum of its stock_ledger qty_delta (all batches)', async () => {
     const rows = await inSnapshot((db) =>
       db.query<{ batch_code: string; available: string; ledger: string; rows: number }>(

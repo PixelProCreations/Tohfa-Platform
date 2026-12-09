@@ -209,12 +209,19 @@ export const updateDiaryCategoryBody = z
   .refine((body) => Object.keys(body).length > 0, { message: 'At least one field must be supplied' });
 export type UpdateDiaryCategoryBody = z.infer<typeof updateDiaryCategoryBody>;
 
+/**
+ * BR-258: the crop types an activity is limited to. On create, omitted = `[]` = available for
+ * every crop. On update, omitted = leave the links alone; present = REPLACE them (`[]` clears).
+ */
+const diaryCropIds = z.array(z.string().uuid('cropIds must be UUIDs')).max(50);
+
 export const createDiarySubActivityBody = z
   .object({
     key: taxonomyKey,
     name: z.string().trim().min(1).max(120),
     nameTa: z.string().trim().min(1).max(120).optional(),
     sortOrder: z.number().int().min(0).max(32767),
+    cropIds: diaryCropIds.optional(),
   })
   .strict();
 export type CreateDiarySubActivityBody = z.infer<typeof createDiarySubActivityBody>;
@@ -225,10 +232,44 @@ export const updateDiarySubActivityBody = z
     nameTa: z.string().trim().min(1).max(120).nullable().optional(),
     sortOrder: z.number().int().min(0).max(32767).optional(),
     isActive: z.boolean().optional(),
+    cropIds: diaryCropIds.optional(),
   })
   .strict()
   .refine((body) => Object.keys(body).length > 0, { message: 'At least one field must be supplied' });
 export type UpdateDiarySubActivityBody = z.infer<typeof updateDiarySubActivityBody>;
+
+/**
+ * POST /v1/admin/diary/activities (BR-258): a category and its activities in one operation.
+ *
+ * No `key` or `sortOrder` on the activities and no `iconKey`/`sortOrder` on the category: the
+ * service derives keys from the names and places new rows after the last existing one. The
+ * category `key`, when given, names an EXISTING category to add to (it is never a new key).
+ * `cropIds` is the same crop set for every activity in the request; `[]` = available for all crops.
+ */
+export const createDiaryActivitiesBody = z
+  .object({
+    category: z
+      .object({
+        name: z.string().trim().min(1).max(120),
+        nameTa: z.string().trim().min(1).max(120).optional(),
+        key: taxonomyKey.optional(),
+      })
+      .strict(),
+    activities: z
+      .array(
+        z
+          .object({
+            name: z.string().trim().min(1).max(120),
+            nameTa: z.string().trim().min(1).max(120).optional(),
+          })
+          .strict(),
+      )
+      .min(1)
+      .max(20),
+    cropIds: z.array(z.string().uuid('cropIds must be UUIDs')).max(50).default([]),
+  })
+  .strict();
+export type CreateDiaryActivitiesBody = z.infer<typeof createDiaryActivitiesBody>;
 
 // ---------------------------------------------------------------------------
 // Responses — keep aligned with docs/openapi.yaml
@@ -258,6 +299,15 @@ export const diarySubActivityResponse = z.object({
 });
 export type DiarySubActivityResponse = z.infer<typeof diarySubActivityResponse>;
 
+/**
+ * BR-258: a sub-activity as the taxonomy lists show it — the BR-45 shape plus the crop types it
+ * is limited to. `cropIds: []` means available for every crop.
+ */
+export const diaryTaxonomySubActivityResponse = diarySubActivityResponse.extend({
+  cropIds: z.array(z.string().uuid()),
+});
+export type DiaryTaxonomySubActivityResponse = z.infer<typeof diaryTaxonomySubActivityResponse>;
+
 export const diaryCategoryResponse = z.object({
   key: z.string(),
   name: z.string(),
@@ -281,7 +331,22 @@ export const adminDiaryCategoriesCounts = z.object({
 });
 export type AdminDiaryCategoriesCounts = z.infer<typeof adminDiaryCategoriesCounts>;
 
-export const adminDiaryCategoriesListResponse = z.object({
+/**
+ * BR-256: the whole taxonomy for the admin screen — every category (inactive
+ * included) with its nested sub-activities. Strict all the way down so a field
+ * added to an internal row cannot reach the wire unreviewed.
+ */
+export const adminDiaryTaxonomyListSchema = z
+  .object({
+    categories: z.array(
+      diaryCategoryResponse.extend({ subActivities: z.array(diaryTaxonomySubActivityResponse.strict()) }).strict(),
+    ),
+  })
+  .strict();
+export type AdminDiaryTaxonomyList = z.infer<typeof adminDiaryTaxonomyListSchema>;
+
+/** BR-146: the flat list with a sub-activity count per category, plus the summary counts. */
+export const adminDiaryCategoriesSummaryResponse = z.object({
   items: z.array(adminDiaryCategoryResponse),
   totalActivityTypes: z.number().int(),
   activeCategories: z.number().int(),
@@ -289,14 +354,29 @@ export const adminDiaryCategoriesListResponse = z.object({
   retiredActivities: z.number().int(),
   counts: adminDiaryCategoriesCounts,
 });
+export type AdminDiaryCategoriesSummaryResponse = z.infer<typeof adminDiaryCategoriesSummaryResponse>;
+
+/** GET /admin/diary/categories: the BR-146 summary, extended (never replaced) by the BR-256 nested taxonomy. */
+export const adminDiaryCategoriesListResponse = adminDiaryCategoriesSummaryResponse
+  .extend(adminDiaryTaxonomyListSchema.shape)
+  .strict();
 export type AdminDiaryCategoriesListResponse = z.infer<typeof adminDiaryCategoriesListResponse>;
 
 export const diaryTaxonomyResponse = z.object({
   categories: z.array(
-    diaryCategoryResponse.extend({ subActivities: z.array(diarySubActivityResponse) }),
+    diaryCategoryResponse.extend({ subActivities: z.array(diaryTaxonomySubActivityResponse) }),
   ),
 });
 export type DiaryTaxonomyResponse = z.infer<typeof diaryTaxonomyResponse>;
+
+/** 201 of POST /v1/admin/diary/activities (BR-258). `created` says whether the category is new. */
+export const createDiaryActivitiesResponse = z
+  .object({
+    category: diaryCategoryResponse.extend({ created: z.boolean() }).strict(),
+    activities: z.array(diaryTaxonomySubActivityResponse.strict()),
+  })
+  .strict();
+export type CreateDiaryActivitiesResponse = z.infer<typeof createDiaryActivitiesResponse>;
 
 export const diaryWorkerResponse = z.object({
   id: z.string().uuid(),

@@ -8,16 +8,17 @@ import type { Executor } from '../../db/pool.js';
 import { CURSOR_TAGS, decodeKeysetCursor, encodeKeysetCursor } from '../../http/keysetCursor.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope, ScopedWhere } from '../../rbac/requirePermission.js';
-import type {
-  CommonProduceFilters,
-  CropRecordSummary,
-  ProduceCalendarDay,
-  ProduceCalendarEventItem,
-  ProduceEventType,
-  ProduceFilterCropOption,
-  ProduceFilterZoneOption,
-  ProduceRecordDetailResponse,
-  ProduceRecordStage,
+import {
+  PRODUCE_EVENT_TYPES,
+  type CommonProduceFilters,
+  type CropRecordSummary,
+  type ProduceCalendarDay,
+  type ProduceCalendarEventItem,
+  type ProduceEventType,
+  type ProduceFilterCropOption,
+  type ProduceFilterZoneOption,
+  type ProduceRecordDetailResponse,
+  type ProduceRecordStage,
 } from './admin-produce.schema.js';
 
 export interface ListProduceRecordsRepoArgs {
@@ -49,8 +50,26 @@ export interface ListProduceCalendarEventsRepoArgs {
   cursor?: string | undefined;
 }
 
+/**
+ * BR-255: the diary entry behind an ACTIVITY event as the repo reads it. A name is null only when
+ * the key has no taxonomy row at all; the service then labels it with the humanised key.
+ */
+export interface ProduceCalendarEventRepoActivity {
+  id: string;
+  categoryKey: string;
+  categoryName: string | null;
+  categoryNameTa: string | null;
+  subActivityKey: string;
+  subActivityName: string | null;
+  subActivityNameTa: string | null;
+}
+
+export type ProduceCalendarEventRepoItem = Omit<ProduceCalendarEventItem, 'activity'> & {
+  activity: ProduceCalendarEventRepoActivity | null;
+};
+
 export interface ListProduceCalendarEventsRepoResult {
-  items: ProduceCalendarEventItem[];
+  items: ProduceCalendarEventRepoItem[];
   nextCursor: string | null;
   hasMore: boolean;
 }
@@ -74,27 +93,64 @@ function renumber(scope: ScopedWhere, startIndex: number): ScopedWhere {
   return { sql, params: scope.params, nextIndex: next };
 }
 
-interface EventCursor {
-  eventType: string;
-  recordId: string;
+/*
+ * Day-events keyset (BR-142, BR-255e).
+ *
+ * WHY three columns: (event_type, record_id) is not unique. One crop can complete several growth
+ * stages on one day, and a farmer can log many diary entries against one crop on one day, so a
+ * cursor over that pair alone skips or repeats rows at a page boundary. The third column, sub_id,
+ * is the milestone id for GROWTH_STAGE and the diary entry id for ACTIVITY; PLANTING and HARVEST
+ * happen at most once per crop and day and use the nil uuid. (event_rank, record_id, sub_id) is
+ * then unique and the order is total.
+ *
+ * WHY a rank instead of event_type text: the pre-BR-255 order was alphabetical over the three
+ * lifecycle types (GROWTH_STAGE, HARVEST, PLANTING). Ranking them 1..3 keeps that order, so a
+ * cursor issued before BR-255 resumes where it did, and ACTIVITY (often many per day) is ranked
+ * last instead of sorting ahead of everything as "A".
+ *
+ * Cursor wire format: [tag, eventType, recordId, subId]. A pre-BR-255 cursor is
+ * [tag, eventType, recordId]; it means "strictly after that (eventType, recordId) pair", which is
+ * exactly what it meant before.
+ */
+const EVENT_ORDER = ['GROWTH_STAGE', 'HARVEST', 'PLANTING', 'ACTIVITY'] as const satisfies readonly ProduceEventType[];
+const NIL_UUID = '00000000-0000-0000-0000-000000000000';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function eventRank(type: ProduceEventType): number {
+  return EVENT_ORDER.indexOf(type) + 1;
 }
 
-function encodeEventCursor(cursor: EventCursor): string {
-  return Buffer.from(JSON.stringify([CURSOR_TAGS.produceEvents, cursor.eventType, cursor.recordId]), 'utf8').toString('base64url');
+/** SQL for the rank of a bound event-type parameter; same numbers as `eventRank`. */
+function eventRankSql(placeholder: string): string {
+  return `array_position(ARRAY[${EVENT_ORDER.map((t) => `'${t}'`).join(', ')}]::text[], ${placeholder}::text)`;
+}
+
+interface EventCursor {
+  eventType: ProduceEventType;
+  recordId: string;
+  /** null for a pre-BR-255 cursor, which carries no tie-breaker. */
+  subId: string | null;
+}
+
+function isEventType(value: unknown): value is ProduceEventType {
+  return typeof value === 'string' && (PRODUCE_EVENT_TYPES as readonly string[]).includes(value);
+}
+
+function encodeEventCursor(cursor: { eventType: string; recordId: string; subId: string }): string {
+  return Buffer.from(
+    JSON.stringify([CURSOR_TAGS.produceEvents, cursor.eventType, cursor.recordId, cursor.subId]),
+    'utf8',
+  ).toString('base64url');
 }
 
 function decodeEventCursor(raw: string): EventCursor | null {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
-    if (
-      Array.isArray(parsed) &&
-      parsed.length === 3 &&
-      parsed[0] === CURSOR_TAGS.produceEvents &&
-      typeof parsed[1] === 'string' &&
-      typeof parsed[2] === 'string'
-    ) {
-      return { eventType: parsed[1], recordId: parsed[2] };
-    }
+    if (!Array.isArray(parsed) || parsed[0] !== CURSOR_TAGS.produceEvents) return null;
+    const [, eventType, recordId, subId] = parsed as unknown[];
+    if (!isEventType(eventType) || typeof recordId !== 'string' || !UUID_RE.test(recordId)) return null;
+    if (parsed.length === 3) return { eventType, recordId, subId: null };
+    if (parsed.length === 4 && typeof subId === 'string' && UUID_RE.test(subId)) return { eventType, recordId, subId };
   } catch {
     // not valid
   }
@@ -194,14 +250,30 @@ function buildFilterPredicates(filters: CommonProduceFilters, startIndex: number
   return { sqlParts, params, nextIndex: idx };
 }
 
-const BASE_JOINS = `
-  FROM farm_crops fc
+/** Everything a crop record (`fc`) is joined to for display, visibility and scope. */
+const CROP_CONTEXT_JOINS = `
   JOIN plots p ON p.id = fc.plot_id AND p.deleted_at IS NULL
   JOIN farms fm ON fm.id = p.farm_id AND fm.deleted_at IS NULL
   JOIN farmers f ON f.id = fm.farmer_id AND f.deleted_at IS NULL
   JOIN users u ON u.id = f.user_id AND u.deleted_at IS NULL
   JOIN crop_master cm ON cm.id = fc.crop_id AND cm.deleted_at IS NULL
   LEFT JOIN zones z ON z.id = f.zone_id AND z.deleted_at IS NULL
+`;
+
+const BASE_JOINS = `
+  FROM farm_crops fc
+  ${CROP_CONTEXT_JOINS}
+`;
+
+/*
+ * BR-255: a diary entry reaches the calendar through its crop record (diary_entries.farm_crop_id,
+ * NOT NULL in 0021_farm_diary.sql), so it is scoped, filtered and soft-delete-checked exactly like
+ * the crop's own events. The plot shown is the crop's plot.
+ */
+const DIARY_JOINS = `
+  FROM diary_entries de
+  JOIN farm_crops fc ON fc.id = de.farm_crop_id AND fc.deleted_at IS NULL
+  ${CROP_CONTEXT_JOINS}
 `;
 
 export const adminProduceRepo: AdminProduceRepo = {
@@ -416,12 +488,7 @@ export const adminProduceRepo: AdminProduceRepo = {
       SELECT to_char(m.completed_on, 'YYYY-MM-DD') AS day_date, count(*)::int AS cnt
       FROM farm_crop_milestones m
       JOIN farm_crops fc ON fc.id = m.farm_crop_id AND fc.deleted_at IS NULL
-      JOIN plots p ON p.id = fc.plot_id AND p.deleted_at IS NULL
-      JOIN farms fm ON fm.id = p.farm_id AND fm.deleted_at IS NULL
-      JOIN farmers f ON f.id = fm.farmer_id AND f.deleted_at IS NULL
-      JOIN users u ON u.id = f.user_id AND u.deleted_at IS NULL
-      JOIN crop_master cm ON cm.id = fc.crop_id AND cm.deleted_at IS NULL
-      LEFT JOIN zones z ON z.id = f.zone_id AND z.deleted_at IS NULL
+      ${CROP_CONTEXT_JOINS}
       WHERE m.deleted_at IS NULL
         AND m.status = 'COMPLETED'
         AND m.completed_on >= $1::date
@@ -439,41 +506,44 @@ export const adminProduceRepo: AdminProduceRepo = {
       GROUP BY fc.actual_harvest_on
     `;
 
-    const [plantingRes, growthRes, harvestRes] = await Promise.all([
+    // BR-255: one per non-deleted diary entry, on its activity_on date.
+    const activitySql = `
+      SELECT to_char(de.activity_on, 'YYYY-MM-DD') AS day_date, count(*)::int AS cnt
+      ${DIARY_JOINS}
+      WHERE de.deleted_at IS NULL
+        AND de.activity_on >= $1::date
+        AND de.activity_on < ($1::date + interval '1 month')
+        AND ${baseWhere}
+      GROUP BY de.activity_on
+    `;
+
+    const [plantingRes, growthRes, harvestRes, activityRes] = await Promise.all([
       db.query<{ day_date: string; cnt: number }>(plantingSql, params),
       db.query<{ day_date: string; cnt: number }>(growthSql, params),
       db.query<{ day_date: string; cnt: number }>(harvestSql, params),
+      db.query<{ day_date: string; cnt: number }>(activitySql, params),
     ]);
 
-    const dayMap = new Map<string, { planting: number; growthStage: number; harvest: number }>();
-
-    for (const r of plantingRes.rows) {
-      const cur = dayMap.get(r.day_date) ?? { planting: 0, growthStage: 0, harvest: 0 };
-      cur.planting += r.cnt;
-      dayMap.set(r.day_date, cur);
-    }
-    for (const r of growthRes.rows) {
-      const cur = dayMap.get(r.day_date) ?? { planting: 0, growthStage: 0, harvest: 0 };
-      cur.growthStage += r.cnt;
-      dayMap.set(r.day_date, cur);
-    }
-    for (const r of harvestRes.rows) {
-      const cur = dayMap.get(r.day_date) ?? { planting: 0, growthStage: 0, harvest: 0 };
-      cur.harvest += r.cnt;
-      dayMap.set(r.day_date, cur);
-    }
+    type DayCounts = Omit<ProduceCalendarDay, 'date'>;
+    const dayMap = new Map<string, DayCounts>();
+    const add = (rows: Array<{ day_date: string; cnt: number }>, field: keyof DayCounts): void => {
+      for (const r of rows) {
+        const cur = dayMap.get(r.day_date) ?? { planting: 0, growthStage: 0, harvest: 0, activity: 0 };
+        cur[field] += r.cnt;
+        dayMap.set(r.day_date, cur);
+      }
+    };
+    add(plantingRes.rows, 'planting');
+    add(growthRes.rows, 'growthStage');
+    add(harvestRes.rows, 'harvest');
+    add(activityRes.rows, 'activity');
 
     const days: ProduceCalendarDay[] = [];
     const sortedDates = Array.from(dayMap.keys()).sort();
     for (const d of sortedDates) {
       const counts = dayMap.get(d)!;
-      if (counts.planting > 0 || counts.growthStage > 0 || counts.harvest > 0) {
-        days.push({
-          date: d,
-          planting: counts.planting,
-          growthStage: counts.growthStage,
-          harvest: counts.harvest,
-        });
+      if (counts.planting > 0 || counts.growthStage > 0 || counts.harvest > 0 || counts.activity > 0) {
+        days.push({ date: d, ...counts });
       }
     }
 
@@ -500,6 +570,8 @@ export const adminProduceRepo: AdminProduceRepo = {
     const unionSql = `
       SELECT
         'PLANTING'::text AS event_type,
+        ${eventRank('PLANTING')} AS event_rank,
+        '${NIL_UUID}'::uuid AS sub_id,
         to_char(fc.planted_on, 'YYYY-MM-DD') AS event_date,
         NULL::text AS stage_code,
         NULL::text AS stage_name,
@@ -511,7 +583,13 @@ export const adminProduceRepo: AdminProduceRepo = {
         z.id AS zone_id,
         z.name AS zone_name,
         p.id AS plot_id,
-        p.name AS plot_name
+        p.name AS plot_name,
+        NULL::text AS category_key,
+        NULL::text AS category_name,
+        NULL::text AS category_name_ta,
+        NULL::text AS sub_activity_key,
+        NULL::text AS sub_activity_name,
+        NULL::text AS sub_activity_name_ta
       ${BASE_JOINS}
       WHERE ${baseWhere} AND fc.planted_on = $1::date
 
@@ -519,6 +597,8 @@ export const adminProduceRepo: AdminProduceRepo = {
 
       SELECT
         'GROWTH_STAGE'::text AS event_type,
+        ${eventRank('GROWTH_STAGE')} AS event_rank,
+        m.id AS sub_id,
         to_char(m.completed_on, 'YYYY-MM-DD') AS event_date,
         m.stage_code,
         m.stage_name,
@@ -530,15 +610,16 @@ export const adminProduceRepo: AdminProduceRepo = {
         z.id AS zone_id,
         z.name AS zone_name,
         p.id AS plot_id,
-        p.name AS plot_name
+        p.name AS plot_name,
+        NULL::text AS category_key,
+        NULL::text AS category_name,
+        NULL::text AS category_name_ta,
+        NULL::text AS sub_activity_key,
+        NULL::text AS sub_activity_name,
+        NULL::text AS sub_activity_name_ta
       FROM farm_crop_milestones m
       JOIN farm_crops fc ON fc.id = m.farm_crop_id AND fc.deleted_at IS NULL
-      JOIN plots p ON p.id = fc.plot_id AND p.deleted_at IS NULL
-      JOIN farms fm ON fm.id = p.farm_id AND fm.deleted_at IS NULL
-      JOIN farmers f ON f.id = fm.farmer_id AND f.deleted_at IS NULL
-      JOIN users u ON u.id = f.user_id AND u.deleted_at IS NULL
-      JOIN crop_master cm ON cm.id = fc.crop_id AND cm.deleted_at IS NULL
-      LEFT JOIN zones z ON z.id = f.zone_id AND z.deleted_at IS NULL
+      ${CROP_CONTEXT_JOINS}
       WHERE m.deleted_at IS NULL
         AND m.status = 'COMPLETED'
         AND m.completed_on = $1::date
@@ -548,6 +629,8 @@ export const adminProduceRepo: AdminProduceRepo = {
 
       SELECT
         'HARVEST'::text AS event_type,
+        ${eventRank('HARVEST')} AS event_rank,
+        '${NIL_UUID}'::uuid AS sub_id,
         to_char(fc.actual_harvest_on, 'YYYY-MM-DD') AS event_date,
         NULL::text AS stage_code,
         NULL::text AS stage_name,
@@ -559,13 +642,53 @@ export const adminProduceRepo: AdminProduceRepo = {
         z.id AS zone_id,
         z.name AS zone_name,
         p.id AS plot_id,
-        p.name AS plot_name
+        p.name AS plot_name,
+        NULL::text AS category_key,
+        NULL::text AS category_name,
+        NULL::text AS category_name_ta,
+        NULL::text AS sub_activity_key,
+        NULL::text AS sub_activity_name,
+        NULL::text AS sub_activity_name_ta
       ${BASE_JOINS}
       WHERE ${baseWhere} AND fc.actual_harvest_on = $1::date
+
+      UNION ALL
+
+      SELECT
+        'ACTIVITY'::text AS event_type,
+        ${eventRank('ACTIVITY')} AS event_rank,
+        de.id AS sub_id,
+        to_char(de.activity_on, 'YYYY-MM-DD') AS event_date,
+        NULL::text AS stage_code,
+        NULL::text AS stage_name,
+        fc.id AS record_id,
+        cm.id AS crop_id,
+        cm.name AS crop_name,
+        f.id AS farmer_id,
+        u.full_name AS farmer_name,
+        z.id AS zone_id,
+        z.name AS zone_name,
+        p.id AS plot_id,
+        p.name AS plot_name,
+        de.category_key,
+        dac.name AS category_name,
+        dac.name_ta AS category_name_ta,
+        de.sub_activity_key,
+        dsa.name AS sub_activity_name,
+        dsa.name_ta AS sub_activity_name_ta
+      ${DIARY_JOINS}
+      -- By key, LEFT, and with no is_active filter (BR-255i/j): a type added after this code was
+      -- written, or later renamed or deactivated, still labels its entries; no row is dropped.
+      LEFT JOIN diary_activity_categories dac ON dac.key = de.category_key
+      LEFT JOIN diary_sub_activities dsa ON dsa.key = de.sub_activity_key
+      WHERE de.deleted_at IS NULL
+        AND de.activity_on = $1::date
+        AND ${baseWhere}
     `;
 
     interface EventRow {
-      event_type: string;
+      event_type: ProduceEventType;
+      sub_id: string;
       event_date: string;
       stage_code: string | null;
       stage_name: string | null;
@@ -578,6 +701,12 @@ export const adminProduceRepo: AdminProduceRepo = {
       zone_name: string | null;
       plot_id: string;
       plot_name: string;
+      category_key: string | null;
+      category_name: string | null;
+      category_name_ta: string | null;
+      sub_activity_key: string | null;
+      sub_activity_name: string | null;
+      sub_activity_name_ta: string | null;
     }
 
     let cursorPredicate = '';
@@ -589,8 +718,13 @@ export const adminProduceRepo: AdminProduceRepo = {
           errors: { 'query.cursor': ['Invalid cursor.'] },
         });
       }
-      cursorPredicate = `WHERE (event_type, record_id) > ($${idx++}::text, $${idx++}::uuid)`;
-      params.push(decoded.eventType, decoded.recordId);
+      if (decoded.subId === null) {
+        cursorPredicate = `WHERE (event_rank, record_id) > (${eventRankSql(`$${idx++}`)}, $${idx++}::uuid)`;
+        params.push(decoded.eventType, decoded.recordId);
+      } else {
+        cursorPredicate = `WHERE (event_rank, record_id, sub_id) > (${eventRankSql(`$${idx++}`)}, $${idx++}::uuid, $${idx++}::uuid)`;
+        params.push(decoded.eventType, decoded.recordId, decoded.subId);
+      }
     }
 
     params.push(args.limit + 1);
@@ -599,7 +733,7 @@ export const adminProduceRepo: AdminProduceRepo = {
     const wrappedSql = `
       SELECT * FROM (${unionSql}) AS ev
       ${cursorPredicate}
-      ORDER BY event_type ASC, record_id ASC
+      ORDER BY event_rank ASC, record_id ASC, sub_id ASC
       LIMIT ${limitPlaceholder}
     `;
 
@@ -607,10 +741,11 @@ export const adminProduceRepo: AdminProduceRepo = {
     const hasMore = res.rows.length > args.limit;
     const rows = hasMore ? res.rows.slice(0, args.limit) : res.rows;
     const last = rows[rows.length - 1];
-    const nextCursor = hasMore && last ? encodeEventCursor({ eventType: last.event_type, recordId: last.record_id }) : null;
+    const nextCursor =
+      hasMore && last ? encodeEventCursor({ eventType: last.event_type, recordId: last.record_id, subId: last.sub_id }) : null;
 
-    const items: ProduceCalendarEventItem[] = rows.map((r) => ({
-      eventType: r.event_type as ProduceEventType,
+    const items: ProduceCalendarEventRepoItem[] = rows.map((r) => ({
+      eventType: r.event_type,
       date: r.event_date,
       stage: r.stage_code && r.stage_name ? { code: r.stage_code, name: r.stage_name } : null,
       record: {
@@ -620,6 +755,18 @@ export const adminProduceRepo: AdminProduceRepo = {
         zone: r.zone_id && r.zone_name ? { id: r.zone_id, name: r.zone_name } : null,
         plot: { id: r.plot_id, name: r.plot_name },
       },
+      activity:
+        r.event_type === 'ACTIVITY'
+          ? {
+              id: r.sub_id,
+              categoryKey: r.category_key ?? '',
+              categoryName: r.category_name,
+              categoryNameTa: r.category_name_ta,
+              subActivityKey: r.sub_activity_key ?? '',
+              subActivityName: r.sub_activity_name,
+              subActivityNameTa: r.sub_activity_name_ta,
+            }
+          : null,
     }));
 
     return { items, nextCursor, hasMore };

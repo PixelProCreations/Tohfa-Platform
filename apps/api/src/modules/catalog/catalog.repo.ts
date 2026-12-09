@@ -35,6 +35,11 @@ export interface RawCatalogProductRow {
   is_unsalable?: boolean | undefined;
   rating_average?: string | null | undefined;
   rating_count?: number | undefined;
+  /**
+   * BR-263: the crop type's image storage key. Read only by the service, which signs it into
+   * `imageUrl`; the serializer's allow-list never copies it.
+   */
+  crop_image_key?: string | null | undefined;
 }
 
 export interface CatalogRepo {
@@ -74,7 +79,8 @@ const ONLINE_EFFECTIVE = effectiveAvailableSql('a', 'b');
  * (order_review_items only; farm ratings are a different table and untouched). cm.id is in every
  * GROUP BY, so the cm.* columns are functionally dependent on it.
  */
-const PRODUCT_META_SELECT = `cm.taste_notes AS taste_notes,
+const PRODUCT_META_SELECT = `cm.image_key AS crop_image_key,
+             cm.taste_notes AS taste_notes,
              cm.shelf_life_days AS shelf_life_days,
              cm.harvest_season AS harvest_season,
              cm.origin_region AS origin_region,

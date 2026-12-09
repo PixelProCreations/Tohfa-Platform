@@ -64,6 +64,7 @@ import {
   cropMilestoneResponse,
   cropMilestonesListResponse,
   cropMilestoneTemplateResponse,
+  cropMilestoneUpdateResponse,
 } from './modules/crop-milestones/crop-milestones.schema.js';
 import { adminPlatformEventsRouter, farmerCalendarRouter } from './modules/calendar/calendar.routes.js';
 import {
@@ -855,7 +856,8 @@ describeIfDatabase('Farmer backend M1-M10: real-database HTTP smoke', () => {
         body: { status: 'COMPLETED', completedOn: isoDay(-1), notes: 'e2e done' },
       });
       expectStatus(patched, 200, 'patch milestone');
-      const m = expectShape(cropMilestoneResponse, patched.body, 'patched milestone');
+      // BR-254: the PATCH body is the milestone plus the crop's status after the update.
+      const m = expectShape(cropMilestoneUpdateResponse, patched.body, 'patched milestone');
       expect(m.status).toBe('COMPLETED');
 
       const after = await call('GET', base, { token: farmerA.token, params: { farmCropId } });

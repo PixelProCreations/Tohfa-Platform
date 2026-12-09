@@ -21,6 +21,7 @@ import {
   adminFarmerEntryParams,
   categoryKeyForSubParams,
   categoryKeyParams,
+  createDiaryActivitiesBody,
   createDiaryCategoryBody,
   createDiaryEntryBody,
   createDiarySubActivityBody,
@@ -153,6 +154,20 @@ adminDiaryTaxonomyRouter.post(
     const { categoryKey } = getValidated(req, 'params', categoryKeyForSubParams);
     const body = getValidated(req, 'body', createDiarySubActivityBody);
     res.status(201).json(await diaryTaxonomyAdminService.createSubActivity(scope, categoryKey, body));
+  }),
+);
+
+// POST /v1/admin/diary/activities — a category (found or created) and its activities, with
+// optional crop links, in one transaction (BR-258)
+adminDiaryTaxonomyRouter.post(
+  '/activities',
+  requireAuth,
+  requirePermission('admin.diary_taxonomy.manage'),
+  validate({ body: createDiaryActivitiesBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const body = getValidated(req, 'body', createDiaryActivitiesBody);
+    res.status(201).json(await diaryTaxonomyAdminService.createActivities(scope, body));
   }),
 );
 

@@ -267,6 +267,8 @@ export const STAGE_A_FARMERS: readonly DemoFarmerSpec[] = [
             sunExposure: 'Full sun',
             crops: [
               { cropSlug: 'cauliflower', seedVariety: 'Snowball-16', status: 'HARVESTED', plantedDaysAgo: 160, expectedHarvestInDays: -80, harvestedDaysAgo: 75, expectedYieldKg: 2200, actualYieldKg: 2350, expectedGrade: 'GRADE_A' },
+              // BR-253: the coonoor-beetroot-g1 listing (stage B) needs a beetroot this farmer grows.
+              { cropSlug: 'beetroot', seedVariety: 'Crimson Globe', status: 'HARVESTED', plantedDaysAgo: 72, expectedHarvestInDays: -8, harvestedDaysAgo: 6, expectedYieldKg: 1400, actualYieldKg: 1500, expectedGrade: 'GRADE_A' },
             ],
           },
         ],
@@ -419,6 +421,8 @@ export const STAGE_A_FARMERS: readonly DemoFarmerSpec[] = [
             sunExposure: 'Full sun',
             crops: [
               { cropSlug: 'potato', seedVariety: 'Kufri Swarna', status: 'HARVESTED', plantedDaysAgo: 210, expectedHarvestInDays: -120, harvestedDaysAgo: 115, expectedYieldKg: 4000, actualYieldKg: 4300, expectedGrade: 'GRADE_B' },
+              // BR-253: the kilkotagiri-cabbage-g2 listing (stage B) needs a cabbage this farmer grows.
+              { cropSlug: 'cabbage', seedVariety: 'Golden Acre', status: 'HARVESTED', plantedDaysAgo: 110, expectedHarvestInDays: -48, harvestedDaysAgo: 45, expectedYieldKg: 2500, actualYieldKg: 2600, expectedGrade: 'GRADE_B' },
               { cropSlug: 'beans', seedVariety: 'Ooty pole bean', status: 'GROWING', plantedDaysAgo: 40, expectedHarvestInDays: 25, expectedYieldKg: 2700, expectedGrade: 'GRADE_A' },
             ],
           },
