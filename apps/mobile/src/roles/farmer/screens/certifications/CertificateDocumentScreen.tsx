@@ -17,11 +17,11 @@ interface CertificateDocumentScreenProps {
 }
 
 /**
- * The certificate card's "View" action. An image renders in-app; a PDF (or an
- * unknown type) is handed to the phone's browser / PDF reader, because the app
- * has no PDF or WebView dependency (see DocumentViewer's docblock).
+ * The certificate card's "View" action. An image or a PDF renders in-app; an
+ * unknown type is handed to the phone's browser / reader (see DocumentViewer's
+ * docblock).
  *
- * The URL expires after 15 minutes; an image that fails to load (expired,
+ * The URL expires after 15 minutes; a document that fails to load (expired,
  * offline) shows DocumentViewer's retry / error state, and closing and tapping
  * View again fetches a fresh URL.
  */
@@ -40,6 +40,9 @@ export function CertificateDocumentScreen({ url, title, onClose }: CertificateDo
           loadFailed: t('farmer.documentViewer.loadFailed'),
           retry: t('farmer.common.retry'),
           imageDescription: t('farmer.documentViewer.imageDescription', { title: heading }),
+          loading: t('farmer.documentViewer.loading'),
+          openInAnotherApp: t('farmer.documentViewer.openInAnotherApp'),
+          pageOf: (page, total) => t('farmer.documentViewer.pageOf', { page, total }),
         }}
         onClose={onClose}
         onOpenFailed={() =>

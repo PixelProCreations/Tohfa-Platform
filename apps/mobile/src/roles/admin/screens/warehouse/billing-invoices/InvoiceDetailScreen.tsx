@@ -1,16 +1,16 @@
 /**
  * Invoice Detail: the read-only invoice, on GET /invoices/{id} (plan phase 7),
- * with Download.
+ * with Preview.
  *
- * Gate (FINAL_LIST row 4): read-only; Download renders for invoice.view_own.
+ * Gate (FINAL_LIST row 4): read-only; Preview renders for invoice.view_own.
  * Scope is the server's (BR-36, BR-30): an invoice outside the caller's scope
  * is 404, shown here as "not found" (an empty result, never a 403-style "not
  * allowed", CLAUDE.md 2.1). A host that passes no invoice uuid (a sample
  * invoice number) gets "not found" without a request.
  *
- * Download asks the server for a signed 5-minute link to the PDF
- * (GET /invoices/{id}/download?redirect=true) and opens it in the device's
- * viewer; the PDF is the document of record.
+ * Preview asks the server for a fresh signed 5-minute link to the PDF on
+ * every tap (GET /invoices/{id}/download?redirect=true) and shows it in the
+ * shared in-app viewer; the PDF is the document of record.
  *
  * Shows exactly what the invoice carries: number, issue date, type, status,
  * the buyer's name and GSTIN (buyerName / buyerGstin, BR-128, each only when
@@ -31,8 +31,8 @@
  * renders the dash, never disappears. Bill To shows the buyer's name only
  * (BR-128, never a mobile, BR-92). Share has no lasting link to share (the
  * signed link expires after 5 minutes), so it calls onShare when a host
- * passes one. Download opens the real PDF — the old in-app "Invoice Preview"
- * and its "Invoice downloaded" toast are gone.
+ * passes one. Preview shows the real PDF — the old hand-drawn "Invoice
+ * Preview" and its "Invoice downloaded" toast are gone.
  *
  * Not yet drawn although the API sends it: the seller block
  * (InvoiceDetail.seller, BR-211; the PDF carries it).
@@ -73,12 +73,13 @@ export interface InvoiceDetailScreenProps extends WarehouseScreenBaseProps, Omit
   order?: InvoiceOrderRef | undefined;
   /** The host had no invoice uuid to look up. */
   notFound?: boolean | undefined;
-  /** Opens the invoice PDF (signed link). */
-  onDownload?: ((invoiceId: string) => void) | undefined;
+  /** Shows the invoice PDF in the in-app viewer (a fresh signed link per tap, ./useBillingData.ts useInvoicePreview). */
+  onPreview?: ((invoiceId: string, invoiceNumber: string) => void) | undefined;
   /** Share: the signed link expires, so a host without a lasting thing to share omits this. */
   onShare?: ((invoiceId: string) => void) | undefined;
-  isDownloading?: boolean | undefined;
-  downloadError?: unknown;
+  /** The invoice whose link is being fetched, or null. */
+  previewingId?: string | null | undefined;
+  previewError?: unknown;
 }
 
 function TimelineCheckIcon() {
@@ -103,10 +104,10 @@ export function InvoiceDetailScreen({
   invoice,
   order,
   notFound = false,
-  onDownload,
+  onPreview,
   onShare,
-  isDownloading = false,
-  downloadError,
+  previewingId = null,
+  previewError,
   isLoading = false,
   error,
   onRetry,
@@ -133,7 +134,8 @@ export function InvoiceDetailScreen({
   }
 
   const record = invoice;
-  const download = canView && onDownload ? () => onDownload(record.id) : undefined;
+  const previewPdf = canView && onPreview ? () => onPreview(record.id, record.invoiceNumber) : undefined;
+  const isDownloading = previewingId !== null;
   const downloadLabel = t(isDownloading ? 'billing.action.downloading' : 'billing.action.downloadInvoice');
 
   const dash = t('billing.noValue');
@@ -164,20 +166,20 @@ export function InvoiceDetailScreen({
       subtitle={t('billing.detail.subtitle', { number: record.invoiceNumber, status: record.statusLabel })}
       onBack={onBack}
       headerRight={
-        download ? (
-          <HeaderIconButton onPress={isDownloading ? () => undefined : download} accessibilityLabel={downloadLabel}>
+        previewPdf ? (
+          <HeaderIconButton onPress={isDownloading ? () => undefined : previewPdf} accessibilityLabel={downloadLabel}>
             <DownloadIcon />
           </HeaderIconButton>
         ) : null
       }
       footer={
-        download ? (
+        previewPdf ? (
           <BillingFooter>
-            <ActionError error={downloadError} />
+            <ActionError error={previewError} />
             <BillingButton
               label={t(isDownloading ? 'billing.action.downloading' : 'billing.action.print')}
               icon={<DownloadIcon />}
-              onPress={download}
+              onPress={previewPdf}
               disabled={isDownloading}
             />
             <BillingButton label={t('billing.action.share')} variant="outline" onPress={() => onShare?.(record.id)} />

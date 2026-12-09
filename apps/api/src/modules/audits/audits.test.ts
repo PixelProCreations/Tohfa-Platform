@@ -1266,6 +1266,7 @@ describe('AuditsService (Unit)', () => {
       const id = await completed(h, { farmerId: FARMER_A });
       const redirect = await h.service.getMyReport(farmerScope(FARMER_A), id, { variant: 'generated', redirect: true });
       expect(redirect.kind).toBe('redirect');
+      expect((redirect as { contentType?: string }).contentType).toBe('application/pdf');
       const url = new URL((redirect as { url: string }).url, 'http://localhost');
       expect(url.pathname).toBe(`/v1/farmers/me/audits/${id}/report`);
       const token = url.searchParams.get('token')!;
@@ -1283,6 +1284,35 @@ describe('AuditsService (Unit)', () => {
       await expect(
         h.service.getSignedReport('farmer', id, { variant: 'generated', redirect: false, token, expires }),
       ).rejects.toMatchObject({ status: 403 });
+    });
+
+    it('BR-04: redirect=true carries the file contentType on generated and agency audit report links', async () => {
+      const h = harness();
+      const id = await inProgress(h, FARMER_A);
+      h.world.uploads.set('audit_report/scan.jpg', {
+        id: newId(),
+        storageKey: 'audit_report/scan.jpg',
+        uploadedBy: ADMIN,
+        mimeType: 'image/jpeg',
+        sizeBytes: 1024,
+      });
+      await h.service.setScores(SCORE, id, {
+        scores: ALL_SEVENS,
+        reportStorageKey: 'audit_report/scan.jpg',
+      });
+      await h.service.complete(SCORE, id, { summary: 'Done' });
+
+      const adminGenerated = await h.service.getReport(VIEW, id, { variant: 'generated', redirect: true });
+      expect(adminGenerated).toMatchObject({ kind: 'redirect', contentType: 'application/pdf' });
+
+      const adminAgency = await h.service.getReport(VIEW, id, { variant: 'agency', redirect: true });
+      expect(adminAgency).toMatchObject({ kind: 'redirect', contentType: 'image/jpeg' });
+
+      const farmerGenerated = await h.service.getMyReport(farmerScope(FARMER_A), id, { variant: 'generated', redirect: true });
+      expect(farmerGenerated).toMatchObject({ kind: 'redirect', contentType: 'application/pdf' });
+
+      const farmerAgency = await h.service.getMyReport(farmerScope(FARMER_A), id, { variant: 'agency', redirect: true });
+      expect(farmerAgency).toMatchObject({ kind: 'redirect', contentType: 'image/jpeg' });
     });
 
     it('the real PDF renderer produces a PDF document', async () => {
@@ -1597,6 +1627,32 @@ describe('Audits routes (real authorization wiring)', () => {
     expect(signed.status).toBe(403);
     const anonymous = await request(app).get(`/v1/farmers/me/audits/${someId}/report`);
     expect(anonymous.status).toBe(401);
+  });
+
+  it('BR-04: redirect=true on admin and farmer report routes answers 302 with X-Document-Content-Type', async () => {
+    const adminSpy = vi.spyOn(auditsService, 'getReport').mockResolvedValueOnce({
+      kind: 'redirect',
+      url: `/v1/admin/audits/${someId}/report?variant=generated&token=t&expires=1`,
+      contentType: 'application/pdf',
+    } as never);
+    const adminRes = await request(app)
+      .get(`/v1/admin/audits/${someId}/report?redirect=true`)
+      .set('Authorization', `Bearer ${superAdmin}`);
+    expect(adminRes.status).toBe(302);
+    expect(adminRes.headers['x-document-content-type']).toBe('application/pdf');
+    expect(adminSpy).toHaveBeenCalled();
+
+    const farmerSpy = vi.spyOn(auditsService, 'getMyReport').mockResolvedValueOnce({
+      kind: 'redirect',
+      url: `/v1/farmers/me/audits/${someId}/report?variant=agency&token=t&expires=1`,
+      contentType: 'image/jpeg',
+    } as never);
+    const farmerRes = await request(app)
+      .get(`/v1/farmers/me/audits/${someId}/report?variant=agency&redirect=true`)
+      .set('Authorization', `Bearer ${farmer}`);
+    expect(farmerRes.status).toBe(302);
+    expect(farmerRes.headers['x-document-content-type']).toBe('image/jpeg');
+    expect(farmerSpy).toHaveBeenCalled();
   });
 
   it('report routes chain audit.view after audit.report.generate: a customer is refused (403)', async () => {

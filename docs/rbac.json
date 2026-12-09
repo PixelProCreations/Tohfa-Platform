@@ -166,6 +166,21 @@
       "source": "inferred — self-service counterpart of auth.session.terminate_other"
     },
     {
+      "code": "auth.session.switch_role_own",
+      "module": "Authentication & Onboarding",
+      "description": "Re-issue own session for another role the account holds (FARMER <-> CUSTOMER, BR-135). The service checks the role is held; the calling session is revoked.",
+      "grants": {
+        "SUPER_ADMIN": "none",
+        "TOHFA_ADMIN": "none",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "all",
+        "CUSTOMER": "all"
+      },
+      "source": "BR-262 (owner request 2026-12-08: Switch account in farmer and customer Settings)"
+    },
+    {
       "code": "auth.principal.view_own",
       "module": "Authentication & Onboarding",
       "description": "View own principal: roles, warehouse/zone scope and effective permissions.",

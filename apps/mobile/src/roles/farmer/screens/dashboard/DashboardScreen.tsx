@@ -33,14 +33,16 @@ import { EmptyState, ErrorState, Icon, ModalSafeArea, Skeleton, SafeAreaView } f
 import { getLocale, t, type TranslationKey } from '../../../../i18n/farmer';
 
 import { authPalette as P, colors, spacing, typography } from '../../theme';
-import farmerAvatar from '../../assets/farmer-kumar.jpg';
+import { FarmerInitialsAvatar } from '../profile/profileSections/FarmerInitialsAvatar';
 import { getGreetingKey } from '../../utils/greeting';
 import { cropPhotoFor } from '../listings/cropImages';
 import type { CropItem } from '../farm/crops/ProduceCalendarScreen';
 import { toActiveCropData } from './ActiveCropsScreen';
 import { FarmerHomeWeatherCard } from './FarmerHomeWeatherCard';
+import { pricePerKgLabel } from '../listings/listingFormat';
 import {
   auditCountdown,
+  counterOfferAlert,
   cropCardView,
   DASHBOARD_CROP_PREVIEW_LIMIT,
   selectCropPreview,
@@ -723,8 +725,10 @@ export function DashboardScreen({
   // BR-10/BR-11: only an offer the server still reports as PENDING is
   // actionable; the soonest-expiring one is surfaced. Expiries go through
   // parseServerTime (Postgres text timestamps are NaN to `new Date` on Hermes).
-  const pendingCounterOffers = soonestPendingCounterOffers(counterOfferListings, Date.now());
-  const urgentCounterOffer = pendingCounterOffers[0] ?? null;
+  const nowMs = Date.now();
+  const pendingCounterOffers = soonestPendingCounterOffers(counterOfferListings, nowMs);
+  // Null when nothing is respondable: the alert card is then not rendered at all.
+  const urgentCounterOffer = counterOfferAlert(counterOfferListings, nowMs);
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -744,13 +748,14 @@ export function DashboardScreen({
               accessibilityRole="button"
               accessibilityLabel={t('farmer.profile.title')}
             >
-              <View style={styles.profileImageContainer}>
-                <Image
-                  source={farmerAvatar}
-                  style={styles.profileAvatar}
-                  resizeMode="cover"
-                />
-              </View>
+              <FarmerInitialsAvatar
+                name={profile?.fullName}
+                photoUrl={profile?.photoUrl}
+                style={styles.profileImageContainer}
+                textStyle={styles.profileAvatarInitials}
+                iconSize={24}
+                iconColor={P.deepGreen}
+              />
               <View>
                 <Text style={styles.greetingText}>{t(getGreetingKey())}</Text>
                 {(() => {
@@ -879,28 +884,30 @@ export function DashboardScreen({
             </View>
           ) : null}
 
-          {/* Alert Card */}
-          <TouchableOpacity
-            style={styles.alertCard}
-            activeOpacity={0.85}
-            onPress={() => onNavigateToCounterOffer?.(urgentCounterOffer ?? undefined)}
-          >
-            <Icon name="warning" size={24} color={P.orange900} />
-            <View style={styles.alertContent}>
-              <Text style={styles.alertTitle}>{t('farmer.dashboard.alerts.counterOfferTitle')}</Text>
-              <Text style={styles.alertMessage}>
-                {urgentCounterOffer
-                  ? t('farmer.dashboard.alerts.counterOfferBody24h', {
-                      price: urgentCounterOffer.activeCounterOffer?.pricePerKg ?? '42',
-                      crop: urgentCounterOffer.cropName,
-                    })
-                  : t('farmer.dashboard.alerts.counterOfferBodyGeneric')}
-              </Text>
-              <View style={{ marginTop: 4 }}>
-                <Text style={styles.alertAction}>{t('farmer.dashboard.alerts.counterOfferAction')} {'>'}</Text>
+          {/* BR-10: counter-offer alert, only for a real respondable PENDING offer. */}
+          {urgentCounterOffer ? (
+            <TouchableOpacity
+              style={styles.alertCard}
+              activeOpacity={0.85}
+              onPress={() => onNavigateToCounterOffer?.(urgentCounterOffer.listing)}
+            >
+              <Icon name="warning" size={24} color={P.orange900} />
+              <View style={styles.alertContent}>
+                <Text style={styles.alertTitle}>{t('farmer.dashboard.alerts.counterOfferTitle')}</Text>
+                <Text style={styles.alertMessage}>
+                  {urgentCounterOffer.pricePerKg !== null
+                    ? t('farmer.dashboard.alerts.counterOfferBody', {
+                        price: pricePerKgLabel(urgentCounterOffer.pricePerKg),
+                        crop: urgentCounterOffer.cropName,
+                      })
+                    : t('farmer.dashboard.alerts.counterOfferBodyNoPrice', { crop: urgentCounterOffer.cropName })}
+                </Text>
+                <View style={{ marginTop: 4 }}>
+                  <Text style={styles.alertAction}>{t('farmer.dashboard.alerts.counterOfferAction')} {'>'}</Text>
+                </View>
               </View>
-            </View>
-          </TouchableOpacity>
+            </TouchableOpacity>
+          ) : null}
 
           {/* Grid Menu */}
           <View style={styles.gridContainer}>
@@ -961,7 +968,8 @@ export function DashboardScreen({
                 <Icon name="inventory_2" size={20} color={P.blue700} />
               </View>
               <Text style={styles.gridTitle}>{t('farmer.dashboard.menu.inventory')}</Text>
-              <Text style={styles.gridSubtitle}>{t('farmer.dashboard.menu.inventorySubtitle')}</Text>
+              {/* No endpoint reports inventory status, so a neutral description -- never a fake "service due". */}
+              <Text style={styles.gridSubtitle}>{t('farmer.dashboard.menu.inventoryDescription')}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.gridCard} onPress={onNavigateToTohfaCalendar}>
@@ -969,10 +977,10 @@ export function DashboardScreen({
                 <Icon name="calendar_month" size={20} color={P.amber600} />
               </View>
               <Text style={styles.gridTitle}>{t('farmer.dashboard.menu.calendar')}</Text>
-              <Text style={styles.gridSubtitle}>{t('farmer.dashboard.menu.calendarSubtitle')}</Text>
+              <Text style={styles.gridSubtitle}>{t('farmer.dashboard.menu.calendarDescription')}</Text>
             </TouchableOpacity>
 
-            {/* Community / Learning Hub: live groups & resources count from /farmers/me/learning/*. */}
+            {/* Community / Learning Hub: live groups & resources count from /farmers/me/learning/* -- never an invented count. */}
             <TouchableOpacity
               style={styles.gridCard}
               onPress={onNavigateToLearningHub}
@@ -1259,9 +1267,10 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  profileAvatar: {
-    width: '100%',
-    height: '100%',
+  profileAvatarInitials: {
+    fontSize: typography.bodyLarge,
+    fontWeight: '700',
+    color: P.deepGreen,
   },
   profileImagePlaceholder: {
     width: 48,

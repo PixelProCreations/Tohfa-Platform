@@ -13,13 +13,20 @@ import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { defaultBlobStorage, type BlobStorage } from '../../storage/blobStorage.js';
 import { assertMayGrantRole, farmerRoleCode } from '../../rbac/roleExclusivity.js';
 import { uploadsService, type UploadsService } from '../uploads/uploads.service.js';
-import type { SignUploadBody, SignUploadResponse } from '../uploads/uploads.schema.js';
+import { uploadsRepo, type UploadsRepo } from '../uploads/uploads.repo.js';
+import {
+  UploadPurpose,
+  uploadPurposeOfStorageKey,
+  type SignUploadBody,
+  type SignUploadResponse,
+} from '../uploads/uploads.schema.js';
 import { calculatePolygonMetrics } from './geo.utils.js';
 import {
   farmerApplicationsRepo,
   type ApplicationStatus,
   type FarmerApplicationRow,
   type FarmerApplicationsRepo,
+  type FarmerProfileRow,
   type StatusHistoryRow,
 } from './farmer-applications.repo.js';
 import { locationHasPosition, step3LocationSchema } from './farmer-applications.schema.js';
@@ -336,7 +343,20 @@ export interface FarmerApplicationsServiceDeps {
   idempotency?: IdempotencyStore;
   /** Only `getPublicUrl` is used: it proves a step-4 URL is one of this application's uploads (BR-219). */
   storage?: Pick<BlobStorage, 'getPublicUrl'>;
+  /** BR-259: the profile-photo upload lookup (ownership + purpose check). */
+  uploads?: Pick<UploadsRepo, 'findById'>;
+  /** BR-259: reads the uploaded photo bytes and signs the farmer's short-lived read URL. */
+  photoStorage?: Pick<BlobStorage, 'generateReadUrl' | 'download'>;
+  /** BR-259 / BR-16: re-encodes the photo without EXIF/GPS and writes it back under the same key. */
+  sanitizeImage?: UploadsService['processAndSanitizeImage'];
 }
+
+/**
+ * BR-259: lifetime of the farmer's own profile-photo read URL. The same 15 minutes every other
+ * private file read in this API uses (farmer-documents, admin-farmers, certifications); the app
+ * re-reads GET /farmers/me whenever it shows the profile, so a short URL never strands it.
+ */
+const PROFILE_PHOTO_READ_URL_TTL_MINUTES = 15;
 
 /** Cross-scope reads and writes are 404, never 403: a 403 would confirm the application exists. */
 function isInScope(scope: ResolvedScope, app: FarmerApplicationRow): boolean {
@@ -433,6 +453,76 @@ export function createFarmerApplicationsService(
 ): FarmerApplicationsService {
   const idempotency = deps.idempotency ?? defaultIdempotencyStore;
   const storage = deps.storage ?? defaultBlobStorage;
+  const photoUploads = deps.uploads ?? uploadsRepo;
+  const photoStorage = deps.photoStorage ?? defaultBlobStorage;
+  const sanitizeImage =
+    deps.sanitizeImage ?? ((key: string, buffer: Buffer) => uploadsService.processAndSanitizeImage(key, buffer));
+
+  /**
+   * The farmer's own profile, as FarmerProfile (docs/openapi.yaml). BR-33b: unmasked Aadhaar is
+   * never returned (only aadhaar_last4). BR-259: the photo goes out as a short-lived signed read
+   * URL, never as its storage key, so the link a farmer's app holds expires on its own.
+   */
+  async function toFarmerProfileResponse(profile: FarmerProfileRow) {
+    return {
+      id: profile.id,
+      userId: profile.user_id,
+      tohfaFarmerId: profile.tohfa_farmer_id,
+      fullName: profile.full_name,
+      mobile: profile.mobile,
+      preferredLocale: profile.preferred_locale,
+      zoneId: profile.zone_id,
+      zoneName: profile.zone_name,
+      farmingExperienceYears: profile.farming_experience_years,
+      address: profile.address_line1,
+      village: profile.village,
+      taluk: profile.taluk,
+      district: profile.district,
+      aadhaarLast4: profile.aadhaar_last4,
+      kycStatus: profile.kyc_status,
+      applicationStatus: profile.application_status,
+      overallRating: profile.overall_rating,
+      ratingTier: profile.rating_tier_code,
+      isMarketBlocked: profile.is_market_blocked,
+      marketBlockReason: profile.market_block_reason,
+      // Already YYYY-MM-DD from the repo (dob::text); null for farmers who never supplied it.
+      dob: profile.dob,
+      gender: profile.gender,
+      photoUrl:
+        profile.photo_key === null
+          ? null
+          : await photoStorage.generateReadUrl(profile.photo_key, PROFILE_PHOTO_READ_URL_TTL_MINUTES),
+      createdAt: profile.created_at.toISOString(),
+    };
+  }
+
+  /**
+   * BR-259: turns a `photoUploadId` into the storage key to keep. The upload must be one the
+   * caller signed themselves with purpose PROFILE_PHOTO and its bytes must have arrived; anything
+   * else is 422 and nothing is written (the same ownership rule as BR-204 return photos). The bytes
+   * are then re-encoded without EXIF/GPS (BR-16) even though the local upload route already did
+   * so: a real Azure direct PUT never passes through this API, so this is the one point the
+   * server is guaranteed to see the photo before it is attached to the farmer.
+   */
+  async function resolveProfilePhotoKey(userId: string, uploadId: string): Promise<string> {
+    const invalid = (detail: string, message: string) =>
+      new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { 'body.photoUploadId': [message] } });
+
+    const upload = await photoUploads.findById(pool, uploadId);
+    if (upload === null || upload.uploaded_by !== userId) {
+      throw invalid('photoUploadId does not reference an upload you own.', 'Must be an upload you signed yourself.');
+    }
+    if (uploadPurposeOfStorageKey(upload.storage_key) !== UploadPurpose.PROFILE_PHOTO) {
+      throw invalid('photoUploadId must be an upload signed with purpose PROFILE_PHOTO.', 'Must be a PROFILE_PHOTO upload.');
+    }
+    const bytes = await photoStorage.download(upload.storage_key);
+    if (bytes === null) {
+      throw invalid('The photo has not finished uploading.', 'Upload the file before attaching it.');
+    }
+    // Rejects (422) anything whose magic bytes are not JPEG/PNG/WebP.
+    await sanitizeImage(upload.storage_key, bytes);
+    return upload.storage_key;
+  }
 
   async function lockApplication(tx: Executor, id: string): Promise<FarmerApplicationRow | null> {
     return (await repo.findByIdForUpdate?.(tx, id)) ?? (await repo.findById(tx, id));
@@ -870,34 +960,7 @@ export function createFarmerApplicationsService(
       if (profile === null) {
         throw new AppError('NOT_FOUND', { detail: 'Farmer profile not found for current actor.' });
       }
-
-      // BR-33b: unmasked Aadhaar is never returned (only aadhaar_last4)
-      return {
-        id: profile.id,
-        userId: profile.user_id,
-        tohfaFarmerId: profile.tohfa_farmer_id,
-        fullName: profile.full_name,
-        mobile: profile.mobile,
-        preferredLocale: profile.preferred_locale,
-        zoneId: profile.zone_id,
-        zoneName: profile.zone_name,
-        farmingExperienceYears: profile.farming_experience_years,
-        address: profile.address_line1,
-        village: profile.village,
-        taluk: profile.taluk,
-        district: profile.district,
-        aadhaarLast4: profile.aadhaar_last4,
-        kycStatus: profile.kyc_status,
-        applicationStatus: profile.application_status,
-        overallRating: profile.overall_rating,
-        ratingTier: profile.rating_tier_code,
-        isMarketBlocked: profile.is_market_blocked,
-        marketBlockReason: profile.market_block_reason,
-        // Already YYYY-MM-DD from the repo (dob::text); null for farmers who never supplied it.
-        dob: profile.dob,
-        gender: profile.gender,
-        createdAt: profile.created_at.toISOString(),
-      };
+      return toFarmerProfileResponse(profile);
     },
 
     async updateMyProfile(actor, body) {
@@ -914,42 +977,26 @@ export function createFarmerApplicationsService(
         throw new AppError('NOT_FOUND', { detail: 'Farmer profile not found.' });
       }
 
+      // BR-259: resolved (and 422-checked) before anything is written, so a bad photo never
+      // leaves a half-applied edit behind. undefined = unchanged, null = remove.
+      const photoKey =
+        body.photoUploadId === undefined || body.photoUploadId === null
+          ? body.photoUploadId
+          : await resolveProfilePhotoKey(actor.userId, body.photoUploadId);
+
       const updated = await repo.updateFarmerProfile(pool, profile.id, {
         fullName: body.fullName,
         farmingExperienceYears: body.farmingExperienceYears,
         addressLine1: body.address,
         preferredLocale: body.preferredLocale,
+        ...(photoKey !== undefined ? { photoKey } : {}),
       });
 
       if (updated === null) {
         throw new AppError('NOT_FOUND', { detail: 'Failed to update farmer profile.' });
       }
 
-      return {
-        id: updated.id,
-        userId: updated.user_id,
-        tohfaFarmerId: updated.tohfa_farmer_id,
-        fullName: updated.full_name,
-        mobile: updated.mobile,
-        preferredLocale: updated.preferred_locale,
-        zoneId: updated.zone_id,
-        zoneName: updated.zone_name,
-        farmingExperienceYears: updated.farming_experience_years,
-        address: updated.address_line1,
-        village: updated.village,
-        taluk: updated.taluk,
-        district: updated.district,
-        aadhaarLast4: updated.aadhaar_last4,
-        kycStatus: updated.kyc_status,
-        applicationStatus: updated.application_status,
-        overallRating: updated.overall_rating,
-        ratingTier: updated.rating_tier_code,
-        isMarketBlocked: updated.is_market_blocked,
-        marketBlockReason: updated.market_block_reason,
-        dob: updated.dob,
-        gender: updated.gender,
-        createdAt: updated.created_at.toISOString(),
-      };
+      return toFarmerProfileResponse(updated);
     },
 
     async listAdminApplications(_actor, scope, query) {

@@ -65,6 +65,7 @@ import type {
   PutCropRotationBody,
   SoilHealthSummaryResponse,
   SoilTestRecordResponse,
+  SoilTestReportResponse,
   UpdateSoilAmendmentBody,
 } from './soil.schema.js';
 
@@ -74,7 +75,15 @@ export interface SoilServiceDeps {
   repo: SoilRepo;
   runTx: TransactionRunner;
   db: Executor;
+  storage: BlobStorage;
 }
+
+/**
+ * BR-260: lifetime of a lab report's signed read URL -- the same 15 minutes as
+ * every other private-document read URL (BR-54c, certifications, farmer
+ * documents). The app fetches a fresh one on every Preview tap.
+ */
+const REPORT_READ_URL_TTL_MINUTES = 15;
 
 /**
  * Turns one metric's raw reading into its configured label. `metric` is not
@@ -176,6 +185,7 @@ export function createSoilService(deps: Partial<SoilServiceDeps> = {}): SoilServ
   const repo = deps.repo ?? soilRepo;
   const runTx = deps.runTx ?? withTransaction;
   const db = deps.db ?? pool;
+  const storage = deps.storage ?? defaultBlobStorage;
 
   /**
    * A `FARMER` role always carries `scope.farmerId` once `own` scope resolves
@@ -263,6 +273,26 @@ export function createSoilService(deps: Partial<SoilServiceDeps> = {}): SoilServ
       }
       const bands = await repo.getClassificationBands(db);
       return withClassificationLabels(record, bands);
+    },
+
+    async getSoilTestReport(scope, farmId, plotId, testId) {
+      const notFound = () => new AppError('NOT_FOUND', { detail: 'Soil test lab report not found.' });
+      // BR-260c / BR-36: another farmer's plot, a test on another plot, an
+      // unknown test and a test with no report all look the same -- 404, never 403.
+      await requireOwnPlot(db, scope, farmId, plotId);
+      const record = await repo.findSoilTestById(db, plotId, testId);
+      const uploadId = record?.labReportUploadId ?? null;
+      if (uploadId === null) throw notFound();
+
+      // BR-260d: createSoilTest already refuses a foreign upload id, but the
+      // signing step re-checks ownership itself so no older or hand-written row
+      // can turn this endpoint into a read of someone else's file.
+      const upload = await repo.findUploadForRead(db, uploadId);
+      if (upload === null || upload.uploadedBy !== scope.userId) throw notFound();
+
+      const expiresAt = new Date(Date.now() + REPORT_READ_URL_TTL_MINUTES * 60 * 1000).toISOString();
+      const readUrl = await storage.generateReadUrl(upload.storageKey, REPORT_READ_URL_TTL_MINUTES);
+      return { readUrl, expiresAt };
     },
 
     async createSoilTest(scope, farmId, plotId, body) {
@@ -754,6 +784,13 @@ export interface SoilService {
     plotId: string,
     testId: string,
   ): Promise<SoilTestRecordResponse>;
+  /** BR-260: a fresh signed read URL for the test's attached lab report. */
+  getSoilTestReport(
+    scope: ResolvedScope,
+    farmId: string,
+    plotId: string,
+    testId: string,
+  ): Promise<SoilTestReportResponse>;
   createSoilTest(
     scope: ResolvedScope,
     farmId: string,

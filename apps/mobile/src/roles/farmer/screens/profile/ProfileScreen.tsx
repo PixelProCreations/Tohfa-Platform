@@ -31,6 +31,7 @@ import {
   SoilModal,
 } from './profileSections/ProfileInfoModals';
 import { ProfileMenuCard } from './profileSections/ProfileMenuCard';
+import { soilCardActions } from './profileSections/profileHelpers';
 import { SoilTestCard } from './profileSections/SoilTestCard';
 import { styles } from './profileSections/profileStyles';
 import { useProfileAudits } from './profileSections/useProfileAudits';
@@ -49,7 +50,8 @@ interface ProfileScreenProps {
   onNavigateToPersonalDetails?: () => void;
   onNavigateToAudits?: () => void;
   onNavigateToFarmRatings?: () => void;
-  onNavigateToSoilTest?: () => void;
+  onNavigateToSoilTest?: (farmId: string) => void;
+  onNavigateToUploadSoilTest?: (farmId: string) => void;
   onNavigateToSettings?: (() => void) | undefined;
   onNavigateToAboutSupport?: (() => void) | undefined;
   onNavigateToBankPayment?: () => void;
@@ -65,6 +67,7 @@ export function ProfileScreen({
   onNavigateToAudits,
   onNavigateToFarmRatings,
   onNavigateToSoilTest,
+  onNavigateToUploadSoilTest,
   onNavigateToSettings,
   onNavigateToAboutSupport,
   onNavigateToBankPayment,
@@ -367,7 +370,14 @@ export function ProfileScreen({
         <SoilTestCard
           soilLoading={soilLoading}
           latestSoilTest={latestSoilTest}
-          onHistory={() => (onNavigateToSoilTest ? onNavigateToSoilTest() : modals.show('soil'))}
+          // History and Upload both open the farm this card summarises -- see soilCardActions.
+          {...soilCardActions({
+            farms: farmsList,
+            onNavigateToSoilTest,
+            onNavigateToUploadSoilTest,
+            showSoilModal: () => modals.show('soil'),
+          })}
+          uploadDisabled={farmsLoading}
         />
 
         <ProfileMenuCard

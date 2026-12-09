@@ -36,7 +36,14 @@ import { ApiError, NetworkError, getAccessToken, refreshAuthTokens, request } fr
 import { adminErrorKey } from '../api/errors';
 import { ADMIN_REQUEST_TIMEOUT_MS } from '../api/http';
 import * as invoicesApi from '../api/invoices';
-import { ERROR_CODES, createInvoice, getInvoice, getInvoiceDownloadUrl, listInvoices } from '../api/invoices';
+import {
+  ERROR_CODES,
+  createInvoice,
+  getInvoice,
+  getInvoiceDownloadDocument,
+  getInvoiceDownloadUrl,
+  listInvoices,
+} from '../api/invoices';
 import { hasKey } from '../i18n';
 
 const requestMock = vi.mocked(request);
@@ -190,6 +197,19 @@ describe('getInvoiceDownloadUrl', () => {
     const error = await getInvoiceDownloadUrl(INVOICE).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(NetworkError);
     expect(adminErrorKey(error)).toBe('admin.error.network');
+  });
+
+  it('BR-36: getInvoiceDownloadDocument returns application/pdf contentType with the extensionless signed URL', async () => {
+    global.fetch = vi.fn(async () => {
+      const res = new Response('%PDF', { status: 200, headers: { 'Content-Type': 'application/pdf' } });
+      Object.defineProperty(res, 'url', { value: SIGNED });
+      return res;
+    }) as typeof fetch;
+
+    await expect(getInvoiceDownloadDocument(INVOICE)).resolves.toEqual({
+      url: SIGNED,
+      contentType: 'application/pdf',
+    });
   });
 });
 

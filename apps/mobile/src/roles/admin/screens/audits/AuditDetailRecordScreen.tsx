@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  Alert,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,6 +8,16 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import { t } from '../../i18n';
+import type { Can } from '../../permissions/can';
+import { adminColors, adminSpacing, adminType } from '../../theme';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import {
+  AUDIT_REPORT_PREVIEW_KEY,
+  AUDIT_REPORT_PREVIEW_KEYS,
+  auditReportAction,
+  auditReportPreviewSource,
+} from './auditReportAction';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const PALETTE = {
@@ -33,7 +42,10 @@ export interface AuditDetailRecordScreenProps {
   auditor?: string;
   type?: string;
   score?: string;
+  /** A FarmerAuditHistoryScreen row: its `id` is the COMPLETED audit's id, which the report Preview fetches. */
   record?: any;
+  /** The signed-in admin's permission check; the report Preview needs audit.report.generate. Omitted: the server decides. */
+  can?: Can | undefined;
   onBack: () => void;
 }
 
@@ -101,16 +113,30 @@ export function AuditDetailRecordScreen({
   type = 'External',
   score = '754 / 1000',
   record,
+  can,
   onBack,
 }: AuditDetailRecordScreenProps) {
   const displayQuarter = record?.title ?? quarterTitle;
 
-  function handleExport() {
-    Alert.alert(
-      'Archive Downloaded Successfully',
-      `Full inspection log and photographic evidence for ${displayQuarter} has been downloaded to your device documents folder.`,
-      [{ text: 'OK' }],
-    );
+  // The only file behind this record is the audit's generated report
+  // (GET /admin/audits/{id}/report). No archive endpoint exists, so the old
+  // "Export ... Log" that announced a download without fetching anything is
+  // now a Preview of that report, or unavailable without a real audit id.
+  const recordId: unknown = record?.id;
+  const reportAction = auditReportAction(
+    typeof recordId === 'string' ? recordId : undefined,
+    can ? can('audit.report.generate') : true,
+  );
+  const preview = useAdminDocumentPreview();
+  const reportTitle = t(AUDIT_REPORT_PREVIEW_KEYS.title);
+
+  function handlePreviewReport() {
+    if (reportAction.kind !== 'preview') return;
+    preview.open({
+      key: AUDIT_REPORT_PREVIEW_KEY,
+      source: auditReportPreviewSource(reportAction.auditId),
+      title: reportTitle,
+    });
   }
 
   return (
@@ -218,17 +244,27 @@ export function AuditDetailRecordScreen({
 
         <View style={{ height: 16 }} />
 
-        {/* Action Button */}
+        {/* Action Button: opens real generated report PDF in shared viewer */}
         <TouchableOpacity
-          style={styles.exportBtn}
-          onPress={handleExport}
+          style={[styles.exportBtn, (reportAction.kind !== 'preview' || preview.openingKey !== null) && styles.btnDisabled]}
+          onPress={handlePreviewReport}
+          disabled={reportAction.kind !== 'preview' || preview.openingKey !== null}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: reportAction.kind !== 'preview' || preview.openingKey !== null,
+            busy: preview.openingKey === AUDIT_REPORT_PREVIEW_KEY,
+          }}
         >
           <Text style={styles.exportBtnText}>Export Complete Historical Log</Text>
         </TouchableOpacity>
+        {reportAction.kind !== 'preview' ? (
+          <Text style={styles.unavailableNote}>{t(AUDIT_REPORT_PREVIEW_KEYS.unavailable)}</Text>
+        ) : null}
 
         <View style={{ height: 48 }} />
       </ScrollView>
+      {preview.viewer}
     </SafeAreaView>
   );
 }
@@ -457,11 +493,20 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.25,
     shadowRadius: 8,
     elevation: 3,
+    marginBottom: adminSpacing.sm,
   },
   exportBtnText: {
     fontSize: 15,
     fontWeight: '700',
     color: '#FFFFFF',
     letterSpacing: 0.2,
+  },
+  btnDisabled: {
+    opacity: 0.45,
+  },
+  unavailableNote: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    textAlign: 'center',
   },
 });

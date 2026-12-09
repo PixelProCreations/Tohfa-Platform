@@ -1100,6 +1100,13 @@ const GRANT_CASES: readonly GrantCase[] = [
     because: 'BR-60: Customers cannot triage farmer tickets.',
   },
 
+  // --- BR-262: Switch account between the two BR-135 roles that each have a mobile app. ---
+  { permission: 'auth.session.switch_role_own', role: RoleCode.FARMER, expected: ScopeLevel.ALL, because: 'BR-262: a farmer who is also a customer switches to the customer app.' },
+  { permission: 'auth.session.switch_role_own', role: RoleCode.CUSTOMER, expected: ScopeLevel.ALL, because: 'BR-262: a customer who is also a farmer switches to the farmer app.' },
+  { permission: 'auth.session.switch_role_own', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-262: the admin shell has no switch; only FARMER and CUSTOMER sessions switch.' },
+  { permission: 'auth.session.switch_role_own', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-135: a staff admin holds no other role to switch to.' },
+  { permission: 'auth.session.switch_role_own', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-135: a staff admin holds no other role to switch to.' },
+
   // --- BR-82: Settings & Profile remainder (admin own-profile, admin notification categories, Help & Support). ---
   { permission: 'auth.profile.edit_own', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-82: an admin edits their own name and language.' },
   { permission: 'auth.profile.edit_own', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-82: an admin edits their own name and language.' },

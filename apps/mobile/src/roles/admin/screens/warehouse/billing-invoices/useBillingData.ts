@@ -10,8 +10,8 @@
  * invoice take its uuid (invoiceIdParam); without one nothing is fetched and
  * the screen shows "not found".
  */
-import { useMemo } from 'react';
-import { Linking } from 'react-native';
+import { useCallback, useMemo, useState } from 'react';
+import type { DocumentPreview } from '@tohfa/mobile-ui';
 import { useAdminMutation, useAdminQuery, useCursorList, useIdempotencyKey, type CursorList } from '../../../api/hooks';
 import {
   createInvoice,
@@ -25,6 +25,7 @@ import {
   type InvoiceType,
 } from '../../../api/invoices';
 import { adminKeys } from '../../../api/queryKeys';
+import { useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { getSale, listSales, type SaleDto, type SaleListItemDto } from '../../../api/sales';
 import { toInvoiceDetail, toInvoiceKpis, toInvoiceRow, toInvoiceTransaction, toWizardSale } from './mappers';
 import type { InvoiceDetailView, InvoiceKpiView, InvoiceRow, InvoiceTransactionRecord, WizardSaleView } from './types';
@@ -91,38 +92,38 @@ export function useInvoice(warehouseId: string | undefined, invoiceId: string | 
   };
 }
 
-export interface InvoiceDownload {
-  /** Opens the invoice PDF in the device's viewer. Ignored while one is opening. */
-  run: (invoiceId: string) => void;
-  isPending: boolean;
-  /** The last failure, for adminErrorKey (404 outside the scope, network). */
+export interface InvoicePreview {
+  /** Shows the invoice PDF in the in-app viewer. Ignored while one is opening. */
+  run: (invoiceId: string, invoiceNumber: string) => void;
+  /** The invoice whose link is being fetched (its Preview spins), or null. */
+  openingId: string | null;
+  /** The last failure, for ActionError / adminErrorKey (404 outside the scope, network). */
   error: unknown;
   reset: () => void;
+  /** The viewer modal: render it once in the screen. */
+  viewer: DocumentPreview['viewer'];
 }
 
 /**
- * Download: GET /invoices/{id}/download?redirect=true for the signed 5-minute
- * link (api/invoices.ts), then hand it to the OS. Nothing is cached, because
- * the link expires; every tap asks for a fresh one.
+ * Preview: GET /invoices/{id}/download?redirect=true for the signed 5-minute
+ * link (api/invoices.ts), shown in the shared in-app viewer. Nothing is
+ * cached, because the link expires; every tap asks for a fresh one. A failure
+ * (a 404 outside the scope included) shows inline through ActionError, as the
+ * billing screens show every action error.
  */
-export function useInvoiceDownload(): InvoiceDownload {
-  const mutation = useAdminMutation<string, void>({
-    mutationFn: async (invoiceId) => {
-      await Linking.openURL(await getInvoiceDownloadUrl(invoiceId));
+export function useInvoicePreview(): InvoicePreview {
+  const [error, setError] = useState<unknown>(null);
+  const preview = useAdminDocumentPreview({ onFailed: setError, isNotFound: () => false });
+  const { open, openingKey, viewer } = preview;
+  const run = useCallback(
+    (invoiceId: string, invoiceNumber: string) => {
+      setError(null);
+      open({ key: invoiceId, contentType: 'application/pdf', source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
     },
-  });
-  const { mutate, isPending, error, reset } = mutation;
-  return useMemo(
-    () => ({
-      run: (invoiceId: string) => {
-        if (!isPending) mutate(invoiceId);
-      },
-      isPending,
-      error,
-      reset,
-    }),
-    [mutate, isPending, error, reset],
+    [open],
   );
+  const reset = useCallback(() => setError(null), []);
+  return { run, openingId: openingKey, error, reset, viewer };
 }
 
 /**

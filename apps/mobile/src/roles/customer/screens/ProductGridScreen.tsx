@@ -9,6 +9,7 @@ import { ActivityIndicator, FlatList, StyleSheet, Text, TouchableOpacity, View }
 import { EmptyState, SkeletonScreen } from '@tohfa/mobile-ui';
 import { t } from '../../../i18n/customer';
 import { gradeLabel, productKey, SELLABLE_GRADES, useProducts, type Product, type ProductSort, type SellableGrade } from '../api/catalog';
+import { sortInStockFirst } from '../utils/productAvailability';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
 import { CatalogNotice, ProductCard, quickAddQty, useCatalogAddToCart } from '../components/ProductCard';
 import { cartLineCount, useCart } from '../api/cart';
@@ -38,7 +39,8 @@ export function ProductGridScreen({ categoryId, sort: initialSort, title, onNavi
 
   // BR-16 / S-48 defence in depth: a REJECT row must never render.
   const items = useMemo(
-    () => (query.data?.pages.flatMap((p) => p.items) ?? []).filter((p) => (p.grade as string) !== 'REJECT'),
+    // BR-261: in-stock first; restocking-soon crops (server-appended) after them.
+    () => sortInStockFirst((query.data?.pages.flatMap((p) => p.items) ?? []).filter((p) => (p.grade as string) !== 'REJECT')),
     [query.data],
   );
 
@@ -54,17 +56,19 @@ export function ProductGridScreen({ categoryId, sort: initialSort, title, onNavi
 
   const renderItem = ({ item }: { item: Product }) => {
     const key = productKey(item);
+    // BR-261: a restocking-soon crop has no grade: no wishlist, no quick add (the card shows its label).
+    const grade = item.grade;
     return (
       <View style={styles.cell}>
         <ProductCard
           product={item}
           variant="grid"
           wishlisted={wishlistKeys.has(key)}
-          onPress={() => onNavigate?.('ProductDetail', { productId: item.id, grade: item.grade })}
-          onToggleWishlist={() =>
-            toggleWishlist.mutate({ productId: item.id, grade: item.grade, add: !wishlistKeys.has(key), product: item })
+          onPress={() => onNavigate?.('ProductDetail', { productId: item.id, grade: grade ?? undefined })}
+          onToggleWishlist={
+            grade === null ? undefined : () => toggleWishlist.mutate({ productId: item.id, grade, add: !wishlistKeys.has(key), product: item })
           }
-          onAdd={() => void addItem({ productId: item.id, grade: item.grade, qtyKg: quickAddQty(item) })}
+          onAdd={grade === null ? undefined : () => void addItem({ productId: item.id, grade, qtyKg: quickAddQty(item) })}
           adding={pendingKey === key}
           addDisabled={blockedKeys.has(key)}
         />

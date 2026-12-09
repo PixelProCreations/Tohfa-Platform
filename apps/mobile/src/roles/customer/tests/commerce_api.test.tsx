@@ -24,7 +24,7 @@ import {
 } from '../api/orders';
 import { fetchOrderReview, toReviewBody } from '../api/reviews';
 import { toReturnBody } from '../api/returns';
-import { getInvoiceDownloadUrl } from '../api/invoices';
+import { getInvoiceDownloadDocument, getInvoiceDownloadUrl } from '../api/invoices';
 import { useToggleWishlist, wishlistQueryKeys, type WishlistResponse } from '../api/wishlist';
 import { defaultPickupPoint, type PickupPoint } from '../api/pickup';
 
@@ -175,6 +175,19 @@ describe('invoice download', () => {
       json: async () => ({ type: 'x', title: 'Not found', status: 404, code: 'NOT_FOUND' }),
     });
     await expect(getInvoiceDownloadUrl('inv1', fetchImpl)).rejects.toMatchObject({ status: 404 });
+  });
+  it('BR-36: getInvoiceDownloadDocument carries contentType from the followed response headers', async () => {
+    const fetchImpl = vi.fn().mockResolvedValue({
+      ok: true,
+      status: 200,
+      url: 'https://api.tohfa.in/v1/invoices/inv1/download?token=t&expires=1',
+      headers: new Headers({ 'Content-Type': 'application/pdf' }),
+      json: async () => ({}),
+    });
+    await expect(getInvoiceDownloadDocument('inv1', fetchImpl)).resolves.toEqual({
+      url: 'https://api.tohfa.in/v1/invoices/inv1/download?token=t&expires=1',
+      contentType: 'application/pdf',
+    });
   });
 });
 

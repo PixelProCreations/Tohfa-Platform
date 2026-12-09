@@ -8,35 +8,56 @@
  * (useVerifyFarmerDocument; a replay is a no-op, BR-108e).
  *
  * Bank details removed: the Payout tab already shows payout destinations.
+ *
+ * "Preview" appears on a document that has a file (the list minted a read
+ * URL for it). The URL lives 15 minutes (BR-54c), so a tap re-reads the list
+ * and opens the URL from that fresh response, never the one loaded here.
  */
 import React, { useState } from 'react';
 import { Linking, Text, TouchableOpacity, View } from 'react-native';
 import { getCertificationDocumentUrl, verifyCertification, type CertificationDto, type CertificationListPage } from '../../../api/certifications';
 import { adminErrorKey } from '../../../api/errors';
 import type { LiveFarmerDocuments, LiveAction } from '../../../api/farmerHooks';
-import type { AdminFarmerDocumentDto } from '../../../api/farmers';
+import { listFarmerDocuments, type AdminFarmerDocumentDto } from '../../../api/farmers';
 import { useAdminMutation, type CursorList } from '../../../api/hooks';
 import { CERTIFICATIONS_MODULE, adminKeys } from '../../../api/queryKeys';
 import { t } from '../../../i18n';
 import { adminColors, adminType } from '../../../theme';
+import { freshDocumentReadUrl, hasDocumentFile, readUrlOfDocumentId } from '../../../utils/documentPreview';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
-import { documentRows, type FarmerDetailAccess } from './model';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
+import { documentRows, type DocumentRow, type FarmerDetailAccess } from './model';
 import { EmptyCard, Pill, SectionTitle, TabQueryGate } from './parts';
 import { detailStyles as s } from './styles';
 
 export function KycTab({
+  farmerId,
   access,
   documents,
   verify,
   certifications,
 }: {
+  /** The farmer's UUID, to re-read the document list on each Preview tap. */
+  farmerId: string;
   access: FarmerDetailAccess;
   documents: LiveFarmerDocuments;
   verify: LiveAction<string, AdminFarmerDocumentDto>;
   certifications?: CursorList<CertificationDto, CertificationListPage>;
-  farmerId?: string | undefined;
 }) {
-  const rows = documentRows(documents.documents ?? [], access);
+  const docs = documents.documents ?? [];
+  const rows = documentRows(docs, access);
+  const preview = useAdminDocumentPreview();
+  const hasFile = (row: DocumentRow) => hasDocumentFile(docs.find((d) => d.id === row.id));
+  const openPreview = (row: DocumentRow) => {
+    preview.open({
+      key: row.id,
+      source: {
+        getUrl: (signal) =>
+          freshDocumentReadUrl((sig) => listFarmerDocuments(farmerId, sig), (items) => readUrlOfDocumentId(items, row.id), signal),
+      },
+      title: row.label,
+    });
+  };
   return (
     <>
       <SectionTitle>{t('farmerDetail.kyc.documentsTitle')}</SectionTitle>
@@ -69,6 +90,15 @@ export function KycTab({
                 </View>
                 <View style={s.kycRowRight}>
                   <Pill label={row.status} tone={row.tone} />
+                  {hasFile(row) ? (
+                    <AdminDocumentPreviewButton
+                      preview={preview}
+                      previewKey={row.id}
+                      title={row.label}
+                      onPress={() => openPreview(row)}
+                      testID={`farmerDetail.kyc.preview.${row.id}`}
+                    />
+                  ) : null}
                   {row.canVerify ? (
                     <TouchableOpacity
                       onPress={() => verify.run(row.id)}
@@ -106,6 +136,7 @@ export function KycTab({
           )}
         </>
       ) : null}
+      {preview.viewer}
     </>
   );
 }

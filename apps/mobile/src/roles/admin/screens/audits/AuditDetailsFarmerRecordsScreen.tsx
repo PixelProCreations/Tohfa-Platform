@@ -47,6 +47,15 @@ import {
 import { PencilEditIcon } from '../../components/AdminIcons';
 import { useCertificationList } from '../../api/certificationHooks';
 import { useFarmer, useFarmerDocuments } from '../../api/farmerHooks';
+import { listFarmerDocuments } from '../../api/farmers';
+import {
+  certificateDocument,
+  firstDocumentOfType,
+  freshDocumentReadUrl,
+  hasDocumentFile,
+  readUrlOfDocumentId,
+} from '../../utils/documentPreview';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { useAuditDetail, useAuditList, useClearRedFlag, useRaiseRedFlag } from './useAuditsData';
 import {
@@ -59,6 +68,7 @@ import {
   certificationRows,
   correctiveActionCards,
   documentCards,
+  documentRowDocType,
   documentRows,
   farmLandRows,
   farmerRows,
@@ -223,6 +233,47 @@ export function AuditDetailsFarmerRecordsScreen({
   const correctives = correctiveActionCards(audit);
   const prevCards = previousAuditCards(previous.items, auditId);
 
+  // Every Preview re-reads GET /admin/farmers/{id}/documents: its read URLs
+  // live 15 minutes (BR-54c), so the list loaded with the screen may be stale.
+  const preview = useAdminDocumentPreview();
+  // Workaround: there is no admin read endpoint for a certification's own
+  // document (only the farmer's GET /farmers/me/certifications/{id}/document),
+  // so the certificate's View / Open record previews the farmer's CERTIFICATE
+  // row from the document list. Without one, the card and the modal say
+  // "Not on file".
+  const certificateFile = certificateDocument(documents);
+  const certCards = documentCards(cert, certificateFile !== undefined);
+
+  const previewFarmerDocument = (docId: string, title: string) => {
+    if (farmerId === undefined) return;
+    preview.open({
+      key: docId,
+      source: {
+        getUrl: (signal) =>
+          freshDocumentReadUrl((sig) => listFarmerDocuments(farmerId, sig), (items) => readUrlOfDocumentId(items, docId), signal),
+      },
+      title,
+    });
+  };
+
+  const previewCertificate = () => {
+    if (farmerId === undefined || certificateFile === undefined) return;
+    // The viewer is its own modal: close the record sheet first so they never stack.
+    setShowCertDoc(false);
+    preview.open({
+      key: 'certificate',
+      source: {
+        getUrl: (signal) =>
+          freshDocumentReadUrl(
+            (sig) => listFarmerDocuments(farmerId, sig),
+            (items) => certificateDocument(items)?.readUrl ?? null,
+            signal,
+          ),
+      },
+      title: certDoc.title,
+    });
+  };
+
   const handleSubmitRedFlag = () => {
     if (auditId === undefined || redFlagReason.trim() === '') return;
     raiseRedFlag.mutate(
@@ -357,7 +408,7 @@ export function AuditDetailsFarmerRecordsScreen({
               </View>
               <Text style={styles.sectionCaption}>{tr('admin.audits.records.cert.caption')}</Text>
 
-              {documentCards(cert).map((card) => (
+              {certCards.map((card) => (
                 <React.Fragment key={card.id}>
                   {card.id === 'doc.external' ? (
                     <Text style={styles.subSectionHeading}>{tr('admin.audits.records.doc.externalHeading')}</Text>
@@ -372,11 +423,15 @@ export function AuditDetailsFarmerRecordsScreen({
                         </Text>
                       </View>
                     </View>
+                    {/* Only the certificate card can be on file; its View opens the CERTIFICATE document (see previewCertificate). */}
                     <TouchableOpacity
-                      style={[styles.viewDocBtn, !card.onFile && styles.btnDisabled]}
-                      onPress={() => setShowCertDoc(true)}
-                      disabled={!card.onFile}
+                      style={[styles.viewDocBtn, (!card.onFile || preview.openingKey !== null) && styles.btnDisabled]}
+                      onPress={card.id === 'doc.cert' ? previewCertificate : undefined}
+                      disabled={!card.onFile || preview.openingKey !== null}
                       activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !card.onFile, busy: preview.openingKey === 'certificate' }}
+                      testID={`auditRecords.docView.${card.id}`}
                     >
                       <Text style={styles.viewDocBtnText}>{tr('admin.audits.records.doc.view')}</Text>
                     </TouchableOpacity>
@@ -407,21 +462,36 @@ export function AuditDetailsFarmerRecordsScreen({
 
             <Section title={tr('admin.audits.records.section.documents')}>
               <View style={styles.cardContainer}>
-                {documentRows(documents).map((r, i, arr) => (
-                  <React.Fragment key={r.id}>
-                    <View style={styles.tableRow}>
-                      <Text style={styles.tableLabel}>{tr('admin.audits.records.documents.farmerRecord')}</Text>
-                      <Text style={styles.tableValue}>{r.label}</Text>
-                    </View>
-                    <View style={styles.tableRow}>
-                      <Text style={styles.tableLabel} />
-                      <Text style={styles.tableValue} testID={`auditRecords.value.${r.id}`}>
-                        {r.value}
-                      </Text>
-                    </View>
-                    {i < arr.length - 1 ? <View style={styles.tableDivider} /> : null}
-                  </React.Fragment>
-                ))}
+                {documentRows(documents).map((r, i, arr) => {
+                  // The row says "on file" for the first document of its type, so Preview opens that one.
+                  const docType = documentRowDocType(r.id);
+                  const doc = docType === null ? undefined : firstDocumentOfType(documents, docType);
+                  return (
+                    <React.Fragment key={r.id}>
+                      <View style={styles.tableRow}>
+                        <Text style={styles.tableLabel}>{tr('admin.audits.records.documents.farmerRecord')}</Text>
+                        <Text style={styles.tableValue}>{r.label}</Text>
+                      </View>
+                      <View style={styles.tableRow}>
+                        <Text style={styles.tableLabel} />
+                        <Text style={styles.tableValue} testID={`auditRecords.value.${r.id}`}>
+                          {r.value}
+                        </Text>
+                      </View>
+                      {doc !== undefined && hasDocumentFile(doc) ? (
+                        <AdminDocumentPreviewButton
+                          preview={preview}
+                          previewKey={doc.id}
+                          title={r.label}
+                          onPress={() => previewFarmerDocument(doc.id, r.label)}
+                          style={styles.docPreviewBtn}
+                          testID={`auditRecords.preview.${r.id}`}
+                        />
+                      ) : null}
+                      {i < arr.length - 1 ? <View style={styles.tableDivider} /> : null}
+                    </React.Fragment>
+                  );
+                })}
               </View>
               <Text style={styles.sectionCaption}>{tr('admin.audits.records.documents.caption')}</Text>
             </Section>
@@ -664,6 +734,21 @@ export function AuditDetailsFarmerRecordsScreen({
                   <Text style={styles.digitalSealTitle}>{tr('admin.audits.records.docModal.attached')}</Text>
                   <Text style={styles.digitalSealSub}>{certDoc.fileText}</Text>
                   <Text style={styles.digitalSealStatus}>{tr('admin.audits.records.docModal.vault')}</Text>
+                  {/* The farmer's CERTIFICATE document stands in for the certificate file (see previewCertificate). */}
+                  {certificateFile !== undefined ? (
+                    <AdminDocumentPreviewButton
+                      preview={preview}
+                      previewKey="certificate"
+                      title={certDoc.title}
+                      onPress={previewCertificate}
+                      style={styles.docPreviewBtn}
+                      testID="auditRecords.certDocModal.preview"
+                    />
+                  ) : (
+                    <Text style={styles.digitalSealSub} testID="auditRecords.certDocModal.noFile">
+                      {tr('admin.audits.records.doc.notOnFile')}
+                    </Text>
+                  )}
                 </View>
               </View>
             </ScrollView>
@@ -749,6 +834,8 @@ export function AuditDetailsFarmerRecordsScreen({
           </View>
         </View>
       </Modal>
+
+      {preview.viewer}
     </SafeAreaView>
   );
 }
@@ -880,6 +967,7 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.card,
   },
   viewDocBtnText: { ...adminType.caption, color: adminColors.brandDeep },
+  docPreviewBtn: { alignSelf: 'flex-start', marginTop: adminSpacing.xs },
 
   previousAuditsList: { rowGap: 8 },
   prevAuditCard: {

@@ -21,6 +21,12 @@ export interface FarmerProfile {
   isMarketBlocked: boolean;
   marketBlockReason?: string | null;
   preferredLocale?: 'ta' | 'en';
+  /**
+   * BR-259: the farmer's own profile photo as a short-lived signed read URL (about 15
+   * minutes), or null. Never cache it beyond the screen that fetched it -- re-read
+   * GET /farmers/me for a fresh one.
+   */
+  photoUrl?: string | null;
 }
 
 export interface FarmerProfileUpdate {
@@ -30,6 +36,8 @@ export interface FarmerProfileUpdate {
   farmingExperienceYears?: number | undefined;
   address?: string | undefined;
   preferredLocale?: 'ta' | 'en' | undefined;
+  /** BR-259: the caller's own PROFILE_PHOTO upload id; null removes the photo. */
+  photoUploadId?: string | null | undefined;
 }
 
 

@@ -18,3 +18,7 @@ export * from './ModalSafeArea';
 export * from './Dialog';
 export * from './DocumentViewer';
 export * from './documentKind';
+export * from './documentViewerModel';
+export * from './documentPreviewModel';
+export * from './useDocumentPreview';
+export * from './DocumentPreviewButton';

@@ -12,9 +12,10 @@ function ChevronLeft({ size = 20, color = P.primary }: { size?: number; color?: 
   );
 }
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Modal,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -23,9 +24,9 @@ import {
   View,
 } from 'react-native';
 import Svg, { Polyline, Circle, Path } from 'react-native-svg';
-import { Icon, SafeAreaView, EmptyState, ErrorState } from '@tohfa/mobile-ui';
+import { DocumentViewer, ErrorState, Icon, ModalSafeArea, SafeAreaView, showDialog } from '@tohfa/mobile-ui';
 import { t } from '../../../../i18n/farmer';
-import { authPalette as P, colors, typography } from '../../theme';
+import { authPalette as P, colors, MIN_TOUCH_TARGET, radius, spacing, typography } from '../../theme';
 import { getFarms, getPlots } from '../../api/farms';
 import {
   listSoilTests,
@@ -34,6 +35,7 @@ import {
   type SoilHealthSummary,
   type SoilHealthMetric,
 } from '../../api/soil';
+import { hasLabReport, reportPreviewFailureKey, resolveSoilReport } from './soilReportPreview';
 
 export interface SoilTestScreenProps {
   farmId?: string | undefined;
@@ -49,6 +51,20 @@ export interface SoilTestScreenProps {
    * know it; without this the upload screen opened with no farm at all.
    */
   onNavigateToNewSoilTest?: ((farmId: string) => void) | undefined;
+}
+
+/**
+ * The farm this screen shows: the one it was opened for, else the farmer's first
+ * farm -- the same farms[0] Profile's soil card reads its latest test from. Null
+ * for a farmer with no farm, so nothing is queried against an empty id.
+ */
+export async function resolveSoilTestFarmId(
+  farmId: string | undefined,
+  fetchFarms: () => Promise<{ id: string }[]>,
+): Promise<string | null> {
+  if (farmId) return farmId;
+  const farms = await fetchFarms();
+  return farms[0]?.id ?? null;
 }
 
 /**
@@ -119,7 +135,7 @@ export function SoilTestScreen({
   const [healthSummary, setHealthSummary] = useState<SoilHealthSummary | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [resolvedFarmId, setResolvedFarmId] = useState(farmId ?? '');
+  const [resolvedFarmId, setResolvedFarmId] = useState<string | null>(farmId || null);
   /** Bumped by Retry to re-run the load effect. */
   const [reloadKey, setReloadKey] = useState(0);
 
@@ -129,16 +145,10 @@ export function SoilTestScreen({
     setLoadError(false);
     void (async () => {
       try {
-        let activeFarmId = farmId;
-        if (!activeFarmId) {
-          const farms = await getFarms();
-          activeFarmId = farms[0]?.id;
-        }
-        if (!activeFarmId) {
-          setLoading(false);
-          return;
-        }
-        if (!cancelled) setResolvedFarmId(activeFarmId);
+        const activeFarmId = await resolveSoilTestFarmId(farmId, getFarms);
+        if (cancelled) return;
+        setResolvedFarmId(activeFarmId);
+        if (!activeFarmId) return;
 
         const plots = await getPlots(activeFarmId);
         if (cancelled) return;
@@ -146,7 +156,7 @@ export function SoilTestScreen({
         if (plots.length > 0) {
           // No per-plot catch: a failed fetch must reach the error state below,
           // not render as "no tests recorded" (a farmer would re-test for nothing).
-          const perPlot = await Promise.all(plots.map((p) => listSoilTests(activeFarmId!, p.id)));
+          const perPlot = await Promise.all(plots.map((p) => listSoilTests(activeFarmId, p.id)));
           const all = perPlot.flat().sort((a, b) => (a.testDate < b.testDate ? 1 : -1));
           if (!cancelled) setTests(all);
 
@@ -171,6 +181,187 @@ export function SoilTestScreen({
     };
   }, [farmId, reloadKey]);
 
+  // BR-260: the test whose lab report's signed URL is being fetched (its Preview
+  // button shows a spinner; every Preview is disabled meanwhile), and the URL
+  // being shown. The request is aborted if the screen goes away.
+  const [openingReportId, setOpeningReportId] = useState<string | null>(null);
+  const [reportPreview, setReportPreview] = useState<{ url: string; title: string } | null>(null);
+  const reportRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => reportRequest.current?.abort(), []);
+
+  const handlePreviewReport = async (test: SoilTestRecord): Promise<void> => {
+    if (openingReportId !== null) return;
+    // The stored upload id is private; the server signs a short-lived URL on
+    // every tap, so an expired one is never reused. Neither is logged or shown.
+    const controller = new AbortController();
+    reportRequest.current = controller;
+    setOpeningReportId(test.id);
+    const outcome = await resolveSoilReport(test, resolvedFarmId ?? '', undefined, controller.signal);
+    if (controller.signal.aborted) return;
+    setOpeningReportId(null);
+
+    switch (outcome.kind) {
+      case 'open':
+        setReportPreview({
+          url: outcome.url,
+          title: t('farmer.profile.soil.reportPreview.title', { date: formatDate(test.testDate) }),
+        });
+        return;
+      case 'noDocument':
+        showDialog({
+          title: t('farmer.profile.soil.reportPreview.noDocument.title'),
+          message: t('farmer.profile.soil.reportPreview.noDocument.body'),
+          tone: 'info',
+        });
+        return;
+      case 'failed':
+        showDialog({
+          title: t('farmer.profile.soil.reportPreview.failedTitle'),
+          message: t(reportPreviewFailureKey(outcome.error)),
+          tone: 'error',
+        });
+        return;
+      case 'cancelled':
+        return;
+    }
+  };
+
+  return (
+    <>
+      <SoilTestScreenView
+        tests={tests}
+        healthSummary={healthSummary}
+        loading={loading}
+        loadError={loadError}
+        farmId={resolvedFarmId ?? ''}
+        recordId={recordId}
+        onRetry={() => setReloadKey((k) => k + 1)}
+        onNavigateBack={onNavigateBack}
+        onNavigateToNewSoilTest={onNavigateToNewSoilTest}
+        openingReportId={openingReportId}
+        onPreviewReport={(test) => void handlePreviewReport(test)}
+      />
+      {reportPreview !== null ? (
+        <Modal visible animationType="slide" onRequestClose={() => setReportPreview(null)}>
+          <ModalSafeArea style={styles.previewModal}>
+            {/*
+              The same viewer as a certificate's "View": an image renders in-app, a
+              PDF (or unknown type) goes to the phone's reader. If the URL expires
+              while open, the viewer shows its retry/error state; closing and
+              tapping Preview again fetches a fresh one.
+            */}
+            <DocumentViewer
+              url={reportPreview.url}
+              labels={{
+                title: reportPreview.title,
+                close: t('farmer.common.close'),
+                externalBody: t('farmer.documentViewer.externalBody'),
+                openExternal: t('farmer.documentViewer.openExternal'),
+                loadFailed: t('farmer.documentViewer.loadFailed'),
+                retry: t('farmer.common.retry'),
+                imageDescription: t('farmer.documentViewer.imageDescription', { title: reportPreview.title }),
+                loading: t('farmer.documentViewer.loading'),
+                openInAnotherApp: t('farmer.documentViewer.openInAnotherApp'),
+                pageOf: (page, total) => t('farmer.documentViewer.pageOf', { page, total }),
+              }}
+              onClose={() => setReportPreview(null)}
+              onOpenFailed={() =>
+                showDialog({
+                  title: t('farmer.documentViewer.openFailed.title'),
+                  message: t('farmer.documentViewer.openFailed.body'),
+                  tone: 'error',
+                })
+              }
+            />
+          </ModalSafeArea>
+        </Modal>
+      ) : null}
+    </>
+  );
+}
+
+/**
+ * The lab report's "Preview" action (BR-260), on the attached-report card and on
+ * each history row that has a report. Shows a spinner while the signed URL is
+ * fetched; disabled while any report is opening.
+ */
+function ReportPreviewButton({
+  test,
+  openingReportId,
+  onPreviewReport,
+}: {
+  test: SoilTestRecord;
+  openingReportId: string | null;
+  onPreviewReport: (test: SoilTestRecord) => void;
+}): React.JSX.Element {
+  const opening = openingReportId === test.id;
+  const disabled = openingReportId !== null;
+  return (
+    <TouchableOpacity
+      style={[styles.previewBtn, disabled && !opening ? styles.previewBtnDisabled : null]}
+      activeOpacity={0.75}
+      onPress={() => onPreviewReport(test)}
+      disabled={disabled}
+      accessibilityRole="button"
+      accessibilityLabel={
+        opening
+          ? t('farmer.profile.soil.reportPreview.opening')
+          : t('farmer.profile.soil.reportPreview.a11y', { date: formatDate(test.testDate) })
+      }
+      accessibilityState={{ disabled, busy: opening }}
+      testID={`soilTest.reportPreview.${test.id}`}
+    >
+      {opening ? (
+        <ActivityIndicator size="small" color={P.primary} />
+      ) : (
+        <Icon name="visibility" size={typography.bodyLarge} color={P.primary} />
+      )}
+      <Text style={styles.previewBtnText}>{t('farmer.profile.soil.reportPreview.button')}</Text>
+    </TouchableOpacity>
+  );
+}
+
+export interface SoilTestScreenViewProps {
+  /** Newest first. */
+  tests: SoilTestRecord[];
+  healthSummary: SoilHealthSummary | null;
+  loading: boolean;
+  loadError: boolean;
+  /**
+   * The resolved farm ('' while it is still being resolved, or when the farmer has
+   * none). Upload New Report is disabled while it is '', so the upload form never
+   * opens farm-less.
+   */
+  farmId: string;
+  /** The tapped record from Soil Test Records; absent means "the latest test". */
+  recordId?: string | undefined;
+  /** Re-runs the load after a failure. Without it the error state has no Retry. */
+  onRetry?: (() => void) | undefined;
+  onNavigateBack: () => void;
+  onNavigateToNewSoilTest?: ((farmId: string) => void) | undefined;
+  /** The test whose lab report is being opened (its Preview shows a spinner). */
+  openingReportId?: string | null | undefined;
+  /** Preview a test's attached lab report (BR-260). Without it no Preview button renders. */
+  onPreviewReport?: ((test: SoilTestRecord) => void) | undefined;
+}
+
+/**
+ * Stateless body of the screen, split from the loader so it renders without
+ * hooks (and so can be tested in this app's Node-only vitest setup).
+ */
+export function SoilTestScreenView({
+  tests,
+  healthSummary,
+  loading,
+  loadError,
+  farmId,
+  recordId,
+  onRetry,
+  onNavigateBack,
+  onNavigateToNewSoilTest,
+  openingReportId = null,
+  onPreviewReport,
+}: SoilTestScreenViewProps): React.JSX.Element {
   /**
    * The test on screen: the tapped record when one was passed, else the latest.
    * A recordId that is not among the farm's tests shows "not found" rather than
@@ -178,6 +369,11 @@ export function SoilTestScreen({
    */
   const shownTest = recordId ? (tests.find((test) => test.id === recordId) ?? null) : (tests[0] ?? null);
   const recordNotFound = !!recordId && shownTest === null;
+  /** A Preview button only for a test that really has a report, and only when it can be opened. */
+  const renderReportPreview = (test: SoilTestRecord) =>
+    onPreviewReport && hasLabReport(test) ? (
+      <ReportPreviewButton test={test} openingReportId={openingReportId} onPreviewReport={onPreviewReport} />
+    ) : null;
 
   const renderTrendChart = (
     data: number[],
@@ -283,7 +479,7 @@ export function SoilTestScreen({
             title={t('farmer.soil.loadErrorTitle')}
             message={t('farmer.profile.soil.loadError')}
             retryTitle={t('farmer.soil.retry')}
-            onRetry={() => setReloadKey((k) => k + 1)}
+            onRetry={onRetry}
           />
         ) : recordNotFound ? (
           <Text style={styles.emptyText}>{t('farmer.profile.soil.recordNotFound')}</Text>
@@ -309,230 +505,239 @@ export function SoilTestScreen({
               </View>
             </View>
 
-            {/* Alert Box -- only when a real reading is acidic */}
-            {isPhAcidic && shownTest && (
-              <View style={styles.alertBox}>
-                <Text style={styles.alertIcon}>❗</Text>
-                <View style={styles.alertInfo}>
-                  <Text style={styles.alertTitle}>
-                    {t('farmer.profile.soil.alertTitle', { value: String(shownTest.ph) })}
-                  </Text>
-                  <Text style={styles.alertDesc}>{t('farmer.profile.soil.alertDesc')}</Text>
-                </View>
-              </View>
-            )}
-
-            <Text style={styles.sectionHeading}>
-              {recordId
-                ? t('farmer.profile.soil.sectionSelectedResults')
-                : t('farmer.profile.soil.sectionLatestResults')}
-            </Text>
-
-            {/* Results List */}
-            <View style={styles.resultsCard}>
-              {/* Result Item 1: Organic Carbon */}
-              <View style={styles.resultItem}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.organicCarbon')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealOrganicCarbon')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  <Text style={styles.resultValue}>
-                    {formatValue(shownTest?.organicCarbonPct)}
-                    {shownTest?.organicCarbonPct != null ? <Text style={styles.resultUnit}>%</Text> : null}
-                  </Text>
-                  {renderBadge(shownTest?.organicCarbonLabel, P.blue50, P.blue800)}
-                </View>
-              </View>
-              <View style={styles.divider} />
-
-              {/* Result Item 2: pH */}
-              <View style={styles.resultItem}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.phShort')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealPh')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  <Text style={[styles.resultValue, { color: isPhAcidic ? P.red800 : P.slate800 }]}>
-                    {formatValue(shownTest?.ph)}
-                  </Text>
-                  {renderBadge(
-                    shownTest?.phLabel,
-                    isPhAcidic ? P.red50 : colors.brandGreenLight,
-                    isPhAcidic ? P.red800 : P.primary,
-                  )}
-                </View>
-              </View>
-              <View style={styles.divider} />
-
-              {/* Result Item 3: EC */}
-              <View style={styles.resultItem}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.ecShort')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealEc')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  <Text style={styles.resultValue}>
-                    {formatValue(shownTest?.ecDsPerM)}
-                    {shownTest?.ecDsPerM != null ? <Text style={styles.resultUnit}>dS/m</Text> : null}
-                  </Text>
-                  {renderBadge(shownTest?.ecLabel, colors.brandGreenLight, P.primary)}
-                </View>
-              </View>
-              <View style={styles.divider} />
-
-              {/* Result Item: Nitrogen (N) */}
-              <View style={styles.resultItem}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.nitrogen')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealNitrogen')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  <Text style={styles.resultValue}>
-                    {formatValue(shownTest?.nitrogenKgPerHa)}
-                    {shownTest?.nitrogenKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
-                  </Text>
-                  {renderBadge(shownTest?.nitrogenLabel, colors.brandGreenLight, P.primary)}
-                </View>
-              </View>
-              <View style={styles.divider} />
-
-              {/* Result Item: Phosphorus (P) */}
-              <View style={styles.resultItem}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.phosphorus')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealPhosphorus')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  <Text style={styles.resultValue}>
-                    {formatValue(shownTest?.phosphorusKgPerHa)}
-                    {shownTest?.phosphorusKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
-                  </Text>
-                  {renderBadge(shownTest?.phosphorusLabel, colors.brandGreenLight, P.primary)}
-                </View>
-              </View>
-              <View style={styles.divider} />
-
-              {/* Result Item: Potassium (K) */}
-              <View style={styles.resultItem}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.potassium')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealPotassium')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  <Text style={styles.resultValue}>
-                    {formatValue(shownTest?.potassiumKgPerHa)}
-                    {shownTest?.potassiumKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
-                  </Text>
-                  {renderBadge(shownTest?.potassiumLabel, colors.brandGreenLight, P.primary)}
-                </View>
-              </View>
-              <View style={styles.divider} />
-
-              {/* Result Item 4: TDS */}
-              <View style={styles.resultItem}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.tdsShort')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealTds')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  <Text style={styles.resultValue}>
-                    {formatValue(shownTest?.tdsPpm)}
-                    {shownTest?.tdsPpm != null ? <Text style={styles.resultUnit}>ppm</Text> : null}
-                  </Text>
-                  {renderBadge(shownTest?.tdsLabel, colors.brandGreenLight, P.primary)}
-                </View>
-              </View>
-              <View style={styles.divider} />
-
-              {/* Result Item 5: Lime Status */}
-              <View style={[styles.resultItem, { paddingBottom: 0 }]}>
-                <View style={styles.resultInfo}>
-                  <Text style={styles.resultName}>{t('farmer.profile.soil.limeStatus')}</Text>
-                  <Text style={styles.resultIdeal}>{t('farmer.profile.soil.calcareousness')}</Text>
-                </View>
-                <View style={styles.resultValueBox}>
-                  {shownTest?.limeStatus ? (
-                    <View style={[styles.badge, { backgroundColor: colors.brandGreenLight, marginLeft: 0 }]}>
-                      <Text style={[styles.badgeText, { color: P.primary }]}>{shownTest.limeStatus}</Text>
-                    </View>
-                  ) : (
-                    <Text style={styles.resultValue}>{EMPTY_VALUE}</Text>
-                  )}
-                </View>
-              </View>
-            </View>
-
-            <Text style={styles.sectionHeading}>{t('farmer.profile.soil.sectionTrend')}</Text>
-
-            <View style={styles.trendRow}>
-              {renderTrendChart(
-                phChartData,
-                P.red800,
-                healthSummary?.ph.trendDirection === 'declining' || isPhAcidic,
-                t('farmer.profile.soil.phShort'),
-                trendLabel(healthSummary?.ph.trendDirection),
-                P.red800,
-              )}
-              {renderTrendChart(
-                ocChartData,
-                P.primary,
-                healthSummary?.organicCarbon.trendDirection === 'declining',
-                t('farmer.profile.soil.organicCarbon'),
-                trendLabel(healthSummary?.organicCarbon.trendDirection),
-                P.midGrey,
-              )}
-            </View>
-
             {/*
-              Only a real attached report is shown. There is no client call that turns
-              an upload id into a viewable URL yet (only /uploads/sign for writing), so
-              this is a status line with no open action and no invented file name/size.
+              Everything below describes a real test. With none on record the date card
+              above already says so; a "Latest results" heading over dashes and ideal
+              ranges, empty trend cards and an empty history list only read as data.
             */}
-            {shownTest?.labReportUploadId ? (
-              <View style={styles.documentCard}>
-                <View style={styles.docIconBox}>
-                  <Icon name="description" size={20} color={P.red800} />
-                </View>
-                <View style={styles.docInfo}>
-                  <Text style={styles.docName}>{t('farmer.profile.soil.labReportAttached')}</Text>
-                  <Text style={styles.docMeta}>{formatDate(shownTest.testDate)}</Text>
-                </View>
-              </View>
-            ) : null}
-
-            <Text style={styles.sectionHeading}>{t('farmer.profile.soil.sectionHistory')}</Text>
-
-            <View style={styles.historyList}>
-              {tests.length > 0 ? (
-                tests.map((test, index) => (
-                  <View key={test.id} style={styles.historyCard}>
-                    <View style={styles.historyInfo}>
-                      <View style={styles.historyHeaderRow}>
-                        <Text style={styles.historyDate}>{formatDate(test.testDate)}</Text>
-                        {index === 0 && (
-                          <View style={[styles.badge, { backgroundColor: colors.brandGreenLight, paddingVertical: 2, paddingHorizontal: 6 }]}>
-                            <Text style={[styles.badgeText, { color: P.primary, fontSize: typography.caption }]}>
-                              {t('farmer.profile.soil.badgeLatest')}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text style={styles.historySummary}>
-                        {t('farmer.profile.soil.historySummary', {
-                          ph: formatValue(test.ph),
-                          oc: formatValue(test.organicCarbonPct),
-                          ec: formatValue(test.ecDsPerM),
-                        })}
+            {shownTest ? (
+              <>
+                {/* Alert Box -- only when a real reading is acidic */}
+                {isPhAcidic && (
+                  <View style={styles.alertBox}>
+                    <Text style={styles.alertIcon}>❗</Text>
+                    <View style={styles.alertInfo}>
+                      <Text style={styles.alertTitle}>
+                        {t('farmer.profile.soil.alertTitle', { value: String(shownTest.ph) })}
                       </Text>
+                      <Text style={styles.alertDesc}>{t('farmer.profile.soil.alertDesc')}</Text>
                     </View>
-                    <Text style={styles.chevron}>›</Text>
                   </View>
-                ))
-              ) : (
-                <EmptyState variant="compact" iconName="science" title={t('farmer.profile.soil.noHistory')} />
-              )}
-            </View>
+                )}
+
+                <Text style={styles.sectionHeading}>
+                  {recordId
+                    ? t('farmer.profile.soil.sectionSelectedResults')
+                    : t('farmer.profile.soil.sectionLatestResults')}
+                </Text>
+
+                {/* Results List */}
+                <View style={styles.resultsCard}>
+                  {/* Result Item 1: Organic Carbon */}
+                  <View style={styles.resultItem}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.organicCarbon')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealOrganicCarbon')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      <Text style={styles.resultValue}>
+                        {formatValue(shownTest?.organicCarbonPct)}
+                        {shownTest?.organicCarbonPct != null ? <Text style={styles.resultUnit}>%</Text> : null}
+                      </Text>
+                      {renderBadge(shownTest?.organicCarbonLabel, P.blue50, P.blue800)}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  {/* Result Item 2: pH */}
+                  <View style={styles.resultItem}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.phShort')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealPh')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      <Text style={[styles.resultValue, { color: isPhAcidic ? P.red800 : P.slate800 }]}>
+                        {formatValue(shownTest?.ph)}
+                      </Text>
+                      {renderBadge(
+                        shownTest?.phLabel,
+                        isPhAcidic ? P.red50 : colors.brandGreenLight,
+                        isPhAcidic ? P.red800 : P.primary,
+                      )}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  {/* Result Item 3: EC */}
+                  <View style={styles.resultItem}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.ecShort')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealEc')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      <Text style={styles.resultValue}>
+                        {formatValue(shownTest?.ecDsPerM)}
+                        {shownTest?.ecDsPerM != null ? <Text style={styles.resultUnit}>dS/m</Text> : null}
+                      </Text>
+                      {renderBadge(shownTest?.ecLabel, colors.brandGreenLight, P.primary)}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  {/* Result Item: Nitrogen (N) */}
+                  <View style={styles.resultItem}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.nitrogen')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealNitrogen')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      <Text style={styles.resultValue}>
+                        {formatValue(shownTest?.nitrogenKgPerHa)}
+                        {shownTest?.nitrogenKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
+                      </Text>
+                      {renderBadge(shownTest?.nitrogenLabel, colors.brandGreenLight, P.primary)}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  {/* Result Item: Phosphorus (P) */}
+                  <View style={styles.resultItem}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.phosphorus')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealPhosphorus')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      <Text style={styles.resultValue}>
+                        {formatValue(shownTest?.phosphorusKgPerHa)}
+                        {shownTest?.phosphorusKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
+                      </Text>
+                      {renderBadge(shownTest?.phosphorusLabel, colors.brandGreenLight, P.primary)}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  {/* Result Item: Potassium (K) */}
+                  <View style={styles.resultItem}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.potassium')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealPotassium')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      <Text style={styles.resultValue}>
+                        {formatValue(shownTest?.potassiumKgPerHa)}
+                        {shownTest?.potassiumKgPerHa != null ? <Text style={styles.resultUnit}>kg/ha</Text> : null}
+                      </Text>
+                      {renderBadge(shownTest?.potassiumLabel, colors.brandGreenLight, P.primary)}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  {/* Result Item 4: TDS */}
+                  <View style={styles.resultItem}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.tdsShort')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.idealTds')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      <Text style={styles.resultValue}>
+                        {formatValue(shownTest?.tdsPpm)}
+                        {shownTest?.tdsPpm != null ? <Text style={styles.resultUnit}>ppm</Text> : null}
+                      </Text>
+                      {renderBadge(shownTest?.tdsLabel, colors.brandGreenLight, P.primary)}
+                    </View>
+                  </View>
+                  <View style={styles.divider} />
+
+                  {/* Result Item 5: Lime Status */}
+                  <View style={[styles.resultItem, { paddingBottom: 0 }]}>
+                    <View style={styles.resultInfo}>
+                      <Text style={styles.resultName}>{t('farmer.profile.soil.limeStatus')}</Text>
+                      <Text style={styles.resultIdeal}>{t('farmer.profile.soil.calcareousness')}</Text>
+                    </View>
+                    <View style={styles.resultValueBox}>
+                      {shownTest?.limeStatus ? (
+                        <View style={[styles.badge, { backgroundColor: colors.brandGreenLight, marginLeft: 0 }]}>
+                          <Text style={[styles.badgeText, { color: P.primary }]}>{shownTest.limeStatus}</Text>
+                        </View>
+                      ) : (
+                        <Text style={styles.resultValue}>{EMPTY_VALUE}</Text>
+                      )}
+                    </View>
+                  </View>
+                </View>
+
+                <Text style={styles.sectionHeading}>{t('farmer.profile.soil.sectionTrend')}</Text>
+
+                <View style={styles.trendRow}>
+                  {renderTrendChart(
+                    phChartData,
+                    P.red800,
+                    healthSummary?.ph.trendDirection === 'declining' || isPhAcidic,
+                    t('farmer.profile.soil.phShort'),
+                    trendLabel(healthSummary?.ph.trendDirection),
+                    P.red800,
+                  )}
+                  {renderTrendChart(
+                    ocChartData,
+                    P.primary,
+                    healthSummary?.organicCarbon.trendDirection === 'declining',
+                    t('farmer.profile.soil.organicCarbon'),
+                    trendLabel(healthSummary?.organicCarbon.trendDirection),
+                    P.midGrey,
+                  )}
+                </View>
+
+                {/*
+                  Only a real attached report is shown, with no invented file name/size.
+                  Preview asks the server for a fresh signed read URL (BR-260,
+                  GET .../soil-tests/{testId}/report): the upload id alone is private.
+                */}
+                {hasLabReport(shownTest) ? (
+                  <View style={styles.documentCard}>
+                    <View style={styles.docIconBox}>
+                      <Icon name="description" size={20} color={P.red800} />
+                    </View>
+                    <View style={styles.docInfo}>
+                      <Text style={styles.docName}>{t('farmer.profile.soil.labReportAttached')}</Text>
+                      <Text style={styles.docMeta}>{formatDate(shownTest.testDate)}</Text>
+                    </View>
+                    <View style={styles.docPreviewBox}>{renderReportPreview(shownTest)}</View>
+                  </View>
+                ) : null}
+
+                <Text style={styles.sectionHeading}>{t('farmer.profile.soil.sectionHistory')}</Text>
+
+                <View style={styles.historyList}>
+                  {tests.map((test, index) => (
+                    <View key={test.id} style={styles.historyCard}>
+                      <View style={styles.historyInfo}>
+                        <View style={styles.historyHeaderRow}>
+                          <Text style={styles.historyDate}>{formatDate(test.testDate)}</Text>
+                          {index === 0 && (
+                            <View style={[styles.badge, { backgroundColor: colors.brandGreenLight, paddingVertical: 2, paddingHorizontal: 6 }]}>
+                              <Text style={[styles.badgeText, { color: P.primary, fontSize: typography.caption }]}>
+                                {t('farmer.profile.soil.badgeLatest')}
+                              </Text>
+                            </View>
+                          )}
+                        </View>
+                        <Text style={styles.historySummary}>
+                          {t('farmer.profile.soil.historySummary', {
+                            ph: formatValue(test.ph),
+                            oc: formatValue(test.organicCarbonPct),
+                            ec: formatValue(test.ecDsPerM),
+                          })}
+                        </Text>
+                        {hasLabReport(test) && onPreviewReport ? (
+                          <View style={styles.historyPreviewRow}>{renderReportPreview(test)}</View>
+                        ) : null}
+                      </View>
+                      <Text style={styles.chevron}>›</Text>
+                    </View>
+                  ))}
+                </View>
+              </>
+            ) : null}
           </>
         )}
       </ScrollView>
@@ -542,9 +747,9 @@ export function SoilTestScreen({
         {/* Disabled until the farm is known, so the upload screen never opens farm-less. */}
         <TouchableOpacity
           style={styles.primaryButton}
-          disabled={!resolvedFarmId}
+          disabled={!farmId}
           onPress={() => {
-            if (resolvedFarmId) onNavigateToNewSoilTest?.(resolvedFarmId);
+            if (farmId) onNavigateToNewSoilTest?.(farmId);
           }}
         >
           <Icon name="upload" size={18} color={P.white} style={styles.primaryButtonIcon} />
@@ -728,6 +933,24 @@ const styles = StyleSheet.create({
   historyDate: { fontSize: typography.bodyLarge, fontWeight: 'bold', color: P.slate800, marginRight: 8 },
   historySummary: { fontSize: typography.body, color: P.slate500 },
   chevron: { fontSize: typography.title, color: P.slate400 },
+  historyPreviewRow: { flexDirection: 'row', marginTop: spacing.sm },
+
+  previewBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.xsSm,
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.button,
+    borderWidth: 1,
+    borderColor: P.slate200,
+    backgroundColor: P.slate50,
+  },
+  docPreviewBox: { marginLeft: spacing.sm },
+  previewBtnDisabled: { opacity: 0.5 },
+  previewBtnText: { fontSize: typography.body, fontWeight: '600', color: P.primary },
+  previewModal: { flex: 1, backgroundColor: P.white },
 
   bottomBar: {
     position: 'absolute',

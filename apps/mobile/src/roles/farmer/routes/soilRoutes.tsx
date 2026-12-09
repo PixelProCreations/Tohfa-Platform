@@ -106,8 +106,9 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           // Set when opened by tapping a row in Soil Test Records; absent from Profile.
           recordId={typeof params['recordId'] === 'string' ? params['recordId'] : undefined}
           onNavigateBack={goBack}
-          // Opened from Profile there is no farmId param -- the screen resolves the
-          // farm itself and hands it back here, so prefer its id over the param.
+          // Opened from Profile there is no farmId param -- the screen resolves the farm
+          // itself (falling back to the farmer's first farm) and hands it back here, so
+          // prefer its id over the param and the upload form never gets an empty id.
           onNavigateToNewSoilTest={(resolvedFarmId) =>
             navigate('UploadNewSoilTest', { farmId: resolvedFarmId || params['farmId'] })
           }

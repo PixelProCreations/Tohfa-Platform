@@ -9,7 +9,7 @@
  * and docs/openapi.yaml verbatim -- do not rename anything here without updating
  * both.
  */
-import { api } from '../../../shell/api/client';
+import { api, ApiError } from '../../../shell/api/client';
 
 // ---------------------------------------------------------------------------
 // soil_test_records
@@ -97,6 +97,41 @@ export async function getSoilTest(
   testId: string,
 ): Promise<SoilTestRecord> {
   return await api.get<SoilTestRecord>(`/farms/${farmId}/plots/${plotId}/soil-tests/${testId}`);
+}
+
+export interface SoilTestReportReadUrl {
+  /** Short-lived signed URL of the lab report file. A bearer link: never log or display it. */
+  readUrl: string;
+  expiresAt: string;
+}
+
+/**
+ * A fresh signed read URL for one own soil test's attached lab report (BR-260):
+ * GET /farms/{farmId}/plots/{plotId}/soil-tests/{testId}/report. Called on every
+ * Preview tap and never cached -- the URL expires (15 minutes), and
+ * `labReportUploadId` alone is not readable (a private upload). Throws ApiError
+ * (404 = no report / not yours) or NetworkError. A 200 whose `readUrl` is not an
+ * http(s) URL is reported as an ApiError so it never reaches the viewer.
+ * x-permission: farmer.soil.manage_own
+ */
+export async function getSoilTestReportReadUrl(
+  farmId: string,
+  plotId: string,
+  testId: string,
+  signal?: AbortSignal,
+): Promise<SoilTestReportReadUrl> {
+  const path = `/farms/${encodeURIComponent(farmId)}/plots/${encodeURIComponent(plotId)}/soil-tests/${encodeURIComponent(testId)}/report`;
+  const res = await api.get<Partial<SoilTestReportReadUrl> | null>(path, signal);
+  const readUrl = res?.readUrl;
+  if (typeof readUrl !== 'string' || !/^https?:\/\//i.test(readUrl)) {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Unexpected response from GET /farms/{farmId}/plots/{plotId}/soil-tests/{testId}/report',
+      status: 200,
+      code: 'INTERNAL',
+    });
+  }
+  return { readUrl, expiresAt: typeof res?.expiresAt === 'string' ? res.expiresAt : '' };
 }
 
 export async function getSoilHealthSummary(

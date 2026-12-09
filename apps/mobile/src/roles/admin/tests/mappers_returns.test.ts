@@ -29,6 +29,8 @@ import {
   refundIdempotencyFingerprint,
   returnActions,
   returnIdParam,
+  returnPhotoItems,
+  returnPhotoUrlAt,
   returnRefundErrorKey,
   returnReference,
   returnStatusView,
@@ -471,5 +473,40 @@ describe('toReturnOrder (the linked order on the return screens)', () => {
     const leaky = { ...ORDER, farmerId: '77777777-7777-4777-8777-777777777777', farmName: 'Green Acres Estate' } as unknown as AdminOrderDetailDto;
     const json = JSON.stringify(toReturnOrder(leaky, NOW));
     expect(json).not.toMatch(/77777777-7777|Green Acres/);
+  });
+});
+
+describe('BR-204: the customer return photos (signed read URLs on ReturnRequestSummary)', () => {
+  const PHOTO_1 = 'https://storage.example/returns/a.jpg?sig=1';
+  const PHOTO_2 = 'https://storage.example/returns/b.png?sig=2';
+
+  it('BR-204: toReturnDetail keeps the photos the server sent, in order', () => {
+    expect(toReturnDetail({ ...RETURN, photos: [PHOTO_1, PHOTO_2] }, NOW).photos).toEqual([PHOTO_1, PHOTO_2]);
+  });
+
+  it('BR-204: a return with no photos (absent, empty, or blank entries) has an empty photo list', () => {
+    expect(toReturnDetail(RETURN, NOW).photos).toEqual([]);
+    expect(toReturnDetail({ ...RETURN, photos: [] }, NOW).photos).toEqual([]);
+    expect(toReturnDetail({ ...RETURN, photos: ['', '  ', PHOTO_1] }, NOW).photos).toEqual([PHOTO_1]);
+  });
+
+  it('BR-204: one list item per photo, with a stable per-return key and a numbered title', () => {
+    expect(returnPhotoItems(RETURN_ID, [PHOTO_1, PHOTO_2])).toEqual([
+      { key: `returnPhoto:${RETURN_ID}:0`, index: 0, title: 'Customer Photo 1' },
+      { key: `returnPhoto:${RETURN_ID}:1`, index: 1, title: 'Customer Photo 2' },
+    ]);
+    expect(returnPhotoItems(RETURN_ID, [])).toEqual([]);
+  });
+
+  it('BR-204: the URL is never part of the list item (it expires; each tap re-reads the return)', () => {
+    expect(JSON.stringify(returnPhotoItems(RETURN_ID, [PHOTO_1]))).not.toContain('storage.example');
+  });
+
+  it('BR-204: a fresh read of the return yields the photo at the same position, or null when it is gone', () => {
+    const fresh = { ...RETURN, photos: [PHOTO_1, PHOTO_2] };
+    expect(returnPhotoUrlAt(fresh, 1)).toBe(PHOTO_2);
+    expect(returnPhotoUrlAt(fresh, 2)).toBeNull();
+    expect(returnPhotoUrlAt(RETURN, 0)).toBeNull();
+    expect(returnPhotoUrlAt({ ...RETURN, photos: ['  '] }, 0)).toBeNull();
   });
 });

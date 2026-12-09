@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
-import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Path } from 'react-native-svg';
 import type { Can } from '../../permissions/can';
 import {
   adminColors,
@@ -23,6 +23,7 @@ import { formatKg } from '../../money/quantity';
 import type { ReturnStatus } from '../../api/returns';
 import { isReturnStatus, RETURN_ORDER_CODE } from '../warehouse/returns-rma/mappers';
 import { useReturn, useReturnOrder } from '../warehouse/returns-rma/useReturnsData';
+import { ReturnEvidencePhotos } from '../warehouse/returns-rma/ReturnsParts';
 import type { ReturnDetailView } from '../warehouse/returns-rma/types';
 import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
@@ -56,21 +57,6 @@ function UserAvatarIcon({ size = 22, color = adminColors.brand }: { size?: numbe
   );
 }
 
-function ImagePlaceholderIcon({ size = 32, color = adminColors.muted }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x="3" y="3" width="18" height="18" rx="2" stroke={color} strokeWidth="1.8" />
-      <Circle cx="8.5" cy="8.5" r="1.5" stroke={color} strokeWidth="1.5" />
-      <Path
-        d="M21 15l-5-5L5 21"
-        stroke={color}
-        strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
 
 // ─── Status ───
 
@@ -280,15 +266,8 @@ export function ReturnsRmaDetailScreen({ returnId, can, onBack }: ReturnsRmaDeta
 
         {/* ── 5. Customer Evidence Card ── */}
         <View style={styles.card}>
-          <Text style={styles.cardHeading}>Customer Evidence</Text>
-          <View style={styles.evidenceGrid}>
-            <View style={styles.evidenceBox}>
-              <ImagePlaceholderIcon size={28} color={adminColors.muted} />
-            </View>
-            <View style={styles.evidenceBox}>
-              <ImagePlaceholderIcon size={28} color={adminColors.muted} />
-            </View>
-          </View>
+          <Text style={styles.cardHeading}>{t('returns.detail.evidence')}</Text>
+          <ReturnEvidencePhotos returnId={detail.id} photos={detail.photos} />
         </View>
 
         {/* ── 6. Ticket Information Card ── */}
@@ -525,20 +504,6 @@ const styles = StyleSheet.create({
     ...adminType.body,
     color: adminColors.ink,
     lineHeight: 18,
-  },
-  evidenceGrid: {
-    flexDirection: 'row',
-    gap: adminSpacing.md,
-  },
-  evidenceBox: {
-    width: 84,
-    height: 84,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    backgroundColor: adminColors.canvas,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   timelineWrap: {
     paddingLeft: adminSpacing.xs,

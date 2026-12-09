@@ -26,12 +26,15 @@ import {
   logout as apiLogout,
   resetPassword as apiResetPassword,
   sendOtp as apiSendOtp,
+  switchRole as apiSwitchRole,
   verifyOtp as apiVerifyOtp,
 } from '../../../shell/auth/api';
 import { needsCustomerOnboarding } from '../../../shell/auth/customerOnboarding';
-import { forgetEntryRole } from '../../../shell/auth/entryRole';
+import { forgetEntryRole, rememberEntryRole } from '../../../shell/auth/entryRole';
+import { performAccountSwitch, type SwitchSide } from '../../../shell/auth/switchAccount';
+import { queryClient as sharedQueryClient } from '../../../shell/api/queryClient';
 import { unregisterPushForSession } from '../../../shell/notifications/push';
-import { saveTokens, clearTokens, getAccessToken as getStoredAccessToken } from '../storage/tokenStorage';
+import { saveTokens, clearTokens, getAccessToken as getStoredAccessToken, tokenStorage } from '../storage/tokenStorage';
 import { ADMIN_SHELL_ROLES, adminShellForRoles, type AdminShellRole } from '../utils/adminShell';
 import { clearCertificationsCache } from './farmer';
 
@@ -539,6 +542,62 @@ export async function setInitialPassword(body: { newPassword: string }): Promise
     method: 'POST',
     body,
   });
+}
+
+/**
+ * BR-262: Switch account. The server re-issues the session for `target` (the
+ * account's other role) and revokes this one; the new pair is stored, the
+ * side is remembered for a cold start (entryRole.ts), and every cache of the
+ * side being left is dropped -- the customer app's shared TanStack client and
+ * this role's certificate cache -- so farmer data never renders in the customer
+ * app or the other way round. App.tsx also bumps its session epoch, which
+ * replaces the farmer side's per-session query client. Nothing changes locally
+ * when the server refuses (ROLE_NOT_HELD).
+ */
+export interface SwitchedAccountWithProfile {
+  session: TokenResponse;
+  me: UserMe;
+}
+
+/**
+ * BR-262: Switch account and verify the switched session via `GET /auth/me`
+ * BEFORE persisting the new tokens or clearing caches. If `/auth/me` fails, the
+ * previous tokens are restored and the error is rethrown so the caller shows
+ * the "could not switch" message without corrupting the current session.
+ */
+export async function switchAccountWithProfile(target: SwitchSide): Promise<SwitchedAccountWithProfile> {
+  const previousAccessToken = getAccessToken();
+  const previousStored = await tokenStorage.getTokens();
+  let me: UserMe | null = null;
+  const session = await performAccountSwitch(target, {
+    callSwitch: (roleCode) => apiSwitchRole({ roleCode }),
+    activateSession: (next) => {
+      setAccessToken(next.accessToken);
+    },
+    verifySession: async () => {
+      me = await fetchMe();
+    },
+    restoreTokens: async () => {
+      setAccessToken(previousAccessToken);
+      if (previousStored !== null) {
+        await saveTokens(previousStored.accessToken, previousStored.refreshToken);
+      }
+    },
+    storeTokens: async (accessToken, refreshToken) => {
+      setAccessToken(accessToken);
+      await saveTokens(accessToken, refreshToken);
+    },
+    rememberEntry: rememberEntryRole,
+    clearCaches: () => {
+      sharedQueryClient.clear();
+      clearCertificationsCache();
+    },
+  });
+  return { session: session as unknown as TokenResponse, me: me! };
+}
+
+export async function switchAccount(target: SwitchSide): Promise<TokenResponse> {
+  return (await switchAccountWithProfile(target)).session;
 }
 
 export async function fetchMe(): Promise<UserMe> {

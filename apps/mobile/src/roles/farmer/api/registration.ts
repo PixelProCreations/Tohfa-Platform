@@ -46,7 +46,9 @@ export interface SignUploadPayload {
     | 'PEST_PHOTO'
     | 'WORKER_PHOTO'
     | 'WORKER_ID_PROOF'
-    | 'GROUP_POST_MEDIA';
+    | 'GROUP_POST_MEDIA'
+    // The farmer's own profile photo (BR-259), attached via PATCH /farmers/me photoUploadId.
+    | 'PROFILE_PHOTO';
   fileName: string;
   contentType: string;
   // Required by the server's signUploadBody schema (max 25 MiB) -- omitting it, or sending

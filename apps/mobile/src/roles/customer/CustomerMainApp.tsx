@@ -103,7 +103,14 @@ interface CustomerStackEntry {
 
 const theme = buildThemeForRole(RoleCode.CUSTOMER);
 
-export function CustomerMainApp({ onSignOut }: { onSignOut: () => void }): React.JSX.Element {
+export function CustomerMainApp({
+  onSignOut,
+  onSwitchAccount,
+}: {
+  onSignOut: () => void;
+  /** BR-262: set by the shell only for a FARMER + CUSTOMER account; opens the farmer app. */
+  onSwitchAccount?: (() => Promise<void>) | undefined;
+}): React.JSX.Element {
   const [currentScreen, setCurrentScreen] = useState<ScreenName>('Home');
   const [navParams, setNavParams] = useState<NavigationParams>({});
   const [history, setHistory] = useState<CustomerStackEntry[]>([]);
@@ -346,6 +353,7 @@ export function CustomerMainApp({ onSignOut }: { onSignOut: () => void }): React
               onNavigate={(s, p) => navigate(s, p)}
               onBack={goBack}
               onAccountDeleted={onSignOut}
+              onSwitchAccount={onSwitchAccount}
             />
           )}
 

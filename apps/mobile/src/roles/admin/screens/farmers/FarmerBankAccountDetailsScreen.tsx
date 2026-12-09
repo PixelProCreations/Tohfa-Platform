@@ -20,7 +20,15 @@ import {
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { type Can } from '../../permissions/can';
 import { useFarmerBankAccounts, useFarmerDocuments } from '../../api/farmerHooks';
-import type { FarmerDocumentVerificationStatus } from '../../api/farmers';
+import { listFarmerDocuments, type FarmerDocumentVerificationStatus } from '../../api/farmers';
+import {
+  ADMIN_DOCUMENT_PREVIEW_KEYS,
+  adminDocumentPreviewFailedKey,
+  freshDocumentReadUrl,
+  isAdminDocumentNotFound,
+  readUrlOfDocType,
+} from '../../utils/documentPreview';
+import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import { t, type TranslationKey } from '../../i18n';
 
@@ -144,15 +152,6 @@ function AdminBadgeIcon({ size = 16, color = adminColors.muted }: { size?: numbe
   );
 }
 
-function EyeIcon({ size = 16, color = adminColors.brand }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Circle cx="12" cy="12" r="3" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
 function DownloadIcon({ size = 16, color = adminColors.brand }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -235,10 +234,51 @@ export function FarmerBankAccountDetailsScreen({
   const displayAccountType = primaryAccount?.kind === 'UPI' ? t('wiringFarmers.bank.kind.UPI') : ADMIN_NO_VALUE;
   const isVerified = primaryAccount?.isVerified === true;
   const readUrl = bankDoc?.readUrl ?? null;
+  const preview = useAdminDocumentPreview();
 
-  const openDocument = () => {
-    if (readUrl === null) return;
-    Linking.openURL(readUrl).catch(() => {
+  const [downloading, setDownloading] = React.useState(false);
+
+  // The read URL lives 15 minutes (BR-54c), so Preview and Download both
+  // re-read the document list on every tap rather than reusing the one this
+  // screen loaded with.
+  const freshBankProofUrl = (id: string, signal?: AbortSignal) =>
+    freshDocumentReadUrl(
+      (sig) => listFarmerDocuments(id, sig),
+      (items) => readUrlOfDocType(items, 'BANK_PROOF'),
+      signal,
+    );
+
+  const previewDocument = () => {
+    if (readUrl === null || farmerId === undefined) return;
+    preview.open({
+      key: 'BANK_PROOF',
+      source: { getUrl: (signal) => freshBankProofUrl(farmerId, signal) },
+      title: t('wiringFarmers.bank.proofTitle'),
+    });
+  };
+
+  /** Download hands a freshly minted URL to the OS (browser / downloads), which is the point of that button. */
+  const downloadDocument = async () => {
+    if (readUrl === null || farmerId === undefined || downloading) return;
+    setDownloading(true);
+    let url: string | null;
+    try {
+      url = await freshBankProofUrl(farmerId);
+    } catch (error) {
+      setDownloading(false);
+      if (isAdminDocumentNotFound(error)) {
+        Alert.alert(t(ADMIN_DOCUMENT_PREVIEW_KEYS.noDocumentTitle), t(ADMIN_DOCUMENT_PREVIEW_KEYS.noDocumentBody));
+      } else {
+        Alert.alert(t(ADMIN_DOCUMENT_PREVIEW_KEYS.failedTitle), t(adminDocumentPreviewFailedKey(error)));
+      }
+      return;
+    }
+    setDownloading(false);
+    if (url === null || url === '') {
+      Alert.alert(t(ADMIN_DOCUMENT_PREVIEW_KEYS.noDocumentTitle), t(ADMIN_DOCUMENT_PREVIEW_KEYS.noDocumentBody));
+      return;
+    }
+    Linking.openURL(url).catch(() => {
       Alert.alert(t('wiringFarmers.bank.doc.openFailed.title'), t('wiringFarmers.bank.doc.openFailed.message'));
     });
   };
@@ -356,28 +396,25 @@ export function FarmerBankAccountDetailsScreen({
               </View>
             </View>
 
-            {/* Actions: Super & TOHFA have View + Download; Farmer Admin has View only. Both open the signed readUrl. */}
+            {/* Actions: Super & TOHFA have Preview + Download; Farmer Admin has Preview only. */}
             <View style={styles.docActionsRow}>
-              <TouchableOpacity
-                style={[styles.outlineBtn, !canDownloadBankProof && styles.outlineBtnFull, readUrl === null && styles.actionUnavailable]}
-                onPress={openDocument}
+              <AdminDocumentPreviewButton
+                preview={preview}
+                previewKey="BANK_PROOF"
+                title={t('wiringFarmers.bank.proofTitle')}
+                onPress={previewDocument}
                 disabled={readUrl === null}
-                activeOpacity={0.7}
-                accessibilityRole="button"
-                accessibilityState={{ disabled: readUrl === null }}
-              >
-                <EyeIcon size={16} color={adminColors.brand} />
-                <Text style={styles.outlineBtnText}>{t('wiringFarmers.bank.viewDocument')}</Text>
-              </TouchableOpacity>
+                style={styles.outlineBtnFull}
+              />
 
               {canDownloadBankProof && (
                 <TouchableOpacity
-                  style={[styles.outlineBtn, readUrl === null && styles.actionUnavailable]}
-                  onPress={openDocument}
-                  disabled={readUrl === null}
+                  style={[styles.outlineBtn, (readUrl === null || downloading) && styles.actionUnavailable]}
+                  onPress={() => void downloadDocument()}
+                  disabled={readUrl === null || downloading}
                   activeOpacity={0.7}
                   accessibilityRole="button"
-                  accessibilityState={{ disabled: readUrl === null }}
+                  accessibilityState={{ disabled: readUrl === null || downloading, busy: downloading }}
                 >
                   <DownloadIcon size={16} color={adminColors.brand} />
                   <Text style={styles.outlineBtnText}>{t('wiringFarmers.bank.download')}</Text>
@@ -402,6 +439,7 @@ export function FarmerBankAccountDetailsScreen({
 
         <View style={{ height: 40 }} />
       </ScrollView>
+      {preview.viewer}
     </SafeAreaView>
   );
 }

@@ -189,6 +189,15 @@ export const adminFarmerSoilResponse = z.object({
 });
 export type AdminFarmerSoilResponse = z.infer<typeof adminFarmerSoilResponse>;
 
+/** BR-260: `GET .../soil-tests/{testId}/report` — a short-lived signed read URL, never the storage key. */
+export const soilTestReportResponse = z
+  .object({
+    readUrl: z.string().url(),
+    expiresAt: z.string(),
+  })
+  .strict();
+export type SoilTestReportResponse = z.infer<typeof soilTestReportResponse>;
+
 const trendDirectionSchema = z.enum(['improving', 'declining', 'flat']).nullable();
 
 /**

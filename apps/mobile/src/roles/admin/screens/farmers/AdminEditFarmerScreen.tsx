@@ -175,7 +175,7 @@ export function AdminEditFarmerScreen<T extends EditFarmerRef = EditFarmerRef>({
             <AddressSection values={values} setField={setField} />
             <ZoneFarmSection farmer={farmer} />
             <PlotsSection farmer={farmer} />
-            <DocumentsSection documents={documents.documents} detailAccess={detailAccess} />
+            <DocumentsSection farmerId={farmer.id} documents={documents.documents} detailAccess={detailAccess} />
             <Disclaimer />
           </ScrollView>
 

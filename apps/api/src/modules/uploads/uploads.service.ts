@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import path from 'node:path';
 import type { Actor } from '../../auth/requireAuth.js';
 import { config } from '../../config.js';
+import { logger } from '../../logger.js';
 import { pool } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import { defaultBlobStorage, type BlobStorage } from '../../storage/blobStorage.js';
@@ -127,9 +128,13 @@ export function createUploadsService(
         });
       }
 
+      // BR-259: a farmer's own profile photo is a face that may sit next to a farm identity, so
+      // it is never recorded as a public upload; it is served only as a short-lived signed URL
+      // on GET /farmers/me. A customer's PROFILE_PHOTO keeps its existing flag (BR-160).
+      const isFarmerProfilePhoto = input.purpose === 'PROFILE_PHOTO' && actor.farmerId !== null;
       const isPublic =
         input.purpose === 'LISTING_PHOTO' ||
-        input.purpose === 'PROFILE_PHOTO' ||
+        (input.purpose === 'PROFILE_PHOTO' && !isFarmerProfilePhoto) ||
         input.purpose === 'POD_PHOTO';
 
       return signUploadForOwner({ uploadedBy: actor.userId, isPublic }, input);
@@ -147,8 +152,25 @@ export function createUploadsService(
         });
       }
 
-      // BR-16: Re-encode image and strip all EXIF and GPS tags
-      const { buffer: sanitizedBuffer, mimeType } = await stripExifAndGps(buffer);
+      // BR-16: Re-encode image and strip all EXIF and GPS tags. A header that sniffs as an image
+      // does not make the rest decodable: a cut-off file (a partial or chunked PUT, an aborted
+      // upload) makes sharp throw, which used to surface as a bare 500 INTERNAL. It is the
+      // client's bytes that are wrong, so it is a 422 the app can explain, logged with enough
+      // context to diagnose in the dev log.
+      let sanitized: Awaited<ReturnType<typeof stripExifAndGps>>;
+      try {
+        sanitized = await stripExifAndGps(buffer);
+      } catch (err) {
+        logger.warn(
+          { err, storageKey: key, sniffedMime: detectedMime, bytes: buffer.length },
+          'image upload could not be decoded for EXIF/GPS stripping (truncated or corrupt)',
+        );
+        throw new AppError('VALIDATION_FAILED', {
+          status: 422,
+          detail: 'The image could not be read: the file is incomplete or corrupt. Please upload it again.',
+        });
+      }
+      const { buffer: sanitizedBuffer, mimeType } = sanitized;
 
       // Save stripped buffer back to storage
       await storage.upload(key, sanitizedBuffer, mimeType);

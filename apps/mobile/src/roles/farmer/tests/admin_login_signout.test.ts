@@ -241,7 +241,7 @@ describe('App.tsx: no sign-out handler only navigates', () => {
 
   it('the farmer SettingsScreen, CustomerMainApp and the admin shells all end the session', () => {
     expect(APP_SOURCE).toMatch(/<SettingsScreen[\s\S]*?onSignOut=\{\(\) => signOutTo\('Welcome'\)\}/);
-    expect(APP_SOURCE).toMatch(/<CustomerMainApp onSignOut=\{\(\) => signOutTo\('Welcome'\)\} \/>/);
+    expect(APP_SOURCE).toMatch(/<CustomerMainApp[\s\S]*?onSignOut=\{\(\) => signOutTo\('Welcome'\)\}/);
   });
 
   it('the farmers list cannot leave the session from its Profile tab (phase 3A: no App.tsx farmers route)', () => {

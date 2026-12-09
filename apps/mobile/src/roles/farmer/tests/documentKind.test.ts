@@ -20,6 +20,13 @@ describe('documentKind', () => {
     expect(documentKind('https://cdn.tohfa.in/docs/abc.docx')).toBe('unknown');
     expect(documentKind('https://cdn.tohfa.in.pdf/docs/abc')).toBe('unknown');
   });
+
+  it('uses contentType before falling back to the URL extension (extensionless invoice and audit report links)', () => {
+    expect(documentKind('https://api.tohfa.in/v1/invoices/123/download?token=abc&expires=1', 'application/pdf')).toBe('pdf');
+    expect(documentKind('https://api.tohfa.in/v1/admin/audits/123/report?variant=generated&token=a', 'application/pdf; charset=binary')).toBe('pdf');
+    expect(documentKind('https://api.tohfa.in/v1/farmers/me/audits/123/report?variant=agency&token=a', 'image/jpeg')).toBe('image');
+    expect(documentKind('https://cdn.tohfa.in/docs/abc.pdf', 'application/octet-stream')).toBe('pdf');
+  });
 });
 
 describe('isOpenableDocumentUrl', () => {

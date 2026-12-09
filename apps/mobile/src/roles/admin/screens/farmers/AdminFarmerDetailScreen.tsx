@@ -288,7 +288,7 @@ export function AdminFarmerDetailScreen({
           ) : null}
           {activeTab === 'Soil' ? <SoilTab access={access} live={soil} onDesignAction={openDesignAction} /> : null}
           {activeTab === 'Product listing' ? <ProductListingTab /> : null}
-          {activeTab === 'KYC' ? <KycTab access={access} documents={documents} verify={verify} certifications={certifications} farmerId={farmerId} /> : null}
+          {activeTab === 'KYC' ? <KycTab farmerId={farmer.id} access={access} documents={documents} verify={verify} certifications={certifications} /> : null}
           {activeTab === 'Ratings' ? <RatingsTab farmer={farmer} access={access} live={rating} /> : null}
           {activeTab === 'Audit' ? <AuditTab farmer={farmer} /> : null}
           {activeTab === 'Farmer Records' ? (

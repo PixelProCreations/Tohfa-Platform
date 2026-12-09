@@ -34,6 +34,8 @@ vi.mock('react-native-svg', () => ({
 }));
 const mapUi = vi.hoisted(() => ({ available: false }));
 vi.mock('@tohfa/mobile-ui', () => ({
+  DocumentPreviewButton: 'DocumentPreviewButton',
+  useDocumentPreview: () => ({ open: vi.fn(), openingKey: null, viewer: null }),
   ScreenStatusBar: 'ScreenStatusBar',
   SafeAreaView: 'SafeAreaView',
   Icon: 'Icon',

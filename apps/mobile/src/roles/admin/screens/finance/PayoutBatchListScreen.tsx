@@ -31,7 +31,6 @@ import {
 import {
   ChevronDownIcon,
   ChevronRightIcon,
-  DownloadIcon,
   EyeIcon,
 } from '../../components/AdminIcons';
 import {
@@ -599,14 +598,8 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </View>
           </View>
 
-          {/* Download Button */}
-          <TouchableOpacity
-            style={styles.primaryActionButton}
-            onPress={() => Alert.alert('Report Download', 'Payout transaction report downloaded successfully.')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.primaryActionButtonText}>Download Report</Text>
-          </TouchableOpacity>
+          {/* No "Download Report" here: the API has no per-transaction report
+              file, and the old button announced a download that never happened. */}
 
           <View style={{ height: adminSpacing.xxxl }} />
         </ScrollView>
@@ -783,14 +776,9 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
             </Text>
           </View>
 
-          {/* Download Batch Report Button */}
-          <TouchableOpacity
-            style={styles.primaryActionButton}
-            onPress={() => Alert.alert('Report Download', 'Payout batch report downloaded successfully.')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.primaryActionButtonText}>Download Batch Report</Text>
-          </TouchableOpacity>
+          {/* No "Download Batch Report" here: the batch's only export is a CSV
+              (not a file the in-app viewer shows), and the old button announced a
+              download that never happened. */}
 
           <View style={{ height: adminSpacing.xxxl }} />
         </ScrollView>
@@ -1030,14 +1018,6 @@ export function PayoutBatchListScreen({ onBack }: PayoutBatchListScreenProps) {
                       accessibilityLabel="View batch details"
                     >
                       <EyeIcon size={18} color={adminColors.ink} />
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.actionCircleBtn}
-                      onPress={() => Alert.alert('Download', `Downloading report for ${batch.batchCode}...`)}
-                      activeOpacity={0.7}
-                      accessibilityLabel="Download batch report"
-                    >
-                      <DownloadIcon size={18} color={adminColors.ink} />
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -1513,21 +1493,6 @@ const styles = StyleSheet.create({
   timelineText: {
     color: adminColors.ink,
     fontSize: 12,
-    includeFontPadding: false,
-  },
-  primaryActionButton: {
-    backgroundColor: adminColors.brand,
-    borderRadius: 14,
-    height: 48,
-    alignItems: 'center',
-    justifyContent: 'center',
-    ...adminShadow.sm,
-    marginTop: 4,
-  },
-  primaryActionButtonText: {
-    color: adminColors.onBrand,
-    fontSize: 15,
-    fontWeight: '700',
     includeFontPadding: false,
   },
   payoutsCountSub: {

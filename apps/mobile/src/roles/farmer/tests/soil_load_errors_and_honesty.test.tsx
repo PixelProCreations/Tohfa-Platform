@@ -47,6 +47,8 @@ vi.mock('react-native-safe-area-context', () => ({
 }));
 
 vi.mock('@tohfa/mobile-ui', () => ({
+  DocumentPreviewButton: 'DocumentPreviewButton',
+  useDocumentPreview: () => ({ open: vi.fn(), openingKey: null, viewer: null }),
   Icon: 'Icon',
   SafeAreaView: 'SafeAreaView',
   Skeleton: 'Skeleton',

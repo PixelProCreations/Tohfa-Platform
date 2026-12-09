@@ -1,10 +1,10 @@
 import React from 'react';
-import { Image, Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity, View } from 'react-native';
 import { Icon } from '@tohfa/mobile-ui';
 import type { deriveFarmRatingView } from '../../../api/farmer';
 import { t } from '../../../../../i18n/farmer';
 import { colors, authPalette as P } from '../../../theme';
-import farmerAvatar from '../../../assets/farmer-kumar.jpg';
+import { FarmerInitialsAvatar } from './FarmerInitialsAvatar';
 import { ChevronLeft } from './ProfileIcons';
 import type { PersonalDetailsData } from './profileHelpers';
 import { styles } from './profileStyles';
@@ -86,7 +86,14 @@ export function ProfileHeader({
       {/* Farmer Avatar & Basic Info */}
       <View style={styles.profileHero}>
         <View style={styles.avatarContainer}>
-          <Image source={farmerAvatar} style={styles.avatarImage} resizeMode="cover" />
+          <FarmerInitialsAvatar
+            name={personalDetails.fullName}
+            photoUrl={personalDetails.photoUrl}
+            style={styles.avatarImage}
+            textStyle={styles.avatarInitials}
+            iconSize={44}
+            iconColor={P.deepGreen}
+          />
           <TouchableOpacity
             style={styles.avatarEditBadge}
             onPress={onEditPhoto}

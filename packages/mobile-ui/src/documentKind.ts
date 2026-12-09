@@ -21,7 +21,18 @@ export function isOpenableDocumentUrl(url: string): boolean {
   return OPENABLE_URL.test(url);
 }
 
-export function documentKind(url: string): DocumentKind {
+export function documentKindFromContentType(contentType: string | null | undefined): DocumentKind | null {
+  if (typeof contentType !== 'string') return null;
+  const mime = contentType.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  if (mime === '' || mime === 'application/octet-stream') return null;
+  if (mime === 'application/pdf' || mime === 'application/x-pdf') return 'pdf';
+  if (mime.startsWith('image/') && mime !== 'image/svg+xml') return 'image';
+  return null;
+}
+
+export function documentKind(url: string, contentType?: string | null): DocumentKind {
+  const fromMime = documentKindFromContentType(contentType);
+  if (fromMime !== null) return fromMime;
   // Drop the scheme + host first so a host such as `cdn.pdf` is not read as an extension.
   const withoutOrigin = url.replace(/^[a-z][a-z0-9+.-]*:\/\/[^/?#]*/i, '');
   const path = withoutOrigin.split(/[?#]/, 1)[0] ?? '';

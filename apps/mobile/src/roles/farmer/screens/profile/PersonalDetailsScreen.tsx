@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -23,6 +22,8 @@ import {
   type FarmerProfile,
 } from '../../api/farmer';
 import { NAME_MAX_LENGTH, useFieldValidation } from '../../utils/validation';
+import { FarmerInitialsAvatar } from './profileSections/FarmerInitialsAvatar';
+import { useProfilePhoto } from './profileSections/useProfilePhoto';
 import {
   ADDRESS_MAX_LENGTH,
   PERSONAL_DETAILS_RULES,
@@ -283,6 +284,14 @@ export function PersonalDetailsScreen({
         : '',
   };
 
+  // BR-259: the camera badge sets / changes / removes the farmer's own photo. It saves on its
+  // own (PATCH photoUploadId), independent of the text-field edit mode, and the screen shows
+  // the profile exactly as the server returned it.
+  const photo = useProfilePhoto({
+    hasPhoto: Boolean(profile?.photoUrl),
+    onUpdated: setProfile,
+  });
+
   const aadhaarDisplay = maskAadhaar(profile?.aadhaarLast4);
   const mobileDisplay = maskMobile(profile?.mobile);
   const notProvidedText = t('farmer.profile.personal.notProvided');
@@ -437,9 +446,27 @@ export function PersonalDetailsScreen({
         {/* ── Profile Hero ── */}
         <View style={styles.profileHero}>
           <View style={styles.avatarWrap}>
-            {/* eslint-disable-next-line @typescript-eslint/no-require-imports -- RN's bundler special-cases require() for static image assets; there is no ESM equivalent. */}
-            <Image source={require('../../assets/farmer-kumar.jpg')} style={styles.avatar} resizeMode="cover" />
-            <TouchableOpacity style={styles.cameraBadge} activeOpacity={0.8} accessibilityLabel={t('farmer.profile.a11y.editPhoto')}>
+            <FarmerInitialsAvatar
+              name={data.fullName}
+              photoUrl={profile?.photoUrl}
+              style={styles.avatar}
+              textStyle={styles.avatarInitials}
+              iconSize={40}
+              iconColor={P.primary}
+            />
+            {photo.busy ? (
+              <View style={styles.avatarBusy} accessibilityLabel={t('farmer.profile.photo.updating')}>
+                <ActivityIndicator size="small" color={P.primary} />
+              </View>
+            ) : null}
+            <TouchableOpacity
+              style={styles.cameraBadge}
+              onPress={photo.openPhotoMenu}
+              disabled={photo.busy}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.profile.a11y.editPhoto')}
+            >
               <CameraIcon />
             </TouchableOpacity>
           </View>
@@ -657,6 +684,16 @@ const styles = StyleSheet.create({
   avatar: {
     width: 88, height: 88, borderRadius: 44,
     borderWidth: 3, borderColor: P.white,
+    backgroundColor: P.green100,
+    alignItems: 'center', justifyContent: 'center',
+  },
+  avatarInitials: { fontSize: typography.display, fontWeight: '700', color: P.primary },
+  avatarBusy: {
+    ...StyleSheet.absoluteFill,
+    borderRadius: 44,
+    backgroundColor: P.green100,
+    opacity: 0.85,
+    alignItems: 'center', justifyContent: 'center',
   },
   cameraBadge: {
     position: 'absolute', bottom: 2, right: 2,

@@ -406,6 +406,11 @@ export interface InsertCoverCropWindowParams {
 // repo
 // ---------------------------------------------------------------------------
 
+export interface UploadForRead {
+  storageKey: string;
+  uploadedBy: string | null;
+}
+
 export interface OwnedPlotArgs {
   farmerId: string;
   farmId: string;
@@ -419,6 +424,8 @@ export interface SoilRepo {
    * purpose it was signed for (uploads.schema.ts#uploadPurposeOfStorageKey).
    */
   findUpload(db: Executor, uploadId: string): Promise<UploadRef | undefined>;
+  /** The live upload's storage key and owner, for signing a read URL (BR-260); null if absent/deleted. */
+  findUploadForRead(db: Executor, uploadId: string): Promise<UploadForRead | null>;
   getClassificationBands(db: Executor): Promise<Record<SoilMetricKey, ClassificationBands>>;
 
   listSoilTests(db: Executor, plotId: string): Promise<SoilTestRecord[]>;
@@ -585,6 +592,15 @@ export const soilRepo: SoilRepo = {
     const row = result.rows[0];
     if (row === undefined) return undefined;
     return { uploadedBy: row.uploaded_by, storageKey: row.storage_key };
+  },
+
+  async findUploadForRead(db, uploadId) {
+    const result = await db.query<{ storage_key: string; uploaded_by: string | null }>(
+      `SELECT storage_key, uploaded_by FROM uploads WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
+      [uploadId],
+    );
+    const row = result.rows[0];
+    return row === undefined ? null : { storageKey: row.storage_key, uploadedBy: row.uploaded_by };
   },
 
   /**

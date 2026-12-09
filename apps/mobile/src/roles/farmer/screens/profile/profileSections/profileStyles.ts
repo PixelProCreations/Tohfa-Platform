@@ -1,5 +1,14 @@
 import { StyleSheet } from 'react-native';
-import { colors, authPalette as P, spacing, typography } from '../../../theme';
+import { neutral } from '@tohfa/design-tokens';
+import {
+  colors,
+  authPalette as P,
+  MIN_TOUCH_TARGET,
+  radius,
+  spacing,
+  typography,
+  weights,
+} from '../../../theme';
 
 /**
  * Shared stylesheet for the Profile screen and its section components. Kept in one place
@@ -67,7 +76,14 @@ export const styles = StyleSheet.create({
     borderRadius: 48,
     borderWidth: 3,
     borderColor: colors.white,
-    backgroundColor: P.slate200,
+    backgroundColor: P.green100,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarInitials: {
+    fontSize: typography.display,
+    fontWeight: weights.bold,
+    color: P.deepGreen,
   },
   avatarEditBadge: {
     position: 'absolute',
@@ -1034,6 +1050,15 @@ export const styles = StyleSheet.create({
     color: P.orange900,
     marginTop: 0,
   },
+  docStatusMuted: {
+    color: P.slate600,
+    marginTop: 0,
+  },
+  docMeta: {
+    fontSize: typography.caption,
+    color: P.slate600,
+    marginTop: 2,
+  },
   docCardAlert: {
     borderColor: P.orange400,
     backgroundColor: P.alertBgCream,
@@ -1094,5 +1119,24 @@ export const styles = StyleSheet.create({
   },
   orangeText: {
     color: P.orange900,
+  },
+  soilUploadButton: {
+    marginTop: spacing.md,
+    minHeight: MIN_TOUCH_TARGET,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.md,
+    borderRadius: radius.button,
+    backgroundColor: colors.primary,
+  },
+  soilUploadButtonDisabled: {
+    backgroundColor: neutral('neutral400'),
+  },
+  soilUploadButtonText: {
+    color: colors.white,
+    fontSize: typography.bodyLarge,
+    fontWeight: weights.semibold,
   },
 });

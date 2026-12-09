@@ -7,17 +7,19 @@
  * are drawn once here, on the admin theme.
  */
 import React from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 import { adminErrorKey } from '../../../api/errors';
+import { getReturn } from '../../../api/returns';
 import { t, type TranslationKey } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType, ADMIN_BUTTON_HEIGHT, type AdminTone } from '../../../theme';
 import { formatKg } from '../../../money/quantity';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
+import { useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
-import { conditionLabel, returnWriteErrorKey } from './mappers';
+import { conditionLabel, returnPhotoItems, returnPhotoUrlAt, returnWriteErrorKey } from './mappers';
 import type { ReturnDetailView, ReturnItemView, ReturnsLiveStateProps, ReturnTimelineEntry, WarehouseScope } from './types';
 
 const HIT_SLOP = { top: 12, bottom: 12, left: 12, right: 12 };
@@ -411,15 +413,58 @@ export function WarehouseSelectorPlaceholder() {
   );
 }
 
-/** The customer-evidence thumbnails. The return carries no photos, so each slot shows a dash. */
-export function EvidenceThumbnails() {
+/**
+ * BR-204: the customer's return photos, one row each with a Preview that opens
+ * the shared in-app viewer. The detail response carries the photos as
+ * short-lived signed URLs; rather than reuse one that may have expired since
+ * the screen loaded, every tap re-reads GET /admin/returns/{id} (the only thing
+ * that mints them) and takes the photo at the same position. A photo gone by
+ * then, or a 404, says "no document"; any other failure alerts. The viewer is
+ * mounted here, once per screen (each screen draws this once).
+ */
+export function ReturnEvidencePhotos({ returnId, photos }: { returnId: string; photos: readonly string[] }) {
+  const preview = useAdminDocumentPreview();
+  const items = returnPhotoItems(returnId, photos);
+  if (items.length === 0) {
+    return <Text style={styles.evidenceEmpty}>{t('returns.detail.evidenceEmpty')}</Text>;
+  }
   return (
     <View style={styles.evidenceRow}>
-      {[1, 2].map((n) => (
-        <View key={n} style={styles.evidenceBox} accessibilityLabel={t('returns.detail.evidencePhoto', { n })}>
-          <Text style={styles.evidenceDash}>{ADMIN_NO_VALUE}</Text>
-        </View>
-      ))}
+      {items.map((item) => {
+        const thumbUrl = photos[item.index];
+        const isOpening = preview.openingKey === item.key;
+        return (
+          <TouchableOpacity
+            key={item.key}
+            style={styles.evidenceBox}
+            onPress={() =>
+              preview.open({
+                key: item.key,
+                title: item.title,
+                source: { getUrl: async (signal) => returnPhotoUrlAt(await getReturn(returnId, signal), item.index) },
+              })
+            }
+            disabled={preview.openingKey !== null}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={item.title}
+            accessibilityState={{ disabled: preview.openingKey !== null, busy: isOpening }}
+            testID={`returns.evidence.preview.${item.index}`}
+          >
+            {thumbUrl ? (
+              <Image source={{ uri: thumbUrl }} style={styles.evidenceThumb} resizeMode="cover" />
+            ) : (
+              <Text style={styles.evidenceDash}>{ADMIN_NO_VALUE}</Text>
+            )}
+            {isOpening ? (
+              <View style={styles.evidenceBusyOverlay}>
+                <ActivityIndicator size="small" color={adminColors.brand} />
+              </View>
+            ) : null}
+          </TouchableOpacity>
+        );
+      })}
+      {preview.viewer}
     </View>
   );
 }
@@ -604,7 +649,7 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.brandDeep,
   },
   selectorPillText: { ...adminType.rowTitle, color: adminColors.onBrand },
-  evidenceRow: { flexDirection: 'row', gap: adminSpacing.md },
+  evidenceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: adminSpacing.md },
   evidenceBox: {
     width: EVIDENCE_SIZE,
     height: EVIDENCE_SIZE,
@@ -614,8 +659,22 @@ const styles = StyleSheet.create({
     borderColor: adminColors.border,
     alignItems: 'center',
     justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  evidenceThumb: { width: EVIDENCE_SIZE, height: EVIDENCE_SIZE },
+  evidenceBusyOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: adminColors.card,
+    opacity: 0.7,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   evidenceDash: { ...adminType.sectionHead, color: adminColors.muted },
+  evidenceEmpty: { ...adminType.rowMeta, color: adminColors.muted },
   noticeBox: {
     backgroundColor: adminColors.brandTint,
     borderRadius: adminRadius.md,

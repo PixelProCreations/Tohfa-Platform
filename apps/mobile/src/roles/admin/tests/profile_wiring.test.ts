@@ -196,9 +196,11 @@ describe('warehouse documents (BR-105) and settings (BR-66, BR-80)', () => {
   const SETTINGS_SCREEN = code(read(`${PROFILE}/WarehouseSettingsScreen.tsx`));
   const DOC_DATA = code(read(`${PROFILE}/useWarehouseDocuments.ts`));
 
-  it('BR-105: the file opens through a fresh detail and its signed URL, never an Alert stub', () => {
-    expect(DOC_DATA).toMatch(/getWarehouseDocument\(warehouseId \?\? '', documentId\)/);
-    expect(DOC_DATA).toMatch(/Linking\.openURL\(url\)/);
+  it('BR-105: Preview shows the file from a fresh detail and its signed URL in the in-app viewer, never an Alert stub', () => {
+    expect(DOC_DATA).toMatch(/getUrl: async \(signal\) => openableFileUrl\(await getWarehouseDocument\(warehouseId \?\? '', documentId, signal\)\)/);
+    expect(DOC_DATA).toMatch(/onNoDocument: \(\) => setError\(new DocumentFileMissingError\(\)\)/);
+    expect(DOC_DATA).not.toMatch(/Linking/);
+    expect(read(`${PROFILE}/ProfileFlow.tsx`)).toMatch(/\{openFile\.viewer\}/);
     expect(DOCS).not.toMatch(/Opening \$\{|Downloading \$\{/);
   });
 

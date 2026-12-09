@@ -1,6 +1,5 @@
-import React, { useState } from 'react';
+import React from 'react';
 import {
-  Modal,
   ScrollView,
   StyleSheet,
   Text,
@@ -9,7 +8,16 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
+import { t } from '../../i18n';
+import { adminColors, adminSpacing, adminType } from '../../theme';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import type { AuditEntry } from './AuditInspectionScreen';
+import {
+  AUDIT_REPORT_PREVIEW_KEY,
+  AUDIT_REPORT_PREVIEW_KEYS,
+  auditReportAction,
+  auditReportPreviewSource,
+} from './auditReportAction';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 const PALETTE = {
@@ -60,21 +68,6 @@ function CheckCircleGreenIcon() {
         d="M8 12.2l2.6 2.6 5.4-5.4"
         stroke={PALETTE.greenText}
         strokeWidth="1.8"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function CheckCircleModalIcon() {
-  return (
-    <Svg width={44} height={44} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="10" fill={PALETTE.greenBg} stroke={PALETTE.greenText} strokeWidth="1.5" />
-      <Path
-        d="M8 12.5l2.8 2.8 5.6-5.6"
-        stroke={PALETTE.greenText}
-        strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -180,19 +173,21 @@ export interface AuditReportScreenProps {
   report?: AuditReportData | undefined;
   onBack: () => void;
   onViewHistory?: () => void;
+  /**
+   * No longer offered: it was reachable only from a success modal
+   * that appeared without any file being fetched. The report itself is now the
+   * Preview below. Kept so existing callers still type-check.
+   */
   onNavigateToPdfPreview?: () => void;
   onNavigateToAuditHistory?: () => void;
 }
 
 export function AuditReportScreen({
-  report = DEFAULT_REPORT,
+  report,
   onBack,
   onViewHistory,
-  onNavigateToPdfPreview,
   onNavigateToAuditHistory,
 }: AuditReportScreenProps) {
-  const [downloadModalVisible, setDownloadModalVisible] = useState(false);
-
   const activeReport = report ?? DEFAULT_REPORT;
   const { entry, totalScore, maxScore, majorViolations } = activeReport;
   const noViolation = majorViolations === 0;
@@ -203,8 +198,20 @@ export function AuditReportScreen({
   const scoreStr = `${totalScore} / ${maxScore} shown categories`;
   const violationStr = majorViolations === 0 ? '0 — None' : `${majorViolations} found`;
 
-  function handleGeneratePdf() {
-    setDownloadModalVisible(true);
+  // Only the report the caller passed carries a real audit id (the inspection
+  // screen sets it from the audit the server just completed); the sample
+  // DEFAULT_REPORT's id is not one, so it is never sent to the server.
+  const reportAction = auditReportAction(report?.entry.id);
+  const preview = useAdminDocumentPreview();
+  const reportTitle = t(AUDIT_REPORT_PREVIEW_KEYS.title);
+
+  function handlePreviewReport() {
+    if (reportAction.kind !== 'preview') return;
+    preview.open({
+      key: AUDIT_REPORT_PREVIEW_KEY,
+      source: auditReportPreviewSource(reportAction.auditId),
+      title: reportTitle,
+    });
   }
 
   return (
@@ -276,15 +283,24 @@ export function AuditReportScreen({
 
         <View style={{ height: 12 }} />
 
-        {/* CTA 1: Generate Report PDF */}
+        {/* CTA 1: Generate Report PDF (opens real server-rendered PDF in shared viewer) */}
         <TouchableOpacity
-          style={styles.primaryBtn}
-          onPress={handleGeneratePdf}
+          style={[styles.primaryBtn, (reportAction.kind !== 'preview' || preview.openingKey !== null) && styles.btnDisabled]}
+          onPress={handlePreviewReport}
+          disabled={reportAction.kind !== 'preview' || preview.openingKey !== null}
           activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: reportAction.kind !== 'preview' || preview.openingKey !== null,
+            busy: preview.openingKey === AUDIT_REPORT_PREVIEW_KEY,
+          }}
         >
           <DocumentPdfIcon />
           <Text style={styles.primaryBtnText}>Generate Report PDF</Text>
         </TouchableOpacity>
+        {reportAction.kind !== 'preview' ? (
+          <Text style={styles.unavailableNote}>{t(AUDIT_REPORT_PREVIEW_KEYS.unavailable)}</Text>
+        ) : null}
 
         {/* CTA 2: View Farmer Audit History */}
         <TouchableOpacity
@@ -299,48 +315,7 @@ export function AuditReportScreen({
         <View style={{ height: 48 }} />
       </ScrollView>
 
-      {/* ─── Report Downloaded Success Pop-up Modal ─── */}
-      <Modal
-        visible={downloadModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setDownloadModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalCard}>
-            <View style={styles.modalIconWrap}>
-              <CheckCircleModalIcon />
-            </View>
-
-            <Text style={styles.modalTitle}>Report Downloaded!</Text>
-            <Text style={styles.modalMessage}>
-              Audit_Report_{entry.farmId.replace('#', '')}_2026.pdf has been downloaded successfully to your device.
-            </Text>
-
-            <View style={styles.modalButtonRow}>
-              {onNavigateToPdfPreview && (
-                <TouchableOpacity
-                  style={styles.modalSecondaryBtn}
-                  onPress={() => {
-                    setDownloadModalVisible(false);
-                    onNavigateToPdfPreview();
-                  }}
-                  activeOpacity={0.8}
-                >
-                  <Text style={styles.modalSecondaryBtnText}>Preview PDF</Text>
-                </TouchableOpacity>
-              )}
-              <TouchableOpacity
-                style={styles.modalPrimaryBtn}
-                onPress={() => setDownloadModalVisible(false)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.modalPrimaryBtnText}>Done</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </View>
-      </Modal>
+      {preview.viewer}
     </SafeAreaView>
   );
 }
@@ -461,7 +436,19 @@ const styles = StyleSheet.create({
     fontWeight: '500',
   },
 
-  // Primary Button
+  // Report Preview
+  previewBtn: {
+    alignSelf: 'stretch',
+    marginBottom: adminSpacing.sm,
+  },
+  unavailableNote: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    textAlign: 'center',
+    marginBottom: adminSpacing.md,
+  },
+
+  // Secondary Button
   primaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -483,8 +470,9 @@ const styles = StyleSheet.create({
     color: '#FFFFFF',
     letterSpacing: 0.2,
   },
-
-  // Secondary Button
+  btnDisabled: {
+    opacity: 0.45,
+  },
   secondaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -505,76 +493,5 @@ const styles = StyleSheet.create({
     fontSize: 14.5,
     fontWeight: '600',
     color: PALETTE.ink,
-  },
-
-  // Download Modal Popup
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(26, 20, 18, 0.55)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 24,
-  },
-  modalCard: {
-    width: '100%',
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    padding: 24,
-    alignItems: 'center',
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 6 },
-    shadowOpacity: 0.18,
-    shadowRadius: 16,
-    elevation: 6,
-  },
-  modalIconWrap: {
-    marginBottom: 12,
-  },
-  modalTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: PALETTE.ink,
-    marginBottom: 8,
-    textAlign: 'center',
-  },
-  modalMessage: {
-    fontSize: 13.5,
-    color: PALETTE.labelMuted,
-    textAlign: 'center',
-    lineHeight: 19,
-    marginBottom: 20,
-  },
-  modalButtonRow: {
-    flexDirection: 'row',
-    width: '100%',
-    gap: 10,
-  },
-  modalSecondaryBtn: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 12,
-    backgroundColor: '#F7F4EE',
-    borderWidth: 1,
-    borderColor: PALETTE.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalSecondaryBtnText: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: PALETTE.ink,
-  },
-  modalPrimaryBtn: {
-    flex: 1,
-    paddingVertical: 13,
-    borderRadius: 12,
-    backgroundColor: PALETTE.orange,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  modalPrimaryBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: '#FFFFFF',
   },
 });

@@ -6,12 +6,14 @@
  *
  * The JSON client cannot hand a PDF to the OS, so download asks for the
  * redirect with the bearer token and reads the FINAL url of the followed
- * redirect (`Response.url`): that signed link needs no token and is opened
- * with Linking.openURL by the caller.
+ * redirect (`Response.url`): that signed link needs no token. The caller
+ * (OrderTrackingScreen) passes this function as the in-app document viewer's
+ * getUrl, so every tap mints a fresh link; it does not hand it to
+ * Linking.openURL.
  */
 import { useInfiniteQuery, useQuery } from '@tanstack/react-query';
 import type { Money, Problem } from '@tohfa/shared-types';
-import { ApiError, api, getAccessToken, resolveUrl } from '../../../shell/api/client';
+import { ApiError, api, getAccessToken, readDocumentContentType, resolveUrl } from '../../../shell/api/client';
 import { buildQueryString, nextPageParam, type Page } from '../../../shell/api/pagination';
 import type { Quantity } from '../utils/money';
 
@@ -109,18 +111,24 @@ type FetchLike = (input: string, init?: { headers?: Record<string, string>; sign
   ok: boolean;
   status: number;
   url: string;
+  headers?: { get?: (name: string) => string | null };
   json: () => Promise<unknown>;
 }>;
 
+export interface ResolvedInvoiceDocument {
+  url: string;
+  contentType: string;
+}
+
 /**
- * Resolves the short-lived signed PDF link of an invoice (valid ~5 minutes).
- * Throws ApiError (404 not found / not ready, 401, 403) like the JSON client.
+ * Resolves the short-lived signed PDF link and MIME contentType of an invoice
+ * (valid ~5 minutes). Throws ApiError (404 not found / not ready, 401, 403).
  */
-export async function getInvoiceDownloadUrl(
+export async function getInvoiceDownloadDocument(
   id: string,
   fetchImpl: FetchLike = fetch as unknown as FetchLike,
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<ResolvedInvoiceDocument> {
   const token = getAccessToken();
   const url = resolveUrl(`/invoices/${encodeURIComponent(id)}/download?redirect=true`);
   const res = await fetchImpl(url, {
@@ -140,6 +148,19 @@ export async function getInvoiceDownloadUrl(
         : ({ type: 'about:blank', title: 'Invoice download failed', status: res.status, code: res.status === 404 ? 'NOT_FOUND' : 'INTERNAL' } as unknown as Problem),
     );
   }
+  const contentType = readDocumentContentType(res.headers) ?? 'application/pdf';
   // A followed 302 leaves the signed link in `res.url`; an inline 200 leaves the request url.
-  return res.url && res.url !== url ? res.url : url;
+  return { url: res.url && res.url !== url ? res.url : url, contentType };
+}
+
+/**
+ * Resolves the short-lived signed PDF link of an invoice (valid ~5 minutes).
+ * Throws ApiError (404 not found / not ready, 401, 403) like the JSON client.
+ */
+export async function getInvoiceDownloadUrl(
+  id: string,
+  fetchImpl: FetchLike = fetch as unknown as FetchLike,
+  signal?: AbortSignal,
+): Promise<string> {
+  return (await getInvoiceDownloadDocument(id, fetchImpl, signal)).url;
 }

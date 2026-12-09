@@ -17,7 +17,14 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
-import { useAuditReport } from './useAuditsData';
+import { t } from '../../i18n';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import {
+  AUDIT_REPORT_PREVIEW_KEY,
+  AUDIT_REPORT_PREVIEW_KEYS,
+  auditReportAction,
+  auditReportPreviewSource,
+} from './auditReportAction';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -180,8 +187,12 @@ export function GenerateAuditReportScreen({
   const canGenerate = can ? can('audit.report.generate') : true;
   const [selectedReportId, setSelectedReportId] = useState<string>('audit_summary');
 
-  // Mutation to GET /admin/audits/{id}/report via signed URL
-  const reportMutation = useAuditReport(auditId);
+  // With a selected audit, Generate opens its server-rendered report
+  // (GET /admin/audits/{id}/report) in the in-app viewer, asking for a fresh
+  // signed URL on every tap. It used to fetch that URL and throw it away.
+  const reportAction = auditReportAction(auditId, canGenerate);
+  const preview = useAdminDocumentPreview();
+  const reportOpening = preview.openingKey === AUDIT_REPORT_PREVIEW_KEY;
 
   const reportOptions: ReportTypeOption[] = [
     {
@@ -245,9 +256,15 @@ export function GenerateAuditReportScreen({
 
   const handleAction = () => {
     if (!canGenerate) return;
-    if (auditId) {
-      reportMutation.mutate('generated');
+    if (reportAction.kind === 'preview') {
+      preview.open({
+        key: AUDIT_REPORT_PREVIEW_KEY,
+        source: auditReportPreviewSource(reportAction.auditId),
+        title: t(AUDIT_REPORT_PREVIEW_KEYS.title),
+      });
+      return;
     }
+    // No single audit selected: the report types are configured on the next screen.
     if (onConfigureReport) {
       onConfigureReport(selectedReportId);
     } else if (onGenerateReport) {
@@ -348,16 +365,17 @@ export function GenerateAuditReportScreen({
 
         {/* ── Generate Report Button Matching Image 1 ── */}
         <TouchableOpacity
-          style={[styles.generateReportBtn, !canGenerate && styles.btnDisabled]}
+          style={[styles.generateReportBtn, (!canGenerate || reportOpening) && styles.btnDisabled]}
           onPress={handleAction}
-          disabled={!canGenerate}
+          disabled={!canGenerate || reportOpening}
           activeOpacity={0.8}
         >
           <Text style={styles.generateReportBtnText}>
-            {reportMutation.isPending ? 'Generating...' : 'Generate Report'}
+            {reportOpening ? t('admin.audits.generateReport.generating') : t('admin.audits.generateReport.generate')}
           </Text>
         </TouchableOpacity>
       </ScrollView>
+      {preview.viewer}
     </SafeAreaView>
   );
 }
