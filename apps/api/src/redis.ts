@@ -63,6 +63,7 @@ for (const [name, client] of [
 }
 
 export async function pingRedis(): Promise<boolean> {
+  if (redis.status !== 'ready') return false;
   const reply = await redis.ping();
   return reply === 'PONG';
 }

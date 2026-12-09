@@ -1,0 +1,3060 @@
+<div class="zm-page">
+  <!-- 1. ZONE DASHBOARD (ZM-01) -->
+  @if (activeView() === 'dashboard') {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        </span>
+        <div>
+          <h1 class="zm-title">Zone Dashboard</h1>
+          <p class="zm-sub">Super Admin</p>
+        </div>
+      </div>
+
+      <span class="zm-code-chip">ZM-01</span>
+    </div>
+
+    <!-- 8 KPI Metric Cards -->
+    <div class="zm-kpi-8">
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">location_on</span></span>
+        <div>
+          <div class="zm-kpi-label">Total Zones</div>
+          <div class="zm-kpi-val">{{ zones().length }}</div>
+        </div>
+      </div>
+
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon green"><span class="material-symbols-outlined" aria-hidden="true">check</span></span>
+        <div>
+          <div class="zm-kpi-label">Active Zones</div>
+          <div class="zm-kpi-val">{{ activeZonesCount() }}</div>
+        </div>
+      </div>
+
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon rose"><span class="material-symbols-outlined" aria-hidden="true">remove</span></span>
+        <div>
+          <div class="zm-kpi-label">Inactive Zones</div>
+          <div class="zm-kpi-val">{{ inactiveZonesCount() }}</div>
+        </div>
+      </div>
+
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">layers</span></span>
+        <div>
+          <div class="zm-kpi-label">Total Locations</div>
+          <div class="zm-kpi-val">{{ totalZoneLocations() + 3 }}</div>
+          <div class="zm-kpi-foot">{{ totalZoneLocations() }} in zones, 3 not in a zone</div>
+        </div>
+      </div>
+
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon blue"><span class="material-symbols-outlined" aria-hidden="true">groups</span></span>
+        <div>
+          <div class="zm-kpi-label">Assigned Farmers</div>
+          <div class="zm-kpi-val">{{ totalAssignedFarmers() }}</div>
+          <div class="zm-kpi-foot">of {{ totalAssignedFarmers() + unassignedCount() }} registered</div>
+        </div>
+      </div>
+
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">person</span></span>
+        <div>
+          <div class="zm-kpi-label">Unassigned Farmers</div>
+          <div class="zm-kpi-val">{{ unassignedCount() }}</div>
+          <div class="zm-kpi-foot">need a zone</div>
+        </div>
+      </div>
+
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon neutral"><span class="material-symbols-outlined" aria-hidden="true">warehouse</span></span>
+        <div>
+          <div class="zm-kpi-label">Main Warehouses</div>
+          <div class="zm-kpi-val">1</div>
+        </div>
+      </div>
+
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">storefront</span></span>
+        <div>
+          <div class="zm-kpi-label">Sub-Warehouses</div>
+          <div class="zm-kpi-val">3</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 5 Quick Action Buttons -->
+    <div class="zm-action-bar">
+      <button type="button" class="zm-btn-primary zm-action-btn" (click)="openView('create')">
+        <span class="material-symbols-outlined" aria-hidden="true">add</span>
+        <span>Create New Zone</span>
+      </button>
+      <button type="button" class="zm-btn-outline zm-action-btn" (click)="openView('list')">
+        <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+        <span>View All Zones</span>
+      </button>
+      <button type="button" class="zm-btn-outline zm-action-btn" (click)="openAssignFarmersModal()">
+        <span class="material-symbols-outlined" aria-hidden="true">group_add</span>
+        <span>Assign Farmers</span>
+      </button>
+      <button type="button" class="zm-btn-outline zm-action-btn" (click)="openView('reports')">
+        <span class="material-symbols-outlined" aria-hidden="true">bar_chart</span>
+        <span>View Reports</span>
+      </button>
+      <button type="button" class="zm-btn-outline zm-action-btn" (click)="openView('locations', { zoneId: zones()[0]?.id || 'ZN-001' })">
+        <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        <span>Location Management</span>
+      </button>
+    </div>
+
+    <!-- 2-Column Distribution Charts -->
+    <div class="zm-grid-2">
+      <tohfa-section-card title="Zone-wise farmer distribution" icon="groups" headerTone="peach">
+        <div class="zm-bars-list">
+          @for (z of zones(); track z.id) {
+            <button type="button" class="zm-bar-row" (click)="openZoneDetails(z, 'farmers')">
+              <span class="zm-bar-label">{{ z.name }}</span>
+              <span class="zm-bar-track">
+                <span class="zm-bar-fill" [style.width.%]="(z.farmersCount / maxFarmerBar()) * 100"></span>
+              </span>
+              <span class="zm-bar-val">{{ z.farmersCount }}</span>
+            </button>
+          }
+        </div>
+      </tohfa-section-card>
+
+      <tohfa-section-card title="Zone-wise location distribution" icon="location_on" headerTone="peach">
+        <div class="zm-bars-list">
+          @for (z of zones(); track z.id) {
+            <button type="button" class="zm-bar-row" (click)="openZoneDetails(z, 'locations')">
+              <span class="zm-bar-label">{{ z.name }}</span>
+              <span class="zm-bar-track">
+                <span class="zm-bar-fill" [style.width.%]="(z.locationsCount / maxLocationBar()) * 100"></span>
+              </span>
+              <span class="zm-bar-val">{{ z.locationsCount }}</span>
+            </button>
+          }
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <!-- 3-Column Summary Row -->
+    <div class="zm-grid-3">
+      <tohfa-section-card title="Zone-wise warehouse distribution" icon="warehouse" headerTone="peach">
+        <table class="zm-mini-table">
+          <thead>
+            <tr>
+              <th>Zone</th>
+              <th style="text-align: right;">Warehouses</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (z of zones(); track z.id) {
+              <tr style="cursor: pointer;" (click)="openZoneDetails(z, 'warehouses')">
+                <td>{{ z.name }}</td>
+                <td style="text-align: right; font-weight: 700;">{{ z.warehousesLabel }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </tohfa-section-card>
+
+      <tohfa-section-card title="Recently created zones" icon="calendar_today" headerTone="peach">
+        <div class="zm-recent-list">
+          @for (z of recentlyCreatedZones(); track z.id) {
+            <button type="button" class="zm-recent-item" (click)="openZoneDetails(z)">
+              <div>
+                <div class="zm-recent-name">{{ z.name }}</div>
+                <div class="zm-recent-meta">{{ z.id }} &middot; created {{ z.createdDate }}</div>
+              </div>
+              <span [class]="'zm-status-pill ' + z.status.toLowerCase()">{{ z.status }}</span>
+            </button>
+          }
+        </div>
+      </tohfa-section-card>
+
+      <tohfa-section-card [title]="'Zones requiring attention (' + attentionZones().length + ')'" icon="warning" headerTone="peach">
+        <div class="zm-attention-list">
+          @for (az of attentionZones(); track az.id) {
+            <button type="button" class="zm-attention-box" (click)="openZoneDetails(az, 'farmers')">
+              <div>
+                <div class="zm-recent-name">{{ az.name }}</div>
+                <div class="zm-attention-sub">{{ az.farmersCount }} farmers are still assigned to an inactive zone. Transfer them.</div>
+              </div>
+              <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 17px; color: #9ca3af;">chevron_right</span>
+            </button>
+          }
+          @empty {
+            <div style="font-size: 12.5px; color: #6b7280; padding: 8px 0;">All active zones are in good health.</div>
+          }
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <!-- Unassigned Farmers Table -->
+    <tohfa-section-card title="Unassigned farmers" icon="groups" headerTone="peach">
+      <div class="zm-unassigned-wrap">
+        <div class="zm-unassigned-cols">
+          <table class="zm-mini-table">
+            <thead>
+              <tr>
+                <th>Location / Town</th>
+                <th style="text-align: right;">Farmers</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of unassignedLeft; track row.location; let idx = $index) {
+                <tr>
+                  <td>{{ row.location }}</td>
+                  <td style="text-align: right; font-weight: 700;">{{ idx === 0 ? unassignedCount() : row.farmers }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+
+          <table class="zm-mini-table">
+            <thead>
+              <tr>
+                <th>Location / Town</th>
+                <th style="text-align: right;">Farmers</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (row of unassignedRight; track row.location) {
+                <tr>
+                  <td>{{ row.location }}</td>
+                  <td style="text-align: right; font-weight: 700;">{{ row.farmers }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <button type="button" class="zm-btn-primary zm-assign-cta" (click)="openAssignFarmersModal()">
+          <span class="material-symbols-outlined" aria-hidden="true">group_add</span>
+          <span>Assign Farmers</span>
+        </button>
+      </div>
+    </tohfa-section-card>
+  }
+
+  <!-- 2. CREATE / EDIT ZONE (SA-M16-S02) -->
+  @if (activeView() === 'create' || activeView() === 'edit') {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        </span>
+        <div>
+          <h1 class="zm-title">{{ activeView() === 'edit' ? 'Edit Zone' : 'Create Zone' }}</h1>
+          <p class="zm-sub">
+            {{
+              activeView() === 'edit'
+                ? 'Update operational zone metadata, manager assignment, and coverage status.'
+                : 'Add a new operational zone to manage farmers, orders and warehouses.'
+            }}
+          </p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="goBackFromCreateOrEdit()">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>
+          {{
+            createReturnView() === 'details'
+              ? 'Back to Zone Details'
+              : createReturnView() === 'list'
+                ? 'Back to Zone List'
+                : 'Back to Zone Management'
+          }}
+        </span>
+      </button>
+    </div>
+
+    <div class="zm-form-card">
+      <div class="zm-grid-2">
+        <div class="zm-form-col">
+          <div class="zm-field">
+            <label class="zm-label">Zone Name <span class="zm-label-muted">Required</span></label>
+            <input type="text" class="zm-input" placeholder="Ooty Zone" [(ngModel)]="zoneForm.name" />
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Zone Code <span class="zm-label-muted">Required</span></label>
+            <input type="text" maxlength="5" class="zm-input" placeholder="OOT" [(ngModel)]="zoneForm.code" />
+            <div class="zm-hint-row">
+              <span>2 to 5 capital letters.</span>
+              <button type="button" class="zm-inline-link" (click)="suggestCodeFromName()">Suggest from the name</button>
+            </div>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">District <span class="zm-label-muted">Required</span></label>
+            <select class="zm-input" [(ngModel)]="zoneForm.district">
+              <option value="Nilgiris">Nilgiris</option>
+              <option value="Coimbatore">Coimbatore</option>
+              <option value="Erode">Erode</option>
+            </select>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Zone Description <span class="zm-label-muted">Optional</span></label>
+            <textarea
+              rows="4"
+              maxlength="500"
+              class="zm-input zm-textarea"
+              placeholder="Enter zone description..."
+              [(ngModel)]="zoneForm.description"
+            ></textarea>
+            <div class="zm-char-count">{{ zoneForm.description.length }} / 500</div>
+          </div>
+        </div>
+
+        <div class="zm-form-col">
+          <div class="zm-field">
+            <label class="zm-label">Zone Manager <span class="zm-label-muted">Optional</span></label>
+            <select class="zm-input" [(ngModel)]="zoneForm.manager">
+              <option value="None">None</option>
+              <option value="Demo Farmer Admin One">Demo Farmer Admin One</option>
+              <option value="Meena V">Meena V</option>
+              <option value="Arjun R">Arjun R</option>
+              <option value="Karthik M">Karthik M</option>
+            </select>
+            <div class="zm-hint-row">A Farmer Admin account. Each Farmer Admin has one zone (rbac scope zone_id).</div>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Contact Number <span class="zm-label-muted">Optional</span></label>
+            <input type="text" class="zm-input" placeholder="10-digit mobile number" [(ngModel)]="zoneForm.contact" />
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Zone Image <span class="zm-label-muted">Optional</span></label>
+            <label class="zm-upload-box">
+              @if (zoneForm.imagePreviewUrl) {
+                <img [src]="zoneForm.imagePreviewUrl" alt="Zone preview" class="zm-upload-preview" />
+              } @else {
+                <span class="zm-upload-icon">
+                  <span class="material-symbols-outlined" aria-hidden="true">image</span>
+                </span>
+                <div>
+                  <div style="font-size: 13px; font-weight: 700; color: #1f2937;">Upload Zone Image</div>
+                  <div style="font-size: 11.5px; color: #6b7280;">Drag &amp; drop or click to browse</div>
+                  <div style="font-size: 11px; color: #9ca3af;">PNG, JPG up to 5 MB</div>
+                </div>
+              }
+              <input type="file" accept="image/png,image/jpeg" hidden (change)="onZoneImageSelected($event)" />
+            </label>
+            <div class="zm-hint-row">Prototype only. A real upload uses a pre-signed link.</div>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Zone Status</label>
+            <select class="zm-input" [(ngModel)]="zoneForm.status">
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+            <div class="zm-hint-row">Save as Draft ignores this and keeps the zone as a draft.</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="zm-form-footer-bar">
+        <button type="button" class="zm-btn-primary" (click)="saveZone(false)">
+          <span class="material-symbols-outlined" aria-hidden="true">save</span>
+          <span>Save Zone</span>
+        </button>
+        <button type="button" class="zm-btn-outline" (click)="saveZone(true)">
+          <span class="material-symbols-outlined" aria-hidden="true">description</span>
+          <span>Save as Draft</span>
+        </button>
+        <button type="button" class="zm-btn-danger-outline" (click)="goBackFromCreateOrEdit()">
+          <span>&times; Cancel</span>
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- 3. ZONE LIST (SA-M16-S03) -->
+  @if (activeView() === 'list') {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-soft">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        </span>
+        <div>
+          <h1 class="zm-title">Zone List</h1>
+          <p class="zm-sub">View and manage all zones across Nilgiris.</p>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <button type="button" class="zm-btn-outline" (click)="openView('dashboard')">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <span>Dashboard</span>
+        </button>
+        <button type="button" class="zm-btn-primary" (click)="openView('create')">
+          <span>+ Add New Zone</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 6 KPI Cards -->
+    <div class="zm-kpi-6">
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">location_on</span></span>
+        <div>
+          <div class="zm-kpi-label">Total Zones</div>
+          <div class="zm-kpi-val">{{ zones().length }}</div>
+        </div>
+      </div>
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon green"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span></span>
+        <div>
+          <div class="zm-kpi-label">Active Zones</div>
+          <div class="zm-kpi-val">{{ activeZonesCount() }}</div>
+        </div>
+      </div>
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon neutral"><span class="material-symbols-outlined" aria-hidden="true">do_not_disturb_on</span></span>
+        <div>
+          <div class="zm-kpi-label">Inactive Zones</div>
+          <div class="zm-kpi-val">{{ inactiveZonesCount() }}</div>
+        </div>
+      </div>
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">layers</span></span>
+        <div>
+          <div class="zm-kpi-label">Total Locations</div>
+          <div class="zm-kpi-val">{{ totalZoneLocations() }}</div>
+        </div>
+      </div>
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon blue"><span class="material-symbols-outlined" aria-hidden="true">groups</span></span>
+        <div>
+          <div class="zm-kpi-label">Assigned Farmers</div>
+          <div class="zm-kpi-val">{{ totalAssignedFarmers() }}</div>
+        </div>
+      </div>
+      <div class="zm-kpi-card">
+        <span class="zm-kpi-icon neutral"><span class="material-symbols-outlined" aria-hidden="true">person</span></span>
+        <div>
+          <div class="zm-kpi-label">Unassigned Farmers</div>
+          <div class="zm-kpi-val">{{ unassignedCount() }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Filter Strip -->
+    <div class="zm-filter-card">
+      <div class="zm-list-filter-row">
+        <div class="zm-field">
+          <label class="zm-label">Search zones</label>
+          <div class="zm-search-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input type="text" class="zm-input" placeholder="Name, code or ID" [(ngModel)]="listSearch" />
+          </div>
+        </div>
+
+        <div class="zm-field">
+          <label class="zm-label">Status</label>
+          <select class="zm-input" [(ngModel)]="listStatusFilter">
+            <option value="All">All</option>
+            <option value="Active">Active</option>
+            <option value="Inactive">Inactive</option>
+            <option value="Draft">Draft</option>
+          </select>
+        </div>
+
+        <div class="zm-field">
+          <label class="zm-label">District</label>
+          <select class="zm-input" [(ngModel)]="listDistrictFilter">
+            <option value="All">All</option>
+            <option value="Nilgiris">Nilgiris</option>
+          </select>
+        </div>
+
+        <div class="zm-field">
+          <label class="zm-label">Location</label>
+          <select class="zm-input" [(ngModel)]="listLocationFilter">
+            <option value="All">All</option>
+            <option value="5+">5+ locations</option>
+            <option value="&lt;5">Under 5</option>
+          </select>
+        </div>
+
+        <div class="zm-field">
+          <label class="zm-label">Farmer count</label>
+          <select class="zm-input" [(ngModel)]="listFarmerRangeFilter">
+            <option value="Any">Any</option>
+            <option value="50+">50+ farmers</option>
+            <option value="&lt;50">Under 50</option>
+          </select>
+        </div>
+
+        <div class="zm-field">
+          <label class="zm-label">Warehouse availability</label>
+          <select class="zm-input" [(ngModel)]="listWarehouseFilter">
+            <option value="Any">Any</option>
+            <option value="With Warehouse">With Warehouse</option>
+            <option value="None">No Warehouse</option>
+          </select>
+        </div>
+
+        <button type="button" class="zm-btn-outline" (click)="clearListFilters()">Clear Filters</button>
+        <button type="button" class="zm-btn-primary" (click)="openView('create')">+ Add New Zone</button>
+      </div>
+    </div>
+
+    <!-- Zones Table Card -->
+    <div class="zm-table-card">
+      <div class="zm-table-top">{{ filteredZones().length }} of {{ zones().length }} zones</div>
+      <div class="zm-table-wrap">
+        <table class="zm-table">
+          <thead>
+            <tr>
+              <th>Zone Name / Zone ID</th>
+              <th>Zone Code</th>
+              <th>District</th>
+              <th>Locations</th>
+              <th>Farmers</th>
+              <th>Warehouses</th>
+              <th>Created Date</th>
+              <th>Status</th>
+              <th style="text-align: center;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (z of filteredZones(); track z.id; let isLast = $last) {
+              <tr style="cursor: pointer;" (click)="openZoneDetails(z)">
+                <td>
+                  <div class="zm-zone-cell">
+                    <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">location_on</span></span>
+                    <div>
+                      <div class="zm-cell-bold">{{ z.name }}</div>
+                      <div class="zm-cell-id">{{ z.id }}</div>
+                    </div>
+                  </div>
+                </td>
+                <td>{{ z.code }}</td>
+                <td>{{ z.district }}</td>
+                <td>{{ z.locationsCount }} locations</td>
+                <td>{{ z.farmersCount }} farmers</td>
+                <td>{{ z.warehousesCount }} {{ z.warehousesCount === 1 ? 'warehouse' : 'warehouses' }}</td>
+                <td>{{ z.createdDate }}</td>
+                <td>
+                  <span [class]="'zm-status-pill ' + z.status.toLowerCase()">{{ z.status }}</span>
+                </td>
+                <td (click)="$event.stopPropagation()">
+                  <div class="zm-menu-wrap">
+                    <button type="button" class="zm-icon-btn" aria-label="Zone actions" (click)="toggleZoneMenu(z.id, $event)">
+                      <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                    </button>
+                    @if (activeZoneMenuId() === z.id) {
+                      <div class="zm-dropdown" [class.up]="isLast && filteredZones().length > 1">
+                        <button type="button" class="zm-dropdown-item" (click)="openZoneDetails(z)">View Details</button>
+                        <button type="button" class="zm-dropdown-item" (click)="openEditZone(z)">Edit Zone</button>
+                        <button type="button" class="zm-dropdown-item" (click)="openStatusModal(z)">
+                          {{ z.status === 'Active' ? 'Mark Inactive' : 'Activate Zone' }}
+                        </button>
+                      </div>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+      <div class="zm-table-footer">
+        <span>Showing {{ filteredZones().length > 0 ? 1 : 0 }} &ndash; {{ filteredZones().length }} of {{ filteredZones().length }} zones</span>
+        <div class="zm-pagination">
+          <button type="button" class="zm-page-btn" disabled>&lsaquo; Previous</button>
+          <button type="button" class="zm-page-btn active">1</button>
+          <button type="button" class="zm-page-btn" disabled>Next &rsaquo;</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- 4 & 5. ZONE DETAILS (SA-M16-S04..S09) -->
+  @if (activeView() === 'details' && selectedZone(); as z) {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        </span>
+        <div>
+          <h1 class="zm-title">Zone Details</h1>
+          <p class="zm-sub">
+            {{
+              activeTab() === 'overview'
+                ? 'View complete zone information, coverage, farmers and warehouses.'
+                : z.name
+            }}
+          </p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="goBackFromDetails()">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>{{ detailsReturnView() === 'dashboard' ? 'Back to Zone Dashboard' : 'Back to Zone List' }}</span>
+      </button>
+    </div>
+
+    <!-- Summary Strip -->
+    <div class="zm-detail-summary">
+      <div class="zm-detail-sum-left">
+        <label class="zm-photo-box" style="cursor: pointer;" title="Click to upload zone landscape photo">
+          <input type="file" accept="image/png,image/jpeg" hidden (change)="onSummaryPhotoSelected($event, z)" />
+          @if (z.imagePreviewUrl) {
+            <img [src]="z.imagePreviewUrl" [alt]="z.name" class="zm-photo-img" />
+          } @else {
+            <span>{{ z.name }}</span>
+            <span>landscape</span>
+            <span>photo</span>
+            <span class="zm-photo-link">or <u>browse files</u></span>
+          }
+        </label>
+        <div>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <span class="zm-sum-title">{{ z.name }}</span>
+            <span [class]="'zm-status-pill ' + z.status.toLowerCase()">{{ z.status }}</span>
+          </div>
+          <div class="zm-cell-id">{{ z.id }} &middot; Code: {{ z.code }} &middot; {{ z.district }}</div>
+        </div>
+      </div>
+
+      <div class="zm-sum-divider"></div>
+
+      <div class="zm-sum-meta">
+        <span class="material-symbols-outlined" aria-hidden="true">person</span>
+        <div>
+          <div class="zm-kpi-label">Zone Manager</div>
+          <div class="zm-cell-bold">{{ z.manager }}</div>
+        </div>
+      </div>
+
+      <div class="zm-sum-divider"></div>
+
+      <div class="zm-sum-meta">
+        <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+        <div>
+          <div class="zm-kpi-label">Created</div>
+          <div class="zm-cell-bold">{{ z.createdDate }}</div>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 10px; margin-left: auto;">
+        <button type="button" class="zm-btn-primary" (click)="openEditZone(z)">
+          <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+          <span>Edit Zone</span>
+        </button>
+        <button type="button" class="zm-btn-outline" (click)="openStatusModal(z)">
+          <span class="material-symbols-outlined" aria-hidden="true">sync</span>
+          <span>Status</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 7 Tabs Pill Bar -->
+    <div class="zm-tabs-bar" role="tablist">
+      <button type="button" class="zm-tab-btn" [class.active]="activeTab() === 'overview'" (click)="selectTab('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">grid_view</span>Overview
+      </button>
+      <button type="button" class="zm-tab-btn" [class.active]="activeTab() === 'locations'" (click)="selectTab('locations')">
+        <span class="material-symbols-outlined" aria-hidden="true">location_on</span>Locations
+      </button>
+      <button type="button" class="zm-tab-btn" [class.active]="activeTab() === 'farmers'" (click)="selectTab('farmers')">
+        <span class="material-symbols-outlined" aria-hidden="true">groups</span>Farmers
+      </button>
+      <button type="button" class="zm-tab-btn" [class.active]="activeTab() === 'warehouses'" (click)="selectTab('warehouses')">
+        <span class="material-symbols-outlined" aria-hidden="true">warehouse</span>Warehouses
+      </button>
+      <button type="button" class="zm-tab-btn" [class.active]="activeTab() === 'map'" (click)="selectTab('map')">
+        <span class="material-symbols-outlined" aria-hidden="true">map</span>Map
+      </button>
+      <button type="button" class="zm-tab-btn" [class.active]="activeTab() === 'reports'" (click)="selectTab('reports')">
+        <span class="material-symbols-outlined" aria-hidden="true">bar_chart</span>Reports
+      </button>
+      <button type="button" class="zm-tab-btn" [class.active]="activeTab() === 'activity'" (click)="selectTab('activity')">
+        <span class="material-symbols-outlined" aria-hidden="true">history</span>Activity Log
+      </button>
+    </div>
+
+    <!-- TAB: OVERVIEW -->
+    @if (activeTab() === 'overview') {
+      <div class="zm-detail-grid">
+        <div class="zm-col-stack">
+          <tohfa-section-card title="Zone Information" icon="info" headerTone="peach">
+            <div class="zm-kv-list">
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Zone Name</span><span class="zm-kv-val">{{ z.name }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Zone Code</span><span class="zm-kv-val">{{ z.code }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">District</span><span class="zm-kv-val">{{ z.district }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Zone Manager</span><span class="zm-kv-val">{{ z.manager }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Contact</span><span class="zm-kv-val">{{ z.contact }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Description</span><span class="zm-kv-val">{{ z.description }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Boundary</span><span class="zm-kv-val">{{ z.boundaryPoints }} points</span></div>
+            </div>
+          </tohfa-section-card>
+
+          <tohfa-section-card title="Quick Actions" icon="bolt" headerTone="peach">
+            <div class="zm-quick-grid">
+              <button type="button" class="zm-quick-btn" (click)="openAssignFarmersModal(z.id)">
+                <span class="material-symbols-outlined" aria-hidden="true">person_add</span>
+                <span>Assign Farmers</span>
+              </button>
+              <button type="button" class="zm-quick-btn" (click)="openFullMapPage(z.id)">
+                <span class="material-symbols-outlined" aria-hidden="true">map</span>
+                <span>Open Map</span>
+              </button>
+            </div>
+          </tohfa-section-card>
+        </div>
+
+        <div class="zm-col-stack">
+          <tohfa-section-card title="Key Overview" icon="bar_chart" headerTone="peach">
+            <div class="zm-overview-4">
+              <div class="zm-ov-tile mint">
+                <span class="zm-kpi-icon green"><span class="material-symbols-outlined" aria-hidden="true">location_on</span></span>
+                <div><div class="zm-kpi-label">Locations</div><div class="zm-kpi-val">{{ z.locationsCount }}</div></div>
+              </div>
+              <div class="zm-ov-tile blue">
+                <span class="zm-kpi-icon blue"><span class="material-symbols-outlined" aria-hidden="true">groups</span></span>
+                <div><div class="zm-kpi-label">Farmers</div><div class="zm-kpi-val">{{ z.farmersCount }}</div></div>
+              </div>
+              <div class="zm-ov-tile amber">
+                <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">warehouse</span></span>
+                <div><div class="zm-kpi-label">Warehouses</div><div class="zm-kpi-val">{{ z.warehousesCount }}</div></div>
+              </div>
+              <div class="zm-ov-tile purple">
+                <span class="zm-kpi-icon purple"><span class="material-symbols-outlined" aria-hidden="true">eco</span></span>
+                <div><div class="zm-kpi-label">Farm Area</div><div class="zm-kpi-val">{{ z.farmAreaAcres }} <span style="font-size: 11px; font-weight: 500;">acres</span></div></div>
+              </div>
+            </div>
+          </tohfa-section-card>
+
+          <tohfa-section-card title="Farmer Status" icon="groups" headerTone="peach">
+            <div class="zm-grid-2">
+              <div class="zm-fstat-box">
+                <span class="zm-kpi-icon green"><span class="material-symbols-outlined" aria-hidden="true">check</span></span>
+                <div>
+                  <div class="zm-kpi-label">Verified Farmers</div>
+                  <div class="zm-cell-bold" style="font-size: 16px;">{{ z.verifiedFarmers }} of {{ z.farmersCount }}</div>
+                </div>
+              </div>
+              <div class="zm-fstat-box">
+                <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">person</span></span>
+                <div>
+                  <div class="zm-kpi-label">Active Farmers</div>
+                  <div class="zm-cell-bold" style="font-size: 16px;">{{ z.activeFarmers }} of {{ z.farmersCount }}</div>
+                </div>
+              </div>
+            </div>
+          </tohfa-section-card>
+
+          <tohfa-section-card title="Zone Map (Boundary)" icon="map" headerTone="peach">
+            <div class="zm-map-canvas">
+              <div class="zm-map-zoom">
+                <button type="button" class="zm-zoom-btn" (click)="zoomMap(0.1)">+</button>
+                <button type="button" class="zm-zoom-btn" (click)="zoomMap(-0.1)">&minus;</button>
+              </div>
+              <button type="button" class="zm-fullmap-btn" (click)="openFullMapPage(z.id)">
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 14px;">open_in_new</span>
+                <span>View Full Map</span>
+              </button>
+
+              <svg viewBox="0 0 420 170" class="zm-map-svg" [style.transform]="'scale(' + mapZoom + ')'">
+                <path d="M 0 110 Q 120 80 260 115 T 420 95" fill="none" stroke="#dbe6d6" stroke-width="6" />
+                <path d="M 90 0 Q 140 85 115 170" fill="none" stroke="#dbe6d6" stroke-width="4" />
+                <polygon
+                  points="105,36 225,18 278,108 198,150 118,125"
+                  fill="rgba(228, 137, 50, 0.16)"
+                  stroke="#e48932"
+                  stroke-width="2.2"
+                />
+                <circle cx="105" cy="36" r="3.5" fill="#e48932" />
+                <circle cx="225" cy="18" r="3.5" fill="#e48932" />
+                <circle cx="278" cy="108" r="3.5" fill="#e48932" />
+                <circle cx="198" cy="150" r="3.5" fill="#e48932" />
+                <circle cx="118" cy="125" r="3.5" fill="#e48932" />
+              </svg>
+              <span class="zm-map-label-pill">{{ z.name }}</span>
+            </div>
+          </tohfa-section-card>
+        </div>
+      </div>
+    }
+
+    <!-- TAB: LOCATIONS (Image 5) -->
+    @if (activeTab() === 'locations') {
+      <tohfa-section-card title="Locations" icon="location_on" headerTone="peach">
+        <div class="zm-loc-filter-row">
+          <div class="zm-field">
+            <label class="zm-label">Search locations</label>
+            <div class="zm-search-wrap">
+              <span class="material-symbols-outlined" aria-hidden="true">search</span>
+              <input type="text" class="zm-input" placeholder="Name, PIN or ID" [(ngModel)]="locSearch" />
+            </div>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Type</label>
+            <select class="zm-input" [(ngModel)]="locTypeFilter">
+              <option value="All">All</option>
+              <option value="Town">Town</option>
+              <option value="Village">Village</option>
+              <option value="Locality">Locality</option>
+            </select>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Status</label>
+            <select class="zm-input" [(ngModel)]="locStatusFilter">
+              <option value="All">All</option>
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+
+          <button type="button" class="zm-btn-primary" (click)="openAddLocationPage(z.id)">+ Add Location</button>
+        </div>
+
+        <div class="zm-loc-count">{{ zoneLocations().length }} of {{ totalSelectedZoneLocations() }} locations in {{ z.name }}</div>
+
+        <div class="zm-table-wrap">
+          <table class="zm-table">
+            <thead>
+              <tr>
+                <th>Location Name</th>
+                <th>Location ID</th>
+                <th>Type</th>
+                <th>District</th>
+                <th>Taluk / Block</th>
+                <th>PIN Code</th>
+                <th>Assigned Farmers</th>
+                <th>Status</th>
+                <th style="text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (loc of zoneLocations(); track loc.id) {
+                <tr>
+                  <td style="font-weight: 700;">{{ loc.name }}</td>
+                  <td>{{ loc.id }}</td>
+                  <td>{{ loc.type }}</td>
+                  <td>{{ loc.district }}</td>
+                  <td>{{ loc.taluk }}</td>
+                  <td>{{ loc.pinCode }}</td>
+                  <td>{{ loc.assignedFarmers }}</td>
+                  <td>
+                    <span [class]="'zm-status-pill ' + loc.status.toLowerCase()">{{ loc.status }}</span>
+                  </td>
+                  <td>
+                    <div class="zm-loc-actions">
+                      <button type="button" class="zm-loc-btn" (click)="openLocationModal(loc)">
+                        <span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit
+                      </button>
+                      <button type="button" class="zm-loc-btn danger" (click)="openLocationStatusModal(loc)">
+                        <span class="material-symbols-outlined" aria-hidden="true">block</span>{{ loc.status === 'Active' ? 'Deactivate' : 'Activate' }}
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              }
+              @empty {
+                <tr>
+                  <td colspan="9" style="text-align: center; padding: 26px; color: #6b7280;">No locations match the selected filter.</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="zm-table-footer" style="border-top: none; padding-inline: 0;">
+          <span>Showing {{ zoneLocations().length > 0 ? 1 : 0 }}&ndash;{{ zoneLocations().length }} of {{ zoneLocations().length }} locations</span>
+          <div class="zm-pagination">
+            <button type="button" class="zm-page-btn" disabled>&lsaquo; Previous</button>
+            <button type="button" class="zm-page-btn active">1</button>
+            <button type="button" class="zm-page-btn" disabled>Next &rsaquo;</button>
+          </div>
+        </div>
+      </tohfa-section-card>
+    }
+
+    <!-- TAB: FARMERS -->
+    @if (activeTab() === 'farmers') {
+      <div class="zm-filter-card">
+        <div class="zm-farmer-filter-row">
+          <div class="zm-field">
+            <div class="zm-search-wrap">
+              <span class="material-symbols-outlined" aria-hidden="true">search</span>
+              <input
+                type="text"
+                class="zm-input"
+                placeholder="Search farmers (name, ID, mobile, PIN)"
+                [(ngModel)]="farmerSearch"
+                (ngModelChange)="farmerPage = 1"
+              />
+            </div>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Location</label>
+            <select class="zm-input" [(ngModel)]="farmerLocationFilter" (ngModelChange)="farmerPage = 1">
+              <option value="All">All</option>
+              @for (locOpt of zoneFarmerLocationOptions(); track locOpt) {
+                <option [value]="locOpt">{{ locOpt }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Farmer Status</label>
+            <select class="zm-input" [(ngModel)]="farmerStatusFilter" (ngModelChange)="farmerPage = 1">
+              <option value="All">All</option>
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Farming Type</label>
+            <select class="zm-input" [(ngModel)]="farmerTypeFilter" (ngModelChange)="farmerPage = 1">
+              <option value="All">All</option>
+              <option value="Organic">Organic</option>
+              <option value="Natural">Natural</option>
+              <option value="Biodynamic">Biodynamic</option>
+            </select>
+          </div>
+
+          <div class="zm-field">
+            <label class="zm-label">Verification</label>
+            <select class="zm-input" [(ngModel)]="farmerVerificationFilter" (ngModelChange)="farmerPage = 1">
+              <option value="All">All</option>
+              <option value="Verified">Verified</option>
+              <option value="Pending">Pending</option>
+            </select>
+          </div>
+
+          <button type="button" class="zm-btn-outline" (click)="clearFarmerFilters()">Clear Filters</button>
+          <button type="button" class="zm-btn-primary" (click)="openAssignFarmersModal(z.id)">
+            <span class="material-symbols-outlined" aria-hidden="true">group_add</span>
+            <span>Assign Farmers</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="zm-table-card">
+        <div class="zm-card-head-peach">
+          <div class="zm-card-head-title">
+            <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+            <span>Farmer List &ndash; {{ z.name }}</span>
+          </div>
+          <span class="zm-total-label">Total: {{ z.farmersCount }} Farmers</span>
+        </div>
+
+        <div class="zm-table-wrap">
+          <table class="zm-table">
+            <thead>
+              <tr>
+                <th style="width: 34px;">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all farmers"
+                    [checked]="paginatedZoneFarmers().length > 0 && selectedFarmerIds().length === paginatedZoneFarmers().length"
+                    (change)="toggleAllFarmers($any($event.target).checked)"
+                  />
+                </th>
+                <th>#</th>
+                <th>Farmer Name</th>
+                <th>Farmer ID</th>
+                <th>Location</th>
+                <th>Mobile Number</th>
+                <th>Farming Type</th>
+                <th>Area (Acres)</th>
+                <th>Verification</th>
+                <th>Status</th>
+                <th style="text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (f of paginatedZoneFarmers(); track f.id; let idx = $index; let isLast = $last) {
+                <tr>
+                  <td>
+                    <input
+                      type="checkbox"
+                      [checked]="isFarmerSelected(f.id)"
+                      [attr.aria-label]="'Select ' + f.name"
+                      (change)="toggleFarmerRowSelection(f.id)"
+                    />
+                  </td>
+                  <td>{{ (farmerPage - 1) * farmerPageSize + idx + 1 }}</td>
+                  <td class="zm-cell-bold">{{ f.name }}</td>
+                  <td>{{ f.id }}</td>
+                  <td>{{ f.location }}</td>
+                  <td>{{ f.mobile }}</td>
+                  <td>{{ f.farmingType }}</td>
+                  <td>{{ f.areaAcres.toFixed(1) }}</td>
+                  <td>
+                    <span [class]="'zm-status-pill ' + (f.verification === 'Verified' ? 'active' : 'pending')">
+                      {{ f.verification }}
+                    </span>
+                  </td>
+                  <td>
+                    <span [class]="'zm-status-pill ' + f.status.toLowerCase()">{{ f.status }}</span>
+                  </td>
+                  <td>
+                    <div class="zm-loc-actions">
+                      <button type="button" class="zm-loc-btn" (click)="openViewFarmerPage(f)">
+                        <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+                        <span>View</span>
+                      </button>
+                      <button type="button" class="zm-loc-btn" (click)="openTransferFarmerModal(f)">
+                        <span class="material-symbols-outlined" aria-hidden="true">swap_horiz</span>
+                        <span>Transfer</span>
+                      </button>
+                      <div class="zm-menu-wrap">
+                        <button type="button" class="zm-icon-btn" aria-label="More farmer actions" (click)="toggleFarmerMenu(f.id, $event)">
+                          <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                        </button>
+                        @if (activeFarmerMenuId() === f.id) {
+                          <div class="zm-dropdown" [class.up]="isLast && paginatedZoneFarmers().length > 2">
+                            <button type="button" class="zm-dropdown-item" (click)="openViewFarmerPage(f)">View Profile</button>
+                            <button type="button" class="zm-dropdown-item" (click)="openTransferFarmerModal(f)">Transfer Zone</button>
+                            <button type="button" class="zm-dropdown-item" (click)="toggleFarmerStatus(f)">
+                              {{ f.status === 'Active' ? 'Set Inactive' : 'Activate Farmer' }}
+                            </button>
+                          </div>
+                        }
+                      </div>
+                    </div>
+                  </td>
+                </tr>
+              }
+              @empty {
+                <tr>
+                  <td colspan="11" style="text-align: center; padding: 28px; color: #6b7280;">
+                    No farmers match the current filter criteria.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="zm-table-footer">
+          <span>
+            Showing {{ paginatedZoneFarmers().length > 0 ? (farmerPage - 1) * farmerPageSize + 1 : 0 }}
+            &ndash;
+            {{ (farmerPage - 1) * farmerPageSize + paginatedZoneFarmers().length }}
+            of {{ z.farmersCount }} farmers
+          </span>
+          <div class="zm-pagination">
+            <button
+              type="button"
+              class="zm-page-btn"
+              [disabled]="farmerPage <= 1"
+              (click)="farmerPage = farmerPage - 1"
+            >
+              &lsaquo;
+            </button>
+            <button
+              type="button"
+              class="zm-page-btn"
+              [class.active]="farmerPage === 1"
+              (click)="farmerPage = 1"
+            >
+              1
+            </button>
+            @if (farmerTotalPages() > 1) {
+              <button
+                type="button"
+                class="zm-page-btn"
+                [class.active]="farmerPage === 2"
+                (click)="farmerPage = 2"
+              >
+                2
+              </button>
+            }
+            <button
+              type="button"
+              class="zm-page-btn"
+              [disabled]="farmerPage >= farmerTotalPages()"
+              (click)="farmerPage = farmerPage + 1"
+            >
+              &rsaquo;
+            </button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- TAB: WAREHOUSES (SA-M16-S07) -->
+    @if (activeTab() === 'warehouses') {
+      <div class="zm-rule-banner">
+        <span class="material-symbols-outlined" aria-hidden="true">info</span>
+        <span>
+          Business rule: To confirm, one warehouse may serve several zones, and one zone may be served by multiple warehouses. Define the allowed mapping at the organization level.
+        </span>
+      </div>
+
+      <div class="zm-panel-card">
+        <div class="zm-panel-top">
+          <div class="zm-panel-title-amber">
+            <span class="material-symbols-outlined" aria-hidden="true">warehouse</span>
+            <span>Warehouses serving {{ z.name }}</span>
+          </div>
+        </div>
+
+        <div class="zm-table-wrap">
+          <table class="zm-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Warehouse Name</th>
+                <th>Type</th>
+                <th>Warehouse ID</th>
+                <th>Status</th>
+                <th>Mapped Date</th>
+                <th style="text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (w of zoneWarehouses(); track w.id; let idx = $index) {
+                <tr>
+                  <td class="zm-cell-bold">{{ idx + 1 }}</td>
+                  <td class="zm-cell-bold">{{ w.warehouseName }}</td>
+                  <td>
+                    <span [class]="'zm-type-pill ' + w.warehouseType.toLowerCase()">{{ w.warehouseType }}</span>
+                  </td>
+                  <td>{{ w.warehouseCode }}</td>
+                  <td>
+                    <span [class]="'zm-status-pill ' + w.status.toLowerCase()">{{ w.status }}</span>
+                  </td>
+                  <td>{{ w.mappedDate }}</td>
+                  <td>
+                    <div class="zm-loc-actions">
+                      <button type="button" class="zm-loc-btn" (click)="toggleWarehouseMappingStatus(w)">
+                        <span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
+                        <span>{{ w.status === 'Active' ? 'Turn Off' : 'Turn On' }}</span>
+                      </button>
+                      <button type="button" class="zm-loc-btn" (click)="openViewWarehousePage(w)">
+                        <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+                        <span>View Details</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="zm-icon-btn"
+                        aria-label="Warehouse details"
+                        (click)="openViewWarehousePage(w)"
+                      >
+                        <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              }
+              @empty {
+                <tr>
+                  <td colspan="7" style="text-align: center; padding: 28px; color: #6b7280;">
+                    No warehouses mapped to {{ z.name }} yet.
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="zm-table-footer" style="border-top: none; padding-inline: 0; padding-bottom: 0;">
+          <span>Showing {{ zoneWarehouses().length > 0 ? 1 : 0 }}&ndash;{{ zoneWarehouses().length }} of {{ zoneWarehouses().length }} warehouses</span>
+          <div class="zm-pagination">
+            <button type="button" class="zm-page-btn" disabled>&lsaquo; Previous</button>
+            <button type="button" class="zm-page-btn active">1</button>
+            <button type="button" class="zm-page-btn" disabled>Next &rsaquo;</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- TAB: MAP (SA-M16-S08) -->
+    @if (activeTab() === 'map') {
+      <div class="zm-map-tab-grid">
+        <div class="zm-panel-card" style="padding: 16px;">
+          <div class="zm-schematic-canvas">
+            <div class="zm-map-zoom">
+              <button type="button" class="zm-zoom-btn" (click)="zoomMap(0.1)">+</button>
+              <button type="button" class="zm-zoom-btn" (click)="zoomMap(-0.1)">&minus;</button>
+              <button type="button" class="zm-zoom-btn" aria-label="Reset zoom" (click)="resetMapZoom()">
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 14px;">my_location</span>
+              </button>
+            </div>
+
+            <svg viewBox="0 0 640 420" class="zm-schematic-svg" [style.transform]="'scale(' + mapZoom + ')'">
+              <!-- GUD Box -->
+              <g class="zm-map-zone-group" [class.selected]="z.code === 'GUD'" (click)="selectMapZone('GUD')">
+                <rect x="44" y="22" width="154" height="218" fill="rgba(147, 51, 234, 0.08)" stroke="#9333ea" [attr.stroke-width]="z.code === 'GUD' ? 2.6 : 1.5" />
+                <text x="121" y="102" text-anchor="middle" class="zm-svg-zone-code">GUD</text>
+                <circle cx="84" cy="62" r="7" fill="#9333ea" /><text x="84" y="82" text-anchor="middle" class="zm-svg-pin-val">4</text>
+                <circle cx="160" cy="74" r="7" fill="#9333ea" /><text x="160" y="94" text-anchor="middle" class="zm-svg-pin-val">7</text>
+                <circle cx="110" cy="134" r="7" fill="#9333ea" /><text x="110" y="154" text-anchor="middle" class="zm-svg-pin-val">14</text>
+                <circle cx="80" cy="192" r="7" fill="#9333ea" /><text x="80" y="212" text-anchor="middle" class="zm-svg-pin-val">10</text>
+                <circle cx="166" cy="184" r="7" fill="#9333ea" /><text x="166" y="204" text-anchor="middle" class="zm-svg-pin-val">3</text>
+              </g>
+
+              <!-- OOT Box -->
+              <g class="zm-map-zone-group" [class.selected]="z.code === 'OOT'" (click)="selectMapZone('OOT')">
+                <rect x="212" y="22" width="180" height="145" fill="rgba(228, 137, 50, 0.13)" stroke="#e48932" [attr.stroke-width]="z.code === 'OOT' ? 2.6 : 1.5" />
+                <text x="302" y="55" text-anchor="middle" class="zm-svg-zone-code">OOT</text>
+                <circle cx="254" cy="46" r="7" fill="#e48932" /><text x="254" y="66" text-anchor="middle" class="zm-svg-pin-val">12</text>
+                <circle cx="356" cy="46" r="7" fill="#e48932" /><text x="356" y="66" text-anchor="middle" class="zm-svg-pin-val">18</text>
+                <circle cx="302" cy="90" r="7" fill="#e48932" /><text x="302" y="110" text-anchor="middle" class="zm-svg-pin-val">30</text>
+                <circle cx="242" cy="132" r="7" fill="#e48932" /><text x="242" y="152" text-anchor="middle" class="zm-svg-pin-val">7</text>
+                <circle cx="294" cy="144" r="7" fill="#e48932" /><text x="294" y="162" text-anchor="middle" class="zm-svg-pin-val">9</text>
+                <circle cx="364" cy="132" r="7" fill="#e48932" /><text x="364" y="152" text-anchor="middle" class="zm-svg-pin-val">10</text>
+              </g>
+
+              <!-- COO Box -->
+              <g class="zm-map-zone-group" [class.selected]="z.code === 'COO'" (click)="selectMapZone('COO')">
+                <rect x="230" y="182" width="162" height="114" fill="rgba(21, 128, 61, 0.08)" stroke="#15803d" [attr.stroke-width]="z.code === 'COO' ? 2.6 : 1.5" />
+                <text x="311" y="214" text-anchor="middle" class="zm-svg-zone-code">COO</text>
+                <circle cx="258" cy="202" r="7" fill="#15803d" /><text x="258" y="222" text-anchor="middle" class="zm-svg-pin-val">6</text>
+                <circle cx="354" cy="198" r="7" fill="#15803d" /><text x="354" y="218" text-anchor="middle" class="zm-svg-pin-val">16</text>
+                <circle cx="308" cy="230" r="7" fill="#15803d" /><text x="308" y="250" text-anchor="middle" class="zm-svg-pin-val">22</text>
+                <circle cx="272" cy="258" r="7" fill="#15803d" /><text x="272" y="278" text-anchor="middle" class="zm-svg-pin-val">12</text>
+                <circle cx="366" cy="264" r="7" fill="#15803d" /><text x="366" y="284" text-anchor="middle" class="zm-svg-pin-val">8</text>
+              </g>
+
+              <!-- KOT Box -->
+              <g class="zm-map-zone-group" [class.selected]="z.code === 'KOT'" (click)="selectMapZone('KOT')">
+                <rect x="406" y="122" width="152" height="174" fill="rgba(37, 99, 235, 0.08)" stroke="#2563eb" [attr.stroke-width]="z.code === 'KOT' ? 2.6 : 1.5" />
+                <text x="488" y="172" text-anchor="middle" class="zm-svg-zone-code">KOT</text>
+                <circle cx="524" cy="144" r="7" fill="#2563eb" /><text x="524" y="164" text-anchor="middle" class="zm-svg-pin-val">12</text>
+                <circle cx="480" cy="198" r="7" fill="#2563eb" /><text x="480" y="218" text-anchor="middle" class="zm-svg-pin-val">16</text>
+                <circle cx="442" cy="252" r="7" fill="#2563eb" /><text x="442" y="272" text-anchor="middle" class="zm-svg-pin-val">9</text>
+                <circle cx="516" cy="258" r="7" fill="#2563eb" /><text x="516" y="278" text-anchor="middle" class="zm-svg-pin-val">5</text>
+              </g>
+
+              <!-- KUN Box -->
+              <g class="zm-map-zone-group" [class.selected]="z.code === 'KUN'" (click)="selectMapZone('KUN')">
+                <rect x="44" y="256" width="168" height="132" fill="rgba(107, 114, 128, 0.1)" stroke="#6b7280" stroke-dasharray="5 4" [attr.stroke-width]="z.code === 'KUN' ? 2.4 : 1.4" />
+                <text x="128" y="294" text-anchor="middle" class="zm-svg-zone-code">KUN</text>
+                <circle cx="174" cy="286" r="7" fill="#6b7280" /><text x="174" y="306" text-anchor="middle" class="zm-svg-pin-val">6</text>
+                <circle cx="106" cy="318" r="7" fill="#6b7280" /><text x="106" y="338" text-anchor="middle" class="zm-svg-pin-val">3</text>
+                <circle cx="76" cy="346" r="7" fill="#6b7280" /><text x="76" y="366" text-anchor="middle" class="zm-svg-pin-val">4</text>
+                <circle cx="176" cy="356" r="7" fill="#6b7280" /><text x="176" y="376" text-anchor="middle" class="zm-svg-pin-val">3</text>
+              </g>
+
+              <!-- Unassigned outside pins -->
+              <circle cx="464" cy="52" r="7" fill="#6b7280" /><text x="464" y="72" text-anchor="middle" class="zm-svg-pin-val">0</text>
+              <circle cx="524" cy="56" r="7" fill="#6b7280" /><text x="524" y="76" text-anchor="middle" class="zm-svg-pin-val">0</text>
+              <circle cx="216" cy="218" r="6" fill="#6b7280" /><text x="216" y="236" text-anchor="middle" class="zm-svg-pin-val">0</text>
+            </svg>
+          </div>
+        </div>
+
+        <div class="zm-col-stack">
+          <div class="zm-panel-card" style="padding: 18px;">
+            <div class="zm-panel-title-amber" style="margin-bottom: 12px;">
+              <span class="material-symbols-outlined" aria-hidden="true">map</span>
+              <span>Map Information</span>
+            </div>
+
+            <div class="zm-map-info-table">
+              <div class="zm-map-info-head">
+                <span>Zone / Area</span>
+                <span>Locations (Count)</span>
+              </div>
+              @for (item of mapLegendZones; track item.code) {
+                <button type="button" class="zm-map-info-row" [class.active]="z.code === item.code" (click)="selectMapZone(item.code)">
+                  <span class="zm-map-legend-left">
+                    <span
+                      class="zm-swatch"
+                      [class.dashed]="item.dashed"
+                      [style.background]="item.dashed ? 'transparent' : item.color"
+                      [style.border-color]="item.color"
+                    ></span>
+                    <span>{{ item.label }}</span>
+                  </span>
+                  <span class="zm-map-legend-count">{{ item.locationsCount }} Locations</span>
+                </button>
+              }
+              <div class="zm-map-info-total">
+                <span>Total Locations</span>
+                <span>23</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="zm-rule-banner" style="align-items: flex-start;">
+            <span class="material-symbols-outlined" aria-hidden="true">info</span>
+            <span>Schematic prototype map with sample positions. Numbers are farmers at each location.</span>
+          </div>
+
+          <button type="button" class="zm-btn-outline" style="width: 100%; height: 42px; color: #8a4e15; border-color: #d9a066;" (click)="openFullMapPage(z.id)">
+            <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+            <span>Open Zone Map and Boundary (ZM-08)</span>
+          </button>
+        </div>
+      </div>
+    }
+
+    <!-- TAB: REPORTS (SA-M16-S09) -->
+    @if (activeTab() === 'reports') {
+      <div class="zm-grid-2">
+        <div class="zm-panel-card">
+          <div class="zm-panel-top">
+            <div class="zm-panel-title-amber">
+              <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+              <span>Farmers by location</span>
+            </div>
+            <span class="zm-count-pill">{{ z.farmersCount }} farmers</span>
+          </div>
+          <div class="zm-bars-list">
+            @for (bar of reportLocationBars(); track bar.label) {
+              <div class="zm-report-bar-item">
+                <div class="zm-report-bar-meta">
+                  <span>{{ bar.label }}</span>
+                  <strong>{{ bar.count }}</strong>
+                </div>
+                <div class="zm-bar-track">
+                  <span class="zm-bar-fill" [style.width.%]="bar.pct"></span>
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+
+        <div class="zm-panel-card">
+          <div class="zm-panel-top">
+            <div class="zm-panel-title-amber">
+              <span class="material-symbols-outlined" aria-hidden="true">eco</span>
+              <span>Farming type</span>
+            </div>
+            <span class="zm-count-pill">{{ z.farmersCount }} farmers</span>
+          </div>
+          <div class="zm-bars-list">
+            @for (bar of reportFarmingTypeBars(); track bar.label) {
+              <div class="zm-report-bar-item">
+                <div class="zm-report-bar-meta">
+                  <span>{{ bar.label }}</span>
+                  <strong>{{ bar.count }}</strong>
+                </div>
+                <div class="zm-bar-track">
+                  <span class="zm-bar-fill" [style.width.%]="bar.pct"></span>
+                </div>
+              </div>
+            }
+          </div>
+        </div>
+      </div>
+
+      <div class="zm-rule-banner" style="justify-content: space-between;">
+        <div style="display: flex; align-items: center; gap: 8px;">
+          <span class="material-symbols-outlined" aria-hidden="true">info</span>
+          <span>Report data reflects the current {{ z.name }} farmer records.</span>
+        </div>
+        <button type="button" class="zm-loc-btn" (click)="exportZoneReport(z)">
+          <span class="material-symbols-outlined" aria-hidden="true">download</span>
+          <span>Export CSV</span>
+        </button>
+      </div>
+    }
+
+    <!-- TAB: ACTIVITY LOG -->
+    @if (activeTab() === 'activity') {
+      <div class="zm-panel-card">
+        <div class="zm-panel-top">
+          <div class="zm-panel-title-amber">
+            <span class="material-symbols-outlined" aria-hidden="true">history</span>
+            <span>Activity Log</span>
+          </div>
+        </div>
+
+        <div class="zm-table-wrap">
+          <table class="zm-table">
+            <thead>
+              <tr>
+                <th>#</th>
+                <th>Activity</th>
+                <th>Details</th>
+                <th>Date &amp; Time</th>
+                <th>Performed By</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (act of zoneActivities(); track act.id; let idx = $index) {
+                <tr>
+                  <td class="zm-cell-bold">{{ idx + 1 }}</td>
+                  <td>
+                    <div class="zm-act-cell">
+                      <span class="zm-act-icon">
+                        <span class="material-symbols-outlined" aria-hidden="true">
+                          {{ act.tone === 'create' ? 'add_circle_outline' : 'history' }}
+                        </span>
+                      </span>
+                      <span class="zm-cell-bold">{{ act.activity }}</span>
+                    </div>
+                  </td>
+                  <td><span class="zm-act-link">{{ act.details }}</span></td>
+                  <td><span class="zm-act-link">{{ act.dateTime }}</span></td>
+                  <td>
+                    <div class="zm-act-cell">
+                      <span class="zm-actor-avatar">{{ act.initials }}</span>
+                      <span>{{ act.performedBy }}</span>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    }
+  }
+
+  <!-- 6. ASSIGN FARMERS 4-STEP WIZARD (SA-M16-S12..S14) -->
+  @if (activeView() === 'assign') {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+        </span>
+        <div>
+          <h1 class="zm-title">Assign Farmers</h1>
+          <p class="zm-sub">
+            {{
+              assignStep() >= 3 && assignSelectedLocation()
+                ? 'Select existing farmers to assign to ' + assignSelectedLocation()!.name + '.'
+                : 'Nilgiris Admin'
+            }}
+          </p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="goBackFromAssign()">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>{{ assignReturnTarget() === 'details-farmers' ? 'Back to Zone Details' : 'Back to Zone Management' }}</span>
+      </button>
+    </div>
+
+    <!-- Stepper Bar -->
+    <div class="zm-stepper-card">
+      @if (assignStep() >= 3) {
+        <span class="zm-step-chip">Step {{ assignStep() }} of 4</span>
+      }
+      <button type="button" class="zm-step-item" [class.done]="assignStep() > 1" [class.active]="assignStep() === 1" (click)="goAssignStep(1)">
+        <span class="zm-step-circle">
+          @if (assignStep() > 1) {
+            <span class="material-symbols-outlined" aria-hidden="true">check</span>
+          } @else {
+            1
+          }
+        </span>
+        <span class="zm-step-label">Select Zone</span>
+      </button>
+      <div class="zm-step-line"></div>
+      <button type="button" class="zm-step-item" [class.done]="assignStep() > 2" [class.active]="assignStep() === 2" (click)="goAssignStep(2)">
+        <span class="zm-step-circle">
+          @if (assignStep() > 2) {
+            <span class="material-symbols-outlined" aria-hidden="true">check</span>
+          } @else {
+            2
+          }
+        </span>
+        <span class="zm-step-label">Select Location</span>
+      </button>
+      <div class="zm-step-line"></div>
+      <button type="button" class="zm-step-item" [class.done]="assignStep() > 3" [class.active]="assignStep() === 3" (click)="goAssignStep(3)">
+        <span class="zm-step-circle">
+          @if (assignStep() > 3) {
+            <span class="material-symbols-outlined" aria-hidden="true">check</span>
+          } @else {
+            3
+          }
+        </span>
+        <span class="zm-step-label">{{ assignStep() >= 3 ? 'Select Farmers' : 'Assign Farmers' }}</span>
+      </button>
+      <div class="zm-step-line"></div>
+      <button type="button" class="zm-step-item" [class.active]="assignStep() === 4" (click)="goAssignStep(4)">
+        <span class="zm-step-circle">4</span>
+        <span class="zm-step-label">Review &amp; Confirm</span>
+      </button>
+    </div>
+
+    <div class="zm-panel-card">
+      @if (assignStep() <= 2) {
+        <div class="zm-step-heading">Step {{ assignStep() }} of 4</div>
+      }
+
+      <!-- STEP 1: SELECT ZONE -->
+      @if (assignStep() === 1) {
+        <div class="zm-panel-title-amber" style="margin-bottom: 14px;">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+          <span>Select Zone</span>
+        </div>
+
+        <div class="zm-choose-list">
+          @for (zOpt of zones(); track zOpt.id) {
+            <div class="zm-choose-row" [class.selected]="assignZoneId() === zOpt.id" (click)="selectAssignZone(zOpt.id)">
+              <div class="zm-choose-left">
+                <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">home</span></span>
+                <div>
+                  <div class="zm-cell-bold">{{ zOpt.name }} ({{ zOpt.code }})</div>
+                  <div class="zm-cell-id">{{ zOpt.farmersCount }} farmers &middot; {{ zOpt.locationsCount }} locations</div>
+                </div>
+              </div>
+              <button type="button" class="zm-choose-btn" [class.active]="assignZoneId() === zOpt.id" (click)="selectAssignZone(zOpt.id); $event.stopPropagation()">
+                {{ assignZoneId() === zOpt.id ? 'Selected' : 'Choose' }}
+              </button>
+            </div>
+          }
+        </div>
+
+        <div class="zm-wizard-footer">
+          <button type="button" class="zm-btn-outline" (click)="goBackFromAssign()">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span>Back</span>
+          </button>
+          <button type="button" class="zm-btn-primary" (click)="goAssignStep(2)">
+            <span>Next: Select Location</span>
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span>
+          </button>
+        </div>
+      }
+
+      <!-- STEP 2: SELECT LOCATION (SA-M16-S12) -->
+      @if (assignStep() === 2 && assignTargetZone(); as az) {
+        <div class="zm-panel-title-amber" style="margin-bottom: 14px;">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+          <span>Select location in {{ az.name }}</span>
+        </div>
+
+        <div class="zm-choose-list">
+          @for (loc of assignZoneLocations(); track loc.id) {
+            <div class="zm-choose-row" [class.selected]="assignLocationId() === loc.id" (click)="selectAssignLocation(loc.id)">
+              <div class="zm-choose-left">
+                <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">home</span></span>
+                <div>
+                  <div class="zm-cell-bold">{{ loc.name }}</div>
+                  <div class="zm-cell-id">{{ loc.assignedFarmers }} farmers &middot; {{ loc.type }}</div>
+                </div>
+              </div>
+              <button type="button" class="zm-choose-btn" [class.active]="assignLocationId() === loc.id" (click)="selectAssignLocation(loc.id); $event.stopPropagation()">
+                {{ assignLocationId() === loc.id ? 'Selected' : 'Choose' }}
+              </button>
+            </div>
+          }
+        </div>
+
+        <div class="zm-wizard-footer">
+          <button type="button" class="zm-btn-outline" (click)="goAssignStep(1)">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span>Back</span>
+          </button>
+          <button type="button" class="zm-btn-primary" (click)="goAssignStep(3)">
+            <span>Next: Select Farmers</span>
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_forward</span>
+          </button>
+        </div>
+      }
+
+      <!-- STEP 3: SELECT FARMERS (SA-M16-S13) -->
+      @if (assignStep() === 3) {
+        <div class="zm-assign-filter-row">
+          <div class="zm-field">
+            <div class="zm-search-wrap">
+              <span class="material-symbols-outlined" aria-hidden="true">search</span>
+              <input type="text" class="zm-input" placeholder="Name, ID, or registered location" [(ngModel)]="assignSearch" />
+            </div>
+          </div>
+          <div class="zm-field">
+            <label class="zm-label">Location</label>
+            <select class="zm-input" [(ngModel)]="assignLocFilter">
+              <option value="All">All</option>
+              @for (loc of unassignedLocationOptions(); track loc) {
+                <option [value]="loc">{{ loc }}</option>
+              }
+            </select>
+          </div>
+          <div class="zm-field">
+            <label class="zm-label">Farmer Status</label>
+            <select class="zm-input" [(ngModel)]="assignStatusFilter">
+              <option value="All">All</option>
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+          <div class="zm-field">
+            <label class="zm-label">Verification</label>
+            <select class="zm-input" [(ngModel)]="assignVerFilter">
+              <option value="All">All</option>
+              <option value="Verified">Verified</option>
+              <option value="Pending">Pending</option>
+            </select>
+          </div>
+          <button type="button" class="zm-btn-outline" (click)="selectAllShownUnassigned()">Select all shown</button>
+          <button type="button" class="zm-btn-outline" (click)="clearAssignFilters()">Clear</button>
+        </div>
+
+        <div class="zm-loc-count">{{ assignSelectedFarmerIds().length }} selected &middot; {{ filteredUnassignedFarmers().length }} unassigned farmers shown</div>
+
+        <div class="zm-table-wrap">
+          <table class="zm-table">
+            <thead>
+              <tr>
+                <th style="width: 34px;">
+                  <input
+                    type="checkbox"
+                    aria-label="Select all unassigned farmers"
+                    [checked]="filteredUnassignedFarmers().length > 0 && assignSelectedFarmerIds().length === filteredUnassignedFarmers().length"
+                    (change)="toggleAllUnassigned($any($event.target).checked)"
+                  />
+                </th>
+                <th>#</th>
+                <th>Farmer Name</th>
+                <th>Farmer ID</th>
+                <th>Registered Location</th>
+                <th>Verification</th>
+                <th>Farmer Status</th>
+                <th style="text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (uf of filteredUnassignedFarmers(); track uf.id; let idx = $index) {
+                <tr>
+                  <td>
+                    <input
+                      type="checkbox"
+                      [checked]="isUnassignedSelected(uf.id)"
+                      [attr.aria-label]="'Select ' + uf.name"
+                      (change)="toggleUnassignedSelection(uf.id)"
+                    />
+                  </td>
+                  <td>{{ idx + 1 }}</td>
+                  <td class="zm-cell-bold">{{ uf.name }}</td>
+                  <td>{{ uf.id }}</td>
+                  <td>{{ uf.registeredLocation }}</td>
+                  <td>
+                    <span [class]="'zm-status-pill ' + (uf.verification === 'Verified' ? 'active' : 'pending')">
+                      {{ uf.verification }}
+                    </span>
+                  </td>
+                  <td>
+                    <span [class]="'zm-status-pill ' + uf.status.toLowerCase()">{{ uf.status }}</span>
+                  </td>
+                  <td>
+                    <div class="zm-loc-actions">
+                      <button type="button" class="zm-loc-btn" (click)="openViewUnassignedFarmerPage(uf)">
+                        <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+                        <span>View</span>
+                      </button>
+                      <button
+                        type="button"
+                        class="zm-loc-btn"
+                        [class.selected]="isUnassignedSelected(uf.id)"
+                        (click)="toggleUnassignedSelection(uf.id)"
+                      >
+                        <span>{{ isUnassignedSelected(uf.id) ? '&#10003; Selected' : '+ Select' }}</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+
+        <div class="zm-table-footer" style="border-top: none; padding-inline: 0;">
+          <span>Showing {{ filteredUnassignedFarmers().length > 0 ? 1 : 0 }}&ndash;{{ filteredUnassignedFarmers().length }} of {{ filteredUnassignedFarmers().length }} unassigned farmers</span>
+          <div class="zm-pagination">
+            <button type="button" class="zm-page-btn" disabled>&lsaquo;</button>
+            <button type="button" class="zm-page-btn active">1</button>
+            <button type="button" class="zm-page-btn" disabled>&rsaquo;</button>
+          </div>
+        </div>
+
+        <div class="zm-wizard-footer" style="margin-top: 14px;">
+          <button type="button" class="zm-btn-outline" (click)="goAssignStep(2)">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span>Back</span>
+          </button>
+          <button
+            type="button"
+            class="zm-btn-primary"
+            [disabled]="assignSelectedFarmerIds().length === 0"
+            (click)="openConfirmAssignmentModal()"
+          >
+            Review ({{ assignSelectedFarmerIds().length }})
+          </button>
+        </div>
+      }
+
+      <!-- STEP 4: REVIEW & CONFIRM (SA-M16-S14) -->
+      @if (assignStep() === 4 && assignTargetZone(); as rz) {
+        <div class="zm-panel-title-amber" style="margin-bottom: 12px;">Review assignment</div>
+        <div class="zm-kv-list" style="border: 1px solid #ece7db; border-radius: 10px; padding: 6px 14px;">
+          <div class="zm-kv-row"><span class="zm-kv-lbl">Zone</span><span class="zm-kv-val">{{ rz.name }}</span></div>
+          <div class="zm-kv-row"><span class="zm-kv-lbl">Location</span><span class="zm-kv-val">{{ assignSelectedLocation()?.name || 'Ooty Town' }}</span></div>
+          <div class="zm-kv-row"><span class="zm-kv-lbl">Number of farmers</span><span class="zm-kv-val">{{ assignSelectedFarmersList().length }}</span></div>
+          <div class="zm-kv-row">
+            <span class="zm-kv-lbl">Farmers</span>
+            <span class="zm-kv-val">
+              @for (sf of assignSelectedFarmersList(); track sf.id; let isLast = $last) {
+                <span>{{ sf.name }} ({{ sf.id }} &middot; {{ sf.verification }} &middot; Registered in {{ sf.registeredLocation }}){{ isLast ? '' : ', ' }}</span>
+              }
+            </span>
+          </div>
+        </div>
+
+        <div class="zm-wizard-footer">
+          <button type="button" class="zm-btn-outline" (click)="goAssignStep(3)">
+            <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+            <span>Back</span>
+          </button>
+          <button type="button" class="zm-btn-primary" (click)="assignConfirmModalOpen.set(true)">Confirm Assignment</button>
+        </div>
+      }
+    </div>
+  }
+
+  <!-- 7. FULL-PAGE ZONE MAP & BOUNDARY (SA-M16-S15) -->
+  @if (activeView() === 'map' && selectedZone(); as mz) {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        </span>
+        <div>
+          <h1 class="zm-title">Zone Map &amp; Boundary</h1>
+          <p class="zm-sub">View, add pins, select zones, draw or edit zone boundaries for {{ mz.name }}.</p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="openZoneDetails(mz, 'map')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>Back to Zone Details</span>
+      </button>
+    </div>
+
+    <!-- Map Toolbar Card -->
+    <div class="zm-panel-card">
+      <div class="zm-grid-2" style="margin-bottom: 14px;">
+        <div class="zm-field">
+          <label class="zm-label">Zone</label>
+          <select class="zm-input" [ngModel]="mz.id" (ngModelChange)="onFullMapZoneChange($event)">
+            @for (zOpt of zones(); track zOpt.id) {
+              <option [value]="zOpt.id">{{ zOpt.name }} ({{ zOpt.code }})</option>
+            }
+          </select>
+        </div>
+        <div class="zm-field">
+          <label class="zm-label">Search village, town or PIN code</label>
+          <div class="zm-search-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input
+              type="text"
+              class="zm-input"
+              placeholder="e.g. Lovedale or 643003"
+              [(ngModel)]="mapSearchQuery"
+              (keyup.enter)="applyMapSearch()"
+            />
+          </div>
+        </div>
+      </div>
+
+      <div class="zm-map-tools-row">
+        <button type="button" class="zm-tool-pill" [class.active]="mapToolMode() === 'view'" (click)="setMapToolMode('view')">
+          <span class="material-symbols-outlined" aria-hidden="true">visibility</span>View
+        </button>
+        <button type="button" class="zm-tool-pill" [class.active]="mapToolMode() === 'add_pin'" (click)="setMapToolMode('add_pin')">
+          <span class="material-symbols-outlined" aria-hidden="true">add_location_alt</span>Add pin
+        </button>
+        <button type="button" class="zm-tool-pill" [class.active]="mapToolMode() === 'select'" (click)="setMapToolMode('select')">
+          <span class="material-symbols-outlined" aria-hidden="true">select_all</span>Select
+        </button>
+        <button type="button" class="zm-tool-pill" [class.active]="mapToolMode() === 'draw'" (click)="setMapToolMode('draw')">
+          <span class="material-symbols-outlined" aria-hidden="true">polyline</span>Draw boundary
+        </button>
+        <button type="button" class="zm-tool-pill" [class.active]="mapToolMode() === 'edit'" (click)="setMapToolMode('edit')">
+          <span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit boundary
+        </button>
+      </div>
+    </div>
+
+    <div class="zm-map-tab-grid">
+      <div class="zm-panel-card" style="padding: 16px;">
+        <div
+          class="zm-schematic-canvas"
+          [class.satellite]="mapLayerMode() === 'satellite'"
+          style="height: 430px;"
+          (click)="onSchematicMapClick($event)"
+        >
+          <div class="zm-map-zoom">
+            <button type="button" class="zm-zoom-btn" (click)="zoomMap(0.1); $event.stopPropagation()">+</button>
+            <button type="button" class="zm-zoom-btn" (click)="zoomMap(-0.1); $event.stopPropagation()">&minus;</button>
+            <button type="button" class="zm-zoom-btn" aria-label="Reset zoom" (click)="resetMapZoom(); $event.stopPropagation()">
+              <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 14px;">fullscreen</span>
+            </button>
+          </div>
+
+          <svg viewBox="0 0 640 420" class="zm-schematic-svg" [style.transform]="'scale(' + mapZoom + ')'">
+            <g class="zm-map-zone-group" (click)="selectMapZone('GUD'); $event.stopPropagation()">
+              <rect x="44" y="22" width="154" height="218" fill="rgba(147, 51, 234, 0.08)" stroke="#9333ea" [attr.stroke-width]="mz.code === 'GUD' ? 2.8 : 1.5" />
+              <text x="121" y="102" text-anchor="middle" class="zm-svg-zone-code">GUD</text>
+              <circle cx="84" cy="62" r="7" fill="#9333ea" /><text x="84" y="82" text-anchor="middle" class="zm-svg-pin-val">4</text>
+              <circle cx="160" cy="74" r="7" fill="#9333ea" /><text x="160" y="94" text-anchor="middle" class="zm-svg-pin-val">7</text>
+              <circle cx="110" cy="134" r="7" fill="#9333ea" /><text x="110" y="154" text-anchor="middle" class="zm-svg-pin-val">14</text>
+              <circle cx="80" cy="192" r="7" fill="#9333ea" /><text x="80" y="212" text-anchor="middle" class="zm-svg-pin-val">10</text>
+              <circle cx="166" cy="184" r="7" fill="#9333ea" /><text x="166" y="204" text-anchor="middle" class="zm-svg-pin-val">3</text>
+            </g>
+
+            <g class="zm-map-zone-group" (click)="selectMapZone('OOT'); $event.stopPropagation()">
+              <rect x="212" y="22" width="180" height="145" fill="rgba(228, 137, 50, 0.14)" stroke="#e48932" [attr.stroke-width]="mz.code === 'OOT' ? 2.8 : 1.5" />
+              <text x="302" y="55" text-anchor="middle" class="zm-svg-zone-code">OOT</text>
+              <circle cx="254" cy="46" r="7" fill="#e48932" /><text x="254" y="66" text-anchor="middle" class="zm-svg-pin-val">12</text>
+              <circle cx="356" cy="46" r="7" fill="#e48932" /><text x="356" y="66" text-anchor="middle" class="zm-svg-pin-val">18</text>
+              <circle cx="302" cy="90" r="7" fill="#e48932" /><text x="302" y="110" text-anchor="middle" class="zm-svg-pin-val">32</text>
+              <circle cx="242" cy="132" r="7" fill="#e48932" /><text x="242" y="152" text-anchor="middle" class="zm-svg-pin-val">7</text>
+              <circle cx="294" cy="144" r="7" fill="#e48932" /><text x="294" y="162" text-anchor="middle" class="zm-svg-pin-val">9</text>
+              <circle cx="364" cy="132" r="7" fill="#e48932" /><text x="364" y="152" text-anchor="middle" class="zm-svg-pin-val">10</text>
+            </g>
+
+            <g class="zm-map-zone-group" (click)="selectMapZone('COO'); $event.stopPropagation()">
+              <rect x="230" y="182" width="162" height="114" fill="rgba(21, 128, 61, 0.09)" stroke="#15803d" [attr.stroke-width]="mz.code === 'COO' ? 2.8 : 1.5" />
+              <text x="311" y="214" text-anchor="middle" class="zm-svg-zone-code">COO</text>
+              <circle cx="258" cy="202" r="7" fill="#15803d" /><text x="258" y="222" text-anchor="middle" class="zm-svg-pin-val">6</text>
+              <circle cx="354" cy="198" r="7" fill="#15803d" /><text x="354" y="218" text-anchor="middle" class="zm-svg-pin-val">16</text>
+              <circle cx="308" cy="230" r="7" fill="#15803d" /><text x="308" y="250" text-anchor="middle" class="zm-svg-pin-val">22</text>
+              <circle cx="272" cy="258" r="7" fill="#15803d" /><text x="272" y="278" text-anchor="middle" class="zm-svg-pin-val">12</text>
+              <circle cx="366" cy="264" r="7" fill="#15803d" /><text x="366" y="284" text-anchor="middle" class="zm-svg-pin-val">8</text>
+            </g>
+
+            <g class="zm-map-zone-group" (click)="selectMapZone('KOT'); $event.stopPropagation()">
+              <rect x="406" y="122" width="152" height="174" fill="rgba(37, 99, 235, 0.08)" stroke="#2563eb" [attr.stroke-width]="mz.code === 'KOT' ? 2.8 : 1.5" />
+              <text x="488" y="172" text-anchor="middle" class="zm-svg-zone-code">KOT</text>
+              <circle cx="524" cy="144" r="7" fill="#2563eb" /><text x="524" y="164" text-anchor="middle" class="zm-svg-pin-val">12</text>
+              <circle cx="480" cy="198" r="7" fill="#2563eb" /><text x="480" y="218" text-anchor="middle" class="zm-svg-pin-val">16</text>
+              <circle cx="442" cy="252" r="7" fill="#2563eb" /><text x="442" y="272" text-anchor="middle" class="zm-svg-pin-val">9</text>
+              <circle cx="516" cy="258" r="7" fill="#2563eb" /><text x="516" y="278" text-anchor="middle" class="zm-svg-pin-val">5</text>
+            </g>
+
+            <g class="zm-map-zone-group" (click)="selectMapZone('KUN'); $event.stopPropagation()">
+              <rect x="44" y="256" width="168" height="132" fill="rgba(107, 114, 128, 0.1)" stroke="#6b7280" stroke-dasharray="5 4" [attr.stroke-width]="mz.code === 'KUN' ? 2.6 : 1.4" />
+              <text x="128" y="294" text-anchor="middle" class="zm-svg-zone-code">KUN</text>
+              <circle cx="174" cy="286" r="7" fill="#6b7280" /><text x="174" y="306" text-anchor="middle" class="zm-svg-pin-val">9</text>
+              <circle cx="122" cy="322" r="7" fill="#6b7280" /><text x="122" y="342" text-anchor="middle" class="zm-svg-pin-val">9</text>
+              <circle cx="76" cy="346" r="7" fill="#6b7280" /><text x="76" y="366" text-anchor="middle" class="zm-svg-pin-val">4</text>
+              <circle cx="176" cy="356" r="7" fill="#6b7280" /><text x="176" y="376" text-anchor="middle" class="zm-svg-pin-val">3</text>
+            </g>
+
+            <!-- Outside overlay markers -->
+            <g style="cursor: pointer;" (click)="selectOverlayMarker(0); $event.stopPropagation()">
+              <circle cx="464" cy="52" r="7" fill="#6b7280" /><text x="464" y="72" text-anchor="middle" class="zm-svg-pin-val">0</text>
+            </g>
+            <g style="cursor: pointer;" (click)="selectOverlayMarker(1); $event.stopPropagation()">
+              <circle cx="524" cy="56" r="7" fill="#6b7280" /><text x="524" y="76" text-anchor="middle" class="zm-svg-pin-val">0</text>
+            </g>
+            <g style="cursor: pointer;" (click)="selectOverlayMarker(2); $event.stopPropagation()">
+              <circle cx="216" cy="218" r="7" fill="#6b7280" /><text x="216" y="238" text-anchor="middle" class="zm-svg-pin-val">1</text>
+            </g>
+
+            <!-- Add Pin Red Dot (SA-M16-S16) -->
+            @if (mapToolMode() === 'add_pin') {
+              <circle [attr.cx]="droppedPinCoords().x" [attr.cy]="droppedPinCoords().y" r="8" fill="#dc2626" />
+            }
+
+            <!-- Interactive Boundary Drawing Polygon (SA-M16-S19) -->
+            @if (mapToolMode() === 'draw') {
+              @if (drawnBoundaryPoints().length >= 2) {
+                <polygon
+                  [attr.points]="drawnPolygonPointsAttr()"
+                  fill="rgba(228, 137, 50, 0.16)"
+                  stroke="#d97724"
+                  stroke-width="2"
+                  stroke-dasharray="5 4"
+                />
+              }
+              @for (bp of drawnBoundaryPoints(); track $index) {
+                <circle [attr.cx]="bp.x" [attr.cy]="bp.y" r="5" fill="#ffffff" stroke="#d97724" stroke-width="2.2" />
+              }
+            }
+
+            <!-- Interactive Editable Boundary Polygon (SA-M16-S21) -->
+            @if (mapToolMode() === 'edit') {
+              @if (editBoundaryPoints().length >= 2) {
+                <polygon
+                  [attr.points]="editPolygonPointsAttr()"
+                  fill="rgba(228, 137, 50, 0.14)"
+                  stroke="#dc6824"
+                  stroke-width="2.2"
+                />
+              }
+              @for (ep of editBoundaryPoints(); track $index) {
+                <circle
+                  [attr.cx]="ep.x"
+                  [attr.cy]="ep.y"
+                  [attr.r]="selectedEditPointIdx() === $index ? 6 : 5"
+                  [attr.fill]="selectedEditPointIdx() === $index ? '#991b1b' : '#ffffff'"
+                  [attr.stroke]="selectedEditPointIdx() === $index ? '#ffffff' : '#dc6824'"
+                  stroke-width="2.2"
+                  style="cursor: pointer;"
+                  (click)="selectEditVertex($index, $event)"
+                />
+              }
+            }
+          </svg>
+
+          <!-- Scale Bar Bottom Left -->
+          <div class="zm-map-scale">
+            <div class="zm-scale-labels"><span>0</span><span>1 km</span><span>2 km</span><span>5 km</span></div>
+            <div class="zm-scale-line"><span></span><span></span><span></span></div>
+          </div>
+
+          <!-- Map / Satellite Switch Bottom Right -->
+          @if (mapToolMode() === 'view' || mapToolMode() === 'add_pin') {
+            <div class="zm-layer-switch" (click)="$event.stopPropagation()">
+              <button type="button" class="zm-layer-btn" [class.active]="mapLayerMode() === 'map'" (click)="mapLayerMode.set('map')">
+                <span class="material-symbols-outlined" aria-hidden="true">layers</span>Map
+              </button>
+              <button type="button" class="zm-layer-btn" [class.active]="mapLayerMode() === 'satellite'" (click)="mapLayerMode.set('satellite')">
+                Satellite
+              </button>
+            </div>
+          }
+        </div>
+        <div class="zm-cell-id" style="margin-top: 10px;">
+          @switch (mapToolMode()) {
+            @case ('select') { Tap markers to select overlay locations. }
+            @case ('draw') { Tap the map to add boundary points (3 or more). Tap Review when done. }
+            @case ('edit') { Tap a point to select it, then tap the map to move it. }
+            @default { Tap a zone to focus it. Numbers show farmers at each location. }
+          }
+        </div>
+      </div>
+
+      <!-- MODE-SPECIFIC RIGHT SIDEBAR -->
+      <div class="zm-col-stack">
+        @switch (mapToolMode()) {
+          <!-- ADD PIN MODE (SA-M16-S16) -->
+          @case ('add_pin') {
+            <div class="zm-cell-id">Tap the map to drop a pin, then add a location there.</div>
+            <div class="zm-panel-card" style="padding: 14px 16px;">
+              <div class="zm-kv-row" style="border-bottom: none; padding: 2px 0;">
+                <span class="zm-kv-lbl">Pin</span>
+                <span class="zm-kv-val">{{ droppedPinCoords().lat }}, {{ droppedPinCoords().lng }}</span>
+              </div>
+            </div>
+            <button type="button" class="zm-btn-primary" style="width: 100%; height: 42px;" (click)="openAddLocationPage(mz.id, droppedPinCoords())">
+              Add location here
+            </button>
+            <div class="zm-panel-card" style="padding: 16px;">
+              <div class="zm-panel-title-amber" style="margin-bottom: 10px; font-size: 13.5px;">
+                <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+                <span>Overlapping boundaries</span>
+              </div>
+              <div class="zm-overlap-ok">
+                <span class="material-symbols-outlined" aria-hidden="true">check_circle_outline</span>
+                <span>No zone boundaries overlap.</span>
+              </div>
+            </div>
+          }
+
+          <!-- SELECT MODE (SA-M16-S18) -->
+          @case ('select') {
+            <div class="zm-panel-card" style="padding: 16px;">
+              <div class="zm-panel-title-amber" style="margin-bottom: 12px; font-size: 14px;">
+                <span class="material-symbols-outlined" aria-hidden="true">select_all</span>
+                <span>Selected</span>
+              </div>
+              <div class="zm-field" style="margin-bottom: 12px;">
+                <select class="zm-input" [ngModel]="mz.id" (ngModelChange)="onFullMapZoneChange($event)">
+                  @for (zOpt of zones(); track zOpt.id) {
+                    <option [value]="zOpt.id">{{ zOpt.code }}</option>
+                  }
+                </select>
+              </div>
+              <div class="zm-kv-list">
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Selected zone</span><span class="zm-kv-val">{{ mz.code }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Selected locations</span><span class="zm-kv-val">{{ mz.locationsCount }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Total farmers</span><span class="zm-kv-val">{{ mz.farmersCount }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Area (Acres)</span><span class="zm-kv-val">{{ mz.farmAreaAcres }}</span></div>
+              </div>
+            </div>
+            <div class="zm-select-cta-row">
+              <button type="button" class="zm-btn-primary" (click)="addSelectedOverlayToZone(mz)">+ Add to {{ mz.code }}</button>
+              <button type="button" class="zm-btn-outline" (click)="clearOverlaySelection()">
+                <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+                <span>Clear</span>
+              </button>
+            </div>
+          }
+
+          <!-- DRAW / EDIT BOUNDARY MODE (SA-M16-S19) -->
+          @case ('draw') {
+            <div class="zm-panel-card" style="padding: 16px;">
+              <div class="zm-panel-title-amber" style="margin-bottom: 12px; font-size: 14px;">
+                <span class="material-symbols-outlined" aria-hidden="true">polyline</span>
+                <span>Boundary Drawing</span>
+              </div>
+              <div class="zm-kv-list" style="margin-bottom: 12px;">
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Points</span><span class="zm-kv-val">{{ drawnBoundaryPoints().length }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Area (map units)</span><span class="zm-kv-val">{{ drawnBoundaryArea() }}</span></div>
+              </div>
+              <div class="zm-grid-2" style="margin-bottom: 10px;">
+                <button type="button" class="zm-btn-outline" (click)="undoBoundaryPoint()">
+                  <span class="material-symbols-outlined" aria-hidden="true">undo</span>Undo
+                </button>
+                <button type="button" class="zm-btn-outline" (click)="clearBoundaryPoints()">
+                  <span class="material-symbols-outlined" aria-hidden="true">delete_outline</span>Clear
+                </button>
+              </div>
+              <button
+                type="button"
+                class="zm-btn-primary"
+                style="width: 100%;"
+                [disabled]="drawnBoundaryPoints().length < 3"
+                (click)="reviewBoundaryModalOpen.set(true)"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">save</span>
+                <span>Review and Save</span>
+              </button>
+            </div>
+          }
+
+          @case ('edit') {
+            <div class="zm-panel-card" style="padding: 16px;">
+              <div class="zm-panel-title-amber" style="margin-bottom: 12px; font-size: 14px;">
+                <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+                <span>Edit Boundary</span>
+              </div>
+              <div class="zm-kv-list" style="margin-bottom: 12px;">
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Points</span><span class="zm-kv-val">{{ editBoundaryPoints().length }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Area (map units)</span><span class="zm-kv-val">{{ editBoundaryArea() }}</span></div>
+              </div>
+
+              @if (editBoundaryOverlapsKOT()) {
+                <div class="zm-rule-banner" style="align-items: flex-start; margin-bottom: 12px; padding: 10px 12px;">
+                  <span class="material-symbols-outlined" aria-hidden="true">error_outline</span>
+                  <span>Overlaps Kotagiri Zone. Saving needs an authorised override.</span>
+                </div>
+              }
+
+              <div class="zm-grid-2" style="margin-bottom: 10px;">
+                <button type="button" class="zm-btn-outline" (click)="removeSelectedEditPoint()">
+                  <span class="material-symbols-outlined" aria-hidden="true">delete_outline</span>Remove point
+                </button>
+                <button type="button" class="zm-btn-outline" (click)="resetEditBoundary()">
+                  <span class="material-symbols-outlined" aria-hidden="true">refresh</span>Reset
+                </button>
+              </div>
+              <button
+                type="button"
+                class="zm-btn-primary"
+                style="width: 100%;"
+                [disabled]="editBoundaryPoints().length < 3"
+                (click)="reviewBoundaryModalOpen.set(true)"
+              >
+                <span class="material-symbols-outlined" aria-hidden="true">save</span>
+                <span>Review and Save</span>
+              </button>
+            </div>
+          }
+
+          <!-- DEFAULT VIEW MODE (SA-M16-S15) -->
+          @default {
+            <button type="button" class="zm-btn-outline" style="width: 100%; height: 42px; color: #8a4e15; border-color: #d9a066;" (click)="openZoneDetails(mz, 'map')">
+              <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>
+              <span>Open Zone Map and Boundary (ZM-08)</span>
+            </button>
+
+            <div class="zm-panel-card" style="padding: 16px;">
+              <div class="zm-panel-title-amber" style="margin-bottom: 10px; font-size: 13.5px;">
+                <span class="material-symbols-outlined" aria-hidden="true">info</span>
+                <span>Zone Information</span>
+              </div>
+              <div class="zm-kv-list">
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Selected Zone</span><span class="zm-kv-val">{{ mz.name }} ({{ mz.code }})</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Total Locations</span><span class="zm-kv-val">{{ mz.locationsCount }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Total Warehouses</span><span class="zm-kv-val">{{ mz.warehousesCount }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Total Farmers</span><span class="zm-kv-val">{{ mz.farmersCount }}</span></div>
+                <div class="zm-kv-row"><span class="zm-kv-lbl">Total Area (Acres)</span><span class="zm-kv-val">{{ mz.farmAreaAcres }}</span></div>
+              </div>
+            </div>
+
+            <div class="zm-panel-card" style="padding: 16px;">
+              <div class="zm-panel-title-amber" style="margin-bottom: 10px; font-size: 13.5px;">
+                <span class="material-symbols-outlined" aria-hidden="true">legend_toggle</span>
+                <span>Zone Legend</span>
+              </div>
+              <div class="zm-legend-list">
+                <button type="button" class="zm-legend-item" (click)="selectMapZone('OOT')"><span class="zm-swatch" style="background: rgba(228,137,50,0.3); border-color: #e48932;"></span><span>OOT &ndash; Ooty Zone</span></button>
+                <button type="button" class="zm-legend-item" (click)="selectMapZone('GUD')"><span class="zm-swatch" style="background: rgba(147,51,234,0.2); border-color: #9333ea;"></span><span>GUD &ndash; Gudalur Zone</span></button>
+                <button type="button" class="zm-legend-item" (click)="selectMapZone('COO')"><span class="zm-swatch" style="background: rgba(21,128,61,0.2); border-color: #15803d;"></span><span>COO &ndash; Coonoor Zone</span></button>
+                <button type="button" class="zm-legend-item" (click)="selectMapZone('KOT')"><span class="zm-swatch" style="background: rgba(37,99,235,0.2); border-color: #2563eb;"></span><span>KOT &ndash; Kotagiri Zone</span></button>
+                <button type="button" class="zm-legend-item" (click)="selectMapZone('KUN')"><span class="zm-swatch dashed" style="border-color: #6b7280;"></span><span>KUN &ndash; Kundah Zone</span></button>
+              </div>
+            </div>
+
+            <div class="zm-panel-card" style="padding: 16px;">
+              <div class="zm-panel-title-amber" style="margin-bottom: 10px; font-size: 13.5px;">
+                <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+                <span>Overlapping boundaries</span>
+              </div>
+              <div class="zm-overlap-ok">
+                <span class="material-symbols-outlined" aria-hidden="true">check_circle_outline</span>
+                <span>No zone boundaries overlap.</span>
+              </div>
+            </div>
+          }
+        }
+      </div>
+    </div>
+  }
+
+  <!-- 8. ADD LOCATION FULL PAGE (SA-M16-S17) -->
+  @if (activeView() === 'add-location') {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        </span>
+        <div>
+          <h1 class="zm-title">{{ editingLocationId ? 'Edit Location' : 'Add Location' }}</h1>
+          <p class="zm-sub">
+            {{
+              editingLocationId
+                ? 'Update location details within ' + (addLocationZoneItem()?.name || 'Ooty Zone') + '.'
+                : 'Create a location within ' + (addLocationZoneItem()?.name || 'Ooty Zone') + '.'
+            }}
+          </p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="goBackFromAddLocation()">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>
+          {{
+            addLocReturnTarget() === 'locations'
+              ? 'Back to Location Management'
+              : addLocReturnTarget() === 'map'
+                ? 'Back to Zone Map & Boundary'
+                : 'Back to Zone Details'
+          }}
+        </span>
+      </button>
+    </div>
+
+    <div class="zm-addloc-grid">
+      <!-- Left Column: Location Details + Map Location -->
+      <div class="zm-col-stack">
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 14px;">Location Details</div>
+          <div class="zm-grid-2">
+            <div class="zm-field">
+              <label class="zm-label">Zone *</label>
+              <select class="zm-input" [(ngModel)]="addLocForm.zoneId">
+                @for (zOpt of zones(); track zOpt.id) {
+                  <option [value]="zOpt.id">{{ zOpt.name }} ({{ zOpt.code }})</option>
+                }
+              </select>
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Location name *</label>
+              <input type="text" class="zm-input" placeholder="Enter location name" [(ngModel)]="addLocForm.name" />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Location type *</label>
+              <select class="zm-input" [(ngModel)]="addLocForm.type">
+                <option value="Town">Town</option>
+                <option value="Village">Village</option>
+                <option value="Locality">Locality</option>
+              </select>
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">District *</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="addLocForm.district" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Taluk / Block *</label>
+              <input type="text" class="zm-input" placeholder="Enter taluk or block" [(ngModel)]="addLocForm.taluk" />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">PIN code *</label>
+              <input type="text" maxlength="6" class="zm-input" placeholder="6-digit PIN code" [(ngModel)]="addLocForm.pinCode" />
+            </div>
+          </div>
+        </div>
+
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 12px;">Map Location</div>
+          <div class="zm-addloc-search-row">
+            <label class="zm-label" style="white-space: nowrap;">Search a place</label>
+            <div class="zm-search-wrap" style="flex: 1;">
+              <span class="material-symbols-outlined" aria-hidden="true">search</span>
+              <input type="text" class="zm-input" placeholder="Village, town or PIN" [(ngModel)]="addLocForm.placeSearch" (keyup.enter)="searchAddLocationPlace()" />
+            </div>
+            <button type="button" class="zm-loc-btn" style="height: 39px; padding: 0 18px;" (click)="searchAddLocationPlace()">Search</button>
+          </div>
+
+          <div class="zm-schematic-canvas" style="height: 340px; margin-top: 12px;" (click)="onAddLocationMapClick($event)">
+            <div class="zm-map-zoom">
+              <button type="button" class="zm-zoom-btn" (click)="zoomMap(0.1); $event.stopPropagation()">+</button>
+              <button type="button" class="zm-zoom-btn" (click)="zoomMap(-0.1); $event.stopPropagation()">&minus;</button>
+              <button type="button" class="zm-zoom-btn" aria-label="Reset" (click)="resetMapZoom(); $event.stopPropagation()">
+                <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 14px;">fullscreen</span>
+              </button>
+            </div>
+
+            <svg viewBox="0 0 640 420" class="zm-schematic-svg" [style.transform]="'scale(' + mapZoom + ')'">
+              <rect x="44" y="22" width="154" height="218" fill="rgba(147, 51, 234, 0.08)" stroke="#9333ea" stroke-width="1.5" />
+              <text x="121" y="102" text-anchor="middle" class="zm-svg-zone-code">GUD</text>
+              <circle cx="84" cy="62" r="6" fill="#9333ea" /><circle cx="160" cy="74" r="6" fill="#9333ea" />
+              <circle cx="110" cy="134" r="6" fill="#9333ea" /><circle cx="80" cy="192" r="6" fill="#9333ea" /><circle cx="166" cy="184" r="6" fill="#9333ea" />
+
+              <rect x="212" y="22" width="180" height="145" fill="rgba(228, 137, 50, 0.14)" stroke="#e48932" stroke-width="1.5" />
+              <text x="302" y="55" text-anchor="middle" class="zm-svg-zone-code">OOT</text>
+              <circle cx="254" cy="46" r="6" fill="#e48932" /><circle cx="356" cy="46" r="6" fill="#e48932" />
+              <circle cx="302" cy="90" r="6" fill="#e48932" /><circle cx="242" cy="132" r="6" fill="#e48932" /><circle cx="294" cy="144" r="6" fill="#e48932" /><circle cx="364" cy="132" r="6" fill="#e48932" />
+
+              <rect x="230" y="182" width="162" height="114" fill="rgba(21, 128, 61, 0.09)" stroke="#15803d" stroke-width="1.5" />
+              <text x="311" y="214" text-anchor="middle" class="zm-svg-zone-code">COO</text>
+              <circle cx="258" cy="202" r="6" fill="#15803d" /><circle cx="354" cy="198" r="6" fill="#15803d" />
+              <circle cx="308" cy="230" r="6" fill="#15803d" /><circle cx="272" cy="258" r="6" fill="#15803d" /><circle cx="366" cy="264" r="6" fill="#15803d" />
+
+              <rect x="406" y="122" width="152" height="174" fill="rgba(37, 99, 235, 0.08)" stroke="#2563eb" stroke-width="1.5" />
+              <text x="488" y="172" text-anchor="middle" class="zm-svg-zone-code">KOT</text>
+              <circle cx="524" cy="144" r="6" fill="#2563eb" /><circle cx="480" cy="198" r="6" fill="#2563eb" />
+              <circle cx="442" cy="252" r="6" fill="#2563eb" /><circle cx="516" cy="258" r="6" fill="#2563eb" />
+
+              <rect x="44" y="256" width="168" height="132" fill="rgba(107, 114, 128, 0.1)" stroke="#6b7280" stroke-dasharray="5 4" stroke-width="1.4" />
+              <text x="128" y="294" text-anchor="middle" class="zm-svg-zone-code">KUN</text>
+              <circle cx="174" cy="286" r="6" fill="#6b7280" /><circle cx="122" cy="322" r="6" fill="#6b7280" />
+              <circle cx="76" cy="346" r="6" fill="#6b7280" /><circle cx="176" cy="356" r="6" fill="#6b7280" />
+
+              <!-- Dropped Tear-drop Location Pin -->
+              <g [attr.transform]="'translate(' + addLocForm.pinX + ',' + addLocForm.pinY + ')'">
+                <path d="M 0 0 C -8 -10 -12 -17 -12 -24 A 12 12 0 1 1 12 -24 C 12 -17 8 -10 0 0 Z" fill="#dc2626" />
+                <circle cx="0" cy="-24" r="4.5" fill="#ffffff" />
+              </g>
+            </svg>
+
+            <div class="zm-map-scale">
+              <div class="zm-scale-labels"><span>0</span><span>1 km</span><span>2 km</span><span>5 km</span></div>
+              <div class="zm-scale-line"><span></span><span></span><span></span></div>
+            </div>
+          </div>
+
+          <div class="zm-cell-id" style="margin-top: 10px;">Tap the map to drop the pin. Prototype map: sample positions only, not a real map.</div>
+        </div>
+      </div>
+
+      <!-- Right Column: Location Settings + Location Summary -->
+      <div class="zm-col-stack">
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 14px;">Location Settings</div>
+          <div class="zm-field" style="margin-bottom: 12px;">
+            <label class="zm-label">Status *</label>
+            <select class="zm-input" [(ngModel)]="addLocForm.status">
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+          <div class="zm-field">
+            <label class="zm-label">Notes <span class="zm-label-muted">Optional</span></label>
+            <textarea rows="4" class="zm-input zm-textarea" placeholder="Enter notes (optional)" [(ngModel)]="addLocForm.notes"></textarea>
+          </div>
+        </div>
+
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 12px;">
+            <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+            <span>Location Summary</span>
+          </div>
+          <div class="zm-kv-list">
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Zone</span><span class="zm-kv-val">{{ addLocationZoneItem()?.name }} ({{ addLocationZoneItem()?.code }})</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">District</span><span class="zm-kv-val">{{ addLocForm.district }}</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Location type</span><span class="zm-kv-val">{{ addLocForm.type }}</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Coordinates</span><span class="zm-kv-val">{{ addLocForm.coords }}</span></div>
+          </div>
+        </div>
+
+        <div class="zm-select-cta-row">
+          <button type="button" class="zm-btn-primary" (click)="saveAddLocationPage()">
+            {{ editingLocationId ? 'Save Changes' : 'Save Location' }}
+          </button>
+          <button type="button" class="zm-btn-outline" (click)="goBackFromAddLocation()">Cancel</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- 11. VIEW FARMER (USING ADD SCREEN LAYOUT REFERENCE) -->
+  @if (activeView() === 'view-farmer' && viewedFarmer(); as vf) {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">person</span>
+        </span>
+        <div>
+          <h1 class="zm-title">{{ vf.name }}</h1>
+          <p class="zm-sub">Farmer Details &middot; {{ vf.id }}</p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="goBackFromFarmerView()">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>{{ vf.origin === 'assign-step3' ? 'Back to Assign Farmers' : 'Back to Zone Details' }}</span>
+      </button>
+    </div>
+
+    <div class="zm-addloc-grid">
+      <div class="zm-col-stack">
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 14px;">Farmer Details</div>
+          <div class="zm-grid-2">
+            <div class="zm-field">
+              <label class="zm-label">Farmer Name</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vf.name" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Farmer ID</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vf.id" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Assigned Zone</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vf.zoneName" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Location</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vf.location" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Mobile Number</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vf.mobile" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Farming Type</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vf.farmingType" readonly />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="zm-col-stack">
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 12px;">
+            <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+            <span>Farmer Summary</span>
+          </div>
+          <div class="zm-kv-list">
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Area (Acres)</span><span class="zm-kv-val">{{ vf.areaAcres }} acres</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Verification</span><span class="zm-kv-val">{{ vf.verification }}</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Status</span><span class="zm-kv-val">{{ vf.status }}</span></div>
+          </div>
+        </div>
+
+        <button type="button" class="zm-btn-outline" style="width: 100%;" (click)="goBackFromFarmerView()">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <span>{{ vf.origin === 'assign-step3' ? 'Back to Select Farmers' : 'Back to Farmers List' }}</span>
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- 12. VIEW WAREHOUSE (USING ADD SCREEN LAYOUT REFERENCE) -->
+  @if (activeView() === 'view-warehouse' && viewedWarehouse(); as vw) {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">warehouse</span>
+        </span>
+        <div>
+          <h1 class="zm-title">{{ vw.warehouseName }}</h1>
+          <p class="zm-sub">Warehouse Details &middot; {{ vw.warehouseCode }}</p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="goBackFromWarehouseView()">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>Back to Zone Details</span>
+      </button>
+    </div>
+
+    <div class="zm-addloc-grid">
+      <div class="zm-col-stack">
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 14px;">Warehouse Details</div>
+          <div class="zm-grid-2">
+            <div class="zm-field">
+              <label class="zm-label">Warehouse Name</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vw.warehouseName" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Warehouse ID</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vw.warehouseCode" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Type</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vw.warehouseType + ' Warehouse'" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Mapped Date</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vw.mappedDate" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Storage Capacity</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vw.capacityMt + ' MT'" readonly />
+            </div>
+            <div class="zm-field">
+              <label class="zm-label">Warehouse In-Charge</label>
+              <input type="text" class="zm-input" style="background: #f3f1ea;" [value]="vw.managerName" readonly />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="zm-col-stack">
+        <div class="zm-panel-card">
+          <div class="zm-panel-title-amber" style="margin-bottom: 12px;">
+            <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+            <span>Warehouse Summary</span>
+          </div>
+          <div class="zm-kv-list">
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Warehouse ID</span><span class="zm-kv-val">{{ vw.warehouseCode }}</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Type</span><span class="zm-kv-val">{{ vw.warehouseType }}</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Status</span><span class="zm-kv-val">{{ vw.status }}</span></div>
+          </div>
+        </div>
+
+        <button type="button" class="zm-btn-outline" style="width: 100%;" (click)="goBackFromWarehouseView()">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <span>Back to Warehouses</span>
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- 9. ZONE-WISE REPORTS (SA-M16-S22) -->
+  @if (activeView() === 'reports') {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">bar_chart</span>
+        </span>
+        <div>
+          <h1 class="zm-title">Zone-wise Reports</h1>
+          <p class="zm-sub">Super Admin</p>
+        </div>
+      </div>
+
+      <button type="button" class="zm-btn-outline" (click)="openView('dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        <span>Back to Zone Management</span>
+      </button>
+    </div>
+
+    <!-- Filter Row -->
+    <div class="zm-filter-card">
+      <div class="zm-rep-filter-row">
+        <div class="zm-field">
+          <label class="zm-label">Registered From</label>
+          <input type="date" class="zm-input" [(ngModel)]="reportRegFrom" />
+        </div>
+        <div class="zm-field">
+          <label class="zm-label">Registered To</label>
+          <input type="date" class="zm-input" [(ngModel)]="reportRegTo" />
+        </div>
+        <div class="zm-field">
+          <label class="zm-label">Zone</label>
+          <select class="zm-input" [(ngModel)]="reportZoneFilter">
+            <option value="All">All</option>
+            @for (zOpt of zones(); track zOpt.id) {
+              <option [value]="zOpt.id">{{ zOpt.name }}</option>
+            }
+          </select>
+        </div>
+        <div class="zm-field">
+          <label class="zm-label">Location</label>
+          <select class="zm-input" [(ngModel)]="reportLocFilter">
+            <option value="All">All</option>
+            @for (locOpt of globalTopLocations; track locOpt.name) {
+              <option [value]="locOpt.name">{{ locOpt.name }}</option>
+            }
+          </select>
+        </div>
+        <div class="zm-field">
+          <label class="zm-label">Farmer Status</label>
+          <select class="zm-input" [(ngModel)]="reportStatusFilter">
+            <option value="All">All</option>
+            <option value="Active">Active</option>
+            <option value="Inactive">Inactive</option>
+          </select>
+        </div>
+        <div class="zm-field">
+          <label class="zm-label">Farming Type</label>
+          <select class="zm-input" [(ngModel)]="reportTypeFilter">
+            <option value="All">All</option>
+            <option value="Organic">Organic</option>
+            <option value="Natural">Natural</option>
+            <option value="Biodynamic">Biodynamic</option>
+          </select>
+        </div>
+        <button type="button" class="zm-btn-outline" (click)="clearAllReportFilters()">
+          <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+          <span>Clear Filters</span>
+        </button>
+        <button type="button" class="zm-btn-primary" (click)="exportZoneWiseReportsCsv()">
+          <span class="material-symbols-outlined" aria-hidden="true">download</span>
+          <span>Export CSV</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 2 Tinted KPI Summary Cards -->
+    <div class="zm-rep-kpi-row">
+      <div class="zm-ov-tile amber" style="padding: 14px 18px;">
+        <span class="zm-kpi-icon amber"><span class="material-symbols-outlined" aria-hidden="true">groups</span></span>
+        <div>
+          <div class="zm-kpi-label">Farmers</div>
+          <div class="zm-kpi-val">{{ reportTotalFarmers() }}</div>
+        </div>
+      </div>
+      <div class="zm-ov-tile mint" style="padding: 14px 18px;">
+        <span class="zm-kpi-icon green"><span class="material-symbols-outlined" aria-hidden="true">agriculture</span></span>
+        <div>
+          <div class="zm-kpi-label">Total farm area (acres)</div>
+          <div class="zm-kpi-val">{{ reportTotalArea() }}</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Middle 3-Column Charts Grid -->
+    <div class="zm-rep-grid-3">
+      <!-- Col 1: Farmer count by zone -->
+      <div class="zm-panel-card">
+        <div class="zm-panel-title-amber" style="margin-bottom: 14px;">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+          <span>Farmer count by zone</span>
+        </div>
+        <div class="zm-bars-list">
+          @for (rz of filteredReportZones(); track rz.id) {
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta">
+                <span>{{ rz.name }}</span>
+                <strong>{{ rz.farmersCount }}</strong>
+              </div>
+              <div class="zm-bar-track">
+                <span class="zm-bar-fill" [style.width.%]="(rz.farmersCount / maxFarmerBar()) * 100"></span>
+              </div>
+            </div>
+          }
+          @if (reportZoneFilter === 'All') {
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta">
+                <span>No zone</span>
+                <strong>{{ unassignedCount() }}</strong>
+              </div>
+              <div class="zm-bar-track">
+                <span class="zm-bar-fill" [style.width.%]="(unassignedCount() / maxFarmerBar()) * 100"></span>
+              </div>
+            </div>
+          }
+        </div>
+      </div>
+
+      <!-- Col 2: Farmer count by location -->
+      <div class="zm-panel-card">
+        <div class="zm-panel-title-amber" style="margin-bottom: 14px;">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+          <span>Farmer count by location</span>
+        </div>
+        <div class="zm-bars-list">
+          @for (locItem of filteredTopReportLocations(); track locItem.name) {
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta">
+                <span>{{ locItem.name }}</span>
+                <strong>{{ locItem.count }}</strong>
+              </div>
+              <div class="zm-bar-track">
+                <span class="zm-bar-fill" [style.width.%]="(locItem.count / 30) * 100"></span>
+              </div>
+            </div>
+          }
+        </div>
+        <div class="zm-cell-id" style="margin-top: 10px;">Top 10 of 24 locations.</div>
+      </div>
+
+      <!-- Col 3: Active vs inactive + Verified vs pending + Farming type -->
+      <div class="zm-col-stack">
+        <div class="zm-panel-card" style="padding: 14px 16px;">
+          <div class="zm-panel-title-amber" style="margin-bottom: 10px; font-size: 13.5px;">
+            <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+            <span>Active vs inactive</span>
+          </div>
+          <div class="zm-bars-list" style="gap: 8px;">
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>Active</span><strong>{{ reportActiveCount() }}</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" [style.width.%]="(reportActiveCount() / reportTotalFarmers()) * 100"></span></div>
+            </div>
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>Inactive</span><strong>{{ reportInactiveCount() }}</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" [style.width.%]="(reportInactiveCount() / reportTotalFarmers()) * 100"></span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="zm-panel-card" style="padding: 14px 16px;">
+          <div class="zm-panel-title-amber" style="margin-bottom: 10px; font-size: 13.5px;">
+            <span class="material-symbols-outlined" aria-hidden="true">verified</span>
+            <span>Verified vs pending</span>
+          </div>
+          <div class="zm-bars-list" style="gap: 8px;">
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>Verified</span><strong>{{ reportVerifiedCount() }}</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" [style.width.%]="(reportVerifiedCount() / reportTotalFarmers()) * 100"></span></div>
+            </div>
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>Pending</span><strong>{{ reportPendingCount() }}</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" [style.width.%]="(reportPendingCount() / reportTotalFarmers()) * 100"></span></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="zm-panel-card" style="padding: 14px 16px;">
+          <div class="zm-panel-title-amber" style="margin-bottom: 10px; font-size: 13.5px;">
+            <span class="material-symbols-outlined" aria-hidden="true">eco</span>
+            <span>Farming type distribution</span>
+          </div>
+          <div class="zm-bars-list" style="gap: 8px;">
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>Organic</span><strong>149</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" style="width: 78%;"></span></div>
+            </div>
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>Natural</span><strong>74</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" style="width: 40%;"></span></div>
+            </div>
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>Biodynamic</span><strong>37</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" style="width: 22%;"></span></div>
+            </div>
+          </div>
+          <div class="zm-rule-banner" style="margin-top: 10px; padding: 8px 10px; font-size: 11px;">
+            <span class="material-symbols-outlined" aria-hidden="true" style="font-size: 15px;">info</span>
+            <span>Organic, Natural and Biodynamic are proposed values. The requirements only name PGS Organic and NPOP certification.</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Bottom 3-Column Summary Row -->
+    <div class="zm-rep-bottom-3">
+      <div class="zm-panel-card">
+        <div class="zm-panel-title-amber" style="margin-bottom: 14px;">
+          <span class="material-symbols-outlined" aria-hidden="true">agriculture</span>
+          <span>Total farm area by zone (acres)</span>
+        </div>
+        <div class="zm-bars-list">
+          @for (az of filteredReportZones(); track az.id) {
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>{{ az.name }}</span><strong>{{ az.farmAreaAcres }}</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" [style.width.%]="(az.farmAreaAcres / 210) * 100"></span></div>
+            </div>
+          }
+          @if (reportZoneFilter === 'All') {
+            <div class="zm-report-bar-item">
+              <div class="zm-report-bar-meta"><span>No zone</span><strong>27.9</strong></div>
+              <div class="zm-bar-track"><span class="zm-bar-fill" style="width: 13%;"></span></div>
+            </div>
+          }
+        </div>
+      </div>
+
+      <div class="zm-panel-card">
+        <div class="zm-panel-title-amber" style="margin-bottom: 12px;">
+          <span class="material-symbols-outlined" aria-hidden="true">warehouse</span>
+          <span>Warehouse allocation</span>
+        </div>
+        <table class="zm-mini-table">
+          <thead>
+            <tr style="background: #faeee2;">
+              <th>Zone</th>
+              <th>Allocated Warehouse</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (wz of filteredReportZones(); track wz.id) {
+              <tr>
+                <td>{{ wz.name }}</td>
+                <td class="zm-cell-bold">{{ wz.warehousesLabel }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      <div class="zm-panel-card">
+        <div class="zm-panel-title-amber" style="margin-bottom: 12px;">
+          <span class="material-symbols-outlined" aria-hidden="true">inventory_2</span>
+          <span>Produce availability by zone (kg)</span>
+        </div>
+        <div class="zm-table-wrap">
+          <table class="zm-mini-table">
+            <thead>
+              <tr style="background: #faeee2;">
+                <th>Zone</th>
+                <th>Vegetables</th>
+                <th>Fruits</th>
+                <th>Herbs &amp; Greens</th>
+                <th>Spices</th>
+                <th>Dry Goods</th>
+                <th>Grain</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (pr of produceAvailabilityRows; track pr.zoneId) {
+                <tr>
+                  <td>{{ pr.zone }}</td>
+                  <td class="zm-cell-bold">{{ pr.veg }}</td>
+                  <td class="zm-cell-bold">{{ pr.fruits }}</td>
+                  <td class="zm-cell-bold">{{ pr.herbs }}</td>
+                  <td class="zm-cell-bold">{{ pr.spices }}</td>
+                  <td class="zm-cell-bold">{{ pr.dry }}</td>
+                  <td class="zm-cell-bold">{{ pr.grain }}</td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- 10. LOCATION MANAGEMENT STANDALONE (SA-M16-S23 / ZM-06) -->
+  @if (activeView() === 'locations' && selectedZone(); as lz) {
+    <div class="zm-head">
+      <div class="zm-head-left">
+        <span class="zm-badge-orange">
+          <span class="material-symbols-outlined" aria-hidden="true">location_on</span>
+        </span>
+        <div>
+          <h1 class="zm-title">Location Management</h1>
+          <p class="zm-sub">{{ lz.name }}</p>
+        </div>
+      </div>
+
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <span class="zm-code-pill" style="background: #fde8e8; color: #b91c1c; border-color: #f8d4d4;">ZM-06</span>
+        <button type="button" class="zm-btn-outline" (click)="openView('dashboard')">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+          <span>Back</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="zm-locmgmt-grid">
+      <!-- Left Filter Card -->
+      <div class="zm-panel-card" style="padding: 16px;">
+        <div class="zm-field" style="margin-bottom: 12px;">
+          <label class="zm-label">Zone</label>
+          <select class="zm-input" [ngModel]="lz.id" (ngModelChange)="onLocMgmtZoneChange($event)">
+            @for (zOpt of zones(); track zOpt.id) {
+              <option [value]="zOpt.id">{{ zOpt.name }} ({{ zOpt.code }})</option>
+            }
+          </select>
+        </div>
+
+        <div class="zm-field" style="margin-bottom: 12px;">
+          <label class="zm-label">Search locations</label>
+          <div class="zm-search-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input type="text" class="zm-input" placeholder="Name, PIN or ID" [(ngModel)]="locSearch" />
+          </div>
+        </div>
+
+        <div class="zm-grid-2" style="margin-bottom: 14px;">
+          <div class="zm-field">
+            <label class="zm-label">Type</label>
+            <select class="zm-input" [(ngModel)]="locTypeFilter">
+              <option value="All">All</option>
+              <option value="Town">Town</option>
+              <option value="Village">Village</option>
+              <option value="Locality">Locality</option>
+            </select>
+          </div>
+          <div class="zm-field">
+            <label class="zm-label">Status</label>
+            <select class="zm-input" [(ngModel)]="locStatusFilter">
+              <option value="All">All</option>
+              <option value="Active">Active</option>
+              <option value="Inactive">Inactive</option>
+            </select>
+          </div>
+        </div>
+
+        <button type="button" class="zm-btn-primary" style="width: 100%;" (click)="openAddLocationPage(lz.id)">
+          <span class="material-symbols-outlined" aria-hidden="true">add_circle_outline</span>
+          <span>Add Location</span>
+        </button>
+      </div>
+
+      <!-- Right Locations Stack Card -->
+      <div class="zm-panel-card">
+        <div class="zm-panel-top">
+          <span class="zm-cell-bold">{{ sortedZoneLocations().length }} of {{ totalSelectedZoneLocations() }} locations in {{ lz.name }}</span>
+          <div style="display: inline-flex; align-items: center; gap: 8px;">
+            <span class="zm-label" style="white-space: nowrap;">Sort by:</span>
+            <select class="zm-input" style="width: 155px; height: 34px;" [(ngModel)]="locSortBy">
+              <option value="az">Name (A &ndash; Z)</option>
+              <option value="za">Name (Z &ndash; A)</option>
+              <option value="farmers">Farmers (High &ndash; Low)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="zm-choose-list">
+          @for (locRow of sortedZoneLocations(); track locRow.id) {
+            <div class="zm-locmgmt-row">
+              <div class="zm-locmgmt-left">
+                <span class="zm-kpi-icon green"><span class="material-symbols-outlined" aria-hidden="true">location_on</span></span>
+                <div>
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <span class="zm-cell-bold" style="font-size: 14px;">{{ locRow.name }}</span>
+                    <span [class]="'zm-status-pill ' + locRow.status.toLowerCase()">{{ locRow.status }}</span>
+                  </div>
+                  <div class="zm-cell-id" style="margin-top: 3px;">{{ locRow.id }} &middot; Type: {{ locRow.type }}</div>
+                  <div class="zm-cell-id">Taluk/Block: {{ locRow.taluk }} &middot; PIN: {{ locRow.pinCode }}</div>
+                  <div class="zm-cell-id">{{ locRow.assignedFarmers }} registered farmers</div>
+                </div>
+              </div>
+              <div class="zm-loc-actions">
+                <button type="button" class="zm-loc-btn" (click)="openLocationModal(locRow)">
+                  <span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit
+                </button>
+                <button type="button" class="zm-loc-btn danger" (click)="openLocationStatusModal(locRow)">
+                  <span class="material-symbols-outlined" aria-hidden="true">block</span>{{ locRow.status === 'Active' ? 'Deactivate' : 'Activate' }}
+                </button>
+              </div>
+            </div>
+          }
+          @empty {
+            <div style="text-align: center; padding: 28px; color: #6b7280;">No locations match the selected filter.</div>
+          }
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- ZONE STATUS & DEACTIVATION MODAL (SA-M16-S11) -->
+  @if (statusModalOpen() && statusModalZone(); as sz) {
+    <div class="zm-modal-backdrop" (click)="statusModalOpen.set(false)">
+      <div class="zm-modal" (click)="$event.stopPropagation()">
+        <div class="zm-modal-head">
+          <div>
+            <h3>Zone Status &amp; Deactivation</h3>
+            <div style="font-size: 11.5px; color: rgba(255, 255, 255, 0.9);">{{ sz.name }}</div>
+          </div>
+          <button type="button" class="zm-icon-btn" style="color: #fff;" (click)="statusModalOpen.set(false)">&times;</button>
+        </div>
+        <div class="zm-modal-body">
+          <div class="zm-field">
+            <label class="zm-label">Zone *</label>
+            <select class="zm-input" [(ngModel)]="statusModalZoneId">
+              @for (zOpt of zones(); track zOpt.id) {
+                <option [value]="zOpt.id">{{ zOpt.name }} ({{ zOpt.code }})</option>
+              }
+            </select>
+          </div>
+
+          <div class="zm-status-impact-card">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span class="zm-sum-title" style="font-size: 15px;">{{ sz.name }}</span>
+              <span [class]="'zm-status-pill ' + sz.status.toLowerCase()">{{ sz.status }}</span>
+            </div>
+            <div class="zm-cell-id" style="margin-bottom: 10px;">{{ sz.id }}</div>
+            <div class="zm-impact-title">What this zone is linked to</div>
+            <div class="zm-kv-list">
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Assigned farmers</span><span class="zm-kv-val">{{ sz.farmersCount }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Assigned locations</span><span class="zm-kv-val">{{ sz.locationsCount }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Linked warehouses (active)</span><span class="zm-kv-val">{{ sz.warehousesCount }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Pending operations</span><span class="zm-kv-val">{{ pendingOpsSummary(sz) }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Zone manager</span><span class="zm-kv-val">{{ sz.manager }}</span></div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            [class]="sz.status === 'Active' ? 'zm-btn-danger-outline' : 'zm-btn-primary'"
+            style="width: 100%; height: 42px;"
+            (click)="confirmStatusModalToggle()"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
+            <span>{{ sz.status === 'Active' ? 'Deactivate Zone' : 'Activate Zone' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- LOCATION STATUS & DEACTIVATION MODAL -->
+  @if (locationStatusModal(); as lsm) {
+    <div class="zm-modal-backdrop" (click)="locationStatusModal.set(null)">
+      <div class="zm-modal" (click)="$event.stopPropagation()">
+        <div class="zm-modal-head">
+          <div>
+            <h3>Location Status &amp; Deactivation</h3>
+            <div style="font-size: 11.5px; color: rgba(255, 255, 255, 0.9);">{{ lsm.name }}</div>
+          </div>
+          <button type="button" class="zm-icon-btn" style="color: #fff;" (click)="locationStatusModal.set(null)">&times;</button>
+        </div>
+        <div class="zm-modal-body">
+          <div class="zm-status-impact-card">
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <span class="zm-sum-title" style="font-size: 15px;">{{ lsm.name }}</span>
+              <span [class]="'zm-status-pill ' + lsm.status.toLowerCase()">{{ lsm.status }}</span>
+            </div>
+            <div class="zm-cell-id" style="margin-bottom: 10px;">{{ lsm.id }}</div>
+            <div class="zm-impact-title">What this location is linked to</div>
+            <div class="zm-kv-list">
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Assigned farmers</span><span class="zm-kv-val">{{ lsm.assignedFarmers }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Location type</span><span class="zm-kv-val">{{ lsm.type }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Taluk / Block</span><span class="zm-kv-val">{{ lsm.taluk }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">PIN Code</span><span class="zm-kv-val">{{ lsm.pinCode }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">District</span><span class="zm-kv-val">{{ lsm.district }}</span></div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            [class]="lsm.status === 'Active' ? 'zm-btn-danger-outline' : 'zm-btn-primary'"
+            style="width: 100%; height: 42px;"
+            (click)="confirmLocationStatusToggle()"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
+            <span>{{ lsm.status === 'Active' ? 'Deactivate Location' : 'Activate Location' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- CONFIRM FARMER ASSIGNMENT MODAL (SA-M16-S14) -->
+  @if (assignConfirmModalOpen() && assignTargetZone(); as cz) {
+    <div class="zm-modal-backdrop" (click)="assignConfirmModalOpen.set(false)">
+      <div class="zm-modal" (click)="$event.stopPropagation()">
+        <div class="zm-modal-head">
+          <h3>Confirm Assignment</h3>
+          <button type="button" class="zm-icon-btn" style="color: #fff;" (click)="assignConfirmModalOpen.set(false)">&times;</button>
+        </div>
+        <div class="zm-modal-body">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <span class="zm-kpi-icon green"><span class="material-symbols-outlined" aria-hidden="true">check</span></span>
+            <div>
+              <div class="zm-cell-bold" style="font-size: 15px;">
+                {{ assignSelectedFarmersList().length === 1 ? 'Assign this farmer to ' + (assignSelectedLocation()?.name || cz.name) + '?' : 'Assign these ' + assignSelectedFarmersList().length + ' farmers to ' + (assignSelectedLocation()?.name || cz.name) + '?' }}
+              </div>
+              <div class="zm-cell-id">Please review the details below and confirm the assignment.</div>
+            </div>
+          </div>
+
+          <div class="zm-status-impact-card">
+            <div class="zm-kv-list">
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Zone</span><span class="zm-kv-val">{{ cz.name }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Location</span><span class="zm-kv-val">{{ assignSelectedLocation()?.name || 'Ooty Town' }}</span></div>
+              <div class="zm-kv-row"><span class="zm-kv-lbl">Number of farmers</span><span class="zm-kv-val">{{ assignSelectedFarmersList().length }}</span></div>
+              <div class="zm-kv-row">
+                <span class="zm-kv-lbl">Farmers</span>
+                <span class="zm-kv-val">
+                  @for (sf of assignSelectedFarmersList(); track sf.id; let isLast = $last) {
+                    <div>
+                      <strong>{{ sf.name }}</strong>
+                      <div class="zm-cell-id">{{ sf.id }} &middot; {{ sf.verification }} &middot; Registered in {{ sf.registeredLocation }}</div>
+                    </div>
+                  }
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="zm-modal-actions" style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <button type="button" class="zm-btn-outline" (click)="assignConfirmModalOpen.set(false)">Cancel</button>
+            <button type="button" class="zm-btn-primary" (click)="confirmWizardAssignment()">Confirm Assignment</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- TRANSFER FARMER MODAL -->
+  @if (transferFarmerModalOpen() && transferFarmerTarget) {
+    <div class="zm-modal-backdrop" (click)="transferFarmerModalOpen.set(false)">
+      <div class="zm-modal" (click)="$event.stopPropagation()">
+        <div class="zm-modal-head">
+          <h3>Transfer Farmer</h3>
+          <button type="button" class="zm-icon-btn" style="color: #fff;" (click)="transferFarmerModalOpen.set(false)">&times;</button>
+        </div>
+        <div class="zm-modal-body">
+          <div class="zm-field">
+            <label class="zm-label">Farmer</label>
+            <input type="text" class="zm-input" [value]="transferFarmerTarget.name + ' (' + transferFarmerTarget.id + ')'" readonly />
+          </div>
+          <div class="zm-field">
+            <label class="zm-label">Transfer To Zone</label>
+            <select class="zm-input" [(ngModel)]="transferToZoneId">
+              @for (zOpt of zones(); track zOpt.id) {
+                <option [value]="zOpt.id">{{ zOpt.name }} ({{ zOpt.code }})</option>
+              }
+            </select>
+          </div>
+          <div class="zm-modal-actions">
+            <button type="button" class="zm-btn-outline" (click)="transferFarmerModalOpen.set(false)">Cancel</button>
+            <button type="button" class="zm-btn-primary" (click)="confirmTransferFarmer()">Confirm Transfer</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- REVIEW BOUNDARY MODAL (SA-M16-S20) -->
+  @if (reviewBoundaryModalOpen() && selectedZone(); as rbz) {
+    <div class="zm-modal-backdrop" (click)="reviewBoundaryModalOpen.set(false)">
+      <div class="zm-modal" style="width: min(460px, 100%);" (click)="$event.stopPropagation()">
+        <div class="zm-modal-head" style="background: #ffffff; color: #8a4e15; border-bottom: 1px solid #f0ece2;">
+          <div class="zm-panel-title-amber" style="font-size: 16px;">
+            <span class="material-symbols-outlined" aria-hidden="true">polyline</span>
+            <span>Review boundary</span>
+          </div>
+          <button type="button" class="zm-icon-btn" style="color: #4b5563;" (click)="reviewBoundaryModalOpen.set(false)">&times;</button>
+        </div>
+        <div class="zm-modal-body">
+          <div class="zm-kv-list">
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Zone</span><span class="zm-kv-val">{{ rbz.name }}</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Points</span><span class="zm-kv-val">{{ activeBoundaryPointsCount() }}</span></div>
+            <div class="zm-kv-row"><span class="zm-kv-lbl">Area (map units)</span><span class="zm-kv-val">{{ activeBoundaryAreaUnits() }}</span></div>
+          </div>
+
+          <div class="zm-rule-banner" style="align-items: flex-start;">
+            <span class="material-symbols-outlined" aria-hidden="true">error_outline</span>
+            <span>{{ rbz.locationsCount }} location(s) would fall outside: {{ zoneLocationNamesList(rbz) }}.</span>
+          </div>
+
+          <div class="zm-modal-actions" style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+            <button type="button" class="zm-btn-outline" (click)="reviewBoundaryModalOpen.set(false)">Back</button>
+            <button type="button" class="zm-btn-primary" (click)="saveReviewedBoundary()">Save Boundary</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Toast -->
+  @if (toastMessage(); as msg) {
+    <div class="zm-toast">
+      <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+      <span>{{ msg }}</span>
+    </div>
+  }
+</div>

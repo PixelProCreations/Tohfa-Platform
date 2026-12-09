@@ -1,8 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, computed, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
-import { AlertThresholdModalComponent } from '../dashboard/alert-threshold-modal.component';
+import {
+  AlertThresholdModalComponent,
+  type AlertThresholdInitialData,
+  type AlertThresholdSavedEvent,
+} from '../dashboard/alert-threshold-modal.component';
 
 export interface TierThresholdItem {
   id: string;
@@ -13,12 +16,14 @@ export interface TierThresholdItem {
   status: 'Active' | 'Inactive';
   lastUpdatedBy: string;
   lastUpdatedAt: string;
+  appliesTo?: string;
+  recipients?: readonly string[];
 }
 
 @Component({
   selector: 'tohfa-alert-thresholds',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, AlertThresholdModalComponent],
+  imports: [CommonModule, FormsModule, AlertThresholdModalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -26,7 +31,7 @@ export interface TierThresholdItem {
         display: block;
         font-family: var(--font, 'Poppins', sans-serif);
         color: var(--tohfa-ink, #1D2420);
-        padding-bottom: 40px;
+        padding-bottom: 12px;
       }
 
       * {
@@ -253,7 +258,7 @@ export interface TierThresholdItem {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: var(--r-card, 14px);
-        overflow: hidden;
+        overflow: visible;
       }
 
       .threshold-table {
@@ -261,6 +266,14 @@ export interface TierThresholdItem {
         border-collapse: collapse;
         font-size: 12px;
         text-align: left;
+      }
+
+      .threshold-table thead th:first-child {
+        border-top-left-radius: var(--r-card, 14px);
+      }
+
+      .threshold-table thead th:last-child {
+        border-top-right-radius: var(--r-card, 14px);
       }
 
       .threshold-table thead th {
@@ -346,6 +359,201 @@ export interface TierThresholdItem {
         display: flex;
         align-items: center;
         gap: 12px;
+        position: relative;
+      }
+
+      .dots-menu-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .dots-dropdown {
+        position: absolute;
+        right: 0;
+        top: calc(100% + 6px);
+        min-width: 210px;
+        background: #FFFFFF;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        box-shadow: 0 12px 32px rgba(29, 36, 32, 0.14);
+        padding: 6px;
+        z-index: 900;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .dots-dropdown.open-up {
+        top: auto;
+        bottom: calc(100% + 6px);
+      }
+
+      .dots-menu-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        padding: 9px 12px;
+        border: none;
+        background: transparent;
+        border-radius: 8px;
+        font-family: var(--font, 'Poppins', sans-serif);
+        font-size: 12px;
+        font-weight: var(--fw-semi, 600);
+        color: var(--tohfa-ink, #1D2420);
+        text-align: left;
+        cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+
+      .dots-menu-item:hover {
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .dots-menu-item.danger {
+        color: #9C2525;
+      }
+
+      .dots-menu-item.danger:hover {
+        background: #FDF2F2;
+        color: #B3261E;
+      }
+
+      .dots-menu-item.activate {
+        color: #1E8E5A;
+      }
+
+      .dots-menu-item.activate:hover {
+        background: #E6F5ED;
+        color: #146B43;
+      }
+
+      .dots-menu-divider {
+        height: 1px;
+        background: #EDE9DF;
+        margin: 4px 6px;
+      }
+
+      /* View Details Modal */
+      .detail-backdrop {
+        position: fixed;
+        inset: 0;
+        background: rgba(18, 24, 20, 0.45);
+        backdrop-filter: blur(3px);
+        z-index: 1050;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        padding: 20px;
+      }
+
+      .detail-dialog {
+        background: #FFFFFF;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 18px;
+        max-width: 520px;
+        width: 100%;
+        box-shadow: 0 24px 60px rgba(0, 0, 0, 0.18);
+        overflow: hidden;
+      }
+
+      .detail-header {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 18px 22px;
+        background: #FCF4EA;
+        border-bottom: 1px solid #F0DFC8;
+      }
+
+      .detail-title {
+        font-size: 16px;
+        font-weight: 800;
+        color: var(--tohfa-ink, #1D2420);
+        margin: 0;
+      }
+
+      .detail-close {
+        background: transparent;
+        border: none;
+        color: var(--tohfa-slate, #5C6B63);
+        cursor: pointer;
+        padding: 4px;
+        border-radius: 6px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .detail-close:hover {
+        background: rgba(0, 0, 0, 0.06);
+      }
+
+      .detail-body {
+        padding: 18px 22px;
+        display: flex;
+        flex-direction: column;
+      }
+
+      .detail-kv-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 10px 0;
+        border-bottom: 1px solid #F3F0E7;
+        font-size: 12px;
+      }
+
+      .detail-kv-row:last-child {
+        border-bottom: none;
+      }
+
+      .detail-kv-key {
+        color: var(--tohfa-slate, #5C6B63);
+        font-weight: 600;
+      }
+
+      .detail-kv-val {
+        color: var(--tohfa-ink, #1D2420);
+        font-weight: 700;
+        text-align: right;
+      }
+
+      .detail-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 10px;
+        padding: 14px 22px;
+        border-top: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #FAF8F2;
+      }
+
+      .btn-detail-close {
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #FFFFFF;
+        color: var(--tohfa-ink, #1D2420);
+        border-radius: 9px;
+        padding: 8px 16px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn-detail-edit {
+        border: none;
+        background: var(--tohfa-amber, #E48932);
+        color: #FFFFFF;
+        border-radius: 9px;
+        padding: 8px 18px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
       }
 
       .btn-edit {
@@ -388,6 +596,8 @@ export interface TierThresholdItem {
         padding: 14px 20px;
         border-top: 1px solid var(--tohfa-border, #E4E0D3);
         background: var(--tohfa-surface, #FFFFFF);
+        border-bottom-left-radius: var(--r-card, 14px);
+        border-bottom-right-radius: var(--r-card, 14px);
       }
 
       .footer-info {
@@ -469,20 +679,11 @@ export interface TierThresholdItem {
     `,
   ],
   template: `
-    <!-- Breadcrumb -->
-    <div class="breadcrumb-bar">
-      <a routerLink="/dashboard" class="bc-link">Dashboard</a>
-      <span class="bc-sep">/</span>
-      <span class="bc-orange">Module 2</span>
-      <span class="bc-sep">/</span>
-      <span class="bc-current">Alert Thresholds</span>
-    </div>
-
     <!-- Page Header -->
     <div class="page-header">
       <div>
         <h1 class="page-title">Alert Thresholds</h1>
-        <p class="page-subtitle">Manage threshold rules and farmer eligibility ranges</p>
+        <p class="page-subtitle">Manage threshold rules and eligibility ranges</p>
       </div>
 
       <button type="button" class="btn-add-tier" (click)="openAddTier()">
@@ -494,33 +695,19 @@ export interface TierThresholdItem {
       </button>
     </div>
 
-    <!-- 3 Stat Cards Row (from Screenshot 1) -->
+    <!-- 3 Stat Cards Row -->
     <div class="kpi-row">
       <div class="stat-card">
         <div class="stat-icon-wrap">
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-            <circle cx="9" cy="7" r="4"></circle>
-            <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-            <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            <line x1="4" x2="20" y1="6" y2="6"></line>
+            <line x1="4" x2="20" y1="12" y2="12"></line>
+            <line x1="4" x2="20" y1="18" y2="18"></line>
           </svg>
         </div>
         <div>
-          <div class="stat-val">24</div>
-          <div class="stat-label">Farmers</div>
-        </div>
-      </div>
-
-      <div class="stat-card">
-        <div class="stat-icon-wrap">
-          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
-            <circle cx="12" cy="7" r="4"></circle>
-          </svg>
-        </div>
-        <div>
-          <div class="stat-val">24 <span style="font-size: 15px; font-weight: 600; color: #5C6B63;">of 24</span></div>
-          <div class="stat-label">Farmers</div>
+          <div class="stat-val">{{ tiers().length }}</div>
+          <div class="stat-label">Total Thresholds</div>
         </div>
       </div>
 
@@ -533,8 +720,21 @@ export interface TierThresholdItem {
           </svg>
         </div>
         <div>
-          <div class="stat-val">5</div>
+          <div class="stat-val">{{ activeTiersCount() }}</div>
           <div class="stat-label">Active Tiers</div>
+        </div>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-icon-wrap">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="10"></circle>
+            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+          </svg>
+        </div>
+        <div>
+          <div class="stat-val">{{ inactiveTiersCount() }}</div>
+          <div class="stat-label">Inactive Tiers</div>
         </div>
       </div>
     </div>
@@ -576,11 +776,7 @@ export interface TierThresholdItem {
           (ngModelChange)="selectedCategory.set($event)"
         >
           <option value="All">All</option>
-          <option value="Audit">Audit</option>
-          <option value="Soil Test">Soil Test</option>
-          <option value="FMB Verification">FMB Verification</option>
-          <option value="KYC Verification">KYC Verification</option>
-          <option value="Farmer Rating">Farmer Rating</option>
+          <option *ngFor="let cat of categoryOptions()" [value]="cat">{{ cat }}</option>
         </select>
       </div>
 
@@ -608,7 +804,7 @@ export interface TierThresholdItem {
           </tr>
         </thead>
         <tbody>
-          <tr *ngFor="let row of filteredTiers()">
+          <tr *ngFor="let row of filteredTiers(); let i = index">
             <td class="cell-category">{{ row.category }}</td>
             <td class="cell-score">{{ row.scoreRange }}</td>
             <td class="cell-date">{{ row.effectiveDate }}</td>
@@ -624,14 +820,73 @@ export interface TierThresholdItem {
             </td>
             <td>
               <div class="actions-cell">
-                <button type="button" class="btn-edit" (click)="openAddTier()">Edit</button>
-                <button type="button" class="btn-dots">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
-                    <circle cx="12" cy="5" r="2"></circle>
-                    <circle cx="12" cy="12" r="2"></circle>
-                    <circle cx="12" cy="19" r="2"></circle>
-                  </svg>
-                </button>
+                <button type="button" class="btn-edit" (click)="openEditTier(row)">Edit</button>
+                <div class="dots-menu-wrap">
+                  <button
+                    type="button"
+                    class="btn-dots"
+                    aria-label="More options"
+                    (click)="toggleRowMenu(row.id, $event)"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                      <circle cx="12" cy="5" r="2"></circle>
+                      <circle cx="12" cy="12" r="2"></circle>
+                      <circle cx="12" cy="19" r="2"></circle>
+                    </svg>
+                  </button>
+
+                  @if (openMenuRowId() === row.id) {
+                    <div
+                      class="dots-dropdown"
+                      [class.open-up]="filteredTiers().length > 2 && i >= filteredTiers().length - 2"
+                      (click)="$event.stopPropagation()"
+                    >
+                      <button type="button" class="dots-menu-item" (click)="viewTierDetails(row)">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <circle cx="12" cy="12" r="9"></circle>
+                          <circle cx="12" cy="12" r="3" fill="currentColor"></circle>
+                        </svg>
+                        <span>View Details</span>
+                      </button>
+
+                      <button type="button" class="dots-menu-item" (click)="openEditTier(row)">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <path d="M12 20h9"></path>
+                          <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                        </svg>
+                        <span>Edit Threshold</span>
+                      </button>
+
+                      <button type="button" class="dots-menu-item" (click)="duplicateTier(row)">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                        </svg>
+                        <span>Duplicate Threshold</span>
+                      </button>
+
+                      <div class="dots-menu-divider"></div>
+
+                      <button
+                        type="button"
+                        class="dots-menu-item"
+                        [class.danger]="row.status === 'Active'"
+                        [class.activate]="row.status === 'Inactive'"
+                        (click)="toggleTierStatus(row)"
+                      >
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                          <circle cx="12" cy="12" r="10"></circle>
+                          @if (row.status === 'Active') {
+                            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+                          } @else {
+                            <polyline points="9 12 11 14 15 10"></polyline>
+                          }
+                        </svg>
+                        <span>{{ row.status === 'Active' ? 'Deactivate Threshold' : 'Activate Threshold' }}</span>
+                      </button>
+                    </div>
+                  }
+                </div>
               </div>
             </td>
           </tr>
@@ -640,32 +895,70 @@ export interface TierThresholdItem {
 
       <!-- Pagination Footer -->
       <div class="table-footer">
-        <span class="footer-info">Showing 1–5 of 24 farmers/tiers</span>
+        <span class="footer-info">
+          Showing {{ filteredTiers().length === 0 ? 0 : 1 }}–{{ filteredTiers().length }} of {{ tiers().length }} thresholds
+        </span>
         <div class="pagination-row">
-          <button type="button" class="page-btn">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="15 18 9 12 15 6"></polyline>
-            </svg>
-          </button>
           <button type="button" class="page-btn active">1</button>
-          <button type="button" class="page-btn">2</button>
-          <button type="button" class="page-btn">3</button>
-          <span class="page-ellipsis">...</span>
-          <button type="button" class="page-btn">5</button>
-          <button type="button" class="page-btn">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <polyline points="9 18 15 12 9 6"></polyline>
-            </svg>
-          </button>
         </div>
       </div>
     </div>
 
-    <!-- MODAL (From Screenshot 4 & 5) -->
+    <!-- View Details Modal -->
+    @if (viewingTier(); as detail) {
+      <div class="detail-backdrop" (click)="viewingTier.set(null)">
+        <div class="detail-dialog" (click)="$event.stopPropagation()">
+          <div class="detail-header">
+            <h3 class="detail-title">{{ detail.category }} · Threshold Details</h3>
+            <button type="button" class="detail-close" aria-label="Close" (click)="viewingTier.set(null)">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <line x1="18" x2="6" y1="6" y2="18"></line>
+                <line x1="6" x2="18" y1="6" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+          <div class="detail-body">
+            <div class="detail-kv-row">
+              <span class="detail-kv-key">Threshold / Category</span>
+              <span class="detail-kv-val">{{ detail.category }}</span>
+            </div>
+            <div class="detail-kv-row">
+              <span class="detail-kv-key">Score / Threshold Range</span>
+              <span class="detail-kv-val">{{ detail.scoreRange }}</span>
+            </div>
+            <div class="detail-kv-row">
+              <span class="detail-kv-key">Effective Date</span>
+              <span class="detail-kv-val">{{ detail.effectiveDate }}</span>
+            </div>
+            <div class="detail-kv-row">
+              <span class="detail-kv-key">Reason</span>
+              <span class="detail-kv-val">{{ detail.reason }}</span>
+            </div>
+            <div class="detail-kv-row">
+              <span class="detail-kv-key">Status</span>
+              <span class="status-pill" [class.active]="detail.status === 'Active'" [class.inactive]="detail.status === 'Inactive'">
+                {{ detail.status }}
+              </span>
+            </div>
+            <div class="detail-kv-row">
+              <span class="detail-kv-key">Last Updated</span>
+              <span class="detail-kv-val">{{ detail.lastUpdatedBy }} · {{ detail.lastUpdatedAt }}</span>
+            </div>
+          </div>
+          <div class="detail-footer">
+            <button type="button" class="btn-detail-close" (click)="viewingTier.set(null)">Close</button>
+            <button type="button" class="btn-detail-edit" (click)="openEditFromDetails(detail)">Edit Threshold</button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- MODAL (From Screenshot 3 & 4) -->
     <tohfa-alert-threshold-modal
       *ngIf="addTierModalOpen()"
-      (close)="addTierModalOpen.set(false)"
-      (saved)="onTierSaved()"
+      [initialTier]="editingTier()"
+      (close)="closeModal()"
+      (saved)="onTierSaved($event)"
     />
 
     <!-- Toast Notification -->
@@ -679,10 +972,20 @@ export interface TierThresholdItem {
 })
 export class AlertThresholdsComponent {
   readonly addTierModalOpen = signal(false);
+  readonly editingTier = signal<AlertThresholdInitialData | null>(null);
+  readonly viewingTier = signal<TierThresholdItem | null>(null);
+  readonly openMenuRowId = signal<string | null>(null);
   readonly searchQuery = signal('');
   readonly selectedStatus = signal('All');
   readonly selectedCategory = signal('All');
   readonly toastMessage = signal<string | null>(null);
+
+  @HostListener('document:click')
+  onDocumentClick(): void {
+    if (this.openMenuRowId() !== null) {
+      this.openMenuRowId.set(null);
+    }
+  }
 
   readonly tiers = signal<readonly TierThresholdItem[]>([
     {
@@ -737,6 +1040,22 @@ export class AlertThresholdsComponent {
     },
   ]);
 
+  readonly activeTiersCount = computed(() =>
+    this.tiers().filter((item) => item.status === 'Active').length,
+  );
+
+  readonly inactiveTiersCount = computed(() =>
+    this.tiers().filter((item) => item.status === 'Inactive').length,
+  );
+
+  readonly categoryOptions = computed(() => {
+    const seen = new Set<string>(['Audit', 'Soil Test', 'FMB Verification', 'KYC Verification', 'Farmer Rating']);
+    for (const item of this.tiers()) {
+      seen.add(item.category);
+    }
+    return Array.from(seen);
+  });
+
   filteredTiers(): readonly TierThresholdItem[] {
     const q = this.searchQuery().toLowerCase().trim();
     const st = this.selectedStatus();
@@ -756,7 +1075,77 @@ export class AlertThresholdsComponent {
   }
 
   openAddTier(): void {
+    this.openMenuRowId.set(null);
+    this.editingTier.set(null);
     this.addTierModalOpen.set(true);
+  }
+
+  openEditTier(row: TierThresholdItem): void {
+    this.openMenuRowId.set(null);
+    const firstNum = Number.parseInt(row.scoreRange.match(/\d+/)?.[0] ?? '100', 10);
+    const matchedUnit = /\b(Kg|Bags|Litres|Units|Score)\b/i.exec(row.scoreRange)?.[1] ?? 'Score';
+    this.editingTier.set({
+      id: row.id,
+      alertName: `${row.category} Threshold`,
+      description: row.reason,
+      category: row.category,
+      thresholdValue: Number.isFinite(firstNum) ? firstNum : 100,
+      thresholdUnit: matchedUnit,
+      isActive: row.status === 'Active',
+    });
+    this.addTierModalOpen.set(true);
+  }
+
+  toggleRowMenu(rowId: string, event: MouseEvent): void {
+    event.stopPropagation();
+    this.openMenuRowId.update((current) => (current === rowId ? null : rowId));
+  }
+
+  viewTierDetails(row: TierThresholdItem): void {
+    this.openMenuRowId.set(null);
+    this.viewingTier.set(row);
+  }
+
+  openEditFromDetails(row: TierThresholdItem): void {
+    this.viewingTier.set(null);
+    this.openEditTier(row);
+  }
+
+  duplicateTier(row: TierThresholdItem): void {
+    this.openMenuRowId.set(null);
+    const clone: TierThresholdItem = {
+      ...row,
+      id: String(Date.now()),
+      reason: row.reason.endsWith('(Copy)') ? row.reason : `${row.reason} (Copy)`,
+      lastUpdatedBy: 'Super Admin',
+      lastUpdatedAt: 'Just now',
+    };
+    this.tiers.update((items) => {
+      const idx = items.findIndex((item) => item.id === row.id);
+      if (idx === -1) return [clone, ...items];
+      const next = [...items];
+      next.splice(idx + 1, 0, clone);
+      return next;
+    });
+    this.showToast(`Duplicated "${row.category}" threshold`);
+  }
+
+  closeModal(): void {
+    this.addTierModalOpen.set(false);
+    this.editingTier.set(null);
+  }
+
+  toggleTierStatus(row: TierThresholdItem): void {
+    this.openMenuRowId.set(null);
+    const nextStatus = row.status === 'Active' ? 'Inactive' : 'Active';
+    this.tiers.update((items) =>
+      items.map((item) =>
+        item.id === row.id
+          ? { ...item, status: nextStatus, lastUpdatedBy: 'Super Admin', lastUpdatedAt: 'Just now' }
+          : item,
+      ),
+    );
+    this.showToast(`${row.category} ${nextStatus === 'Active' ? 'activated' : 'deactivated'}`);
   }
 
   resetFilters(): void {
@@ -765,8 +1154,45 @@ export class AlertThresholdsComponent {
     this.selectedCategory.set('All');
   }
 
-  onTierSaved(): void {
-    this.toastMessage.set('Alert threshold saved successfully');
+  onTierSaved(event: AlertThresholdSavedEvent): void {
+    const rangeLabel = `<= ${event.thresholdValue} ${event.thresholdUnit}`;
+    const nextStatus: 'Active' | 'Inactive' = event.isActive ? 'Active' : 'Inactive';
+    if (event.id) {
+      this.tiers.update((items) =>
+        items.map((item) =>
+          item.id === event.id
+            ? {
+                ...item,
+                category: event.category,
+                scoreRange: rangeLabel,
+                reason: event.description,
+                status: nextStatus,
+                lastUpdatedBy: 'Super Admin',
+                lastUpdatedAt: 'Just now',
+              }
+            : item,
+        ),
+      );
+      this.showToast(`${event.alertName} updated`);
+      return;
+    }
+
+    const newItem: TierThresholdItem = {
+      id: String(Date.now()),
+      category: event.category,
+      scoreRange: rangeLabel,
+      effectiveDate: '15 Oct 2026',
+      reason: event.description,
+      status: nextStatus,
+      lastUpdatedBy: 'Super Admin',
+      lastUpdatedAt: 'Just now',
+    };
+    this.tiers.update((items) => [newItem, ...items]);
+    this.showToast(`${event.alertName} added to Alert Thresholds`);
+  }
+
+  private showToast(msg: string): void {
+    this.toastMessage.set(msg);
     setTimeout(() => {
       this.toastMessage.set(null);
     }, 3000);

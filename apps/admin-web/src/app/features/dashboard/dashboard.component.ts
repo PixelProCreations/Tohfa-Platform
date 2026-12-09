@@ -1,8 +1,11 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { AlertThresholdModalComponent } from './alert-threshold-modal.component';
-import { MarketControlModalComponent, MarketModalMode } from './market-control-modal.component';
+import {
+  MarketControlModalComponent,
+  type MarketModalMode,
+  type MarketScheduleSavedEvent,
+} from './market-control-modal.component';
 import { WorkQueueModalComponent } from './work-queue-modal.component';
 
 interface KpiItem {
@@ -10,7 +13,9 @@ interface KpiItem {
   value: string;
   sub: string;
   subType: 'ok' | 'warn' | 'err' | 'neutral';
+  iconType: 'ok' | 'warn' | 'err' | 'info' | 'neutral';
   icon: string;
+  link: string;
 }
 
 interface ApprovalItem {
@@ -48,13 +53,15 @@ interface QuickAction {
   label: string;
   icon: string;
   link?: string;
-  action?: 'workQueue' | 'alertThresholds';
+  queryParams?: Record<string, string | number>;
+  action?: 'workQueue';
+  fullWidth?: boolean;
 }
 
 @Component({
   selector: 'tohfa-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterLink, WorkQueueModalComponent, AlertThresholdModalComponent, MarketControlModalComponent],
+  imports: [CommonModule, RouterLink, WorkQueueModalComponent, MarketControlModalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -71,24 +78,56 @@ interface QuickAction {
       /* Page Header */
       .page-header {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
-        margin-bottom: 20px;
+        gap: 12px;
+        margin-bottom: 14px;
       }
 
       .page-header-title {
-        font-size: var(--fs-page, 16px);
+        font-size: 18px;
         font-weight: var(--fw-xbold, 800);
         color: var(--tohfa-ink, #1D2420);
-        margin: 0 0 4px;
-        line-height: 1.2;
+        margin: 0;
+        line-height: 1.25;
       }
 
-      .page-header-sub {
-        font-size: var(--fs-dense, 11.5px);
-        font-weight: var(--fw-semi, 600);
-        color: var(--tohfa-slate, #5C6B63);
-        margin: 0;
+      .date-menu-wrap {
+        position: relative;
+      }
+
+      .date-dropdown {
+        position: absolute;
+        top: calc(100% + 6px);
+        right: 0;
+        min-width: 176px;
+        background: var(--tohfa-surface, #FFFFFF);
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 10px;
+        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.1);
+        padding: 4px;
+        z-index: 50;
+      }
+
+      .date-option {
+        display: block;
+        width: 100%;
+        text-align: left;
+        border: none;
+        background: transparent;
+        padding: 8px 10px;
+        border-radius: 7px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        cursor: pointer;
+      }
+
+      .date-option:hover,
+      .date-option.active {
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        color: var(--tohfa-brown, #8A4E15);
       }
 
       .date-select-btn {
@@ -121,19 +160,26 @@ interface QuickAction {
         display: grid;
         grid-template-columns: repeat(6, 1fr);
         gap: 12px;
-        margin-bottom: 18px;
+        margin-bottom: 14px;
       }
 
       .kpi-card {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: var(--r-card, 14px);
-        padding: 15px;
+        padding: 13px 15px;
         display: flex;
         flex-direction: column;
         justify-content: space-between;
-        min-height: 110px;
+        min-height: 98px;
         box-shadow: none;
+        text-decoration: none;
+        transition: border-color 0.15s ease, transform 0.15s ease;
+      }
+
+      .kpi-card:hover {
+        border-color: var(--tohfa-amber, #E48932);
+        transform: translateY(-1px);
       }
 
       .kpi-top {
@@ -161,6 +207,7 @@ interface QuickAction {
       .kpi-icon-chip.ok { background: var(--ok-bg, #E6F5ED); color: var(--ok, #1E8E5A); }
       .kpi-icon-chip.warn { background: var(--warn-bg, #FDF3DC); color: var(--warn, #C98A02); }
       .kpi-icon-chip.err { background: var(--err-bg, #FDECEC); color: var(--err, #B3261E); }
+      .kpi-icon-chip.info { background: var(--info-bg, #E4EDF5); color: var(--info, #2C6FB0); }
       .kpi-icon-chip.neutral { background: var(--tohfa-amber-tint, #FBEEDE); color: var(--tohfa-brown, #8A4E15); }
 
       .kpi-val {
@@ -186,28 +233,35 @@ interface QuickAction {
       .section-row {
         display: grid;
         gap: 14px;
-        margin-bottom: 18px;
+        margin-bottom: 14px;
+        align-items: stretch;
+      }
+
+      .section-row:last-of-type {
+        margin-bottom: 0;
       }
 
       .row-1-6-1 { grid-template-columns: 1.6fr 1fr; }
       .row-1-1 { grid-template-columns: 1fr 1fr; }
-      .row-1-1-6 { grid-template-columns: 1fr 1.6fr; }
-      .row-1-2-1-8 { grid-template-columns: 1.2fr 1.8fr; }
+      .row-1-1-6 { grid-template-columns: 0.9fr 1.6fr; }
+      .row-1-2-1-8 { grid-template-columns: 1fr 1.15fr; }
 
       /* Cards Common */
       .dash-card {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: var(--r-card, 14px);
-        padding: 18px;
+        padding: 16px 18px;
         box-shadow: none;
+        display: flex;
+        flex-direction: column;
       }
 
       .card-head {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 16px;
+        margin-bottom: 12px;
       }
 
       .card-title {
@@ -472,8 +526,10 @@ interface QuickAction {
       .donut-wrap {
         display: flex;
         align-items: center;
-        justify-content: space-around;
-        gap: 16px;
+        justify-content: center;
+        gap: 24px;
+        flex: 1;
+        padding: 6px 0;
       }
 
       .donut-legend {
@@ -578,20 +634,25 @@ interface QuickAction {
       .market-btn-group {
         display: flex;
         gap: 10px;
-        margin: 16px 0;
+        margin: 10px 0 12px;
       }
 
       .btn-outline-cancel {
         flex: 1;
         background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border: 1px solid #E5B4B4;
         border-radius: var(--r-md, 10px);
         padding: 10px 14px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 12px;
         font-weight: var(--fw-bold, 700);
-        color: var(--tohfa-ink, #1D2420);
+        color: #9C2525;
         cursor: pointer;
+        transition: background-color 0.15s ease;
+      }
+
+      .btn-outline-cancel:hover {
+        background: #FDF2F2;
       }
 
       .btn-amber-action {
@@ -618,7 +679,7 @@ interface QuickAction {
         text-transform: uppercase;
         letter-spacing: 0.4px;
         color: var(--tohfa-muted, #9AA294);
-        margin: 16px 0 10px;
+        margin: 8px 0 8px;
       }
 
       .schedule-item {
@@ -650,13 +711,23 @@ interface QuickAction {
       }
 
       .schedule-icon {
-        width: 24px;
-        height: 24px;
-        border-radius: 6px;
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
         display: inline-flex;
         align-items: center;
         justify-content: center;
-        color: var(--tohfa-slate, #5C6B63);
+        flex: none;
+      }
+
+      .schedule-icon.open {
+        background: #E6F5ED;
+        color: #1E8E5A;
+      }
+
+      .schedule-icon.close {
+        background: #FDECEC;
+        color: #B3261E;
       }
 
       .schedule-name {
@@ -671,10 +742,10 @@ interface QuickAction {
         margin-top: 1px;
       }
 
-      /* Quick Actions Grid (3x3) */
+      /* Quick Actions Grid (5x3 + Full-Width Bottom Bar) */
       .quick-actions-grid {
         display: grid;
-        grid-template-columns: repeat(3, 1fr);
+        grid-template-columns: repeat(5, minmax(0, 1fr));
         gap: 10px;
       }
 
@@ -682,19 +753,28 @@ interface QuickAction {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: var(--r-tab, 9px);
-        padding: 14px 10px;
+        padding: 13px 8px;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         text-align: center;
-        gap: 8px;
+        gap: 7px;
+        min-height: 76px;
         cursor: pointer;
         text-decoration: none;
         font-family: inherit;
         appearance: none;
         width: 100%;
         transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+      }
+
+      .action-tile.full-width {
+        grid-column: 1 / -1;
+        min-height: 54px;
+        padding: 10px 14px;
+        flex-direction: row;
+        gap: 8px;
       }
 
       .action-tile:hover {
@@ -727,7 +807,10 @@ interface QuickAction {
       }
 
       .action-tile-icon {
-        color: var(--tohfa-slate, #5C6B63);
+        color: var(--tohfa-brown, #8A4E15);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
       }
 
       .action-tile:hover .action-tile-icon {
@@ -745,37 +828,49 @@ interface QuickAction {
       @media (max-width: 1200px) {
         .kpi-row { grid-template-columns: repeat(3, 1fr); }
         .row-1-6-1, .row-1-1, .row-1-1-6, .row-1-2-1-8 { grid-template-columns: 1fr; }
+        .quick-actions-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
       }
     `,
   ],
   template: `
     <!-- Top Bar with Title and Date Filter -->
     <div class="page-header">
-      <div>
-        <h1 class="page-header-title">Super Admin Dashboard</h1>
-        <p class="page-header-sub">Module 2 · Role-Based Dashboards — platform-wide view across all roles, modules and approvals.</p>
-      </div>
+      <h1 class="page-header-title">Super Admin Dashboard</h1>
 
-      <button class="date-select-btn" type="button">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
-          <line x1="16" x2="16" y1="2" y2="6"></line>
-          <line x1="8" x2="8" y1="2" y2="6"></line>
-          <line x1="3" x2="21" y1="10" y2="10"></line>
-        </svg>
-        <span>Oct 1 – Oct 31, 2026</span>
-        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <polyline points="6 9 12 15 18 9"></polyline>
-        </svg>
-      </button>
+      <div class="date-menu-wrap">
+        <button class="date-select-btn" type="button" (click)="dateMenuOpen.set(!dateMenuOpen())">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
+            <line x1="16" x2="16" y1="2" y2="6"></line>
+            <line x1="8" x2="8" y1="2" y2="6"></line>
+            <line x1="3" x2="21" y1="10" y2="10"></line>
+          </svg>
+          <span>{{ selectedDateRange() }}</span>
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 12 15 18 9"></polyline>
+          </svg>
+        </button>
+
+        <div class="date-dropdown" *ngIf="dateMenuOpen()">
+          <button
+            type="button"
+            class="date-option"
+            *ngFor="let range of dateRanges"
+            [class.active]="selectedDateRange() === range"
+            (click)="selectDateRange(range)"
+          >
+            {{ range }}
+          </button>
+        </div>
+      </div>
     </div>
 
     <!-- 6 KPI CARDS -->
     <div class="kpi-row">
-      <div class="kpi-card" *ngFor="let kpi of kpis">
+      <a class="kpi-card" *ngFor="let kpi of kpis" [routerLink]="kpi.link">
         <div class="kpi-top">
           <span class="kpi-label">{{ kpi.label }}</span>
-          <div class="kpi-icon-chip" [ngClass]="kpi.subType">
+          <div class="kpi-icon-chip" [ngClass]="kpi.iconType">
             <!-- Dynamic Mini Icon -->
             <svg *ngIf="kpi.icon === 'admin'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
@@ -810,7 +905,7 @@ interface QuickAction {
         </div>
         <div class="kpi-val">{{ kpi.value }}</div>
         <div class="kpi-sub" [ngClass]="kpi.subType">{{ kpi.sub }}</div>
-      </div>
+      </a>
     </div>
 
     <!-- ROW 1: PLATFORM SALES & PROCUREMENT CHART + ADMINS BY ROLE -->
@@ -883,7 +978,6 @@ interface QuickAction {
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Admins by Role</h3>
-          <button class="card-action-link" type="button">Manage</button>
         </div>
 
         <div class="segmented-total">
@@ -970,7 +1064,7 @@ interface QuickAction {
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Zone & Warehouse Health</h3>
-          <button class="card-action-link" type="button">Open Map</button>
+          <a class="card-action-link" routerLink="/warehouses">Open Map</a>
         </div>
 
         <table class="health-table">
@@ -994,7 +1088,7 @@ interface QuickAction {
       </div>
     </div>
 
-    <!-- ROW 3: REVENUE BY CHANNEL + PLATFORM ACTIVITY (From Image 2) -->
+    <!-- ROW 3: REVENUE BY CHANNEL + MARKET CONTROL -->
     <div class="section-row row-1-1-6">
       <!-- Revenue by Channel (Donut Chart) -->
       <div class="dash-card">
@@ -1004,46 +1098,41 @@ interface QuickAction {
 
         <div class="donut-wrap">
           <!-- Inline SVG Donut Chart -->
-          <svg width="124" height="124" viewBox="0 0 36 36">
-            <!-- Background circle -->
+          <svg width="136" height="136" viewBox="0 0 36 36">
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#F0EEE4"
-              stroke-width="5"
+              stroke-width="5.2"
             ></path>
-            <!-- Direct Sales (42% Amber) -->
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#E48932"
-              stroke-width="5"
+              stroke-width="5.2"
               stroke-dasharray="42, 100"
             ></path>
-            <!-- Online Orders (26% Blue) -->
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#2C6FB0"
-              stroke-width="5"
+              stroke-width="5.2"
               stroke-dasharray="26, 100"
               stroke-dashoffset="-42"
             ></path>
-            <!-- Market Sales (20% Green) -->
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#1E8E5A"
-              stroke-width="5"
+              stroke-width="5.2"
               stroke-dasharray="20, 100"
               stroke-dashoffset="-68"
             ></path>
-            <!-- B2B (12% Purple) -->
             <path
               d="M18 2.0845 a 15.9155 15.9155 0 0 1 0 31.831 a 15.9155 15.9155 0 0 1 0 -31.831"
               fill="none"
               stroke="#6B4FA0"
-              stroke-width="5"
+              stroke-width="5.2"
               stroke-dasharray="12, 100"
               stroke-dashoffset="-88"
             ></path>
@@ -1075,58 +1164,40 @@ interface QuickAction {
         </div>
       </div>
 
-      <!-- Platform Activity Feed -->
-      <div class="dash-card">
-        <div class="card-head">
-          <h3 class="card-title">Platform Activity</h3>
-        </div>
-
-        <div class="activity-list">
-          <div class="activity-item" *ngFor="let act of activities">
-            <div class="activity-left">
-              <span class="activity-dot" [style.background]="act.dotColor"></span>
-              <div>
-                <div class="activity-text">{{ act.title }}</div>
-                <div class="activity-meta">{{ act.meta }}</div>
-              </div>
-            </div>
-            <span *ngIf="act.badge" class="badge-pill" [ngClass]="act.badgeType">{{ act.badge }}</span>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ROW 4: MARKET CONTROL + QUICK ACTIONS (From Image 2) -->
-    <div class="section-row row-1-2-1-8">
       <!-- Market Control -->
       <div class="dash-card">
-        <div class="card-head">
-          <h3 class="card-title">Market Control</h3>
+        <div class="card-head" style="margin-bottom: 4px;">
+          <div>
+            <h3 class="card-title">Market Control</h3>
+            <p style="font-size: 11.5px; color: var(--tohfa-slate, #5C6B63); margin: 3px 0 0;">
+              Manage live market availability for customers.
+            </p>
+          </div>
           <span class="market-open-chip" [class.closed]="!isMarketOpen()">
             <span class="market-dot" [style.background]="isMarketOpen() ? '#1E8E5A' : '#B3261E'" style="width: 6px; height: 6px; border-radius: 50%;"></span>
             {{ isMarketOpen() ? 'Market is Open' : 'Market is Closed' }}
           </span>
         </div>
-        <p style="font-size: 11.5px; color: var(--tohfa-slate, #5C6B63); margin: 0 0 14px;">
-          Manage live market availability for customers.
-        </p>
 
         <div class="market-btn-group">
           <button class="btn-outline-cancel" type="button" (click)="onMarketToggleClick()">
             {{ isMarketOpen() ? 'Close Market' : 'Open Market' }}
           </button>
-          <button class="btn-amber-action" type="button" (click)="openMarketSchedule('open')">
+          <button
+            class="btn-amber-action"
+            type="button"
+            (click)="openMarketSchedule(isMarketOpen() ? 'close' : 'open')"
+          >
             Schedule Open / Close
           </button>
         </div>
 
         <div class="schedule-sec-title">Upcoming Schedules</div>
 
-        <div class="schedule-item" *ngFor="let s of schedules" (click)="openMarketSchedule(s.type)">
+        <div class="schedule-item" *ngFor="let s of schedules()" (click)="openMarketSchedule(s.type)">
           <div class="schedule-left">
-            <div class="schedule-icon">
-              <!-- Lock icon -->
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <div class="schedule-icon" [ngClass]="s.type">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect>
                 <path d="M7 11V7a5 5 0 0 1 10 0v4"></path>
               </svg>
@@ -1146,12 +1217,110 @@ interface QuickAction {
           </div>
         </div>
       </div>
+    </div>
 
-      <!-- Quick Actions (3x3 Grid) -->
+    <!-- ROW 4: PLATFORM ACTIVITY + QUICK ACTIONS -->
+    <div class="section-row row-1-2-1-8">
+      <!-- Platform Activity Feed -->
+      <div class="dash-card">
+        <div class="card-head">
+          <h3 class="card-title">Platform Activity</h3>
+        </div>
+
+        <div class="activity-list">
+          <div class="activity-item" *ngFor="let act of activities">
+            <div class="activity-left">
+              <span class="activity-dot" [style.background]="act.dotColor"></span>
+              <div>
+                <div class="activity-text">{{ act.title }}</div>
+                <div class="activity-meta">{{ act.meta }}</div>
+              </div>
+            </div>
+            <span *ngIf="act.badge" class="badge-pill" [ngClass]="act.badgeType">{{ act.badge }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Quick Actions (5x3 + Full-Width View Orders Bar) -->
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Quick Actions</h3>
         </div>
+
+        <ng-template #qaIconTpl let-icon>
+          <div class="action-tile-icon">
+            <svg *ngIf="icon === 'person_add'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <line x1="19" x2="19" y1="8" y2="14"></line>
+              <line x1="22" x2="16" y1="11" y2="11"></line>
+            </svg>
+            <svg *ngIf="icon === 'inbox'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline>
+              <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
+            </svg>
+            <svg *ngIf="icon === 'tag'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"></path>
+              <path d="M7 7h.01"></path>
+            </svg>
+            <svg *ngIf="icon === 'donut'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <circle cx="12" cy="12" r="4"></circle>
+            </svg>
+            <svg *ngIf="icon === 'sync'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="m17 2 4 4-4 4"></path>
+              <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
+              <path d="m7 22-4-4 4-4"></path>
+              <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
+            </svg>
+            <svg *ngIf="icon === 'tune'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="21" x2="14" y1="4" y2="4"></line>
+              <line x1="10" x2="3" y1="4" y2="4"></line>
+              <line x1="21" x2="12" y1="12" y2="12"></line>
+              <line x1="8" x2="3" y1="12" y2="12"></line>
+              <line x1="21" x2="16" y1="20" y2="20"></line>
+              <line x1="12" x2="3" y1="20" y2="20"></line>
+            </svg>
+            <svg *ngIf="icon === 'cash'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="20" height="14" x="2" y="5" rx="2"></rect>
+              <circle cx="12" cy="12" r="2.5"></circle>
+            </svg>
+            <svg *ngIf="icon === 'work'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="16" height="20" x="4" y="2" rx="2"></rect>
+              <line x1="8" x2="16" y1="6" y2="6"></line>
+              <line x1="8" x2="16" y1="10" y2="10"></line>
+              <line x1="8" x2="12" y1="14" y2="14"></line>
+            </svg>
+            <svg *ngIf="icon === 'warehouse'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+              <polyline points="9 22 9 12 15 12 15 22"></polyline>
+            </svg>
+            <svg *ngIf="icon === 'add'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="9"></circle>
+              <line x1="12" x2="12" y1="8" y2="16"></line>
+              <line x1="8" x2="16" y1="12" y2="12"></line>
+            </svg>
+            <svg *ngIf="icon === 'goods'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+              <path d="m3.3 7 8.7 5 8.7-5"></path>
+              <path d="M12 22V12"></path>
+            </svg>
+            <svg *ngIf="icon === 'list'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="8" x2="21" y1="6" y2="6"></line>
+              <line x1="8" x2="21" y1="12" y2="12"></line>
+              <line x1="8" x2="21" y1="18" y2="18"></line>
+              <line x1="3" x2="3.01" y1="6" y2="6"></line>
+              <line x1="3" x2="3.01" y1="12" y2="12"></line>
+              <line x1="3" x2="3.01" y1="18" y2="18"></line>
+            </svg>
+            <svg *ngIf="icon === 'orders'" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="16" x2="8" y1="13" y2="13"></line>
+              <line x1="16" x2="8" y1="17" y2="17"></line>
+            </svg>
+          </div>
+        </ng-template>
 
         <div class="quick-actions-grid">
           <ng-container *ngFor="let qa of quickActions">
@@ -1159,126 +1328,21 @@ interface QuickAction {
               *ngIf="qa.action"
               type="button"
               class="action-tile"
+              [class.full-width]="qa.fullWidth"
               (click)="handleQuickAction(qa.action)"
             >
-              <div class="action-tile-icon">
-                <svg *ngIf="qa.icon === 'person_add'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="9" cy="7" r="4"></circle>
-                  <line x1="19" x2="19" y1="8" y2="14"></line>
-                  <line x1="22" x2="16" y1="11" y2="11"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'inbox'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline>
-                  <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
-                </svg>
-                <svg *ngIf="qa.icon === 'tag'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"></path>
-                  <path d="M7 7h.01"></path>
-                </svg>
-                <svg *ngIf="qa.icon === 'donut'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <circle cx="12" cy="12" r="4"></circle>
-                </svg>
-                <svg *ngIf="qa.icon === 'sync'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="m17 2 4 4-4 4"></path>
-                  <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
-                  <path d="m7 22-4-4 4-4"></path>
-                  <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
-                </svg>
-                <svg *ngIf="qa.icon === 'tune'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="21" x2="14" y1="4" y2="4"></line>
-                  <line x1="10" x2="3" y1="4" y2="4"></line>
-                  <line x1="21" x2="12" y1="12" y2="12"></line>
-                  <line x1="8" x2="3" y1="12" y2="12"></line>
-                  <line x1="21" x2="16" y1="20" y2="20"></line>
-                  <line x1="12" x2="3" y1="20" y2="20"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'cash'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect width="20" height="14" x="2" y="5" rx="2"></rect>
-                  <line x1="2" x2="22" y1="10" y2="10"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'work'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect width="16" height="20" x="4" y="2" rx="2"></rect>
-                  <line x1="8" x2="16" y1="6" y2="6"></line>
-                  <line x1="8" x2="16" y1="10" y2="10"></line>
-                  <line x1="8" x2="12" y1="14" y2="14"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'map'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon>
-                  <line x1="9" x2="9" y1="3" y2="18"></line>
-                  <line x1="15" x2="15" y1="6" y2="21"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'report'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                  <polyline points="14 2 14 8 20 8"></polyline>
-                  <line x1="16" x2="8" y1="13" y2="13"></line>
-                  <line x1="16" x2="8" y1="17" y2="17"></line>
-                </svg>
-              </div>
+              <ng-container *ngTemplateOutlet="qaIconTpl; context: { $implicit: qa.icon }"></ng-container>
               <div class="action-tile-label">{{ qa.label }}</div>
             </button>
 
             <a
               *ngIf="!qa.action"
               [routerLink]="qa.link"
+              [queryParams]="qa.queryParams ?? null"
               class="action-tile"
+              [class.full-width]="qa.fullWidth"
             >
-              <div class="action-tile-icon">
-                <svg *ngIf="qa.icon === 'person_add'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="9" cy="7" r="4"></circle>
-                  <line x1="19" x2="19" y1="8" y2="14"></line>
-                  <line x1="22" x2="16" y1="11" y2="11"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'inbox'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline>
-                  <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
-                </svg>
-                <svg *ngIf="qa.icon === 'tag'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M12 2H2v10l9.29 9.29c.94.94 2.48.94 3.42 0l6.58-6.58c.94-.94.94-2.48 0-3.42L12 2Z"></path>
-                  <path d="M7 7h.01"></path>
-                </svg>
-                <svg *ngIf="qa.icon === 'donut'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <circle cx="12" cy="12" r="10"></circle>
-                  <circle cx="12" cy="12" r="4"></circle>
-                </svg>
-                <svg *ngIf="qa.icon === 'sync'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="m17 2 4 4-4 4"></path>
-                  <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
-                  <path d="m7 22-4-4 4-4"></path>
-                  <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
-                </svg>
-                <svg *ngIf="qa.icon === 'tune'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <line x1="21" x2="14" y1="4" y2="4"></line>
-                  <line x1="10" x2="3" y1="4" y2="4"></line>
-                  <line x1="21" x2="12" y1="12" y2="12"></line>
-                  <line x1="8" x2="3" y1="12" y2="12"></line>
-                  <line x1="21" x2="16" y1="20" y2="20"></line>
-                  <line x1="12" x2="3" y1="20" y2="20"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'cash'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect width="20" height="14" x="2" y="5" rx="2"></rect>
-                  <line x1="2" x2="22" y1="10" y2="10"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'work'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <rect width="16" height="20" x="4" y="2" rx="2"></rect>
-                  <line x1="8" x2="16" y1="6" y2="6"></line>
-                  <line x1="8" x2="16" y1="10" y2="10"></line>
-                  <line x1="8" x2="12" y1="14" y2="14"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'map'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"></polygon>
-                  <line x1="9" x2="9" y1="3" y2="18"></line>
-                  <line x1="15" x2="15" y1="6" y2="21"></line>
-                </svg>
-                <svg *ngIf="qa.icon === 'report'" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-                  <polyline points="14 2 14 8 20 8"></polyline>
-                  <line x1="16" x2="8" y1="13" y2="13"></line>
-                  <line x1="16" x2="8" y1="17" y2="17"></line>
-                </svg>
-              </div>
+              <ng-container *ngTemplateOutlet="qaIconTpl; context: { $implicit: qa.icon }"></ng-container>
               <div class="action-tile-label">{{ qa.label }}</div>
             </a>
           </ng-container>
@@ -1292,17 +1356,12 @@ interface QuickAction {
       (close)="workQueueModalOpen.set(false)"
     />
 
-    <tohfa-alert-threshold-modal
-      *ngIf="alertThresholdModalOpen()"
-      (close)="alertThresholdModalOpen.set(false)"
-      (saved)="onThresholdSaved()"
-    />
-
     <tohfa-market-control-modal
       *ngIf="marketControlModalOpen()"
       [mode]="marketControlModalMode()"
       (close)="marketControlModalOpen.set(false)"
       (marketStatusChanged)="onMarketStatusChanged($event)"
+      (scheduleSaved)="onScheduleSaved($event)"
     />
 
     <!-- TOAST NOTIFICATION -->
@@ -1319,11 +1378,18 @@ export class DashboardComponent implements OnInit {
   private readonly router = inject(Router);
 
   readonly workQueueModalOpen = signal(false);
-  readonly alertThresholdModalOpen = signal(false);
   readonly isMarketOpen = signal(true);
   readonly marketControlModalOpen = signal(false);
   readonly marketControlModalMode = signal<MarketModalMode>('schedule_open');
   readonly toastMessage = signal<string | null>(null);
+  readonly dateMenuOpen = signal(false);
+  readonly dateRanges = ['Oct 1 – Oct 31, 2026', 'Last 30 days', 'Last 7 days', 'This Quarter'];
+  readonly selectedDateRange = signal('Oct 1 – Oct 31, 2026');
+
+  selectDateRange(range: string): void {
+    this.selectedDateRange.set(range);
+    this.dateMenuOpen.set(false);
+  }
 
   ngOnInit(): void {
     const path = window.location.pathname;
@@ -1338,19 +1404,21 @@ export class DashboardComponent implements OnInit {
         this.workQueueModalOpen.set(true);
       } else if (params['modal'] === 'alert-thresholds') {
         this.router.navigate(['/alert-thresholds']);
-      } else if (params['modal'] === 'market-schedule') {
+      } else if (params['modal'] === 'market-schedule-open') {
         this.openMarketSchedule('open');
+      } else if (params['modal'] === 'market-schedule-close') {
+        this.openMarketSchedule('close');
+      } else if (params['modal'] === 'market-schedule') {
+        this.openMarketSchedule(this.isMarketOpen() ? 'close' : 'open');
       } else if (params['modal'] === 'market-close') {
         this.onMarketToggleClick();
       }
     });
   }
 
-  handleQuickAction(action?: 'workQueue' | 'alertThresholds'): void {
+  handleQuickAction(action?: 'workQueue'): void {
     if (action === 'workQueue') {
       this.workQueueModalOpen.set(true);
-    } else if (action === 'alertThresholds') {
-      this.router.navigate(['/alert-thresholds']);
     }
   }
 
@@ -1384,20 +1452,30 @@ export class DashboardComponent implements OnInit {
     }, 3000);
   }
 
-  onThresholdSaved(): void {
-    this.toastMessage.set('Alert threshold saved successfully');
+  onScheduleSaved(event: MarketScheduleSavedEvent): void {
+    const repeatLabel = event.repeat === 'One Time' ? 'One Time' : `Repeats ${event.repeat}`;
+    const formatted = `${event.date} · ${event.time} · ${repeatLabel}`;
+    this.schedules.update((items) =>
+      items.map((item) =>
+        item.type === event.type
+          ? { ...item, time: formatted, status: 'Scheduled' }
+          : item,
+      ),
+    );
+    const label = event.type === 'open' ? 'Market Open' : 'Market Close';
+    this.toastMessage.set(`${label} scheduled for ${event.date} at ${event.time}`);
     setTimeout(() => {
       this.toastMessage.set(null);
     }, 3000);
   }
 
   readonly kpis: readonly KpiItem[] = [
-    { label: 'Total Admins', value: '38', sub: '5 roles active', subType: 'ok', icon: 'admin' },
-    { label: 'Total Farmers', value: '260', sub: '248 active', subType: 'ok', icon: 'farmer' },
-    { label: 'Approvals Pending', value: '7', sub: 'Needs Super Admin', subType: 'warn', icon: 'inbox' },
-    { label: 'Active Warehouses', value: '4', sub: 'of 5 zones', subType: 'neutral', icon: 'warehouse' },
-    { label: 'Platform Revenue', value: '₹18.4L', sub: '+9% MoM', subType: 'ok', icon: 'revenue' },
-    { label: 'Open Disputes', value: '5', sub: '2 escalated', subType: 'err', icon: 'dispute' },
+    { label: 'Total Admins', value: '38', sub: '5 roles active', subType: 'ok', iconType: 'neutral', icon: 'admin', link: '/workforce' },
+    { label: 'Total Farmers', value: '260', sub: '248 active', subType: 'ok', iconType: 'neutral', icon: 'farmer', link: '/farmers' },
+    { label: 'Approvals Pending', value: '7', sub: 'Needs Super Admin', subType: 'warn', iconType: 'neutral', icon: 'inbox', link: '/approvals' },
+    { label: 'Active Warehouses', value: '4', sub: 'of 5 zones', subType: 'neutral', iconType: 'info', icon: 'warehouse', link: '/warehouses' },
+    { label: 'Platform Revenue', value: '₹18.4L', sub: '+9% MoM', subType: 'ok', iconType: 'neutral', icon: 'revenue', link: '/payouts' },
+    { label: 'Open Disputes', value: '5', sub: '2 escalated', subType: 'err', iconType: 'err', icon: 'dispute', link: '/finance/returns' },
   ];
 
   readonly approvals: readonly ApprovalItem[] = [
@@ -1454,13 +1532,13 @@ export class DashboardComponent implements OnInit {
   readonly activities: readonly ActivityItem[] = [
     {
       title: 'Farmer payout of ₹14,200 approved · escalated from TOHFA Admin',
-      meta: 'by Demo Super Admin · 10:20 AM',
+      meta: 'by Super Admin · 10:20 AM',
       badge: 'Approved',
       badgeType: 'ok',
       dotColor: '#1E8E5A',
     },
     {
-      title: 'New TOHFA Admin account created · demo.ta02@tohfa.org',
+      title: 'New TOHFA Admin account created · ta02@tohfa.org',
       meta: '09:48 AM',
       badge: 'Created',
       badgeType: 'info',
@@ -1468,7 +1546,7 @@ export class DashboardComponent implements OnInit {
     },
     {
       title: 'Inter-warehouse transfer approved · Ooty Main → Coonoor Sub, 480 kg',
-      meta: 'by Demo Super Admin · 09:20 AM',
+      meta: 'by Super Admin · 09:20 AM',
       badge: 'Approved',
       badgeType: 'ok',
       dotColor: '#1E8E5A',
@@ -1494,20 +1572,27 @@ export class DashboardComponent implements OnInit {
     },
   ];
 
-  readonly schedules: readonly ScheduleItem[] = [
-    { name: 'Auto Opens', time: 'Nov 19, 2026 · 6:00 AM · Repeats Daily', type: 'open', status: 'Scheduled' },
+  readonly schedules = signal<readonly ScheduleItem[]>([
+    { name: 'Auto Opens', time: 'Nov 18, 2026 · 6:00 AM · Repeats Daily', type: 'open', status: 'Scheduled' },
     { name: 'Auto Closes', time: 'Nov 19, 2026 · 9:00 PM · Repeats Daily', type: 'close', status: 'Scheduled' },
-  ];
+  ]);
 
   readonly quickActions: readonly QuickAction[] = [
-    { label: 'Create Staff', icon: 'person_add', link: '/warehouses' },
-    { label: 'Approvals Inbox', icon: 'inbox', link: '/approvals' },
-    { label: 'Set Fair Price', icon: 'tag', link: '/pricing' },
     { label: 'Configure Allocation', icon: 'donut', link: '/allocations' },
-    { label: 'Manage Transfers', icon: 'sync', link: '/inventory' },
-    { label: 'Alert Thresholds', icon: 'tune', link: '/alert-thresholds' },
+    { label: 'Approval Inbox', icon: 'inbox', link: '/approvals' },
+    { label: 'Manage Transfers', icon: 'sync', link: '/transfers' },
     { label: 'Work Queue', icon: 'work', action: 'workQueue' },
-    { label: 'Manage Zones', icon: 'map', link: '/warehouses' },
-    { label: 'Generate Report', icon: 'report', link: '/payouts' },
+    { label: 'Create Staff', icon: 'person_add', link: '/workforce', queryParams: { view: 'create_staff', step: 1 } },
+    { label: 'Alert Thresholds', icon: 'tune', link: '/alert-thresholds' },
+    { label: 'Fair Prices', icon: 'tag', link: '/pricing' },
+    { label: 'Manage Retail Prices', icon: 'cash', link: '/pricing' },
+    { label: 'Add Warehouse', icon: 'warehouse', link: '/warehouses/new' },
+    { label: 'Add Expense', icon: 'add', link: '/finance/expenses/new' },
+    { label: 'Receive Goods', icon: 'goods', link: '/goods-receipts' },
+    { label: 'Purchase Orders', icon: 'list', link: '/purchases' },
+    { label: 'Create Order', icon: 'orders', link: '/fulfilment' },
+    { label: 'Produce list', icon: 'list', link: '/listings' },
+    { label: 'Cash Top-Up', icon: 'cash', link: '/wallet/cash-topup' },
+    { label: 'View Orders', icon: 'orders', link: '/fulfilment', fullWidth: true },
   ];
 }

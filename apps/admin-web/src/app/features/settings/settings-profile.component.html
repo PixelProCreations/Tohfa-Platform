@@ -1,0 +1,4086 @@
+<div class="sp-page">
+  <!-- OVERVIEW SCREEN (SA-M15-S01) -->
+  @if (activeSection() === 'overview') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Settings &amp; Profile</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Dashboard" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Settings &amp; Profile</h1>
+        <p class="sx-head-sub">Manage your account, preferences, security and application settings.</p>
+      </div>
+      <div class="sx-head-actions">
+        <button type="button" class="sp-logout-btn" (click)="requestLogout()">
+          <span class="material-symbols-outlined sp-logout-icon" aria-hidden="true">logout</span>
+          <span>Logout</span>
+          <span class="material-symbols-outlined sp-logout-chevron" aria-hidden="true">chevron_right</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="sp-groups-stack">
+      @for (group of groups; track group.key) {
+        <section class="sp-group-card">
+          <div class="sp-group-head">
+            <span class="material-symbols-outlined sp-group-head-icon" aria-hidden="true">{{ group.icon }}</span>
+            <h2 class="sp-group-title">{{ group.title }}</h2>
+          </div>
+
+          <div class="sp-rows-list">
+            @for (row of group.rows; track row.id) {
+              <button type="button" class="sp-row-btn" (click)="openSection(row.id)">
+                <div class="sp-row-left">
+                  <span class="sp-row-icon-box">
+                    <span class="material-symbols-outlined" aria-hidden="true">{{ row.icon }}</span>
+                  </span>
+                  <div class="sp-row-text">
+                    <span class="sp-row-title">{{ row.title }}</span>
+                    <span class="sp-row-sub">{{ row.subtitle }}</span>
+                  </div>
+                </div>
+                <span class="material-symbols-outlined sp-row-chevron" aria-hidden="true">chevron_right</span>
+              </button>
+            }
+          </div>
+        </section>
+      }
+    </div>
+  }
+
+  <!-- 1. MY PROFILE (SA-M15-S02) -->
+  @if (activeSection() === 'profile') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">My Profile</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">person</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">My Profile</h1>
+        <p class="sx-head-sub">View and manage your account information, role and access.</p>
+      </div>
+    </header>
+
+    <!-- Profile Summary Hero Card -->
+    <div class="sp-profile-summary-card">
+      <div class="sp-profile-summary-left">
+        <div class="sp-avatar-circle-wrap">
+          @if (profileData.photoPreviewUrl) {
+            <img [src]="profileData.photoPreviewUrl" alt="Profile photo" class="sp-avatar-img" />
+          } @else {
+            <span class="sp-avatar-initials">{{ profileInitials(profileData.fullName) }}</span>
+          }
+          <button type="button" class="sp-avatar-cam-btn" title="Edit Profile" (click)="openSection('edit-profile')">
+            <span class="material-symbols-outlined" aria-hidden="true">photo_camera</span>
+          </button>
+        </div>
+
+        <div>
+          <div class="sp-profile-name">{{ profileData.fullName }}</div>
+          <div class="sp-profile-code">{{ profileData.employeeId }}</div>
+        </div>
+      </div>
+
+      <div class="sp-profile-meta-strip">
+        <div class="sp-meta-item">
+          <span class="sp-meta-icon-dot material-symbols-outlined" aria-hidden="true">person</span>
+          <div>
+            <div class="sp-meta-label">Account Status</div>
+            <span class="sp-pill-ok">{{ profileData.status }}</span>
+          </div>
+        </div>
+
+        <div class="sp-meta-divider"></div>
+
+        <div class="sp-meta-item">
+          <span class="sp-meta-icon material-symbols-outlined" aria-hidden="true">groups</span>
+          <div>
+            <div class="sp-meta-label">Active Role</div>
+            <div class="sp-meta-val">{{ profileData.role }}</div>
+          </div>
+        </div>
+
+        <div class="sp-meta-divider"></div>
+
+        <div class="sp-meta-item">
+          <span class="sp-meta-icon material-symbols-outlined" aria-hidden="true">location_on</span>
+          <div>
+            <div class="sp-meta-label">Zone</div>
+            <div class="sp-meta-val">{{ profileData.zone }}</div>
+          </div>
+        </div>
+
+        <div class="sp-meta-divider"></div>
+
+        <div class="sp-meta-item">
+          <span class="sp-meta-icon material-symbols-outlined" aria-hidden="true">calendar_today</span>
+          <div>
+            <div class="sp-meta-label">Account Created</div>
+            <div class="sp-meta-val">{{ profileData.accountCreated }}</div>
+          </div>
+        </div>
+      </div>
+
+      <button type="button" class="sp-btn-outline" (click)="openSection('edit-profile')">
+        <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">edit</span>
+        <span>Edit Profile</span>
+      </button>
+    </div>
+
+    <!-- Personal & Account Information 2-Column Cards -->
+    <div class="sp-two-col">
+      <tohfa-section-card title="Personal Information" icon="person" headerTone="peach">
+        <div class="sp-kv-list">
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Full Name</span>
+            <span class="sp-kv-val">{{ profileData.fullName }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Mobile Number</span>
+            <span class="sp-kv-val">{{ fullMobileDisplay(profileData.countryCode, profileData.mobileLocal) }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Email Address</span>
+            <span class="sp-kv-val">{{ profileData.email }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Language</span>
+            <span class="sp-kv-val">{{ profileData.language }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Employee / User ID</span>
+            <span class="sp-kv-val">{{ profileData.employeeId }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Assigned Zone</span>
+            <span class="sp-kv-val">{{ profileData.zone }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Account Status</span>
+            <span class="sp-pill-ok">{{ profileData.status }}</span>
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <tohfa-section-card title="Account Information" icon="badge" headerTone="peach">
+        <div class="sp-kv-list">
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Account ID</span>
+            <span class="sp-kv-val">{{ profileData.accountId }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Registered Mobile</span>
+            <span class="sp-kv-val">{{ fullMobileDisplay(profileData.registeredCountryCode, profileData.registeredMobileLocal) }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Registered Email</span>
+            <span class="sp-kv-val">{{ profileData.registeredEmail }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Current Role</span>
+            <span class="sp-kv-val">{{ profileData.role }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Last Login</span>
+            <span class="sp-kv-val">{{ profileData.lastLogin }}</span>
+          </div>
+          <div class="sp-kv-row">
+            <span class="sp-kv-label">Last Updated</span>
+            <span class="sp-kv-val">{{ profileData.lastUpdated }}</span>
+          </div>
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <!-- Recent Activity Card -->
+    <tohfa-section-card title="Recent Activity" icon="history" headerTone="peach">
+      <div class="sp-activity-list">
+        @for (act of recentActivities(); track act.title + act.timestamp) {
+          <div class="sp-activity-row">
+            <div class="sp-activity-left">
+              <span class="sp-activity-dot"></span>
+              <span class="sp-activity-title">{{ act.title }}</span>
+            </div>
+            <span class="sp-activity-time">{{ act.timestamp }}</span>
+          </div>
+        }
+      </div>
+    </tohfa-section-card>
+  }
+
+  <!-- 1B. EDIT PROFILE (SA-M15-S03) -->
+  @if (activeSection() === 'edit-profile') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('profile')">My Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Edit Profile</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to My Profile" (click)="openSection('profile')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Edit Profile</h1>
+        <p class="sx-head-sub">Update your personal, account and access information.</p>
+      </div>
+    </header>
+
+    <div class="sp-two-col">
+      <!-- Profile Photo Card -->
+      <tohfa-section-card title="Profile Photo" icon="photo_camera" headerTone="peach">
+        <div class="sp-photo-row">
+          <div class="sp-avatar-circle-wrap">
+            @if (editProfileForm.photoPreviewUrl) {
+              <img [src]="editProfileForm.photoPreviewUrl" alt="Profile preview" class="sp-avatar-img" />
+            } @else {
+              <span class="sp-avatar-initials">{{ profileInitials(editProfileForm.fullName) }}</span>
+            }
+            <label class="sp-avatar-cam-btn" title="Upload photo">
+              <span class="material-symbols-outlined" aria-hidden="true">photo_camera</span>
+              <input type="file" accept="image/png,image/jpeg" hidden (change)="onPhotoSelected($event)" />
+            </label>
+          </div>
+
+          <div class="sp-photo-actions-col">
+            <div class="sp-row-title">Upload Profile Photo</div>
+            <div class="sp-row-sub">JPG, PNG (Max 5 MB)</div>
+            <div class="sp-photo-btn-row">
+              <label class="sp-btn-amber-outline">
+                <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">upload</span>
+                <span>Upload New</span>
+                <input type="file" accept="image/png,image/jpeg" hidden (change)="onPhotoSelected($event)" />
+              </label>
+              <button type="button" class="sp-btn-outline" (click)="removeProfilePhoto()">
+                <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">delete</span>
+                <span>Remove</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <!-- Role & Access Card -->
+      <tohfa-section-card title="Role &amp; Access" icon="groups" headerTone="peach">
+        <div class="sp-form-grid">
+          <div class="sp-field">
+            <label class="sp-label">Current Role <span class="sp-req">*</span></label>
+            <select class="sp-input" [(ngModel)]="editProfileForm.role">
+              <option value="Super Admin">Super Admin</option>
+              <option value="Warehouse Admin">Warehouse Admin</option>
+              <option value="Sub Warehouse Admin">Sub Warehouse Admin</option>
+            </select>
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Assigned Zone <span class="sp-req">*</span></label>
+            <select class="sp-input" [(ngModel)]="editProfileForm.zone">
+              <option value="Nilgiris (All Zones)">Nilgiris (All Zones)</option>
+              <option value="Coonoor Zone">Coonoor Zone</option>
+              <option value="Ooty Zone">Ooty Zone</option>
+              <option value="Kotagiri Zone">Kotagiri Zone</option>
+            </select>
+          </div>
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <div class="sp-two-col">
+      <!-- Personal Information Card -->
+      <tohfa-section-card title="Personal Information" icon="person" headerTone="peach">
+        <div class="sp-form-stack-full">
+          <div class="sp-field">
+            <label class="sp-label">Full Name <span class="sp-req">*</span></label>
+            <input type="text" class="sp-input" [(ngModel)]="editProfileForm.fullName" />
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Mobile Number <span class="sp-req">*</span></label>
+            <div class="sp-phone-split">
+              <select class="sp-input sp-cc-select" [(ngModel)]="editProfileForm.countryCode">
+                <option value="+91">+91</option>
+                <option value="+1">+1</option>
+              </select>
+              <input type="text" class="sp-input" [(ngModel)]="editProfileForm.mobileLocal" />
+            </div>
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Email Address <span class="sp-req">*</span></label>
+            <input type="email" class="sp-input" [(ngModel)]="editProfileForm.email" />
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Language <span class="sp-req">*</span></label>
+            <select class="sp-input" [(ngModel)]="editProfileForm.language">
+              <option value="English">English</option>
+              <option value="Tamil">Tamil</option>
+            </select>
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Employee / User ID <span class="sp-req">*</span></label>
+            <input type="text" class="sp-input sp-input-readonly" [value]="editProfileForm.employeeId" readonly />
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <!-- Account Information Card -->
+      <tohfa-section-card title="Account Information" icon="badge" headerTone="peach">
+        <div class="sp-form-stack-full">
+          <div class="sp-field">
+            <label class="sp-label">Account ID</label>
+            <input type="text" class="sp-input sp-input-readonly" [value]="editProfileForm.accountId" readonly />
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Registered Mobile <span class="sp-req">*</span></label>
+            <div class="sp-phone-split">
+              <select class="sp-input sp-cc-select" [(ngModel)]="editProfileForm.registeredCountryCode">
+                <option value="+91">+91</option>
+                <option value="+1">+1</option>
+              </select>
+              <input type="text" class="sp-input" [(ngModel)]="editProfileForm.registeredMobileLocal" />
+            </div>
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Registered Email <span class="sp-req">*</span></label>
+            <input type="email" class="sp-input" [(ngModel)]="editProfileForm.registeredEmail" />
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Account Status <span class="sp-req">*</span></label>
+            <div class="sp-status-select-wrap">
+              <span class="sp-status-dot" [class.active]="editProfileForm.status === 'Active'"></span>
+              <select class="sp-input sp-status-select" [(ngModel)]="editProfileForm.status">
+                <option value="Active">Active</option>
+                <option value="Inactive">Inactive</option>
+              </select>
+            </div>
+          </div>
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <div class="sp-two-col">
+      <!-- Security Sub-card -->
+      <tohfa-section-card title="Security" icon="shield" headerTone="peach">
+        <div class="sp-pw-toggle-head">
+          <span class="sp-row-title">Change Password</span>
+          <label class="sp-pill-switch">
+            <input type="checkbox" [(ngModel)]="editChangePasswordEnabled" />
+            <span class="sp-pill-slider"></span>
+          </label>
+        </div>
+
+        @if (editChangePasswordEnabled) {
+          <div class="sp-form-stack-full sp-mt-12">
+            <div class="sp-field">
+              <label class="sp-label">New Password <span class="sp-req">*</span></label>
+              <div class="sp-pw-wrap">
+                <input
+                  [type]="showEditNewPw ? 'text' : 'password'"
+                  class="sp-input"
+                  placeholder="Enter new password"
+                  [(ngModel)]="editNewPassword"
+                />
+                <button type="button" class="sp-eye-btn" (click)="showEditNewPw = !showEditNewPw">
+                  <span class="material-symbols-outlined">{{ showEditNewPw ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+              </div>
+            </div>
+            <div class="sp-field">
+              <label class="sp-label">Confirm Password <span class="sp-req">*</span></label>
+              <div class="sp-pw-wrap">
+                <input
+                  [type]="showEditConfirmPw ? 'text' : 'password'"
+                  class="sp-input"
+                  placeholder="Confirm new password"
+                  [(ngModel)]="editConfirmPassword"
+                />
+                <button type="button" class="sp-eye-btn" (click)="showEditConfirmPw = !showEditConfirmPw">
+                  <span class="material-symbols-outlined">{{ showEditConfirmPw ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        }
+      </tohfa-section-card>
+
+      <!-- Additional Details Card -->
+      <tohfa-section-card title="Additional Details" icon="calendar_today" headerTone="peach">
+        <div class="sp-form-stack-full">
+          <div class="sp-field">
+            <label class="sp-label">Account Created</label>
+            <div class="sp-readonly-icon-field">
+              <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+              <span>{{ editProfileForm.accountCreated }}</span>
+            </div>
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Last Login</label>
+            <div class="sp-readonly-icon-field">
+              <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+              <span>{{ editProfileForm.lastLogin }}</span>
+            </div>
+          </div>
+          <div class="sp-field">
+            <label class="sp-label">Last Updated</label>
+            <div class="sp-readonly-icon-field">
+              <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+              <span>{{ editProfileForm.lastUpdated }}</span>
+            </div>
+          </div>
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <!-- Bottom Sticky Peach Footer -->
+    <div class="sp-edit-footer-bar">
+      <button type="button" class="sp-btn-outline" (click)="openSection('profile')">Cancel</button>
+      <button type="button" class="sp-btn-primary" (click)="saveEditProfile()">
+        <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">check</span>
+        <span>Save Changes</span>
+      </button>
+    </div>
+  }
+
+  <!-- 2. NOTIFICATION SETTINGS (SA-M15-S04) -->
+  @if (activeSection() === 'notifications') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Notification Settings</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">notifications</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Notification Settings (Super Admin)</h1>
+        <p class="sx-head-sub">Manage and customize platform-wide notifications across all modules, zones and user roles.</p>
+      </div>
+      <div class="sx-head-actions">
+        <span class="sp-scope-pill">
+          <span class="material-symbols-outlined" aria-hidden="true">shield_person</span>
+          <span>Scope: <strong>Platform-wide</strong> (All Zones, Warehouses &amp; Roles)</span>
+        </span>
+      </div>
+    </header>
+
+    <!-- Master Switch Banner -->
+    <div class="sp-master-notif-bar">
+      <div class="sp-hero-left">
+        <span class="sp-hero-badge sp-badge-sm">
+          <span class="material-symbols-outlined" aria-hidden="true">smartphone</span>
+        </span>
+        <div>
+          <div class="sp-row-title">Receive In-App Notifications</div>
+          <div class="sp-row-sub">Master switch to enable/disable all in-app notifications for the platform.</div>
+        </div>
+      </div>
+      <label class="sp-pill-switch">
+        <input type="checkbox" [(ngModel)]="notifPrefs.masterInApp" />
+        <span class="sp-pill-slider"></span>
+      </label>
+    </div>
+
+    <!-- 2x3 Super Admin Notification Groups -->
+    <div class="sp-two-col">
+      <!-- 1. User & Access Notifications -->
+      <div class="sp-notif-card">
+        <div class="sp-notif-card-head">
+          <span class="sp-notif-icon-soft">
+            <span class="material-symbols-outlined" aria-hidden="true">group</span>
+          </span>
+          <div>
+            <div class="sp-row-title">User &amp; Access Notifications</div>
+            <div class="sp-row-sub">Updates related to users, roles and access management.</div>
+          </div>
+        </div>
+        <div class="sp-notif-card-body">
+          <label class="sp-notif-item">
+            <span>New User / Staff Created</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.newUserCreated" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Role &amp; Permission Changes</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.rolePermissionChanges" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>User Activation / Deactivation</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.userActivationChange" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Login &amp; Security Alerts <span class="sp-muted-inline">(Failed Login, Unusual Activity)</span></span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.loginSecurityAlerts" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 2. Approvals & Applications -->
+      <div class="sp-notif-card">
+        <div class="sp-notif-card-head">
+          <span class="sp-notif-icon-soft">
+            <span class="material-symbols-outlined" aria-hidden="true">person</span>
+          </span>
+          <div>
+            <div class="sp-row-title">Approvals &amp; Applications</div>
+            <div class="sp-row-sub">Notifications for approvals and key requests across the platform.</div>
+          </div>
+        </div>
+        <div class="sp-notif-card-body">
+          <label class="sp-notif-item">
+            <span>New Farmer Applications</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.newFarmerApplications" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Farmer Activation / Rejection</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.farmerActivationRejection" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Staff / Warehouse Requests <span class="sp-muted-inline">(Create, Update, Deactivate)</span></span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.staffWarehouseRequests" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Other Approval Requests</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.otherApprovalRequests" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 3. Warehouse & Inventory (Platform-level) -->
+      <div class="sp-notif-card">
+        <div class="sp-notif-card-head">
+          <span class="sp-notif-icon-soft">
+            <span class="material-symbols-outlined" aria-hidden="true">inventory_2</span>
+          </span>
+          <div>
+            <div class="sp-row-title">Warehouse &amp; Inventory (Platform-level)</div>
+            <div class="sp-row-sub">Key updates from all warehouses and inventory operations.</div>
+          </div>
+        </div>
+        <div class="sp-notif-card-body">
+          <label class="sp-notif-item">
+            <span>Low Stock / Stock Alerts <span class="sp-muted-inline">(All Warehouses)</span></span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.lowStockAlerts" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Inter-Stock Transfer Requests</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.interStockTransfers" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Warehouse Operations Updates</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.warehouseOperationsUpdates" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Inventory Exception / Mismatch Alerts</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.inventoryExceptions" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 4. Orders & Sales (Platform-level) -->
+      <div class="sp-notif-card">
+        <div class="sp-notif-card-head">
+          <span class="sp-notif-icon-soft">
+            <span class="material-symbols-outlined" aria-hidden="true">shopping_cart</span>
+          </span>
+          <div>
+            <div class="sp-row-title">Orders &amp; Sales (Platform-level)</div>
+            <div class="sp-row-sub">Order and sales updates across all sales channels.</div>
+          </div>
+        </div>
+        <div class="sp-notif-card-body">
+          <label class="sp-notif-item">
+            <span>New Customer Orders</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.newCustomerOrders" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Order Status Updates <span class="sp-muted-inline">(Confirmed, Dispatched, Delivered)</span></span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.orderStatusUpdates" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Returns &amp; Refund Requests</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.returnsRefundRequests" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>B2B / HORECA Order Alerts</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.b2bHorecaAlerts" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 5. Payments & Finance -->
+      <div class="sp-notif-card">
+        <div class="sp-notif-card-head">
+          <span class="sp-notif-icon-soft">
+            <span class="material-symbols-outlined" aria-hidden="true">currency_rupee</span>
+          </span>
+          <div>
+            <div class="sp-row-title">Payments &amp; Finance</div>
+            <div class="sp-row-sub">Platform-wide financial and payout notifications.</div>
+          </div>
+        </div>
+        <div class="sp-notif-card-body">
+          <label class="sp-notif-item">
+            <span>Farmer Payout Processed</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.farmerPayoutProcessed" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Wallet Top-Up / Payment Alerts</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.walletTopUpAlerts" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Invoice / GST Generation</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.invoiceGstGeneration" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Payment Failures / Exceptions</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.paymentFailures" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+
+      <!-- 6. System & Platform -->
+      <div class="sp-notif-card">
+        <div class="sp-notif-card-head">
+          <span class="sp-notif-icon-soft">
+            <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+          </span>
+          <div>
+            <div class="sp-row-title">System &amp; Platform</div>
+            <div class="sp-row-sub">Important system, operations and platform updates.</div>
+          </div>
+        </div>
+        <div class="sp-notif-card-body">
+          <label class="sp-notif-item">
+            <span>System Announcements</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.systemAnnouncements" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Maintenance &amp; Downtime Alerts</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.maintenanceDowntimeAlerts" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Policy / Configuration Changes</span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.policyConfigChanges" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+          <label class="sp-notif-item">
+            <span>Security Alerts <span class="sp-muted-inline">(Critical Activities)</span></span>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [disabled]="!notifPrefs.masterInApp" [(ngModel)]="notifPrefs.securityAlerts" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </div>
+      </div>
+    </div>
+
+    <div class="sp-actions-end">
+      <button type="button" class="sp-btn-outline" (click)="resetNotificationPrefs()">
+        <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">refresh</span>
+        <span>Reset to Default</span>
+      </button>
+      <button type="button" class="sp-btn-primary" (click)="saveNotificationPrefs()">
+        <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">save</span>
+        <span>Save Preferences</span>
+      </button>
+    </div>
+  }
+
+  <!-- 5. SECURITY (SA-M15-S05) -->
+  @if (activeSection() === 'security' || activeSection() === 'change-password') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Security</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">shield</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Security</h1>
+        <p class="sx-head-sub">Manage your account security, login methods, and access monitoring.</p>
+      </div>
+    </header>
+
+    <!-- Password Banner Link Row -->
+    <button type="button" class="sp-security-pw-card" (click)="openChangePasswordModal()">
+      <div class="sp-row-left">
+        <span class="sp-row-icon-box">
+          <span class="material-symbols-outlined" aria-hidden="true">password</span>
+        </span>
+        <div class="sp-row-text">
+          <span class="sp-row-title">Password</span>
+          <span class="sp-row-sub">Last changed on {{ passwordLastChanged }}</span>
+        </div>
+      </div>
+      <span class="material-symbols-outlined sp-row-chevron" aria-hidden="true">chevron_right</span>
+    </button>
+
+    <!-- Login Security & Security Alerts 2-Column Grid -->
+    <div class="sp-two-col">
+      <tohfa-section-card title="Login Security" icon="login" headerTone="white">
+        <div class="sp-sec-rows">
+          <div class="sp-sec-row">
+            <div class="sp-row-left">
+              <span class="sp-row-icon-box">
+                <span class="material-symbols-outlined" aria-hidden="true">lock</span>
+              </span>
+              <span class="sp-row-title">Login with Password</span>
+            </div>
+            <span class="sp-pill-ok">✓ Enabled</span>
+          </div>
+
+          <div class="sp-sec-row">
+            <div class="sp-row-left">
+              <span class="sp-row-icon-box">
+                <span class="material-symbols-outlined" aria-hidden="true">smartphone</span>
+              </span>
+              <span class="sp-row-title">Login with OTP</span>
+            </div>
+            <span class="sp-pill-ok">✓ Available</span>
+          </div>
+
+          <div class="sp-sec-row">
+            <div class="sp-row-left">
+              <span class="sp-row-icon-box">
+                <span class="material-symbols-outlined" aria-hidden="true">computer</span>
+              </span>
+              <span class="sp-row-title">Trusted Device</span>
+            </div>
+            <span class="sp-pill-ok">✓ Enabled</span>
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <tohfa-section-card title="Security Alerts" icon="security" headerTone="white">
+        <div class="sp-sec-rows">
+          <div class="sp-sec-row">
+            <div class="sp-row-left">
+              <span class="sp-row-icon-box">
+                <span class="material-symbols-outlined" aria-hidden="true">history</span>
+              </span>
+              <span class="sp-row-title">Recent Login Activity</span>
+            </div>
+            <button type="button" class="sp-view-pill-btn" (click)="openSection('sessions')">
+              <span>View</span>
+              <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+
+          <div class="sp-sec-row">
+            <div class="sp-row-left">
+              <span class="sp-row-icon-box">
+                <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+              </span>
+              <span class="sp-row-title">Session History</span>
+            </div>
+            <button type="button" class="sp-view-pill-btn" (click)="openSection('sessions')">
+              <span>View</span>
+              <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+            </button>
+          </div>
+        </div>
+      </tohfa-section-card>
+    </div>
+  }
+
+  <!-- REMAINING SUB-VIEWS (Payment Methods, Sessions) -->
+  @if (activeSection() === 'payment-methods' || activeSection() === 'sessions') {
+    @if (currentRowMeta(); as meta) {
+      <nav class="sx-crumbs" aria-label="Breadcrumb">
+        <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+          <span class="material-symbols-outlined" aria-hidden="true">home</span>
+          <span>Dashboard</span>
+        </button>
+        <span class="sx-crumb-sep" aria-hidden="true">/</span>
+        <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+        <span class="sx-crumb-sep" aria-hidden="true">/</span>
+        <span class="sx-crumb-current" aria-current="page">{{ meta.title }}</span>
+      </nav>
+
+      <header class="sx-head">
+        <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+          <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+        </button>
+        <span class="sx-head-badge">
+          <span class="material-symbols-outlined" aria-hidden="true">{{ meta.icon }}</span>
+        </span>
+        <div class="sx-head-text">
+          <h1 class="sx-head-title">{{ meta.title }}</h1>
+          <p class="sx-head-sub">{{ meta.subtitle }}</p>
+        </div>
+      </header>
+
+      @if (activeSection() === 'payment-methods') {
+        <tohfa-section-card
+          title="Saved Payment &amp; Payout Methods"
+          icon="credit_card"
+          headerTone="peach"
+          actionLabel="Platform Payment Config"
+          (actionClick)="openPlatformPaymentMethods()"
+        >
+          <div class="sp-item-stack">
+            @for (pm of paymentMethods(); track pm.id) {
+              <div class="sp-list-item-card">
+                <div>
+                  <div class="sp-item-title-row">
+                    <span class="sp-row-title">{{ pm.label }}</span>
+                    @if (pm.isDefault) {
+                      <span class="sp-pill-ok">Default</span>
+                    }
+                  </div>
+                  <div class="sp-row-sub">{{ pm.type }} · {{ pm.detail }}</div>
+                </div>
+                @if (!pm.isDefault) {
+                  <button type="button" class="sp-btn-outline" (click)="setDefaultPaymentMethod(pm.id)">
+                    Set Default
+                  </button>
+                }
+              </div>
+            }
+          </div>
+
+          <div class="sp-sub-divider"></div>
+          <h3 class="sp-sub-heading">Add Payment / Payout Method</h3>
+          <div class="sp-form-grid">
+            <div class="sp-field">
+              <label class="sp-label">Method Label</label>
+              <input type="text" class="sp-input" placeholder="e.g. Hub Settlement UPI" [(ngModel)]="newPaymentLabel" />
+            </div>
+            <div class="sp-field">
+              <label class="sp-label">Account / UPI Detail</label>
+              <input type="text" class="sp-input" placeholder="e.g. hub@okaxis" [(ngModel)]="newPaymentDetail" />
+            </div>
+          </div>
+          <div class="sp-actions-between">
+            <div class="sp-inline-note">Settlement cycle: <strong>{{ autoPayoutSchedule }}</strong></div>
+            <button type="button" class="sp-btn-primary" (click)="addPaymentMethod()">Add Method</button>
+          </div>
+        </tohfa-section-card>
+      }
+
+      @if (activeSection() === 'sessions') {
+        <tohfa-section-card title="Active Sessions &amp; Login History" icon="dvr" headerTone="peach">
+          <div class="sp-item-stack">
+            @for (ses of sessions(); track ses.id) {
+              <div class="sp-list-item-card">
+                <div>
+                  <div class="sp-item-title-row">
+                    <span class="sp-row-title">{{ ses.device }}</span>
+                    @if (ses.current) {
+                      <span class="sp-pill-ok">Current Session</span>
+                    }
+                  </div>
+                  <div class="sp-row-sub">{{ ses.location }} · IP {{ ses.ip }} · {{ ses.lastActive }}</div>
+                </div>
+                @if (!ses.current) {
+                  <button type="button" class="sp-btn-outline" (click)="revokeSession(ses.id)">Revoke</button>
+                }
+              </div>
+            }
+          </div>
+          <div class="sp-actions-between sp-mt-14">
+            <button type="button" class="sp-btn-outline" (click)="openSection('security')">Back to Security</button>
+            <button type="button" class="sp-btn-danger-outline" (click)="revokeAllOtherSessions()">
+              End All Other Sessions
+            </button>
+          </div>
+        </tohfa-section-card>
+      }
+    }
+  }
+
+  <!-- SA-M15-S31: About TOHFA -->
+  @if (activeSection() === 'about') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>{{ aboutCopy.crumbDashboard }}</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">{{ aboutCopy.crumbSettings }}</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">{{ aboutCopy.title }}</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" [attr.aria-label]="aboutCopy.backLabel" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge ab-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">info</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">{{ aboutCopy.title }}</h1>
+        <p class="sx-head-sub">{{ aboutCopy.subtitle }}</p>
+      </div>
+    </header>
+
+    <div class="ab-grid">
+      <div class="ab-col">
+        <section class="sx-card ab-brand-card" [attr.aria-label]="aboutCopy.orgName">
+          <div class="ab-brand">
+            <svg class="ab-brand-mark" viewBox="0 0 64 64" aria-hidden="true" focusable="false">
+              <path class="ab-mark-shield" d="M32 3 56 12v18c0 15-10.5 26-24 31C18.5 56 8 45 8 30V12Z" />
+              <path class="ab-mark-inner" d="M32 9 50 16v14c0 11.5-7.8 20.4-18 24.6C21.8 50.4 14 41.5 14 30V16Z" />
+              <path class="ab-mark-stem" d="M32 52V30" />
+              <path class="ab-mark-leaf-a" d="M31 34C20 35 13 28 12 18c11-1 19 5 19 16Z" />
+              <path class="ab-mark-leaf-b" d="M33 31c0-11 7-17 18-17-1 10-7 17-18 17Z" />
+            </svg>
+            <div class="ab-wordmark">
+              <span class="ab-wordmark-name">{{ aboutCopy.brandWordmark }}</span>
+              <span class="ab-wordmark-tag">{{ aboutCopy.brandTagline1 }}</span>
+              <span class="ab-wordmark-tag">{{ aboutCopy.brandTagline2 }}</span>
+            </div>
+          </div>
+          <p class="ab-org-name">{{ aboutCopy.orgName }}</p>
+        </section>
+
+        <section class="sx-card ab-card" aria-labelledby="ab-app-info-title">
+          <h2 class="ab-card-head" id="ab-app-info-title">
+            <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+            {{ aboutCopy.appInfoTitle }}
+          </h2>
+          <dl class="ab-info-grid">
+            @for (row of aboutInfoRows(); track row.label) {
+              <div class="ab-info-cell">
+                <dt class="ab-info-label">{{ row.label }}</dt>
+                <dd class="ab-info-value">{{ row.value }}</dd>
+              </div>
+            }
+          </dl>
+        </section>
+      </div>
+
+      <section class="sx-card ab-card ab-legal-card" aria-labelledby="ab-legal-title">
+        <h2 class="ab-card-head" id="ab-legal-title">
+          <span class="material-symbols-outlined" aria-hidden="true">description</span>
+          {{ aboutCopy.legalTitle }}
+        </h2>
+        <ul class="ab-legal-list">
+          @for (link of legalLinks; track link.doc) {
+            <li>
+              <button type="button" class="ab-legal-row" aria-haspopup="dialog" (click)="openLegalDoc(link.doc, $event)">
+                <span class="ab-legal-icon">
+                  <span class="material-symbols-outlined" aria-hidden="true">{{ link.icon }}</span>
+                </span>
+                <span class="ab-legal-label">{{ link.label }}</span>
+                <span class="material-symbols-outlined ab-legal-chevron" aria-hidden="true">chevron_right</span>
+              </button>
+            </li>
+          }
+        </ul>
+      </section>
+    </div>
+  }
+
+  <!-- SA-M15-S32 Privacy Policy / SA-M15-S33 Terms & Conditions -->
+  @if (sectionedLegalDoc(); as doc) {
+    <div class="sp-modal-backdrop" (click)="closeLegalDoc()">
+      <div
+        #legalDialog
+        class="lg-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lg-title"
+        aria-describedby="lg-subtitle"
+        tabindex="-1"
+        (click)="$event.stopPropagation()"
+        (keydown)="trapDialogFocus($event, legalDialog)"
+      >
+        <header class="lg-head">
+          <span class="lg-head-icon">
+            <span class="material-symbols-outlined" aria-hidden="true">{{ doc.icon }}</span>
+          </span>
+          <div class="lg-head-text">
+            <h2 class="lg-title" id="lg-title">{{ doc.title }}</h2>
+            <p class="lg-subtitle" id="lg-subtitle">{{ doc.subtitle }}</p>
+          </div>
+          <button type="button" class="sx-dialog-close lg-close" [attr.aria-label]="aboutCopy.closeDialog" (click)="closeLegalDoc()">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </header>
+
+        <div class="lg-body">
+          <div class="lg-nav" role="tablist" aria-orientation="vertical" [attr.aria-label]="aboutCopy.sectionsNavLabel">
+            @for (section of doc.sections; track section.id; let i = $index) {
+              <button
+                type="button"
+                role="tab"
+                class="lg-nav-item"
+                [id]="'legal-tab-' + i"
+                [class.active]="i === legalSectionIndex()"
+                [attr.aria-selected]="i === legalSectionIndex()"
+                aria-controls="legal-panel"
+                [attr.tabindex]="i === legalSectionIndex() ? 0 : -1"
+                (click)="selectLegalSection(i)"
+                (keydown)="onLegalTabKeydown($event, legalDialog)"
+              >
+                <span class="material-symbols-outlined lg-nav-icon" aria-hidden="true">{{ section.icon }}</span>
+                <span class="lg-nav-label">{{ section.navLabel }}</span>
+                <span class="material-symbols-outlined lg-nav-chevron" aria-hidden="true">chevron_right</span>
+              </button>
+            }
+          </div>
+
+          @if (activeLegalSection(); as section) {
+            <div
+              #legalBody
+              class="lg-content"
+              id="legal-panel"
+              role="tabpanel"
+              tabindex="0"
+              [attr.aria-labelledby]="'legal-tab-' + legalSectionIndex()"
+            >
+              <div class="lg-content-head">
+                <h3 class="lg-section-title">{{ section.title }}</h3>
+                <span class="lg-updated">
+                  <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+                  {{ aboutCopy.lastUpdatedPrefix }} {{ doc.lastUpdated }}
+                </span>
+              </div>
+
+              @for (para of section.intro; track $index) {
+                <p class="lg-para">{{ para }}</p>
+              }
+
+              @if (section.inShort) {
+                <div class="lg-callout lg-callout-amber">
+                  <span class="material-symbols-outlined" aria-hidden="true">info</span>
+                  <p><strong>{{ aboutCopy.inShortLabel }}</strong> {{ section.inShort }}</p>
+                </div>
+              }
+
+              @for (block of section.blocks; track block.heading) {
+                <h4 class="lg-block-title">{{ block.heading }}</h4>
+                @for (para of block.paragraphs ?? []; track $index) {
+                  <p class="lg-para">{{ para }}</p>
+                }
+                @if (block.checklist?.length) {
+                  <ul class="lg-checklist">
+                    @for (item of block.checklist; track $index) {
+                      <li>
+                        <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+                        <span>{{ item }}</span>
+                      </li>
+                    }
+                  </ul>
+                }
+              }
+
+              @if (doc.note; as note) {
+                <div class="lg-callout lg-callout-info">
+                  <span class="material-symbols-outlined" aria-hidden="true">info</span>
+                  <p>
+                    <strong>{{ aboutCopy.noteLabel }}</strong> {{ note.before }}@if (note.link; as link) {<button type="button" class="lg-inline-link" (click)="openLegalDoc(link.doc)">{{ link.label }}</button>}{{ note.after }}
+                  </p>
+                </div>
+              }
+            </div>
+          }
+        </div>
+
+        <footer class="lg-foot">
+          <button type="button" class="sx-btn sx-btn-primary lg-close-btn" (click)="closeLegalDoc()">{{ aboutCopy.close }}</button>
+        </footer>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S34: Open Source Licenses -->
+  @if (legalDoc() === 'licenses') {
+    <div class="sp-modal-backdrop" (click)="closeLegalDoc()">
+      <div
+        #legalDialog
+        class="lg-dialog lg-dialog-wide"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="lg-title"
+        aria-describedby="lg-subtitle"
+        tabindex="-1"
+        (click)="$event.stopPropagation()"
+        (keydown)="trapDialogFocus($event, legalDialog)"
+      >
+        <header class="lg-head">
+          <span class="lg-head-icon">
+            <span class="material-symbols-outlined" aria-hidden="true">{{ licensesDoc.icon }}</span>
+          </span>
+          <div class="lg-head-text">
+            <h2 class="lg-title" id="lg-title">{{ licensesDoc.title }}</h2>
+            <p class="lg-subtitle" id="lg-subtitle">{{ licensesDoc.subtitle }}</p>
+          </div>
+          <button type="button" class="sx-dialog-close lg-close" [attr.aria-label]="aboutCopy.closeDialog" (click)="closeLegalDoc()">
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </header>
+
+        <div class="lg-licenses-body" tabindex="0">
+          <div class="lg-table-wrap">
+            <table class="lg-table">
+              <caption class="lg-sr-only">{{ aboutCopy.licensesTableCaption }}</caption>
+              <thead>
+                <tr>
+                  <th scope="col" class="lg-col-index">{{ aboutCopy.colIndex }}</th>
+                  <th scope="col">{{ aboutCopy.colLibrary }}</th>
+                  <th scope="col">{{ aboutCopy.colVersion }}</th>
+                  <th scope="col">{{ aboutCopy.colLicense }}</th>
+                  <th scope="col">{{ aboutCopy.colDescription }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                @for (row of licensesDoc.rows; track row.library; let i = $index) {
+                  <tr>
+                    <td class="lg-col-index">{{ i + 1 }}</td>
+                    <td>{{ row.library }}</td>
+                    <td>{{ row.version }}</td>
+                    <td><span class="lg-license-pill">{{ row.license }}</span></td>
+                    <td class="lg-col-desc">{{ row.description }}</td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+
+          <div class="lg-callout lg-callout-info lg-callout-stacked">
+            <span class="material-symbols-outlined" aria-hidden="true">info</span>
+            <p><strong>{{ aboutCopy.noteLabel }}</strong><br />{{ licensesDoc.note.before }}</p>
+          </div>
+        </div>
+
+        <footer class="lg-foot">
+          <button type="button" class="sx-btn sx-btn-primary lg-close-btn" (click)="closeLegalDoc()">{{ aboutCopy.close }}</button>
+        </footer>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S21: Bank Account Management -->
+  @if (activeSection() === 'bank-accounts') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Bank Account Management</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Bank Account Management</h1>
+        <p class="sx-head-sub">Manage bank accounts used for payouts, settlements and platform transactions.</p>
+      </div>
+    </header>
+
+    <div class="sx-stat-grid sx-stat-grid-3">
+      <div class="sx-stat sx-stat-amber">
+        <span class="sx-stat-icon"><span class="material-symbols-outlined" aria-hidden="true">layers</span></span>
+        <div>
+          <div class="sx-stat-label">Total Accounts</div>
+          <div class="sx-stat-value">{{ bankAccounts().length }}</div>
+        </div>
+      </div>
+      <div class="sx-stat sx-stat-ok">
+        <span class="sx-stat-icon"><span class="material-symbols-outlined" aria-hidden="true">verified</span></span>
+        <div>
+          <div class="sx-stat-label">Verified Accounts</div>
+          <div class="sx-stat-value">{{ verifiedBanksCount() }}</div>
+        </div>
+      </div>
+      <div class="sx-stat sx-stat-warn">
+        <span class="sx-stat-icon"><span class="material-symbols-outlined" aria-hidden="true">schedule</span></span>
+        <div>
+          <div class="sx-stat-label">Pending Verification</div>
+          <div class="sx-stat-value">{{ pendingBanksCount() }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sx-strip">TOHFA Bank Accounts</div>
+
+    <div class="sx-card sx-card-flush">
+      <div class="sx-table-wrap">
+        <table class="sx-table">
+          <thead>
+            <tr>
+              <th>Bank Name</th>
+              <th>Account Holder</th>
+              <th>IFSC Code</th>
+              <th>Account Type</th>
+              <th>Status</th>
+              <th class="sx-th-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (ba of bankAccounts(); track ba.id) {
+              <tr>
+                <td>
+                  <div class="sx-cell-main">
+                    <span class="sx-icon-chip"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
+                    <div>
+                      <div class="sx-cell-title">{{ ba.bankName }}</div>
+                      <div class="sx-cell-sub">A/C No: {{ ba.accountMasked }}</div>
+                    </div>
+                  </div>
+                </td>
+                <td>{{ ba.holderName }}</td>
+                <td>{{ ba.ifsc }}</td>
+                <td>{{ ba.accountType }}</td>
+                <td>
+                  @if (ba.isPrimary) {
+                    <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>Primary Account</span>
+                  } @else if (ba.status === 'Verified') {
+                    <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>Verified</span>
+                  } @else {
+                    <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending Verification</span>
+                  }
+                </td>
+                <td class="sx-td-end">
+                  <div class="sx-row-actions">
+                    <button type="button" class="sx-icon-btn" [attr.aria-label]="'View ' + ba.bankName" (click)="openBankDetails(ba)">
+                      <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+                    </button>
+                    <div class="sx-menu-anchor">
+                      <button
+                        type="button"
+                        class="sx-icon-btn"
+                        aria-haspopup="menu"
+                        [attr.aria-expanded]="activeBankMenuId() === ba.id"
+                        [attr.aria-label]="'More actions for ' + ba.bankName"
+                        (click)="toggleBankMenu(ba.id, $event)"
+                      >
+                        <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                      </button>
+                      @if (activeBankMenuId() === ba.id) {
+                        <div class="sx-menu" role="menu" (click)="$event.stopPropagation()">
+                          <button type="button" role="menuitem" class="sx-menu-item" (click)="openBankDetails(ba)">
+                            <span class="material-symbols-outlined" aria-hidden="true">visibility</span>View Details
+                          </button>
+                          <button type="button" role="menuitem" class="sx-menu-item" (click)="openEditBankPage(ba)">
+                            <span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit Account
+                          </button>
+                          @if (!ba.isPrimary) {
+                            <button type="button" role="menuitem" class="sx-menu-item" [disabled]="ba.status !== 'Verified'" (click)="openMakePrimaryModal(ba)">
+                              <span class="material-symbols-outlined" aria-hidden="true">star</span>Set as Primary
+                            </button>
+                          }
+                          <button type="button" role="menuitem" class="sx-menu-item sx-menu-item-danger" (click)="openRemoveBankModal(ba)">
+                            <span class="material-symbols-outlined" aria-hidden="true">delete</span>Remove Account
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </div>
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="sx-empty">No bank accounts added yet.</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <button type="button" class="sx-dashed-btn" (click)="openAddBankPage()">
+      <span class="material-symbols-outlined" aria-hidden="true">add</span>
+      <span>Add Bank Account</span>
+    </button>
+  }
+
+  <!-- SA-M15-S22/S23: Add / Edit Bank Account -->
+  @if (activeSection() === 'add-bank-account' || activeSection() === 'edit-bank-account') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('bank-accounts')">Bank Account Management</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">{{ activeSection() === 'edit-bank-account' ? 'Edit Bank Account' : 'Add Bank Account' }}</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Bank Account Management" (click)="openSection('bank-accounts')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">{{ activeSection() === 'edit-bank-account' ? 'edit' : 'add_card' }}</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">{{ activeSection() === 'edit-bank-account' ? 'Edit Bank Account' : 'Add Bank Account' }}</h1>
+        <p class="sx-head-sub">Enter the account details exactly as they appear on the bank records.</p>
+      </div>
+    </header>
+
+    <div class="sx-card">
+      <div class="sx-form-grid">
+        <label class="sx-field">
+          <span class="sx-label">Bank Name <span class="sx-req">*</span></span>
+          <input type="text" class="sx-input" [(ngModel)]="bankForm.bankName" placeholder="e.g. HDFC Bank" />
+        </label>
+        <label class="sx-field">
+          <span class="sx-label">Account Holder Name <span class="sx-req">*</span></span>
+          <input type="text" class="sx-input" [(ngModel)]="bankForm.holderName" placeholder="As per bank records" />
+        </label>
+        <label class="sx-field">
+          <span class="sx-label">Account Number <span class="sx-req">*</span></span>
+          <input type="text" inputmode="numeric" class="sx-input" [(ngModel)]="bankForm.accountNumber" />
+        </label>
+        <label class="sx-field">
+          <span class="sx-label">Confirm Account Number <span class="sx-req">*</span></span>
+          <input type="text" inputmode="numeric" class="sx-input" [(ngModel)]="bankForm.confirmAccountNumber" />
+        </label>
+        <div class="sx-field">
+          <label class="sx-label" for="sx-ifsc">IFSC Code <span class="sx-req">*</span></label>
+          <div class="sx-input-row">
+            <input id="sx-ifsc" type="text" class="sx-input" [(ngModel)]="bankForm.ifsc" placeholder="e.g. HDFC0000234" />
+            <button type="button" class="sx-btn sx-btn-outline" (click)="findIfscCode()">Find IFSC</button>
+          </div>
+        </div>
+        <label class="sx-field">
+          <span class="sx-label">Branch</span>
+          <input type="text" class="sx-input" [(ngModel)]="bankForm.branch" />
+        </label>
+        <label class="sx-field">
+          <span class="sx-label">Account Type <span class="sx-req">*</span></span>
+          <select class="sx-input" [(ngModel)]="bankForm.accountType">
+            <option value="Savings Account">Savings Account</option>
+            <option value="Current Account">Current Account</option>
+          </select>
+        </label>
+      </div>
+    </div>
+
+    <div class="sx-footer">
+      <button type="button" class="sx-btn sx-btn-outline" (click)="cancelBankForm()">Cancel</button>
+      <button type="button" class="sx-btn sx-btn-primary" (click)="saveBankAccount()">
+        {{ activeSection() === 'edit-bank-account' ? 'Save Changes' : 'Add Bank Account' }}
+      </button>
+    </div>
+  }
+
+  <!-- SA-M15-S24: Bank Account Details -->
+  @if (activeSection() === 'bank-details') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('bank-accounts')">Bank Account Management</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Account Details</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Bank Account Management" (click)="openSection('bank-accounts')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">account_balance</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Bank Account Details</h1>
+        <p class="sx-head-sub">Review the account, its verification state and how it is used for settlements.</p>
+      </div>
+    </header>
+
+    @if (selectedBank(); as bank) {
+      <div class="sx-card">
+        <div class="sx-detail-top">
+          <div class="sx-cell-main">
+            <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
+            <div>
+              <div class="sx-detail-name">{{ bank.bankName }}</div>
+              <div class="sx-cell-sub">{{ bank.holderName }}</div>
+            </div>
+          </div>
+          <div class="sx-pill-row">
+            @if (bank.isPrimary) {
+              <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">star</span>Primary Account</span>
+            }
+            @if (bank.status === 'Verified') {
+              <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>Verified</span>
+            } @else {
+              <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending Verification</span>
+            }
+          </div>
+        </div>
+
+        <dl class="sx-detail-grid">
+          <div>
+            <dt>Account Number</dt>
+            <dd class="sx-detail-inline">
+              {{ revealAccountNumber ? bank.accountNumberFull : bank.accountMasked }}
+              <button type="button" class="sx-icon-btn" [attr.aria-label]="revealAccountNumber ? 'Hide account number' : 'Show account number'" (click)="revealAccountNumber = !revealAccountNumber">
+                <span class="material-symbols-outlined" aria-hidden="true">{{ revealAccountNumber ? 'visibility_off' : 'visibility' }}</span>
+              </button>
+            </dd>
+          </div>
+          <div><dt>IFSC Code</dt><dd>{{ bank.ifsc }}</dd></div>
+          <div><dt>Branch</dt><dd>{{ bank.branch }}</dd></div>
+          <div><dt>Account Type</dt><dd>{{ bank.accountType }}</dd></div>
+          <div><dt>Added On</dt><dd>{{ bank.addedOn }}</dd></div>
+          <div><dt>Verified On</dt><dd>{{ bank.verifiedOn }}</dd></div>
+        </dl>
+      </div>
+
+      <div class="sx-footer">
+        <button type="button" class="sx-btn sx-btn-danger-outline" (click)="openRemoveBankModal(bank)">
+          <span class="material-symbols-outlined" aria-hidden="true">delete</span>Remove
+        </button>
+        @if (!bank.isPrimary) {
+          <button type="button" class="sx-btn sx-btn-outline" [disabled]="bank.status !== 'Verified'" (click)="openMakePrimaryModal(bank)">
+            <span class="material-symbols-outlined" aria-hidden="true">star</span>Set as Primary
+          </button>
+        }
+        <button type="button" class="sx-btn sx-btn-primary" (click)="openEditBankPage(bank)">
+          <span class="material-symbols-outlined" aria-hidden="true">edit</span>Edit Account
+        </button>
+      </div>
+    } @else {
+      <div class="sx-card sx-empty">This bank account no longer exists.</div>
+    }
+  }
+
+  <!-- SA-M15-S27: Roles & Access -->
+  @if (activeSection() === 'roles-access') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Roles &amp; Access</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">groups</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Roles &amp; Access</h1>
+        <p class="sx-head-sub">Manage user roles, permissions and access control across the platform.</p>
+      </div>
+    </header>
+
+    <div class="sx-stat-grid sx-stat-grid-2">
+      <div class="sx-stat sx-stat-plain">
+        <span class="sx-stat-icon sx-stat-icon-lg"><span class="material-symbols-outlined" aria-hidden="true">groups</span></span>
+        <div>
+          <div class="sx-stat-value">{{ roleSummaries.length }}</div>
+          <div class="sx-stat-label">Total Roles</div>
+        </div>
+      </div>
+      <div class="sx-stat sx-stat-plain">
+        <span class="sx-stat-icon sx-stat-icon-lg"><span class="material-symbols-outlined" aria-hidden="true">shield</span></span>
+        <div>
+          <div class="sx-stat-value sx-stat-value-text">Permission-based</div>
+          <div class="sx-stat-label">Access Control</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="sx-search">
+      <span class="material-symbols-outlined sx-search-icon" aria-hidden="true">search</span>
+      <input
+        type="search"
+        class="sx-search-input"
+        placeholder="Search by role name or description..."
+        aria-label="Search roles"
+        [(ngModel)]="roleSearch"
+      />
+      <button type="button" class="sx-search-filter" aria-label="Clear search" [disabled]="!roleSearch" (click)="roleSearch = ''">
+        <span class="material-symbols-outlined" aria-hidden="true">{{ roleSearch ? 'close' : 'tune' }}</span>
+      </button>
+    </div>
+
+    <h2 class="sx-section-title">{{ filteredRoles().length }} Roles</h2>
+
+    <div class="sx-card sx-card-flush">
+      <div class="sx-table-wrap">
+        <table class="sx-table">
+          <thead>
+            <tr>
+              <th class="sx-th-num">#</th>
+              <th>Role</th>
+              <th>Description</th>
+              <th>Access Type</th>
+              <th>Users</th>
+              <th class="sx-th-end">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (r of filteredRoles(); track r.code; let i = $index) {
+              <tr>
+                <td class="sx-td-num">{{ i + 1 }}</td>
+                <td>
+                  <div class="sx-cell-main">
+                    <span class="sx-icon-chip"><span class="material-symbols-outlined" aria-hidden="true">{{ r.icon }}</span></span>
+                    <span class="sx-cell-title">{{ r.name }}</span>
+                  </div>
+                </td>
+                <td class="sx-td-desc">{{ r.description }}</td>
+                <td>
+                  <span class="sx-pill" [class.sx-pill-ok]="r.accessTone === 'green'" [class.sx-pill-info]="r.accessTone === 'blue'" [class.sx-pill-purple]="r.accessTone === 'purple'">{{ r.accessType }}</span>
+                </td>
+                <td>
+                  <span class="sx-users"><span class="material-symbols-outlined" aria-hidden="true">group</span>{{ r.usersDisplay }}</span>
+                </td>
+                <td class="sx-td-end">
+                  <button type="button" class="sx-view-btn" [attr.aria-label]="'View ' + r.name + ' access'" (click)="openAssignAccess(r)">
+                    View <span class="material-symbols-outlined" aria-hidden="true">chevron_right</span>
+                  </button>
+                </td>
+              </tr>
+            } @empty {
+              <tr>
+                <td colspan="6" class="sx-empty">No roles match "{{ roleSearch }}".</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="sx-note-bar">
+      <span class="sx-note-text">
+        <span class="material-symbols-outlined" aria-hidden="true">info</span>
+        Assign a role to an admin user and fine-tune module-level permissions and access duration.
+      </span>
+      <button type="button" class="sx-btn sx-btn-primary" (click)="openAssignAccess()">
+        <span class="material-symbols-outlined" aria-hidden="true">manage_accounts</span>Assign &amp; Access
+      </button>
+    </div>
+  }
+
+  <!-- SA-M15-S28: Assign & Access -->
+  @if (activeSection() === 'assign-access') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('roles-access')">Roles &amp; Access</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Assign &amp; Access</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Roles &amp; Access" (click)="openSection('roles-access')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">manage_accounts</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Assign &amp; Access</h1>
+        <p class="sx-head-sub">Assign roles and configure module-level permissions for admin users.</p>
+      </div>
+    </header>
+
+    <div class="sx-card">
+      <div class="sx-form-grid sx-form-grid-3">
+        <div class="sx-field">
+          <label class="sx-label" for="sx-assign-user">Select Admin User <span class="sx-req">*</span></label>
+          <div class="sx-select-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">person</span>
+            <select id="sx-assign-user" class="sx-input" [(ngModel)]="assignUser">
+              @for (u of adminUsers; track u) {
+                <option [value]="u">{{ u }}</option>
+              }
+            </select>
+          </div>
+        </div>
+        <div class="sx-field">
+          <label class="sx-label" for="sx-assign-role">Assign Role <span class="sx-req">*</span></label>
+          <div class="sx-select-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">account_tree</span>
+            <select id="sx-assign-role" class="sx-input" [(ngModel)]="assignRoleName">
+              @for (r of roleSummaries; track r.code) {
+                <option [value]="r.name">{{ r.name }}</option>
+              }
+            </select>
+          </div>
+        </div>
+        <div class="sx-field">
+          <span class="sx-label" id="sx-assign-duration-label">Access Duration <span class="sx-req">*</span></span>
+          <!-- A button, not a select: the duration only changes when the Permission Access dialog is applied. -->
+          <button
+            type="button"
+            class="sx-select-btn"
+            aria-haspopup="dialog"
+            aria-labelledby="sx-assign-duration-label"
+            (click)="openPermissionAccessModal()"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+            <span class="sx-select-btn-text">{{ assignDuration }}</span>
+            <span class="material-symbols-outlined" aria-hidden="true">expand_more</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <div class="sx-card sx-card-flush">
+      <div class="sx-perm-head">
+        <h2 class="sx-perm-title">
+          <span class="material-symbols-outlined" aria-hidden="true">grid_view</span>
+          Module Permissions <span class="sx-perm-count">({{ modulePermissions().length }} Modules)</span>
+        </h2>
+        <label class="sx-select-all">
+          <span>Select:</span>
+          <input type="checkbox" class="sx-checkbox" [checked]="allModulesSelected()" (change)="toggleAllModules($any($event.target).checked)" />
+          <span>All</span>
+        </label>
+      </div>
+      <div class="sx-table-wrap">
+        <table class="sx-table sx-table-dense">
+          <thead>
+            <tr>
+              <th class="sx-th-num">#</th>
+              <th>Module</th>
+              <th>Permissions</th>
+              <th class="sx-th-center">Access</th>
+              <th class="sx-th-center">Expiry</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (mod of modulePermissions(); track mod.id) {
+              <tr>
+                <td class="sx-td-num"><span class="sx-num-chip">{{ mod.id }}</span></td>
+                <td>
+                  <div class="sx-cell-main">
+                    <span class="material-symbols-outlined sx-mod-icon" aria-hidden="true">{{ mod.icon }}</span>
+                    <span>{{ mod.module }}</span>
+                  </div>
+                </td>
+                <td>
+                  <select
+                    class="sx-input sx-input-sm"
+                    [attr.aria-label]="mod.module + ' permission'"
+                    [ngModel]="mod.permission"
+                    (ngModelChange)="setModulePermission(mod, $event)"
+                  >
+                    @for (lvl of permissionLevels; track lvl) {
+                      <option [value]="lvl">{{ lvl }}</option>
+                    }
+                  </select>
+                </td>
+                <td class="sx-td-center">
+                  <button
+                    type="button"
+                    role="switch"
+                    class="sx-toggle"
+                    [class.on]="mod.access"
+                    [attr.aria-checked]="mod.access"
+                    [attr.aria-label]="mod.module + ' access'"
+                    (click)="toggleModuleAccess(mod)"
+                  >
+                    <span class="sx-toggle-knob"></span>
+                  </button>
+                </td>
+                <td class="sx-td-center">
+                  @if (mod.access) {
+                    <button
+                      type="button"
+                      class="sx-expiry-chip"
+                      [class.sx-expiry-blue]="mod.expiryTone === 'blue'"
+                      [attr.aria-label]="'Change access duration for ' + mod.module + ' (' + mod.expiry + ')'"
+                      (click)="openPermissionAccessModal(mod)"
+                    >
+                      @if (mod.expiryTone === 'blue') {
+                        <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+                      }
+                      {{ mod.expiry }}
+                    </button>
+                  } @else {
+                    <span class="sx-expiry-none">–</span>
+                  }
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="sx-footer">
+      <button type="button" class="sx-btn sx-btn-outline" (click)="openSection('roles-access')">Cancel</button>
+      <button type="button" class="sx-btn sx-btn-primary" (click)="saveRoleAssignments()">
+        <span class="material-symbols-outlined" aria-hidden="true">check</span>Save Changes
+      </button>
+    </div>
+  }
+
+  <!-- SA-M15-S10: System Settings & Audit Log Hub -->
+  @if (activeSection() === 'system-audit') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">System Settings &amp; Audit Log</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">System Settings &amp; Audit Log</h1>
+        <p class="sx-head-sub">Configure system settings, monitor user activities, manage integrations, and export system data.</p>
+      </div>
+    </header>
+
+    <div class="sys-section-heading">System Settings</div>
+
+    <div class="sys-menu-grid">
+      <button type="button" class="sys-menu-card" (click)="openSection('system-configuration')">
+        <div class="sys-menu-card-left">
+          <span class="sys-icon-tile">
+            <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+          </span>
+          <div>
+            <div class="sys-menu-title">System Configuration</div>
+            <div class="sys-menu-sub">Session, fees, certificate expiry and other system settings.</div>
+          </div>
+        </div>
+        <span class="material-symbols-outlined sys-menu-chevron" aria-hidden="true">chevron_right</span>
+      </button>
+
+      <button type="button" class="sys-menu-card" (click)="openSection('audit-log')">
+        <div class="sys-menu-card-left">
+          <span class="sys-icon-tile">
+            <span class="material-symbols-outlined" aria-hidden="true">assignment</span>
+          </span>
+          <div>
+            <div class="sys-menu-title">Audit Log</div>
+            <div class="sys-menu-sub">View user activities with filters and detailed information.</div>
+          </div>
+        </div>
+        <span class="material-symbols-outlined sys-menu-chevron" aria-hidden="true">chevron_right</span>
+      </button>
+
+      <button type="button" class="sys-menu-card" (click)="openAuditFilterModal()">
+        <div class="sys-menu-card-left">
+          <span class="sys-icon-tile">
+            <span class="material-symbols-outlined" aria-hidden="true">history</span>
+          </span>
+          <div>
+            <div class="sys-menu-title">Export Audit Log</div>
+            <div class="sys-menu-sub">Export filtered audit logs (P4, P5).</div>
+          </div>
+        </div>
+        <span class="material-symbols-outlined sys-menu-chevron" aria-hidden="true">chevron_right</span>
+      </button>
+
+      <button type="button" class="sys-menu-card" (click)="openSection('integration-keys')">
+        <div class="sys-menu-card-left">
+          <span class="sys-icon-tile">
+            <span class="material-symbols-outlined" aria-hidden="true">code</span>
+          </span>
+          <div>
+            <div class="sys-menu-title">Integration Keys</div>
+            <div class="sys-menu-sub">Manage connected services and API keys.</div>
+          </div>
+        </div>
+        <span class="material-symbols-outlined sys-menu-chevron" aria-hidden="true">chevron_right</span>
+      </button>
+
+      <button type="button" class="sys-menu-card sys-menu-card-full" (click)="openSection('emergency-export')">
+        <div class="sys-menu-card-left">
+          <span class="sys-icon-tile">
+            <span class="material-symbols-outlined" aria-hidden="true">database</span>
+          </span>
+          <div>
+            <div class="sys-menu-title">Emergency Database Export</div>
+            <div class="sys-menu-sub">Export raw database with reason and warning.</div>
+          </div>
+        </div>
+        <span class="material-symbols-outlined sys-menu-chevron" aria-hidden="true">chevron_right</span>
+      </button>
+    </div>
+  }
+
+  <!-- SA-M15-S11: System Configuration -->
+  @if (activeSection() === 'system-configuration') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">System Configuration</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">System Configuration</h1>
+        <p class="sx-head-sub">Configure session, security, fees, compliance, and other system-level settings.</p>
+      </div>
+    </header>
+
+    <tohfa-section-card title="1. Session &amp; Security" icon="verified_user" headerTone="peach">
+      <div class="sys-cfg-grid-3">
+        <div class="sp-field">
+          <label class="sp-label">Session Timeout <span class="sys-req">*</span></label>
+          <select class="sp-input" [(ngModel)]="systemConfig.sessionTimeout">
+            <option value="15 Minutes">15 Minutes</option>
+            <option value="30 Minutes">30 Minutes</option>
+            <option value="60 Minutes">60 Minutes</option>
+            <option value="120 Minutes">120 Minutes</option>
+          </select>
+        </div>
+
+        <div class="sp-field">
+          <label class="sp-label">Max Login Attempts <span class="sys-req">*</span></label>
+          <select class="sp-input" [(ngModel)]="systemConfig.maxLoginAttempts">
+            <option value="Farmer Admin">Farmer Admin</option>
+            <option value="3 Attempts">3 Attempts</option>
+            <option value="5 Attempts">5 Attempts</option>
+            <option value="10 Attempts">10 Attempts</option>
+          </select>
+        </div>
+
+        <label class="sys-toggle-row">
+          <div>
+            <div class="sys-toggle-title">Force Password Change</div>
+            <div class="sys-toggle-sub">(After 90 days)</div>
+          </div>
+          <span class="sp-pill-switch">
+            <input type="checkbox" [(ngModel)]="systemConfig.forcePasswordChange" />
+            <span class="sp-pill-slider"></span>
+          </span>
+        </label>
+      </div>
+    </tohfa-section-card>
+
+    <tohfa-section-card title="2. Fees &amp; Charges" icon="payments" headerTone="peach">
+      <div class="sys-cfg-grid-2">
+        <div class="sp-field">
+          <label class="sp-label">Platform Fee (%) <span class="sys-req">*</span></label>
+          <div class="sys-input-suffix-wrap">
+            <input type="text" class="sp-input" [(ngModel)]="systemConfig.platformFeePct" />
+            <span class="sys-input-suffix">%</span>
+          </div>
+        </div>
+
+        <div class="sp-field">
+          <label class="sp-label">Transaction Fee (Per Transaction) <span class="sys-req">*</span></label>
+          <select class="sp-input" [(ngModel)]="systemConfig.transactionFee">
+            <option value="₹ 5.00">₹ 5.00</option>
+            <option value="₹ 10.00">₹ 10.00</option>
+            <option value="₹ 15.00">₹ 15.00</option>
+            <option value="₹ 25.00">₹ 25.00</option>
+          </select>
+        </div>
+      </div>
+    </tohfa-section-card>
+
+    <tohfa-section-card title="3. Certificate &amp; Compliance" icon="check_circle" headerTone="peach">
+      <div class="sys-cfg-grid-2">
+        <div class="sp-field">
+          <label class="sp-label">Certificate Expiry Warning <span class="sys-req">*</span></label>
+          <select class="sp-input" [(ngModel)]="systemConfig.certificateExpiryWarning">
+            <option value="15 Days Before">15 Days Before</option>
+            <option value="30 Days Before">30 Days Before</option>
+            <option value="60 Days Before">60 Days Before</option>
+            <option value="90 Days Before">90 Days Before</option>
+          </select>
+        </div>
+
+        <div class="sp-field">
+          <span class="sp-label">Send Reminder To</span>
+          <div class="sys-checkbox-row">
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="systemConfig.remindSuperAdmin" />
+              <span>Super Admin</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="systemConfig.remindTohfaAdmin" />
+              <span>TOHFA Admin</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="systemConfig.remindWarehouseAdmin" />
+              <span>Warehouse Admin</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    </tohfa-section-card>
+
+    <tohfa-section-card title="4. Other Settings" icon="tune" headerTone="peach">
+      <div class="sys-cfg-grid-2">
+        <label class="sys-toggle-row">
+          <div>
+            <div class="sys-toggle-title">System Maintenance Mode</div>
+            <div class="sys-toggle-sub">Temporarily disable platform access for maintenance.</div>
+          </div>
+          <span class="sp-pill-switch">
+            <input type="checkbox" [(ngModel)]="systemConfig.maintenanceMode" />
+            <span class="sp-pill-slider"></span>
+          </span>
+        </label>
+
+        <label class="sys-toggle-row">
+          <div>
+            <div class="sys-toggle-title">Allow Date Export (P4, P5)</div>
+            <div class="sys-toggle-sub">Allow exporting of audit logs in P4 and P5 formats.</div>
+          </div>
+          <span class="sp-pill-switch">
+            <input type="checkbox" [(ngModel)]="systemConfig.allowDataExport" />
+            <span class="sp-pill-slider"></span>
+          </span>
+        </label>
+      </div>
+    </tohfa-section-card>
+
+    <div class="sys-footer-actions">
+      <button type="button" class="sp-btn-outline" (click)="resetSystemConfiguration()">Reset</button>
+      <button type="button" class="sp-btn-primary" (click)="saveSystemPreferences()">
+        <span class="material-symbols-outlined" aria-hidden="true">save</span>
+        <span>Save Changes</span>
+      </button>
+    </div>
+  }
+
+  <!-- SA-M15-S12: Audit Log -->
+  @if (activeSection() === 'audit-log') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Audit Log</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">assignment</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Audit Log</h1>
+        <p class="sx-head-sub">Track system activities, user actions, and administrative changes.</p>
+      </div>
+      <div class="sx-head-actions">
+        <button type="button" class="audit-btn-ghost" (click)="openAuditFilterModal()">
+          <span class="material-symbols-outlined" aria-hidden="true">tune</span>
+          <span>Filter &amp; Export</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="audit-kpi-grid">
+      <div class="audit-kpi-card mint">
+        <span class="audit-kpi-icon">
+          <span class="material-symbols-outlined" aria-hidden="true">fact_check</span>
+        </span>
+        <div class="audit-kpi-meta">
+          <div class="audit-kpi-label">Total Activities</div>
+          <div class="audit-kpi-value">{{ filteredAuditLogs().length }}</div>
+        </div>
+      </div>
+
+      <div class="audit-kpi-card rose">
+        <span class="audit-kpi-icon">
+          <span class="material-symbols-outlined" aria-hidden="true">group</span>
+        </span>
+        <div class="audit-kpi-meta">
+          <div class="audit-kpi-label">User Changes</div>
+          <div class="audit-kpi-value">{{ auditUserChangesCount() }}</div>
+        </div>
+      </div>
+
+      <div class="audit-kpi-card amber">
+        <span class="audit-kpi-icon">
+          <span class="material-symbols-outlined" aria-hidden="true">settings</span>
+        </span>
+        <div class="audit-kpi-meta">
+          <div class="audit-kpi-label">Settings Changes</div>
+          <div class="audit-kpi-value">{{ auditSettingsChangesCount() }}</div>
+        </div>
+      </div>
+
+      <div class="audit-kpi-card blue">
+        <span class="audit-kpi-icon">
+          <span class="material-symbols-outlined" aria-hidden="true">download</span>
+        </span>
+        <div class="audit-kpi-meta">
+          <div class="audit-kpi-label">Exports</div>
+          <div class="audit-kpi-value">{{ auditExportsCount() }}</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="audit-filter-card">
+      <div class="audit-filter-row">
+        <div class="audit-filter-col">
+          <label class="sp-label">Date Range</label>
+          <div class="sp-modal-input-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+            <select class="sp-input" [(ngModel)]="auditDateRange">
+              <option value="01 Oct 2026 - 10 Oct 2026">01 Oct 2026 - 10 Oct 2026</option>
+              <option value="01 Oct 2026 - 31 Oct 2026">01 Oct 2026 - 31 Oct 2026</option>
+              <option value="Last 7 Days">Last 7 Days</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="audit-filter-col">
+          <label class="sp-label">Action Type</label>
+          <select class="sp-input" [(ngModel)]="auditActionFilter">
+            <option value="All Actions">All Actions</option>
+            <option value="Create">Create</option>
+            <option value="Update">Update</option>
+            <option value="Generate">Generate</option>
+            <option value="Export">Export</option>
+          </select>
+        </div>
+
+        <div class="audit-filter-col">
+          <label class="sp-label">User</label>
+          <select class="sp-input" [(ngModel)]="auditUserFilter">
+            <option value="All Users">All Users</option>
+            <option value="Super Admin">Super Admin</option>
+          </select>
+        </div>
+
+        <div class="audit-filter-col">
+          <label class="sp-label">Module</label>
+          <select class="sp-input" [(ngModel)]="auditModuleFilter">
+            <option value="All Modules">All Modules</option>
+            <option value="Farmers Management">Farmers Management</option>
+            <option value="System Settings">System Settings</option>
+            <option value="Integration Keys">Integration Keys</option>
+            <option value="Audit Log">Audit Log</option>
+          </select>
+        </div>
+
+        <button type="button" class="audit-clear-btn" (click)="clearAuditFilters()">
+          <span class="material-symbols-outlined" aria-hidden="true">refresh</span>
+          <span>Clear All</span>
+        </button>
+      </div>
+
+      <div class="audit-search-row">
+        <div class="audit-search-input-wrap">
+          <span class="material-symbols-outlined" aria-hidden="true">search</span>
+          <input
+            type="text"
+            class="sp-input"
+            placeholder="Search by activity, description or user..."
+            [(ngModel)]="auditSearch"
+          />
+        </div>
+        <button type="button" class="audit-search-btn" (click)="auditPage.set(1)">
+          <span class="material-symbols-outlined" aria-hidden="true">search</span>
+          <span>Search</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="audit-table-card">
+      <div class="audit-table-wrap">
+        <table class="audit-table">
+          <thead>
+            <tr>
+              <th>ACTIVITY</th>
+              <th>DESCRIPTION</th>
+              <th>PERFORMED BY</th>
+              <th>MODULE</th>
+              <th>DATE &amp; TIME</th>
+              <th>ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of paginatedAuditLogs(); track row.id; let isLast = $last) {
+              <tr (click)="openLogDetails(row)">
+                <td>
+                  <div class="audit-act-cell">
+                    <span [class]="'audit-act-badge ' + row.activityIcon">
+                      <span class="material-symbols-outlined" aria-hidden="true">{{ row.activityIcon }}</span>
+                    </span>
+                    <span>{{ row.activity }}</span>
+                  </div>
+                </td>
+                <td>{{ row.description }}</td>
+                <td>
+                  <span class="audit-actor-cell">
+                    <span class="audit-avatar-chip">{{ row.performedByInitials }}</span>
+                    <span>{{ row.performedBy }}</span>
+                  </span>
+                </td>
+                <td>
+                  <span [class]="'audit-mod-pill ' + row.moduleTone">
+                    <span class="material-symbols-outlined" aria-hidden="true">
+                      @if (row.moduleTone === 'peach') { groups }
+                      @else if (row.moduleTone === 'blue') { settings }
+                      @else if (row.moduleTone === 'sky') { code }
+                      @else { description }
+                    </span>
+                    <span>{{ row.module }}</span>
+                  </span>
+                </td>
+                <td>{{ row.dateTime }}</td>
+                <td (click)="$event.stopPropagation()">
+                  <div class="audit-menu-wrap">
+                    <button
+                      type="button"
+                      class="audit-row-menu-btn"
+                      aria-label="Row actions"
+                      (click)="toggleAuditMenu(row.id, $event)"
+                    >
+                      <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                    </button>
+                    @if (activeAuditMenuId() === row.id) {
+                      <div class="audit-menu-dropdown" [class.up]="isLast && paginatedAuditLogs().length > 1">
+                        <button type="button" class="audit-menu-item" (click)="openLogDetails(row)">
+                          <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+                          <span>View Log Details</span>
+                        </button>
+                        <button type="button" class="audit-menu-item" (click)="downloadLogJson(row); activeAuditMenuId.set(null)">
+                          <span class="material-symbols-outlined" aria-hidden="true">download</span>
+                          <span>Download JSON</span>
+                        </button>
+                        <button type="button" class="audit-menu-item" (click)="downloadLogReport(row); activeAuditMenuId.set(null)">
+                          <span class="material-symbols-outlined" aria-hidden="true">picture_as_pdf</span>
+                          <span>Export Report</span>
+                        </button>
+                      </div>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+            @empty {
+              <tr>
+                <td colspan="6" class="sp-empty-cell">
+                  No audit log activities match the selected filters.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="audit-footer-bar">
+      <span>Showing {{ auditRangeStart() }}&ndash;{{ auditRangeEnd() }} of {{ filteredAuditLogs().length }} activities</span>
+      <div class="audit-footer-right">
+        <span>Rows per page:</span>
+        <select
+          class="sp-input audit-rows-select"
+          [(ngModel)]="auditRowsPerPage"
+          (ngModelChange)="onAuditRowsPerPageChange()"
+        >
+          <option [ngValue]="10">10</option>
+          <option [ngValue]="25">25</option>
+          <option [ngValue]="50">50</option>
+        </select>
+        <div class="audit-pagination">
+          <button
+            type="button"
+            class="audit-page-btn"
+            [disabled]="auditPage() <= 1"
+            aria-label="Previous page"
+            (click)="setAuditPage(auditPage() - 1)"
+          >
+            <span class="material-symbols-outlined sp-icon-16" aria-hidden="true">chevron_left</span>
+          </button>
+          @for (p of auditPageNumbers(); track p) {
+            <button
+              type="button"
+              class="audit-page-btn"
+              [class.active]="auditPage() === p"
+              (click)="setAuditPage(p)"
+            >
+              {{ p }}
+            </button>
+          }
+          <button
+            type="button"
+            class="audit-page-btn"
+            [disabled]="auditPage() >= totalAuditPages()"
+            aria-label="Next page"
+            (click)="setAuditPage(auditPage() + 1)"
+          >
+            <span class="material-symbols-outlined sp-icon-16" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S13: Log Details -->
+  @if (activeSection() === 'log-details' && selectedAuditLog(); as log) {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('audit-log')">Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Log Details</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Audit Log" (click)="openSection('audit-log')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">description</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Log Details</h1>
+        <p class="sx-head-sub">View complete information about this system activity and the changes made.</p>
+      </div>
+    </header>
+
+    <div class="log-details-grid">
+      <tohfa-section-card title="1. Integration Details" icon="info" headerTone="peach">
+        <div class="log-kv-list">
+          <div class="log-kv-row">
+            <span class="log-kv-icon">#</span>
+            <span class="log-kv-label">Log ID</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.logId }}</span>
+            <button type="button" class="log-copy-btn" aria-label="Copy Log ID" (click)="copyLogId(log.logId)">
+              <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+            </button>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">ads_click</span>
+            </span>
+            <span class="log-kv-label">Action Type</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.actionType }}</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+            </span>
+            <span class="log-kv-label">Module</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.detailModule }}</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">person</span>
+            </span>
+            <span class="log-kv-label">Performed By</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.performedByCode }} ({{ log.performedBy }})</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">group</span>
+            </span>
+            <span class="log-kv-label">Affected User</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.affectedUser }}</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">lan</span>
+            </span>
+            <span class="log-kv-label">IP Address</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.ipAddress }}</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">devices</span>
+            </span>
+            <span class="log-kv-label">Device / Browser</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.deviceBrowser }}</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+            </span>
+            <span class="log-kv-label">Date &amp; Time</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ log.dateTime }}</span>
+            <span></span>
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <tohfa-section-card title="2. Change Details" icon="tune" headerTone="peach">
+        <div class="log-change-intro">{{ log.changeSummaryHeading }}</div>
+        <div class="log-change-box">
+          @for (entry of log.changeEntries; track entry.key) {
+            <div class="log-dot-row">
+              <span class="log-dot"></span>
+              <span class="log-kv-label">{{ entry.key }}</span>
+              <span class="log-kv-colon">:</span>
+              @if (entry.isStatusBadge) {
+                <span class="log-status-pill">{{ entry.value }}</span>
+              } @else {
+                <span class="log-kv-val">{{ entry.value }}</span>
+              }
+            </div>
+          }
+        </div>
+      </tohfa-section-card>
+    </div>
+
+    <div class="log-bottom-actions">
+      <button type="button" class="sp-btn-outline" (click)="downloadLogJson(log)">
+        <span class="material-symbols-outlined" aria-hidden="true">download</span>
+        <span>Download Log (JSON)</span>
+      </button>
+      <button type="button" class="sp-btn-primary" (click)="downloadLogReport(log)">
+        <span class="material-symbols-outlined" aria-hidden="true">picture_as_pdf</span>
+        <span>Download Log (PDF)</span>
+      </button>
+    </div>
+  }
+
+  <!-- Integration Keys Sub-view -->
+  @if (activeSection() === 'integration-keys') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Integration Keys</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">link_off</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Integration Keys</h1>
+        <p class="sx-head-sub">Manage connected services, credentials, and integration status.</p>
+      </div>
+      <div class="sx-head-actions">
+        <button type="button" class="sp-btn-primary" (click)="openAddIntegrationPage()">
+          <span>+ Add Integration</span>
+        </button>
+      </div>
+    </header>
+
+    <div class="ik-filter-card">
+      <div class="ik-filter-grid">
+        <div class="audit-filter-col ik-search-col">
+          <div class="audit-search-input-wrap">
+            <span class="material-symbols-outlined" aria-hidden="true">search</span>
+            <input
+              type="text"
+              class="sp-input"
+              placeholder="Search integration (e.g., SMS, Email, Payment...)"
+              [(ngModel)]="integrationSearch"
+            />
+          </div>
+        </div>
+
+        <div class="audit-filter-col">
+          <label class="sp-label">Status</label>
+          <select class="sp-input" [(ngModel)]="integrationStatusFilter" (ngModelChange)="setIntegrationPage(1)">
+            <option value="All Status">All Status</option>
+            <option value="Connected">Connected</option>
+            <option value="Not Connected">Not Connected</option>
+          </select>
+        </div>
+
+        <div class="audit-filter-col">
+          <label class="sp-label">Service Type</label>
+          <select class="sp-input" [(ngModel)]="integrationTypeFilter" (ngModelChange)="setIntegrationPage(1)">
+            <option value="All Services">All Services</option>
+            <option value="Messaging">Messaging</option>
+            <option value="Payments">Payments</option>
+            <option value="Compliance">Compliance</option>
+            <option value="Storage">Storage</option>
+            <option value="API">API</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <div class="audit-table-card">
+      <div class="audit-table-wrap">
+        <table class="audit-table ik-table">
+          <thead>
+            <tr>
+              <th>Service Name</th>
+              <th>Purpose</th>
+              <th>API / Connection</th>
+              <th>Status</th>
+              <th>Last Updated</th>
+              <th>Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (row of paginatedIntegrations(); track row.id; let isLast = $last) {
+              <tr class="sp-row-clickable" (click)="openIntegrationDetails(row)">
+                <td>
+                  <div class="ik-service-cell">
+                    <span class="ik-service-icon">
+                      <span class="material-symbols-outlined" aria-hidden="true">{{ row.serviceIcon }}</span>
+                    </span>
+                    <span class="ik-service-name">{{ row.serviceName }}</span>
+                  </div>
+                </td>
+                <td>{{ row.purpose }}</td>
+                <td>{{ row.apiConnection }}</td>
+                <td>
+                  <span [class]="row.status === 'Connected' ? 'ik-status-pill connected' : 'ik-status-pill disconnected'">
+                    <span class="ik-status-dot"></span>
+                    <span>{{ row.status }}</span>
+                  </span>
+                </td>
+                <td [class.ik-muted-cell]="row.lastUpdated === 'Not configured'">{{ row.lastUpdated }}</td>
+                <td (click)="$event.stopPropagation()">
+                  <div class="audit-menu-wrap">
+                    <button
+                      type="button"
+                      class="audit-row-menu-btn"
+                      aria-label="Integration actions"
+                      (click)="toggleIntegrationMenu(row.id, $event)"
+                    >
+                      <span class="material-symbols-outlined" aria-hidden="true">more_vert</span>
+                    </button>
+                    @if (activeIntegrationMenuId() === row.id) {
+                      <div class="audit-menu-dropdown" [class.up]="isLast && paginatedIntegrations().length > 1">
+                        <button type="button" class="audit-menu-item" (click)="openIntegrationDetails(row)">
+                          <span class="material-symbols-outlined" aria-hidden="true">visibility</span>
+                          <span>View Details</span>
+                        </button>
+                        <button type="button" class="audit-menu-item" (click)="openEditIntegrationPage(row)">
+                          <span class="material-symbols-outlined" aria-hidden="true">edit</span>
+                          <span>Edit Integration</span>
+                        </button>
+                        <button type="button" class="audit-menu-item" (click)="toggleIntegrationStatus(row)">
+                          <span class="material-symbols-outlined" aria-hidden="true">power_settings_new</span>
+                          <span>{{ row.status === 'Connected' ? 'Disconnect' : 'Connect' }}</span>
+                        </button>
+                        <button type="button" class="audit-menu-item" (click)="copyIntegrationKey(row)">
+                          <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+                          <span>Copy API Key</span>
+                        </button>
+                      </div>
+                    }
+                  </div>
+                </td>
+              </tr>
+            }
+            @empty {
+              <tr>
+                <td colspan="6" class="sp-empty-cell">
+                  No integrations match the selected filters.
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="ik-footer-card">
+      <span>Showing {{ integrationRangeStart() }}&ndash;{{ integrationRangeEnd() }} of {{ filteredIntegrations().length }} integrations</span>
+      <div class="audit-footer-right">
+        <span>Rows per page:</span>
+        <select
+          class="sp-input audit-rows-select"
+          [(ngModel)]="integrationRowsPerPage"
+          (ngModelChange)="onIntegrationRowsPerPageChange()"
+        >
+          <option [ngValue]="10">10</option>
+          <option [ngValue]="25">25</option>
+          <option [ngValue]="50">50</option>
+        </select>
+        <div class="audit-pagination">
+          <button
+            type="button"
+            class="audit-page-btn"
+            [disabled]="integrationPage() <= 1"
+            aria-label="Previous integrations page"
+            (click)="setIntegrationPage(integrationPage() - 1)"
+          >
+            <span class="material-symbols-outlined sp-icon-16" aria-hidden="true">chevron_left</span>
+          </button>
+          @for (p of integrationPageNumbers(); track p) {
+            <button
+              type="button"
+              class="audit-page-btn"
+              [class.active]="integrationPage() === p"
+              (click)="setIntegrationPage(p)"
+            >
+              {{ p }}
+            </button>
+          }
+          <button
+            type="button"
+            class="audit-page-btn"
+            [disabled]="integrationPage() >= totalIntegrationPages()"
+            aria-label="Next integrations page"
+            (click)="setIntegrationPage(integrationPage() + 1)"
+          >
+            <span class="material-symbols-outlined sp-icon-16" aria-hidden="true">chevron_right</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Add Integration View (SA-M15-S16) -->
+  @if (activeSection() === 'add-integration') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('integration-keys')">Integration Keys</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Add Integration</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Integration Keys" (click)="openSection('integration-keys')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">power</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Add Integration</h1>
+        <p class="sx-head-sub">Configure and connect a new external service integration.</p>
+      </div>
+    </header>
+
+    <div class="ik-form-grid-main">
+      <div class="ik-col-stack">
+        <tohfa-section-card title="1. Basic Details" icon="description" headerTone="peach">
+          <div class="sp-form-stack-full">
+            <div class="sp-field">
+              <label class="sp-label">Service Name <span class="sys-req">*</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">sell</span>
+                <input
+                  type="text"
+                  class="sp-input"
+                  placeholder="Enter service name (e.g., SMS Service)"
+                  [(ngModel)]="integrationForm.serviceName"
+                />
+              </div>
+            </div>
+
+            <div class="sp-form-grid">
+              <div class="sp-field">
+                <label class="sp-label">Integration Type <span class="sys-req">*</span></label>
+                <div class="sp-modal-input-wrap">
+                  <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+                  <select class="sp-input" [(ngModel)]="integrationForm.serviceType">
+                    <option value="">Select integration type</option>
+                    <option value="Messaging">Messaging</option>
+                    <option value="Payments">Payments</option>
+                    <option value="Compliance">Compliance</option>
+                    <option value="Storage">Storage</option>
+                    <option value="API">API</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="sp-field">
+                <label class="sp-label">Service Provider <span class="sys-req">*</span></label>
+                <div class="sp-modal-input-wrap">
+                  <span class="material-symbols-outlined" aria-hidden="true">hub</span>
+                  <select class="sp-input" [(ngModel)]="integrationForm.provider">
+                    <option value="">Select service provider</option>
+                    <option value="Exotel">Exotel</option>
+                    <option value="Twilio">Twilio</option>
+                    <option value="SMTP Relay">SMTP Relay</option>
+                    <option value="Razorpay">Razorpay</option>
+                    <option value="ClearTax GST">ClearTax GST</option>
+                    <option value="AWS S3">AWS S3</option>
+                    <option value="Custom REST">Custom REST</option>
+                  </select>
+                </div>
+              </div>
+            </div>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="2. Configuration" icon="settings" headerTone="peach">
+          <div class="sp-form-stack-full">
+            <div class="sp-field">
+              <label class="sp-label">API Endpoint <span class="sys-req">*</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">language</span>
+                <input
+                  type="text"
+                  class="sp-input"
+                  placeholder="https://api.example.com/v1"
+                  [(ngModel)]="integrationForm.endpoint"
+                />
+              </div>
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">API Key / Client Secret <span class="sys-req">*</span></label>
+              <div class="sp-pw-wrap">
+                <div class="sp-modal-input-wrap">
+                  <span class="material-symbols-outlined" aria-hidden="true">key</span>
+                  <input
+                    [type]="showAddSecret ? 'text' : 'password'"
+                    class="sp-input"
+                    [(ngModel)]="integrationForm.apiSecretMasked"
+                  />
+                </div>
+                <button type="button" class="sp-eye-btn" (click)="showAddSecret = !showAddSecret">
+                  <span class="material-symbols-outlined">{{ showAddSecret ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">Sender ID <span class="sys-req">*</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">chat_bubble_outline</span>
+                <input
+                  type="text"
+                  class="sp-input"
+                  placeholder="Enter sender ID (e.g., TOHFA)"
+                  [(ngModel)]="integrationForm.senderId"
+                />
+              </div>
+              <div class="ik-field-hint">
+                <span class="material-symbols-outlined" aria-hidden="true">info</span>
+                <span>Required for SMS Service only.</span>
+              </div>
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">Webhook URL <span class="hs-opt-muted">(Optional)</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">link</span>
+                <input
+                  type="text"
+                  class="sp-input"
+                  placeholder="https://yourdomain.com/webhook"
+                  [(ngModel)]="integrationForm.webhookUrl"
+                />
+              </div>
+            </div>
+          </div>
+        </tohfa-section-card>
+      </div>
+
+      <div class="ik-col-stack">
+        <tohfa-section-card title="3. Settings" icon="tune" headerTone="peach">
+          <label class="sys-toggle-row">
+            <div>
+              <div class="sys-toggle-title">Active</div>
+              <div class="sys-toggle-sub">Enable this integration to make it available for use.</div>
+            </div>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [(ngModel)]="integrationForm.active" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="4. Allowed Uses *" icon="groups" headerTone="peach">
+          <div class="ik-uses-list">
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.otp" />
+              <span>OTP / Verification</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.alerts" />
+              <span>System Alerts</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.marketing" />
+              <span>Marketing Messages</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.payments" />
+              <span>Payment Notifications</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.sync" />
+              <span>Data Sync</span>
+            </label>
+          </div>
+
+          <div class="ik-info-banner">
+            <span class="material-symbols-outlined" aria-hidden="true">lock</span>
+            <span>Role access is controlled by assigned permissions.</span>
+          </div>
+        </tohfa-section-card>
+      </div>
+    </div>
+
+    <div class="sys-footer-actions">
+      <button type="button" class="sp-btn-outline" (click)="openSection('integration-keys')">Cancel</button>
+      <button type="button" class="sp-btn-primary" (click)="saveIntegration()">
+        <span class="material-symbols-outlined" aria-hidden="true">save</span>
+        <span>Save Integration</span>
+      </button>
+    </div>
+  }
+
+  <!-- Edit Integration View (SA-M15-S17) -->
+  @if (activeSection() === 'edit-integration' && selectedIntegration(); as row) {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('integration-keys')">Integration Keys</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openIntegrationDetails(row)">{{ row.serviceName }}</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Edit Integration</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Integration Details" (click)="openIntegrationDetails(row)">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">power</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Edit Integration</h1>
+        <p class="sx-head-sub">Update the integration details, credentials, and access permissions.</p>
+      </div>
+    </header>
+
+    <div class="ik-summary-strip">
+      <div class="ik-summary-left">
+        <span class="ik-service-icon">
+          <span class="material-symbols-outlined" aria-hidden="true">{{ row.serviceIcon }}</span>
+        </span>
+        <div>
+          <div class="ik-service-name">{{ row.serviceName }}</div>
+          <div class="sp-row-sub">{{ row.purpose }}</div>
+        </div>
+      </div>
+      <div class="sp-meta-divider"></div>
+      <span [class]="row.status === 'Connected' ? 'ik-status-pill connected' : 'ik-status-pill disconnected'">
+        <span class="ik-status-dot"></span>
+        <span>{{ row.status }}</span>
+      </span>
+    </div>
+
+    <div class="ik-form-grid-main">
+      <tohfa-section-card title="Integration Details" icon="settings" headerTone="peach">
+        <div class="sp-form-stack-full">
+          <div class="sp-field">
+            <label class="sp-label">Service Name <span class="sys-req">*</span></label>
+            <input type="text" class="sp-input" [(ngModel)]="integrationForm.serviceName" />
+          </div>
+
+          <div class="sp-field">
+            <label class="sp-label">Service Provider <span class="sys-req">*</span></label>
+            <select class="sp-input" [(ngModel)]="integrationForm.provider">
+              <option value="Twilio">Twilio</option>
+              <option value="Exotel">Exotel</option>
+              <option value="SMTP Relay">SMTP Relay</option>
+              <option value="Razorpay">Razorpay</option>
+              <option value="ClearTax GST">ClearTax GST</option>
+              <option value="AWS S3">AWS S3</option>
+              <option value="Custom REST">Custom REST</option>
+            </select>
+          </div>
+
+          <div class="sp-field">
+            <label class="sp-label">API Key <span class="sys-req">*</span></label>
+            <div class="sp-pw-wrap">
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">key</span>
+                <input
+                  [type]="showEditKey ? 'text' : 'password'"
+                  class="sp-input"
+                  [(ngModel)]="integrationForm.apiKeyMasked"
+                />
+              </div>
+              <button type="button" class="sp-eye-btn" (click)="showEditKey = !showEditKey">
+                <span class="material-symbols-outlined">{{ showEditKey ? 'visibility_off' : 'visibility' }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="sp-field">
+            <label class="sp-label">API Key / Client Secret <span class="sys-req">*</span></label>
+            <div class="ik-secret-row">
+              <div class="sp-pw-wrap sp-flex-1">
+                <div class="sp-modal-input-wrap">
+                  <span class="material-symbols-outlined" aria-hidden="true">key</span>
+                  <input
+                    [type]="showEditSecret ? 'text' : 'password'"
+                    class="sp-input"
+                    [(ngModel)]="integrationForm.apiSecretMasked"
+                  />
+                </div>
+                <button type="button" class="sp-eye-btn" (click)="showEditSecret = !showEditSecret">
+                  <span class="material-symbols-outlined">{{ showEditSecret ? 'visibility_off' : 'visibility' }}</span>
+                </button>
+              </div>
+              <button type="button" class="sp-btn-primary" (click)="regenerateIntegrationSecret()">
+                <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">refresh</span>
+                <span>Regenerate</span>
+              </button>
+            </div>
+            <div class="ik-field-hint">
+              <span class="material-symbols-outlined" aria-hidden="true">info</span>
+              <span>A new key will revoke the previous key instantly.</span>
+            </div>
+          </div>
+
+          <div class="sp-field">
+            <label class="sp-label">Sender ID <span class="sys-req">*</span></label>
+            <div class="sp-modal-input-wrap">
+              <span class="material-symbols-outlined" aria-hidden="true">chat_bubble_outline</span>
+              <input type="text" class="sp-input" [(ngModel)]="integrationForm.senderId" />
+            </div>
+          </div>
+
+          <div class="sp-field">
+            <label class="sp-label">API Endpoint <span class="sys-req">*</span></label>
+            <div class="sp-modal-input-wrap">
+              <span class="material-symbols-outlined" aria-hidden="true">link</span>
+              <input type="text" class="sp-input" [(ngModel)]="integrationForm.endpoint" />
+            </div>
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <div class="ik-col-stack">
+        <tohfa-section-card title="Status" icon="layers" headerTone="peach">
+          <label class="sys-toggle-row">
+            <div>
+              <div class="sys-toggle-title">Active</div>
+              <div class="sys-toggle-sub">Enable this integration to make it available for use.</div>
+            </div>
+            <span class="sp-pill-switch">
+              <input type="checkbox" [(ngModel)]="integrationForm.active" />
+              <span class="sp-pill-slider"></span>
+            </span>
+          </label>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Allowed Uses *" icon="groups" headerTone="peach">
+          <div class="ik-uses-list">
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.otp" />
+              <span>OTP / Verification</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.alerts" />
+              <span>System Alerts</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.marketing" />
+              <span>Marketing Messages</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.payments" />
+              <span>Payment Notifications</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="integrationForm.allowedUses.sync" />
+              <span>Data Sync</span>
+            </label>
+          </div>
+        </tohfa-section-card>
+      </div>
+    </div>
+
+    <div class="sys-footer-actions">
+      <button type="button" class="sp-btn-outline" (click)="openIntegrationDetails(row)">Cancel</button>
+      <button type="button" class="sp-btn-primary" (click)="saveIntegration()">
+        <span class="material-symbols-outlined" aria-hidden="true">save</span>
+        <span>Save Integration</span>
+      </button>
+    </div>
+  }
+
+  <!-- Integration Details & Test Connection (SA-M15-S18 & S19) -->
+  @if (activeSection() === 'integration-details' && selectedIntegration(); as row) {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('integration-keys')">Integration Keys</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">{{ row.serviceName }}</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Integration Keys" (click)="openSection('integration-keys')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">{{ row.serviceIcon }}</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">{{ row.serviceName }}</h1>
+        <p class="sx-head-sub">View integration details, configuration, and connection information.</p>
+      </div>
+      <div class="sx-head-actions">
+        <span [class]="row.status === 'Connected' ? 'ik-status-pill connected' : 'ik-status-pill disconnected'">
+          <span class="ik-status-dot"></span>
+          <span>{{ row.status }}</span>
+        </span>
+        @if (testingConnection()) {
+          <button type="button" class="sp-btn-primary" (click)="openEditIntegrationPage(row)">
+            <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">edit</span>
+            <span>Edit Integration</span>
+          </button>
+        }
+      </div>
+    </header>
+
+    <div class="log-details-grid">
+      <tohfa-section-card title="Integration Details" icon="info" headerTone="peach">
+        <div class="log-kv-list">
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">hub</span>
+            </span>
+            <span class="log-kv-label">Service Provider</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ row.provider }}</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+            </span>
+            <span class="log-kv-label">Integration Key</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ row.apiKeyMasked || 'Not configured' }}</span>
+            <button type="button" class="log-copy-btn" aria-label="Copy Integration Key" (click)="copyIntegrationText('Integration Key', row.apiKeyMasked)">
+              <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+            </button>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">chat_bubble_outline</span>
+            </span>
+            <span class="log-kv-label">Sender ID</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ row.senderId || '—' }}</span>
+            <button type="button" class="log-copy-btn" aria-label="Copy Sender ID" (click)="copyIntegrationText('Sender ID', row.senderId)">
+              <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+            </button>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">link</span>
+            </span>
+            <span class="log-kv-label">API Endpoint</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ row.endpoint }}</span>
+            <button type="button" class="log-copy-btn" aria-label="Copy API Endpoint" (click)="copyIntegrationText('API Endpoint', row.endpoint)">
+              <span class="material-symbols-outlined" aria-hidden="true">content_copy</span>
+            </button>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+            </span>
+            <span class="log-kv-label">Created On</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ row.createdOn }}</span>
+            <span></span>
+          </div>
+
+          <div class="log-kv-row">
+            <span class="log-kv-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
+            </span>
+            <span class="log-kv-label">Last Used</span>
+            <span class="log-kv-colon">:</span>
+            <span class="log-kv-val">{{ row.lastUpdated }}</span>
+            <span></span>
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <div class="ik-col-stack">
+        <tohfa-section-card title="Configuration" icon="settings" headerTone="peach">
+          <div class="ik-config-body">
+            <label class="sys-toggle-row">
+              <div>
+                <div class="sys-toggle-title">System Maintenance Mode</div>
+                <div class="sys-toggle-sub">Temporarily disable the service for maintenance.</div>
+              </div>
+              <span class="sp-pill-switch">
+                <input type="checkbox" [(ngModel)]="row.maintenanceMode" />
+                <span class="sp-pill-slider"></span>
+              </span>
+            </label>
+
+            <div class="ik-uses-block">
+              <div class="sp-label sp-mb-10">Allowed Uses</div>
+              <div class="ik-uses-list">
+                <label class="sys-checkbox-item">
+                  <input type="checkbox" [(ngModel)]="row.allowedUses.otp" />
+                  <span>OTP / Verification</span>
+                </label>
+                <label class="sys-checkbox-item">
+                  <input type="checkbox" [(ngModel)]="row.allowedUses.alerts" />
+                  <span>System Alerts</span>
+                </label>
+                <label class="sys-checkbox-item">
+                  <input type="checkbox" [(ngModel)]="row.allowedUses.marketing" />
+                  <span>Marketing Messages</span>
+                </label>
+              </div>
+            </div>
+
+            @if (!testingConnection()) {
+              <div class="ik-detail-btn-row">
+                <button type="button" class="sp-btn-outline sp-flex-1 sp-justify-center" (click)="startConnectionTest()">
+                  <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">wifi</span>
+                  <span>Test Connection</span>
+                </button>
+                <button type="button" class="sp-btn-primary sp-flex-1 sp-justify-center" (click)="openEditIntegrationPage(row)">
+                  <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">edit</span>
+                  <span>Edit Integration</span>
+                </button>
+              </div>
+            }
+          </div>
+        </tohfa-section-card>
+
+        @if (testingConnection()) {
+          <tohfa-section-card title="Testing Connection" icon="wifi" headerTone="peach">
+            <div class="ik-test-card">
+              <div class="ik-test-top">
+                <span class="ik-spinner" [class.done]="testConnectionProgress() >= 100">
+                  @if (testConnectionProgress() >= 100) {
+                    <span class="material-symbols-outlined" aria-hidden="true">check</span>
+                  }
+                </span>
+                <div>
+                  <div class="ik-service-name">
+                    {{ testConnectionProgress() >= 100 ? 'Connection Verified!' : 'Testing Connection...' }}
+                  </div>
+                  <div class="sp-row-sub">Please wait, we're verifying the integration.</div>
+                </div>
+              </div>
+
+              <div class="ik-progress-row">
+                <div class="ik-progress-track">
+                  <div class="ik-progress-fill" [style.width.%]="testConnectionProgress()"></div>
+                </div>
+                <span class="ik-progress-pct">{{ testConnectionProgress() }}%</span>
+              </div>
+            </div>
+          </tohfa-section-card>
+
+          <button type="button" class="sp-btn-primary pwu-okay-btn" (click)="finishConnectionTest()">
+            <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">check_circle</span>
+            <span>Done</span>
+          </button>
+        }
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S20: Emergency Database Export Screen -->
+  @if (activeSection() === 'emergency-export') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('system-audit')">System Settings &amp; Audit Log</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Emergency Database Export</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to System Settings &amp; Audit Log" (click)="openSection('system-audit')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">database</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Emergency Database Export</h1>
+        <p class="sx-head-sub">Export a complete copy of the system database for emergency, audit, or client-approved requests.</p>
+      </div>
+    </header>
+
+    <div class="ee-warn-strip">
+      <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+      <span>This will export the complete raw database. Use only for emergency, audit or client-approved requests.</span>
+    </div>
+
+    <div class="ik-form-grid-main">
+      <tohfa-section-card title="1. Export" icon="upload" headerTone="peach">
+        <div class="sp-form-stack-full">
+          <div class="sp-field">
+            <label class="sp-label">Export Reason <span class="sys-req">*</span></label>
+            <select class="sp-input" [(ngModel)]="emergencyExportForm.reason">
+              <option value="">Select reason</option>
+              <option value="Compliance Audit">Compliance Audit</option>
+              <option value="Disaster Recovery Snapshot">Disaster Recovery Snapshot</option>
+              <option value="Board / Client Approval">Board / Client Approval</option>
+              <option value="Security Incident Review">Security Incident Review</option>
+            </select>
+          </div>
+
+          <div class="sp-field">
+            <label class="sp-label">Additional Details <span class="sys-req">*</span></label>
+            <textarea
+              rows="4"
+              maxlength="250"
+              class="sp-input sp-textarea"
+              placeholder="Enter additional details (e.g., audit reference, client request, etc.)"
+              [(ngModel)]="emergencyExportForm.details"
+            ></textarea>
+            <div class="ee-char-count">{{ emergencyExportForm.details.length }} / 250</div>
+          </div>
+        </div>
+      </tohfa-section-card>
+
+      <div class="ik-col-stack">
+        <tohfa-section-card title="2. Export Options" icon="settings" headerTone="peach">
+          <div class="ik-uses-list">
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="emergencyExportForm.fullDatabase" />
+              <span>Full Database (Recommended)</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="emergencyExportForm.dataOnly" />
+              <span>Data Only (Without System Files)</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="emergencyExportForm.includeLogs" />
+              <span>Include Logs</span>
+            </label>
+            <label class="sys-checkbox-item">
+              <input type="checkbox" [(ngModel)]="emergencyExportForm.compressZip" />
+              <span>Compress (ZIP)</span>
+            </label>
+          </div>
+        </tohfa-section-card>
+
+        <button type="button" class="sp-btn-primary pwu-okay-btn" (click)="confirmEmergencyExport()">
+          <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">database</span>
+          <span>Export Database</span>
+        </button>
+      </div>
+    </div>
+  }
+
+  <!-- Add / Filter Audit Log Modal (SA-M15-S12 Overlay) -->
+  @if (auditFilterModalOpen()) {
+    <div class="sp-modal-backdrop" (click)="auditFilterModalOpen.set(false)">
+      <div class="sp-modal-card sp-modal-wide" (click)="$event.stopPropagation()">
+        <div class="sp-modal-peach-head">
+          <div class="sp-modal-peach-left">
+            <span class="sp-modal-peach-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">assignment</span>
+            </span>
+            <div>
+              <h3 class="sp-modal-peach-title">Add Audit Log</h3>
+              <p class="sp-modal-peach-sub">Filter and generate an audit log for specific records.</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            class="sp-modal-close-btn"
+            aria-label="Close dialog"
+            (click)="auditFilterModalOpen.set(false)"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="sp-modal-body">
+          <div class="sp-modal-form-grid">
+            <div class="sp-field">
+              <label class="sp-label">Date Range <span class="sys-req">*</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">calendar_today</span>
+                <select class="sp-input" [(ngModel)]="modalFilterDraft.dateRange">
+                  <option value="01 Oct 2026 - 31 Oct 2026">01 Oct 2026 - 31 Oct 2026</option>
+                  <option value="01 Oct 2026 - 10 Oct 2026">01 Oct 2026 - 10 Oct 2026</option>
+                  <option value="Last 7 Days">Last 7 Days</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">User / Role <span class="sys-req">*</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">group</span>
+                <select class="sp-input" [(ngModel)]="modalFilterDraft.user">
+                  <option value="All Users">All Users</option>
+                  <option value="Super Admin">Super Admin</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">Action Type <span class="sys-req">*</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">bolt</span>
+                <select class="sp-input" [(ngModel)]="modalFilterDraft.actionType">
+                  <option value="All Actions">All Actions</option>
+                  <option value="Create">Create</option>
+                  <option value="Update">Update</option>
+                  <option value="Generate">Generate</option>
+                  <option value="Export">Export</option>
+                </select>
+              </div>
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">Module <span class="sys-req">*</span></label>
+              <div class="sp-modal-input-wrap">
+                <span class="material-symbols-outlined" aria-hidden="true">layers</span>
+                <select class="sp-input" [(ngModel)]="modalFilterDraft.module">
+                  <option value="All Modules">All Modules</option>
+                  <option value="Farmers Management">Farmers Management</option>
+                  <option value="System Settings">System Settings</option>
+                  <option value="Integration Keys">Integration Keys</option>
+                  <option value="Audit Log">Audit Log</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="sp-modal-footer-right">
+            <button type="button" class="sp-btn-outline" (click)="resetAuditFilterModal()">Reset</button>
+            <button type="button" class="sp-btn-primary" (click)="applyAuditFilterModal()">Apply</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Change Password Modal (SA-M15-S06) -->
+  @if (changePasswordModalOpen()) {
+    <div class="sp-modal-backdrop" (click)="closeChangePasswordModal()">
+      <div class="sp-modal-card cpw-modal" (click)="$event.stopPropagation()">
+        <div class="cpw-orange-head">
+          <div class="cpw-head-left">
+            <span class="cpw-head-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">lock</span>
+            </span>
+            <h3 class="cpw-head-title">Change Password</h3>
+          </div>
+          <button
+            type="button"
+            class="cpw-close-btn"
+            aria-label="Close Change Password modal"
+            (click)="closeChangePasswordModal()"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="cpw-body">
+          <div class="cpw-grid">
+            <div class="sp-form-stack-full">
+              <div class="sp-field">
+                <label class="sp-label">Current Password <span class="sys-req">*</span></label>
+                <div class="sp-pw-wrap">
+                  <input
+                    [type]="showCurrentPw ? 'text' : 'password'"
+                    class="sp-input"
+                    placeholder="Enter current password"
+                    [(ngModel)]="passwordForm.current"
+                  />
+                  <button type="button" class="sp-eye-btn" (click)="showCurrentPw = !showCurrentPw">
+                    <span class="material-symbols-outlined">{{ showCurrentPw ? 'visibility_off' : 'visibility' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="sp-field">
+                <label class="sp-label">New Password <span class="sys-req">*</span></label>
+                <div class="sp-pw-wrap">
+                  <input
+                    [type]="showNextPw ? 'text' : 'password'"
+                    class="sp-input"
+                    placeholder="Enter new password"
+                    [(ngModel)]="passwordForm.next"
+                  />
+                  <button type="button" class="sp-eye-btn" (click)="showNextPw = !showNextPw">
+                    <span class="material-symbols-outlined">{{ showNextPw ? 'visibility_off' : 'visibility' }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div class="sp-field">
+                <label class="sp-label">Confirm New Password <span class="sys-req">*</span></label>
+                <div class="sp-pw-wrap">
+                  <input
+                    [type]="showConfirmPw ? 'text' : 'password'"
+                    class="sp-input"
+                    placeholder="Re-enter new password"
+                    [(ngModel)]="passwordForm.confirm"
+                  />
+                  <button type="button" class="sp-eye-btn" (click)="showConfirmPw = !showConfirmPw">
+                    <span class="material-symbols-outlined">{{ showConfirmPw ? 'visibility_off' : 'visibility' }}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div class="cpw-req-box">
+              <div class="cpw-req-title">
+                <span class="material-symbols-outlined" aria-hidden="true">verified_user</span>
+                <span>Password Requirements</span>
+              </div>
+              <ul class="cpw-req-list">
+                <li class="cpw-req-item" [class.met]="pwHasMinLength()">
+                  <span class="cpw-req-circle">
+                    @if (pwHasMinLength()) {
+                      <span class="material-symbols-outlined sp-icon-13" aria-hidden="true">check</span>
+                    }
+                  </span>
+                  <span>Minimum required length</span>
+                </li>
+                <li class="cpw-req-item" [class.met]="pwHasUppercase()">
+                  <span class="cpw-req-circle">
+                    @if (pwHasUppercase()) {
+                      <span class="material-symbols-outlined sp-icon-13" aria-hidden="true">check</span>
+                    }
+                  </span>
+                  <span>Uppercase character</span>
+                </li>
+                <li class="cpw-req-item" [class.met]="pwHasLowercase()">
+                  <span class="cpw-req-circle">
+                    @if (pwHasLowercase()) {
+                      <span class="material-symbols-outlined sp-icon-13" aria-hidden="true">check</span>
+                    }
+                  </span>
+                  <span>Lowercase character</span>
+                </li>
+                <li class="cpw-req-item" [class.met]="pwHasNumber()">
+                  <span class="cpw-req-circle">
+                    @if (pwHasNumber()) {
+                      <span class="material-symbols-outlined sp-icon-13" aria-hidden="true">check</span>
+                    }
+                  </span>
+                  <span>Number</span>
+                </li>
+                <li class="cpw-req-item" [class.met]="pwHasSpecial()">
+                  <span class="cpw-req-circle">
+                    @if (pwHasSpecial()) {
+                      <span class="material-symbols-outlined sp-icon-13" aria-hidden="true">check</span>
+                    }
+                  </span>
+                  <span>Special character</span>
+                </li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="cpw-footer">
+            <button type="button" class="sp-btn-amber-outline" (click)="forgotPassword()">Forgot Password?</button>
+            <div class="cpw-footer-right">
+              <button type="button" class="sp-btn-outline" (click)="closeChangePasswordModal()">Cancel</button>
+              <button type="button" class="sp-btn-primary" (click)="updatePassword()">
+                <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">key</span>
+                <span>Change Password</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Help & Support Hub (SA-M15-S08) -->
+  @if (activeSection() === 'help-support') {
+    <nav class="sx-crumbs" aria-label="Breadcrumb">
+      <button type="button" class="sx-crumb-link" (click)="goToRoute('/dashboard')">
+        <span class="material-symbols-outlined" aria-hidden="true">home</span>
+        <span>Dashboard</span>
+      </button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <button type="button" class="sx-crumb-link" (click)="openSection('overview')">Settings &amp; Profile</button>
+      <span class="sx-crumb-sep" aria-hidden="true">/</span>
+      <span class="sx-crumb-current" aria-current="page">Help &amp; Support</span>
+    </nav>
+
+    <header class="sx-head">
+      <button type="button" class="sx-head-back" aria-label="Back to Settings &amp; Profile" (click)="openSection('overview')">
+        <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+      </button>
+      <span class="sx-head-badge">
+        <span class="material-symbols-outlined" aria-hidden="true">headset_mic</span>
+      </span>
+      <div class="sx-head-text">
+        <h1 class="sx-head-title">Help &amp; Support</h1>
+        <p class="sx-head-sub">Find guides, get answers, and raise support requests.</p>
+      </div>
+    </header>
+
+    <div class="hs-search-row">
+      <div class="hs-search-input-wrap">
+        <span class="material-symbols-outlined" aria-hidden="true">search</span>
+        <input
+          type="text"
+          class="sp-input"
+          placeholder="How can we help you?"
+          [(ngModel)]="helpSearch"
+        />
+      </div>
+      <button type="button" class="hs-search-btn" (click)="helpSearch = helpSearch.trim()">Search</button>
+    </div>
+
+    <div class="hs-layout-grid">
+      <div class="hs-left-col">
+        <tohfa-section-card title="Help Categories" icon="grid_view" headerTone="peach">
+          <div class="hs-cat-grid">
+            @for (cat of filteredHelpCategories(); track cat.id) {
+              <button type="button" class="hs-cat-card" (click)="selectHelpCategory(cat.title)">
+                <span class="hs-cat-icon">
+                  <span class="material-symbols-outlined" aria-hidden="true">{{ cat.icon }}</span>
+                </span>
+                <div class="hs-cat-title">{{ cat.title }}</div>
+                <div class="hs-cat-sub">{{ cat.subtitle }}</div>
+              </button>
+            }
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="Frequently Asked Questions" icon="help_outline" headerTone="peach">
+          <div class="hs-faq-list">
+            @for (faq of filteredHelpFaqs(); track faq.id) {
+              <div class="hs-faq-item">
+                <button type="button" class="hs-faq-trigger" (click)="toggleFaq(faq.id)">
+                  <span>{{ faq.question }}</span>
+                  <span class="material-symbols-outlined" aria-hidden="true">
+                    {{ expandedFaqId === faq.id ? 'expand_less' : 'expand_more' }}
+                  </span>
+                </button>
+                @if (expandedFaqId === faq.id) {
+                  <div class="hs-faq-answer">{{ faq.answer }}</div>
+                }
+              </div>
+            }
+          </div>
+        </tohfa-section-card>
+      </div>
+
+      <div class="hs-right-col">
+        <tohfa-section-card title="Need More Help?" icon="support_agent" headerTone="peach">
+          <div class="hs-contact-list">
+            <div class="hs-contact-row">
+              <span class="hs-contact-icon">
+                <span class="material-symbols-outlined" aria-hidden="true">call</span>
+              </span>
+              <div>
+                <div class="hs-contact-label">Support Phone</div>
+                <div class="hs-contact-val">+91 1800-XXX-XXXX</div>
+              </div>
+            </div>
+
+            <div class="hs-contact-row">
+              <span class="hs-contact-icon">
+                <span class="material-symbols-outlined" aria-hidden="true">mail</span>
+              </span>
+              <div>
+                <div class="hs-contact-label">Support Email</div>
+                <div class="hs-contact-val">support&#64;tohfa.example</div>
+              </div>
+            </div>
+
+            <button type="button" class="hs-report-btn" (click)="openReportIssueModal()">
+              <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+              <span>Report an Issue</span>
+            </button>
+          </div>
+        </tohfa-section-card>
+
+        <tohfa-section-card title="My Support Requests" icon="confirmation_number" headerTone="peach">
+          <div class="hs-ticket-list">
+            @for (req of supportRequests(); track req.id) {
+              <button type="button" class="hs-ticket-row" (click)="openSupportTicket(req)">
+                <div class="hs-ticket-left">
+                  <span class="hs-ticket-icon">
+                    <span class="material-symbols-outlined" aria-hidden="true">description</span>
+                  </span>
+                  <div class="hs-ticket-text">
+                    <div class="hs-ticket-title">{{ req.title }}</div>
+                    <div class="hs-ticket-meta">{{ req.id }} &middot; {{ req.date }}</div>
+                  </div>
+                </div>
+                <div class="hs-ticket-right">
+                  <span [class]="'hs-ticket-pill ' + req.tone">{{ req.status }}</span>
+                  <span class="material-symbols-outlined hs-ticket-chevron" aria-hidden="true">chevron_right</span>
+                </div>
+              </button>
+            }
+          </div>
+        </tohfa-section-card>
+      </div>
+    </div>
+  }
+
+  <!-- Password Updated Confirmation Modal -->
+  @if (passwordUpdatedModalOpen()) {
+    <div class="sp-modal-backdrop" (click)="closePasswordUpdatedModal()">
+      <div class="sp-modal-card pwu-modal" (click)="$event.stopPropagation()">
+        <div class="cpw-orange-head">
+          <div class="cpw-head-left">
+            <span class="cpw-head-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">lock</span>
+            </span>
+            <h3 class="cpw-head-title">Password Updated</h3>
+          </div>
+          <button
+            type="button"
+            class="cpw-close-btn"
+            aria-label="Close Password Updated modal"
+            (click)="closePasswordUpdatedModal()"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="pwu-body">
+          <div class="pwu-check-ring">
+            <span class="pwu-check-circle">
+              <span class="material-symbols-outlined" aria-hidden="true">check</span>
+            </span>
+          </div>
+          <h4 class="pwu-heading">Password Updated Successfully!</h4>
+          <p class="pwu-sub">
+            Your password has been changed successfully. Please use your new password for future logins.
+          </p>
+          <button type="button" class="sp-btn-primary pwu-okay-btn" (click)="closePasswordUpdatedModal()">Okay</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S09: Report an Issue Modal -->
+  @if (reportIssueModalOpen()) {
+    <div class="sp-modal-backdrop" (click)="reportIssueModalOpen.set(false)">
+      <div class="sp-modal-card cpw-modal" (click)="$event.stopPropagation()">
+        <div class="cpw-orange-head">
+          <div class="cpw-head-left">
+            <span class="cpw-head-icon">
+              <span class="material-symbols-outlined" aria-hidden="true">sms_failed</span>
+            </span>
+            <h3 class="cpw-head-title">Report an Issue</h3>
+          </div>
+          <button
+            type="button"
+            class="cpw-close-btn"
+            aria-label="Close Report an Issue modal"
+            (click)="reportIssueModalOpen.set(false)"
+          >
+            <span class="material-symbols-outlined" aria-hidden="true">close</span>
+          </button>
+        </div>
+
+        <div class="cpw-body">
+          <div class="sp-form-grid">
+            <div class="sp-field">
+              <label class="sp-label">Issue Type <span class="sys-req">*</span></label>
+              <select class="sp-input" [(ngModel)]="issueForm.type">
+                <option value="Billing">Billing</option>
+                <option value="Account & Access">Account &amp; Access</option>
+                <option value="Warehouse Operations">Warehouse Operations</option>
+                <option value="Inventory & Sync">Inventory &amp; Sync</option>
+                <option value="Technical Bug">Technical Bug</option>
+              </select>
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">Subject <span class="sys-req">*</span></label>
+              <input
+                type="text"
+                class="sp-input"
+                placeholder="Enter a summary of the issue"
+                [(ngModel)]="issueForm.subject"
+              />
+            </div>
+          </div>
+
+          <div class="sp-field">
+            <label class="sp-label">Description <span class="sys-req">*</span></label>
+            <textarea
+              rows="4"
+              class="sp-input sp-textarea"
+              placeholder="Describe what happened"
+              [(ngModel)]="issueForm.description"
+            ></textarea>
+          </div>
+
+          <div class="sp-form-grid">
+            <div class="sp-field">
+              <label class="sp-label">Reference ID <span class="hs-opt-muted">(Optional)</span></label>
+              <input
+                type="text"
+                class="sp-input"
+                placeholder="e.g. INV-2026-000345"
+                [(ngModel)]="issueForm.referenceId"
+              />
+            </div>
+
+            <div class="sp-field">
+              <label class="sp-label">Attachment</label>
+              <label class="hs-dropzone">
+                <span class="material-symbols-outlined" aria-hidden="true">attach_file</span>
+                <div>
+                  <div class="hs-drop-title">{{ issueForm.attachmentName || 'Choose File or Drag & Drop' }}</div>
+                  <div class="hs-drop-sub">Supports: JPG, PNG, PDF (Max 10 MB)</div>
+                </div>
+                <input type="file" accept=".jpg,.jpeg,.png,.pdf" hidden (change)="onIssueFileSelected($event)" />
+              </label>
+            </div>
+          </div>
+
+          <div class="hs-modal-footer">
+            <button type="button" class="sp-btn-amber-outline" (click)="reportIssueModalOpen.set(false)">Cancel</button>
+            <button type="button" class="sp-btn-primary" (click)="submitIssueReport()">
+              <span class="material-symbols-outlined sp-btn-icon" aria-hidden="true">send</span>
+              <span>Submit</span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S26: Remove Bank Account confirmation -->
+  @if (removeBankModalBank(); as bank) {
+    <div class="sp-modal-backdrop" (click)="removeBankModalBank.set(null)">
+      <div class="sx-dialog" role="dialog" aria-modal="true" aria-labelledby="sx-remove-bank-title" (click)="$event.stopPropagation()">
+        <button type="button" class="sx-dialog-close" aria-label="Close dialog" (click)="removeBankModalBank.set(null)">
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+        <span class="sx-dialog-hero sx-dialog-hero-danger">
+          <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+        </span>
+        <h3 class="sx-dialog-title" id="sx-remove-bank-title">Remove Bank Account?</h3>
+        <p class="sx-dialog-sub">Are you sure you want to remove this bank account?<br />This action cannot be undone.</p>
+
+        <div class="sx-dialog-account">
+          <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
+          <div class="sx-dialog-account-text">
+            <div class="sx-cell-title">{{ bank.bankName }}</div>
+            <div class="sx-cell-sub">A/C No: {{ bank.accountMasked }}</div>
+            <div class="sx-cell-sub">IFSC: {{ bank.ifsc }}</div>
+          </div>
+          @if (bank.status === 'Verified') {
+            <span class="sx-pill sx-pill-ok"><span class="material-symbols-outlined" aria-hidden="true">check_circle</span>Verified</span>
+          } @else {
+            <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending</span>
+          }
+        </div>
+
+        <div class="sx-dialog-note" [class.sx-dialog-note-danger]="removeBankBlocked(bank)">
+          <span class="material-symbols-outlined" aria-hidden="true">warning</span>
+          @if (removeBankBlocked(bank)) {
+            <span><strong>This is your Primary Account.</strong> Set another account as Primary before removing it.</span>
+          } @else {
+            <span><strong>Note:</strong> If this is your Primary Account, please set another account as Primary before removing it.</span>
+          }
+        </div>
+
+        <div class="sx-dialog-actions">
+          <button type="button" class="sx-btn sx-btn-outline sx-btn-block" (click)="removeBankModalBank.set(null)">Cancel</button>
+          <button type="button" class="sx-btn sx-btn-danger sx-btn-block" [disabled]="removeBankBlocked(bank)" (click)="confirmRemoveBank()">Remove Account</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S25: Set Primary Account confirmation -->
+  @if (makePrimaryModalBank(); as bank) {
+    <div class="sp-modal-backdrop" (click)="makePrimaryModalBank.set(null)">
+      <div class="sx-dialog" role="dialog" aria-modal="true" aria-labelledby="sx-primary-bank-title" (click)="$event.stopPropagation()">
+        <button type="button" class="sx-dialog-close" aria-label="Close dialog" (click)="makePrimaryModalBank.set(null)">
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+        <span class="sx-dialog-hero">
+          <span class="material-symbols-outlined" aria-hidden="true">star</span>
+        </span>
+        <h3 class="sx-dialog-title" id="sx-primary-bank-title">Set as Primary Account?</h3>
+        <p class="sx-dialog-sub">All payouts and settlements will be routed to this account.</p>
+        <div class="sx-dialog-account">
+          <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
+          <div class="sx-dialog-account-text">
+            <div class="sx-cell-title">{{ bank.bankName }}</div>
+            <div class="sx-cell-sub">A/C No: {{ bank.accountMasked }}</div>
+            <div class="sx-cell-sub">IFSC: {{ bank.ifsc }}</div>
+          </div>
+        </div>
+        <div class="sx-dialog-actions">
+          <button type="button" class="sx-btn sx-btn-outline sx-btn-block" (click)="makePrimaryModalBank.set(null)">Cancel</button>
+          <button type="button" class="sx-btn sx-btn-primary sx-btn-block" (click)="confirmMakePrimary()">Set as Primary</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Bank account added confirmation -->
+  @if (addedBankPreview(); as bank) {
+    <div class="sp-modal-backdrop" (click)="closeBankAddedModal()">
+      <div class="sx-dialog" role="dialog" aria-modal="true" aria-labelledby="sx-bank-added-title" (click)="$event.stopPropagation()">
+        <button type="button" class="sx-dialog-close" aria-label="Close dialog" (click)="closeBankAddedModal()">
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+        <span class="sx-dialog-hero sx-dialog-hero-ok">
+          <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+        </span>
+        <h3 class="sx-dialog-title" id="sx-bank-added-title">Bank Account Added</h3>
+        <p class="sx-dialog-sub">The account has been submitted for verification.</p>
+        <div class="sx-dialog-account">
+          <span class="sx-icon-chip sx-icon-chip-lg"><span class="material-symbols-outlined" aria-hidden="true">account_balance</span></span>
+          <div class="sx-dialog-account-text">
+            <div class="sx-cell-title">{{ bank.bankName }}</div>
+            <div class="sx-cell-sub">A/C No: {{ bank.accountMasked }}</div>
+            <div class="sx-cell-sub">IFSC: {{ bank.ifsc }}</div>
+          </div>
+          <span class="sx-pill sx-pill-warn"><span class="material-symbols-outlined" aria-hidden="true">schedule</span>Pending</span>
+        </div>
+        <div class="sx-dialog-actions">
+          <button type="button" class="sx-btn sx-btn-primary sx-btn-block" (click)="closeBankAddedModal()">Back to Bank Accounts</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- SA-M15-S29/S30: Permission Access (Permanent vs Time-bound) -->
+  @if (permissionAccessModalOpen()) {
+    <div class="sp-modal-backdrop" (click)="closePermissionAccessModal()">
+      <div class="sx-dialog sx-dialog-form" role="dialog" aria-modal="true" aria-labelledby="sx-perm-title" (click)="$event.stopPropagation()">
+        <button type="button" class="sx-dialog-close" aria-label="Close dialog" (click)="closePermissionAccessModal()">
+          <span class="material-symbols-outlined" aria-hidden="true">close</span>
+        </button>
+        <span class="sx-dialog-hero sx-dialog-hero-ok">
+          <span class="material-symbols-outlined" aria-hidden="true">event_available</span>
+        </span>
+        <h3 class="sx-dialog-title" id="sx-perm-title">Permission Access</h3>
+        <p class="sx-dialog-sub">
+          Set how long the user can access
+          @if (permissionModalTitleTarget(); as target) {
+            <strong>{{ target }}</strong>.
+          } @else {
+            the selected module(s).
+          }
+        </p>
+
+        <div class="sx-mode-tabs" role="radiogroup" aria-label="Access duration type">
+          @for (mode of permissionModes; track mode) {
+            <button
+              type="button"
+              role="radio"
+              class="sx-mode-tab"
+              [class.selected]="permissionModalDraft.mode === mode"
+              [attr.aria-checked]="permissionModalDraft.mode === mode"
+              (click)="setPermissionMode(mode)"
+            >
+              <span class="sx-radio" aria-hidden="true"></span>
+              {{ mode }}
+            </button>
+          }
+        </div>
+
+        <div class="sx-mode-panel">
+          <!-- Expiry fields only apply to time-bound access; in Permanent mode they stay visible but disabled. -->
+          <div class="sx-field">
+            <label class="sx-label" for="sx-perm-date">Expiry Date @if (isTimeBoundDraft()) {<span class="sx-req">*</span>}</label>
+            <input
+              id="sx-perm-date"
+              type="date"
+              class="sx-input"
+              [class.sx-input-error]="permissionModalSubmitted && permissionModalErrors().expiryDate"
+              [min]="minExpiryDate()"
+              [disabled]="!isTimeBoundDraft()"
+              [(ngModel)]="permissionModalDraft.expiryDate"
+            />
+            @if (permissionModalSubmitted && permissionModalErrors().expiryDate; as err) {
+              <span class="sx-field-error" role="alert">{{ err }}</span>
+            }
+          </div>
+
+          <div class="sx-field">
+            <label class="sx-label" for="sx-perm-reminder">Access Reminder (Optional)</label>
+            <select id="sx-perm-reminder" class="sx-input" [disabled]="!isTimeBoundDraft()" [(ngModel)]="permissionModalDraft.reminder">
+              @for (opt of reminderOptions; track opt) {
+                <option [value]="opt">{{ opt }}</option>
+              }
+            </select>
+          </div>
+
+          <div class="sx-field">
+            <label class="sx-label" for="sx-perm-time">Expiry Time @if (isTimeBoundDraft()) {<span class="sx-req">*</span>}</label>
+            <div class="sx-select-wrap">
+              <span class="material-symbols-outlined" aria-hidden="true">schedule</span>
+              <select id="sx-perm-time" class="sx-input" [disabled]="!isTimeBoundDraft()" [(ngModel)]="permissionModalDraft.expiryTime">
+                @for (opt of expiryTimeOptions; track opt) {
+                  <option [value]="opt">{{ opt }}</option>
+                }
+              </select>
+            </div>
+          </div>
+
+          <div class="sx-field">
+            <label class="sx-label" for="sx-perm-reason">Reason for Changes</label>
+            <textarea
+              id="sx-perm-reason"
+              class="sx-input sx-textarea"
+              rows="3"
+              [attr.maxlength]="permissionReasonMax"
+              [class.sx-input-error]="permissionModalSubmitted && permissionModalErrors().reason"
+              [(ngModel)]="permissionModalDraft.reason"
+            ></textarea>
+            <span class="sx-counter" [class.sx-counter-max]="permissionModalDraft.reason.length >= permissionReasonMax">
+              {{ permissionModalDraft.reason.length }} / {{ permissionReasonMax }}
+            </span>
+            @if (permissionModalSubmitted && permissionModalErrors().reason; as err) {
+              <span class="sx-field-error" role="alert">{{ err }}</span>
+            }
+          </div>
+        </div>
+
+        @if (permissionModalSubmitted && permissionModalErrors().modules; as err) {
+          <span class="sx-field-error" role="alert">{{ err }}</span>
+        }
+
+        <div class="sx-dialog-actions">
+          <button type="button" class="sx-btn sx-btn-outline sx-btn-block" (click)="closePermissionAccessModal()">Cancel</button>
+          <button type="button" class="sx-btn sx-btn-primary sx-btn-block" (click)="applyPermissionAccess()">Apply</button>
+        </div>
+      </div>
+    </div>
+  }
+
+  <!-- Logout confirmation (SA-M15-S35) is rendered once by the shell; see requestLogout(). -->
+
+  <!-- Toast Feedback -->
+  @if (toastMessage(); as msg) {
+    <div class="sp-toast">
+      <span class="material-symbols-outlined" aria-hidden="true">check_circle</span>
+      <span>{{ msg }}</span>
+    </div>
+  }
+</div>

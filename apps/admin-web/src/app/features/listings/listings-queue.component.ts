@@ -2,8 +2,8 @@ import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
-  OnInit,
-  computed,
+  HostListener,
+  type OnInit,
   inject,
   signal,
 } from '@angular/core';
@@ -14,11 +14,16 @@ export type ProduceViewMode =
   | 'calendar'
   | 'breakdown'
   | 'crop_detail'
+  | 'crop_type_detail'
   | 'forecast_insights'
   | 'crop_data'
   | 'crop_compare'
   | 'add_activity_category'
   | 'create_event'
+  | 'view_diary_activity'
+  | 'edit_diary_activity'
+  | 'view_platform_event'
+  | 'edit_platform_event'
   | 'product_listings'
   | 'listing_farmer_detail';
 export type CropDetailTab = 'Overview' | 'Schedule' | 'Growth history' | 'Nutrients' | 'Nutrition' | 'Harvest' | 'Crop history' | 'Related';
@@ -37,6 +42,13 @@ export interface CropTypeItem {
   expectedYieldPerAcre?: string;
 }
 
+export interface DiarySubActivityItem {
+  code: string;
+  name: string;
+  description: string;
+  status: 'Active' | 'Retired';
+}
+
 export interface DiaryActivityItem {
   id: number;
   activityCode: string;
@@ -46,6 +58,12 @@ export interface DiaryActivityItem {
   status: 'Active' | 'Retired';
   createdBy: string;
   lastUpdated: string;
+  createdOn?: string;
+  subActivities?: DiarySubActivityItem[];
+  totalLogs?: number;
+  activeFarmers?: number;
+  totalAreaAcres?: string;
+  lastActivityLogged?: string;
 }
 
 export interface PlatformEventItem {
@@ -59,6 +77,16 @@ export interface PlatformEventItem {
   status: 'Draft' | 'Published' | 'Upcoming';
   createdBy: string;
   lastUpdated: string;
+  description?: string;
+  venue?: string;
+  mode?: string;
+  capacity?: number;
+  resources?: string;
+  registrations?: number;
+  attended?: number;
+  notAttended?: number;
+  selectedZones?: string[];
+  targetAudienceSummary?: string;
 }
 
 export interface CropCompareItem {
@@ -137,33 +165,50 @@ export interface FarmerCropItem {
     `
       :host {
         display: block;
+        min-width: 0;
+        max-width: 100%;
         font-family: 'Poppins', sans-serif;
         color: var(--tohfa-ink, #1D2420);
-        padding-bottom: 40px;
+        padding: 4px 0 24px;
       }
 
       /* Top Header */
       .page-header {
-        margin-bottom: 18px;
+        margin-bottom: 20px;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
       }
 
       .page-title-row {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 14px;
+        flex-wrap: wrap;
       }
 
       .page-title {
-        font-size: 18px;
+        font-size: 19px;
         font-weight: 800;
         color: var(--tohfa-ink, #1D2420);
         margin: 0;
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 10px;
+      }
+
+      .title-badge-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 10px;
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        color: var(--tohfa-amber, #E48932);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
       }
 
       .page-subtitle {
@@ -175,20 +220,25 @@ export interface FarmerCropItem {
       .btn-back-link {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
         background: #ffffff;
         border: 1px solid var(--tohfa-border, #E4E0D3);
         color: var(--tohfa-ink, #1D2420);
-        font-size: 11.5px;
-        font-weight: 600;
-        padding: 6px 14px;
-        border-radius: 8px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        line-height: 1.2;
+        padding: 8px 16px;
+        border-radius: 9px;
+        box-shadow: 0 1px 2px rgba(29, 36, 32, 0.04);
         cursor: pointer;
-        transition: all 0.15s ease;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        white-space: nowrap;
       }
       .btn-back-link:hover {
-        background: #FAF8F5;
+        background: var(--tohfa-amber-tint, #FBEEDE);
         border-color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
       }
 
       /* 4 Top Stat Cards */
@@ -224,6 +274,16 @@ export interface FarmerCropItem {
       .stat-icon-wrap.danger {
         background: #FDECEC;
         color: var(--err, #B3261E);
+      }
+
+      .stat-icon-wrap.success {
+        background: #E8F7EE;
+        color: #15803D;
+      }
+
+      .stat-icon-wrap.muted {
+        background: #F3F2ED;
+        color: #6B7280;
       }
 
       .stat-content {
@@ -439,7 +499,8 @@ export interface FarmerCropItem {
         background: #ffffff;
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: 12px;
-        overflow: hidden;
+        overflow-x: auto;
+        overflow-y: hidden;
         margin-bottom: 24px;
       }
 
@@ -452,19 +513,21 @@ export interface FarmerCropItem {
       .custom-table th {
         background: #FAF4EC;
         text-align: left;
-        padding: 10px 16px;
+        padding: 11px 12px;
         font-size: 9.5px;
         font-weight: 700;
         color: #6B7280;
         text-transform: uppercase;
-        letter-spacing: 0.5px;
+        letter-spacing: 0.4px;
         border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
+        white-space: nowrap;
       }
 
       .custom-table td {
-        padding: 12px 16px;
+        padding: 12px 12px;
         border-bottom: 1px solid #F0ECE4;
         color: var(--tohfa-ink, #1D2420);
+        vertical-align: middle;
       }
 
       .custom-table tr:last-child td {
@@ -845,7 +908,34 @@ export interface FarmerCropItem {
 
       /* BREAKDOWN VIEW */
       .category-section {
-        margin: 18px 0 20px 0;
+        margin: 20px 0 22px 0;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .breakdown-filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        padding: 12px 16px;
+        margin-bottom: 18px;
+        flex-wrap: wrap;
+      }
+
+      .breakdown-filter-select {
+        background: #FAF8F2;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 8px;
+        padding: 7px 12px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        outline: none;
       }
 
       .category-title {
@@ -913,18 +1003,516 @@ export interface FarmerCropItem {
         color: var(--tohfa-ink, #1D2420);
       }
 
-      /* CROP DETAIL VIEW (Screenshots 1 - 5) */
+      /* CROP DETAIL VIEW (SA-M4-S03) */
       .crop-detail-top-grid {
         display: grid;
-        grid-template-columns: 1.15fr 0.85fr;
+        grid-template-columns: 1.28fr 0.72fr;
         gap: 18px;
-        margin-bottom: 22px;
+        margin-bottom: 20px;
+        align-items: start;
+      }
+
+      .crop-detail-top-grid.horizontal-stage-grid {
+        grid-template-columns: 0.92fr 1.08fr;
+      }
+
+      .nutrition-summary-card {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 16px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        padding: 14px 20px;
+        margin-bottom: 20px;
+      }
+
+      .nutrition-summary-item {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .nutrition-summary-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: #FAF2EB;
+        color: var(--tohfa-brown, #8A4E15);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .crop-row-menu-wrap {
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+      }
+
+      .crop-row-dropdown {
+        position: absolute;
+        right: 0;
+        top: calc(100% + 6px);
+        min-width: 205px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        box-shadow: 0 12px 30px rgba(29, 36, 32, 0.14);
+        padding: 6px;
+        z-index: 950;
+        display: flex;
+        flex-direction: column;
+        gap: 2px;
+      }
+
+      .crop-row-dropdown.open-up {
+        top: auto;
+        bottom: calc(100% + 6px);
+      }
+
+      .crop-row-menu-item {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        width: 100%;
+        padding: 9px 12px;
+        border: none;
+        background: transparent;
+        border-radius: 8px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        text-align: left;
+        cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+
+      .crop-row-menu-item:hover {
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .crop-stage-option {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 10px 14px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 9px;
+        background: #ffffff;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .crop-stage-option:hover {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .crop-stage-option.selected {
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        border-color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
+        font-weight: 700;
+      }
+
+      /* CROP DATA & CROP TYPE DETAILS (SA-M4-S05) */
+      .crop-data-subrow {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+      }
+
+      .crop-data-search-full {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 10px;
+        padding: 9px 14px;
+        margin-bottom: 14px;
+      }
+
+      .crop-type-hero {
+        display: flex;
+        align-items: flex-start;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 18px;
+        flex-wrap: wrap;
+      }
+
+      .crop-type-badge-box {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        background: var(--tohfa-amber, #E48932);
+        color: #ffffff;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .crop-type-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      .crop-type-edit-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        background: var(--tohfa-amber, #E48932);
+        color: #ffffff;
+        border: none;
+        border-radius: 9px;
+        padding: 9px 18px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .crop-type-edit-btn:hover {
+        background: var(--tohfa-amber-hover, #C97420);
+      }
+
+      .crop-type-info-btn {
+        width: 36px;
+        height: 36px;
+        border-radius: 9px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #ffffff;
+        color: var(--tohfa-slate, #5C6B63);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        font-weight: 700;
+      }
+
+      .tohfa-section-card {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 14px;
+        overflow: hidden;
+      }
+
+      .tohfa-section-card-head {
+        background: #FCF4EA;
+        border-bottom: 1px solid #F0DFC8;
+        padding: 12px 18px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+
+      .tohfa-section-card-title {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        font-size: 13.5px;
+        font-weight: 800;
+        color: var(--tohfa-brown, #8A4E15);
+        margin: 0;
+      }
+
+      .tohfa-section-card-body {
+        padding: 16px 20px;
+      }
+
+      .basic-info-split {
+        display: grid;
+        grid-template-columns: 1fr 150px;
+        gap: 18px;
+        align-items: start;
+      }
+
+      .photo-drop-box {
+        border: 1.5px dashed #D6D1C4;
+        border-radius: 12px;
+        background: #FAF8F2;
+        padding: 24px 12px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        gap: 6px;
+        cursor: pointer;
+        min-height: 170px;
+        color: var(--tohfa-slate, #5C6B63);
+        font-size: 11px;
+        font-weight: 600;
+      }
+
+      .photo-drop-box:hover {
+        border-color: var(--tohfa-amber, #E48932);
+        background: #FCF4EA;
+      }
+
+      .grade-chip-pill {
+        display: inline-block;
+        padding: 3px 9px;
+        border-radius: 6px;
+        background: #FCF4EA;
+        border: 1px solid #F0DFC8;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .stage-duration-pill {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 8px;
+        padding: 4px 10px;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+      }
+
+      .stage-mini-grid {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 14px 10px;
+        margin-top: 14px;
+      }
+
+      .stage-mini-item {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        text-align: center;
+        gap: 4px;
+      }
+
+      .stage-mini-circle {
+        width: 34px;
+        height: 34px;
+        border-radius: 50%;
+        background: #FBEEDE;
+        color: var(--tohfa-amber, #E48932);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .stage-mini-name {
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+      }
+
+      .stage-mini-days {
+        font-size: 10px;
+        color: var(--tohfa-muted, #9AA294);
+        font-weight: 500;
+      }
+
+      .doc-upload-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        padding: 10px 12px;
+        border: 1px solid #ECE7DC;
+        border-radius: 10px;
+        background: #ffffff;
+        margin-bottom: 10px;
+      }
+
+      .btn-mini-upload {
+        border: 1px solid #E48932;
+        background: #ffffff;
+        color: #8A4E15;
+        border-radius: 7px;
+        padding: 5px 12px;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .crop-type-meta-footer {
+        display: flex;
+        align-items: center;
+        gap: 24px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        padding: 12px 18px;
+        margin-top: 18px;
+        font-size: 11.5px;
+        color: var(--tohfa-slate, #5C6B63);
+        flex-wrap: wrap;
+      }
+
+      .compare-toolbar-row {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-bottom: 14px;
+      }
+
+      .compare-trigger-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+        padding: 9px 18px;
+        border-radius: 9px;
+        border: 1px solid var(--tohfa-amber, #E48932);
+        background: #FFFDF9;
+        color: var(--tohfa-ink, #1D2420);
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+        white-space: nowrap;
+        transition: all 0.15s ease;
+      }
+
+      .compare-trigger-btn.ready {
+        background: var(--tohfa-amber, #E48932);
+        color: #ffffff;
+      }
+
+      .compare-trigger-btn:disabled {
+        opacity: 0.7;
+        cursor: not-allowed;
+      }
+
+      .compare-footer-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 14px 4px 0;
+        font-size: 11.5px;
+        color: var(--tohfa-slate, #5C6B63);
+      }
+
+      .compare-page-row {
+        display: flex;
+        align-items: center;
+        gap: 6px;
+      }
+
+      .compare-page-btn {
+        min-width: 28px;
+        height: 28px;
+        padding: 0 6px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #ffffff;
+        border-radius: 7px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: var(--tohfa-slate, #5C6B63);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+
+      .compare-page-btn.active {
+        background: var(--tohfa-amber, #E48932);
+        border-color: var(--tohfa-amber, #E48932);
+        color: #ffffff;
+      }
+
+      .farmer-mini-avatar {
+        width: 22px;
+        height: 22px;
+        border-radius: 50%;
+        background: #F4EFE6;
+        color: var(--tohfa-brown, #8A4E15);
+        font-size: 10px;
+        font-weight: 800;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .table-badge-neutral {
+        display: inline-block;
+        background: #F1EFEA;
+        color: var(--tohfa-slate, #5C6B63);
+        font-size: 10px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+
+      .table-badge-rejected {
+        display: inline-block;
+        background: #FDF2F2;
+        color: #B3261E;
+        font-size: 10px;
+        font-weight: 700;
+        padding: 3px 9px;
+        border-radius: 6px;
+        white-space: nowrap;
+      }
+
+      .btn-review-outline {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 5px 12px;
+        border-radius: 7px;
+        border: 1px solid var(--tohfa-amber, #E48932);
+        background: #ffffff;
+        color: var(--tohfa-brown, #8A4E15);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn-review-outline:hover {
+        background: #FBEEDE;
+      }
+
+      @media (max-width: 960px) {
+        .basic-info-split,
+        .stage-mini-grid {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+
+      @media (max-width: 960px) {
+        .nutrition-summary-card {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
+
+      .crop-meta-card,
+      .crop-stages-card {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: var(--r-card, 14px);
+        padding: 18px 22px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
       }
 
       .kv-list {
         display: flex;
         flex-direction: column;
-        gap: 12px;
         font-size: 12px;
       }
 
@@ -932,6 +1520,18 @@ export interface FarmerCropItem {
         display: flex;
         justify-content: space-between;
         align-items: center;
+        gap: 16px;
+        padding: 9px 0;
+        border-bottom: 1px solid #F3F0E7;
+      }
+
+      .kv-row:first-child {
+        padding-top: 2px;
+      }
+
+      .kv-row:last-child {
+        border-bottom: none;
+        padding-bottom: 2px;
       }
 
       .kv-lbl {
@@ -942,28 +1542,29 @@ export interface FarmerCropItem {
       .kv-val {
         color: var(--tohfa-ink, #1D2420);
         font-weight: 700;
+        text-align: right;
       }
 
       .farmer-profile-link {
-        color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
         font-weight: 700;
         cursor: pointer;
         display: inline-flex;
         align-items: center;
         gap: 6px;
         font-size: 11.5px;
-        margin-top: 14px;
-        text-decoration: none;
+        margin-top: 6px;
+        text-decoration: underline;
       }
       .farmer-profile-link:hover {
-        text-decoration: underline;
+        color: var(--tohfa-amber, #E48932);
       }
 
       /* Growth Stages List */
       .stage-step-list {
         display: flex;
         flex-direction: column;
-        gap: 10px;
+        gap: 6px;
         font-size: 12px;
       }
 
@@ -971,7 +1572,7 @@ export interface FarmerCropItem {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        padding: 4px 0;
+        padding: 6px 4px;
       }
 
       .stage-step-left {
@@ -986,22 +1587,70 @@ export interface FarmerCropItem {
         color: var(--ok, #1E8E5A);
         display: inline-flex;
         align-items: center;
+        flex-shrink: 0;
       }
 
       .stage-step-date {
         color: var(--tohfa-ink, #1D2420);
         font-weight: 700;
         font-size: 11.5px;
+        white-space: nowrap;
       }
 
       .stage-step-current {
         background: #FDF3EB;
-        border-radius: 8px;
-        padding: 10px 14px;
+        border: 1px solid #F3DCC2;
+        border-radius: 10px;
+        padding: 11px 14px;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-top: 4px;
+        margin-top: 6px;
+      }
+
+      .stage-circle-current {
+        width: 20px;
+        height: 20px;
+        border-radius: 50%;
+        border: 2.5px solid var(--tohfa-amber, #E48932);
+        background: #ffffff;
+        flex-shrink: 0;
+      }
+
+      .stage-circle-pending {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        border: 2px solid #D6D1C4;
+        background: #ffffff;
+        flex-shrink: 0;
+      }
+
+      .stepper-pending-circle {
+        width: 26px;
+        height: 26px;
+        border-radius: 50%;
+        background: #ffffff;
+        border: 2px solid #D6D1C4;
+        color: #9AA294;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 10px;
+        font-weight: 700;
+      }
+
+      .stage-current-muted {
+        color: var(--tohfa-slate, #5C6B63);
+        font-weight: 500;
+        margin-left: 3px;
+      }
+
+      @media (max-width: 1024px) {
+        .crop-detail-top-grid,
+        .crop-detail-top-grid.horizontal-stage-grid {
+          grid-template-columns: 1fr;
+        }
       }
 
       /* Segmented Mode Pill */
@@ -1296,32 +1945,32 @@ export interface FarmerCropItem {
         background: #ffffff;
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: var(--r-card, 14px);
-        padding: 24px;
+        padding: 20px 22px;
       }
 
       .timeline-container {
         position: relative;
-        padding-left: 28px;
+        padding-left: 30px;
       }
 
       .timeline-line {
         position: absolute;
         left: 7px;
-        top: 14px;
-        bottom: 20px;
+        top: 18px;
+        bottom: 22px;
         width: 2px;
         background: #E5E7EB;
       }
 
       .timeline-event {
         position: relative;
-        margin-bottom: 20px;
+        margin-bottom: 12px;
       }
 
       .tl-dot-active {
         position: absolute;
-        left: -28px;
-        top: 14px;
+        left: -30px;
+        top: 16px;
         width: 16px;
         height: 16px;
         border-radius: 50%;
@@ -1331,40 +1980,47 @@ export interface FarmerCropItem {
 
       .tl-dot-check {
         position: absolute;
-        left: -28px;
-        top: 10px;
+        left: -30px;
+        top: 13px;
         width: 16px;
         height: 16px;
         border-radius: 50%;
         background: #ffffff;
-        border: 2px solid var(--ok, #1E8E5A);
+        border: 2.5px solid var(--ok, #1E8E5A);
         z-index: 2;
       }
 
       .tl-card-highlight {
         background: #FAF2EB;
-        border-radius: 8px;
+        border-radius: 10px;
         padding: 14px 18px;
       }
 
       .tl-card-standard {
-        padding: 10px 14px;
+        padding: 10px 18px;
       }
 
       .tl-header-row {
+        display: grid;
+        grid-template-columns: 245px 1fr;
+        gap: 24px;
+        align-items: start;
+      }
+
+      .tl-stage-stack {
         display: flex;
-        align-items: center;
-        justify-content: space-between;
+        flex-direction: column;
+        gap: 2px;
       }
 
       .tl-farmer-title {
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 700;
         color: var(--tohfa-ink, #1D2420);
       }
 
       .tl-stage-badge {
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 700;
         color: var(--tohfa-ink, #1D2420);
       }
@@ -1372,7 +2028,14 @@ export interface FarmerCropItem {
       .tl-sub {
         font-size: 11px;
         color: var(--tohfa-slate, #5C6B63);
-        margin-top: 3px;
+        margin-top: 2px;
+      }
+
+      @media (max-width: 768px) {
+        .tl-header-row {
+          grid-template-columns: 1fr;
+          gap: 6px;
+        }
       }
 
       /* Form Panels for Add Activity Category & Create Event */
@@ -1506,6 +2169,470 @@ export interface FarmerCropItem {
 
       .upload-banner-box:hover {
         border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .form-section-header {
+        font-size: 14px;
+        font-weight: 800;
+        color: var(--tohfa-ink, #1D2420);
+        margin: 0 0 20px 0;
+        padding-bottom: 14px;
+        border-bottom: 1px solid #EFECE3;
+      }
+
+      .btn-event-type-add {
+        height: 42px;
+        padding: 0 18px;
+        border: 1.5px solid var(--tohfa-amber, #E48932);
+        border-radius: 10px;
+        background: #FFFBF6;
+        font-size: 12.5px;
+        font-weight: 700;
+        color: #7A3E0E;
+        cursor: pointer;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        transition: all 0.15s ease;
+      }
+
+      .btn-event-type-add:hover {
+        background: #FAF0E4;
+      }
+
+      .upload-banner-box-compact {
+        border: 1.5px dashed #E29248;
+        border-radius: 12px;
+        height: 112px;
+        padding: 16px;
+        background: #FFFDFB;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        cursor: pointer;
+        text-align: center;
+        box-sizing: border-box;
+        transition: background-color 0.15s ease, border-color 0.15s ease;
+      }
+
+      .upload-banner-box-compact:hover {
+        background: #FFF7EE;
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .event-form-input {
+        width: 100%;
+        height: 42px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 10px;
+        padding: 0 14px;
+        font-size: 12.5px;
+        color: var(--tohfa-ink, #1D2420);
+        background: #ffffff;
+        outline: none;
+        box-sizing: border-box;
+        font-family: inherit;
+      }
+
+      .event-form-input:focus {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .audience-visibility-row {
+        display: flex;
+        align-items: flex-end;
+        gap: 28px;
+        flex-wrap: wrap;
+      }
+
+      .audience-confirm-check {
+        flex: 1;
+        min-height: 42px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+      }
+
+      /* View Event & View Activity Type Detail Screens */
+      .detail-header-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        margin-bottom: 16px;
+        flex-wrap: wrap;
+      }
+
+      .detail-icon-back-btn {
+        width: 32px;
+        height: 32px;
+        border-radius: 9px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #ffffff;
+        color: var(--tohfa-ink, #1D2420);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .detail-icon-back-btn:hover {
+        background: #FAF2EB;
+        border-color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .detail-action-btn-outline {
+        display: inline-flex;
+        align-items: center;
+        gap: 7px;
+        padding: 7px 16px;
+        border-radius: 10px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #ffffff;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .detail-action-btn-outline.edit:hover {
+        border-color: var(--tohfa-amber, #E48932);
+        background: #FFF9F2;
+      }
+
+      .detail-action-btn-outline.danger {
+        color: #B3261E;
+        border-color: #EBC8C5;
+      }
+
+      .detail-action-btn-outline.danger:hover {
+        background: #FDF2F2;
+        border-color: #B3261E;
+      }
+
+      .detail-hero-card {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 14px;
+        padding: 18px 22px;
+        display: flex;
+        align-items: center;
+        gap: 16px;
+        margin-bottom: 14px;
+      }
+
+      .hero-icon-tile {
+        width: 52px;
+        height: 52px;
+        border-radius: 12px;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .hero-icon-tile.amber {
+        background: #FDF4EC;
+        color: var(--tohfa-amber, #E48932);
+      }
+
+      .hero-icon-tile.green {
+        background: #E6F7EC;
+        color: #16A34A;
+      }
+
+      .hero-code-pill {
+        display: inline-block;
+        background: #FDF4EC;
+        color: #8A4E15;
+        font-size: 10.5px;
+        font-weight: 800;
+        padding: 3px 9px;
+        border-radius: 6px;
+        margin-bottom: 6px;
+      }
+
+      .meta-strip-grid-6 {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 12px;
+        margin-bottom: 18px;
+      }
+
+      .meta-strip-grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 14px;
+        margin-bottom: 18px;
+      }
+
+      .meta-strip-card {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        padding: 12px 14px;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+      }
+
+      .kv-colon-row {
+        display: grid;
+        grid-template-columns: 140px 12px 1fr;
+        align-items: start;
+        padding: 10px 0;
+        border-bottom: 1px solid #F3F0E7;
+        font-size: 12px;
+      }
+
+      .kv-colon-row:last-child {
+        border-bottom: none;
+        padding-bottom: 0;
+      }
+
+      .kv-colon-row:first-child {
+        padding-top: 0;
+      }
+
+      .mint-summary-card {
+        background: #F2FAF4;
+        border: 1px solid #D9ECDF;
+        border-radius: 14px;
+        padding: 16px 18px;
+      }
+
+      .mint-stat-grid-3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 12px;
+        margin-top: 12px;
+      }
+
+      .mint-stat-grid-4 {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 12px;
+        margin-top: 12px;
+      }
+
+      .zones-highlight-bar {
+        background: #FDF4EB;
+        border-radius: 10px;
+        padding: 10px 14px;
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
+        margin-bottom: 12px;
+      }
+
+      .zone-chip-pill {
+        background: #FBE7CF;
+        color: #8A4E15;
+        font-size: 11px;
+        font-weight: 700;
+        padding: 4px 12px;
+        border-radius: 999px;
+      }
+
+      .toggle-switch-pill {
+        width: 38px;
+        height: 22px;
+        border-radius: 999px;
+        background: #D1CEC2;
+        border: none;
+        padding: 0;
+        position: relative;
+        cursor: pointer;
+        transition: background-color 0.18s ease;
+        flex-shrink: 0;
+      }
+
+      .toggle-switch-pill.active {
+        background: var(--tohfa-amber, #E48932);
+      }
+
+      .toggle-knob {
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #ffffff;
+        position: absolute;
+        top: 3px;
+        left: 3px;
+        transition: transform 0.18s ease;
+        box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+      }
+
+      .toggle-switch-pill.active .toggle-knob {
+        transform: translateX(16px);
+      }
+
+      .edit-orange-badge {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: var(--tohfa-amber, #E48932);
+        color: #ffffff;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .table-inline-input {
+        width: 100%;
+        height: 34px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 8px;
+        padding: 0 10px;
+        font-size: 12px;
+        color: var(--tohfa-ink, #1D2420);
+        background: #ffffff;
+        outline: none;
+        box-sizing: border-box;
+        font-family: inherit;
+      }
+
+      .table-inline-input:focus {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .edit-banner-preview {
+        position: relative;
+        height: 120px;
+        border-radius: 12px;
+        overflow: hidden;
+        background: linear-gradient(125deg, #527831 0%, #6A943E 48%, #34541D 100%);
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
+        padding: 16px 20px;
+        box-sizing: border-box;
+        border: 1px solid #D5E0CA;
+      }
+
+      .banner-delete-btn {
+        position: absolute;
+        top: 10px;
+        right: 10px;
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: rgba(255, 255, 255, 0.96);
+        border: 1px solid #F3E0DF;
+        color: #B3261E;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        z-index: 2;
+      }
+
+      .banner-change-btn {
+        position: absolute;
+        bottom: 10px;
+        right: 10px;
+        padding: 5px 12px;
+        border-radius: 999px;
+        background: rgba(255, 255, 255, 0.96);
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        color: #7A3E0E;
+        font-size: 11px;
+        font-weight: 700;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        cursor: pointer;
+        z-index: 2;
+      }
+
+      .pl-shell-card {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 14px;
+        padding: 20px 24px 22px 24px;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.02);
+      }
+
+      .pl-filter-bar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 16px;
+        flex-wrap: nowrap;
+        overflow-x: auto;
+      }
+
+      .pl-filter-select {
+        height: 38px;
+        min-width: 112px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 8px;
+        padding: 0 10px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        cursor: pointer;
+        flex-shrink: 0;
+        outline: none;
+      }
+
+      .pl-filter-select:focus {
+        border-color: var(--tohfa-amber, #E48932);
+      }
+
+      .btn-secondary {
+        background: #ffffff;
+        color: var(--tohfa-ink, #1D2420);
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 8px;
+        font-family: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn-secondary:hover {
+        background: #FAF9F5;
+        border-color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .btn-primary {
+        background: var(--tohfa-amber, #E48932);
+        color: #ffffff;
+        border: none;
+        border-radius: 8px;
+        font-family: inherit;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn-primary:hover {
+        background: #D07621;
+      }
+
+      @media (max-width: 1100px) {
+        .meta-strip-grid-6 {
+          grid-template-columns: repeat(3, 1fr);
+        }
+      }
+
+      @media (max-width: 860px) {
+        .meta-strip-grid-4,
+        .mint-stat-grid-4,
+        .mint-stat-grid-3 {
+          grid-template-columns: repeat(2, 1fr);
+        }
       }
 
       .filter-bar-wrap {
@@ -1856,7 +2983,7 @@ export interface FarmerCropItem {
             <span class="qa-label">Crop Compare</span>
           </div>
 
-          <div class="qa-item" (click)="currentView.set('product_listings')">
+          <div class="qa-item" (click)="openProductListings()">
             <div class="qa-icon">
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="8" y1="6" x2="21" y2="6"></line>
@@ -1880,19 +3007,33 @@ export interface FarmerCropItem {
       <!-- Header -->
       <div class="page-header">
         <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('calendar')">
-            ← Back to Calendar
+          <button type="button" class="btn-back-link" (click)="setProduceView('calendar')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Calendar</span>
           </button>
           <h1 class="page-title">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="color: var(--tohfa-amber, #E48932);">
-              <circle cx="12" cy="12" r="10"></circle>
-              <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
-            </svg>
+            <span class="title-badge-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="12" cy="12" r="10"></circle>
+                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"></polygon>
+              </svg>
+            </span>
             <span>Zone & Crop Breakdown</span>
           </h1>
         </div>
-        <button type="button" class="filter-icon-btn" style="border: 1px solid var(--tohfa-border, #E4E0D3); padding: 6px 10px; border-radius: 8px; background: #ffffff;" title="Filters">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <button
+          type="button"
+          class="filter-icon-btn"
+          [style.border-color]="breakdownFiltersOpen() ? 'var(--tohfa-amber, #E48932)' : 'var(--tohfa-border, #E4E0D3)'"
+          [style.background]="breakdownFiltersOpen() ? 'var(--tohfa-amber-tint, #FBEEDE)' : '#ffffff'"
+          style="border-width: 1px; border-style: solid; padding: 8px 11px; border-radius: 9px;"
+          title="Toggle Filters"
+          (click)="breakdownFiltersOpen.set(!breakdownFiltersOpen())"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="4" y1="21" x2="4" y2="14"></line>
             <line x1="4" y1="10" x2="4" y2="3"></line>
             <line x1="12" y1="21" x2="12" y2="12"></line>
@@ -1905,6 +3046,40 @@ export interface FarmerCropItem {
           </svg>
         </button>
       </div>
+
+      @if (breakdownFiltersOpen()) {
+        <div class="breakdown-filter-bar">
+          <select
+            class="breakdown-filter-select"
+            [ngModel]="breakdownZoneFilter()"
+            (ngModelChange)="breakdownZoneFilter.set($event)"
+          >
+            <option value="All">All Zones</option>
+            <option value="Coonoor">Coonoor</option>
+            <option value="Ooty">Ooty</option>
+            <option value="Kotagiri">Kotagiri</option>
+          </select>
+
+          <select
+            class="breakdown-filter-select"
+            [ngModel]="breakdownStatusFilter()"
+            (ngModelChange)="breakdownStatusFilter.set($event)"
+          >
+            <option value="All">All Statuses</option>
+            <option value="Growing">Growing</option>
+            <option value="Maturing">Maturing</option>
+          </select>
+
+          <button
+            type="button"
+            class="btn-back-link"
+            style="padding: 6px 12px; font-size: 11px;"
+            (click)="breakdownZoneFilter.set('All'); breakdownStatusFilter.set('All')"
+          >
+            Reset
+          </button>
+        </div>
+      }
 
       <!-- 4 Stat Cards -->
       <div class="stat-grid">
@@ -1967,20 +3142,31 @@ export interface FarmerCropItem {
       <div class="category-section">
         <h4 class="category-title">Crops category</h4>
         <div class="category-pills-row">
-          <button type="button" class="cat-pill active">Horticultural</button>
-          <button type="button" class="cat-pill">Cash and Commercial</button>
-          <button type="button" class="cat-pill">Oilseed</button>
-          <button type="button" class="cat-pill">Pulses</button>
+          <button
+            *ngFor="let grp of ['Horticultural', 'Cash and Commercial', 'Oilseed', 'Pulses']"
+            type="button"
+            class="cat-pill"
+            [class.active]="selectedBreakdownGroup() === grp"
+            (click)="selectedBreakdownGroup.set(grp)"
+          >
+            {{ grp }}
+          </button>
         </div>
-        <div class="category-pills-row">
-          <button type="button" class="cat-pill active">Vegetables</button>
-          <button type="button" class="cat-pill">Fruits</button>
-          <button type="button" class="cat-pill">Spices & Condiments</button>
+        <div class="category-pills-row" style="margin-bottom: 0;">
+          <button
+            *ngFor="let sub of ['Vegetables', 'Fruits', 'Spices & Condiments']"
+            type="button"
+            class="cat-pill"
+            [class.active]="selectedBreakdownSubCat() === sub"
+            (click)="selectedBreakdownSubCat.set(sub)"
+          >
+            {{ sub }}
+          </button>
         </div>
       </div>
 
       <!-- Crop Records Section -->
-      <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 24px 0 12px 0; display: flex; align-items: center; gap: 8px;">
+      <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 20px 0 12px 0; display: flex; align-items: center; gap: 8px;">
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.5">
           <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
           <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
@@ -2007,7 +3193,7 @@ export interface FarmerCropItem {
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let row of cropRecords">
+            <tr *ngFor="let row of filteredCropRecords()">
               <td style="color: #6B7280; font-weight: 600;">{{ row.id }}</td>
               <td><strong>{{ row.farmName }}</strong></td>
               <td>{{ row.crop }}</td>
@@ -2030,7 +3216,7 @@ export interface FarmerCropItem {
                 </span>
               </td>
               <td>
-                <button type="button" class="btn-eye" (click)="openCropDetail(row.crop + ' · CR-2026-0017', row.farmName)">
+                <button type="button" class="btn-eye" title="View Crop Details" (click)="openBreakdownCropDetail(row)">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                     <circle cx="12" cy="12" r="3"></circle>
@@ -2048,65 +3234,73 @@ export interface FarmerCropItem {
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'crop_detail'">
       <!-- Header -->
-      <div class="page-header">
+      <div class="page-header" style="margin-bottom: 16px;">
         <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('calendar')">
-            ← Back to Produce & Crops
+          <button type="button" class="btn-back-link" (click)="goBackFromCropDetail()">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>{{ cropDetailBackLabel() }}</span>
           </button>
           <div>
-            <h1 class="page-title">
-              <span style="font-size: 19px;">🍅</span>
+            <h1 class="page-title" style="font-size: 20px;">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <circle cx="12" cy="14" r="7"></circle>
+                <path d="M12 7c0-2 1.5-3.5 3.5-3.5"></path>
+                <path d="M9.5 6.5c1.5 1 3.5 1 5 0"></path>
+              </svg>
               <span>{{ activeCropTitle() }}</span>
             </h1>
-            <p class="page-subtitle">{{ activeCropSubtitle() }}</p>
+            <p class="page-subtitle" style="margin-top: 4px;">{{ activeCropSubtitle() }}</p>
           </div>
         </div>
       </div>
 
       <!-- Top 2 Cards Grid -->
-      <div class="crop-detail-top-grid">
+      <div
+        class="crop-detail-top-grid"
+        [class.horizontal-stage-grid]="activeCropTab() === 'Nutrition' || activeCropTab() === 'Nutrients' || activeCropTab() === 'Harvest' || activeCropTab() === 'Crop history' || activeCropTab() === 'Related'"
+      >
         <!-- Left Card: Metadata -->
-        <div class="content-box" style="margin-bottom: 0;">
+        <div class="crop-meta-card">
           <div class="kv-list">
             <div class="kv-row">
               <span class="kv-lbl">Crop record</span>
-              <span class="kv-val">CR-2025-0001</span>
+              <span class="kv-val">{{ activeCropDetail().cropRecord }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-lbl">Farmer / farm</span>
-              <span class="kv-val">FMR-00124 · Ramesh Kumar</span>
+              <span class="kv-val">{{ activeCropDetail().farmerFarm }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-lbl">Crops Category</span>
-              <span class="kv-val">Horticultural – Vegetables</span>
+              <span class="kv-val">{{ activeCropDetail().category }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-lbl">Zone / plot</span>
-              <span class="kv-val">Coonoor · PLT-00124-1</span>
+              <span class="kv-val">{{ activeCropDetail().zonePlot }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-lbl">Planting date</span>
-              <span class="kv-val">5 Mar 2025</span>
+              <span class="kv-val">{{ activeCropDetail().plantingDate }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-lbl">Expected harvest</span>
-              <span class="kv-val">3 Jun 2025</span>
+              <span class="kv-val">{{ activeCropDetail().expectedHarvest }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-lbl">Current stage</span>
-              <span class="kv-val">Harvest (7 of 7)</span>
+              <span class="kv-val">{{ activeCropDetail().currentStage }}</span>
             </div>
             <div class="kv-row">
               <span class="kv-lbl">Last updated</span>
-              <span class="kv-val">3 Jun 2025, 08:00 · Farmer entry</span>
+              <span class="kv-val">{{ activeCropDetail().lastUpdated }}</span>
             </div>
           </div>
 
-          <div style="border-top: 1px solid var(--tohfa-border, #E4E0D3); margin-top: 16px; padding-top: 14px;">
-            <p style="font-size: 10px; color: var(--tohfa-muted, #9AA294); margin: 0 0 8px 0;">
-              Calculated: planting date plus 90 days (crop duration, rule to confirm)
-            </p>
-            <a class="farmer-profile-link" (click)="currentView.set('calendar')">
+          <div style="border-top: 1px solid #F3F0E7; margin-top: 10px; padding-top: 12px;">
+            <a class="farmer-profile-link" (click)="openFarmerProfile()">
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                 <circle cx="12" cy="7" r="4"></circle>
@@ -2117,174 +3311,80 @@ export interface FarmerCropItem {
         </div>
 
         <!-- Right Card: Growth stages -->
-        <div class="content-box" style="margin-bottom: 0;">
-          <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-            <h3 style="font-size: 13.5px; font-weight: 700; color: var(--tohfa-ink, #1D2420); margin: 0; display: flex; align-items: center; gap: 8px;">
-              <span style="color: var(--ok, #1E8E5A);">🌱</span>
-              <span>Growth stages</span>
-            </h3>
-            <div class="stepper-mode-pill">
-              <button
-                type="button"
-                class="stepper-mode-btn"
-                [class.active]="stepperMode() === 'horizontal'"
-                (click)="stepperMode.set('horizontal')"
-              >
-                Horizontal
-              </button>
-              <button
-                type="button"
-                class="stepper-mode-btn"
-                [class.active]="stepperMode() === 'vertical'"
-                (click)="stepperMode.set('vertical')"
-              >
-                Vertical
-              </button>
-            </div>
-          </div>
+        <div class="crop-stages-card" style="justify-content: flex-start;">
+          <h3 style="font-size: 14px; font-weight: 700; color: var(--tohfa-brown, #8A4E15); margin: 0 0 14px 0; display: flex; align-items: center; gap: 8px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M7 20h10"></path>
+              <path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path>
+              <path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path>
+            </svg>
+            <span>Growth stages</span>
+          </h3>
 
-          <!-- Horizontal Stepper (Matching Image 3 & 5) -->
-          <div *ngIf="stepperMode() === 'horizontal'" class="stepper-horizontal-wrap">
-            <div class="stepper-track-line"></div>
-            <div class="stepper-nodes-row">
-              <div class="stepper-node-col">
-                <div class="stepper-check-circle">✔</div>
-                <span class="stepper-name">1. Land preparation</span>
-                <span class="stepper-date-chip">26 Feb 2025</span>
-              </div>
-
-              <div class="stepper-node-col">
-                <div class="stepper-check-circle">✔</div>
-                <span class="stepper-name">2. Planting</span>
-                <span class="stepper-date-chip">5 Mar 2025</span>
-              </div>
-
-              <div class="stepper-node-col">
-                <div class="stepper-check-circle">✔</div>
-                <span class="stepper-name">3. Germination</span>
-                <span class="stepper-date-chip">23 Mar 2025</span>
-              </div>
-
-              <div class="stepper-node-col">
-                <div class="stepper-check-circle">✔</div>
-                <span class="stepper-name">4. Vegetative growth</span>
-                <span class="stepper-date-chip">10 Apr 2025</span>
-              </div>
-
-              <div class="stepper-node-col">
-                <div class="stepper-check-circle">✔</div>
-                <span class="stepper-name">5. Flowering</span>
-                <span class="stepper-date-chip">28 Apr 2025</span>
-              </div>
-
-              <div class="stepper-node-col">
-                <div class="stepper-check-circle">✔</div>
-                <span class="stepper-name">6. Crop development</span>
-                <span class="stepper-date-chip">16 May 2025</span>
-              </div>
-
-              <div class="stepper-node-col">
-                <div class="stepper-orange-circle">
-                  <span style="width: 8px; height: 8px; border-radius: 50%; background: #ffffff;"></span>
+          @if (activeCropTab() === 'Nutrition' || activeCropTab() === 'Nutrients' || activeCropTab() === 'Harvest' || activeCropTab() === 'Crop history' || activeCropTab() === 'Related') {
+            <div class="stepper-horizontal-wrap">
+              <div class="stepper-track-line"></div>
+              <div class="stepper-nodes-row">
+                <div class="stepper-node-col" *ngFor="let st of activeGrowthStages()">
+                  @if (st.step < activeCropDetail().stageNum) {
+                    <div class="stepper-check-circle">✓</div>
+                    <span class="stepper-name">{{ st.step }}. {{ st.name }}</span>
+                    <span class="stepper-date-chip">{{ st.date }}</span>
+                  } @else if (st.step === activeCropDetail().stageNum) {
+                    <div class="stepper-orange-circle">
+                      <span style="width: 8px; height: 8px; border-radius: 50%; background: #ffffff;"></span>
+                    </div>
+                    <span class="stepper-name-orange">{{ st.step }}. {{ st.name }} (current)</span>
+                    <span class="stepper-date-orange">{{ st.date }}</span>
+                  } @else {
+                    <div class="stepper-pending-circle">{{ st.step }}</div>
+                    <span class="stepper-name" style="color: #9AA294;">{{ st.step }}. {{ st.name }}</span>
+                    <span class="stepper-date-chip" style="color: #9AA294;">Pending</span>
+                  }
                 </div>
-                <span class="stepper-name-orange">7. Harvest (current)</span>
-                <span class="stepper-date-orange">3 Jun 2025</span>
               </div>
             </div>
-          </div>
-
-          <!-- Vertical Stepper (Matching Image 1 & 2) -->
-          <div *ngIf="stepperMode() === 'vertical'" class="stage-step-list">
-            <div class="stage-step-item">
-              <div class="stage-step-left">
-                <span class="stage-check-icon">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="3">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="8 12 11 15 16 9"></polyline>
-                  </svg>
-                </span>
-                <span>1 · Land preparation</span>
-              </div>
-              <span class="stage-step-date">26 Feb 2025</span>
+          } @else {
+            <div class="stage-step-list">
+              <ng-container *ngFor="let st of activeGrowthStages()">
+                @if (st.step < activeCropDetail().stageNum) {
+                  <div class="stage-step-item">
+                    <div class="stage-step-left">
+                      <span class="stage-check-icon">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="2.2">
+                          <circle cx="12" cy="12" r="10"></circle>
+                          <polyline points="8 12 11 15 16 9"></polyline>
+                        </svg>
+                      </span>
+                      <span>{{ st.step }} · {{ st.name }}</span>
+                    </div>
+                    <span class="stage-step-date">{{ st.date }}</span>
+                  </div>
+                } @else if (st.step === activeCropDetail().stageNum) {
+                  <div class="stage-step-current">
+                    <div class="stage-step-left">
+                      <span class="stage-circle-current"></span>
+                      <span><strong>{{ st.step }} · {{ st.name }}</strong><span class="stage-current-muted">(current)</span></span>
+                    </div>
+                    <span class="stage-step-date">{{ st.date }}</span>
+                  </div>
+                } @else {
+                  <div class="stage-step-item" style="opacity: 0.6;">
+                    <div class="stage-step-left">
+                      <span class="stage-circle-pending"></span>
+                      <span>{{ st.step }} · {{ st.name }}</span>
+                    </div>
+                    <span class="stage-step-date" style="color: #9AA294;">Pending</span>
+                  </div>
+                }
+              </ng-container>
             </div>
-
-            <div class="stage-step-item">
-              <div class="stage-step-left">
-                <span class="stage-check-icon">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="3">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="8 12 11 15 16 9"></polyline>
-                  </svg>
-                </span>
-                <span>2 · Planting</span>
-              </div>
-              <span class="stage-step-date">5 Mar 2025</span>
-            </div>
-
-            <div class="stage-step-item">
-              <div class="stage-step-left">
-                <span class="stage-check-icon">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="3">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="8 12 11 15 16 9"></polyline>
-                  </svg>
-                </span>
-                <span>3 · Germination</span>
-              </div>
-              <span class="stage-step-date">23 Mar 2025</span>
-            </div>
-
-            <div class="stage-step-item">
-              <div class="stage-step-left">
-                <span class="stage-check-icon">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="3">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="8 12 11 15 16 9"></polyline>
-                  </svg>
-                </span>
-                <span>4 · Vegetative growth</span>
-              </div>
-              <span class="stage-step-date">10 Apr 2025</span>
-            </div>
-
-            <div class="stage-step-item">
-              <div class="stage-step-left">
-                <span class="stage-check-icon">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="3">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="8 12 11 15 16 9"></polyline>
-                  </svg>
-                </span>
-                <span>5 · Flowering</span>
-              </div>
-              <span class="stage-step-date">28 Apr 2025</span>
-            </div>
-
-            <div class="stage-step-item">
-              <div class="stage-step-left">
-                <span class="stage-check-icon">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="3">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="8 12 11 15 16 9"></polyline>
-                  </svg>
-                </span>
-                <span>6 · Crop development</span>
-              </div>
-              <span class="stage-step-date">16 May 2025</span>
-            </div>
-
-            <div class="stage-step-current">
-              <div class="stage-step-left">
-                <span class="stage-circle-current"></span>
-                <strong>7 · Harvest (current)</strong>
-              </div>
-              <span class="stage-step-date">3 Jun 2025</span>
-            </div>
-          </div>
+          }
         </div>
       </div>
 
-      <!-- Tab Bar -->
+      <!-- Tab Bar (Exact Order: Overview, Schedule, Growth history, Nutrition, Crop history, Harvest, Related) -->
       <div class="crop-tab-bar">
         <button
           type="button"
@@ -2314,17 +3414,9 @@ export interface FarmerCropItem {
           type="button"
           class="tab-btn"
           [class.active]="activeCropTab() === 'Nutrients' || activeCropTab() === 'Nutrition'"
-          (click)="activeCropTab.set('Nutrients')"
+          (click)="activeCropTab.set('Nutrition')"
         >
-          Nutrients
-        </button>
-        <button
-          type="button"
-          class="tab-btn"
-          [class.active]="activeCropTab() === 'Harvest'"
-          (click)="activeCropTab.set('Harvest')"
-        >
-          Harvest
+          Nutrition
         </button>
         <button
           type="button"
@@ -2333,6 +3425,14 @@ export interface FarmerCropItem {
           (click)="activeCropTab.set('Crop history')"
         >
           Crop history
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          [class.active]="activeCropTab() === 'Harvest'"
+          (click)="activeCropTab.set('Harvest')"
+        >
+          Harvest
         </button>
         <button
           type="button"
@@ -2347,17 +3447,18 @@ export interface FarmerCropItem {
       <!-- ================= TAB 1: OVERVIEW ================= -->
       <div *ngIf="activeCropTab() === 'Overview'">
         <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-          <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0; display: flex; align-items: center; gap: 8px;">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2563EB" stroke-width="2.5">
-              <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
-              <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+          <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0; display: flex; align-items: center; gap: 8px;">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M7 20h10"></path>
+              <path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path>
             </svg>
             <span>Farmer Crop List (Ramesh Kumar Farm)</span>
           </h3>
-          <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); font-weight: 500;">Total Crops: 6</span>
+          <span style="font-size: 11.5px; color: var(--tohfa-slate, #5C6B63); font-weight: 500;">Total Crops: {{ farmerCropList().length }}</span>
         </div>
 
-        <div class="table-card">
+        <div class="table-card" style="margin-bottom: 8px; overflow: visible;">
           <table class="custom-table">
             <thead>
               <tr>
@@ -2374,21 +3475,26 @@ export interface FarmerCropItem {
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let item of farmerCropList" (click)="openCropDetail(item.crop + ' · ' + item.cropRecord, 'Ramesh Kumar Farm')" style="cursor: pointer;">
+              <tr
+                *ngFor="let item of farmerCropList(); let i = index"
+                (click)="viewCropRowDetails(item)"
+                style="cursor: pointer;"
+              >
                 <td style="color: #6B7280; font-weight: 600;">{{ item.id }}</td>
                 <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">
-                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2.5">
-                      <circle cx="12" cy="12" r="10"></circle>
+                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700; white-space: nowrap;">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" [attr.stroke]="item.crop === 'Tomato' ? '#B3261E' : '#1E8E5A'" stroke-width="2">
+                      <circle cx="12" cy="13" r="7"></circle>
+                      <path d="M12 6c0-1.5 1-2.5 2.5-2.5"></path>
                     </svg>
                     <span>{{ item.crop }}</span>
                   </span>
                 </td>
-                <td style="color: var(--tohfa-amber, #E48932); font-weight: 700;">{{ item.cropRecord }}</td>
+                <td style="color: var(--tohfa-amber, #E48932); font-weight: 700; white-space: nowrap;">{{ item.cropRecord }}</td>
                 <td style="color: #6B7280;">{{ item.category }}</td>
                 <td>{{ item.zonePlot }}</td>
-                <td>{{ item.plantingDate }}</td>
-                <td>{{ item.expectedHarvest }}</td>
+                <td style="white-space: nowrap;">{{ item.plantingDate }}</td>
+                <td style="white-space: nowrap;">{{ item.expectedHarvest }}</td>
                 <td>{{ item.currentStage }}</td>
                 <td>
                   <span
@@ -2401,13 +3507,64 @@ export interface FarmerCropItem {
                 </td>
                 <td>
                   <div style="display: flex; align-items: center; gap: 8px;">
-                    <button type="button" class="btn-eye" (click)="openCropDetail(item.crop + ' · ' + item.cropRecord, 'Ramesh Kumar Farm')">
+                    <button
+                      type="button"
+                      class="btn-eye"
+                      title="View Crop Details"
+                      (click)="$event.stopPropagation(); viewCropRowDetails(item)"
+                    >
                       <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                         <circle cx="12" cy="12" r="3"></circle>
                       </svg>
                     </button>
-                    <button type="button" class="btn-eye">⋮</button>
+                    <div class="crop-row-menu-wrap">
+                      <button
+                        type="button"
+                        class="btn-eye"
+                        aria-label="More options"
+                        (click)="toggleFarmerCropMenu(item.cropRecord, $event)"
+                      >
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor">
+                          <circle cx="12" cy="5" r="2"></circle>
+                          <circle cx="12" cy="12" r="2"></circle>
+                          <circle cx="12" cy="19" r="2"></circle>
+                        </svg>
+                      </button>
+
+                      @if (openFarmerCropMenuId() === item.cropRecord) {
+                        <div
+                          class="crop-row-dropdown"
+                          [class.open-up]="farmerCropList().length > 2 && i >= farmerCropList().length - 2"
+                          (click)="$event.stopPropagation()"
+                        >
+                          <button type="button" class="crop-row-menu-item" (click)="viewCropRowDetails(item)">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                              <circle cx="12" cy="12" r="3"></circle>
+                            </svg>
+                            <span>View Crop Details</span>
+                          </button>
+
+                          <button type="button" class="crop-row-menu-item" (click)="openEditFarmerCrop(item)">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                              <path d="M12 20h9"></path>
+                              <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                            </svg>
+                            <span>Edit Crop Record</span>
+                          </button>
+
+                          <button type="button" class="crop-row-menu-item" (click)="openUpdateGrowthStage(item)">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                              <path d="M7 20h10"></path>
+                              <path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+                              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path>
+                            </svg>
+                            <span>Update Growth Stage</span>
+                          </button>
+                        </div>
+                      }
+                    </div>
                   </div>
                 </td>
               </tr>
@@ -2420,32 +3577,32 @@ export interface FarmerCropItem {
       <div *ngIf="activeCropTab() === 'Schedule'">
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px;">
           <!-- Left: Planting Date & Forecast Details -->
-          <div class="content-box">
+          <div class="crop-meta-card" style="justify-content: flex-start;">
             <div class="kv-list">
-              <div class="kv-row" style="padding-bottom: 12px; border-bottom: 1px solid #F0ECE4;">
+              <div class="kv-row">
                 <span class="kv-lbl">Planting date (recorded)</span>
-                <span class="kv-val">5 Mar 2025</span>
+                <span class="kv-val">{{ activeCropDetail().plantingDate }}</span>
               </div>
-              <div class="kv-row" style="padding: 12px 0; border-bottom: 1px solid #F0ECE4;">
+              <div class="kv-row">
                 <span class="kv-lbl">Expected harvest (forecast)</span>
-                <span class="kv-val">3 Jun 2025</span>
+                <span class="kv-val">{{ activeCropDetail().expectedHarvest }}</span>
               </div>
-              <div class="kv-row" style="padding: 12px 0; border-bottom: 1px solid #F0ECE4;">
+              <div class="kv-row">
                 <span class="kv-lbl">Basis</span>
-                <span class="kv-val" style="text-align: right; max-width: 250px; font-size: 11.5px; font-weight: 600;">
-                  Calculated: planting date plus 90 days (crop duration, rule to confirm)
+                <span class="kv-val" style="max-width: 260px; font-size: 11.5px; line-height: 1.4;">
+                  Planting date + 90 days crop duration
                 </span>
               </div>
-              <div class="kv-row" style="padding-top: 12px;">
+              <div class="kv-row">
                 <span class="kv-lbl">Planting date used</span>
-                <span class="kv-val">5 Mar 2025</span>
+                <span class="kv-val">{{ activeCropDetail().plantingDate }}</span>
               </div>
             </div>
           </div>
 
           <!-- Right: Recorded Milestones -->
-          <div class="content-box">
-            <h4 style="font-size: 13px; font-weight: 700; color: var(--tohfa-ink, #1D2420); margin: 0 0 16px 0;">
+          <div class="crop-meta-card" style="justify-content: flex-start;">
+            <h4 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0 0 12px 0;">
               Recorded milestones
             </h4>
             <div class="kv-list">
@@ -2456,6 +3613,7 @@ export interface FarmerCropItem {
               <div class="kv-row"><span class="kv-lbl">Flowering</span><span class="kv-val">28 Apr 2025</span></div>
               <div class="kv-row"><span class="kv-lbl">Crop development</span><span class="kv-val">16 May 2025</span></div>
               <div class="kv-row"><span class="kv-lbl">Harvest</span><span class="kv-val">3 Jun 2025</span></div>
+              <div class="kv-row"><span class="kv-lbl">Harvest (recorded)</span><span class="kv-val">30 May 2025</span></div>
             </div>
           </div>
         </div>
@@ -2464,7 +3622,7 @@ export interface FarmerCropItem {
       <!-- ================= TAB 3: GROWTH HISTORY ================= -->
       <div *ngIf="activeCropTab() === 'Growth history'">
         <div class="timeline-box">
-          <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0 0 20px 0; display: flex; align-items: center; gap: 8px;">
+          <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0 0 16px 0; display: flex; align-items: center; gap: 8px;">
             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"></circle>
               <polyline points="12 6 12 12 16 14"></polyline>
@@ -2481,9 +3639,11 @@ export interface FarmerCropItem {
               <div class="tl-card-highlight">
                 <div class="tl-header-row">
                   <span class="tl-farmer-title">3 Jun 2025 · Ramesh Kumar (Farmer)</span>
-                  <span class="tl-stage-badge">Harvest (previous: Crop development)</span>
+                  <div class="tl-stage-stack">
+                    <span class="tl-stage-badge">Harvest (previous: Crop development)</span>
+                    <span class="tl-sub">Recorded 3 Jun 2025, 08:00</span>
+                  </div>
                 </div>
-                <div class="tl-sub">Recorded 3 Jun 2025, 08:00</div>
               </div>
             </div>
 
@@ -2493,9 +3653,11 @@ export interface FarmerCropItem {
               <div class="tl-card-standard">
                 <div class="tl-header-row">
                   <span class="tl-farmer-title">16 May 2025 · Ramesh Kumar (Farmer)</span>
-                  <span class="tl-stage-badge">Crop development (previous: Flowering)</span>
+                  <div class="tl-stage-stack">
+                    <span class="tl-stage-badge">Crop development (previous: Flowering)</span>
+                    <span class="tl-sub">Recorded 16 May 2025, 08:00</span>
+                  </div>
                 </div>
-                <div class="tl-sub">Recorded 16 May 2025, 08:00</div>
               </div>
             </div>
 
@@ -2505,9 +3667,11 @@ export interface FarmerCropItem {
               <div class="tl-card-standard">
                 <div class="tl-header-row">
                   <span class="tl-farmer-title">28 Apr 2025 · Ramesh Kumar (Farmer)</span>
-                  <span class="tl-stage-badge">Flowering (previous: Vegetative growth)</span>
+                  <div class="tl-stage-stack">
+                    <span class="tl-stage-badge">Flowering (previous: Vegetative growth)</span>
+                    <span class="tl-sub">Recorded 28 Apr 2025, 08:00</span>
+                  </div>
                 </div>
-                <div class="tl-sub">Recorded 28 Apr 2025, 08:00</div>
               </div>
             </div>
 
@@ -2517,9 +3681,11 @@ export interface FarmerCropItem {
               <div class="tl-card-standard">
                 <div class="tl-header-row">
                   <span class="tl-farmer-title">10 Apr 2025 · Ramesh Kumar (Farmer)</span>
-                  <span class="tl-stage-badge">Vegetative growth (previous: Germination)</span>
+                  <div class="tl-stage-stack">
+                    <span class="tl-stage-badge">Vegetative growth (previous: Germination)</span>
+                    <span class="tl-sub">Recorded 10 Apr 2025, 08:00</span>
+                  </div>
                 </div>
-                <div class="tl-sub">Recorded 10 Apr 2025, 08:00</div>
               </div>
             </div>
 
@@ -2529,9 +3695,11 @@ export interface FarmerCropItem {
               <div class="tl-card-standard">
                 <div class="tl-header-row">
                   <span class="tl-farmer-title">23 Mar 2025 · Ramesh Kumar (Farmer)</span>
-                  <span class="tl-stage-badge">Germination (previous: Planting)</span>
+                  <div class="tl-stage-stack">
+                    <span class="tl-stage-badge">Germination (previous: Planting)</span>
+                    <span class="tl-sub">Recorded 23 Mar 2025, 08:00</span>
+                  </div>
                 </div>
-                <div class="tl-sub">Recorded 23 Mar 2025, 08:00</div>
               </div>
             </div>
 
@@ -2541,9 +3709,11 @@ export interface FarmerCropItem {
               <div class="tl-card-standard">
                 <div class="tl-header-row">
                   <span class="tl-farmer-title">5 Mar 2025 · Ramesh Kumar (Farmer)</span>
-                  <span class="tl-stage-badge">Planting (previous: Land preparation)</span>
+                  <div class="tl-stage-stack">
+                    <span class="tl-stage-badge">Planting (previous: Land preparation)</span>
+                    <span class="tl-sub">Recorded 5 Mar 2025, 08:00</span>
+                  </div>
                 </div>
-                <div class="tl-sub">Recorded 5 Mar 2025, 08:00</div>
               </div>
             </div>
 
@@ -2553,7 +3723,9 @@ export interface FarmerCropItem {
               <div class="tl-card-standard">
                 <div class="tl-header-row">
                   <span class="tl-farmer-title">26 Feb 2025 · Ramesh Kumar (Farmer)</span>
-                  <span class="tl-stage-badge">Land preparation</span>
+                  <div class="tl-stage-stack">
+                    <span class="tl-stage-badge">Land preparation</span>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2561,25 +3733,26 @@ export interface FarmerCropItem {
         </div>
       </div>
 
-      <!-- ================= TAB 4: NUTRIENTS ================= -->
+      <!-- ================= TAB 4: NUTRITION ================= -->
       <div *ngIf="activeCropTab() === 'Nutrients' || activeCropTab() === 'Nutrition'">
-        <!-- Top 4 Mini Metric Cards -->
-        <div class="stat-grid" style="grid-template-columns: repeat(4, 1fr); margin-bottom: 22px;">
-          <div class="stat-card" style="padding: 14px 18px;">
-            <div class="stat-icon-wrap" style="width: 36px; height: 36px;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+        <!-- Top Single Summary Card matching SA-M4-S03b -->
+        <div class="nutrition-summary-card">
+          <div class="nutrition-summary-item">
+            <div class="nutrition-summary-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M10 2v7.31L4.89 20.1A2 2 0 0 0 6.64 23h10.72a2 2 0 0 0 1.75-2.9L14 9.31V2"/>
+                <path d="M8.5 2h7"/>
               </svg>
             </div>
             <div class="stat-content">
               <span class="stat-label">Latest soil test date</span>
-              <span class="stat-val" style="font-size: 13.5px;">12 Feb 2025</span>
+              <span class="stat-val" style="font-size: 13.5px; margin-top: 2px;">12 Feb 2025</span>
             </div>
           </div>
 
-          <div class="stat-card" style="padding: 14px 18px;">
-            <div class="stat-icon-wrap" style="width: 36px; height: 36px;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <div class="nutrition-summary-item">
+            <div class="nutrition-summary-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <polygon points="12 2 2 7 12 12 22 7 12 2"/>
                 <polyline points="2 17 12 22 22 17"/>
                 <polyline points="2 12 12 17 22 12"/>
@@ -2587,50 +3760,53 @@ export interface FarmerCropItem {
             </div>
             <div class="stat-content">
               <span class="stat-label">Soil type</span>
-              <span class="stat-val" style="font-size: 13.5px;">Loamy</span>
+              <span class="stat-val" style="font-size: 13.5px; margin-top: 2px;">Loamy</span>
             </div>
           </div>
 
-          <div class="stat-card" style="padding: 14px 18px;">
-            <div class="stat-icon-wrap" style="width: 36px; height: 36px;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <div class="nutrition-summary-item">
+            <div class="nutrition-summary-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M10 2v7.31L4.89 20.1A2 2 0 0 0 6.64 23h10.72a2 2 0 0 0 1.75-2.9L14 9.31V2"/>
               </svg>
             </div>
             <div class="stat-content">
               <span class="stat-label">pH</span>
-              <span class="stat-val" style="font-size: 13.5px;">6.8</span>
+              <span class="stat-val" style="font-size: 13.5px; margin-top: 2px;">6.8</span>
             </div>
           </div>
 
-          <div class="stat-card" style="padding: 14px 18px;">
-            <div class="stat-icon-wrap" style="width: 36px; height: 36px;">
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <div class="nutrition-summary-item">
+            <div class="nutrition-summary-icon">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
               </svg>
             </div>
             <div class="stat-content">
               <span class="stat-label">Organic carbon</span>
-              <span class="stat-val" style="font-size: 13.5px;">1.24%</span>
+              <span class="stat-val" style="font-size: 13.5px; margin-top: 2px;">1.24%</span>
             </div>
           </div>
         </div>
 
         <!-- Section 1: Nutrient levels -->
-        <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0 0 12px 0; display: flex; align-items: center; gap: 8px;">
-          <span style="color: var(--tohfa-amber, #E48932);">🧪</span>
+        <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0 0 12px 0; display: flex; align-items: center; gap: 8px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M10 2v7.31L4.89 20.1A2 2 0 0 0 6.64 23h10.72a2 2 0 0 0 1.75-2.9L14 9.31V2"/>
+            <path d="M8.5 2h7"/>
+          </svg>
           <span>Nutrient levels (Latest soil test)</span>
         </h3>
 
-        <div class="table-card">
+        <div class="table-card" style="margin-bottom: 22px;">
           <table class="custom-table">
             <thead>
               <tr>
                 <th>Nutrient</th>
-                <th>Latest value (example)</th>
+                <th>Latest value</th>
                 <th>Unit</th>
                 <th>Status</th>
-                <th>Recommended action (example)</th>
+                <th>Recommended action</th>
               </tr>
             </thead>
             <tbody>
@@ -2674,12 +3850,15 @@ export interface FarmerCropItem {
         </div>
 
         <!-- Section 2: Fertilizer / Input application history -->
-        <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 24px 0 12px 0; display: flex; align-items: center; gap: 8px;">
-          <span style="color: var(--ok, #1E8E5A);">🌱</span>
-          <span>Fertilizer / Input application history (example records)</span>
+        <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0 0 12px 0; display: flex; align-items: center; gap: 8px;">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/>
+            <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/>
+          </svg>
+          <span>Fertilizer / Input application history</span>
         </h3>
 
-        <div class="table-card">
+        <div class="table-card" style="margin-bottom: 8px;">
           <table class="custom-table">
             <thead>
               <tr>
@@ -2693,25 +3872,25 @@ export interface FarmerCropItem {
             </thead>
             <tbody>
               <tr>
-                <td>15 Mar 2025</td>
+                <td style="white-space: nowrap;">15 Mar 2025</td>
                 <td><strong>Compost (Farmyard Manure)</strong></td>
-                <td>2,000 kg/ha</td>
+                <td style="white-space: nowrap;">2,000 kg/ha</td>
                 <td>Broadcast and incorporated into soil</td>
                 <td>Ramesh Kumar (Farmer)</td>
                 <td><span class="badge-applied">Applied</span></td>
               </tr>
               <tr>
-                <td>20 Apr 2025</td>
+                <td style="white-space: nowrap;">20 Apr 2025</td>
                 <td><strong>Rock Phosphate</strong></td>
-                <td>250 kg/ha</td>
+                <td style="white-space: nowrap;">250 kg/ha</td>
                 <td>Basal application around root zone</td>
                 <td>Ramesh Kumar (Farmer)</td>
                 <td><span class="badge-applied">Applied</span></td>
               </tr>
               <tr>
-                <td>10 May 2025</td>
+                <td style="white-space: nowrap;">10 May 2025</td>
                 <td><strong>Green Manure (Sunhemp)</strong></td>
-                <td>25 kg/ha (seeds)</td>
+                <td style="white-space: nowrap;">25 kg/ha (seeds)</td>
                 <td>Sown between rows, later incorporated</td>
                 <td>Ramesh Kumar (Farmer)</td>
                 <td><span class="badge-applied">Applied</span></td>
@@ -2721,35 +3900,30 @@ export interface FarmerCropItem {
         </div>
       </div>
 
-      <!-- ================= TAB 5: HARVEST (Matching Image 5) ================= -->
+      <!-- ================= TAB 5: HARVEST (Matching SA-M4-S03c) ================= -->
       <div *ngIf="activeCropTab() === 'Harvest'">
-        <div class="content-box">
+        <div class="crop-meta-card" style="justify-content: flex-start;">
           <div class="kv-list">
-            <div class="kv-row" style="padding-bottom: 14px; border-bottom: 1px solid #F0ECE4;">
-              <span class="kv-lbl" style="font-size: 13px;">Actual harvest date</span>
-              <span class="kv-val" style="font-size: 13.5px;">30 May 2025</span>
+            <div class="kv-row" style="padding: 12px 0;">
+              <span class="kv-lbl" style="font-size: 12.5px;">Actual harvest date</span>
+              <span class="kv-val" style="font-size: 13px;">30 May 2025</span>
             </div>
-            <div class="kv-row" style="padding: 14px 0; border-bottom: 1px solid #F0ECE4;">
-              <span class="kv-lbl" style="font-size: 13px;">Recorded quantity</span>
-              <span class="kv-val" style="font-size: 13.5px;">4,420 KG</span>
+            <div class="kv-row" style="padding: 12px 0;">
+              <span class="kv-lbl" style="font-size: 12.5px;">Recorded quantity</span>
+              <span class="kv-val" style="font-size: 13px;">4,420 KG</span>
             </div>
-            <div class="kv-row" style="padding-top: 14px;">
-              <span class="kv-lbl" style="font-size: 13px;">Recorded by</span>
-              <span class="kv-val" style="font-size: 13.5px;">Ramesh Kumar</span>
+            <div class="kv-row" style="padding: 12px 0;">
+              <span class="kv-lbl" style="font-size: 12.5px;">Recorded by</span>
+              <span class="kv-val" style="font-size: 13px;">Ramesh Kumar</span>
             </div>
-          </div>
-
-          <div style="margin-top: 24px; padding-top: 16px; border-top: 1px solid var(--tohfa-border, #E4E0D3); font-size: 11px; color: var(--tohfa-slate, #5C6B63); line-height: 1.6;">
-            <p style="margin: 0 0 4px 0;">No expected quantity was entered. None is calculated.</p>
-            <p style="margin: 0;">A recorded harvest is not a purchase or a receipt; those belong to Purchase and Inventory.</p>
           </div>
         </div>
       </div>
 
-      <!-- ================= TAB 6: CROP HISTORY (Matching Image 1 & 2) ================= -->
+      <!-- ================= TAB 6: CROP HISTORY (Matching SA-M4-S03d) ================= -->
       <div *ngIf="activeCropTab() === 'Crop history'">
-        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px;">
-          <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0; display: flex; align-items: center; gap: 8px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
+          <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0; display: flex; align-items: center; gap: 8px;">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="12" cy="12" r="10"></circle>
               <polyline points="12 6 12 12 16 14"></polyline>
@@ -2758,13 +3932,15 @@ export interface FarmerCropItem {
           </h3>
         </div>
 
-        <!-- Filter Bar matching Image 1 & 2 -->
-        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 16px; flex-wrap: wrap;">
-          <div style="position: relative; flex: 1; min-width: 260px;">
+        <!-- Filter Bar -->
+        <div style="display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap;">
+          <div style="position: relative; flex: 1; min-width: 240px;">
             <input
               type="text"
               placeholder="Search records (e.g., stage, harvest, planting...)"
-              style="width: 100%; padding: 8px 12px 8px 34px; background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; font-size: 11.5px; outline: none;"
+              [ngModel]="cropHistorySearch()"
+              (ngModelChange)="cropHistorySearch.set($event)"
+              style="width: 100%; padding: 8px 12px 8px 34px; background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; font-family: inherit; font-size: 11.5px; color: var(--tohfa-ink, #1D2420); outline: none;"
             />
             <svg style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #9AA294;" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
               <circle cx="11" cy="11" r="8"></circle>
@@ -2773,28 +3949,46 @@ export interface FarmerCropItem {
           </div>
 
           <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap;">
-            <div style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 7px 12px; font-size: 11.5px; color: #5C6B63; display: flex; align-items: center; gap: 6px;">
-              <span>📅</span>
-              <span>From date - To date</span>
-              <span style="font-size: 9px;">▼</span>
-            </div>
-
-            <select style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 7px 12px; font-size: 11.5px; color: #1D2420;">
-              <option>All record types</option>
-              <option>Harvest stage recorded</option>
-              <option>Harvest quantity recorded</option>
-              <option>Growth stage recorded</option>
-              <option>Planting recorded</option>
-              <option>Land preparation recorded</option>
+            <select
+              [ngModel]="cropHistoryDateFilter()"
+              (ngModelChange)="cropHistoryDateFilter.set($event)"
+              style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 8px 12px; font-family: inherit; font-size: 11.5px; color: #1D2420;"
+            >
+              <option value="All">From date - To date</option>
+              <option value="Jun 2025">Jun 2025</option>
+              <option value="May 2025">May 2025</option>
+              <option value="Apr 2025">Apr 2025</option>
+              <option value="Mar 2025">Mar 2025</option>
+              <option value="Feb 2025">Feb 2025</option>
             </select>
 
-            <select style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 7px 12px; font-size: 11.5px; color: #1D2420;">
-              <option>All sources</option>
-              <option>Farmer entry</option>
-              <option>Supervisor check</option>
+            <select
+              [ngModel]="cropHistoryTypeFilter()"
+              (ngModelChange)="cropHistoryTypeFilter.set($event)"
+              style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 8px 12px; font-family: inherit; font-size: 11.5px; color: #1D2420;"
+            >
+              <option value="All">All record types</option>
+              <option value="Harvest stage recorded">Harvest stage recorded</option>
+              <option value="Harvest quantity recorded">Harvest quantity recorded</option>
+              <option value="Growth stage recorded">Growth stage recorded</option>
+              <option value="Planting recorded">Planting recorded</option>
+              <option value="Land preparation recorded">Land preparation recorded</option>
             </select>
 
-            <button type="button" style="background: #fff; border: 1px solid var(--tohfa-amber, #E48932); border-radius: 8px; padding: 7px 14px; font-size: 11.5px; font-weight: 700; color: var(--tohfa-amber, #E48932); display: flex; align-items: center; gap: 6px; cursor: pointer;">
+            <select
+              [ngModel]="cropHistorySourceFilter()"
+              (ngModelChange)="cropHistorySourceFilter.set($event)"
+              style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 8px 12px; font-family: inherit; font-size: 11.5px; color: #1D2420;"
+            >
+              <option value="All">All sources</option>
+              <option value="Farmer entry">Farmer entry</option>
+            </select>
+
+            <button
+              type="button"
+              (click)="exportCropHistoryCsv()"
+              style="background: #fff; border: 1px solid var(--tohfa-amber, #E48932); border-radius: 8px; padding: 8px 14px; font-family: inherit; font-size: 11.5px; font-weight: 700; color: var(--tohfa-amber, #E48932); display: flex; align-items: center; gap: 6px; cursor: pointer;"
+            >
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
                 <polyline points="7 10 12 15 17 10"></polyline>
@@ -2805,8 +3999,8 @@ export interface FarmerCropItem {
           </div>
         </div>
 
-        <!-- Table matching Image 1 & 2 -->
-        <div class="table-card">
+        <!-- Table matching SA-M4-S03d -->
+        <div class="table-card" style="margin-bottom: 0;">
           <table class="custom-table">
             <thead>
               <tr>
@@ -2820,147 +4014,80 @@ export interface FarmerCropItem {
               </tr>
             </thead>
             <tbody>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">1</td>
-                <td>3 Jun 2025</td>
+              <tr *ngFor="let rec of filteredCropHistoryRecords()">
+                <td style="color: #6B7280; font-weight: 600;">{{ rec.id }}</td>
+                <td style="white-space: nowrap;">{{ rec.date }}</td>
                 <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>🚜</span>
-                    <span>Harvest stage recorded</span>
+                  <span style="display: inline-flex; align-items: center; gap: 7px; font-weight: 600; white-space: nowrap;">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#8A4E15" stroke-width="2">
+                      <circle cx="12" cy="12" r="9"></circle>
+                      <polyline points="12 7 12 12 15 14"></polyline>
+                    </svg>
+                    <span>{{ rec.recordType }}</span>
                   </span>
                 </td>
-                <td>Stage updated from Crop development to Harvest</td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
-              </tr>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">2</td>
-                <td>30 May 2025</td>
-                <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>📦</span>
-                    <span>Harvest quantity recorded</span>
-                  </span>
-                </td>
-                <td><strong>4,420 KG</strong></td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
-              </tr>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">3</td>
-                <td>16 May 2025</td>
-                <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>🔄</span>
-                    <span>Growth stage recorded</span>
-                  </span>
-                </td>
-                <td>Crop development</td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
-              </tr>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">4</td>
-                <td>28 Apr 2025</td>
-                <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>🔄</span>
-                    <span>Growth stage recorded</span>
-                  </span>
-                </td>
-                <td>Flowering</td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
-              </tr>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">5</td>
-                <td>10 Apr 2025</td>
-                <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>🔄</span>
-                    <span>Growth stage recorded</span>
-                  </span>
-                </td>
-                <td>Vegetative growth</td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
-              </tr>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">6</td>
-                <td>23 Mar 2025</td>
-                <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>🔄</span>
-                    <span>Growth stage recorded</span>
-                  </span>
-                </td>
-                <td>Germination</td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
-              </tr>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">7</td>
-                <td>5 Mar 2025</td>
-                <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>🌱</span>
-                    <span>Planting recorded</span>
-                  </span>
-                </td>
-                <td>Planting date 5 Mar 2025</td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
-              </tr>
-              <tr>
-                <td style="color: #6B7280; font-weight: 600;">8</td>
-                <td>26 Feb 2025</td>
-                <td>
-                  <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 600;">
-                    <span>⛏</span>
-                    <span>Land preparation recorded</span>
-                  </span>
-                </td>
-                <td>Land preparation milestone</td>
-                <td>Ramesh Kumar</td>
-                <td>Farmer entry</td>
-                <td><span class="badge-recorded">Recorded</span></td>
+                <td [style.font-weight]="rec.isBoldDetail ? '700' : '400'">{{ rec.details }}</td>
+                <td style="white-space: nowrap;">{{ rec.recordedBy }}</td>
+                <td style="white-space: nowrap;">{{ rec.source }}</td>
+                <td><span class="badge-recorded">{{ rec.status }}</span></td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
 
-      <!-- ================= TAB 7: RELATED (Matching Image 3 & 4) ================= -->
+      <!-- ================= TAB 7: RELATED (Matching SA-M4-S03e) ================= -->
       <div *ngIf="activeCropTab() === 'Related'">
-        <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px;">
+        <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 16px; align-items: start;">
           <!-- Left Column: Related farm records -->
           <div>
-            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-              <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0; display: flex; align-items: center; gap: 8px;">
-                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polygon points="12 2 2 7 12 12 22 7 12 2"></polygon><polyline points="2 17 12 22 22 17"></polyline><polyline points="2 12 12 17 22 12"></polyline></svg>
+            <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; gap: 8px; flex-wrap: wrap;">
+              <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0; display: flex; align-items: center; gap: 8px;">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                  <polyline points="2 17 12 22 22 17"></polyline>
+                  <polyline points="2 12 12 17 22 12"></polyline>
+                </svg>
                 <span>Related farm records</span>
               </h3>
-              <div style="display: flex; gap: 6px;">
-                <button type="button" style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; color: #5C6B63; display: flex; align-items: center; gap: 4px; cursor: pointer;">
-                  <span>👁</span><span>View crop</span>
+              <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                <button
+                  type="button"
+                  (click)="activeCropTab.set('Overview')"
+                  style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 7px; padding: 5px 10px; font-family: inherit; font-size: 11px; font-weight: 600; color: #5C6B63; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <span>View crop</span>
                 </button>
-                <button type="button" style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; color: #5C6B63; display: flex; align-items: center; gap: 4px; cursor: pointer;">
-                  <span>👤</span><span>View farmer profile</span>
+                <button
+                  type="button"
+                  (click)="openFarmerProfile()"
+                  style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 7px; padding: 5px 10px; font-family: inherit; font-size: 11px; font-weight: 600; color: #5C6B63; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                  </svg>
+                  <span>View farmer profile</span>
                 </button>
-                <button type="button" style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 6px; padding: 4px 10px; font-size: 11px; font-weight: 600; color: #5C6B63; display: flex; align-items: center; gap: 4px; cursor: pointer;">
-                  <span>🔗</span><span>View linked record</span>
+                <button
+                  type="button"
+                  (click)="activeCropTab.set('Crop history')"
+                  style="background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 7px; padding: 5px 10px; font-family: inherit; font-size: 11px; font-weight: 600; color: #5C6B63; display: inline-flex; align-items: center; gap: 5px; cursor: pointer;"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                    <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+                  </svg>
+                  <span>View linked record</span>
                 </button>
               </div>
             </div>
 
-            <div class="table-card">
+            <div class="table-card" style="margin-bottom: 0;">
               <table class="custom-table">
                 <thead>
                   <tr>
@@ -2975,83 +4102,83 @@ export interface FarmerCropItem {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr (click)="openCropDetail('Tomato · CR-2026-0017', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Tomato · CR-2026-0017', 'Ramesh Kumar Farm · Coonoor, plot 1')" style="cursor: pointer; background: #FDF8F2;">
                     <td style="color: #6B7280; font-weight: 600;">1</td>
                     <td style="color: var(--tohfa-amber, #E48932); font-weight: 700;">Tomato</td>
-                    <td>CR-2026-0017</td>
-                    <td>PLT-00124-1</td>
-                    <td>Winter 2026</td>
-                    <td>15 Jul 2026</td>
+                    <td style="white-space: nowrap;">CR-2026-0017</td>
+                    <td style="white-space: nowrap;">PLT-00124-1</td>
+                    <td style="white-space: nowrap;">Winter 2026</td>
+                    <td style="white-space: nowrap;">15 Jul 2026</td>
                     <td>Flowering (5 of 7)</td>
                     <td><span class="badge-growing">Growing</span></td>
                   </tr>
-                  <tr (click)="openCropDetail('Carrot · CR-2026-0016', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Carrot · CR-2026-0015', 'Ramesh Kumar Farm · Coonoor, plot 2')" style="cursor: pointer;">
                     <td style="color: #6B7280; font-weight: 600;">2</td>
                     <td style="font-weight: 600;">Carrot</td>
-                    <td>CR-2026-0016</td>
-                    <td>PLT-00124-2</td>
-                    <td>Winter 2026</td>
-                    <td>2 Jul 2026</td>
+                    <td style="white-space: nowrap;">CR-2026-0015</td>
+                    <td style="white-space: nowrap;">PLT-00124-2</td>
+                    <td style="white-space: nowrap;">Winter 2026</td>
+                    <td style="white-space: nowrap;">2 Jul 2026</td>
                     <td>Vegetative growth (4 of 7)</td>
                     <td><span class="badge-growing">Growing</span></td>
                   </tr>
-                  <tr (click)="openCropDetail('Cabbage · CR-2026-0014', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Cabbage · CR-2026-0014', 'Ramesh Kumar Farm · Coonoor, plot 3')" style="cursor: pointer;">
                     <td style="color: #6B7280; font-weight: 600;">3</td>
                     <td style="font-weight: 600;">Cabbage</td>
-                    <td>CR-2026-0014</td>
-                    <td>PLT-00124-3</td>
-                    <td>Winter 2026</td>
-                    <td>28 Jun 2026</td>
+                    <td style="white-space: nowrap;">CR-2026-0014</td>
+                    <td style="white-space: nowrap;">PLT-00124-3</td>
+                    <td style="white-space: nowrap;">Winter 2026</td>
+                    <td style="white-space: nowrap;">28 Jun 2026</td>
                     <td>Flowering (5 of 7)</td>
                     <td><span class="badge-growing">Growing</span></td>
                   </tr>
-                  <tr (click)="openCropDetail('Potato · CR-2026-0013', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Potato · CR-2026-0013', 'Ramesh Kumar Farm · Coonoor, plot 4')" style="cursor: pointer;">
                     <td style="color: #6B7280; font-weight: 600;">4</td>
                     <td style="font-weight: 600;">Potato</td>
-                    <td>CR-2026-0013</td>
-                    <td>PLT-00124-4</td>
-                    <td>Winter 2026</td>
-                    <td>20 Jun 2026</td>
+                    <td style="white-space: nowrap;">CR-2026-0013</td>
+                    <td style="white-space: nowrap;">PLT-00124-4</td>
+                    <td style="white-space: nowrap;">Winter 2026</td>
+                    <td style="white-space: nowrap;">20 Jun 2026</td>
                     <td>Crop development (6 of 7)</td>
                     <td><span class="badge-growing">Growing</span></td>
                   </tr>
-                  <tr (click)="openCropDetail('Beans · CR-2026-0012', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Beans · CR-2026-0012', 'Ramesh Kumar Farm · Coonoor, plot 2')" style="cursor: pointer;">
                     <td style="color: #6B7280; font-weight: 600;">5</td>
                     <td style="font-weight: 600;">Beans</td>
-                    <td>CR-2026-0012</td>
-                    <td>PLT-00124-2</td>
-                    <td>Summer 2026</td>
-                    <td>10 Apr 2026</td>
+                    <td style="white-space: nowrap;">CR-2026-0012</td>
+                    <td style="white-space: nowrap;">PLT-00124-2</td>
+                    <td style="white-space: nowrap;">Summer 2026</td>
+                    <td style="white-space: nowrap;">10 Apr 2026</td>
                     <td>Harvest (7 of 7)</td>
                     <td><span class="badge-harvested-blue">Harvested</span></td>
                   </tr>
-                  <tr (click)="openCropDetail('Lettuce · CR-2025-0009', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Lettuce · CR-2025-0009', 'Ramesh Kumar Farm · Coonoor, plot 5')" style="cursor: pointer;">
                     <td style="color: #6B7280; font-weight: 600;">6</td>
                     <td style="font-weight: 600;">Lettuce</td>
-                    <td>CR-2025-0009</td>
-                    <td>PLT-00124-5</td>
-                    <td>Summer 2025</td>
-                    <td>18 Feb 2025</td>
+                    <td style="white-space: nowrap;">CR-2025-0009</td>
+                    <td style="white-space: nowrap;">PLT-00124-5</td>
+                    <td style="white-space: nowrap;">Summer 2025</td>
+                    <td style="white-space: nowrap;">18 Feb 2025</td>
                     <td>Harvest (7 of 7)</td>
                     <td><span class="badge-harvested-blue">Harvested</span></td>
                   </tr>
-                  <tr (click)="openCropDetail('Brinjal · CR-2025-0008', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Brinjal · CR-2025-0008', 'Ramesh Kumar Farm · Coonoor, plot 6')" style="cursor: pointer;">
                     <td style="color: #6B7280; font-weight: 600;">7</td>
                     <td style="font-weight: 600;">Brinjal</td>
-                    <td>CR-2025-0008</td>
-                    <td>PLT-00124-6</td>
-                    <td>Summer 2025</td>
-                    <td>12 Feb 2025</td>
+                    <td style="white-space: nowrap;">CR-2025-0008</td>
+                    <td style="white-space: nowrap;">PLT-00124-6</td>
+                    <td style="white-space: nowrap;">Summer 2025</td>
+                    <td style="white-space: nowrap;">12 Feb 2025</td>
                     <td>Harvest (7 of 7)</td>
                     <td><span class="badge-harvested-blue">Harvested</span></td>
                   </tr>
-                  <tr (click)="openCropDetail('Tomato · CR-2025-0001', 'Ramesh Kumar Farm')" style="cursor: pointer;">
+                  <tr (click)="openCropDetail('Tomato · CR-2025-0001', 'Ramesh Kumar Farm · Coonoor, plot 1')" style="cursor: pointer;">
                     <td style="color: #6B7280; font-weight: 600;">8</td>
                     <td style="font-weight: 600;">Tomato</td>
-                    <td>CR-2025-0001</td>
-                    <td>PLT-00124-1</td>
-                    <td>Winter 2025</td>
-                    <td>5 Mar 2025</td>
+                    <td style="white-space: nowrap;">CR-2025-0001</td>
+                    <td style="white-space: nowrap;">PLT-00124-1</td>
+                    <td style="white-space: nowrap;">Winter 2025</td>
+                    <td style="white-space: nowrap;">5 Mar 2025</td>
                     <td>Harvest (7 of 7)</td>
                     <td><span class="badge-harvested-blue">Harvested</span></td>
                   </tr>
@@ -3065,12 +4192,17 @@ export interface FarmerCropItem {
             <!-- Top: Related activities -->
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-                <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0; display: flex; align-items: center; gap: 8px;">
-                  <span>📅</span>
+                <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0; display: flex; align-items: center; gap: 8px;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
+                    <line x1="16" x2="16" y1="2" y2="6"></line>
+                    <line x1="8" x2="8" y1="2" y2="6"></line>
+                    <line x1="3" x2="21" y1="10" y2="10"></line>
+                  </svg>
                   <span>Related activities</span>
                 </h3>
               </div>
-              <div class="table-card">
+              <div class="table-card" style="margin-bottom: 0;">
                 <table class="custom-table">
                   <thead>
                     <tr>
@@ -3083,30 +4215,30 @@ export interface FarmerCropItem {
                   </thead>
                   <tbody>
                     <tr>
-                      <td>3 Jun 2025</td>
+                      <td style="white-space: nowrap;">3 Jun 2025</td>
                       <td>Harvest recorded</td>
-                      <td>CR-2025-0001</td>
+                      <td style="white-space: nowrap;">CR-2025-0001</td>
                       <td>Ramesh Kumar</td>
                       <td><span class="badge-applied">Completed</span></td>
                     </tr>
                     <tr>
-                      <td>16 May 2025</td>
+                      <td style="white-space: nowrap;">16 May 2025</td>
                       <td>Growth stage update</td>
-                      <td>CR-2025-0001</td>
+                      <td style="white-space: nowrap;">CR-2025-0001</td>
                       <td>Ramesh Kumar</td>
                       <td><span class="badge-applied">Completed</span></td>
                     </tr>
                     <tr>
-                      <td>28 Apr 2025</td>
+                      <td style="white-space: nowrap;">28 Apr 2025</td>
                       <td>Flowering recorded</td>
-                      <td>CR-2025-0001</td>
+                      <td style="white-space: nowrap;">CR-2025-0001</td>
                       <td>Ramesh Kumar</td>
                       <td><span class="badge-applied">Completed</span></td>
                     </tr>
                     <tr>
-                      <td>10 Apr 2025</td>
+                      <td style="white-space: nowrap;">10 Apr 2025</td>
                       <td>Vegetative growth</td>
-                      <td>CR-2025-0001</td>
+                      <td style="white-space: nowrap;">CR-2025-0001</td>
                       <td>Ramesh Kumar</td>
                       <td><span class="badge-applied">Completed</span></td>
                     </tr>
@@ -3118,12 +4250,15 @@ export interface FarmerCropItem {
             <!-- Bottom: Linked inputs & soil records -->
             <div>
               <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px;">
-                <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0; display: flex; align-items: center; gap: 8px;">
-                  <span style="color: var(--ok, #1E8E5A);">🌱</span>
+                <h3 style="font-size: 14px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0; display: flex; align-items: center; gap: 8px;">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <path d="M9 12l2 2 4-4"></path>
+                  </svg>
                   <span>Linked inputs & soil records</span>
                 </h3>
               </div>
-              <div class="table-card">
+              <div class="table-card" style="margin-bottom: 0;">
                 <table class="custom-table">
                   <thead>
                     <tr>
@@ -3135,22 +4270,46 @@ export interface FarmerCropItem {
                   </thead>
                   <tbody>
                     <tr>
-                      <td>ST-2025-0142</td>
-                      <td>12 Feb 2025</td>
+                      <td style="white-space: nowrap;">ST-2025-0142</td>
+                      <td style="white-space: nowrap;">12 Feb 2025</td>
                       <td>INP-2025-0067 (Compost, 2,000 kg)</td>
-                      <td><a (click)="activeCropTab.set('Nutrients')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">👁 <span>View</span></a></td>
+                      <td>
+                        <a (click)="activeCropTab.set('Nutrition')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                          <span>View</span>
+                        </a>
+                      </td>
                     </tr>
                     <tr>
-                      <td>ST-2024-0098</td>
-                      <td>20 Dec 2024</td>
+                      <td style="white-space: nowrap;">ST-2024-0098</td>
+                      <td style="white-space: nowrap;">20 Dec 2024</td>
                       <td>INP-2025-0029 (Rock Phosphate, 250 kg)</td>
-                      <td><a (click)="activeCropTab.set('Nutrients')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">👁 <span>View</span></a></td>
+                      <td>
+                        <a (click)="activeCropTab.set('Nutrition')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                          <span>View</span>
+                        </a>
+                      </td>
                     </tr>
                     <tr>
-                      <td>ST-2024-0075</td>
-                      <td>05 Nov 2024</td>
+                      <td style="white-space: nowrap;">ST-2024-0075</td>
+                      <td style="white-space: nowrap;">05 Nov 2024</td>
                       <td>INP-2024-0198 (Green Manure, 25 kg)</td>
-                      <td><a (click)="activeCropTab.set('Nutrients')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px;">👁 <span>View</span></a></td>
+                      <td>
+                        <a (click)="activeCropTab.set('Nutrition')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                          <span>View</span>
+                        </a>
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -3168,10 +4327,14 @@ export interface FarmerCropItem {
       <!-- Header -->
       <div class="page-header" style="margin-bottom: 16px;">
         <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('calendar')">
-            ← Back to Produce & Crops
+          <button type="button" class="btn-back-link" (click)="setProduceView('calendar')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Produce & Crops</span>
           </button>
-          <h1 class="page-title" style="display: flex; align-items: center; gap: 8px; margin-top: 4px;">
+          <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <line x1="18" y1="20" x2="18" y2="10"></line>
               <line x1="12" y1="20" x2="12" y2="4"></line>
@@ -3337,11 +4500,8 @@ export interface FarmerCropItem {
             <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0 0 4px 0;">
               Best-performing crops
             </h3>
-            <p style="font-size: 10px; color: var(--tohfa-muted, #9AA294); margin: 0 0 4px 0; line-height: 1.4;">
+            <p style="font-size: 10px; color: var(--tohfa-muted, #9AA294); margin: 0 0 14px 0; line-height: 1.4;">
               Date range 30 May 2025 to 28 Sep 2026 · Unit KG per acre, average · 19 records · Source: recorded harvests and farm area
-            </p>
-            <p style="font-size: 9.5px; color: var(--tohfa-slate, #5C6B63); font-style: italic; margin: 0 0 14px 0;">
-              Average recorded yield, KG per acre (proposed metric, to confirm)
             </p>
 
             <div style="display: flex; flex-direction: column; gap: 10px;">
@@ -3449,165 +4609,278 @@ export interface FarmerCropItem {
     </ng-container>
 
     <!-- ========================================================================= -->
-    <!-- SCREEN 5: CROP DATA (Images 1, 2, 3)                                      -->
+    <!-- SCREEN 5: CROP DATA (SA-M4-S05 List & Management)                         -->
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'crop_data'">
-      <div class="page-header" style="margin-bottom: 16px;">
+      <div class="page-header" style="margin-bottom: 12px;">
         <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('calendar')">
-            ← Back to Produce & Crops
+          <button type="button" class="btn-back-link" (click)="setProduceView('calendar')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Produce & Crops</span>
           </button>
-          <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 4px;">
-            <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <circle cx="12" cy="12" r="10"></circle>
-                <path d="M12 8v8"></path>
-                <path d="M8 12h8"></path>
-              </svg>
-              <span>Crop Data</span>
-            </h1>
-            <button
-              *ngIf="cropDataTab() === 'crop_types'"
-              type="button"
-              class="btn-primary"
-              (click)="openAddCropModal()"
-              style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; font-size: 11.5px; font-weight: 700;"
-            >
-              <span>+ Add Crop Type</span>
-            </button>
-            <button
-              *ngIf="cropDataTab() === 'diary_activity'"
-              type="button"
-              class="btn-primary"
-              (click)="setProduceView('add_activity_category')"
-              style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; font-size: 11.5px; font-weight: 700;"
-            >
-              <span>+ Add Activity Category</span>
-            </button>
-            <button
-              *ngIf="cropDataTab() === 'platform_events'"
-              type="button"
-              class="btn-primary"
-              (click)="setProduceView('create_event')"
-              style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; font-size: 11.5px; font-weight: 700;"
-            >
-              <span>+ Create Event</span>
-            </button>
+          <h1 class="page-title" style="font-size: 20px;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="14" r="7"></circle>
+              <path d="M12 7c0-2 1.5-3.5 3.5-3.5"></path>
+              <path d="M9.5 6.5c1.5 1 3.5 1 5 0"></path>
+            </svg>
+            <span>Crop Data</span>
+          </h1>
+        </div>
+      </div>
+
+      <!-- Sub-header row with Section Title on left and Primary CTA on right -->
+      <div class="crop-data-subrow">
+        <h2 style="font-size: 14.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">
+          <span *ngIf="cropDataTab() === 'crop_types'">Crop Types</span>
+          <span *ngIf="cropDataTab() === 'diary_activity'">Diary Activity Types</span>
+          <span *ngIf="cropDataTab() === 'platform_events'">Platform Events</span>
+        </h2>
+
+        <button
+          *ngIf="cropDataTab() === 'crop_types'"
+          type="button"
+          class="btn-primary"
+          (click)="openAddCropModal()"
+          style="display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; font-size: 12px; font-weight: 700; border-radius: 9px;"
+        >
+          <span>+ Add Crop Type</span>
+        </button>
+        <button
+          *ngIf="cropDataTab() === 'diary_activity'"
+          type="button"
+          class="btn-primary"
+          (click)="openAddDiaryActivity()"
+          style="display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; font-size: 12px; font-weight: 700; border-radius: 9px;"
+        >
+          <span>+ Add Activity Category</span>
+        </button>
+        <button
+          *ngIf="cropDataTab() === 'platform_events'"
+          type="button"
+          class="btn-primary"
+          (click)="openCreateEvent()"
+          style="display: inline-flex; align-items: center; gap: 6px; padding: 9px 18px; font-size: 12px; font-weight: 700; border-radius: 9px;"
+        >
+          <span>+ Create Event</span>
+        </button>
+      </div>
+
+      <!-- 4 Summary Metric Cards (matching .stat-grid / .stat-card component) -->
+      <div *ngIf="cropDataTab() === 'crop_types'" class="stat-grid" style="margin-bottom: 18px;">
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+              <polyline points="2 12 12 17 22 12"></polyline>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Total</span>
+            <span class="stat-val">{{ cropTypesList.length }}</span>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path>
+              <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"></path>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Active</span>
+            <span class="stat-val">{{ activeCropCount() }}</span>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="8" y1="12" x2="16" y2="12"></line>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Inactive</span>
+            <span class="stat-val">{{ inactiveCropCount() }}</span>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Recently Added (7D)</span>
+            <span class="stat-val">3</span>
           </div>
         </div>
       </div>
 
-      <!-- Section Title based on active tab -->
-      <h2 style="font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0 0 14px 0;">
-        <span *ngIf="cropDataTab() === 'crop_types'">Crop Types</span>
-        <span *ngIf="cropDataTab() === 'diary_activity'">Diary Activity Types</span>
-        <span *ngIf="cropDataTab() === 'platform_events'">Platform Events</span>
-      </h2>
-
-      <!-- 4 Summary Metric Cards (Images 1, 2, 3) -->
-      <div *ngIf="cropDataTab() === 'crop_types'" class="crop-data-summary-grid">
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Total</span>
-          <span class="metric-card-val">{{ cropTypesList.length }}</span>
+      <div *ngIf="cropDataTab() === 'diary_activity'" class="stat-grid" style="margin-bottom: 18px;">
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+              <polyline points="2 12 12 17 22 12"></polyline>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Total Activity Types</span>
+            <span class="stat-val">{{ diaryActivities.length }}</span>
+          </div>
         </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Active</span>
-          <span class="metric-card-val green">{{ activeCropCount() }}</span>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path>
+              <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"></path>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Active Categories</span>
+            <span class="stat-val">{{ activeDiaryCount() }}</span>
+          </div>
         </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Inactive</span>
-          <span class="metric-card-val">{{ inactiveCropCount() }}</span>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="8" y1="6" x2="21" y2="6"></line>
+              <line x1="8" y1="12" x2="21" y2="12"></line>
+              <line x1="8" y1="18" x2="21" y2="18"></line>
+              <line x1="3" y1="6" x2="3.01" y2="6"></line>
+              <line x1="3" y1="12" x2="3.01" y2="12"></line>
+              <line x1="3" y1="18" x2="3.01" y2="18"></line>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Total Sub-Activities</span>
+            <span class="stat-val">{{ totalSubActivitiesCount() }}</span>
+          </div>
         </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Recently Added (7D)</span>
-          <span class="metric-card-val">3</span>
-        </div>
-      </div>
-
-      <div *ngIf="cropDataTab() === 'diary_activity'" class="crop-data-summary-grid">
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Total Activity Types</span>
-          <span class="metric-card-val">12</span>
-        </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Active Categories</span>
-          <span class="metric-card-val green">12</span>
-        </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Total Sub-Activities</span>
-          <span class="metric-card-val">21</span>
-        </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Retired Activities</span>
-          <span class="metric-card-val">3</span>
-        </div>
-      </div>
-
-      <div *ngIf="cropDataTab() === 'platform_events'" class="crop-data-summary-grid">
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Total Events</span>
-          <span class="metric-card-val">12</span>
-        </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Upcoming Events</span>
-          <span class="metric-card-val green">12</span>
-        </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Published Events</span>
-          <span class="metric-card-val">21</span>
-        </div>
-        <div class="crop-data-metric-card">
-          <span class="metric-card-lbl">Draft Events</span>
-          <span class="metric-card-val">3</span>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Retired Activities</span>
+            <span class="stat-val">{{ retiredDiaryCount() }}</span>
+          </div>
         </div>
       </div>
 
-      <!-- Segmented Main Tabs: Crop Types | Diary Activity | Platform Events -->
-      <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 16px;">
-        <div class="segmented-forecast-tabs">
-          <button
-            type="button"
-            class="seg-forecast-btn"
-            [class.active]="cropDataTab() === 'crop_types'"
-            (click)="cropDataTab.set('crop_types')"
-          >
-            Crop Types
-          </button>
-          <button
-            type="button"
-            class="seg-forecast-btn"
-            [class.active]="cropDataTab() === 'diary_activity'"
-            (click)="cropDataTab.set('diary_activity')"
-          >
-            Diary Activity
-          </button>
-          <button
-            type="button"
-            class="seg-forecast-btn"
-            [class.active]="cropDataTab() === 'platform_events'"
-            (click)="cropDataTab.set('platform_events')"
-          >
-            Platform Events
-          </button>
+      <div *ngIf="cropDataTab() === 'platform_events'" class="stat-grid" style="margin-bottom: 18px;">
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+              <polyline points="2 12 12 17 22 12"></polyline>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Total Events</span>
+            <span class="stat-val">{{ platformEvents.length }}</span>
+          </div>
         </div>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Upcoming Events</span>
+            <span class="stat-val">{{ upcomingEventsCount() }}</span>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path>
+              <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"></path>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Published Events</span>
+            <span class="stat-val">{{ publishedEventsCount() }}</span>
+          </div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-icon-wrap">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+            </svg>
+          </div>
+          <div class="stat-content">
+            <span class="stat-label">Draft Events</span>
+            <span class="stat-val">{{ draftEventsCount() }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Segmented Main Tabs matching screenshots: individual white pill buttons -->
+      <div class="crop-tab-bar" style="margin-bottom: 16px;">
+        <button
+          type="button"
+          class="tab-btn"
+          [class.active]="cropDataTab() === 'crop_types'"
+          (click)="cropDataTab.set('crop_types'); searchQuery = ''"
+        >
+          Crop Types
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          [class.active]="cropDataTab() === 'diary_activity'"
+          (click)="cropDataTab.set('diary_activity'); searchQuery = ''"
+        >
+          Diary Activity
+        </button>
+        <button
+          type="button"
+          class="tab-btn"
+          [class.active]="cropDataTab() === 'platform_events'"
+          (click)="cropDataTab.set('platform_events'); searchQuery = ''"
+        >
+          Platform Events
+        </button>
       </div>
 
       <!-- TAB 1: CROP TYPES TABLE -->
       <div *ngIf="cropDataTab() === 'crop_types'">
-        <div class="forecast-filter-bar">
+        <div class="forecast-filter-bar" style="gap: 12px; flex-wrap: wrap;">
           <div class="crop-cat-filter-pills">
             <button
               type="button"
               *ngFor="let cat of ['All', 'Vegetable', 'Fruit', 'Spice']"
               class="crop-cat-pill-btn"
+              style="padding: 8px 18px; border-radius: 9px;"
               [class.active]="cropCategoryFilter() === cat"
               (click)="cropCategoryFilter.set(cat)"
             >
               {{ cat }}
             </button>
           </div>
-          <div class="search-input-wrap" style="width: 260px;">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+          <div class="crop-data-search-full" style="width: 320px; margin-bottom: 0; padding: 8px 14px;">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
               <circle cx="11" cy="11" r="8"></circle>
               <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
             </svg>
@@ -3617,14 +4890,22 @@ export interface FarmerCropItem {
               [(ngModel)]="searchQuery"
               class="search-input"
             />
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2" style="flex-shrink: 0;">
+              <line x1="4" y1="21" x2="4" y2="14"></line>
+              <line x1="4" y1="10" x2="4" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12" y2="3"></line>
+              <line x1="20" y1="21" x2="20" y2="16"></line>
+              <line x1="20" y1="12" x2="20" y2="3"></line>
+            </svg>
           </div>
         </div>
 
-        <div style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); font-weight: 700; margin-bottom: 10px;">
+        <div style="font-size: 11.5px; color: var(--tohfa-ink, #1D2420); font-weight: 700; margin-bottom: 10px;">
           {{ filteredCropTypes().length }} Types
         </div>
 
-        <div class="table-card">
+        <div class="table-card" style="margin-bottom: 8px;">
           <table class="custom-table">
             <thead>
               <tr style="background: #FDF3EB;">
@@ -3644,14 +4925,14 @@ export interface FarmerCropItem {
                 <td style="font-weight: 700; color: var(--tohfa-slate, #5C6B63);">{{ crop.cropId }}</td>
                 <td>
                   <span style="font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block;">{{ crop.name }}</span>
-                  <span style="font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">{{ crop.localName }} · {{ crop.category }}</span>
+                  <span style="font-size: 10px; color: var(--tohfa-muted, #9AA294);">{{ crop.localName }} · {{ crop.category }}</span>
                 </td>
                 <td>{{ crop.category }}</td>
                 <td>
                   <span
                     [class.badge-optimal]="crop.status === 'Active'"
                     [class.badge-applied]="crop.status === 'Inactive'"
-                    style="font-size: 9.5px; padding: 3px 8px; border-radius: 6px;"
+                    style="font-size: 10px; padding: 3px 9px; border-radius: 6px;"
                   >
                     {{ crop.status }}
                   </span>
@@ -3659,8 +4940,8 @@ export interface FarmerCropItem {
                 <td style="color: var(--tohfa-slate, #5C6B63); font-size: 11px;">{{ crop.createdBy }}</td>
                 <td style="color: var(--tohfa-slate, #5C6B63); font-size: 11px;">{{ crop.lastUpdated }}</td>
                 <td>
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <button type="button" class="action-link-btn view" (click)="openViewCropModal(crop)">View</button>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <button type="button" class="action-link-btn view" (click)="openCropTypeDetail(crop)">View</button>
                     <button type="button" class="action-link-btn edit" (click)="openEditCropModal(crop)">Edit</button>
                     <button
                       type="button"
@@ -3681,26 +4962,32 @@ export interface FarmerCropItem {
 
       <!-- TAB 2: DIARY ACTIVITY TABLE -->
       <div *ngIf="cropDataTab() === 'diary_activity'">
-        <div class="forecast-filter-bar">
-          <div class="search-input-wrap" style="width: 320px;">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input
-              type="text"
-              placeholder="Search activity code or category..."
-              [(ngModel)]="searchQuery"
-              class="search-input"
-            />
-          </div>
+        <div class="crop-data-search-full">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            placeholder="Search activity code or category..."
+            [(ngModel)]="searchQuery"
+            class="search-input"
+          />
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2" style="flex-shrink: 0;">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+          </svg>
         </div>
 
-        <div style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); font-weight: 700; margin-bottom: 10px;">
-          8 Types
+        <div style="font-size: 11.5px; color: var(--tohfa-ink, #1D2420); font-weight: 700; margin-bottom: 10px;">
+          {{ filteredDiaryActivities().length }} Types
         </div>
 
-        <div class="table-card">
+        <div class="table-card" style="margin-bottom: 8px;">
           <table class="custom-table">
             <thead>
               <tr style="background: #FDF3EB;">
@@ -3716,22 +5003,36 @@ export interface FarmerCropItem {
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let item of diaryActivities">
+              <tr *ngFor="let item of filteredDiaryActivities()">
                 <td>{{ item.id }}</td>
                 <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ item.activityCode }}</td>
                 <td style="font-weight: 700; color: var(--tohfa-amber, #E48932);">{{ item.categoryName }}</td>
                 <td>{{ item.subActivityCount }}</td>
                 <td style="color: var(--tohfa-muted, #9AA294);">{{ item.description }}</td>
                 <td>
-                  <span class="badge-optimal" style="font-size: 9.5px; padding: 3px 8px; border-radius: 6px;">{{ item.status }}</span>
+                  <span
+                    [class.badge-optimal]="item.status === 'Active'"
+                    [class.badge-applied]="item.status !== 'Active'"
+                    style="font-size: 10px; padding: 3px 9px; border-radius: 6px;"
+                  >
+                    {{ item.status }}
+                  </span>
                 </td>
                 <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ item.createdBy }}</td>
                 <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ item.lastUpdated }}</td>
                 <td>
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <button type="button" class="action-link-btn view">View</button>
-                    <button type="button" class="action-link-btn edit">Edit</button>
-                    <button type="button" class="action-link-btn deactivate">Retire</button>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <button type="button" class="action-link-btn view" (click)="openViewDiaryActivity(item)">View</button>
+                    <button type="button" class="action-link-btn edit" (click)="openEditDiaryActivity(item)">Edit</button>
+                    <button
+                      type="button"
+                      class="action-link-btn"
+                      [class.deactivate]="item.status === 'Active'"
+                      [class.activate]="item.status !== 'Active'"
+                      (click)="toggleDiaryActivityStatus(item)"
+                    >
+                      {{ item.status === 'Active' ? 'Retire' : 'Activate' }}
+                    </button>
                   </div>
                 </td>
               </tr>
@@ -3742,26 +5043,32 @@ export interface FarmerCropItem {
 
       <!-- TAB 3: PLATFORM EVENTS TABLE -->
       <div *ngIf="cropDataTab() === 'platform_events'">
-        <div class="forecast-filter-bar">
-          <div class="search-input-wrap" style="width: 320px;">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-              <circle cx="11" cy="11" r="8"></circle>
-              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-            </svg>
-            <input
-              type="text"
-              placeholder="Search event title, event ID or type..."
-              [(ngModel)]="searchQuery"
-              class="search-input"
-            />
-          </div>
+        <div class="crop-data-search-full">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input
+            type="text"
+            placeholder="Search event title, event ID or type..."
+            [(ngModel)]="searchQuery"
+            class="search-input"
+          />
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2" style="flex-shrink: 0;">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+          </svg>
         </div>
 
-        <div style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); font-weight: 700; margin-bottom: 10px;">
-          8 Types
+        <div style="font-size: 11.5px; color: var(--tohfa-ink, #1D2420); font-weight: 700; margin-bottom: 10px;">
+          {{ filteredPlatformEvents().length }} Types
         </div>
 
-        <div class="table-card">
+        <div class="table-card" style="margin-bottom: 8px;">
           <table class="custom-table">
             <thead>
               <tr style="background: #FDF3EB;">
@@ -3779,31 +5086,31 @@ export interface FarmerCropItem {
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let ev of platformEvents">
+              <tr *ngFor="let ev of filteredPlatformEvents()">
                 <td>{{ ev.id }}</td>
-                <td style="font-weight: 700; color: var(--tohfa-slate, #5C6B63);">{{ ev.eventId }}</td>
+                <td style="font-weight: 700; color: var(--tohfa-slate, #5C6B63); white-space: nowrap;">{{ ev.eventId }}</td>
                 <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ ev.eventTitle }}</td>
                 <td>{{ ev.eventType }}</td>
-                <td style="font-size: 11px;">{{ ev.start }}</td>
-                <td style="font-size: 11px;">{{ ev.end }}</td>
+                <td style="font-size: 11px; white-space: nowrap;">{{ ev.start }}</td>
+                <td style="font-size: 11px; white-space: nowrap;">{{ ev.end }}</td>
                 <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ ev.targetAudience }}</td>
                 <td>
                   <span
-                    [class.badge-recorded]="ev.status === 'Draft'"
+                    [class.badge-harvest]="ev.status === 'Draft'"
                     [class.badge-optimal]="ev.status === 'Published'"
-                    [class.badge-growing]="ev.status === 'Upcoming'"
-                    style="font-size: 9.5px; padding: 3px 8px; border-radius: 6px;"
+                    [class.badge-planned]="ev.status === 'Upcoming'"
+                    style="font-size: 10px; padding: 3px 9px; border-radius: 6px; white-space: nowrap;"
                   >
                     {{ ev.status }}
                   </span>
                 </td>
-                <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ ev.createdBy }}</td>
-                <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ ev.lastUpdated }}</td>
+                <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); white-space: nowrap;">{{ ev.createdBy }}</td>
+                <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); white-space: nowrap;">{{ ev.lastUpdated }}</td>
                 <td>
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <button type="button" class="action-link-btn view">View</button>
-                    <button type="button" class="action-link-btn edit">Edit</button>
-                    <button type="button" class="action-link-btn deactivate">Remove</button>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <button type="button" class="action-link-btn view" (click)="openViewPlatformEvent(ev)">View</button>
+                    <button type="button" class="action-link-btn edit" (click)="editPlatformEvent(ev, 'crop_data')">Edit</button>
+                    <button type="button" class="action-link-btn deactivate" (click)="removePlatformEvent(ev)">Remove</button>
                   </div>
                 </td>
               </tr>
@@ -3814,49 +5121,349 @@ export interface FarmerCropItem {
     </ng-container>
 
     <!-- ========================================================================= -->
-    <!-- SCREEN 6: CROP COMPARE (Images 4 & 5)                                     -->
+    <!-- SCREEN 5B: CROP TYPE DETAILS (SA-M4-S05 Tomato – Crop Details)            -->
     <!-- ========================================================================= -->
-    <ng-container *ngIf="currentView() === 'crop_compare'">
-      <div class="page-header" style="margin-bottom: 16px;">
-        <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('calendar')">
-            ← Back to Produce & Crops
+    <ng-container *ngIf="currentView() === 'crop_type_detail'">
+      @if (viewingCrop(); as cropInfo) {
+        <div class="page-title-row" style="margin-bottom: 12px;">
+          <button
+            type="button"
+            class="btn-back-link"
+            (click)="cropDataTab.set('crop_types'); setProduceView('crop_data', { subtab: 'crop_types' })"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Crop Data</span>
           </button>
-          <div style="display: flex; align-items: center; justify-content: space-between; width: 100%; margin-top: 4px;">
-            <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-                <path d="M16 3h5v5"></path>
-                <path d="M4 20L21 3"></path>
-                <path d="M21 16v5h-5"></path>
-                <path d="M15 15l6 6"></path>
-                <path d="M4 4l5 5"></path>
-              </svg>
-              <span>Crop Compare</span>
-            </h1>
+        </div>
 
-            <button
-              type="button"
-              class="btn-primary"
-              [disabled]="selectedCompareCount() < 2"
-              (click)="showCompareModal.set(true)"
-              style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 16px; font-size: 11.5px; font-weight: 700;"
-            >
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M16 3h5v5"></path>
-                <path d="M4 20L21 3"></path>
-                <path d="M21 16v5h-5"></path>
-                <path d="M15 15l6 6"></path>
+        <div class="crop-type-hero">
+          <div style="display: flex; align-items: center; gap: 14px;">
+            <div class="crop-type-badge-box">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path>
+                <path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"></path>
               </svg>
-              <span>Compare ({{ selectedCompareCount() }})</span>
+            </div>
+            <div>
+              <h1 class="page-title" style="font-size: 20px;">{{ cropInfo.name }} – Crop Details</h1>
+              <p class="page-subtitle">View crop classification, growing requirements, harvest information and linked farm records.</p>
+            </div>
+          </div>
+
+          <div class="crop-type-actions">
+            <span
+              [class.badge-optimal]="cropInfo.status === 'Active'"
+              [class.badge-applied]="cropInfo.status !== 'Active'"
+              style="font-size: 11px; padding: 5px 12px; border-radius: 999px;"
+            >
+              {{ cropInfo.status }}
+            </span>
+            <button type="button" class="crop-type-edit-btn" (click)="openEditCropModal(cropInfo)">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <span>Edit Crop</span>
             </button>
           </div>
         </div>
+
+        <!-- Overview Cards (displayed directly without tabs) -->
+        <!-- Row 1 -->
+        <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; margin-bottom: 18px; align-items: stretch;">
+            <div class="tohfa-section-card">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
+                    <path d="M2 17l10 5 10-5"></path>
+                    <path d="M2 12l10 5 10-5"></path>
+                  </svg>
+                  <span>Basic Crop Information</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body">
+                <div class="basic-info-split">
+                  <div class="kv-list">
+                    <div class="kv-row">
+                      <span class="kv-lbl">Crop Name</span>
+                      <span class="kv-val">{{ cropInfo.name }}</span>
+                    </div>
+                    <div class="kv-row">
+                      <span class="kv-lbl">Crop Code</span>
+                      <span class="kv-val">{{ cropInfo.name === 'Tomato' ? 'TOM001' : cropInfo.cropId }}</span>
+                    </div>
+                    <div class="kv-row">
+                      <span class="kv-lbl">Crop Category</span>
+                      <span class="kv-val">{{ cropInfo.category }}s</span>
+                    </div>
+                    <div class="kv-row">
+                      <span class="kv-lbl">Local / Alternative Name</span>
+                      <span class="kv-val">{{ cropInfo.localName }}</span>
+                    </div>
+                    <div class="kv-row" style="align-items: flex-start;">
+                      <span class="kv-lbl">Crop Description</span>
+                      <span class="kv-val" style="max-width: 240px; font-weight: 600; line-height: 1.45;">
+                        Fresh market {{ cropInfo.name.toLowerCase() }} with high yield, rich color and excellent shelf life.
+                      </span>
+                    </div>
+                    <div class="kv-row">
+                      <span class="kv-lbl">Record Status</span>
+                      <span
+                        [class.badge-optimal]="cropInfo.status === 'Active'"
+                        [class.badge-applied]="cropInfo.status !== 'Active'"
+                      >
+                        {{ cropInfo.status }}
+                      </span>
+                    </div>
+                  </div>
+
+                  <label class="photo-drop-box">
+                    <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="1.8">
+                      <rect width="18" height="18" x="3" y="3" rx="2" ry="2"></rect>
+                      <circle cx="9" cy="9" r="2"></circle>
+                      <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"></path>
+                    </svg>
+                    <span>{{ cropInfo.name }} photo</span>
+                    <span style="font-size: 10px; font-weight: 500; text-decoration: underline;">or browse files</span>
+                    <input type="file" style="display: none;" accept="image/*" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <div class="tohfa-section-card">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path>
+                  </svg>
+                  <span>Botanical & Classification</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body">
+                <div class="kv-list">
+                  <div class="kv-row">
+                    <span class="kv-lbl">Scientific Name</span>
+                    <span class="kv-val" style="font-style: italic;">{{ cropInfo.name === 'Tomato' ? 'Solanum lycopersicum' : 'Botanical specimen' }}</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-lbl">Crop Family</span>
+                    <span class="kv-val">{{ cropInfo.name === 'Tomato' ? 'Solanaceae' : 'Horticultural Family' }}</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-lbl">Crop Type / Classification</span>
+                    <span class="kv-val">{{ cropInfo.category }}</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-lbl">Species / Variety</span>
+                    <span class="kv-val">Hybrid and Cherry varieties</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Row 2 -->
+          <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; margin-bottom: 18px; align-items: stretch;">
+            <div class="tohfa-section-card">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M7 20h10"></path>
+                    <path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+                    <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3"></path>
+                  </svg>
+                  <span>Growing Information</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body">
+                <div class="kv-list">
+                  <div class="kv-row">
+                    <span class="kv-lbl">Suitable Season</span>
+                    <span class="kv-val">Kharif & Rabi</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-lbl">Suitable Zone</span>
+                    <span class="kv-val">Nilgiris (Ooty, Coonoor, Kotagiri)</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-lbl">Suitable Soil</span>
+                    <span class="kv-val">Well-drained loamy soil</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-lbl">Examination Harvest Days</span>
+                    <span class="kv-val">{{ cropInfo.defaultDurationDays || 90 }} – 110 days</span>
+                  </div>
+                  <div class="kv-row">
+                    <span class="kv-lbl">Grades Supported</span>
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                      <span class="grade-chip-pill">Grade 1</span>
+                      <span class="grade-chip-pill">Grade 2</span>
+                      <span class="grade-chip-pill">Grade 3</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="tohfa-section-card">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                    <polyline points="2 17 12 22 22 17"></polyline>
+                  </svg>
+                  <span>Growth Stages</span>
+                </h3>
+                <span class="stage-duration-pill">Total Duration: 127 days</span>
+              </div>
+              <div class="tohfa-section-card-body">
+                <p style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); margin: 0;">Typical days spent in each of the 7 stages.</p>
+                <div class="stage-mini-grid">
+                  <div class="stage-mini-item" *ngFor="let st of cropTypeStages">
+                    <div class="stage-mini-circle">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="12" cy="12" r="9"></circle>
+                        <path d="M12 8v4l2.5 1.5"></path>
+                      </svg>
+                    </div>
+                    <span class="stage-mini-name">{{ st.name }}</span>
+                    <span class="stage-mini-days">{{ st.days }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Row 3 -->
+          <div style="display: grid; grid-template-columns: 1.35fr 1fr; gap: 18px; align-items: stretch;">
+            <div class="tohfa-section-card">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                  </svg>
+                  <span>Linked Plant Records</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body" style="padding: 14px 18px;">
+                <table class="custom-table">
+                  <thead>
+                    <tr>
+                      <th>S.NO</th>
+                      <th>PLANT TYPE</th>
+                      <th>PLANT VARIANT</th>
+                      <th>AREA</th>
+                      <th>GRADE</th>
+                      <th>EXPECTED HARVEST</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>1</td>
+                      <td>{{ cropInfo.category }} Plant</td>
+                      <td style="font-weight: 700;">Arka Rakshak {{ cropInfo.name }}</td>
+                      <td>2.5 acres</td>
+                      <td>A – Premium</td>
+                      <td>100 days</td>
+                    </tr>
+                    <tr>
+                      <td>2</td>
+                      <td>{{ cropInfo.category }} Plant</td>
+                      <td style="font-weight: 700;">Cherry {{ cropInfo.name }} – Indam 3</td>
+                      <td>1 acre</td>
+                      <td>A – Premium</td>
+                      <td>90 days</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="tohfa-section-card">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                  </svg>
+                  <span>Documents & Notes</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body">
+                <div class="doc-upload-row">
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="font-size: 11.5px; font-weight: 700; color: var(--tohfa-ink, #1D2420);">Crop Image</span>
+                    <span class="badge-optimal">✓ Uploaded</span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ cropInfo.name.toLowerCase() }}_crop.jpg</span>
+                    <button type="button" class="btn-mini-upload" (click)="triggerDocUpload('Crop Image')">Upload</button>
+                  </div>
+                </div>
+
+                <div class="doc-upload-row">
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="font-size: 11.5px; font-weight: 700; color: var(--tohfa-ink, #1D2420);">Crop Document</span>
+                    <span class="badge-optimal">✓ Uploaded</span>
+                  </div>
+                  <div style="display: flex; align-items: center; gap: 10px;">
+                    <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ cropInfo.name.toLowerCase() }}_cultivation_guide.pdf</span>
+                    <button type="button" class="btn-mini-upload" (click)="triggerDocUpload('Crop Document')">Upload</button>
+                  </div>
+                </div>
+
+                <div style="margin-top: 10px;">
+                  <div style="font-size: 11px; font-weight: 700; color: var(--tohfa-slate, #5C6B63); margin-bottom: 4px;">Notes</div>
+                  <p style="font-size: 11.5px; color: var(--tohfa-ink, #1D2420); margin: 0; line-height: 1.55;">
+                    Suitable for protected and open-field cultivation; maintain regular irrigation and monitor fruit borer.
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+        <div class="crop-type-meta-footer">
+          <span>Created by: <strong style="color: #1D2420;">{{ cropInfo.createdBy }}</strong></span>
+          <span>Last updated: <strong style="color: #1D2420;">{{ cropInfo.lastUpdated }}, 10:32 AM</strong></span>
+        </div>
+      }
+    </ng-container>
+
+    <!-- ========================================================================= -->
+    <!-- SCREEN 6: CROP COMPARE (SA-M4-S03l)                                       -->
+    <!-- ========================================================================= -->
+    <ng-container *ngIf="currentView() === 'crop_compare'">
+      <div class="page-header" style="margin-bottom: 14px;">
+        <div class="page-title-row">
+          <button type="button" class="btn-back-link" (click)="setProduceView('calendar')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Produce & Crops</span>
+          </button>
+          <h1 class="page-title" style="font-size: 20px;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M12 3v18"></path>
+              <path d="M5 7h14"></path>
+              <path d="M3 14l2-7 2 7a2 2 0 0 1-4 0Z"></path>
+              <path d="M17 14l2-7 2 7a2 2 0 0 1-4 0Z"></path>
+            </svg>
+            <span>Crop Compare</span>
+          </h1>
+        </div>
       </div>
 
-      <!-- Filter bar: Search common or scientific name -->
-      <div class="forecast-filter-bar">
-        <div class="search-input-wrap" style="width: 320px;">
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+      <!-- Search + Compare Row matching SA-M4-S03l -->
+      <div class="compare-toolbar-row">
+        <div class="crop-data-search-full" style="flex: 1; margin-bottom: 0; padding: 9px 14px;">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#9AA294" stroke-width="2">
             <circle cx="11" cy="11" r="8"></circle>
             <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
           </svg>
@@ -3866,19 +5473,41 @@ export interface FarmerCropItem {
             [(ngModel)]="searchQuery"
             class="search-input"
           />
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2" style="flex-shrink: 0;">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+          </svg>
         </div>
+
+        <button
+          type="button"
+          class="compare-trigger-btn"
+          [class.ready]="selectedCompareCount() >= 2"
+          [disabled]="selectedCompareCount() < 2"
+          (click)="showCompareModal.set(true)"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect width="14" height="14" x="8" y="8" rx="2"></rect>
+            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+          </svg>
+          <span>Compare ({{ selectedCompareCount() }})</span>
+        </button>
       </div>
 
-      <div style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); font-weight: 700; margin-bottom: 10px;">
+      <div style="font-size: 11.5px; color: var(--tohfa-ink, #1D2420); font-weight: 700; margin-bottom: 10px;">
         16 completed 2025 cycles
       </div>
 
-      <!-- Compare Table with Checkboxes (Image 4) -->
-      <div class="table-card">
+      <!-- Compare Table matching SA-M4-S03l -->
+      <div class="table-card" style="margin-bottom: 0;">
         <table class="custom-table">
           <thead>
             <tr style="background: #FDF3EB;">
-              <th style="width: 35px;"></th>
+              <th style="width: 36px;"></th>
               <th>Crop & Season</th>
               <th>Crop Record ID</th>
               <th>Farmer ID / Name</th>
@@ -3893,7 +5522,7 @@ export interface FarmerCropItem {
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let item of cropCompareList">
+            <tr *ngFor="let item of filteredCropCompareList()">
               <td>
                 <input
                   type="checkbox"
@@ -3904,23 +5533,23 @@ export interface FarmerCropItem {
               </td>
               <td>
                 <span style="font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block;">{{ item.cropSeason.split(' (')[0] }}</span>
-                <span style="font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">{{ item.cropSeason.split(' (')[1]?.replace(')', '') }}</span>
+                <span style="font-size: 10px; color: var(--tohfa-muted, #9AA294);">{{ item.cropSeason.split(' (')[1]?.replace(')', '') }}</span>
               </td>
               <td style="font-weight: 700; color: var(--tohfa-slate, #5C6B63);">{{ item.cropRecordId }}</td>
               <td style="color: var(--tohfa-ink, #1D2420); font-weight: 600;">{{ item.farmerIdName }}</td>
               <td>{{ item.zone }}</td>
-              <td style="color: var(--tohfa-slate, #5C6B63);">{{ item.plotId }}</td>
-              <td>{{ item.plantingDate }}</td>
+              <td style="color: var(--tohfa-slate, #5C6B63); white-space: nowrap;">{{ item.plotId }}</td>
+              <td style="white-space: nowrap;">{{ item.plantingDate }}</td>
               <td>{{ item.harvestDate }}</td>
               <td style="font-weight: 700;">{{ item.recordedQuantity }}</td>
               <td style="color: var(--tohfa-slate, #5C6B63); font-size: 11px;">{{ item.source }}</td>
               <td>
-                <span class="badge-optimal" style="font-size: 9.5px; padding: 3px 8px; border-radius: 6px;">{{ item.status }}</span>
+                <span class="badge-optimal" style="font-size: 10px; padding: 3px 9px; border-radius: 6px; white-space: nowrap;">{{ item.status }}</span>
               </td>
               <td>
                 <a
                   (click)="openCropDetail(item.cropSeason.split(' (')[0] + ' · ' + item.cropRecordId, item.farmerIdName + ' · ' + item.zone)"
-                  style="color: var(--tohfa-amber, #E48932); font-weight: 700; font-size: 11px; cursor: pointer; text-decoration: underline;"
+                  style="color: var(--tohfa-brown, #8A4E15); font-weight: 700; font-size: 11px; cursor: pointer; text-decoration: underline;"
                 >
                   Open full record
                 </a>
@@ -3929,34 +5558,56 @@ export interface FarmerCropItem {
           </tbody>
         </table>
       </div>
+
+      <div class="compare-footer-row">
+        <span>Showing 1–{{ filteredCropCompareList().length }} of 16 completed cycles</span>
+        <div class="compare-page-row">
+          <button type="button" class="compare-page-btn">‹</button>
+          <button type="button" class="compare-page-btn active">1</button>
+          <button type="button" class="compare-page-btn">2</button>
+          <button type="button" class="compare-page-btn">3</button>
+          <button type="button" class="compare-page-btn">4</button>
+          <button type="button" class="compare-page-btn">5</button>
+          <button type="button" class="compare-page-btn">6</button>
+          <button type="button" class="compare-page-btn">›</button>
+        </div>
+      </div>
     </ng-container>
 
     <!-- ========================================================================= -->
-    <!-- SCREEN 7: ADD ACTIVITY CATEGORY (Image 10)                                -->
+    <!-- SCREEN 7: ADD / EDIT ACTIVITY CATEGORY                                    -->
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'add_activity_category'">
-      <div class="page-header" style="margin-bottom: 20px;">
+      <div class="page-header" style="margin-bottom: 16px;">
         <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('crop_data'); cropDataTab.set('diary_activity')">
-            ← Back to Crop Data
+          <button
+            type="button"
+            class="btn-back-link"
+            (click)="cancelActivityForm()"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>{{ diaryFormOrigin() === 'view_diary_activity' ? 'Back to Activity View' : 'Back to Diary Activity' }}</span>
           </button>
-          <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <h1 class="page-title" style="font-size: 20px;">
+            <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
               <path d="M12 2L2 7l10 5 10-5-10-5z"></path>
               <path d="M2 17l10 5 10-5"></path>
               <path d="M2 12l10 5 10-5"></path>
             </svg>
-            <span>Add Activity Category</span>
+            <span>{{ editingDiaryCode() ? 'Edit Activity Category (' + editingDiaryCode() + ')' : 'Add Activity Category' }}</span>
           </h1>
         </div>
       </div>
 
-      <div class="form-card-panel">
-        <h3 class="form-card-title">Section 1 · Category details</h3>
+      <div class="form-card-panel" style="padding: 22px 24px;">
+        <h3 class="form-card-title" style="margin-bottom: 16px;">Section 1 · Category details</h3>
 
         <div class="form-grid-2col">
           <div class="form-group">
-            <label class="form-label">Activity Type *</label>
+            <label class="form-label">Activity Type <span style="color: #B3261E;">*</span></label>
             <div class="input-with-action">
               <input type="text" [(ngModel)]="newActivity.activityType" placeholder="e.g. Sowing & Planting" />
               <button type="button" class="btn-input-add" (click)="addSubActivity()">+ Add</button>
@@ -3964,7 +5615,7 @@ export interface FarmerCropItem {
           </div>
 
           <div class="form-group">
-            <label class="form-label">Category *</label>
+            <label class="form-label">Category <span style="color: #B3261E;">*</span></label>
             <div class="input-with-action">
               <input type="text" [(ngModel)]="newActivity.category" placeholder="e.g. Horticultural - Vegetables" />
               <button type="button" class="btn-input-add" (click)="addSubActivity()">+ Add</button>
@@ -3974,7 +5625,7 @@ export interface FarmerCropItem {
 
         <div class="form-grid-2col">
           <div class="form-group">
-            <label class="form-label">Activity crop *</label>
+            <label class="form-label">Activity crop <span style="color: #B3261E;">*</span></label>
             <div class="input-with-action">
               <input type="text" [(ngModel)]="newActivity.activityCrop" placeholder="e.g. Tomato, Beans, Carrot" />
               <button type="button" class="btn-input-add" (click)="addSubActivity()">+ Add</button>
@@ -3982,7 +5633,7 @@ export interface FarmerCropItem {
           </div>
 
           <div class="form-group">
-            <label class="form-label">Method *</label>
+            <label class="form-label">Method <span style="color: #B3261E;">*</span></label>
             <div class="input-with-action">
               <input type="text" [(ngModel)]="newActivity.method" placeholder="e.g. Manual Organic Broadcaster" />
               <button type="button" class="btn-input-add" (click)="addSubActivity()">+ Add</button>
@@ -3990,7 +5641,7 @@ export interface FarmerCropItem {
           </div>
         </div>
 
-        <div class="form-group" style="margin-bottom: 20px;">
+        <div class="form-group" style="margin-bottom: 16px;">
           <label class="form-label">Description</label>
           <textarea
             class="form-textarea"
@@ -3999,25 +5650,771 @@ export interface FarmerCropItem {
           ></textarea>
         </div>
 
-        <button type="button" class="btn-dashed-add" (click)="addSubActivity()">
+        <button
+          type="button"
+          class="btn-dashed-add"
+          style="border-color: #E2C6A6; background: #FFFDF9; color: #8A4E15;"
+          (click)="addSubActivity()"
+        >
           + Add Sub-Activity
         </button>
+
+        @if (newActivity.subActivities.length > 0) {
+          <div style="display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px;">
+            <span
+              *ngFor="let sub of newActivity.subActivities; let i = index"
+              class="grade-chip-pill"
+              style="display: inline-flex; align-items: center; gap: 6px;"
+            >
+              <span>{{ sub }}</span>
+              <button
+                type="button"
+                (click)="removeSubActivity(i)"
+                style="border: none; background: transparent; color: inherit; cursor: pointer; font-weight: 800; padding: 0; line-height: 1;"
+                title="Remove sub-activity"
+              >
+                ×
+              </button>
+            </span>
+          </div>
+        }
+
+        <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+          <button
+            type="button"
+            class="btn-primary"
+            (click)="saveActivity()"
+            style="padding: 9px 22px; font-size: 12.5px; font-weight: 700; border-radius: 9px;"
+          >
+            {{ editingDiaryCode() ? 'Save Changes' : 'Save Activity' }}
+          </button>
+          <button
+            type="button"
+            class="btn-secondary"
+            (click)="cancelActivityForm()"
+            style="padding: 9px 22px; font-size: 12.5px; font-weight: 600; border-radius: 9px; background: #ffffff; border: 1px solid var(--tohfa-border, #E4E0D3); color: var(--tohfa-ink, #1D2420);"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+    </ng-container>
+
+    <!-- ========================================================================= -->
+    <!-- SCREEN 7B: VIEW ACTIVITY TYPE (Screenshot 5)                              -->
+    <!-- ========================================================================= -->
+    <ng-container *ngIf="currentView() === 'view_diary_activity'">
+      @if (viewingDiaryActivity(); as act) {
+        <div class="detail-header-bar">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <button
+              type="button"
+              class="detail-icon-back-btn"
+              title="Back to Diary Activity"
+              (click)="cropDataTab.set('diary_activity'); setProduceView('crop_data', { subtab: 'diary_activity' })"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <polyline points="15 18 9 12 15 6"></polyline>
+              </svg>
+            </button>
+            <h1 class="page-title" style="font-size: 20px;">View Activity Type</h1>
+            <span
+              [class.badge-optimal]="act.status === 'Active'"
+              [class.badge-applied]="act.status !== 'Active'"
+              style="font-size: 11px; padding: 4px 12px; border-radius: 999px;"
+            >
+              {{ act.status }}
+            </span>
+          </div>
+
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <button
+              type="button"
+              class="detail-action-btn-outline edit"
+              (click)="openEditDiaryActivity(act, 'view_diary_activity')"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2.2">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              class="detail-action-btn-outline danger"
+              (click)="toggleDiaryActivityStatus(act)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              </svg>
+              <span>{{ act.status === 'Active' ? 'Retire' : 'Activate' }}</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Hero Card -->
+        <div class="detail-hero-card">
+          <div class="hero-icon-tile green">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M7 20h10"></path>
+              <path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3-1.2-.6-2.3-1.9-3-4.2 2.8-.5 4.4 0 5.5.8z"></path>
+              <path d="M14.1 6a7 7 0 0 0-1.1 4c1.9-.1 3.3-.6 4.3-1.4 1-1 1.6-2.3 1.7-4.6-2.7.1-4 1-4.9 2z"></path>
+            </svg>
+          </div>
+          <div>
+            <span class="hero-code-pill">{{ act.activityCode }}</span>
+            <h2 style="font-size: 18px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0 0 4px 0;">
+              {{ act.categoryName }}
+            </h2>
+            <p style="font-size: 12px; color: var(--tohfa-slate, #5C6B63); margin: 0;">
+              {{ act.description && act.description !== '—' ? act.description : act.categoryName + ' activities and field operations.' }}
+            </p>
+          </div>
+        </div>
+
+        <!-- 4 Metadata Cards -->
+        <div class="meta-strip-grid-4">
+          <div class="meta-strip-card">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+              <polyline points="2 12 12 17 22 12"></polyline>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Sub-Activity Count</span>
+              <span class="stat-val" style="font-size: 17px; display: block;">{{ getSubActivitiesFor(act).length }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Created By</span>
+              <span style="font-size: 12.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 3px;">{{ act.createdBy }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Created On</span>
+              <span style="font-size: 12.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 3px;">{{ act.createdOn || '18 Sep 2026, 10:24 AM' }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Last Updated</span>
+              <span style="font-size: 12.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 3px;">{{ act.lastUpdated }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Middle 2-Column Grid -->
+        <div style="display: grid; grid-template-columns: 1fr 1.35fr; gap: 18px; margin-bottom: 18px; align-items: stretch;">
+          <div class="tohfa-section-card" style="margin-bottom: 0;">
+            <div class="tohfa-section-card-head">
+              <h3 class="tohfa-section-card-title" style="color: var(--tohfa-ink, #1D2420);">Details</h3>
+            </div>
+            <div class="tohfa-section-card-body">
+              <div class="kv-colon-row">
+                <span class="kv-lbl">Activity Code</span>
+                <span style="color: #9AA294;">:</span>
+                <span class="kv-val">{{ act.activityCode }}</span>
+              </div>
+              <div class="kv-colon-row">
+                <span class="kv-lbl">Category Name</span>
+                <span style="color: #9AA294;">:</span>
+                <span class="kv-val" style="color: var(--tohfa-amber, #E48932); font-weight: 800;">{{ act.categoryName }}</span>
+              </div>
+              <div class="kv-colon-row">
+                <span class="kv-lbl">Description</span>
+                <span style="color: #9AA294;">:</span>
+                <span class="kv-val" style="font-weight: 600;">
+                  {{ act.description && act.description !== '—' ? act.description : act.categoryName + ' activities and field operations.' }}
+                </span>
+              </div>
+              <div class="kv-colon-row">
+                <span class="kv-lbl">Status</span>
+                <span style="color: #9AA294;">:</span>
+                <span>
+                  <span
+                    [class.badge-optimal]="act.status === 'Active'"
+                    [class.badge-applied]="act.status !== 'Active'"
+                    style="font-size: 10px; padding: 3px 10px; border-radius: 6px;"
+                  >
+                    {{ act.status }}
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="tohfa-section-card" style="margin-bottom: 0;">
+            <div class="tohfa-section-card-head">
+              <h3 class="tohfa-section-card-title" style="color: var(--tohfa-ink, #1D2420);">
+                Sub-Activities ({{ getSubActivitiesFor(act).length }})
+              </h3>
+            </div>
+            <div class="tohfa-section-card-body" style="padding: 14px 18px;">
+              <div class="table-card" style="margin-bottom: 0; border-radius: 10px;">
+                <table class="custom-table">
+                  <thead>
+                    <tr style="background: #FDF3EB;">
+                      <th style="width: 36px;">#</th>
+                      <th>Sub-Activity Code</th>
+                      <th>Sub-Activity Name</th>
+                      <th>Description</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr *ngFor="let sub of getSubActivitiesFor(act); let idx = index">
+                      <td style="color: #6B7280; font-weight: 600;">{{ idx + 1 }}</td>
+                      <td style="font-weight: 700; white-space: nowrap;">{{ sub.code }}</td>
+                      <td style="font-weight: 700; color: var(--tohfa-amber, #E48932); white-space: nowrap;">{{ sub.name }}</td>
+                      <td style="color: var(--tohfa-ink, #1D2420);">{{ sub.description }}</td>
+                      <td>
+                        <span
+                          [class.badge-optimal]="sub.status === 'Active'"
+                          [class.badge-applied]="sub.status !== 'Active'"
+                          style="font-size: 10px; padding: 3px 9px; border-radius: 6px;"
+                        >
+                          {{ sub.status }}
+                        </span>
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Activity Usage Summary -->
+        <div class="mint-summary-card">
+          <div style="display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#16A34A" stroke-width="2.2">
+              <line x1="18" y1="20" x2="18" y2="10"></line>
+              <line x1="12" y1="20" x2="12" y2="4"></line>
+              <line x1="6" y1="20" x2="6" y2="14"></line>
+            </svg>
+            <span>Activity Usage Summary</span>
+          </div>
+
+          <div class="mint-stat-grid-4">
+            <div class="stat-card" style="padding: 12px 14px;">
+              <div class="stat-icon-wrap" style="width: 38px; height: 38px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                </svg>
+              </div>
+              <div class="stat-content">
+                <span class="stat-label">Total Logs</span>
+                <span class="stat-val" style="font-size: 18px;">{{ act.totalLogs || 128 }}</span>
+              </div>
+            </div>
+
+            <div class="stat-card" style="padding: 12px 14px;">
+              <div class="stat-icon-wrap" style="width: 38px; height: 38px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                  <circle cx="9" cy="7" r="4"></circle>
+                  <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                  <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                </svg>
+              </div>
+              <div class="stat-content">
+                <span class="stat-label">Active Farmers</span>
+                <span class="stat-val" style="font-size: 18px;">{{ act.activeFarmers || 72 }}</span>
+              </div>
+            </div>
+
+            <div class="stat-card" style="padding: 12px 14px;">
+              <div class="stat-icon-wrap" style="width: 38px; height: 38px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="3" width="18" height="18" rx="2"></rect>
+                  <path d="M3 9h18"></path>
+                  <path d="M9 21V9"></path>
+                </svg>
+              </div>
+              <div class="stat-content">
+                <span class="stat-label">Total Area (Acres)</span>
+                <span class="stat-val" style="font-size: 18px;">{{ act.totalAreaAcres || '346.5' }}</span>
+              </div>
+            </div>
+
+            <div class="stat-card" style="padding: 12px 14px;">
+              <div class="stat-icon-wrap" style="width: 38px; height: 38px;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                  <line x1="16" y1="2" x2="16" y2="6"></line>
+                  <line x1="8" y1="2" x2="8" y2="6"></line>
+                  <line x1="3" y1="10" x2="21" y2="10"></line>
+                </svg>
+              </div>
+              <div class="stat-content">
+                <span class="stat-label">Last Activity Logged</span>
+                <span class="stat-val" style="font-size: 16px;">{{ act.lastActivityLogged || '17 Sep 2026' }}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+    </ng-container>
+
+    <!-- ========================================================================= -->
+    <!-- SCREEN 7C: EDIT ACTIVITY TYPE (Exact Uploaded Screenshot 2)               -->
+    <!-- ========================================================================= -->
+    <ng-container *ngIf="currentView() === 'edit_diary_activity'">
+      <div class="detail-header-bar">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <button
+            type="button"
+            class="detail-icon-back-btn"
+            title="Back"
+            (click)="cancelEditDiaryActivity()"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h1 class="page-title" style="font-size: 20px;">Edit Activity Type</h1>
+          <span
+            [class.badge-optimal]="editDiaryDraft.status === 'Active'"
+            [class.badge-applied]="editDiaryDraft.status !== 'Active'"
+            style="font-size: 11px; padding: 4px 12px; border-radius: 999px;"
+          >
+            {{ editDiaryDraft.status }}
+          </span>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <button
+            type="button"
+            class="detail-action-btn-outline edit"
+            (click)="switchEditDiaryToView()"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2.2">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+            <span>View</span>
+          </button>
+          <button
+            type="button"
+            class="btn-primary"
+            (click)="saveEditDiaryActivity()"
+            style="display: inline-flex; align-items: center; gap: 7px; padding: 8px 18px; font-size: 12.5px; font-weight: 700; border-radius: 10px;"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+              <polyline points="17 21 17 13 7 13 7 21"></polyline>
+              <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+            <span>Save Changes</span>
+          </button>
+        </div>
       </div>
 
-      <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 10px;">
+      <!-- Card 1: Activity Type Details -->
+      <div class="form-card-panel" style="padding: 22px 24px; border-radius: 14px;">
+        <div style="display: flex; align-items: center; gap: 12px; margin-bottom: 18px; padding-bottom: 14px; border-bottom: 1px solid #EFECE3;">
+          <span class="edit-orange-badge">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M7 20h10"></path>
+              <path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+              <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3"></path>
+            </svg>
+          </span>
+          <h3 style="font-size: 14.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">Activity Type Details</h3>
+        </div>
+
+        <div style="display: grid; grid-template-columns: 1fr 1.25fr; gap: 24px; align-items: start;">
+          <div>
+            <div class="form-group" style="margin-bottom: 16px;">
+              <label class="form-label" style="font-size: 12px;">Activity Code <span style="color: #B3261E;">*</span></label>
+              <input type="text" [(ngModel)]="editDiaryDraft.activityCode" class="event-form-input" />
+            </div>
+
+            <div class="form-group" style="margin-bottom: 16px;">
+              <label class="form-label" style="font-size: 12px;">Category Name <span style="color: #B3261E;">*</span></label>
+              <select [(ngModel)]="editDiaryDraft.categoryName" class="event-form-input" style="font-weight: 600;">
+                <option value="Land Prep">Land Prep</option>
+                <option value="Sowing">Sowing</option>
+                <option value="Nutrient">Nutrient</option>
+                <option value="Water">Water</option>
+                <option value="Weed Management">Weed Management</option>
+                <option value="Pest Management">Pest Management</option>
+                <option value="Harvesting">Harvesting</option>
+                <option value="Post-Harvest Handling">Post-Harvest Handling</option>
+              </select>
+            </div>
+
+            <div>
+              <label class="form-label" style="font-size: 12px; display: block; margin-bottom: 8px;">Status</label>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <button
+                  type="button"
+                  class="toggle-switch-pill"
+                  [class.active]="editDiaryDraft.status === 'Active'"
+                  (click)="editDiaryDraft.status = editDiaryDraft.status === 'Active' ? 'Retired' : 'Active'"
+                >
+                  <span class="toggle-knob"></span>
+                </button>
+                <span style="font-size: 12.5px; font-weight: 700; color: var(--tohfa-ink, #1D2420);">
+                  {{ editDiaryDraft.status }}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Description</label>
+            <textarea
+              class="form-textarea"
+              [(ngModel)]="editDiaryDraft.description"
+              style="height: 118px; min-height: 118px; border-radius: 10px; padding: 12px 14px; font-size: 12.5px;"
+              placeholder="Enter activity category description..."
+            ></textarea>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card 2: Sub-Activities Editable Table -->
+      <div class="form-card-panel" style="padding: 22px 24px; border-radius: 14px; margin-bottom: 18px;">
+        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; flex-wrap: wrap;">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <span class="edit-orange-badge">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                <polyline points="2 17 12 22 22 17"></polyline>
+                <polyline points="2 12 12 17 22 12"></polyline>
+              </svg>
+            </span>
+            <h3 style="font-size: 14.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">
+              Sub-Activities ({{ editDiaryDraft.subActivities.length }})
+            </h3>
+          </div>
+
+          <button
+            type="button"
+            class="detail-action-btn-outline edit"
+            style="border-color: #E2B88E; color: #7A3E0E;"
+            (click)="addEditSubActivityRow()"
+          >
+            + Add Sub-Activity
+          </button>
+        </div>
+
+        <div class="table-card" style="margin-bottom: 0; border-radius: 10px;">
+          <table class="custom-table">
+            <thead>
+              <tr style="background: #FDF3EB;">
+                <th style="width: 36px;">#</th>
+                <th style="width: 150px;">Sub-Activity Code <span style="color: #B3261E;">*</span></th>
+                <th style="width: 190px;">Sub-Activity Name <span style="color: #B3261E;">*</span></th>
+                <th>Description</th>
+                <th style="width: 120px;">Status</th>
+                <th style="width: 68px; text-align: center;">Actions</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr *ngFor="let sub of editDiaryDraft.subActivities; let idx = index">
+                <td style="color: #6B7280; font-weight: 600;">{{ idx + 1 }}</td>
+                <td>
+                  <input type="text" [(ngModel)]="sub.code" class="table-inline-input" />
+                </td>
+                <td>
+                  <input type="text" [(ngModel)]="sub.name" class="table-inline-input" />
+                </td>
+                <td>
+                  <input type="text" [(ngModel)]="sub.description" class="table-inline-input" />
+                </td>
+                <td>
+                  <div style="display: flex; align-items: center; gap: 8px;">
+                    <button
+                      type="button"
+                      class="toggle-switch-pill"
+                      [class.active]="sub.status === 'Active'"
+                      (click)="sub.status = sub.status === 'Active' ? 'Retired' : 'Active'"
+                    >
+                      <span class="toggle-knob"></span>
+                    </button>
+                    <span style="font-size: 11.5px; font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ sub.status }}</span>
+                  </div>
+                </td>
+                <td style="text-align: center;">
+                  <button
+                    type="button"
+                    (click)="removeEditSubActivityRow(idx)"
+                    title="Delete sub-activity"
+                    style="background: none; border: none; color: #B3261E; cursor: pointer; padding: 4px; display: inline-flex; align-items: center; justify-content: center;"
+                  >
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <polyline points="3 6 5 6 21 6"></polyline>
+                      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                    </svg>
+                  </button>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Bottom Action Bar -->
+      <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <button
+          type="button"
+          class="btn-back-link"
+          (click)="cancelEditDiaryActivity()"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+          <span>Back</span>
+        </button>
+
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <button
+            type="button"
+            class="btn-secondary"
+            (click)="cancelEditDiaryActivity()"
+            style="padding: 10px 22px; font-size: 12.5px; font-weight: 700; border-radius: 10px; background: #ffffff; border: 1px solid #D9D2C5; color: var(--tohfa-ink, #1D2420);"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            class="btn-primary"
+            (click)="saveEditDiaryActivity()"
+            style="display: inline-flex; align-items: center; gap: 7px; padding: 10px 22px; font-size: 12.5px; font-weight: 700; border-radius: 10px;"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+              <polyline points="17 21 17 13 7 13 7 21"></polyline>
+              <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+            <span>Save Changes</span>
+          </button>
+        </div>
+      </div>
+    </ng-container>
+
+    <!-- ========================================================================= -->
+    <!-- SCREEN 8: CREATE / EDIT EVENT (SA-M4-S03o)                                -->
+    <!-- ========================================================================= -->
+    <ng-container *ngIf="currentView() === 'create_event'">
+      <div class="page-header" style="margin-bottom: 18px;">
+        <div class="page-title-row">
+          <button
+            type="button"
+            class="btn-back-link"
+            (click)="cancelEventForm()"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>{{ eventFormOrigin() === 'view_platform_event' ? 'Back to Event View' : 'Back to Platform Events' }}</span>
+          </button>
+          <h1 class="page-title" style="font-size: 20px; display: flex; align-items: center; gap: 10px;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <span>{{ editingEventId() ? 'Edit Event (' + editingEventId() + ')' : 'Create Event' }}</span>
+          </h1>
+        </div>
+      </div>
+
+      <!-- Section 1 · Event information -->
+      <div class="form-card-panel" style="padding: 24px 26px; border-radius: 14px;">
+        <h3 class="form-section-header">Section 1 · Event information</h3>
+
+        <div class="form-grid-2col" style="gap: 22px; margin-bottom: 18px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Title <span style="color: #B3261E;">*</span></label>
+            <input
+              type="text"
+              [(ngModel)]="newEvent.title"
+              class="event-form-input"
+              placeholder="e.g. Nilgiris Organic Farming Workshop"
+            />
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Type <span style="color: #B3261E;">*</span></label>
+            <div class="input-with-action" style="gap: 10px;">
+              <input
+                type="text"
+                [(ngModel)]="newEvent.type"
+                class="event-form-input"
+                style="flex: 1;"
+                placeholder="e.g. Training"
+              />
+              <button type="button" class="btn-event-type-add" (click)="addCustomEventType()">+ Add</button>
+            </div>
+            @if (customEventTypes.length > 0) {
+              <div style="display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px;">
+                <button
+                  *ngFor="let preset of customEventTypes"
+                  type="button"
+                  (click)="newEvent.type = preset"
+                  style="font-size: 10.5px; font-weight: 600; padding: 3px 9px; border-radius: 999px; border: 1px solid #E4E0D3; background: #FAF9F5; color: #5C6B63; cursor: pointer;"
+                >
+                  {{ preset }}
+                </button>
+              </div>
+            }
+          </div>
+        </div>
+
+        <div class="form-grid-2col" style="gap: 22px; margin-bottom: 18px; align-items: start;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Banner</label>
+            <label class="upload-banner-box-compact">
+              <input
+                type="file"
+                accept="image/*"
+                style="display: none;"
+                (change)="onEventBannerSelected($event)"
+              />
+              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A4E15" stroke-width="1.9">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <span style="font-size: 12.5px; font-weight: 700; color: #7A3E0E;">
+                {{ newEvent.bannerUrl || 'Upload' }}
+              </span>
+            </label>
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Description</label>
+            <textarea
+              class="form-textarea"
+              style="height: 112px; min-height: 112px; border-radius: 12px; padding: 12px 14px; font-size: 12.5px;"
+              [(ngModel)]="newEvent.description"
+              placeholder="Describe the objective, agenda, and key takeaways for farmers..."
+            ></textarea>
+            <span style="font-size: 11px; color: #8E8B80; margin-top: 4px;">
+              Visible to targeted farmers on the event card and calendar.
+            </span>
+          </div>
+        </div>
+
+        <div class="form-grid-2col" style="gap: 22px; margin-bottom: 0;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Location</label>
+            <input
+              type="text"
+              [(ngModel)]="newEvent.location"
+              class="event-form-input"
+              placeholder="e.g. Coonoor Farmers Training Hall"
+            />
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Registration Link</label>
+            <input
+              type="text"
+              [(ngModel)]="newEvent.registrationLink"
+              class="event-form-input"
+              placeholder="https://tohfa.org/events/register"
+            />
+          </div>
+        </div>
+      </div>
+
+      <!-- Section 2 · Schedule -->
+      <div class="form-card-panel" style="padding: 24px 26px; border-radius: 14px;">
+        <h3 class="form-section-header">Section 2 · Schedule</h3>
+
+        <div class="form-grid-2col" style="gap: 18px 22px; margin-bottom: 0;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Start Date</label>
+            <input type="date" [(ngModel)]="newEvent.startDate" class="event-form-input" />
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">End Date</label>
+            <input type="date" [(ngModel)]="newEvent.endDate" class="event-form-input" />
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Start Time</label>
+            <input type="time" [(ngModel)]="newEvent.startTime" class="event-form-input" />
+          </div>
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">End Time</label>
+            <input type="time" [(ngModel)]="newEvent.endTime" class="event-form-input" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Section 3 · Audience & visibility -->
+      <div class="form-card-panel" style="padding: 24px 26px; border-radius: 14px; margin-bottom: 0;">
+        <h3 class="form-section-header">Section 3 · Audience & visibility</h3>
+
+        <div class="audience-visibility-row">
+          <div class="form-group" style="margin-bottom: 0; flex: 0 0 340px; max-width: 100%;">
+            <label class="form-label" style="font-size: 12px;">Target Audience</label>
+            <select [(ngModel)]="newEvent.targetAudience" class="event-form-input" style="font-weight: 600;">
+              <option>All Farmers</option>
+              <option>Vegetable Farmers</option>
+              <option>Organic Certified Only</option>
+              <option>Selected Zones (Coonoor, Kotagiri)</option>
+              <option>Coonoor Zone Only</option>
+              <option>Kotagiri Zone Only</option>
+              <option>Ooty Central Zone Only</option>
+            </select>
+          </div>
+
+          <div class="audience-confirm-check">
+            <input
+              type="checkbox"
+              id="audience_confirm"
+              [(ngModel)]="newEvent.confirmed"
+              style="width: 18px; height: 18px; border-radius: 5px; accent-color: var(--tohfa-amber, #E48932); cursor: pointer;"
+            />
+            <label for="audience_confirm" style="font-size: 12.5px; font-weight: 700; color: var(--tohfa-ink, #1D2420); cursor: pointer;">
+              I have confirmed the target audience (needed to publish).
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 22px;">
         <button
           type="button"
           class="btn-primary"
-          (click)="saveActivity()"
-          style="padding: 10px 24px; font-size: 13px; font-weight: 700; border-radius: 8px;"
+          (click)="saveEvent()"
+          style="padding: 11px 28px; font-size: 13px; font-weight: 700; border-radius: 10px;"
         >
-          Save Activity
+          Save & Publish
         </button>
         <button
           type="button"
           class="btn-secondary"
-          (click)="setProduceView('crop_data', { subtab: 'diary_activity' }); cropDataTab.set('diary_activity')"
-          style="padding: 10px 24px; font-size: 13px; font-weight: 600; border-radius: 8px; background: #ffffff; border: 1px solid var(--tohfa-border, #E4E0D3); color: var(--tohfa-ink, #1D2420);"
+          (click)="cancelEventForm()"
+          style="padding: 11px 26px; font-size: 13px; font-weight: 700; border-radius: 10px; background: #ffffff; border: 1px solid #D9D2C5; color: var(--tohfa-ink, #1D2420);"
         >
           Cancel
         </button>
@@ -4025,135 +6422,608 @@ export interface FarmerCropItem {
     </ng-container>
 
     <!-- ========================================================================= -->
-    <!-- SCREEN 8: CREATE EVENT                                                    -->
+    <!-- SCREEN 8B: VIEW PLATFORM EVENT (Screenshot 4)                             -->
     <!-- ========================================================================= -->
-    <ng-container *ngIf="currentView() === 'create_event'">
-      <div class="page-header" style="margin-bottom: 20px;">
-        <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('crop_data'); cropDataTab.set('platform_events')">
-            ← Back to Crop Data
-          </button>
-          <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
-            <span>📅</span>
-            <span>Create Event</span>
-          </h1>
-        </div>
-      </div>
-
-      <!-- Section 1 -->
-      <div class="form-card-panel">
-        <h3 class="form-card-title">Section 1 · Event information</h3>
-
-        <div class="form-grid-2col">
-          <div class="form-group">
-            <label class="form-label">Event Title *</label>
-            <input type="text" [(ngModel)]="newEvent.title" class="form-input" placeholder="e.g. Nilgiris Organic Farming Workshop 2026" />
+    <ng-container *ngIf="currentView() === 'view_platform_event'">
+      @if (viewingPlatformEvent(); as ev) {
+        <div class="detail-header-bar">
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <button
+              type="button"
+              class="detail-icon-back-btn"
+              title="Back to Platform Events"
+              (click)="cropDataTab.set('platform_events'); setProduceView('crop_data', { subtab: 'platform_events' })"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="19" y1="12" x2="5" y2="12"></line>
+                <polyline points="12 19 5 12 12 5"></polyline>
+              </svg>
+            </button>
+            <h1 class="page-title" style="font-size: 20px;">View Platform Event</h1>
+            <span
+              [class.badge-harvest]="ev.status === 'Draft'"
+              [class.badge-optimal]="ev.status === 'Published'"
+              [class.badge-planned]="ev.status === 'Upcoming'"
+              style="font-size: 11px; padding: 4px 12px; border-radius: 999px;"
+            >
+              {{ ev.status }}
+            </span>
           </div>
 
-          <div class="form-group">
-            <label class="form-label">Event Type *</label>
-            <div class="input-with-action">
-              <input type="text" [(ngModel)]="newEvent.type" placeholder="e.g. Training & Knowledge Sharing" />
-              <button type="button" class="btn-input-add">+ Add</button>
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <button
+              type="button"
+              class="detail-action-btn-outline edit"
+              (click)="editPlatformEvent(ev, 'view_platform_event')"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2.2">
+                <path d="M12 20h9"></path>
+                <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+              </svg>
+              <span>Edit</span>
+            </button>
+            <button
+              type="button"
+              class="detail-action-btn-outline danger"
+              (click)="removePlatformEventAndBack(ev)"
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <polyline points="3 6 5 6 21 6"></polyline>
+                <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+              </svg>
+              <span>Remove</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Hero Card -->
+        <div class="detail-hero-card">
+          <div class="hero-icon-tile amber">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+          </div>
+          <div>
+            <span class="hero-code-pill">{{ ev.eventId }}</span>
+            <h2 style="font-size: 18px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0 0 4px 0;">
+              {{ ev.eventTitle }}
+            </h2>
+            <p style="font-size: 12px; color: var(--tohfa-slate, #5C6B63); margin: 0;">
+              {{ ev.description || ('Training and engagement session on ' + ev.eventTitle.toLowerCase() + '.') }}
+            </p>
+          </div>
+        </div>
+
+        <!-- 6 Metadata Cards -->
+        <div class="meta-strip-grid-6">
+          <div class="meta-strip-card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+              <polyline points="2 17 12 22 22 17"></polyline>
+              <polyline points="2 12 12 17 22 12"></polyline>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Event Type</span>
+              <span style="font-size: 12px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 2px;">{{ ev.eventType }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Start</span>
+              <span style="font-size: 12px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 2px;">{{ ev.start }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">End</span>
+              <span style="font-size: 12px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 2px;">{{ ev.end }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+              <circle cx="9" cy="7" r="4"></circle>
+              <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+              <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Target Audience</span>
+              <span style="font-size: 11.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 2px;">{{ ev.targetAudience }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
+              <circle cx="12" cy="7" r="4"></circle>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Created By</span>
+              <span style="font-size: 12px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 2px;">{{ ev.createdBy }}</span>
+            </div>
+          </div>
+          <div class="meta-strip-card">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C6B63" stroke-width="2" style="flex-shrink: 0; margin-top: 2px;">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <div>
+              <span class="stat-label" style="display: block;">Last Updated</span>
+              <span style="font-size: 12px; font-weight: 800; color: var(--tohfa-ink, #1D2420); display: block; margin-top: 2px;">{{ ev.lastUpdated }}</span>
             </div>
           </div>
         </div>
 
-        <div class="form-group" style="margin-bottom: 18px;">
-          <label class="form-label">Event Banner</label>
-          <div class="upload-banner-box">
-            <div style="font-size: 24px; margin-bottom: 6px;">🖼️</div>
-            <p style="font-size: 12px; font-weight: 700; color: var(--tohfa-ink, #1D2420); margin: 0 0 4px;">
-              Upload event banner (1200x400 recommended)
-            </p>
-            <p style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); margin: 0 0 10px;">
-              PNG, JPG up to 5MB
-            </p>
-            <button type="button" class="btn-secondary" style="padding: 6px 16px; font-size: 11px;">Browse Files</button>
+        <!-- 2-Column Main Grid -->
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px; align-items: start;">
+          <!-- Left Column -->
+          <div style="display: flex; flex-direction: column; gap: 18px;">
+            <div class="tohfa-section-card" style="margin-bottom: 0;">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path>
+                    <rect x="8" y="2" width="8" height="4" rx="1" ry="1"></rect>
+                  </svg>
+                  <span>Event Details</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body">
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Event ID</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val">{{ ev.eventId }}</span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Event Title</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val">{{ ev.eventTitle }}</span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Description</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val" style="font-weight: 600;">
+                    {{ ev.description || ('Training and engagement session on ' + ev.eventTitle.toLowerCase() + '.') }}
+                  </span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Event Type</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val">{{ ev.eventType }}</span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Status</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span>
+                    <span
+                      [class.badge-harvest]="ev.status === 'Draft'"
+                      [class.badge-optimal]="ev.status === 'Published'"
+                      [class.badge-planned]="ev.status === 'Upcoming'"
+                      style="font-size: 10px; padding: 3px 10px; border-radius: 6px;"
+                    >
+                      {{ ev.status }}
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <!-- Event Activity Summary -->
+            <div class="mint-summary-card">
+              <div style="display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#16A34A" stroke-width="2.2">
+                  <line x1="18" y1="20" x2="18" y2="10"></line>
+                  <line x1="12" y1="20" x2="12" y2="4"></line>
+                  <line x1="6" y1="20" x2="6" y2="14"></line>
+                </svg>
+                <span>Event Activity Summary</span>
+              </div>
+
+              <div class="mint-stat-grid-3">
+                <div class="stat-card" style="padding: 12px 14px;">
+                  <div class="stat-icon-wrap" style="width: 38px; height: 38px;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                      <circle cx="9" cy="7" r="4"></circle>
+                      <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                      <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                    </svg>
+                  </div>
+                  <div class="stat-content">
+                    <span class="stat-label">Total Registrations</span>
+                    <span class="stat-val" style="font-size: 18px;">{{ ev.registrations ?? 86 }}</span>
+                  </div>
+                </div>
+
+                <div class="stat-card" style="padding: 12px 14px;">
+                  <div class="stat-icon-wrap" style="width: 38px; height: 38px;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <polyline points="9 12 11 14 15 10"></polyline>
+                    </svg>
+                  </div>
+                  <div class="stat-content">
+                    <span class="stat-label">Attended</span>
+                    <span class="stat-val" style="font-size: 18px;">{{ ev.attended ?? 72 }}</span>
+                  </div>
+                </div>
+
+                <div class="stat-card" style="padding: 12px 14px;">
+                  <div class="stat-icon-wrap" style="width: 38px; height: 38px;">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <circle cx="12" cy="12" r="10"></circle>
+                      <line x1="15" y1="9" x2="9" y2="15"></line>
+                      <line x1="9" y1="9" x2="15" y2="15"></line>
+                    </svg>
+                  </div>
+                  <div class="stat-content">
+                    <span class="stat-label">Not Attended</span>
+                    <span class="stat-val" style="font-size: 18px;">{{ ev.notAttended ?? 14 }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right Column -->
+          <div style="display: flex; flex-direction: column; gap: 18px;">
+            <div class="tohfa-section-card" style="margin-bottom: 0;">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <line x1="12" y1="16" x2="12" y2="12"></line>
+                    <line x1="12" y1="8" x2="12.01" y2="8"></line>
+                  </svg>
+                  <span>Additional Information</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body">
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Total Registrations</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val">{{ ev.registrations ?? 86 }}</span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Venue</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val" style="font-weight: 600;">{{ ev.venue || 'Coonoor Training Center, Coonoor' }}</span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Mode</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val" style="font-weight: 600;">{{ ev.mode || 'Offline' }}</span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Capacity</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val" style="font-weight: 600;">{{ ev.capacity ?? 100 }}</span>
+                </div>
+                <div class="kv-colon-row">
+                  <span class="kv-lbl">Resources</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val" style="font-weight: 600;">{{ ev.resources || 'Training materials, soil testing kits, handouts' }}</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="tohfa-section-card" style="margin-bottom: 0;">
+              <div class="tohfa-section-card-head">
+                <h3 class="tohfa-section-card-title">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                    <circle cx="12" cy="10" r="3"></circle>
+                  </svg>
+                  <span>Zones & Audience</span>
+                </h3>
+              </div>
+              <div class="tohfa-section-card-body">
+                <div class="zones-highlight-bar">
+                  <span style="font-size: 12px; font-weight: 800; color: #8A4E15;">
+                    Selected Zones ({{ (ev.selectedZones || ['Coonoor Zone', 'Kotagiri Zone']).length }})
+                  </span>
+                  <span
+                    *ngFor="let zoneName of (ev.selectedZones || ['Coonoor Zone', 'Kotagiri Zone'])"
+                    class="zone-chip-pill"
+                  >
+                    {{ zoneName }}
+                  </span>
+                </div>
+                <div class="kv-colon-row" style="border-bottom: none; padding-bottom: 0;">
+                  <span class="kv-lbl">Target Audience</span>
+                  <span style="color: #9AA294;">:</span>
+                  <span class="kv-val">{{ ev.targetAudienceSummary || 'Farmers in selected zones' }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      }
+    </ng-container>
+
+    <!-- ========================================================================= -->
+    <!-- SCREEN 8C: EDIT EVENT (Exact Uploaded Screenshot 1)                       -->
+    <!-- ========================================================================= -->
+    <ng-container *ngIf="currentView() === 'edit_platform_event'">
+      <div class="detail-header-bar" style="margin-bottom: 18px;">
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <button
+            type="button"
+            class="detail-icon-back-btn"
+            title="Back"
+            (click)="cancelEditPlatformEvent()"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+          </button>
+          <h1 class="page-title" style="font-size: 20px; display: flex; align-items: center; gap: 9px;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+              <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <span>Edit Event</span>
+          </h1>
+          <span
+            [class.badge-harvest]="editEventDraft.status === 'Draft'"
+            [class.badge-optimal]="editEventDraft.status === 'Published'"
+            [class.badge-planned]="editEventDraft.status === 'Upcoming'"
+            style="font-size: 11px; padding: 4px 12px; border-radius: 999px;"
+          >
+            {{ editEventDraft.status }}
+          </span>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <button
+            type="button"
+            class="detail-action-btn-outline edit"
+            style="border-color: #E2B88E; color: #7A3E0E;"
+            (click)="switchEditEventToView()"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2.2">
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+              <circle cx="12" cy="12" r="3"></circle>
+            </svg>
+            <span>View Event</span>
+          </button>
+          <button
+            type="button"
+            class="btn-primary"
+            (click)="saveEditedPlatformEvent()"
+            style="display: inline-flex; align-items: center; gap: 7px; padding: 8px 18px; font-size: 12.5px; font-weight: 700; border-radius: 10px;"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+              <polyline points="17 21 17 13 7 13 7 21"></polyline>
+              <polyline points="7 3 7 8 15 8"></polyline>
+            </svg>
+            <span>Save Changes</span>
+          </button>
+          <button
+            type="button"
+            class="btn-secondary"
+            (click)="cancelEditPlatformEvent()"
+            style="padding: 8px 18px; font-size: 12.5px; font-weight: 700; border-radius: 10px; background: #ffffff; border: 1px solid #D9D2C5; color: var(--tohfa-ink, #1D2420);"
+          >
+            Cancel
+          </button>
+        </div>
+      </div>
+
+      <!-- Section 1 · Event information -->
+      <div class="form-card-panel" style="padding: 24px 26px; border-radius: 14px;">
+        <h3 class="form-section-header">Section 1 · Event information</h3>
+
+        <div class="form-grid-2col" style="gap: 22px; margin-bottom: 18px;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Title <span style="color: #B3261E;">*</span></label>
+            <input type="text" [(ngModel)]="editEventDraft.title" class="event-form-input" />
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Type <span style="color: #B3261E;">*</span></label>
+            <div class="input-with-action" style="gap: 10px;">
+              <select [(ngModel)]="editEventDraft.type" class="event-form-input" style="flex: 1; font-weight: 600;">
+                <option *ngFor="let et of eventTypeOptions" [value]="et">{{ et }}</option>
+              </select>
+              <button type="button" class="btn-event-type-add" (click)="addEventTypeOption()">+ Add</button>
+            </div>
           </div>
         </div>
 
-        <div class="form-group" style="margin-bottom: 18px;">
-          <label class="form-label">Description</label>
-          <textarea
-            class="form-textarea"
-            [(ngModel)]="newEvent.description"
-            placeholder="Describe the objective, key takeaways, and agenda for participating farmers..."
-          ></textarea>
-        </div>
-
-        <div class="form-grid-2col">
-          <div class="form-group">
-            <label class="form-label">Event Location *</label>
-            <input type="text" [(ngModel)]="newEvent.location" class="form-input" placeholder="e.g. Coonoor Farmers Training Hall / Online" />
+        <div class="form-grid-2col" style="gap: 22px; margin-bottom: 18px; align-items: start;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Banner</label>
+            @if (editEventDraft.hasBanner) {
+              <div class="edit-banner-preview">
+                @if (editEventDraft.bannerDataUrl) {
+                  <img
+                    [src]="editEventDraft.bannerDataUrl"
+                    alt="Event banner preview"
+                    style="position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover;"
+                  />
+                  <div style="position: absolute; inset: 0; background: linear-gradient(90deg, rgba(20, 38, 12, 0.72), rgba(20, 38, 12, 0.2));"></div>
+                }
+                <div style="position: relative; z-index: 1;">
+                  <div style="font-size: 10.5px; font-weight: 800; color: #E2F3D5; letter-spacing: 0.4px; margin-bottom: 4px;">
+                    TOHFA
+                  </div>
+                  <div style="font-size: 16px; font-weight: 800; color: #ffffff; line-height: 1.2; max-width: 240px;">
+                    {{ editEventDraft.title || 'Event Banner' }}
+                  </div>
+                  <div style="font-size: 11px; color: #F5F2EA; margin-top: 4px;">
+                    Training for Farmers
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  class="banner-delete-btn"
+                  title="Remove banner"
+                  (click)="editEventDraft.hasBanner = false; editEventDraft.bannerDataUrl = ''"
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="3 6 5 6 21 6"></polyline>
+                    <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                  </svg>
+                </button>
+                <label class="banner-change-btn">
+                  <input type="file" accept="image/*" style="display: none;" (change)="onEditBannerSelected($event)" />
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                    <polyline points="17 8 12 3 7 8"></polyline>
+                    <line x1="12" y1="3" x2="12" y2="15"></line>
+                  </svg>
+                  <span>Change Banner</span>
+                </label>
+              </div>
+            } @else {
+              <label class="upload-banner-box-compact" style="height: 120px;">
+                <input type="file" accept="image/*" style="display: none;" (change)="onEditBannerSelected($event)" />
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#8A4E15" stroke-width="1.9">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                  <polyline points="17 8 12 3 7 8"></polyline>
+                  <line x1="12" y1="3" x2="12" y2="15"></line>
+                </svg>
+                <span style="font-size: 12.5px; font-weight: 700; color: #7A3E0E;">Upload</span>
+              </label>
+            }
           </div>
 
-          <div class="form-group">
-            <label class="form-label">Event Registration Link</label>
-            <input type="text" [(ngModel)]="newEvent.registrationLink" class="form-input" placeholder="https://tohfa.org/events/register/..." />
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Description</label>
+            <textarea
+              class="form-textarea"
+              [(ngModel)]="editEventDraft.description"
+              style="height: 120px; min-height: 120px; border-radius: 12px; padding: 12px 14px; font-size: 12.5px;"
+            ></textarea>
+          </div>
+        </div>
+
+        <div class="form-grid-2col" style="gap: 22px; margin-bottom: 0;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Location</label>
+            <input type="text" [(ngModel)]="editEventDraft.location" class="event-form-input" />
+          </div>
+
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Event Registration Link</label>
+            <div style="position: relative;">
+              <svg
+                style="position: absolute; left: 12px; top: 50%; transform: translateY(-50%); color: #5C6B63;"
+                width="14"
+                height="14"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+              >
+                <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path>
+                <path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+              </svg>
+              <input
+                type="text"
+                [(ngModel)]="editEventDraft.registrationLink"
+                class="event-form-input"
+                style="padding-left: 36px;"
+              />
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Section 2 -->
-      <div class="form-card-panel">
-        <h3 class="form-card-title">Section 2 · Schedule</h3>
-        <div class="form-grid-4col">
-          <div class="form-group">
-            <label class="form-label">Start Date *</label>
-            <input type="date" [(ngModel)]="newEvent.startDate" class="form-input" />
+      <!-- Section 2 · Schedule -->
+      <div class="form-card-panel" style="padding: 24px 26px; border-radius: 14px;">
+        <h3 class="form-section-header">Section 2 · Schedule</h3>
+
+        <div class="form-grid-2col" style="gap: 18px 22px; margin-bottom: 0;">
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Start Date</label>
+            <input type="date" [(ngModel)]="editEventDraft.startDate" class="event-form-input" />
           </div>
-          <div class="form-group">
-            <label class="form-label">End Date *</label>
-            <input type="date" [(ngModel)]="newEvent.endDate" class="form-input" />
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">End Date</label>
+            <input type="date" [(ngModel)]="editEventDraft.endDate" class="event-form-input" />
           </div>
-          <div class="form-group">
-            <label class="form-label">Start Time *</label>
-            <input type="text" [(ngModel)]="newEvent.startTime" class="form-input" placeholder="10:00 AM" />
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">Start Time</label>
+            <input type="time" [(ngModel)]="editEventDraft.startTime" class="event-form-input" />
           </div>
-          <div class="form-group">
-            <label class="form-label">End Time *</label>
-            <input type="text" [(ngModel)]="newEvent.endTime" class="form-input" placeholder="01:00 PM" />
+          <div class="form-group" style="margin-bottom: 0;">
+            <label class="form-label" style="font-size: 12px;">End Time</label>
+            <input type="time" [(ngModel)]="editEventDraft.endTime" class="event-form-input" />
           </div>
         </div>
       </div>
 
-      <!-- Section 3 -->
-      <div class="form-card-panel">
-        <h3 class="form-card-title">Section 3 · Audience & visibility</h3>
-        <div class="form-group" style="margin-bottom: 16px; max-width: 480px;">
-          <label class="form-label">Target Audience *</label>
-          <select [(ngModel)]="newEvent.targetAudience" class="form-input" style="height: 38px;">
-            <option>All Farmers</option>
-            <option>Organic Certified Only</option>
-            <option>Coonoor Zone Only</option>
-            <option>Kotagiri Zone Only</option>
-            <option>Ooty Central Zone Only</option>
-          </select>
-        </div>
+      <!-- Section 3 · Audience & visibility -->
+      <div class="form-card-panel" style="padding: 24px 26px; border-radius: 14px; margin-bottom: 0;">
+        <h3 class="form-section-header">Section 3 · Audience & visibility</h3>
 
-        <div style="display: flex; align-items: center; gap: 8px; margin-top: 10px;">
-          <input type="checkbox" id="audience_confirm" [(ngModel)]="newEvent.confirmed" style="accent-color: var(--tohfa-amber, #E48932); cursor: pointer;" />
-          <label for="audience_confirm" style="font-size: 11.5px; font-weight: 600; color: var(--tohfa-ink, #1D2420); cursor: pointer;">
-            I have confirmed the target audience and schedule for this platform event.
-          </label>
+        <div class="audience-visibility-row">
+          <div class="form-group" style="margin-bottom: 0; flex: 0 0 340px; max-width: 100%;">
+            <label class="form-label" style="font-size: 12px;">Target Audience</label>
+            <select [(ngModel)]="editEventDraft.targetAudience" class="event-form-input" style="font-weight: 600;">
+              <option>All Farmers</option>
+              <option>Vegetable Farmers</option>
+              <option>Organic Certified Only</option>
+              <option>Selected Zones (Coonoor, Kotagiri)</option>
+              <option>Selected Zones (Ooty, Coonoor)</option>
+              <option>Selected Zones (Kotagiri, Gudalur)</option>
+              <option>Farmer Admins</option>
+            </select>
+          </div>
+
+          <div class="audience-confirm-check">
+            <input
+              type="checkbox"
+              id="edit_audience_confirm"
+              [(ngModel)]="editEventDraft.confirmed"
+              style="width: 18px; height: 18px; border-radius: 5px; accent-color: var(--tohfa-amber, #E48932); cursor: pointer;"
+            />
+            <label for="edit_audience_confirm" style="font-size: 12.5px; font-weight: 700; color: var(--tohfa-ink, #1D2420); cursor: pointer;">
+              I have confirmed the target audience (needed to publish).
+            </label>
+          </div>
         </div>
       </div>
 
-      <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 10px;">
+      <div style="display: flex; justify-content: flex-end; gap: 12px; margin-top: 22px;">
         <button
           type="button"
           class="btn-primary"
-          (click)="saveEvent()"
-          style="padding: 10px 24px; font-size: 13px; font-weight: 700; border-radius: 8px;"
+          (click)="saveEditedPlatformEvent()"
+          style="display: inline-flex; align-items: center; gap: 7px; padding: 11px 24px; font-size: 13px; font-weight: 700; border-radius: 10px;"
         >
-          Save & Publish
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"></path>
+            <polyline points="17 21 17 13 7 13 7 21"></polyline>
+            <polyline points="7 3 7 8 15 8"></polyline>
+          </svg>
+          <span>Save Changes</span>
         </button>
         <button
           type="button"
           class="btn-secondary"
-          (click)="currentView.set('crop_data'); cropDataTab.set('platform_events')"
-          style="padding: 10px 24px; font-size: 13px; font-weight: 600; border-radius: 8px;"
+          (click)="cancelEditPlatformEvent()"
+          style="padding: 11px 24px; font-size: 13px; font-weight: 700; border-radius: 10px; background: #ffffff; border: 1px solid #D9D2C5; color: var(--tohfa-ink, #1D2420);"
         >
           Cancel
         </button>
@@ -4164,29 +7034,51 @@ export interface FarmerCropItem {
     <!-- SCREEN 9: PRODUCT LISTINGS (24 pending · 8 farmers)                       -->
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'product_listings'">
-      <div class="page-header" style="margin-bottom: 20px;">
-        <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('calendar')">
-            ← Back to Produce & Crops
-          </button>
+      <div class="page-header" style="margin-bottom: 16px;">
+        <div style="display: flex; align-items: center; gap: 14px;">
+          <div
+            class="crop-type-badge-box"
+            style="width: 42px; height: 42px; border-radius: 10px; background: #FBEEDE; color: #E48932;"
+          >
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+              <path d="m3.3 7 8.7 5 8.7-5"></path>
+              <path d="M12 22V12"></path>
+            </svg>
+          </div>
           <div>
-            <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
-              <span>📦</span>
-              <span>Product Listings</span>
-            </h1>
-            <p class="page-subtitle">24 pending · 8 farmers</p>
+            <h1 class="page-title" style="font-size: 20px; line-height: 1.2;">Product Listings</h1>
+            <p class="page-subtitle" style="margin-top: 2px; font-size: 11.5px;">24 pending · 8 farmers</p>
           </div>
         </div>
+
+        <button
+          type="button"
+          class="crop-type-info-btn"
+          style="width: 36px; height: 36px; border-radius: 10px; background: #FBEEDE; border: 1px solid #F0DFC8; color: #E48932;"
+          title="Reset Filters"
+          (click)="resetListingFilters()"
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="4" y1="21" x2="4" y2="14"></line>
+            <line x1="4" y1="10" x2="4" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="12"></line>
+            <line x1="12" y1="8" x2="12" y2="3"></line>
+            <line x1="20" y1="21" x2="20" y2="16"></line>
+            <line x1="20" y1="12" x2="20" y2="3"></line>
+          </svg>
+        </button>
       </div>
 
-      <!-- Filters matching image -->
-      <div class="filter-bar-wrap">
-        <div style="position: relative; flex: 1; min-width: 260px;">
+      <!-- Single-Row Filter Bar -->
+      <div class="pl-filter-bar">
+        <div style="position: relative; flex: 1 1 220px; min-width: 190px;">
           <input
             type="text"
             [(ngModel)]="listingSearchQuery"
-            placeholder="Listing ID, Farmer, Product, Crop..."
-            style="width: 100%; height: 38px; padding: 0 12px 0 34px; background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; font-size: 11.5px; outline: none; box-sizing: border-box;"
+            (ngModelChange)="listingPage.set(1)"
+            placeholder="Listing ID, Farmer, Product, Crop"
+            style="width: 100%; height: 38px; padding: 0 12px 0 34px; background: #ffffff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; font-family: inherit; font-size: 11.5px; color: #1D2420; outline: none; box-sizing: border-box;"
           />
           <svg style="position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: #9AA294;" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="11" cy="11" r="8"></circle>
@@ -4194,44 +7086,56 @@ export interface FarmerCropItem {
           </svg>
         </div>
 
-        <select [(ngModel)]="listingFarmerFilter" style="height: 38px; background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 0 12px; font-size: 11.5px; color: #1D2420;">
+        <select [(ngModel)]="listingFarmerFilter" (ngModelChange)="listingPage.set(1)" class="pl-filter-select">
           <option value="All">All Farmers</option>
-          <option value="Ramesh Kumar">Ramesh Kumar</option>
-          <option value="Selvam M">Selvam M</option>
-          <option value="Anitha Rajan">Anitha Rajan</option>
-          <option value="Murugan K">Murugan K</option>
-          <option value="Priya S">Priya S</option>
-          <option value="Vignesh P">Vignesh P</option>
+          <option value="Ramesh">Ramesh</option>
+          <option value="Kumar">Kumar</option>
+          <option value="Suresh Chakravarthi">Suresh Chakravarthi</option>
+          <option value="Lakshmi">Lakshmi</option>
+          <option value="Venkatesan">Venkatesan</option>
+          <option value="Murugan">Murugan</option>
+          <option value="Revathi">Revathi</option>
+          <option value="Selvi">Selvi</option>
         </select>
 
-        <select [(ngModel)]="listingProductFilter" style="height: 38px; background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 0 12px; font-size: 11.5px; color: #1D2420;">
+        <select [(ngModel)]="listingProductFilter" (ngModelChange)="listingPage.set(1)" class="pl-filter-select">
           <option value="All">All Products</option>
-          <option value="Beans">Beans</option>
           <option value="Tomato">Tomato</option>
           <option value="Carrot">Carrot</option>
-          <option value="Cabbage">Cabbage</option>
+          <option value="Beans">Beans</option>
+          <option value="Onion">Onion</option>
           <option value="Potato">Potato</option>
-          <option value="Garlic">Garlic</option>
+          <option value="Cabbage">Cabbage</option>
         </select>
 
-        <select [(ngModel)]="listingGradeFilter" style="height: 38px; background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 0 12px; font-size: 11.5px; color: #1D2420;">
+        <select [(ngModel)]="listingGradeFilter" (ngModelChange)="listingPage.set(1)" class="pl-filter-select">
           <option value="All">All Grades</option>
-          <option value="Grade A+">Grade A+</option>
-          <option value="Grade A">Grade A</option>
-          <option value="Grade B">Grade B</option>
+          <option value="Grade 1">Grade 1</option>
+          <option value="Grade 2">Grade 2</option>
         </select>
 
-        <select [(ngModel)]="listingStatusFilter" style="height: 38px; background: #fff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 8px; padding: 0 12px; font-size: 11.5px; color: #1D2420;">
+        <select [(ngModel)]="listingStatusFilter" (ngModelChange)="listingPage.set(1)" class="pl-filter-select">
           <option value="All">All Status</option>
+          <option value="Pending View">Pending View</option>
           <option value="Pending Review">Pending Review</option>
           <option value="Approved">Approved</option>
+          <option value="Rejected">Rejected</option>
         </select>
 
-        <button type="button" class="btn-secondary" (click)="resetListingFilters()" style="height: 38px; padding: 0 14px; font-size: 11.5px; font-weight: 600;">
+        <button
+          type="button"
+          class="btn-secondary"
+          (click)="resetListingFilters()"
+          style="height: 38px; padding: 0 13px; font-family: inherit; font-size: 11.5px; font-weight: 700; color: #1D2420; border-radius: 8px; background: #ffffff; border: 1px solid var(--tohfa-border, #E4E0D3); white-space: nowrap; flex-shrink: 0;"
+        >
           ↻ Reset
         </button>
 
-        <button type="button" class="btn-secondary" style="height: 38px; padding: 0 14px; font-size: 11.5px; font-weight: 700; color: var(--tohfa-amber, #E48932); border-color: var(--tohfa-amber, #E48932); display: inline-flex; align-items: center; gap: 6px;">
+        <button
+          type="button"
+          (click)="exportProductListingsCsv()"
+          style="height: 38px; padding: 0 16px; font-family: inherit; font-size: 11.5px; font-weight: 700; color: #ffffff; background: var(--tohfa-amber, #E48932); border: none; border-radius: 8px; display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; flex-shrink: 0;"
+        >
           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
             <polyline points="7 10 12 15 17 10"></polyline>
@@ -4242,7 +7146,7 @@ export interface FarmerCropItem {
       </div>
 
       <!-- Listings Table -->
-      <div class="table-card">
+      <div class="table-card" style="margin-bottom: 14px; border-radius: 12px;">
         <table class="custom-table">
           <thead>
             <tr>
@@ -4259,17 +7163,27 @@ export interface FarmerCropItem {
             </tr>
           </thead>
           <tbody>
-            <tr *ngFor="let item of filteredProductListings()" (click)="openFarmerProduceList(item)" style="cursor: pointer;">
+            <tr *ngFor="let item of paginatedProductListings()" (click)="openFarmerProduceList(item)" style="cursor: pointer;">
               <td style="color: #6B7280; font-weight: 600;">{{ item.id }}</td>
-              <td style="color: var(--tohfa-amber, #E48932); font-weight: 700;">{{ item.listingId }}</td>
-              <td style="font-weight: 600; color: var(--tohfa-ink, #1D2420);">{{ item.farmer }}</td>
-              <td style="font-weight: 700;">{{ item.product }}</td>
-              <td><span style="font-size: 10.5px; font-weight: 600; color: #5C6B63;">{{ item.grade }}</span></td>
-              <td style="font-weight: 700;">{{ item.quantity }}</td>
-              <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ item.pricePerKg }}</td>
-              <td style="color: #6B7280; font-size: 11px;">{{ item.submitted }}</td>
+              <td style="color: #2563EB; font-weight: 700; white-space: nowrap;">{{ item.listingId }}</td>
               <td>
-                <span [class.table-badge-pending]="item.status === 'Pending Review'" [class.table-badge-approved]="item.status === 'Approved'">
+                <div style="display: flex; align-items: center; gap: 8px; max-width: 115px;">
+                  <span class="farmer-mini-avatar">{{ item.farmer.charAt(0) }}</span>
+                  <span style="font-weight: 600; color: var(--tohfa-ink, #1D2420); line-height: 1.25;">{{ item.farmer }}</span>
+                </div>
+              </td>
+              <td style="font-weight: 700;">{{ item.product }}</td>
+              <td><span style="font-size: 11px; font-weight: 600; color: #5C6B63; white-space: nowrap;">{{ item.grade }}</span></td>
+              <td style="font-weight: 700; white-space: nowrap;">{{ item.quantity }}</td>
+              <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420); white-space: nowrap;">{{ item.pricePerKg }}</td>
+              <td style="color: #6B7280; font-size: 11px; white-space: nowrap;">{{ item.submitted }}</td>
+              <td>
+                <span
+                  [class.table-badge-neutral]="item.status === 'Pending View'"
+                  [class.table-badge-pending]="item.status === 'Pending Review'"
+                  [class.table-badge-approved]="item.status === 'Approved'"
+                  [class.table-badge-rejected]="item.status === 'Rejected'"
+                >
                   {{ item.status }}
                 </span>
               </td>
@@ -4278,7 +7192,7 @@ export interface FarmerCropItem {
                   type="button"
                   class="btn-secondary"
                   (click)="$event.stopPropagation(); openFarmerProduceList(item)"
-                  style="padding: 4px 10px; font-size: 11px; font-weight: 700; display: inline-flex; align-items: center; gap: 4px;"
+                  style="padding: 5px 11px; font-size: 11px; font-weight: 700; color: var(--tohfa-ink, #1D2420); display: inline-flex; align-items: center; gap: 5px; background: #ffffff; border: 1px solid var(--tohfa-border, #E4E0D3); border-radius: 7px; white-space: nowrap;"
                 >
                   <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
@@ -4291,109 +7205,161 @@ export interface FarmerCropItem {
           </tbody>
         </table>
       </div>
+
+      <!-- Pagination Footer -->
+      <div class="compare-footer-row" style="margin-top: 12px;">
+        <span>
+          Showing {{ listingRangeStart() }} – {{ listingRangeEnd() }} of {{ filteredProductListings().length }} listings
+        </span>
+        <div style="display: flex; align-items: center; gap: 12px;">
+          <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">
+            Rows per page: <strong style="color: var(--tohfa-ink, #1D2420);">15</strong>
+          </span>
+          <div class="compare-page-row">
+            <button
+              type="button"
+              class="compare-page-btn"
+              [disabled]="listingPage() <= 1"
+              (click)="setListingPage(listingPage() - 1)"
+            >
+              ‹
+            </button>
+            <button
+              *ngFor="let p of listingPageNumbers()"
+              type="button"
+              class="compare-page-btn"
+              [class.active]="listingPage() === p"
+              (click)="setListingPage(p)"
+            >
+              {{ p }}
+            </button>
+            <button
+              type="button"
+              class="compare-page-btn"
+              [disabled]="listingPage() >= listingTotalPages()"
+              (click)="setListingPage(listingPage() + 1)"
+            >
+              ›
+            </button>
+          </div>
+        </div>
+      </div>
     </ng-container>
 
     <!-- ========================================================================= -->
-    <!-- SCREEN 10: RAMESH KUMAR FARM PRODUCE LIST (Image 4 in latest upload)      -->
+    <!-- SCREEN 10: FARMER PRODUCE LIST (Ramesh Kumar Farm - Screenshot 5)         -->
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'listing_farmer_detail'">
-      <div class="page-header" style="margin-bottom: 20px;">
+      <div class="page-header" style="margin-bottom: 18px;">
         <div class="page-title-row">
-          <button type="button" class="btn-back-link" (click)="currentView.set('product_listings')">
-            ← Back to Product Listings
+          <button type="button" class="btn-back-link" (click)="setProduceView('product_listings')">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="19" y1="12" x2="5" y2="12"></line>
+              <polyline points="12 19 5 12 12 5"></polyline>
+            </svg>
+            <span>Back to Product Listings</span>
           </button>
+          <div style="display: flex; align-items: center; gap: 12px;">
+            <div class="crop-type-badge-box" style="width: 36px; height: 36px; background: #FBEEDE; color: #8A4E15;">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M7 20h10"></path>
+                <path d="M10 20c5.5-2.5.8-6.4 3-10"></path>
+                <path d="M9.5 9.4c1.1.8 1.8 2.2 2.3 3.7-2 .4-3.5.4-4.8-.3"></path>
+              </svg>
+            </div>
+            <h1 class="page-title" style="font-size: 20px;">{{ activeListingFarmer().farmTitle }}</h1>
+          </div>
+        </div>
+      </div>
+
+      <!-- Farmer Information -->
+      <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0 0 10px 0;">Farmer Information</h3>
+      <div class="crop-meta-card" style="padding: 16px 22px; margin-bottom: 20px;">
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px 32px;">
+          <div style="padding-bottom: 12px; border-bottom: 1px solid #F3F0E7;">
+            <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Farmer</span>
+            <span style="font-size: 13px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ activeListingFarmer().farmerName }}</span>
+          </div>
+          <div style="padding-bottom: 12px; border-bottom: 1px solid #F3F0E7;">
+            <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Farmer ID</span>
+            <span style="font-size: 13px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ activeListingFarmer().farmerId }}</span>
+          </div>
           <div>
-            <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
-              <span>🌾</span>
-              <span>Ramesh Kumar Farm</span>
-            </h1>
-            <p class="page-subtitle">Produce List & Verification Details</p>
+            <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Zone</span>
+            <span style="font-size: 13px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ activeListingFarmer().zone }}</span>
+          </div>
+          <div>
+            <span style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Farming Method</span>
+            <span style="font-size: 13px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ activeListingFarmer().method }}</span>
           </div>
         </div>
       </div>
 
-      <!-- Farmer Info Card -->
-      <div class="form-card-panel" style="padding: 18px 24px;">
-        <h3 class="form-card-title">Farmer Information</h3>
-        <div class="form-grid-4col">
-          <div class="kv-item">
-            <span class="info-lbl" style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Farmer</span>
-            <span class="info-val" style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">Ramesh Kumar</span>
-          </div>
-          <div class="kv-item">
-            <span class="info-lbl" style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Farmer ID</span>
-            <span class="info-val" style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-amber, #E48932);">FMR-00124</span>
-          </div>
-          <div class="kv-item">
-            <span class="info-lbl" style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Zone</span>
-            <span class="info-val" style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">Coonoor</span>
-          </div>
-          <div class="kv-item">
-            <span class="info-lbl" style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); display: block; margin-bottom: 3px;">Farming Method</span>
-            <span class="info-val" style="font-size: 13.5px; font-weight: 800; color: var(--ok, #1E8E5A);">Organic (Certified)</span>
-          </div>
-        </div>
+      <!-- Produce List -->
+      <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-brown, #8A4E15); margin: 0 0 10px 0;">Produce List</h3>
+      <div class="table-card" style="margin-bottom: 18px;">
+        <table class="custom-table">
+          <thead>
+            <tr>
+              <th>#</th>
+              <th>PRODUCT</th>
+              <th>GRADE</th>
+              <th>QUANTITY</th>
+              <th>PRICE/KG</th>
+              <th>STATUS</th>
+              <th>ACTIONS</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr *ngFor="let item of farmerProduceItems">
+              <td style="color: #6B7280; font-weight: 600;">{{ item.id }}</td>
+              <td>
+                <span style="display: inline-flex; align-items: center; gap: 7px; font-weight: 700; color: var(--tohfa-ink, #1D2420);">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" [attr.stroke]="item.produce === 'Tomato' ? '#B3261E' : '#1E8E5A'" stroke-width="2">
+                    <circle cx="12" cy="13" r="7"></circle>
+                    <path d="M12 6c0-1.5 1-2.5 2.5-2.5"></path>
+                  </svg>
+                  <span>{{ item.produce }}</span>
+                </span>
+              </td>
+              <td><span style="font-size: 11px; font-weight: 600; color: #5C6B63;">{{ item.grade }}</span></td>
+              <td style="font-weight: 700;">{{ item.quantity }}</td>
+              <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ item.pricePerKg }}</td>
+              <td>
+                <span
+                  [class.table-badge-neutral]="item.status === 'Pending View'"
+                  [class.table-badge-approved]="item.status === 'Approved'"
+                >
+                  {{ item.status }}
+                </span>
+              </td>
+              <td>
+                <button
+                  type="button"
+                  class="btn-review-outline"
+                  (click)="reviewFarmerProduce(item)"
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 20h9"></path>
+                    <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                  </svg>
+                  <span>Review</span>
+                </button>
+              </td>
+            </tr>
+          </tbody>
+        </table>
       </div>
 
-      <!-- Produce List Card -->
-      <div class="form-card-panel" style="padding: 18px 24px;">
-        <h3 class="form-card-title">Produce List</h3>
-        <div class="table-card" style="margin-top: 10px;">
-          <table class="custom-table">
-            <thead>
-              <tr>
-                <th>#</th>
-                <th>PRODUCE</th>
-                <th>GRADE</th>
-                <th>QUANTITY</th>
-                <th>PRICE/KG</th>
-                <th>STATUS</th>
-                <th>ACTIONS</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr *ngFor="let item of farmerProduceItems">
-                <td style="color: #6B7280; font-weight: 600;">{{ item.id }}</td>
-                <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ item.produce }}</td>
-                <td><span style="font-size: 10.5px; font-weight: 600; color: #5C6B63;">{{ item.grade }}</span></td>
-                <td style="font-weight: 700;">{{ item.quantity }}</td>
-                <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ item.pricePerKg }}</td>
-                <td>
-                  <span class="table-badge-pending">{{ item.status }}</span>
-                </td>
-                <td>
-                  <div style="display: flex; align-items: center; gap: 8px;">
-                    <button
-                      type="button"
-                      class="btn-secondary"
-                      (click)="openCropDetail(item.produce + ' · CR-2026-0017', 'Ramesh Kumar Farm · Coonoor, plot 1')"
-                      style="padding: 4px 10px; font-size: 11px; font-weight: 600;"
-                    >
-                      👁 View
-                    </button>
-                    <button
-                      type="button"
-                      class="btn-secondary"
-                      (click)="reviewFarmerProduce(item)"
-                      style="padding: 4px 10px; font-size: 11px; font-weight: 700; color: var(--tohfa-amber, #E48932); border-color: var(--tohfa-amber, #E48932);"
-                    >
-                      ✏ Review
-                    </button>
-                  </div>
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-      </div>
-
-      <!-- Bottom Bar -->
-      <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 14px;">
-        <button type="button" class="btn-secondary" (click)="currentView.set('product_listings')" style="padding: 10px 22px; font-size: 12.5px; font-weight: 600;">
-          ← Back to Product Listings
-        </button>
-        <button type="button" class="btn-primary" (click)="approveAllFarmerProduce()" style="padding: 10px 28px; font-size: 13px; font-weight: 700; border-radius: 8px;">
-          Approve All Produce
+      <!-- Bottom Right Approve Button -->
+      <div style="display: flex; justify-content: flex-end;">
+        <button
+          type="button"
+          class="btn-primary"
+          (click)="approveAllFarmerProduce()"
+          style="padding: 10px 30px; font-size: 13px; font-weight: 700; border-radius: 9px;"
+        >
+          Approve
         </button>
       </div>
     </ng-container>
@@ -4581,68 +7547,126 @@ export interface FarmerCropItem {
       </div>
     </div>
 
-    <!-- Modal 5: Compare Crop Cycles Modal (Image 5) -->
+    <!-- Modal 5: Compare Crop Cycles Modal (Screenshot 2) -->
     <div *ngIf="showCompareModal()" class="tohfa-modal-backdrop" (click)="showCompareModal.set(false)">
-      <div class="tohfa-modal-card" style="max-width: 620px;" (click)="$event.stopPropagation()">
-        <div class="tohfa-modal-header">
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--tohfa-amber, #E48932)" stroke-width="2.5">
-              <path d="M16 3h5v5"></path>
-              <path d="M4 20L21 3"></path>
-              <path d="M21 16v5h-5"></path>
-              <path d="M15 15l6 6"></path>
+      <div class="tohfa-modal-card" style="max-width: 660px; border-radius: 16px;" (click)="$event.stopPropagation()">
+        <div class="tohfa-modal-header" style="border-bottom: none; padding: 20px 24px 10px;">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="var(--tohfa-amber, #E48932)" stroke-width="2.2">
+              <path d="M12 3v18"></path>
+              <path d="M5 7h14"></path>
+              <path d="M3 14l2-7 2 7a2 2 0 0 1-4 0Z"></path>
+              <path d="M17 14l2-7 2 7a2 2 0 0 1-4 0Z"></path>
             </svg>
-            <h3 style="margin: 0; font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
+            <h3 style="margin: 0; font-size: 17px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
               Compare Crop Cycles
             </h3>
           </div>
-          <button type="button" (click)="showCompareModal.set(false)" style="background: none; border: none; font-size: 16px; cursor: pointer;">✕</button>
+          <button type="button" (click)="showCompareModal.set(false)" style="background: none; border: none; font-size: 16px; color: #5C6B63; cursor: pointer;">✕</button>
         </div>
-        <div class="tohfa-modal-body" style="padding: 0;">
-          <table class="custom-table compare-dialog-table" style="width: 100%;">
-            <thead>
-              <tr>
-                <th style="width: 160px;">Field</th>
-                <th>{{ getCompareItem(0)?.cropRecordId || 'CR-2026-0040' }}</th>
-                <th>{{ getCompareItem(1)?.cropRecordId || 'CR-2026-0031' }}</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">🌱 Crop</td>
-                <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ compareCropName(0, 'Potato') }}</td>
-                <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ compareCropName(1, 'Cabbage') }}</td>
-              </tr>
-              <tr>
-                <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">📅 Season</td>
-                <td>{{ compareCropSeason(0, 'Winter 2026') }}</td>
-                <td>{{ compareCropSeason(1, 'Winter 2026') }}</td>
-              </tr>
-              <tr>
-                <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">📍 Zone / Plot</td>
-                <td>{{ (getCompareItem(0)?.zone || 'Kotagiri') + ' · ' + (getCompareItem(0)?.plotId || 'PLT-00221-2') }}</td>
-                <td>{{ (getCompareItem(1)?.zone || 'Gudalur') + ' · ' + (getCompareItem(1)?.plotId || 'PLT-00127-2') }}</td>
-              </tr>
-              <tr>
-                <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">⚖️ Quantity</td>
-                <td style="font-weight: 700;">{{ getCompareItem(0)?.recordedQuantity || '5,225 KG' }}</td>
-                <td style="font-weight: 700;">{{ getCompareItem(1)?.recordedQuantity || '5,700 KG' }}</td>
-              </tr>
-              <tr>
-                <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">📊 Yield</td>
-                <td style="font-weight: 700;">{{ getCompareItem(0)?.yieldPerAcre || '5,225 KG/acre' }}</td>
-                <td style="font-weight: 700;">{{ getCompareItem(1)?.yieldPerAcre || '5,700 KG/acre' }}</td>
-              </tr>
-              <tr>
-                <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">⏱️ Planting to Harvest</td>
-                <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ getCompareItem(0)?.cycleDays || 103 }} days</td>
-                <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ getCompareItem(1)?.cycleDays || 88 }} days</td>
-              </tr>
-            </tbody>
-          </table>
+
+        <div class="tohfa-modal-body" style="padding: 8px 24px 18px;">
+          <div style="border: 1px solid #F0DFC8; border-radius: 12px; overflow: hidden;">
+            <table class="custom-table compare-dialog-table" style="width: 100%;">
+              <thead>
+                <tr style="background: #FCF4EA;">
+                  <th style="width: 190px; color: #8A4E15;">Field</th>
+                  <th style="color: #8A4E15;">{{ getCompareItem(0)?.cropRecordId || 'CR-2026-0040' }}</th>
+                  <th style="color: #8A4E15;">{{ getCompareItem(1)?.cropRecordId || 'CR-2026-0031' }}</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                        <path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"></path>
+                      </svg>
+                      <span>Crop</span>
+                    </span>
+                  </td>
+                  <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ compareCropName(0, 'Potato') }}</td>
+                  <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ compareCropName(1, 'Cabbage') }}</td>
+                </tr>
+                <tr>
+                  <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                        <rect width="18" height="18" x="3" y="4" rx="2"></rect>
+                        <line x1="16" y1="2" x2="16" y2="6"></line>
+                        <line x1="8" y1="2" x2="8" y2="6"></line>
+                        <line x1="3" y1="10" x2="21" y2="10"></line>
+                      </svg>
+                      <span>Season</span>
+                    </span>
+                  </td>
+                  <td style="font-weight: 700;">{{ compareCropSeason(0, 'Winter 2026') }}</td>
+                  <td style="font-weight: 700;">{{ compareCropSeason(1, 'Winter 2026') }}</td>
+                </tr>
+                <tr>
+                  <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                        <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                        <circle cx="12" cy="10" r="3"></circle>
+                      </svg>
+                      <span>Zone / Plot</span>
+                    </span>
+                  </td>
+                  <td style="font-weight: 700;">{{ (getCompareItem(0)?.zone || 'Kotagiri') + ' · ' + (getCompareItem(0)?.plotId || 'PLT-00221-2') }}</td>
+                  <td style="font-weight: 700;">{{ (getCompareItem(1)?.zone || 'Gudalur') + ' · ' + (getCompareItem(1)?.plotId || 'PLT-00127-2') }}</td>
+                </tr>
+                <tr>
+                  <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                        <path d="M6 2h12l2 18H4L6 2Z"></path>
+                      </svg>
+                      <span>Quantity</span>
+                    </span>
+                  </td>
+                  <td style="font-weight: 800;">{{ getCompareItem(0)?.recordedQuantity || '5,225 KG' }}</td>
+                  <td style="font-weight: 800;">{{ getCompareItem(1)?.recordedQuantity || '5,700 KG' }}</td>
+                </tr>
+                <tr>
+                  <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                        <line x1="18" y1="20" x2="18" y2="10"></line>
+                        <line x1="12" y1="20" x2="12" y2="4"></line>
+                        <line x1="6" y1="20" x2="6" y2="14"></line>
+                      </svg>
+                      <span>Yield</span>
+                    </span>
+                  </td>
+                  <td style="font-weight: 800;">{{ getCompareItem(0)?.yieldPerAcre || '5,225 KG/acre' }}</td>
+                  <td style="font-weight: 800;">{{ getCompareItem(1)?.yieldPerAcre || '5,700 KG/acre' }}</td>
+                </tr>
+                <tr>
+                  <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 600;">
+                    <span style="display: inline-flex; align-items: center; gap: 8px;">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                        <circle cx="12" cy="12" r="10"></circle>
+                        <polyline points="12 6 12 12 16 14"></polyline>
+                      </svg>
+                      <span>Planting to Harvest</span>
+                    </span>
+                  </td>
+                  <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ getCompareItem(0)?.cycleDays || 103 }} days</td>
+                  <td style="font-weight: 800; color: var(--tohfa-ink, #1D2420);">{{ getCompareItem(1)?.cycleDays || 88 }} days</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
         </div>
-        <div class="tohfa-modal-footer">
-          <button type="button" class="btn-primary" style="display: inline-flex; align-items: center; gap: 6px;">
+
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; padding: 0 24px 22px;">
+          <button
+            type="button"
+            class="btn-primary"
+            (click)="exportCompareCsv()"
+            style="display: inline-flex; align-items: center; justify-content: center; gap: 8px; padding: 11px 18px; border-radius: 9px; font-size: 12.5px; font-weight: 700;"
+          >
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
               <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
               <polyline points="7 10 12 15 17 10"></polyline>
@@ -4650,10 +7674,110 @@ export interface FarmerCropItem {
             </svg>
             <span>Export Details</span>
           </button>
-          <button type="button" class="btn-back-link" (click)="showCompareModal.set(false)">Close</button>
+          <button
+            type="button"
+            (click)="showCompareModal.set(false)"
+            style="border: 1px solid var(--tohfa-amber, #E48932); background: #ffffff; color: var(--tohfa-ink, #1D2420); padding: 11px 18px; border-radius: 9px; font-family: inherit; font-size: 12.5px; font-weight: 700; cursor: pointer;"
+          >
+            Close
+          </button>
         </div>
       </div>
     </div>
+
+    <!-- Modal 6: Edit Farmer Crop Record -->
+    @if (editingFarmerCrop(); as cropItem) {
+      <div class="tohfa-modal-backdrop" (click)="editingFarmerCrop.set(null)">
+        <div class="tohfa-modal-card" style="max-width: 500px;" (click)="$event.stopPropagation()">
+          <div class="tohfa-modal-header">
+            <h3 style="margin: 0; font-size: 15px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
+              Edit Crop Record · {{ cropItem.cropRecord }}
+            </h3>
+            <button type="button" (click)="editingFarmerCrop.set(null)" style="background: none; border: none; font-size: 16px; cursor: pointer;">✕</button>
+          </div>
+          <div class="tohfa-modal-body">
+            <div class="form-group">
+              <label class="form-label">Crop Name</label>
+              <input type="text" class="form-input" [(ngModel)]="cropEditDraft.crop" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Category</label>
+              <input type="text" class="form-input" [(ngModel)]="cropEditDraft.category" />
+            </div>
+            <div class="form-group">
+              <label class="form-label">Zone / Plot</label>
+              <input type="text" class="form-input" [(ngModel)]="cropEditDraft.zonePlot" />
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <div class="form-group">
+                <label class="form-label">Planting Date</label>
+                <input type="text" class="form-input" [(ngModel)]="cropEditDraft.plantingDate" />
+              </div>
+              <div class="form-group">
+                <label class="form-label">Expected Harvest</label>
+                <input type="text" class="form-input" [(ngModel)]="cropEditDraft.expectedHarvest" />
+              </div>
+            </div>
+            <div class="form-group" style="margin-bottom: 0;">
+              <label class="form-label">Status</label>
+              <select class="form-input" [(ngModel)]="cropEditDraft.status">
+                <option value="Planned">Planned</option>
+                <option value="Growing">Growing</option>
+                <option value="Harvest">Harvest</option>
+              </select>
+            </div>
+          </div>
+          <div class="tohfa-modal-footer">
+            <button type="button" class="btn-back-link" (click)="editingFarmerCrop.set(null)">Cancel</button>
+            <button
+              type="button"
+              (click)="saveEditedFarmerCrop()"
+              style="background: var(--tohfa-amber, #E48932); color: #ffffff; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer;"
+            >
+              Save Crop Record
+            </button>
+          </div>
+        </div>
+      </div>
+    }
+
+    <!-- Modal 7: Update Growth Stage -->
+    @if (updatingStageCrop(); as stageItem) {
+      <div class="tohfa-modal-backdrop" (click)="updatingStageCrop.set(null)">
+        <div class="tohfa-modal-card" style="max-width: 480px;" (click)="$event.stopPropagation()">
+          <div class="tohfa-modal-header">
+            <h3 style="margin: 0; font-size: 15px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
+              Update Growth Stage · {{ stageItem.crop }} ({{ stageItem.cropRecord }})
+            </h3>
+            <button type="button" (click)="updatingStageCrop.set(null)" style="background: none; border: none; font-size: 16px; cursor: pointer;">✕</button>
+          </div>
+          <div class="tohfa-modal-body">
+            <div style="display: flex; flex-direction: column; gap: 8px;">
+              <button
+                *ngFor="let st of growthStageOptions"
+                type="button"
+                class="crop-stage-option"
+                [class.selected]="selectedStageDraft === st.label"
+                (click)="selectedStageDraft = st.label"
+              >
+                <span>{{ st.label }}</span>
+                <span style="font-size: 11px; color: #5C6B63;">{{ st.status }}</span>
+              </button>
+            </div>
+          </div>
+          <div class="tohfa-modal-footer">
+            <button type="button" class="btn-back-link" (click)="updatingStageCrop.set(null)">Cancel</button>
+            <button
+              type="button"
+              (click)="saveGrowthStageUpdate()"
+              style="background: var(--tohfa-amber, #E48932); color: #ffffff; border: none; padding: 8px 18px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer;"
+            >
+              Update Growth Stage
+            </button>
+          </div>
+        </div>
+      </div>
+    }
   `,
 })
 export class ListingsQueueComponent implements OnInit {
@@ -4664,12 +7788,181 @@ export class ListingsQueueComponent implements OnInit {
   readonly selectedDay = signal<number>(1);
   readonly activeCropTitle = signal<string>('Tomato · CR-2025-0001');
   readonly activeCropSubtitle = signal<string>('Ramesh Kumar Farm · Coonoor, plot 1');
+  readonly activeCropDetail = signal<{
+    cropRecord: string;
+    farmerFarm: string;
+    category: string;
+    zonePlot: string;
+    plantingDate: string;
+    expectedHarvest: string;
+    currentStage: string;
+    stageNum: number;
+    lastUpdated: string;
+  }>({
+    cropRecord: 'CR-2025-0001',
+    farmerFarm: 'FMR-00124 · Ramesh Kumar',
+    category: 'Horticultural – Vegetables',
+    zonePlot: 'Coonoor · PLT-00124-1',
+    plantingDate: '5 Mar 2025',
+    expectedHarvest: '3 Jun 2025',
+    currentStage: 'Harvest (7 of 7)',
+    stageNum: 7,
+    lastUpdated: '3 Jun 2025, 08:00 · Farmer entry',
+  });
+
+  activeGrowthStages(): readonly { step: number; name: string; date: string }[] {
+    return [
+      { step: 1, name: 'Land preparation', date: '26 Feb 2025' },
+      { step: 2, name: 'Planting', date: this.activeCropDetail().plantingDate },
+      { step: 3, name: 'Germination', date: '23 Mar 2025' },
+      { step: 4, name: 'Vegetative growth', date: '10 Apr 2025' },
+      { step: 5, name: 'Flowering', date: '28 Apr 2025' },
+      { step: 6, name: 'Crop development', date: '16 May 2025' },
+      { step: 7, name: 'Harvest', date: this.activeCropDetail().expectedHarvest },
+    ];
+  }
   readonly activeCropTab = signal<CropDetailTab>('Overview');
-  readonly stepperMode = signal<'horizontal' | 'vertical'>('horizontal');
   readonly forecastSubTab = signal<'forecast' | 'insights'>('forecast');
   readonly forecastTimeFilter = signal<string>('All');
   readonly cropDataTab = signal<CropDataTab>('crop_types');
   readonly cropCategoryFilter = signal<string>('All');
+  readonly cropTypeStages = [
+    { name: 'Seedling', days: '20 days' },
+    { name: 'Germination', days: '7 days' },
+    { name: 'Vegetative', days: '25 days' },
+    { name: 'Flowering', days: '15 days' },
+    { name: 'Fruit-setting', days: '20 days' },
+    { name: 'Ripening', days: '25 days' },
+    { name: 'Harvest', days: '15 days' },
+  ] as const;
+  readonly selectedBreakdownGroup = signal<string>('Horticultural');
+  readonly selectedBreakdownSubCat = signal<string>('Vegetables');
+  readonly breakdownFiltersOpen = signal<boolean>(false);
+  readonly breakdownZoneFilter = signal<string>('All');
+  readonly breakdownStatusFilter = signal<string>('All');
+  readonly cropHistorySearch = signal<string>('');
+  readonly cropHistoryDateFilter = signal<string>('All');
+  readonly cropHistoryTypeFilter = signal<string>('All');
+  readonly cropHistorySourceFilter = signal<string>('All');
+
+  readonly cropHistoryRecords = [
+    {
+      id: 1,
+      date: '3 Jun 2025',
+      recordType: 'Harvest stage recorded',
+      details: 'Stage updated from Crop development to Harvest',
+      isBoldDetail: false,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+    {
+      id: 2,
+      date: '30 May 2025',
+      recordType: 'Harvest quantity recorded',
+      details: '4,420 KG',
+      isBoldDetail: true,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+    {
+      id: 3,
+      date: '16 May 2025',
+      recordType: 'Growth stage recorded',
+      details: 'Crop development',
+      isBoldDetail: false,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+    {
+      id: 4,
+      date: '28 Apr 2025',
+      recordType: 'Growth stage recorded',
+      details: 'Flowering',
+      isBoldDetail: false,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+    {
+      id: 5,
+      date: '10 Apr 2025',
+      recordType: 'Growth stage recorded',
+      details: 'Vegetative growth',
+      isBoldDetail: false,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+    {
+      id: 6,
+      date: '23 Mar 2025',
+      recordType: 'Growth stage recorded',
+      details: 'Germination',
+      isBoldDetail: false,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+    {
+      id: 7,
+      date: '5 Mar 2025',
+      recordType: 'Planting recorded',
+      details: 'Planting date 5 Mar 2025',
+      isBoldDetail: false,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+    {
+      id: 8,
+      date: '26 Feb 2025',
+      recordType: 'Land preparation recorded',
+      details: 'Land preparation milestone',
+      isBoldDetail: false,
+      recordedBy: 'Ramesh Kumar',
+      source: 'Farmer entry',
+      status: 'Recorded',
+    },
+  ] as const;
+
+  filteredCropHistoryRecords(): typeof this.cropHistoryRecords[number][] {
+    const q = this.cropHistorySearch().toLowerCase().trim();
+    const d = this.cropHistoryDateFilter();
+    const t = this.cropHistoryTypeFilter();
+    const s = this.cropHistorySourceFilter();
+    return this.cropHistoryRecords.filter((rec) => {
+      if (d !== 'All' && !rec.date.includes(d)) return false;
+      if (t !== 'All' && rec.recordType !== t) return false;
+      if (s !== 'All' && rec.source !== s) return false;
+      if (q) {
+        return (
+          rec.recordType.toLowerCase().includes(q) ||
+          rec.details.toLowerCase().includes(q) ||
+          rec.date.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }
+
+  exportCropHistoryCsv(): void {
+    const header = ['#', 'Date', 'Record type', 'Details / change', 'Recorded by', 'Source', 'Status'];
+    const lines = this.filteredCropHistoryRecords().map((r) =>
+      [r.id, r.date, r.recordType, r.details, r.recordedBy, r.source, r.status]
+        .map((cell) => `"${String(cell).replace(/"/g, '""')}"`)
+        .join(','),
+    );
+    const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'crop-history.csv';
+    link.click();
+    URL.revokeObjectURL(url);
+  }
 
   readonly showAddCropModal = signal<boolean>(false);
   readonly showViewCropModal = signal<boolean>(false);
@@ -4679,6 +7972,44 @@ export class ListingsQueueComponent implements OnInit {
   readonly editingCrop = signal<CropTypeItem | null>(null);
   readonly deactivatingCrop = signal<CropTypeItem | null>(null);
   readonly showCompareModal = signal<boolean>(false);
+  readonly openFarmerCropMenuId = signal<string | null>(null);
+  readonly editingFarmerCrop = signal<FarmerCropItem | null>(null);
+  readonly updatingStageCrop = signal<FarmerCropItem | null>(null);
+
+  @HostListener('document:click')
+  onDocumentClick(): void {
+    if (this.openFarmerCropMenuId() !== null) {
+      this.openFarmerCropMenuId.set(null);
+    }
+  }
+
+  cropEditDraft: {
+    crop: string;
+    category: string;
+    zonePlot: string;
+    plantingDate: string;
+    expectedHarvest: string;
+    status: 'Harvest' | 'Growing' | 'Planned';
+  } = {
+      crop: '',
+      category: '',
+      zonePlot: '',
+      plantingDate: '',
+      expectedHarvest: '',
+      status: 'Growing',
+    };
+
+  selectedStageDraft = 'Harvest (7 of 7)';
+
+  readonly growthStageOptions: readonly { label: string; status: 'Harvest' | 'Growing' | 'Planned' }[] = [
+    { label: 'Land preparation (1 of 7)', status: 'Planned' },
+    { label: 'Planting (2 of 7)', status: 'Planned' },
+    { label: 'Germination (3 of 7)', status: 'Growing' },
+    { label: 'Vegetative growth (4 of 7)', status: 'Growing' },
+    { label: 'Flowering (5 of 7)', status: 'Growing' },
+    { label: 'Crop development (6 of 7)', status: 'Growing' },
+    { label: 'Harvest (7 of 7)', status: 'Harvest' },
+  ];
 
   newCrop = {
     name: '',
@@ -4697,6 +8028,8 @@ export class ListingsQueueComponent implements OnInit {
     subActivities: [] as string[],
   };
 
+  customEventTypes: string[] = [];
+
   newEvent = {
     title: '',
     type: '',
@@ -4704,12 +8037,12 @@ export class ListingsQueueComponent implements OnInit {
     description: '',
     location: '',
     registrationLink: '',
-    startDate: '2026-11-15',
-    endDate: '2026-11-15',
-    startTime: '10:00 AM',
-    endTime: '01:00 PM',
+    startDate: '2026-10-28',
+    endDate: '2026-10-28',
+    startTime: '',
+    endTime: '',
     targetAudience: 'All Farmers',
-    confirmed: true,
+    confirmed: false,
   };
 
   listingSearchQuery = '';
@@ -4717,27 +8050,55 @@ export class ListingsQueueComponent implements OnInit {
   listingProductFilter = 'All';
   listingGradeFilter = 'All';
   listingStatusFilter = 'All';
+  readonly listingPage = signal(1);
+  readonly listingPageSize = 15;
 
   readonly productListings = [
-    { id: 1, listingId: 'LST-2026-0001', farmer: 'Ramesh Kumar', farmerId: 'FMR-00124', product: 'Fresh Beans', grade: 'Grade A', quantity: '1,200 KG', pricePerKg: '₹45', submitted: '12 Oct 2026', status: 'Pending Review' },
-    { id: 2, listingId: 'LST-2026-0002', farmer: 'Ramesh Kumar', farmerId: 'FMR-00124', product: 'Organic Tomato', grade: 'Grade A', quantity: '2,500 KG', pricePerKg: '₹32', submitted: '12 Oct 2026', status: 'Pending Review' },
-    { id: 3, listingId: 'LST-2026-0003', farmer: 'Ramesh Kumar', farmerId: 'FMR-00124', product: 'Nilgiri Carrot', grade: 'Grade A', quantity: '850 KG', pricePerKg: '₹38', submitted: '13 Oct 2026', status: 'Pending Review' },
-    { id: 4, listingId: 'LST-2026-0004', farmer: 'Selvam M', farmerId: 'FMR-00189', product: 'Green Cabbage', grade: 'Grade B', quantity: '1,800 KG', pricePerKg: '₹22', submitted: '13 Oct 2026', status: 'Pending Review' },
-    { id: 5, listingId: 'LST-2026-0005', farmer: 'Selvam M', farmerId: 'FMR-00189', product: 'Red Potato', grade: 'Grade A', quantity: '3,200 KG', pricePerKg: '₹28', submitted: '14 Oct 2026', status: 'Pending Review' },
-    { id: 6, listingId: 'LST-2026-0006', farmer: 'Anitha Rajan', farmerId: 'FMR-00204', product: 'Green Peas', grade: 'Grade A', quantity: '650 KG', pricePerKg: '₹65', submitted: '14 Oct 2026', status: 'Approved' },
-    { id: 7, listingId: 'LST-2026-0007', farmer: 'Anitha Rajan', farmerId: 'FMR-00204', product: 'Garlic (Ooty)', grade: 'Grade A+', quantity: '420 KG', pricePerKg: '₹140', submitted: '15 Oct 2026', status: 'Approved' },
-    { id: 8, listingId: 'LST-2026-0008', farmer: 'Murugan K', farmerId: 'FMR-00098', product: 'Beetroot', grade: 'Grade B', quantity: '900 KG', pricePerKg: '₹26', submitted: '15 Oct 2026', status: 'Pending Review' },
-    { id: 9, listingId: 'LST-2026-0009', farmer: 'Murugan K', farmerId: 'FMR-00098', product: 'Cauliflower', grade: 'Grade A', quantity: '1,100 KG', pricePerKg: '₹35', submitted: '16 Oct 2026', status: 'Pending Review' },
-    { id: 10, listingId: 'LST-2026-0010', farmer: 'Priya S', farmerId: 'FMR-00312', product: 'Strawberry', grade: 'Grade A+', quantity: '350 KG', pricePerKg: '₹180', submitted: '16 Oct 2026', status: 'Pending Review' },
-    { id: 11, listingId: 'LST-2026-0011', farmer: 'Priya S', farmerId: 'FMR-00312', product: 'Broccoli', grade: 'Grade A', quantity: '550 KG', pricePerKg: '₹55', submitted: '17 Oct 2026', status: 'Pending Review' },
-    { id: 12, listingId: 'LST-2026-0012', farmer: 'Vignesh P', farmerId: 'FMR-00155', product: 'French Beans', grade: 'Grade A', quantity: '1,400 KG', pricePerKg: '₹48', submitted: '17 Oct 2026', status: 'Pending Review' },
+    { id: 1, listingId: 'LST-2026-0001', farmer: 'Ramesh', farmerId: 'FR-00241', zone: 'Coonoor', product: 'Tomato', grade: 'Grade 1', quantity: '50 KG', pricePerKg: '₹100/KG', submitted: '08:15 AM', status: 'Pending View' },
+    { id: 2, listingId: 'LST-2026-0002', farmer: 'Ramesh', farmerId: 'FR-00241', zone: 'Coonoor', product: 'Carrot', grade: 'Grade 1', quantity: '30 KG', pricePerKg: '₹80/KG', submitted: '08:40 AM', status: 'Pending View' },
+    { id: 3, listingId: 'LST-2026-0003', farmer: 'Ramesh', farmerId: 'FR-00241', zone: 'Coonoor', product: 'Beans', grade: 'Grade 2', quantity: '20 KG', pricePerKg: '₹60/KG', submitted: '09:05 AM', status: 'Pending View' },
+    { id: 4, listingId: 'LST-2026-0004', farmer: 'Kumar', farmerId: 'FR-00189', zone: 'Ooty', product: 'Carrot', grade: 'Grade 2', quantity: '80 KG', pricePerKg: '₹70/KG', submitted: '09:20 AM', status: 'Pending Review' },
+    { id: 5, listingId: 'LST-2026-0005', farmer: 'Kumar', farmerId: 'FR-00189', zone: 'Ooty', product: 'Onion', grade: 'Grade 1', quantity: '60 KG', pricePerKg: '₹50/KG', submitted: '09:35 AM', status: 'Approved' },
+    { id: 6, listingId: 'LST-2026-0006', farmer: 'Suresh Chakravarthi', farmerId: 'FR-00204', zone: 'Kotagiri', product: 'Beans', grade: 'Grade 1', quantity: '30 KG', pricePerKg: '₹120/KG', submitted: '09:50 AM', status: 'Approved' },
+    { id: 7, listingId: 'LST-2026-0007', farmer: 'Suresh Chakravarthi', farmerId: 'FR-00204', zone: 'Kotagiri', product: 'Tomato', grade: 'Grade 1', quantity: '45 KG', pricePerKg: '₹95/KG', submitted: '10:05 AM', status: 'Approved' },
+    { id: 8, listingId: 'LST-2026-0008', farmer: 'Suresh Chakravarthi', farmerId: 'FR-00204', zone: 'Kotagiri', product: 'Potato', grade: 'Grade 2', quantity: '100 KG', pricePerKg: '₹40/KG', submitted: '10:20 AM', status: 'Approved' },
+    { id: 9, listingId: 'LST-2026-0009', farmer: 'Suresh Chakravarthi', farmerId: 'FR-00204', zone: 'Kotagiri', product: 'Carrot', grade: 'Grade 1', quantity: '25 KG', pricePerKg: '₹85/KG', submitted: '10:35 AM', status: 'Rejected' },
+    { id: 10, listingId: 'LST-2026-0010', farmer: 'Lakshmi', farmerId: 'FR-00312', zone: 'Gudalur', product: 'Beans', grade: 'Grade 1', quantity: '35 KG', pricePerKg: '₹65/KG', submitted: '10:50 AM', status: 'Approved' },
+    { id: 11, listingId: 'LST-2026-0011', farmer: 'Lakshmi', farmerId: 'FR-00312', zone: 'Gudalur', product: 'Onion', grade: 'Grade 2', quantity: '55 KG', pricePerKg: '₹48/KG', submitted: '11:05 AM', status: 'Rejected' },
+    { id: 12, listingId: 'LST-2026-0012', farmer: 'Lakshmi', farmerId: 'FR-00312', zone: 'Gudalur', product: 'Tomato', grade: 'Grade 1', quantity: '40 KG', pricePerKg: '₹98/KG', submitted: '11:20 AM', status: 'Pending Review' },
+    { id: 13, listingId: 'LST-2026-0013', farmer: 'Venkatesan', farmerId: 'FR-00278', zone: 'Coonoor', product: 'Potato', grade: 'Grade 1', quantity: '70 KG', pricePerKg: '₹42/KG', submitted: '11:35 AM', status: 'Rejected' },
+    { id: 14, listingId: 'LST-2026-0014', farmer: 'Venkatesan', farmerId: 'FR-00278', zone: 'Coonoor', product: 'Carrot', grade: 'Grade 1', quantity: '28 KG', pricePerKg: '₹92/KG', submitted: '11:50 AM', status: 'Approved' },
+    { id: 15, listingId: 'LST-2026-0015', farmer: 'Venkatesan', farmerId: 'FR-00278', zone: 'Coonoor', product: 'Beans', grade: 'Grade 2', quantity: '18 KG', pricePerKg: '₹58/KG', submitted: '12:05 PM', status: 'Approved' },
+    { id: 16, listingId: 'LST-2026-0016', farmer: 'Murugan', farmerId: 'FR-00192', zone: 'Kotagiri', product: 'Cabbage', grade: 'Grade 1', quantity: '65 KG', pricePerKg: '₹45/KG', submitted: '12:20 PM', status: 'Pending View' },
+    { id: 17, listingId: 'LST-2026-0017', farmer: 'Murugan', farmerId: 'FR-00192', zone: 'Kotagiri', product: 'Tomato', grade: 'Grade 1', quantity: '42 KG', pricePerKg: '₹96/KG', submitted: '12:35 PM', status: 'Pending Review' },
+    { id: 18, listingId: 'LST-2026-0018', farmer: 'Revathi', farmerId: 'FR-00305', zone: 'Ooty', product: 'Carrot', grade: 'Grade 1', quantity: '55 KG', pricePerKg: '₹84/KG', submitted: '12:50 PM', status: 'Approved' },
+    { id: 19, listingId: 'LST-2026-0019', farmer: 'Revathi', farmerId: 'FR-00305', zone: 'Ooty', product: 'Beans', grade: 'Grade 1', quantity: '24 KG', pricePerKg: '₹110/KG', submitted: '01:05 PM', status: 'Pending View' },
+    { id: 20, listingId: 'LST-2026-0020', farmer: 'Selvi', farmerId: 'FR-00167', zone: 'Coonoor', product: 'Potato', grade: 'Grade 2', quantity: '90 KG', pricePerKg: '₹38/KG', submitted: '01:20 PM', status: 'Approved' },
+    { id: 21, listingId: 'LST-2026-0021', farmer: 'Selvi', farmerId: 'FR-00167', zone: 'Coonoor', product: 'Onion', grade: 'Grade 1', quantity: '48 KG', pricePerKg: '₹54/KG', submitted: '01:35 PM', status: 'Pending View' },
+    { id: 22, listingId: 'LST-2026-0022', farmer: 'Ramesh', farmerId: 'FR-00241', zone: 'Coonoor', product: 'Cabbage', grade: 'Grade 1', quantity: '60 KG', pricePerKg: '₹44/KG', submitted: '01:50 PM', status: 'Pending Review' },
+    { id: 23, listingId: 'LST-2026-0023', farmer: 'Kumar', farmerId: 'FR-00189', zone: 'Ooty', product: 'Tomato', grade: 'Grade 2', quantity: '36 KG', pricePerKg: '₹88/KG', submitted: '02:05 PM', status: 'Pending View' },
+    { id: 24, listingId: 'LST-2026-0024', farmer: 'Venkatesan', farmerId: 'FR-00278', zone: 'Coonoor', product: 'Onion', grade: 'Grade 1', quantity: '52 KG', pricePerKg: '₹52/KG', submitted: '02:20 PM', status: 'Approved' },
   ];
 
+  readonly activeListingFarmer = signal<{
+    farmTitle: string;
+    farmerName: string;
+    farmerId: string;
+    zone: string;
+    method: string;
+  }>({
+    farmTitle: 'Ramesh Kumar Farm',
+    farmerName: 'Ramesh Kumar',
+    farmerId: 'FR-00241',
+    zone: 'Coonoor',
+    method: 'Organic',
+  });
+
   readonly farmerProduceItems = [
-    { id: 1, produce: 'Beans', grade: 'Grade A', quantity: '1,200 KG', pricePerKg: '₹45', status: 'Pending Review' },
-    { id: 2, produce: 'Tomato', grade: 'Grade A', quantity: '2,500 KG', pricePerKg: '₹32', status: 'Pending Review' },
-    { id: 3, produce: 'Carrot', grade: 'Grade A', quantity: '850 KG', pricePerKg: '₹38', status: 'Pending Review' },
-    { id: 4, produce: 'Beans (French)', grade: 'Grade B', quantity: '600 KG', pricePerKg: '₹40', status: 'Pending Review' },
+    { id: 1, produce: 'Beans', grade: 'Grade 1', quantity: '75 KG', pricePerKg: '₹100/KG', status: 'Pending View' },
+    { id: 2, produce: 'Tomato', grade: 'Grade 1', quantity: '50 KG', pricePerKg: '₹100/KG', status: 'Pending View' },
+    { id: 3, produce: 'Carrot', grade: 'Grade 2', quantity: '80 KG', pricePerKg: '₹70/KG', status: 'Pending View' },
+    { id: 4, produce: 'Beans', grade: 'Grade 2', quantity: '40 KG', pricePerKg: '₹85/KG', status: 'Pending View' },
   ];
 
   searchQuery = '';
@@ -4847,80 +8208,130 @@ export class ListingsQueueComponent implements OnInit {
       activityCode: 'DA01',
       categoryName: 'Land Prep',
       subActivityCount: 3,
-      description: '—',
+      description: 'Land preparation activities before sowing.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
-      lastUpdated: '18 Sep 2026',
+      lastUpdated: '18 Sep 2026, 03:47 PM',
+      createdOn: '18 Sep 2026, 10:24 AM',
+      subActivities: [
+        { code: 'DA01-1', name: 'Ploughing', description: 'Breaking and turning the soil.', status: 'Active' },
+        { code: 'DA01-2', name: 'Leveling', description: 'Leveling the field for uniform sowing.', status: 'Active' },
+        { code: 'DA01-3', name: 'Bed Preparation', description: 'Preparing raised beds or furrows.', status: 'Active' },
+      ],
+      totalLogs: 128,
+      activeFarmers: 72,
+      totalAreaAcres: '346.5',
+      lastActivityLogged: '17 Sep 2026',
     },
     {
       id: 2,
       activityCode: 'DA02',
       categoryName: 'Sowing',
       subActivityCount: 2,
-      description: '—',
+      description: 'Seed treatment, nursery raising, and field transplanting.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
       lastUpdated: '18 Sep 2026',
+      createdOn: '18 Sep 2026, 10:30 AM',
+      subActivities: [
+        { code: 'DA02-1', name: 'Seed Treatment', description: 'Organic bio-priming before sowing.', status: 'Active' },
+        { code: 'DA02-2', name: 'Transplanting', description: 'Spacing seedlings cleanly in prepared rows.', status: 'Active' },
+      ],
+      totalLogs: 94,
+      activeFarmers: 64,
+      totalAreaAcres: '280.0',
+      lastActivityLogged: '16 Sep 2026',
     },
     {
       id: 3,
       activityCode: 'DA03',
       categoryName: 'Nutrient',
       subActivityCount: 2,
-      description: '—',
+      description: 'Organic manuring and soil nutrition schedule.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
       lastUpdated: '18 Sep 2026',
+      subActivities: [
+        { code: 'DA03-1', name: 'Compost Application', description: 'Applying decomposed farmyard manure.', status: 'Active' },
+        { code: 'DA03-2', name: 'Bio-Fertilizer Drench', description: 'Root zone microbial enrichment.', status: 'Active' },
+      ],
+      totalLogs: 86,
+      activeFarmers: 58,
+      totalAreaAcres: '264.0',
+      lastActivityLogged: '15 Sep 2026',
     },
     {
       id: 4,
       activityCode: 'DA04',
       categoryName: 'Water',
       subActivityCount: 1,
-      description: '—',
+      description: 'Irrigation scheduling and moisture conservation.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
       lastUpdated: '18 Sep 2026',
+      subActivities: [
+        { code: 'DA04-1', name: 'Drip Irrigation', description: 'Timed root-zone drip watering cycle.', status: 'Active' },
+      ],
+      totalLogs: 112,
+      activeFarmers: 68,
+      totalAreaAcres: '310.2',
+      lastActivityLogged: '17 Sep 2026',
     },
     {
       id: 5,
       activityCode: 'DA05',
       categoryName: 'Weed Management',
       subActivityCount: 4,
-      description: '—',
+      description: 'Manual weeding, mulching, and inter-cultivation.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
       lastUpdated: '18 Sep 2026',
+      totalLogs: 76,
+      activeFarmers: 49,
+      totalAreaAcres: '215.5',
+      lastActivityLogged: '14 Sep 2026',
     },
     {
       id: 6,
       activityCode: 'DA06',
       categoryName: 'Pest Management',
       subActivityCount: 3,
-      description: '—',
+      description: 'Integrated pest monitoring and organic bio-control.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
       lastUpdated: '18 Sep 2026',
+      totalLogs: 68,
+      activeFarmers: 44,
+      totalAreaAcres: '198.0',
+      lastActivityLogged: '16 Sep 2026',
     },
     {
       id: 7,
       activityCode: 'DA07',
       categoryName: 'Harvesting',
       subActivityCount: 3,
-      description: '—',
+      description: 'Selective harvesting at optimal maturity stage.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
       lastUpdated: '18 Sep 2026',
+      totalLogs: 142,
+      activeFarmers: 81,
+      totalAreaAcres: '390.0',
+      lastActivityLogged: '18 Sep 2026',
     },
     {
       id: 8,
       activityCode: 'DA08',
       categoryName: 'Post-Harvest Handling',
       subActivityCount: 3,
-      description: '—',
+      description: 'Sorting, grading, washing, and farm-gate packing.',
       status: 'Active',
       createdBy: 'Demo Super Admin',
       lastUpdated: '18 Sep 2026',
+      totalLogs: 105,
+      activeFarmers: 62,
+      totalAreaAcres: '302.4',
+      lastActivityLogged: '18 Sep 2026',
     },
   ];
 
@@ -4935,7 +8346,17 @@ export class ListingsQueueComponent implements OnInit {
       targetAudience: 'Selected Zones (Coonoor, Kotagiri)',
       status: 'Draft',
       createdBy: 'Demo Super Admin',
-      lastUpdated: '26 Oct 2026',
+      lastUpdated: '26 Oct 2026, 04:20 PM',
+      description: 'Training event on soil testing, soil health, and organic practices.',
+      venue: 'Coonoor Training Center, Coonoor',
+      mode: 'Offline',
+      capacity: 100,
+      resources: 'Training materials, soil testing kits, handouts',
+      registrations: 86,
+      attended: 72,
+      notAttended: 14,
+      selectedZones: ['Coonoor Zone', 'Kotagiri Zone'],
+      targetAudienceSummary: 'Farmers in selected zones',
     },
     {
       id: 2,
@@ -4948,6 +8369,16 @@ export class ListingsQueueComponent implements OnInit {
       status: 'Published',
       createdBy: 'Demo Super Admin',
       lastUpdated: '26 Oct 2026',
+      description: 'Guided documentation and inspection readiness camp for NPOP/PGS certification.',
+      venue: 'TOHFA Main Hall, Ooty',
+      mode: 'Offline',
+      capacity: 150,
+      resources: 'Certification forms, audit checklists, compliance kits',
+      registrations: 124,
+      attended: 110,
+      notAttended: 14,
+      selectedZones: ['All Zones'],
+      targetAudienceSummary: 'All registered collective farmers',
     },
     {
       id: 3,
@@ -4960,6 +8391,16 @@ export class ListingsQueueComponent implements OnInit {
       status: 'Upcoming',
       createdBy: 'Demo Super Admin',
       lastUpdated: '25 Oct 2026',
+      description: 'Field demonstration on pheromone traps, neem sprays, and biological pest control.',
+      venue: 'Kotagiri Demonstration Plot',
+      mode: 'Offline',
+      capacity: 80,
+      resources: 'Traps, bio-input samples, field guides',
+      registrations: 64,
+      attended: 0,
+      notAttended: 0,
+      selectedZones: ['Kotagiri Zone', 'Coonoor Zone'],
+      targetAudienceSummary: 'Vegetable crop growers',
     },
     {
       id: 4,
@@ -4972,6 +8413,14 @@ export class ListingsQueueComponent implements OnInit {
       status: 'Published',
       createdBy: 'Demo Super Admin',
       lastUpdated: '24 Oct 2026',
+      venue: 'Ooty Horticulture Kendra',
+      mode: 'Offline',
+      capacity: 90,
+      registrations: 78,
+      attended: 68,
+      notAttended: 10,
+      selectedZones: ['Ooty Zone', 'Coonoor Zone'],
+      targetAudienceSummary: 'Farmers in Ooty & Coonoor zones',
     },
     {
       id: 5,
@@ -5337,7 +8786,7 @@ export class ListingsQueueComponent implements OnInit {
     { name: 'Gudalur', revenue: '₹98,700', pct: 32 },
   ];
 
-  readonly farmerCropList: FarmerCropItem[] = [
+  readonly farmerCropList = signal<readonly FarmerCropItem[]>([
     {
       id: 1,
       crop: 'Tomato',
@@ -5404,7 +8853,92 @@ export class ListingsQueueComponent implements OnInit {
       currentStage: 'Land preparation (1 of 7)',
       status: 'Planned',
     },
-  ];
+  ]);
+
+  toggleFarmerCropMenu(recordId: string, event: MouseEvent): void {
+    event.stopPropagation();
+    this.openFarmerCropMenuId.update((current) => (current === recordId ? null : recordId));
+  }
+
+  viewCropRowDetails(item: FarmerCropItem): void {
+    this.openFarmerCropMenuId.set(null);
+    const stageNum = Number.parseInt(/\((\d+)\s+of\s+7\)/.exec(item.currentStage)?.[1] ?? '7', 10);
+    this.activeCropDetail.set({
+      cropRecord: item.cropRecord,
+      farmerFarm: 'FMR-00124 · Ramesh Kumar',
+      category: item.category,
+      zonePlot: item.zonePlot,
+      plantingDate: item.plantingDate,
+      expectedHarvest: item.expectedHarvest,
+      currentStage: item.currentStage,
+      stageNum: Number.isFinite(stageNum) ? stageNum : 7,
+      lastUpdated: `${item.plantingDate}, 08:00 · Farmer entry`,
+    });
+    this.openCropDetail(item.crop + ' · ' + item.cropRecord, 'Ramesh Kumar Farm · ' + item.zonePlot);
+  }
+
+  openBreakdownCropDetail(row: CropRecord): void {
+    const stageMatch = /Stage\s+(\d+)\s+of\s+7/i.exec(row.growthStage);
+    const stageNum = Number.parseInt(stageMatch?.[1] ?? '5', 10);
+    const recordId = `CR-2026-00${String(16 + row.id).padStart(2, '0')}`;
+    this.activeCropDetail.set({
+      cropRecord: recordId,
+      farmerFarm: `FMR-00${123 + row.id} · ${row.farmName.replace(' Farm', '')}`,
+      category: 'Horticultural – Vegetables',
+      zonePlot: `${row.zone} · ${row.plotNo}`,
+      plantingDate: row.plantingDate,
+      expectedHarvest: row.expectedHarvest,
+      currentStage: row.growthStage,
+      stageNum: Number.isFinite(stageNum) ? stageNum : 5,
+      lastUpdated: `${row.plantingDate}, 08:00 · Farmer entry`,
+    });
+    this.openCropDetail(`${row.crop} · ${recordId}`, `${row.farmName} · ${row.zone}, ${row.plotNo}`);
+  }
+
+  openEditFarmerCrop(item: FarmerCropItem): void {
+    this.openFarmerCropMenuId.set(null);
+    this.cropEditDraft = {
+      crop: item.crop,
+      category: item.category,
+      zonePlot: item.zonePlot,
+      plantingDate: item.plantingDate,
+      expectedHarvest: item.expectedHarvest,
+      status: item.status,
+    };
+    this.editingFarmerCrop.set(item);
+  }
+
+  saveEditedFarmerCrop(): void {
+    const target = this.editingFarmerCrop();
+    if (!target) return;
+    this.farmerCropList.update((items) =>
+      items.map((item) =>
+        item.cropRecord === target.cropRecord ? { ...item, ...this.cropEditDraft } : item,
+      ),
+    );
+    this.editingFarmerCrop.set(null);
+  }
+
+  openUpdateGrowthStage(item: FarmerCropItem): void {
+    this.openFarmerCropMenuId.set(null);
+    this.selectedStageDraft = item.currentStage;
+    this.updatingStageCrop.set(item);
+  }
+
+  saveGrowthStageUpdate(): void {
+    const target = this.updatingStageCrop();
+    if (!target) return;
+    const matched = this.growthStageOptions.find((st) => st.label === this.selectedStageDraft);
+    const nextStatus = matched ? matched.status : target.status;
+    this.farmerCropList.update((items) =>
+      items.map((item) =>
+        item.cropRecord === target.cropRecord
+          ? { ...item, currentStage: this.selectedStageDraft, status: nextStatus }
+          : item,
+      ),
+    );
+    this.updatingStageCrop.set(null);
+  }
 
   readonly cropRecords: CropRecord[] = [
     {
@@ -5548,12 +9082,62 @@ export class ListingsQueueComponent implements OnInit {
         if (params['subtab'] === 'diary_activity' || params['subtab'] === 'platform_events' || params['subtab'] === 'crop_types') {
           this.cropDataTab.set(params['subtab']);
         }
+      } else if (params['view'] === 'crop_type_detail') {
+        this.currentView.set('crop_type_detail');
+        if (!this.viewingCrop() && this.cropTypesList.length > 0) {
+          this.viewingCrop.set(this.cropTypesList[0] ?? null);
+        }
       } else if (params['view'] === 'crop_compare') {
         this.currentView.set('crop_compare');
       } else if (params['view'] === 'add_activity_category') {
         this.currentView.set('add_activity_category');
       } else if (params['view'] === 'create_event') {
         this.currentView.set('create_event');
+      } else if (params['view'] === 'view_diary_activity') {
+        this.currentView.set('view_diary_activity');
+        const codeParam = params['code'];
+        if (codeParam) {
+          const matched = this.diaryActivities.find((d) => d.activityCode === codeParam);
+          if (matched) this.viewingDiaryActivity.set(matched);
+        }
+        if (!this.viewingDiaryActivity() && this.diaryActivities.length > 0) {
+          this.viewingDiaryActivity.set(this.diaryActivities[0] ?? null);
+        }
+      } else if (params['view'] === 'edit_diary_activity') {
+        this.currentView.set('edit_diary_activity');
+        const codeParam = params['code'] || params['edit'];
+        if (codeParam && this.editingDiaryCode() !== codeParam) {
+          const matched = this.diaryActivities.find((d) => d.activityCode === codeParam);
+          if (matched) {
+            this.editingDiaryCode.set(matched.activityCode);
+            this.editDiaryDraft = {
+              activityCode: matched.activityCode,
+              categoryName: matched.categoryName,
+              description: matched.description && matched.description !== '—' ? matched.description : '',
+              status: matched.status,
+              subActivities: this.getSubActivitiesFor(matched).map((s) => ({ ...s })),
+            };
+          }
+        }
+      } else if (params['view'] === 'view_platform_event') {
+        this.currentView.set('view_platform_event');
+        const eventIdParam = params['eventId'];
+        if (eventIdParam) {
+          const matched = this.platformEvents.find((p) => p.eventId === eventIdParam);
+          if (matched) this.viewingPlatformEvent.set(matched);
+        }
+        if (!this.viewingPlatformEvent() && this.platformEvents.length > 0) {
+          this.viewingPlatformEvent.set(this.platformEvents[0] ?? null);
+        }
+      } else if (params['view'] === 'edit_platform_event') {
+        this.currentView.set('edit_platform_event');
+        const eventIdParam = params['eventId'] || params['edit'];
+        if (eventIdParam && this.editingEventId() !== eventIdParam) {
+          const matched = this.platformEvents.find((p) => p.eventId === eventIdParam);
+          if (matched) {
+            this.populateEditEventDraft(matched);
+          }
+        }
       } else if (params['view'] === 'product_listings') {
         this.currentView.set('product_listings');
       } else if (params['view'] === 'listing_farmer_detail') {
@@ -5565,16 +9149,113 @@ export class ListingsQueueComponent implements OnInit {
       if (params['tab']) {
         this.activeCropTab.set(params['tab'] as CropDetailTab);
       }
+      const originParam = params['origin'] as ProduceViewMode | undefined;
+      if (originParam === 'breakdown' || originParam === 'forecast_insights' || originParam === 'crop_compare' || originParam === 'calendar') {
+        this.cropDetailOrigin.set(originParam);
+      }
     });
   }
 
+  readonly cropDetailOrigin = signal<ProduceViewMode>('calendar');
+  readonly viewingDiaryActivity = signal<DiaryActivityItem | null>(null);
+  readonly viewingPlatformEvent = signal<PlatformEventItem | null>(null);
+  readonly editingDiaryCode = signal<string | null>(null);
+  readonly editingEventId = signal<string | null>(null);
+  readonly diaryFormOrigin = signal<'crop_data' | 'view_diary_activity'>('crop_data');
+  readonly eventFormOrigin = signal<'crop_data' | 'view_platform_event'>('crop_data');
+
+  eventTypeOptions = ['Training', 'Certification Camp', 'Workshop', 'Market Linkage'];
+
+  editDiaryDraft: {
+    activityCode: string;
+    categoryName: string;
+    description: string;
+    status: 'Active' | 'Retired';
+    subActivities: DiarySubActivityItem[];
+  } = {
+      activityCode: 'DA01',
+      categoryName: 'Land Prep',
+      description: 'Land preparation activities before sowing.',
+      status: 'Active',
+      subActivities: [],
+    };
+
+  editEventDraft: {
+    title: string;
+    type: string;
+    description: string;
+    location: string;
+    registrationLink: string;
+    startDate: string;
+    endDate: string;
+    startTime: string;
+    endTime: string;
+    targetAudience: string;
+    status: 'Draft' | 'Published' | 'Upcoming';
+    confirmed: boolean;
+    hasBanner: boolean;
+    bannerDataUrl: string;
+  } = {
+      title: 'Organic Certification Camp',
+      type: 'Training',
+      description: 'Training session on organic certification standards, documentation, and compliance requirements for farmers.',
+      location: 'TOHFA Training Centre, Ooty',
+      registrationLink: 'https://tohfa.org/events/organic-certification-camp',
+      startDate: '2026-11-09',
+      endDate: '2026-11-09',
+      startTime: '10:00',
+      endTime: '16:00',
+      targetAudience: 'All Farmers',
+      status: 'Published',
+      confirmed: true,
+      hasBanner: true,
+      bannerDataUrl: '',
+    };
+
   setProduceView(view: ProduceViewMode, extraParams?: Record<string, string>): void {
     this.currentView.set(view);
+    if (view === 'calendar') {
+      this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: {},
+      });
+      return;
+    }
     const queryParams: Record<string, string> = { view, ...extraParams };
     this.router.navigate([], {
       relativeTo: this.route,
       queryParams,
-      queryParamsHandling: 'merge',
+    });
+  }
+
+  cropDetailBackLabel(): string {
+    const origin = this.cropDetailOrigin();
+    if (origin === 'breakdown') return 'Back to Breakdown';
+    if (origin === 'forecast_insights') return 'Back to Forecast';
+    if (origin === 'crop_compare') return 'Back to Crop Compare';
+    return 'Back to Produce & Crops';
+  }
+
+  goBackFromCropDetail(): void {
+    const origin = this.cropDetailOrigin();
+    if (origin === 'forecast_insights') {
+      this.setProduceView('forecast_insights', { subtab: this.forecastSubTab() });
+      return;
+    }
+    this.setProduceView(origin === 'crop_detail' ? 'calendar' : origin);
+  }
+
+  openProductListings(): void {
+    this.setProduceView('product_listings');
+  }
+
+  filteredCropRecords(): readonly CropRecord[] {
+    const zone = this.breakdownZoneFilter();
+    const status = this.breakdownStatusFilter();
+    return this.cropRecords.filter((row) => {
+      if (zone !== 'All' && row.zone !== zone) return false;
+      if (status !== 'All' && row.status !== status) return false;
+      return true;
     });
   }
 
@@ -5592,10 +9273,11 @@ export class ListingsQueueComponent implements OnInit {
   }
 
   openCropHistory(): void {
+    this.cropDetailOrigin.set('calendar');
     this.activeCropTitle.set('Tomato · CR-2025-0001');
     this.activeCropSubtitle.set('Ramesh Kumar Farm · Coonoor, plot 1');
     this.activeCropTab.set('Crop history');
-    this.setProduceView('crop_detail', { tab: 'Crop history' });
+    this.setProduceView('crop_detail', { tab: 'Crop history', origin: 'calendar' });
   }
 
   openCropData(): void {
@@ -5606,11 +9288,41 @@ export class ListingsQueueComponent implements OnInit {
     this.setProduceView('crop_compare');
   }
 
+  openFarmerProfile(): void {
+    this.router.navigate(['/farmers', 'FMR-00124']);
+  }
+
   openCropDetail(title: string, subtitle: string): void {
+    const matched = this.farmerCropList().find((item) => title.includes(item.cropRecord));
+    if (matched) {
+      const stageNum = Number.parseInt(/\((\d+)\s+of\s+7\)/.exec(matched.currentStage)?.[1] ?? '7', 10);
+      this.activeCropDetail.set({
+        cropRecord: matched.cropRecord,
+        farmerFarm: 'FMR-00124 · Ramesh Kumar',
+        category: matched.category,
+        zonePlot: matched.zonePlot,
+        plantingDate: matched.plantingDate,
+        expectedHarvest: matched.expectedHarvest,
+        currentStage: matched.currentStage,
+        stageNum: Number.isFinite(stageNum) ? stageNum : 7,
+        lastUpdated: `${matched.plantingDate}, 08:00 · Farmer entry`,
+      });
+    }
+    const current = this.currentView();
+    const origin: ProduceViewMode =
+      current === 'breakdown' || current === 'forecast_insights' || current === 'crop_compare'
+        ? current
+        : current === 'crop_detail'
+          ? this.cropDetailOrigin()
+          : 'calendar';
+    this.cropDetailOrigin.set(origin);
     this.activeCropTitle.set(title);
     this.activeCropSubtitle.set(subtitle);
     this.activeCropTab.set('Overview');
-    this.setProduceView('crop_detail');
+    this.setProduceView('crop_detail', { origin });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
   }
 
   filteredCropTypes(): CropTypeItem[] {
@@ -5627,12 +9339,86 @@ export class ListingsQueueComponent implements OnInit {
     });
   }
 
+  filteredDiaryActivities(): DiaryActivityItem[] {
+    const query = this.searchQuery.trim().toLowerCase();
+    if (!query) return this.diaryActivities;
+    return this.diaryActivities.filter(
+      (item) =>
+        item.activityCode.toLowerCase().includes(query) ||
+        item.categoryName.toLowerCase().includes(query) ||
+        item.description.toLowerCase().includes(query),
+    );
+  }
+
+  filteredPlatformEvents(): PlatformEventItem[] {
+    const query = this.searchQuery.trim().toLowerCase();
+    if (!query) return this.platformEvents;
+    return this.platformEvents.filter(
+      (ev) =>
+        ev.eventId.toLowerCase().includes(query) ||
+        ev.eventTitle.toLowerCase().includes(query) ||
+        ev.eventType.toLowerCase().includes(query),
+    );
+  }
+
+  openCropTypeDetail(crop: CropTypeItem): void {
+    this.viewingCrop.set(crop);
+    this.setProduceView('crop_type_detail');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  toggleDiaryActivityStatus(item: DiaryActivityItem): void {
+    const idx = this.diaryActivities.findIndex((d) => d.activityCode === item.activityCode);
+    const target = idx !== -1 ? this.diaryActivities[idx] : undefined;
+    if (target) {
+      target.status = target.status === 'Active' ? 'Retired' : 'Active';
+      target.lastUpdated = 'Just now';
+    }
+  }
+
+  removePlatformEvent(ev: PlatformEventItem): void {
+    const idx = this.platformEvents.findIndex((p) => p.eventId === ev.eventId);
+    if (idx !== -1) {
+      this.platformEvents.splice(idx, 1);
+    }
+  }
+
+  triggerDocUpload(label: string): void {
+    alert(`Ready to upload replacement for ${label}`);
+  }
+
   activeCropCount(): number {
     return this.cropTypesList.filter((c) => c.status === 'Active').length;
   }
 
   inactiveCropCount(): number {
     return this.cropTypesList.filter((c) => c.status === 'Inactive').length;
+  }
+
+  activeDiaryCount(): number {
+    return this.diaryActivities.filter((d) => d.status === 'Active').length;
+  }
+
+  totalSubActivitiesCount(): number {
+    return this.diaryActivities.reduce((sum, d) => sum + d.subActivityCount, 0);
+  }
+
+  retiredDiaryCount(): number {
+    return this.diaryActivities.filter((d) => d.status === 'Retired').length;
+  }
+
+  upcomingEventsCount(): number {
+    return this.platformEvents.filter((e) => e.status === 'Upcoming').length;
+  }
+
+  publishedEventsCount(): number {
+    return this.platformEvents.filter((e) => e.status === 'Published').length;
+  }
+
+  draftEventsCount(): number {
+    return this.platformEvents.filter((e) => e.status === 'Draft').length;
   }
 
   selectedCompareCount(): number {
@@ -5646,12 +9432,438 @@ export class ListingsQueueComponent implements OnInit {
     }
   }
 
-  saveActivity(): void {
+  filteredCropCompareList(): CropCompareItem[] {
+    const query = this.searchQuery.trim().toLowerCase();
+    if (!query) return this.cropCompareList;
+    return this.cropCompareList.filter(
+      (item) =>
+        item.cropSeason.toLowerCase().includes(query) ||
+        item.cropRecordId.toLowerCase().includes(query) ||
+        item.farmerIdName.toLowerCase().includes(query) ||
+        item.zone.toLowerCase().includes(query),
+    );
+  }
+
+  exportCompareCsv(): void {
+    const c0 = this.getCompareItem(0);
+    const c1 = this.getCompareItem(1);
+    const rows = [
+      ['Field', c0?.cropRecordId ?? 'CR-2026-0040', c1?.cropRecordId ?? 'CR-2026-0031'],
+      ['Crop', this.compareCropName(0, 'Potato'), this.compareCropName(1, 'Cabbage')],
+      ['Season', this.compareCropSeason(0, 'Winter 2026'), this.compareCropSeason(1, 'Winter 2026')],
+      ['Zone / Plot', `${c0?.zone ?? 'Kotagiri'} · ${c0?.plotId ?? 'PLT-00221-2'}`, `${c1?.zone ?? 'Gudalur'} · ${c1?.plotId ?? 'PLT-00127-2'}`],
+      ['Quantity', c0?.recordedQuantity ?? '5,225 KG', c1?.recordedQuantity ?? '5,700 KG'],
+      ['Yield', c0?.yieldPerAcre ?? '5,225 KG/acre', c1?.yieldPerAcre ?? '5,700 KG/acre'],
+      ['Planting to Harvest', `${c0?.cycleDays ?? 103} days`, `${c1?.cycleDays ?? 88} days`],
+    ];
+    const csv = rows.map((r) => r.map((v) => `"${String(v).replace(/"/g, '""')}"`).join(',')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'crop-compare-cycles.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  getSubActivitiesFor(act: DiaryActivityItem): DiarySubActivityItem[] {
+    if (act.subActivities && act.subActivities.length > 0) {
+      return act.subActivities;
+    }
+    return Array.from({ length: act.subActivityCount || 1 }, (_, i) => ({
+      code: `${act.activityCode}-${i + 1}`,
+      name: `${act.categoryName} Step ${i + 1}`,
+      description: `Standard field operation ${i + 1} for ${act.categoryName.toLowerCase()}.`,
+      status: act.status,
+    }));
+  }
+
+  openViewDiaryActivity(item: DiaryActivityItem): void {
+    this.viewingDiaryActivity.set(item);
+    this.setProduceView('view_diary_activity', { code: item.activityCode });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  openAddDiaryActivity(): void {
+    this.editingDiaryCode.set(null);
+    this.diaryFormOrigin.set('crop_data');
+    this.newActivity = {
+      activityType: '',
+      category: '',
+      activityCrop: '',
+      method: '',
+      description: '',
+      subActivities: [],
+    };
+    this.setProduceView('add_activity_category');
+  }
+
+  openEditDiaryActivity(item: DiaryActivityItem, origin: 'crop_data' | 'view_diary_activity' = 'crop_data'): void {
+    this.editingDiaryCode.set(item.activityCode);
+    this.diaryFormOrigin.set(origin);
+    this.editDiaryDraft = {
+      activityCode: item.activityCode,
+      categoryName: item.categoryName,
+      description: item.description && item.description !== '—' ? item.description : '',
+      status: item.status,
+      subActivities: this.getSubActivitiesFor(item).map((s) => ({ ...s })),
+    };
+    this.setProduceView('edit_diary_activity', { code: item.activityCode });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  addEditSubActivityRow(): void {
+    const nextNum = this.editDiaryDraft.subActivities.length + 1;
+    const baseCode = this.editDiaryDraft.activityCode.trim() || 'DA';
+    this.editDiaryDraft.subActivities.push({
+      code: `${baseCode}-${nextNum}`,
+      name: '',
+      description: '',
+      status: 'Active',
+    });
+  }
+
+  removeEditSubActivityRow(index: number): void {
+    this.editDiaryDraft.subActivities.splice(index, 1);
+  }
+
+  switchEditDiaryToView(): void {
+    const code = this.editingDiaryCode();
+    const target = this.diaryActivities.find((d) => d.activityCode === code) ?? this.viewingDiaryActivity();
+    if (target) {
+      this.openViewDiaryActivity(target);
+    }
+  }
+
+  cancelEditDiaryActivity(): void {
+    const activeDiary = this.viewingDiaryActivity();
+    if (this.diaryFormOrigin() === 'view_diary_activity' && activeDiary) {
+      this.setProduceView('view_diary_activity', { code: activeDiary.activityCode });
+      return;
+    }
     this.cropDataTab.set('diary_activity');
     this.setProduceView('crop_data', { subtab: 'diary_activity' });
   }
 
+  saveEditDiaryActivity(): void {
+    const originalCode = this.editingDiaryCode();
+    const target = this.diaryActivities.find((d) => d.activityCode === originalCode);
+    if (target) {
+      target.activityCode = this.editDiaryDraft.activityCode.trim() || target.activityCode;
+      target.categoryName = this.editDiaryDraft.categoryName.trim() || target.categoryName;
+      target.description = this.editDiaryDraft.description.trim() || target.description;
+      target.status = this.editDiaryDraft.status;
+      target.subActivities = this.editDiaryDraft.subActivities
+        .filter((s) => s.code.trim() || s.name.trim())
+        .map((s) => ({
+          code: s.code.trim() || `${target.activityCode}-1`,
+          name: s.name.trim() || 'Untitled Sub-Activity',
+          description: s.description.trim() || '—',
+          status: s.status,
+        }));
+      target.subActivityCount = Math.max(1, target.subActivities.length);
+      target.lastUpdated = 'Just now';
+      this.viewingDiaryActivity.set({ ...target });
+      this.editingDiaryCode.set(null);
+      if (this.diaryFormOrigin() === 'view_diary_activity') {
+        this.setProduceView('view_diary_activity', { code: target.activityCode });
+        return;
+      }
+    }
+    this.cropDataTab.set('diary_activity');
+    this.setProduceView('crop_data', { subtab: 'diary_activity' });
+  }
+
+  removeSubActivity(index: number): void {
+    this.newActivity.subActivities.splice(index, 1);
+  }
+
+  cancelActivityForm(): void {
+    const activeDiary = this.viewingDiaryActivity();
+    if (this.diaryFormOrigin() === 'view_diary_activity' && activeDiary) {
+      this.setProduceView('view_diary_activity', { code: activeDiary.activityCode });
+      return;
+    }
+    this.cropDataTab.set('diary_activity');
+    this.setProduceView('crop_data', { subtab: 'diary_activity' });
+  }
+
+  saveActivity(): void {
+    const editCode = this.editingDiaryCode();
+    const typedName = this.newActivity.activityType.trim();
+    if (editCode) {
+      const target = this.diaryActivities.find((d) => d.activityCode === editCode);
+      if (target) {
+        target.categoryName = typedName || target.categoryName;
+        target.description = this.newActivity.description.trim() || target.description;
+        target.subActivities = this.newActivity.subActivities.map((name, i) => ({
+          code: `${target.activityCode}-${i + 1}`,
+          name,
+          description: `${name} field operation for ${target.categoryName}.`,
+          status: target.status,
+        }));
+        target.subActivityCount = Math.max(1, target.subActivities.length || target.subActivityCount);
+        target.lastUpdated = 'Just now';
+        if (this.viewingDiaryActivity()?.activityCode === editCode) {
+          this.viewingDiaryActivity.set({ ...target });
+        }
+      }
+      this.editingDiaryCode.set(null);
+      const activeDiary = this.viewingDiaryActivity();
+      if (this.diaryFormOrigin() === 'view_diary_activity' && activeDiary) {
+        this.setProduceView('view_diary_activity', { code: activeDiary.activityCode });
+        return;
+      }
+    } else if (typedName) {
+      const nextIdx = this.diaryActivities.length + 1;
+      const code = `DA0${nextIdx}`;
+      this.diaryActivities.unshift({
+        id: nextIdx,
+        activityCode: code,
+        categoryName: typedName,
+        subActivityCount: Math.max(1, this.newActivity.subActivities.length),
+        description: this.newActivity.description.trim() || '—',
+        status: 'Active',
+        createdBy: 'Demo Super Admin',
+        lastUpdated: 'Just now',
+        subActivities: this.newActivity.subActivities.map((name, i) => ({
+          code: `${code}-${i + 1}`,
+          name,
+          description: `${name} field operation for ${typedName}.`,
+          status: 'Active',
+        })),
+      });
+    }
+    this.cropDataTab.set('diary_activity');
+    this.setProduceView('crop_data', { subtab: 'diary_activity' });
+  }
+
+  openViewPlatformEvent(ev: PlatformEventItem): void {
+    this.viewingPlatformEvent.set(ev);
+    this.setProduceView('view_platform_event', { eventId: ev.eventId });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  openCreateEvent(): void {
+    this.editingEventId.set(null);
+    this.eventFormOrigin.set('crop_data');
+    this.newEvent = {
+      title: '',
+      type: '',
+      bannerUrl: '',
+      description: '',
+      location: '',
+      registrationLink: '',
+      startDate: '2026-10-28',
+      endDate: '2026-10-28',
+      startTime: '',
+      endTime: '',
+      targetAudience: 'All Farmers',
+      confirmed: false,
+    };
+    this.setProduceView('create_event');
+  }
+
+  private populateEditEventDraft(ev: PlatformEventItem): void {
+    this.editingEventId.set(ev.eventId);
+    if (ev.eventType && !this.eventTypeOptions.includes(ev.eventType)) {
+      this.eventTypeOptions = [...this.eventTypeOptions, ev.eventType];
+    }
+    const slug = ev.eventTitle.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    this.editEventDraft = {
+      title: ev.eventTitle,
+      type: ev.eventType || 'Training',
+      description: ev.description || `Training session on ${ev.eventTitle.toLowerCase()} for farmers.`,
+      location: ev.venue || 'TOHFA Training Centre, Ooty',
+      registrationLink: `https://tohfa.org/events/${slug || 'event'}`,
+      startDate: '2026-11-09',
+      endDate: '2026-11-09',
+      startTime: '10:00',
+      endTime: '16:00',
+      targetAudience: ev.targetAudience,
+      status: ev.status,
+      confirmed: ev.status === 'Published',
+      hasBanner: true,
+      bannerDataUrl: '',
+    };
+  }
+
+  editPlatformEvent(ev: PlatformEventItem, origin: 'crop_data' | 'view_platform_event' = 'crop_data'): void {
+    this.eventFormOrigin.set(origin);
+    this.populateEditEventDraft(ev);
+    this.setProduceView('edit_platform_event', { eventId: ev.eventId });
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  addEventTypeOption(): void {
+    const name = prompt('Enter new event type:', 'Field Demonstration');
+    const cleaned = name?.trim();
+    if (cleaned) {
+      if (!this.eventTypeOptions.includes(cleaned)) {
+        this.eventTypeOptions = [...this.eventTypeOptions, cleaned];
+      }
+      this.editEventDraft.type = cleaned;
+    }
+  }
+
+  onEditBannerSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        this.editEventDraft.bannerDataUrl = reader.result;
+        this.editEventDraft.hasBanner = true;
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  switchEditEventToView(): void {
+    const id = this.editingEventId();
+    const target = this.platformEvents.find((p) => p.eventId === id) ?? this.viewingPlatformEvent();
+    if (target) {
+      this.openViewPlatformEvent(target);
+    }
+  }
+
+  cancelEditPlatformEvent(): void {
+    const activeEvent = this.viewingPlatformEvent();
+    if (this.eventFormOrigin() === 'view_platform_event' && activeEvent) {
+      this.setProduceView('view_platform_event', { eventId: activeEvent.eventId });
+      return;
+    }
+    this.cropDataTab.set('platform_events');
+    this.setProduceView('crop_data', { subtab: 'platform_events' });
+  }
+
+  saveEditedPlatformEvent(): void {
+    const originalId = this.editingEventId();
+    const target = this.platformEvents.find((p) => p.eventId === originalId);
+    if (target) {
+      target.eventTitle = this.editEventDraft.title.trim() || target.eventTitle;
+      target.eventType = this.editEventDraft.type.trim() || target.eventType;
+      const desc = this.editEventDraft.description.trim();
+      if (desc) {
+        target.description = desc;
+      }
+      const venue = this.editEventDraft.location.trim();
+      if (venue) {
+        target.venue = venue;
+      }
+      target.start = `${this.editEventDraft.startDate || '2026-11-09'}, ${this.editEventDraft.startTime || '10:00'}`;
+      target.end = `${this.editEventDraft.endDate || '2026-11-09'}, ${this.editEventDraft.endTime || '16:00'}`;
+      target.targetAudience = this.editEventDraft.targetAudience || target.targetAudience;
+      target.status = this.editEventDraft.confirmed ? 'Published' : 'Draft';
+      target.lastUpdated = 'Just now';
+      this.viewingPlatformEvent.set({ ...target });
+      this.editingEventId.set(null);
+      if (this.eventFormOrigin() === 'view_platform_event') {
+        this.setProduceView('view_platform_event', { eventId: target.eventId });
+        return;
+      }
+    }
+    this.cropDataTab.set('platform_events');
+    this.setProduceView('crop_data', { subtab: 'platform_events' });
+  }
+
+  cancelEventForm(): void {
+    const activeEvent = this.viewingPlatformEvent();
+    if (this.eventFormOrigin() === 'view_platform_event' && activeEvent) {
+      this.setProduceView('view_platform_event', { eventId: activeEvent.eventId });
+      return;
+    }
+    this.cropDataTab.set('platform_events');
+    this.setProduceView('crop_data', { subtab: 'platform_events' });
+  }
+
+  removePlatformEventAndBack(ev: PlatformEventItem): void {
+    this.removePlatformEvent(ev);
+    this.viewingPlatformEvent.set(null);
+    this.cropDataTab.set('platform_events');
+    this.setProduceView('crop_data', { subtab: 'platform_events' });
+  }
+
+  addCustomEventType(): void {
+    const typed = this.newEvent.type.trim();
+    if (typed && !this.customEventTypes.includes(typed)) {
+      this.customEventTypes = [...this.customEventTypes, typed];
+    }
+  }
+
+  onEventBannerSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (file) {
+      this.newEvent.bannerUrl = file.name;
+    }
+  }
+
   saveEvent(): void {
+    const title = this.newEvent.title.trim();
+    const editId = this.editingEventId();
+    if (editId) {
+      const target = this.platformEvents.find((p) => p.eventId === editId);
+      if (target) {
+        target.eventTitle = title || target.eventTitle;
+        target.eventType = this.newEvent.type.trim() || target.eventType;
+        const desc = this.newEvent.description.trim();
+        if (desc) {
+          target.description = desc;
+        }
+        const venue = this.newEvent.location.trim();
+        if (venue) {
+          target.venue = venue;
+        }
+        target.start = `${this.newEvent.startDate || '2026-11-27'}, ${this.newEvent.startTime || '10:00'}`;
+        target.end = `${this.newEvent.endDate || '2026-11-27'}, ${this.newEvent.endTime || '13:00'}`;
+        target.targetAudience = this.newEvent.targetAudience || target.targetAudience;
+        target.status = this.newEvent.confirmed ? 'Published' : 'Draft';
+        target.lastUpdated = 'Just now';
+        if (this.viewingPlatformEvent()?.eventId === editId) {
+          this.viewingPlatformEvent.set({ ...target });
+        }
+      }
+      this.editingEventId.set(null);
+      const activeEvent = this.viewingPlatformEvent();
+      if (this.eventFormOrigin() === 'view_platform_event' && activeEvent) {
+        this.setProduceView('view_platform_event', { eventId: activeEvent.eventId });
+        return;
+      }
+    } else if (title) {
+      const nextId = this.platformEvents.length + 1;
+      this.platformEvents.unshift({
+        id: nextId,
+        eventId: `EVT-00${nextId + 1}`,
+        eventTitle: title,
+        eventType: this.newEvent.type.trim() || 'Training',
+        start: `${this.newEvent.startDate || '2026-10-28'}, ${this.newEvent.startTime || '10:00'}`,
+        end: `${this.newEvent.endDate || '2026-10-28'}, ${this.newEvent.endTime || '13:00'}`,
+        targetAudience: this.newEvent.targetAudience || 'All Farmers',
+        status: this.newEvent.confirmed ? 'Published' : 'Draft',
+        createdBy: 'Demo Super Admin',
+        lastUpdated: 'Just now',
+        description: this.newEvent.description.trim() || `Training event on ${title.toLowerCase()}.`,
+        venue: this.newEvent.location.trim() || 'Coonoor Training Center',
+        mode: 'Offline',
+        capacity: 100,
+        resources: 'Training materials, handouts',
+        registrations: 0,
+        attended: 0,
+        notAttended: 0,
+        selectedZones: ['All Zones'],
+        targetAudienceSummary: this.newEvent.targetAudience || 'All Farmers',
+      });
+    }
     this.cropDataTab.set('platform_events');
     this.setProduceView('crop_data', { subtab: 'platform_events' });
   }
@@ -5662,6 +9874,7 @@ export class ListingsQueueComponent implements OnInit {
     this.listingProductFilter = 'All';
     this.listingGradeFilter = 'All';
     this.listingStatusFilter = 'All';
+    this.listingPage.set(1);
   }
 
   filteredProductListings() {
@@ -5680,17 +9893,82 @@ export class ListingsQueueComponent implements OnInit {
     });
   }
 
-  openFarmerProduceList(listing: any): void {
-    this.currentView.set('listing_farmer_detail');
+  listingTotalPages(): number {
+    return Math.max(1, Math.ceil(this.filteredProductListings().length / this.listingPageSize));
   }
 
-  reviewFarmerProduce(item: any): void {
-    alert(`Reviewing produce: ${item.produce} (${item.quantity}). Verified and ready for approval.`);
+  listingPageNumbers(): number[] {
+    return Array.from({ length: this.listingTotalPages() }, (_, i) => i + 1);
+  }
+
+  setListingPage(page: number): void {
+    const clamped = Math.max(1, Math.min(page, this.listingTotalPages()));
+    this.listingPage.set(clamped);
+  }
+
+  paginatedProductListings() {
+    const total = this.filteredProductListings();
+    const page = Math.min(this.listingPage(), Math.max(1, Math.ceil(total.length / this.listingPageSize)));
+    const startIdx = (page - 1) * this.listingPageSize;
+    return total.slice(startIdx, startIdx + this.listingPageSize);
+  }
+
+  listingRangeStart(): number {
+    const total = this.filteredProductListings().length;
+    if (total === 0) return 0;
+    const page = Math.min(this.listingPage(), this.listingTotalPages());
+    return (page - 1) * this.listingPageSize + 1;
+  }
+
+  listingRangeEnd(): number {
+    const total = this.filteredProductListings().length;
+    if (total === 0) return 0;
+    const page = Math.min(this.listingPage(), this.listingTotalPages());
+    return Math.min(page * this.listingPageSize, total);
+  }
+
+  exportProductListingsCsv(): void {
+    const header = ['#', 'Listing ID', 'Farmer', 'Product', 'Grade', 'Quantity', 'Price/KG', 'Submitted', 'Status'];
+    const lines = this.filteredProductListings().map((i) =>
+      [i.id, i.listingId, i.farmer, i.product, i.grade, i.quantity, i.pricePerKg, i.submitted, i.status]
+        .map((c) => `"${String(c).replace(/"/g, '""')}"`)
+        .join(','),
+    );
+    const blob = new Blob([[header.join(','), ...lines].join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'product-listings.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  openFarmerProduceList(listing?: { farmer?: string; farmerId?: string; zone?: string }): void {
+    if (listing?.farmer) {
+      const displayName = listing.farmer === 'Ramesh' ? 'Ramesh Kumar' : listing.farmer;
+      this.activeListingFarmer.set({
+        farmTitle: `${displayName} Farm`,
+        farmerName: displayName,
+        farmerId: listing.farmerId || 'FR-00241',
+        zone: listing.zone || 'Coonoor',
+        method: 'Organic',
+      });
+    }
+    this.setProduceView('listing_farmer_detail');
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  }
+
+  reviewFarmerProduce(item: { produce: string; quantity: string; status?: string }): void {
+    item.status = 'Approved';
   }
 
   approveAllFarmerProduce(): void {
-    alert('All produce items for Ramesh Kumar Farm have been verified and approved!');
-    this.currentView.set('product_listings');
+    for (const item of this.farmerProduceItems) {
+      item.status = 'Approved';
+    }
+    this.setProduceView('product_listings');
   }
 
   selectedCompareItems(): CropCompareItem[] {
@@ -5770,12 +10048,13 @@ export class ListingsQueueComponent implements OnInit {
   saveEditedCropType(): void {
     const edited = this.editingCrop();
     if (!edited) return;
+    const updated = { ...edited, lastUpdated: 'Just now' };
     const idx = this.cropTypesList.findIndex((c) => c.cropId === edited.cropId);
     if (idx !== -1 && this.cropTypesList[idx]) {
-      this.cropTypesList[idx] = {
-        ...edited,
-        lastUpdated: 'Just now',
-      };
+      this.cropTypesList[idx] = updated;
+    }
+    if (this.viewingCrop()?.cropId === edited.cropId) {
+      this.viewingCrop.set(updated);
     }
     this.showEditCropModal.set(false);
   }

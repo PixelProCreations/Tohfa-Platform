@@ -2,14 +2,15 @@
   display: block;
   font-family: inherit;
   color: var(--tohfa-ink, #1D2420);
-  background: var(--tohfa-sand, #FAF8F5);
+  background: transparent;
   min-height: 100%;
 }
 
 .inputs-pest-container {
-  padding: 24px 32px 48px;
-  max-width: 1380px;
-  margin: 0 auto;
+  padding: 0 0 24px 0;
+  width: 100%;
+  max-width: 100%;
+  box-sizing: border-box;
 }
 
 /* Toast */
@@ -36,20 +37,21 @@
 
   .header-left {
     display: flex;
-    flex-direction: column;
-    gap: 4px;
+    flex-direction: row;
+    align-items: center;
+    gap: 14px;
   }
 
   .header-icon-box {
-    width: 36px;
-    height: 36px;
-    background: #FAF2EB;
-    border-radius: 8px;
+    width: 42px;
+    height: 42px;
+    background: #FBEEDE;
+    border-radius: 10px;
     display: flex;
     align-items: center;
     justify-content: center;
     color: var(--tohfa-amber, #E48932);
-    margin-right: 12px;
+    flex-shrink: 0;
   }
 
   .page-title {
@@ -68,7 +70,7 @@
 }
 
 .btn-back-link {
-  background: none;
+  background: transparent;
   border: none;
   font-size: 11.5px;
   font-weight: 700;
@@ -81,6 +83,7 @@
   gap: 4px;
 
   &:hover {
+    background: transparent;
     text-decoration: underline;
   }
 }
@@ -246,38 +249,49 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   margin-bottom: 14px;
 
   .card-title-group {
     display: flex;
     align-items: center;
     gap: 8px;
+    min-width: 0;
 
     h3 {
       font-size: 13.5px;
       font-weight: 800;
       color: var(--tohfa-ink, #1D2420);
       margin: 0;
+      white-space: nowrap;
     }
 
     svg {
       color: var(--tohfa-slate, #5C6B63);
+      flex-shrink: 0;
     }
   }
 
   .btn-card-action {
-    background: none;
+    width: auto;
+    margin-top: 0;
+    height: auto;
+    background: transparent;
     border: none;
     font-size: 11.5px;
     font-weight: 700;
-    color: var(--tohfa-amber, #E48932);
+    color: #C96D1F;
     cursor: pointer;
     display: inline-flex;
     align-items: center;
     gap: 4px;
     padding: 0;
+    flex-shrink: 0;
+    white-space: nowrap;
 
     &:hover {
+      background: transparent;
+      color: #8A4E15;
       text-decoration: underline;
     }
   }
@@ -296,7 +310,7 @@
 
   thead tr {
     border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
-    background: #FAF9F6;
+    background: #FDF3EB;
   }
 
   th {
@@ -369,18 +383,20 @@
 
 /* Action Buttons */
 .btn-action-view {
-  background: none;
+  background: transparent;
   border: none;
   font-size: 11.5px;
   font-weight: 700;
-  color: var(--tohfa-ink, #1D2420);
+  color: #C96D1F;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
+  padding: 4px 6px;
 
   &:hover {
-    color: var(--tohfa-amber, #E48932);
+    background: transparent;
+    color: #8A4E15;
   }
 }
 
@@ -477,11 +493,12 @@
   background: #ffffff;
   border: 1px solid var(--tohfa-border, #E4E0D3);
   border-radius: 10px;
-  padding: 10px 14px;
+  padding: 14px 12px;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
   cursor: pointer;
   transition: all 0.15s ease;
 
@@ -491,14 +508,31 @@
   }
 
   .qa-icon-sm {
-    font-size: 13px;
-    color: var(--tohfa-slate, #5C6B63);
+    color: var(--tohfa-amber, #E48932);
+    display: flex;
+    align-items: center;
+    justify-content: center;
   }
 
   .qa-title {
     font-size: 11.5px;
     font-weight: 700;
     color: var(--tohfa-ink, #1D2420);
+  }
+}
+
+@media (max-width: 1100px) {
+  .metric-cards-row {
+    grid-template-columns: repeat(3, 1fr);
+  }
+  .dashboard-grid-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 680px) {
+  .metric-cards-row {
+    grid-template-columns: repeat(2, 1fr);
   }
 }
 
@@ -1543,30 +1577,6 @@
     font-weight: 700;
     color: var(--tohfa-ink, #1D2420);
     text-align: right;
-  }
-}
-
-.btn-card-action {
-  width: 100%;
-  margin-top: 14px;
-  height: 38px;
-  background: #ffffff;
-  border: 1px solid var(--tohfa-border, #E4E0D3);
-  border-radius: 8px;
-  font-size: 12px;
-  font-weight: 700;
-  color: var(--tohfa-ink, #1D2420);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  cursor: pointer;
-  transition: all 0.15s ease;
-
-  &:hover {
-    background: #FAF8F5;
-    border-color: var(--tohfa-amber, #E48932);
-    color: var(--tohfa-amber, #E48932);
   }
 }
 
