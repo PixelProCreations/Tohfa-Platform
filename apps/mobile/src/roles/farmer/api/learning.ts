@@ -10,7 +10,7 @@ export interface LearningArticleDto {
   title: string;
   content?: string;
   snippet: string;
-  readTime: number;
+  readTime: string | number;
   author: string;
   tag: string;
   language: string;
@@ -25,7 +25,7 @@ export interface LearningVideoDto {
   title: string;
   description: string;
   videoUrl: string;
-  duration: number;
+  duration: string | number;
   author: string;
   language: string;
   isFeatured: boolean;
@@ -118,4 +118,96 @@ export async function joinGroup(id: string): Promise<void> {
 
 export async function leaveGroup(id: string): Promise<void> {
   return api.delete<void>(`/farmers/me/learning/groups/${id}/leave`);
+}
+
+// ── Group Feed Posts & Comments ──────────────────────────────────────────────
+
+export interface GroupPostMediaDto {
+  uploadId: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface GroupPostDto {
+  id: string;
+  groupId: string;
+  authorFarmerId: string | null;
+  authorRole?: 'FARMER' | 'ADMIN';
+  authorName: string;
+  isSelf: boolean;
+  body: string;
+  media: GroupPostMediaDto | null;
+  commentsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface GroupPostCommentDto {
+  id: string;
+  postId: string;
+  authorFarmerId: string | null;
+  authorRole?: 'FARMER' | 'ADMIN';
+  authorName: string;
+  isSelf: boolean;
+  body: string;
+  createdAt: string;
+}
+
+export interface PaginatedGroupPostsResponse {
+  items: GroupPostDto[];
+  total: number;
+  page: number;
+  limit: number;
+}
+
+export interface CreateGroupPostInput {
+  body?: string;
+  mediaUploadId?: string;
+}
+
+export async function listGroupPosts(
+  groupId: string,
+  params: { page?: number; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<PaginatedGroupPostsResponse> {
+  const qs = new URLSearchParams();
+  if (params.page !== undefined) qs.set('page', String(params.page));
+  if (params.limit !== undefined) qs.set('limit', String(params.limit));
+  const suffix = qs.toString();
+  const path = `/farmers/me/learning/groups/${groupId}/posts${suffix ? `?${suffix}` : ''}`;
+  return api.get<PaginatedGroupPostsResponse>(path, signal);
+}
+
+export async function createGroupPost(
+  groupId: string,
+  input: CreateGroupPostInput,
+): Promise<GroupPostDto> {
+  return api.post<GroupPostDto>(`/farmers/me/learning/groups/${groupId}/posts`, input);
+}
+
+export async function deleteGroupPost(groupId: string, postId: string): Promise<void> {
+  return api.delete<void>(`/farmers/me/learning/groups/${groupId}/posts/${postId}`);
+}
+
+export async function listGroupPostComments(
+  groupId: string,
+  postId: string,
+  signal?: AbortSignal,
+): Promise<ListResponse<GroupPostCommentDto>> {
+  return api.get<ListResponse<GroupPostCommentDto>>(
+    `/farmers/me/learning/groups/${groupId}/posts/${postId}/comments`,
+    signal,
+  );
+}
+
+export async function createGroupPostComment(
+  groupId: string,
+  postId: string,
+  body: string,
+): Promise<GroupPostCommentDto> {
+  return api.post<GroupPostCommentDto>(
+    `/farmers/me/learning/groups/${groupId}/posts/${postId}/comments`,
+    { body },
+  );
 }

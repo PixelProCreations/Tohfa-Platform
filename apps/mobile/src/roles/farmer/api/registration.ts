@@ -45,7 +45,8 @@ export interface SignUploadPayload {
     | 'SOIL_TEST_REPORT'
     | 'PEST_PHOTO'
     | 'WORKER_PHOTO'
-    | 'WORKER_ID_PROOF';
+    | 'WORKER_ID_PROOF'
+    | 'GROUP_POST_MEDIA';
   fileName: string;
   contentType: string;
   // Required by the server's signUploadBody schema (max 25 MiB) -- omitting it, or sending

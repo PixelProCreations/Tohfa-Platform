@@ -282,6 +282,38 @@ export async function listAllActiveFarmCrops(signal?: AbortSignal): Promise<Acti
   return { plots, items, complete };
 }
 
+/** Same envelope as the active list: every plot, each harvested crop once. */
+export type HarvestedFarmCropsResult = ActiveFarmCropsResult;
+
+/**
+ * The farmer's HARVESTED crops across the whole farm, for the Harvested Crops
+ * screen. Like listAllActiveFarmCrops it asks each plot with a status filter
+ * (here only `HARVESTED`, so PLANNED/GROWING/FAILED never come back) and walks
+ * each cursor to the end.
+ */
+export async function listAllHarvestedFarmCrops(signal?: AbortSignal): Promise<HarvestedFarmCropsResult> {
+  const plots = await listDiaryPlots(signal);
+  const perPlot = await Promise.all(
+    plots.map(async (plot) => ({
+      plot,
+      ...(await listAllFarmCropsWithStatus(plot.id, 'HARVESTED', signal)),
+    })),
+  );
+
+  const seen = new Set<string>();
+  const items: PlotFarmCrop[] = [];
+  let complete = true;
+  for (const result of perPlot) {
+    if (!result.complete) complete = false;
+    for (const crop of result.items) {
+      if (seen.has(crop.id)) continue;
+      seen.add(crop.id);
+      items.push({ plot: result.plot, crop });
+    }
+  }
+  return { plots, items, complete };
+}
+
 // ---------------------------------------------------------------------------
 // Crop Inputs & NPK Contribution (BR-56)
 // ---------------------------------------------------------------------------
@@ -518,6 +550,8 @@ export interface CropMilestoneResponse {
   templateId: string | null;
   stageCode: string;
   stageName: string;
+  /** The Tamil stage name, when the crop's template has one (BR-264). Optional: an older server omits it. */
+  stageNameTa?: string | null | undefined;
   sequenceOrder: number;
   status: MilestoneStatus;
   targetDate: string | null;
@@ -532,6 +566,20 @@ export interface CropMilestonesListResponse {
   totalCount: number;
   completedCount: number;
   progressPct: number;
+  /**
+   * The crop's status at read time (BR-254). Optional: a server older than
+   * BR-254 omits it, and callers must then fall back to what they knew.
+   */
+  cropStatus?: FarmCropStatus | undefined;
+}
+
+/**
+ * PATCH .../milestones/:id response: the milestone plus the crop's status AFTER
+ * the change (BR-254: ticking the first milestone starts a PLANNED crop, the
+ * last one harvests a GROWING crop, reverting undoes either). Optional, as above.
+ */
+export interface UpdateCropMilestoneResponse extends CropMilestoneResponse {
+  cropStatus?: FarmCropStatus | undefined;
 }
 
 export interface UpdateCropMilestoneRequest {
@@ -567,15 +615,17 @@ export async function listCropMilestones(
 }
 
 /**
- * PATCH /farmers/me/crops/:farmCropId/milestones/:id (BR-57c)
+ * PATCH /farmers/me/crops/:farmCropId/milestones/:id (BR-57c, BR-254)
  * Marks a milestone as COMPLETED or SKIPPED, recording completion date and notes.
+ * May move the crop's status (BR-254); a 409 CROP_PLOT_ALREADY_GROWING means the
+ * crop could not start because its plot already has a GROWING crop.
  */
 export async function updateCropMilestone(
   farmCropId: string,
   milestoneId: string,
   body: UpdateCropMilestoneRequest,
-): Promise<CropMilestoneResponse> {
-  return api.patch<CropMilestoneResponse>(
+): Promise<UpdateCropMilestoneResponse> {
+  return api.patch<UpdateCropMilestoneResponse>(
     `/farmers/me/crops/${farmCropId}/milestones/${milestoneId}`,
     body,
   );

@@ -27,6 +27,11 @@ export interface DiarySubActivity {
   nameTa: string | null;
   sortOrder: number;
   isActive: boolean;
+  /**
+   * crop_master ids this activity is limited to. Empty or missing (older
+   * servers) = every crop.
+   */
+  cropIds?: string[];
 }
 
 export interface DiaryCategory {

@@ -1,6 +1,7 @@
 import React from 'react';
 import { WeatherScreen } from '../screens/dashboard/WeatherScreen';
 import { ActiveCropsScreen } from '../screens/dashboard/ActiveCropsScreen';
+import { HarvestedCropsScreen } from '../screens/dashboard/HarvestedCropsScreen';
 import { TohfaCalendarScreen } from '../screens/dashboard/TohfaCalendarScreen';
 import { CropPlanningInsightScreen } from '../screens/dashboard/CropPlanningInsightScreen';
 import { FarmManagementScreen } from '../screens/farm/FarmManagementScreen';
@@ -37,7 +38,6 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           onNavigateToDiary={() => navigate('FarmDiary')}
           onNavigateToCertifications={() => navigate('Certifications')}
           onNavigateToProduceCalendar={() => navigate('ProduceCalendar')}
-          onNavigateToWeather={() => navigate('Weather')}
           onNavigateToCalendar={() => navigate('TohfaCalendar')}
           onNavigateToActiveCrops={() => navigate('ActiveCrops')}
           onNavigateToCropManagement={() => navigate('CropManagement')}
@@ -45,7 +45,6 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           onNavigateToWorkforce={() => navigate('Workforce')}
           onNavigateToLivestock={() => navigate('Livestock')}
           onNavigateToDairyProduce={() => navigate('DairyProduce')}
-          onNavigateToLearningHub={() => navigate('LearningHub')}
           onNavigateToSoilManagement={() => navigate('SoilManagement')}
         />
       );
@@ -167,6 +166,13 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
         <CropMilestonesScreen
           crop={selectedCrop}
           onBack={() => goBack('CropDetail')}
+          // BR-254: a milestone can move the crop's stage. Keep the shared snapshot's
+          // status in step so screens that read it on the way back (Crop Detail before
+          // its row loads, the per-crop Inputs history's read-only flag) are not stale.
+          onCropStatusChange={(cropStatus) => {
+            const cropId = selectedCrop?.id;
+            setSelectedCrop((prev) => (prev !== null && prev.id === cropId ? { ...prev, cropStatus } : prev));
+          }}
         />
       );
     case 'CropDiaryEntries':
@@ -186,6 +192,8 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           onNewInput={() => navigate('AddInputApplied', params['scope'] === 'all' ? { scope: 'all' } : {})}
           // BR-56l: back from the edit screen remounts this list, which refetches.
           onEditInput={(target) => navigate('EditInputApplied', { ...target })}
+          // A HARVESTED crop's own history is read-only (closed season); the farm-wide list is unchanged.
+          readOnly={params['scope'] !== 'all' && selectedCrop?.cropStatus === 'HARVESTED'}
         />
       );
     case 'AddInputApplied':
@@ -253,6 +261,18 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
             navigate('CropDetail');
           }}
           onNavigateToNewCrop={() => navigate('NewCrop')}
+          onNavigateToHarvestedCrops={() => navigate('HarvestedCrops')}
+        />
+      );
+    case 'HarvestedCrops':
+      return (
+        <HarvestedCropsScreen
+          // goBack pops history first; 'ActiveCrops' is only the empty-stack fallback.
+          onNavigateBack={() => goBack('ActiveCrops')}
+          onNavigateToCropDetail={(crop) => {
+            setSelectedCrop(crop);
+            navigate('CropDetail');
+          }}
         />
       );
     case 'TohfaCalendar':

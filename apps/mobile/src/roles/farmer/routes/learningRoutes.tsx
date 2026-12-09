@@ -37,7 +37,13 @@ export const renderLearningRoute: FarmerRouteRenderer = ({ screen, navigate, goB
         />
       );
     case 'GroupDetail':
-      return <GroupDetailScreen group={selectedGroup ?? undefined} onBack={goBack} />;
+      return (
+        <GroupDetailScreen
+          group={selectedGroup ?? undefined}
+          onBack={goBack}
+          onMembershipChange={(updated) => setSelectedGroup(updated)}
+        />
+      );
     default:
       return undefined;
   }

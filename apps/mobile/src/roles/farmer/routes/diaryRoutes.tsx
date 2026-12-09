@@ -38,6 +38,7 @@ export const renderDiaryRoute: FarmerRouteRenderer = ({ screen, params, navigate
               plotId: data.plotId,
               plotName: data.plotName,
               farmCropId: data.farmCropId, // undefined clears a stale pick
+              activeFarmCropId: data.activeFarmCropId,
               cropName: data.cropName,
               date: data.date,
             });
@@ -48,6 +49,7 @@ export const renderDiaryRoute: FarmerRouteRenderer = ({ screen, params, navigate
       return (
         <NewFarmDiaryEntryStep2Screen
           crop={selectedCrop}
+          farmCropId={typeof params['activeFarmCropId'] === 'string' ? params['activeFarmCropId'] : undefined}
           categoryKey={typeof params['categoryKey'] === 'string' ? params['categoryKey'] : undefined}
           onChangeCategory={goBack}
           onBack={goBack}

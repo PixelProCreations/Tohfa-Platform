@@ -15,12 +15,16 @@ import { EmptyState, ErrorState, Skeleton, ScreenStatusBar, SafeAreaView } from 
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, typography } from '../../../theme';
 import type { DiaryPlot } from '../../../api/farmDiary';
+import { listAllHarvestedFarmCrops } from '../../../api/crops';
 import {
   ACTIVE_CROP_STATUSES,
   loadFarmCropEntries,
+  sortHarvestedNewestFirst,
+  toHarvestedCropData,
   type CropIllustrationType,
   type CropItem,
   type FarmCropEntry,
+  type HarvestedCropData,
 } from './cropItems';
 
 // `CropItem` moved to ./cropItems (it is now built from real farm_crops rows);
@@ -208,8 +212,13 @@ function CropThumbnail({ cropType, imageUri }: { cropType: CropIllustrationType;
 type ZoneFilter = string;
 const ALL_ZONES: ZoneFilter = 'all';
 
-type StatusFilter = 'any' | 'ready' | 'harvestSoon';
-const STATUS_FILTERS: StatusFilter[] = ['any', 'ready', 'harvestSoon'];
+/**
+ * 'any' / 'ready' / 'harvestSoon' filter the ACTIVE (PLANNED + GROWING) crops.
+ * 'harvested' swaps the list for the farmer's HARVESTED crops instead, so a
+ * finished crop can be found and reopened from this screen too.
+ */
+type StatusFilter = 'any' | 'ready' | 'harvestSoon' | 'harvested';
+const STATUS_FILTERS: StatusFilter[] = ['any', 'ready', 'harvestSoon', 'harvested'];
 
 function statusFilterLabel(filter: StatusFilter): string {
   switch (filter) {
@@ -219,7 +228,22 @@ function statusFilterLabel(filter: StatusFilter): string {
       return t('farmer.crops.calendar.statusReady');
     case 'harvestSoon':
       return t('farmer.crops.calendar.statusHarvestSoon');
+    case 'harvested':
+      return t('farmer.crops.status.harvested');
   }
+}
+
+/** A harvested crop card plus the plot it is on, so the zone filter can use the real plot id. */
+interface HarvestedEntry {
+  plotId: string;
+  item: HarvestedCropData;
+}
+
+/** "Harvested 25 Aug 2026", or just "Harvested" when the server recorded no harvest date. */
+function harvestedStatusText(crop: HarvestedCropData): string {
+  return crop.harvestedOn !== null
+    ? t('farmer.crops.calendar.harvestedOn', { date: crop.harvestedOnText })
+    : t('farmer.crops.status.harvested');
 }
 
 function cropTitle(crop: CropItem): string {
@@ -278,6 +302,37 @@ export function ProduceCalendarScreen({
     void load();
   }, [load]);
 
+  // Harvested crops have their own loading/error state so a failure here can
+  // never take down the active list. They are fetched only when the farmer
+  // first picks "Harvested" (most visits never need years of history).
+  const [harvested, setHarvested] = useState<HarvestedEntry[] | null>(null);
+  const [harvestedLoading, setHarvestedLoading] = useState(false);
+  const [harvestedError, setHarvestedError] = useState<unknown | null>(null);
+
+  const loadHarvested = useCallback(async () => {
+    setHarvestedLoading(true);
+    setHarvestedError(null);
+    try {
+      const { items } = await listAllHarvestedFarmCrops();
+      const plotIdByCrop = new Map(items.map(({ crop, plot }) => [crop.id, plot.id]));
+      const sorted = sortHarvestedNewestFirst(items.map(({ crop, plot }) => toHarvestedCropData(crop, plot)));
+      setHarvested(sorted.map((item) => ({ plotId: plotIdByCrop.get(item.id) ?? '', item })));
+    } catch (err: unknown) {
+      setHarvestedError(err);
+    } finally {
+      setHarvestedLoading(false);
+    }
+  }, []);
+
+  const showingHarvested = selectedStatus === 'harvested';
+
+  useEffect(() => {
+    // After a failure, the visible Retry button is the way to try again.
+    if (showingHarvested && harvested === null && !harvestedLoading && harvestedError === null) {
+      void loadHarvested();
+    }
+  }, [showingHarvested, harvested, harvestedLoading, harvestedError, loadHarvested]);
+
   useEffect(() => {
     const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
       if (onBack) {
@@ -289,6 +344,9 @@ export function ProduceCalendarScreen({
     return () => subscription.remove();
   }, [onBack]);
 
+  // The ACTIVE crops for the current filters. With "Harvested" selected this
+  // is the zone-filtered active list (same as "Any status"), which keeps the
+  // header's "N crops actively growing" about active crops.
   const filteredCrops = useMemo(() => {
     return entries
       .filter((entry) => {
@@ -302,6 +360,14 @@ export function ProduceCalendarScreen({
       .map((entry) => entry.item);
   }, [entries, selectedZone, selectedStatus]);
 
+  const filteredHarvested = useMemo(
+    () =>
+      (harvested ?? [])
+        .filter((entry) => selectedZone === ALL_ZONES || entry.plotId === selectedZone)
+        .map((entry) => entry.item),
+    [harvested, selectedZone],
+  );
+
   const selectedZoneLabel =
     selectedZone === ALL_ZONES
       ? t('farmer.crops.calendar.zoneAll')
@@ -312,6 +378,96 @@ export function ProduceCalendarScreen({
     { value: ALL_ZONES, label: t('farmer.crops.calendar.zoneAll') },
     ...plots.map((plot) => ({ value: plot.id, label: plot.name })),
   ];
+
+  /** The one crop card this screen uses, for active and harvested crops alike; only the badges differ. */
+  const renderCropCard = (crop: CropItem, badges: React.ReactNode) => (
+    <TouchableOpacity
+      key={crop.id}
+      testID={`produceCalendar.card.${crop.id}`}
+      style={styles.cropCard}
+      activeOpacity={0.85}
+      disabled={!onNavigateToCropDetail}
+      // A harvested item carries cropStatus 'HARVESTED', so Crop Detail opens it read-only.
+      onPress={() => onNavigateToCropDetail?.(crop)}
+      accessibilityRole="button"
+      accessibilityLabel={`${cropTitle(crop)}, ${cropZoneLine(crop)}`}
+    >
+      {/* Left accent bar */}
+      <View style={[styles.cropCardAccent, { backgroundColor: crop.accentColor }]} />
+
+      {/* Card Body */}
+      <View style={styles.cropCardBody}>
+        {/* Top info row */}
+        <View style={styles.cardTopRow}>
+          <CropThumbnail cropType={crop.cropType} imageUri={crop.imageUri} />
+
+          <View style={styles.cropTitleCol}>
+            <Text style={styles.cropName}>{cropTitle(crop)}</Text>
+            <Text style={styles.cropZoneSubtitle}>{cropZoneLine(crop)}</Text>
+          </View>
+
+          {onNavigateToCropDetail && <ChevronRightIcon size={18} color={P.twGray400} />}
+        </View>
+
+        {/* Badges row */}
+        <View style={styles.badgesRow}>{badges}</View>
+      </View>
+    </TouchableOpacity>
+  );
+
+  const renderFilteredEmpty = () => (
+    <EmptyState
+      iconName="search"
+      message={t('farmer.crops.calendar.emptyFilteredSubtitle')}
+      title={t('farmer.crops.calendar.emptyFilteredTitle')}
+      variant="screen"
+    />
+  );
+
+  /** The list area when "Harvested" is selected; the filters and header above it stay usable. */
+  const renderHarvestedList = () => {
+    if (harvestedError) {
+      return <ErrorState error={harvestedError} onRetry={loadHarvested} />;
+    }
+    if (harvestedLoading || harvested === null) {
+      return (
+        <View style={styles.cropList}>
+          <Skeleton width="100%" height={120} borderRadius={16} />
+          <Skeleton width="100%" height={120} borderRadius={16} />
+        </View>
+      );
+    }
+    if (harvested.length === 0) {
+      return <EmptyState iconName="eco" title={t('farmer.crops.harvestedCrops.emptyTitle')} variant="screen" />;
+    }
+    if (filteredHarvested.length === 0) {
+      return renderFilteredEmpty();
+    }
+    return (
+      <View style={styles.cropList}>
+        {filteredHarvested.map((crop) =>
+          renderCropCard(
+            crop,
+            <>
+              {/* Season length (planted -> harvested), only when both dates were recorded */}
+              {crop.seasonDays !== null && (
+                <View style={styles.badgeGray}>
+                  <ClockMiniIcon size={12} color={P.twGray600} />
+                  <Text style={styles.badgeGrayText}>{crop.seasonText}</Text>
+                </View>
+              )}
+
+              {/* Harvested badge: never the green "ready" style, which implies a growing crop */}
+              <View style={styles.badgeGray}>
+                <CalendarMiniIcon size={12} color={P.twGray600} />
+                <Text style={styles.badgeGrayText}>{harvestedStatusText(crop)}</Text>
+              </View>
+            </>,
+          ),
+        )}
+      </View>
+    );
+  };
 
   const renderBody = () => {
     if (loading) {
@@ -369,11 +525,17 @@ export function ProduceCalendarScreen({
 
         {/* ── Section Title ── */}
         <View style={styles.sectionHeader}>
-          <Text style={styles.sectionTitle}>{t('farmer.crops.calendar.sectionActive')}</Text>
+          <Text style={styles.sectionTitle} testID="produceCalendar.sectionTitle">
+            {showingHarvested
+              ? t('farmer.crops.calendar.sectionHarvested')
+              : t('farmer.crops.calendar.sectionActive')}
+          </Text>
         </View>
 
         {/* ── Crop Cards ── */}
-        {entries.length === 0 ? (
+        {showingHarvested ? (
+          renderHarvestedList()
+        ) : entries.length === 0 ? (
           <EmptyState
             iconName="eco"
             message={t('farmer.crops.calendar.emptySubtitle')}
@@ -381,69 +543,38 @@ export function ProduceCalendarScreen({
             variant="screen"
           />
         ) : filteredCrops.length === 0 ? (
-          <EmptyState
-            iconName="search"
-            message={t('farmer.crops.calendar.emptyFilteredSubtitle')}
-            title={t('farmer.crops.calendar.emptyFilteredTitle')}
-            variant="screen"
-          />
+          renderFilteredEmpty()
         ) : (
           <View style={styles.cropList}>
-            {filteredCrops.map((crop) => (
-              <TouchableOpacity
-                key={crop.id}
-                style={styles.cropCard}
-                activeOpacity={0.85}
-                disabled={!onNavigateToCropDetail}
-                onPress={() => onNavigateToCropDetail?.(crop)}
-                accessibilityRole="button"
-                accessibilityLabel={`${cropTitle(crop)}, ${cropZoneLine(crop)}`}
-              >
-                {/* Left accent bar */}
-                <View style={[styles.cropCardAccent, { backgroundColor: crop.accentColor }]} />
-
-                {/* Card Body */}
-                <View style={styles.cropCardBody}>
-                  {/* Top info row */}
-                  <View style={styles.cardTopRow}>
-                    <CropThumbnail cropType={crop.cropType} imageUri={crop.imageUri} />
-
-                    <View style={styles.cropTitleCol}>
-                      <Text style={styles.cropName}>{cropTitle(crop)}</Text>
-                      <Text style={styles.cropZoneSubtitle}>{cropZoneLine(crop)}</Text>
-                    </View>
-
-                    {onNavigateToCropDetail && <ChevronRightIcon size={18} color={P.twGray400} />}
+            {filteredCrops.map((crop) =>
+              renderCropCard(
+                crop,
+                <>
+                  {/* Age badge */}
+                  <View style={styles.badgeGray}>
+                    <ClockMiniIcon size={12} color={P.twGray600} />
+                    <Text style={styles.badgeGrayText}>
+                      {crop.daysOld !== null
+                        ? t('farmer.crops.calendar.ageDays', { days: crop.daysOld })
+                        : t('farmer.crops.calendar.ageUnknown')}
+                    </Text>
                   </View>
 
-                  {/* Badges row */}
-                  <View style={styles.badgesRow}>
-                    {/* Age badge */}
+                  {/* Status badge */}
+                  {crop.statusType === 'ready' ? (
+                    <View style={styles.badgeGreen}>
+                      <CalendarMiniIcon size={12} color={P.twGreen700} />
+                      <Text style={styles.badgeGreenText}>{crop.statusText}</Text>
+                    </View>
+                  ) : (
                     <View style={styles.badgeGray}>
-                      <ClockMiniIcon size={12} color={P.twGray600} />
-                      <Text style={styles.badgeGrayText}>
-                        {crop.daysOld !== null
-                          ? t('farmer.crops.calendar.ageDays', { days: crop.daysOld })
-                          : t('farmer.crops.calendar.ageUnknown')}
-                      </Text>
+                      <CalendarMiniIcon size={12} color={P.twGray600} />
+                      <Text style={styles.badgeGrayText}>{crop.statusText}</Text>
                     </View>
-
-                    {/* Status badge */}
-                    {crop.statusType === 'ready' ? (
-                      <View style={styles.badgeGreen}>
-                        <CalendarMiniIcon size={12} color={P.twGreen700} />
-                        <Text style={styles.badgeGreenText}>{crop.statusText}</Text>
-                      </View>
-                    ) : (
-                      <View style={styles.badgeGray}>
-                        <CalendarMiniIcon size={12} color={P.twGray600} />
-                        <Text style={styles.badgeGrayText}>{crop.statusText}</Text>
-                      </View>
-                    )}
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))}
+                  )}
+                </>,
+              ),
+            )}
           </View>
         )}
 
@@ -543,6 +674,7 @@ export function ProduceCalendarScreen({
             {STATUS_FILTERS.map((statusOpt) => (
               <TouchableOpacity
                 key={statusOpt}
+                testID={`produceCalendar.statusOption.${statusOpt}`}
                 style={[
                   styles.pickerOption,
                   selectedStatus === statusOpt && styles.pickerOptionSelected,

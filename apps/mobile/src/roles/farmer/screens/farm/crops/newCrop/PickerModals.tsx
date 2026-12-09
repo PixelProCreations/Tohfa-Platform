@@ -1,14 +1,34 @@
 import React from 'react';
-import { Modal, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { SEED_QUANTITY_UNITS } from './constants';
+import { PICKER_LIST_MAX_HEIGHT_RATIO, SEED_QUANTITY_UNITS } from './constants';
 import { nt } from './i18n';
 import { styles } from './styles';
 import type { NewCropFormApi } from './useNewCropForm';
 
+/**
+ * Option rows of a picker. The cap is a maxHeight (a share of the window), never a
+ * fixed height, so a short list still hugs its content while a long one (30 crops,
+ * many plots) scrolls and leaves backdrop visible above and below the panel. The
+ * title stays outside, fixed at the top of the panel.
+ */
+function PickerList({ maxHeight, children }: { maxHeight: number; children: React.ReactNode }): React.JSX.Element {
+  return (
+    <ScrollView
+      style={{ maxHeight }}
+      showsVerticalScrollIndicator
+      keyboardShouldPersistTaps="handled"
+    >
+      {children}
+    </ScrollView>
+  );
+}
+
 /** Crop, unit and zone selection modals. */
 export function PickerModals({ form }: { form: NewCropFormApi }): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
+  const listMaxHeight = Math.round(windowHeight * PICKER_LIST_MAX_HEIGHT_RATIO);
   const { state, set } = form;
   return (
     <>
@@ -21,25 +41,27 @@ export function PickerModals({ form }: { form: NewCropFormApi }): React.JSX.Elem
         >
           <View style={styles.pickerModalContent}>
             <Text style={styles.pickerTitle}>{nt('picker.selectCrop')}</Text>
-            {state.cropMasterList.map((crop) => (
-              <TouchableOpacity
-                key={crop.id}
-                style={[
-                  styles.pickerOption,
-                  state.selectedCropMasterId === crop.id && styles.pickerOptionSelected,
-                ]}
-                onPress={() => form.selectCrop(crop)}
-              >
-                <Text
+            <PickerList maxHeight={listMaxHeight}>
+              {state.cropMasterList.map((crop) => (
+                <TouchableOpacity
+                  key={crop.id}
                   style={[
-                    styles.pickerOptionText,
-                    state.selectedCropMasterId === crop.id && styles.pickerOptionTextSelected,
+                    styles.pickerOption,
+                    state.selectedCropMasterId === crop.id && styles.pickerOptionSelected,
                   ]}
+                  onPress={() => form.selectCrop(crop)}
                 >
-                  {crop.name}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text
+                    style={[
+                      styles.pickerOptionText,
+                      state.selectedCropMasterId === crop.id && styles.pickerOptionTextSelected,
+                    ]}
+                  >
+                    {crop.name}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </PickerList>
           </View>
         </TouchableOpacity>
       </Modal>
@@ -53,22 +75,24 @@ export function PickerModals({ form }: { form: NewCropFormApi }): React.JSX.Elem
         >
           <View style={styles.pickerModalContent}>
             <Text style={styles.pickerTitle}>{nt('picker.selectUnit')}</Text>
-            {SEED_QUANTITY_UNITS.map((u) => (
-              <TouchableOpacity
-                key={u}
-                style={[styles.pickerOption, state.quantityUnit === u && styles.pickerOptionSelected]}
-                onPress={() => set({ quantityUnit: u, showUnitPicker: false })}
-              >
-                <Text
-                  style={[
-                    styles.pickerOptionText,
-                    state.quantityUnit === u && styles.pickerOptionTextSelected,
-                  ]}
+            <PickerList maxHeight={listMaxHeight}>
+              {SEED_QUANTITY_UNITS.map((u) => (
+                <TouchableOpacity
+                  key={u}
+                  style={[styles.pickerOption, state.quantityUnit === u && styles.pickerOptionSelected]}
+                  onPress={() => set({ quantityUnit: u, showUnitPicker: false })}
                 >
-                  {nt(`unit.${u}`)}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text
+                    style={[
+                      styles.pickerOptionText,
+                      state.quantityUnit === u && styles.pickerOptionTextSelected,
+                    ]}
+                  >
+                    {nt(`unit.${u}`)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </PickerList>
           </View>
         </TouchableOpacity>
       </Modal>
@@ -82,26 +106,28 @@ export function PickerModals({ form }: { form: NewCropFormApi }): React.JSX.Elem
         >
           <View style={styles.pickerModalContent}>
             <Text style={styles.pickerTitle}>{nt('picker.selectZone')}</Text>
-            {state.plots.map((plot) => (
-              <TouchableOpacity
-                key={plot.id}
-                style={[
-                  styles.pickerOption,
-                  state.selectedPlotId === plot.id && styles.pickerOptionSelected,
-                ]}
-                onPress={() => form.selectZone(plot)}
-              >
-                <Text
+            <PickerList maxHeight={listMaxHeight}>
+              {state.plots.map((plot) => (
+                <TouchableOpacity
+                  key={plot.id}
                   style={[
-                    styles.pickerOptionText,
-                    state.selectedPlotId === plot.id && styles.pickerOptionTextSelected,
+                    styles.pickerOption,
+                    state.selectedPlotId === plot.id && styles.pickerOptionSelected,
                   ]}
+                  onPress={() => form.selectZone(plot)}
                 >
-                  {plot.name}
-                  {plot.areaAcres !== null ? nt('picker.zoneArea', { area: plot.areaAcres }) : ''}
-                </Text>
-              </TouchableOpacity>
-            ))}
+                  <Text
+                    style={[
+                      styles.pickerOptionText,
+                      state.selectedPlotId === plot.id && styles.pickerOptionTextSelected,
+                    ]}
+                  >
+                    {plot.name}
+                    {plot.areaAcres !== null ? nt('picker.zoneArea', { area: plot.areaAcres }) : ''}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </PickerList>
           </View>
         </TouchableOpacity>
       </Modal>

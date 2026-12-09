@@ -28,7 +28,7 @@ const FARMER_FONT_SCREENS: ReadonlySet<string> = new Set([
   'CropRotation', 'SoilMoistureTracking', 'ErosionConservation', 'CreateErosionNote',
   'LogErosionNote', 'ExportSoilReports', 'UploadNewSoilTest', 'NewSoilTest', 'SoilTest',
   'BankPayment', 'BankAccount', 'UpiId', 'PayoutHistory', 'PayoutDetail', 'WithdrawFunds',
-  'WalletTransactionDetail', 'AddMoney', 'CashTopUp', 'Wallet', 'Weather', 'ActiveCrops',
+  'WalletTransactionDetail', 'AddMoney', 'CashTopUp', 'Wallet', 'Weather', 'ActiveCrops', 'HarvestedCrops',
   'MyListings', 'TohfaCalendar', 'CropPlanningInsight', 'FarmInventory', 'ToolsList', 'AddTool',
   'EditTool', 'EquipmentList', 'AddEquipment', 'EditEquipment', 'TreesList', 'AddPlanting',
   'EditPlanting', 'MachineryList', 'AddMachinery', 'EditMachinery', 'RemoveItem',

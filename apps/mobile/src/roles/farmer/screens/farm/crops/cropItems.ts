@@ -7,6 +7,7 @@ import {
   type FarmCropResponse,
   type FarmCropStatus,
 } from '../../../api/crops';
+import { formatAppliedDate } from './inputApplications';
 
 /**
  * The crop view-model the farmer crop screens pass between each other
@@ -41,6 +42,12 @@ export interface CropItem {
   statusText: string;
   accentColor: string;
   imageUri?: string | undefined;
+  /**
+   * The farm_crops status, when the screen that built this item knows it.
+   * Only the Harvested Crops list sets it today, so Crop Detail and the
+   * screens it links to can show a HARVESTED crop as a read-only history.
+   */
+  cropStatus?: FarmCropStatus | undefined;
 }
 
 /** A real farm crop, the plot it is on, and its derived view-model. */
@@ -114,6 +121,120 @@ export function toCropItem(crop: FarmCropResponse, plot: DiaryPlot, today: Date 
     statusDays: daysToHarvest === null ? null : Math.max(0, daysToHarvest),
     statusText,
     accentColor: isDue ? P.twOrange500 : crop.status === 'GROWING' ? colors.brandGreen : P.twBlue600,
+  };
+}
+
+// ─────────────────────────────────────────────
+// Harvested crops (HarvestedCropsScreen)
+// ─────────────────────────────────────────────
+
+/** Shown wherever the API has no value; never replaced by an estimate. */
+const NO_VALUE = '—';
+/** Yields are display-only kg figures; two decimals hides float noise (0.1 + 0.2). */
+const YIELD_DECIMALS_FACTOR = 100;
+
+export interface HarvestedCropData extends CropItem {
+  cropStatus: 'HARVESTED';
+  /** Calendar day (YYYY-MM-DD) of the actual harvest; null when not recorded. Used for ordering. */
+  harvestedOn: string | null;
+  plantedOnText: string;
+  harvestedOnText: string;
+  /** "Planted 1 Jun 2026 → Harvested 25 Aug 2026". */
+  datesText: string;
+  /** Whole days from planting to actual harvest; null unless both dates are recorded. */
+  seasonDays: number | null;
+  seasonText: string;
+  /** The ACTUAL yield the server recorded; null when none (the expected yield is never shown instead). */
+  yieldKg: number | null;
+  yieldText: string;
+}
+
+function calendarDay(iso: string | null): string | null {
+  return iso ? iso.slice(0, 10) : null;
+}
+
+function formatDay(day: string | null): string {
+  return day ? formatAppliedDate(day, true) : NO_VALUE;
+}
+
+function roundYield(kg: number): number {
+  return Math.round(kg * YIELD_DECIMALS_FACTOR) / YIELD_DECIMALS_FACTOR;
+}
+
+/**
+ * Maps a real HARVESTED farm_crops row (+ its plot) onto the Harvested Crops
+ * card. Pure: dates, season length and yield come only from the row; anything
+ * the server did not record is shown as "—".
+ */
+export function toHarvestedCropData(crop: FarmCropResponse, plot: DiaryPlot): HarvestedCropData {
+  const plantedOn = calendarDay(crop.plantedOn);
+  const harvestedOn = calendarDay(crop.actualHarvestOn);
+  const plantedOnText = formatDay(plantedOn);
+  const harvestedOnText = formatDay(harvestedOn);
+  const seasonDays =
+    plantedOn && harvestedOn ? Math.max(0, daysBetween(new Date(plantedOn), new Date(harvestedOn))) : null;
+  const yieldKg = crop.actualYieldKg;
+
+  return {
+    id: crop.id,
+    name: crop.cropName,
+    variety: crop.seedVariety ?? crop.cropName,
+    cropType: cropIllustrationType(crop),
+    zone: plot.name,
+    zoneShort: plot.name,
+    area: plot.areaAcres !== null ? t('farmer.crops.activeCrops.areaAcres', { area: plot.areaAcres }) : '',
+    daysOld: plantedOn ? Math.max(0, daysBetween(new Date(plantedOn), new Date())) : null,
+    statusType: 'harvest',
+    statusDays: 0,
+    statusText: t('farmer.crops.status.harvested'),
+    accentColor: P.twBlue600,
+    cropStatus: 'HARVESTED',
+    harvestedOn,
+    plantedOnText,
+    harvestedOnText,
+    datesText: t('farmer.crops.harvestedCrops.plantedToHarvested', {
+      planted: plantedOnText,
+      harvested: harvestedOnText,
+    }),
+    seasonDays,
+    seasonText: seasonDays === null ? NO_VALUE : t('farmer.crops.harvestedCrops.seasonDays', { days: seasonDays }),
+    yieldKg,
+    yieldText: t('farmer.crops.harvestedCrops.yieldLine', {
+      yield: yieldKg === null ? NO_VALUE : t('farmer.crops.harvestedCrops.yieldKg', { qty: roundYield(yieldKg) }),
+    }),
+  };
+}
+
+/** Newest actual harvest first; crops with no recorded harvest date last. Returns a new array. */
+export function sortHarvestedNewestFirst(cards: readonly HarvestedCropData[]): HarvestedCropData[] {
+  return [...cards].sort((a, b) => {
+    if (a.harvestedOn === b.harvestedOn) return 0;
+    if (a.harvestedOn === null) return 1;
+    if (b.harvestedOn === null) return -1;
+    return a.harvestedOn < b.harvestedOn ? 1 : -1;
+  });
+}
+
+export interface HarvestedCropsSummary {
+  count: number;
+  /** Sum of the recorded actual yields, or "—" when no crop has one. */
+  totalYieldText: string;
+  /** The most recent actual harvest date, or "—" when none is recorded. */
+  lastHarvestText: string;
+}
+
+/** The Harvested | Total Yield | Last Harvest summary bar. */
+export function summarizeHarvestedCrops(cards: readonly HarvestedCropData[]): HarvestedCropsSummary {
+  const yields = cards.map((c) => c.yieldKg).filter((kg): kg is number => kg !== null);
+  const totalYield = roundYield(yields.reduce((sum, kg) => sum + kg, 0));
+  const lastHarvest = cards.reduce<string | null>(
+    (latest, c) => (c.harvestedOn !== null && (latest === null || c.harvestedOn > latest) ? c.harvestedOn : latest),
+    null,
+  );
+  return {
+    count: cards.length,
+    totalYieldText: yields.length === 0 ? NO_VALUE : t('farmer.crops.harvestedCrops.yieldKg', { qty: totalYield }),
+    lastHarvestText: formatDay(lastHarvest),
   };
 }
 

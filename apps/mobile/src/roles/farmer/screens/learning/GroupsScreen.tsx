@@ -211,6 +211,10 @@ export function GroupsScreen({ onBack, onNavigateToGroupDetail }: GroupsScreenPr
       <GroupDetailScreen
         group={activeGroupDetail}
         onBack={() => setActiveGroupDetail(null)}
+        onMembershipChange={(updated) => {
+          setActiveGroupDetail(updated);
+          setGroups((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
+        }}
       />
     );
   }

@@ -54,27 +54,58 @@ function mapGroup(dto: LearningGroupDto): GroupItem {
   };
 }
 
-function mapVideo(dto: LearningVideoDto, index: number): VideoItem {
-  const minutes = Math.floor(dto.duration / 60);
-  const seconds = dto.duration % 60;
-  const durationStr = `${minutes}:${String(seconds).padStart(2, '0')}`;
+export function formatVideoDuration(raw: string | number | null | undefined): string {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw < 0) return '—';
+    const minutes = Math.floor(raw / 60);
+    const seconds = Math.floor(raw % 60);
+    return `${minutes}:${String(seconds).padStart(2, '0')}`;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return '—';
+    if (/^\d+$/.test(trimmed)) {
+      const total = Number(trimmed);
+      const minutes = Math.floor(total / 60);
+      const seconds = total % 60;
+      return `${minutes}:${String(seconds).padStart(2, '0')}`;
+    }
+    return trimmed;
+  }
+  return '—';
+}
+
+export function formatArticleReadTime(raw: string | number | null | undefined): string {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw) || raw <= 0) return '—';
+    return `${raw} min read`;
+  }
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    if (trimmed.length === 0) return '—';
+    return /min/i.test(trimmed) ? trimmed : `${trimmed} min read`;
+  }
+  return '—';
+}
+
+export function mapVideo(dto: LearningVideoDto, index: number): VideoItem {
   return {
     id: dto.id,
     title: dto.title,
     author: dto.author,
     date: new Date(dto.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
-    duration: durationStr,
+    duration: formatVideoDuration(dto.duration),
     bgColor: VIDEO_COLORS[index % VIDEO_COLORS.length] ?? '#1B5E20',
     isFeatured: dto.isFeatured,
     description: dto.description,
   };
 }
 
-function mapArticle(dto: LearningArticleDto): BlogArticle {
+export function mapArticle(dto: LearningArticleDto): BlogArticle {
   return {
     id: dto.id,
     title: dto.title,
-    readTime: `${dto.readTime} min read`,
+    readTime: formatArticleReadTime(dto.readTime),
     author: dto.author,
     date: new Date(dto.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
     snippet: dto.snippet,
@@ -170,6 +201,10 @@ export function useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDet
     }
   };
 
+  const updateGroupSnapshot = useCallback((updated: GroupItem) => {
+    setGroups((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
+  }, []);
+
   const toggleGroupJoin = useCallback(async (groupId: string) => {
     const group = groups.find((g) => g.id === groupId);
     if (!group) return;
@@ -231,6 +266,7 @@ export function useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDet
     loading,
     handleOpenGroupDetail,
     handleOpenVideo,
+    updateGroupSnapshot,
     toggleGroupJoin,
     toggleTrainingRegistration,
   };

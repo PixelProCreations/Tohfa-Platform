@@ -1,17 +1,30 @@
 import React, { useEffect } from 'react';
-import { BackHandler, SafeAreaView, ScrollView, StyleSheet, View } from 'react-native';
+import { BackHandler, SafeAreaView, ScrollView, StyleSheet, View, type ImageSourcePropType } from 'react-native';
 import { ErrorState, Skeleton, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { fromPaise, format as formatMoney } from '@tohfa/shared-types';
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, radius, spacing } from '../../../theme';
-import type { DiaryEntrySummary } from '../../../api/farmDiary';
 import type { CropItem } from './ProduceCalendarScreen';
 import { CropDetailsSection } from './cropDetail/CropDetailsSection';
 import { CropHeroCard } from './cropDetail/CropHeroCard';
 import { LinkedRecordsSection } from './cropDetail/LinkedRecordsSection';
 import { RecentDiarySection } from './cropDetail/RecentDiarySection';
-import { daysBetween, formatGradeLabel, formatIsoDisplay } from './cropDetail/format';
+import {
+  compareDiaryNewestFirst,
+  daysBetween,
+  daysSinceDiaryActivity,
+  formatGradeLabel,
+  formatIsoDisplay,
+} from './cropDetail/format';
+import {
+  harvestedStats,
+  inputsSummaryText,
+  milestonesSummaryText,
+  npkSummaryText,
+  workforceSummaryText,
+} from './cropDetail/linkedRecords';
 import { useCropDetail } from './cropDetail/useCropDetail';
+import { cropPhotoFor } from '../../listings/cropImages';
 
 // Preset-mode fallbacks shown when no real farm_crops row backs the screen.
 const FALLBACK_DAYS_OLD = 88;
@@ -432,463 +445,11 @@ function getCropLifecycle(crop?: CropItem | null): CropLifecycleData {
 }
 
 // ─────────────────────────────────────────────
-// Crop Milestones & Deliverables
-// ─────────────────────────────────────────────
-
-export interface CropMilestone {
-  id: string;
-  milestoneNumber: number;
-  title: string;
-  day: number;
-  targetDate: string;
-  category: string;
-  target: string;
-  actual?: string;
-  status: 'achieved' | 'active' | 'upcoming';
-  note: string;
-}
-
-export const CROP_MILESTONES_MAP: Record<string, CropMilestone[]> = {
-  carrot: [
-    {
-      id: 'cm1',
-      milestoneNumber: 1,
-      title: 'Direct Sowing & Bed Preparation',
-      day: 0,
-      targetDate: '20 Apr 2026',
-      category: 'Establishment',
-      target: '300 g Nantes seed across 0.4 ha',
-      actual: '100% bed coverage completed',
-      status: 'achieved',
-      note: 'Fine tilth bed prepared; zero soil crusting observed.',
-    },
-    {
-      id: 'cm2',
-      milestoneNumber: 2,
-      title: 'Seedling Emergence & Stand Count',
-      day: 12,
-      targetDate: '2 May 2026',
-      category: 'Emergence',
-      target: 'Stand count > 90% uniformity',
-      actual: '94% emergence rate recorded',
-      status: 'achieved',
-      note: 'Uniform radicle emergence across all 4 raised beds.',
-    },
-    {
-      id: 'cm3',
-      milestoneNumber: 3,
-      title: 'First Thinning & Weed Clearance',
-      day: 25,
-      targetDate: '15 May 2026',
-      category: 'Field Care',
-      target: '5–6 cm plant-to-plant spacing',
-      actual: 'Optimized spacing & clean bed',
-      status: 'achieved',
-      note: 'Prevented root tangling and inter-plant competition.',
-    },
-    {
-      id: 'cm4',
-      milestoneNumber: 4,
-      title: 'Taproot Bulking & Potash Boost',
-      day: 55,
-      targetDate: '14 Jun 2026',
-      category: 'Nutrition',
-      target: 'Core diameter > 1.5 cm · High K',
-      actual: '1.8 cm avg diameter reached',
-      status: 'achieved',
-      note: 'Potassium nitrate fertigation applied smoothly.',
-    },
-    {
-      id: 'cm5',
-      milestoneNumber: 5,
-      title: 'Brix Sugar & Tip Rounding Test',
-      day: 88,
-      targetDate: '17 Jul 2026 (Today)',
-      category: 'Quality',
-      target: 'Brix sugar level ≥ 8.5°',
-      actual: '8.8° Brix measured (Grade A)',
-      status: 'active',
-      note: 'Sample pulled: cylindrical roots with blunt tip.',
-    },
-    {
-      id: 'cm6',
-      milestoneNumber: 6,
-      title: 'Harvest Ready & Cold Chain Dispatch',
-      day: 90,
-      targetDate: '20 Jul 2026',
-      category: 'Harvest',
-      target: '1,100 kg Grade A produce',
-      actual: 'Pending harvest window in 2 days',
-      status: 'upcoming',
-      note: 'Crate packaging and washing station pre-booked.',
-    },
-  ],
-  tomato: [
-    {
-      id: 'tm1',
-      milestoneNumber: 1,
-      title: 'Seedling Transplanting & Basal Dose',
-      day: 0,
-      targetDate: '2 Jun 2026',
-      category: 'Establishment',
-      target: '1,200 plants in 0.4 ha',
-      actual: '100% transplanted',
-      status: 'achieved',
-      note: 'Basal compost + biofertilizer drench applied.',
-    },
-    {
-      id: 'tm2',
-      milestoneNumber: 2,
-      title: 'Staking & Trellis Support Setup',
-      day: 20,
-      targetDate: '22 Jun 2026',
-      category: 'Support',
-      target: 'Stakes & twine on 100% vines',
-      actual: 'Fully trellised',
-      status: 'achieved',
-      note: 'Supported upright growth to prevent soil contact.',
-    },
-    {
-      id: 'tm3',
-      milestoneNumber: 3,
-      title: 'First Flowering & Pollination Set',
-      day: 45,
-      targetDate: '17 Jul 2026 (Today)',
-      category: 'Flowering',
-      target: '≥ 6 blooms per cluster',
-      actual: '7 blooms avg with high fruit set',
-      status: 'active',
-      note: 'Boron + Calcium foliar spray applied.',
-    },
-    {
-      id: 'tm4',
-      milestoneNumber: 4,
-      title: 'Fruit Sizing & Color Breaker Stage',
-      day: 70,
-      targetDate: '11 Aug 2026',
-      category: 'Bulking',
-      target: 'Fruit diameter > 60 mm',
-      actual: 'On track',
-      status: 'upcoming',
-      note: 'High potassium drip scheduled.',
-    },
-    {
-      id: 'tm5',
-      milestoneNumber: 5,
-      title: 'Multiple Pickings & Market Dispatch',
-      day: 95,
-      targetDate: '5 Sep 2026',
-      category: 'Harvest',
-      target: '1,800 kg Grade A yield',
-      actual: 'Expected Grade A',
-      status: 'upcoming',
-      note: 'Crates prepared for cold transport.',
-    },
-  ],
-  cabbage: [
-    {
-      id: 'cbm1',
-      milestoneNumber: 1,
-      title: 'Field Transplanting & Establishment',
-      day: 0,
-      targetDate: '26 Jun 2026',
-      category: 'Establishment',
-      target: '1,500 seedlings established',
-      actual: '100% establishment',
-      status: 'achieved',
-      note: 'Zero transplant shock observed.',
-    },
-    {
-      id: 'cbm2',
-      milestoneNumber: 2,
-      title: 'Wrapper Leaf Cupping & Frame',
-      day: 25,
-      targetDate: '21 Jul 2026 (Today)',
-      category: 'Growth',
-      target: 'Rosette diameter > 30 cm',
-      actual: 'Strong frame established',
-      status: 'active',
-      note: 'Nitrogen top-dressing applied.',
-    },
-    {
-      id: 'cbm3',
-      milestoneNumber: 3,
-      title: 'Central Head Solidification',
-      day: 55,
-      targetDate: '20 Aug 2026',
-      category: 'Head Bulking',
-      target: 'Dense compact core',
-      actual: 'Scheduled',
-      status: 'upcoming',
-      note: 'Moisture maintenance to prevent split.',
-    },
-    {
-      id: 'cbm4',
-      milestoneNumber: 4,
-      title: 'Grade A Head Harvest',
-      day: 80,
-      targetDate: '14 Sep 2026',
-      category: 'Harvest',
-      target: '1,500 kg solid heads',
-      actual: 'Expected Grade A',
-      status: 'upcoming',
-      note: 'Clean base cut with wrapper leaves.',
-    },
-  ],
-  potato: [
-    {
-      id: 'pm1',
-      milestoneNumber: 1,
-      title: 'Tuber Planting & Furrow Ridging',
-      day: 0,
-      targetDate: '10 May 2026',
-      category: 'Planting',
-      target: '1,200 kg seed tubers',
-      actual: '100% planted',
-      status: 'achieved',
-      note: 'Well-drained loose furrows.',
-    },
-    {
-      id: 'pm2',
-      milestoneNumber: 2,
-      title: 'First Earthing Up (Hilling)',
-      day: 30,
-      targetDate: '9 Jun 2026',
-      category: 'Hilling',
-      target: '15 cm soil ridges over stems',
-      actual: 'Completed',
-      status: 'achieved',
-      note: 'Protected stolons from direct sunlight.',
-    },
-    {
-      id: 'pm3',
-      milestoneNumber: 3,
-      title: 'Tuber Initiation & K2SO4 Drip',
-      day: 65,
-      targetDate: '14 Jul 2026 (Today)',
-      category: 'Bulking',
-      target: '6–8 tubers per plant',
-      actual: '7 tubers average recorded',
-      status: 'active',
-      note: 'Soluble sulfate of potash applied.',
-    },
-    {
-      id: 'pm4',
-      milestoneNumber: 4,
-      title: 'Dehaulming & Skin Curing',
-      day: 90,
-      targetDate: '8 Aug 2026',
-      category: 'Curing',
-      target: 'Skin hardening in dry soil',
-      actual: 'Scheduled',
-      status: 'upcoming',
-      note: 'Foliage cut 10 days before digging.',
-    },
-    {
-      id: 'pm5',
-      milestoneNumber: 5,
-      title: 'Main Digging & Grade A Storage',
-      day: 100,
-      targetDate: '18 Aug 2026',
-      category: 'Harvest',
-      target: '3,200 kg high-grade tubers',
-      actual: 'Expected Grade A',
-      status: 'upcoming',
-      note: 'Dark curing sheds prepared.',
-    },
-  ],
-  wheat: [
-    {
-      id: 'wm1',
-      milestoneNumber: 1,
-      title: 'Seed Drilling & Starter NPK',
-      day: 0,
-      targetDate: '15 Nov 2025',
-      category: 'Sowing',
-      target: '40 kg certified seed',
-      actual: 'Completed',
-      status: 'achieved',
-      note: 'Line sowing with seed-cum-fertilizer drill.',
-    },
-    {
-      id: 'wm2',
-      milestoneNumber: 2,
-      title: 'Crown Root Irrigation (CRI)',
-      day: 21,
-      targetDate: '6 Dec 2025',
-      category: 'Irrigation',
-      target: '100% field flood/sprinkler CRI',
-      actual: 'Completed',
-      status: 'achieved',
-      note: 'Critical root anchor stage secured.',
-    },
-    {
-      id: 'wm3',
-      milestoneNumber: 3,
-      title: 'Jointing & Flag Leaf Emergence',
-      day: 55,
-      targetDate: '9 Jan 2026',
-      category: 'Tillering',
-      target: '≥ 4 productive tillers/plant',
-      actual: '4.5 tillers avg',
-      status: 'achieved',
-      note: 'Urea top-dressing + rust check completed.',
-    },
-    {
-      id: 'wm4',
-      milestoneNumber: 4,
-      title: 'Heading & Grain Milk Filling',
-      day: 85,
-      targetDate: '8 Feb 2026 (Today)',
-      category: 'Grain Set',
-      target: 'Ear density > 350 spikes/m²',
-      actual: '380 spikes/m² recorded',
-      status: 'active',
-      note: 'Potash foliar spray applied.',
-    },
-    {
-      id: 'wm5',
-      milestoneNumber: 5,
-      title: 'Combine Harvest & Moisture < 14%',
-      day: 120,
-      targetDate: '15 Mar 2026',
-      category: 'Harvest',
-      target: '2,200 kg golden grain',
-      actual: 'Pending harvest window',
-      status: 'upcoming',
-      note: 'Moisture tester calibrated.',
-    },
-  ],
-  radish: [
-    {
-      id: 'rm1',
-      milestoneNumber: 1,
-      title: 'Direct Sowing on Ridges',
-      day: 0,
-      targetDate: '1 Jul 2026',
-      category: 'Sowing',
-      target: '200 g seed on raised beds',
-      actual: 'Completed',
-      status: 'achieved',
-      note: 'Fine soil bed prepared.',
-    },
-    {
-      id: 'rm2',
-      milestoneNumber: 2,
-      title: 'Thinning & Spacing 8 cm',
-      day: 10,
-      targetDate: '11 Jul 2026',
-      category: 'Thinning',
-      target: '8–10 cm spacing',
-      actual: 'Completed',
-      status: 'achieved',
-      note: 'Prevented root overcrowding.',
-    },
-    {
-      id: 'rm3',
-      milestoneNumber: 3,
-      title: 'Root Thickening & Potash Drip',
-      day: 25,
-      targetDate: '26 Jul 2026 (Today)',
-      category: 'Bulking',
-      target: 'Root diameter > 3 cm',
-      actual: 'Crisp, solid white root',
-      status: 'active',
-      note: 'Irrigation calibrated to prevent pithiness.',
-    },
-    {
-      id: 'rm4',
-      milestoneNumber: 4,
-      title: 'Fresh Pull Harvest & Bunching',
-      day: 40,
-      targetDate: '10 Aug 2026',
-      category: 'Harvest',
-      target: '900 kg Grade A radishes',
-      actual: 'Expected Grade A',
-      status: 'upcoming',
-      note: 'Washing and crate packing scheduled.',
-    },
-  ],
-  beans: [
-    {
-      id: 'bm1',
-      milestoneNumber: 1,
-      title: 'Seed Inoculation & Sowing',
-      day: 0,
-      targetDate: '15 May 2026',
-      category: 'Sowing',
-      target: '500 g treated seed',
-      actual: 'Completed',
-      status: 'achieved',
-      note: 'Rhizobium inoculation applied.',
-    },
-    {
-      id: 'bm2',
-      milestoneNumber: 2,
-      title: 'Staking & Trellis Support',
-      day: 20,
-      targetDate: '4 Jun 2026',
-      category: 'Support',
-      target: '100% vines supported',
-      actual: 'Completed',
-      status: 'achieved',
-      note: 'Vines guided along trellis strings.',
-    },
-    {
-      id: 'bm3',
-      milestoneNumber: 3,
-      title: 'Peak Flowering & Pod Initiation',
-      day: 40,
-      targetDate: '24 Jun 2026',
-      category: 'Flowering',
-      target: 'Abundant flower clusters',
-      actual: 'High pod set recorded',
-      status: 'achieved',
-      note: 'Micronutrient spray applied.',
-    },
-    {
-      id: 'bm4',
-      milestoneNumber: 4,
-      title: 'Pod Elongation & Succulence Test',
-      day: 60,
-      targetDate: '14 Jul 2026 (Today)',
-      category: 'Quality',
-      target: 'Pod length > 12 cm with tender snap',
-      actual: 'Snap-fresh tender pods',
-      status: 'active',
-      note: 'Picking interval: every 3 days.',
-    },
-    {
-      id: 'bm5',
-      milestoneNumber: 5,
-      title: 'Final Harvest & Grade A Sorting',
-      day: 70,
-      targetDate: '25 Jul 2026',
-      category: 'Harvest',
-      target: '1,200 kg snap beans',
-      actual: 'Expected Grade A',
-      status: 'upcoming',
-      note: 'Direct farm gate dispatch.',
-    },
-  ],
-};
-
-function getCropMilestones(crop?: CropItem | null): CropMilestone[] {
-  if (!crop) return CROP_MILESTONES_MAP.carrot!;
-  const key = (crop.cropType ?? crop.name ?? 'carrot').toLowerCase();
-  for (const [name, milestones] of Object.entries(CROP_MILESTONES_MAP)) {
-    if (key.includes(name)) return milestones;
-  }
-  return CROP_MILESTONES_MAP.carrot!;
-}
-
-// ─────────────────────────────────────────────
-// Crops Presets & High-Res Imagery
+// Crop Presets: text fallbacks for preset mode only (no farm_crops row).
+// Linked Records figures and the hero photo never come from here.
 // ─────────────────────────────────────────────
 
 export interface CropPreset {
-  hero: string;
-  thumb: string;
   defaultVariety: string;
   company: string;
   seedUsedCost: string;
@@ -897,15 +458,10 @@ export interface CropPreset {
   expectedQty: string;
   grade: string;
   diarySummary: string;
-  inputsSummary: string;
-  workforceSummary: string;
-  npkSummary: string;
 }
 
 export const CROP_PRESETS: Record<string, CropPreset> = {
   carrot: {
-    hero: 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?w=1200&auto=format&fit=crop&q=85',
-    thumb: 'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?w=400&auto=format&fit=crop&q=85',
     defaultVariety: 'Nantes',
     company: 'Namdhari',
     seedUsedCost: '300 g · ₹ 420',
@@ -914,13 +470,8 @@ export const CROP_PRESETS: Record<string, CropPreset> = {
     expectedQty: '1,100 kg · Grade A',
     grade: 'A',
     diarySummary: '14 logged · last 2 days ago',
-    inputsSummary: '6 fertigation · 2 pest treatments',
-    workforceSummary: '38 h logged · ₹ 6,400 labour',
-    npkSummary: '2 of 5 nutrients running low',
   },
   tomato: {
-    hero: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=1200&auto=format&fit=crop&q=85',
-    thumb: 'https://images.unsplash.com/photo-1592924357228-91a4daadcfea?w=400&auto=format&fit=crop&q=85',
     defaultVariety: 'Roma',
     company: 'Namdhari',
     seedUsedCost: '250 g · ₹ 480',
@@ -929,13 +480,8 @@ export const CROP_PRESETS: Record<string, CropPreset> = {
     expectedQty: '1,800 kg · Grade A',
     grade: 'A',
     diarySummary: '10 logged · last 1 day ago',
-    inputsSummary: '4 fertigation · 1 pest check',
-    workforceSummary: '28 h logged · ₹ 4,800 labour',
-    npkSummary: 'Optimal balance',
   },
   cabbage: {
-    hero: 'https://images.unsplash.com/photo-1594282486552-05b4d80fbb9f?w=1200&auto=format&fit=crop&q=85',
-    thumb: 'https://images.unsplash.com/photo-1594282486552-05b4d80fbb9f?w=400&auto=format&fit=crop&q=85',
     defaultVariety: 'Green Coronet',
     company: 'Mahyco',
     seedUsedCost: '150 g · ₹ 350',
@@ -944,13 +490,8 @@ export const CROP_PRESETS: Record<string, CropPreset> = {
     expectedQty: '1,500 kg · Grade A',
     grade: 'A',
     diarySummary: '6 logged · last 3 days ago',
-    inputsSummary: '2 fertigation · Organic compost',
-    workforceSummary: '18 h logged · ₹ 3,100 labour',
-    npkSummary: 'High nitrogen absorption',
   },
   potato: {
-    hero: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=1200&auto=format&fit=crop&q=85',
-    thumb: 'https://images.unsplash.com/photo-1518977676601-b53f82aba655?w=400&auto=format&fit=crop&q=85',
     defaultVariety: 'Kufri Jyoti',
     company: 'CPRI',
     seedUsedCost: '1,200 kg · ₹ 8,400',
@@ -959,13 +500,8 @@ export const CROP_PRESETS: Record<string, CropPreset> = {
     expectedQty: '3,200 kg · Grade A',
     grade: 'A',
     diarySummary: '8 logged · last 4 days ago',
-    inputsSummary: '3 fertigation · Earthing up',
-    workforceSummary: '42 h logged · ₹ 7,200 labour',
-    npkSummary: 'Potassium replenishment needed',
   },
   radish: {
-    hero: 'https://images.unsplash.com/photo-1593105544559-ecb03bf76f82?w=1200&auto=format&fit=crop&q=85',
-    thumb: 'https://images.unsplash.com/photo-1593105544559-ecb03bf76f82?w=400&auto=format&fit=crop&q=85',
     defaultVariety: 'White Long',
     company: 'Syngenta',
     seedUsedCost: '200 g · ₹ 260',
@@ -974,13 +510,8 @@ export const CROP_PRESETS: Record<string, CropPreset> = {
     expectedQty: '900 kg · Grade A',
     grade: 'A',
     diarySummary: '4 logged · last 1 day ago',
-    inputsSummary: '2 fertigation · Thinning done',
-    workforceSummary: '14 h logged · ₹ 2,400 labour',
-    npkSummary: 'Balanced moisture & phosphorus',
   },
   beans: {
-    hero: 'https://images.unsplash.com/photo-1567375698348-5d9d5ae99de0?w=1200&auto=format&fit=crop&q=85',
-    thumb: 'https://images.unsplash.com/photo-1567375698348-5d9d5ae99de0?w=400&auto=format&fit=crop&q=85',
     defaultVariety: 'French Bush',
     company: 'Seminis',
     seedUsedCost: '500 g · ₹ 520',
@@ -989,13 +520,8 @@ export const CROP_PRESETS: Record<string, CropPreset> = {
     expectedQty: '1,200 kg · Grade A',
     grade: 'A',
     diarySummary: '9 logged · last 2 days ago',
-    inputsSummary: '4 fertigation · Staking complete',
-    workforceSummary: '26 h logged · ₹ 4,500 labour',
-    npkSummary: 'High nitrogen fixation',
   },
   wheat: {
-    hero: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=1200&auto=format&fit=crop&q=85',
-    thumb: 'https://images.unsplash.com/photo-1574323347407-f5e1ad6d020b?w=400&auto=format&fit=crop&q=85',
     defaultVariety: 'Sharbati HD-2967',
     company: 'IARI',
     seedUsedCost: '40 kg · ₹ 1,800',
@@ -1004,9 +530,6 @@ export const CROP_PRESETS: Record<string, CropPreset> = {
     expectedQty: '2,200 kg · Grade A',
     grade: 'A',
     diarySummary: '12 logged · last 1 day ago',
-    inputsSummary: '3 irrigations · 2 top-dressing',
-    workforceSummary: '32 h logged · ₹ 5,600 labour',
-    npkSummary: 'Nitrogen top-dressing optimal',
   },
 };
 
@@ -1017,25 +540,6 @@ function getCropPreset(crop?: CropItem | null): CropPreset {
     if (key.includes(name)) return preset;
   }
   return CROP_PRESETS.carrot!;
-}
-
-function resolveHeroImageUri(crop?: CropItem | null, preset?: CropPreset): string {
-  const defaultHero = preset?.hero ?? CROP_PRESETS.carrot!.hero;
-  if (!crop?.imageUri) return defaultHero;
-  // If provided URI has a small resolution parameter, replace it with 1200
-  if (crop.imageUri.includes('w=')) {
-    return crop.imageUri.replace(/w=\d+/, 'w=1200');
-  }
-  return crop.imageUri;
-}
-
-function resolveThumbnailUri(crop?: CropItem | null, preset?: CropPreset): string {
-  const defaultThumb = preset?.thumb ?? CROP_PRESETS.carrot!.thumb;
-  if (!crop?.imageUri) return defaultThumb;
-  if (crop.imageUri.includes('w=')) {
-    return crop.imageUri.replace(/w=\d+/, 'w=400');
-  }
-  return crop.imageUri;
 }
 
 export interface CropDetailScreenProps {
@@ -1072,7 +576,12 @@ export function CropDetailScreen({
   }, [onBack]);
 
   const cropId = crop?.id;
-  const { farmCrop, cropPlot, diaryEntries, loadingCrop, cropError, loadCropDetail } = useCropDetail(cropId);
+  const { farmCrop, cropPlot, diaryEntries, subActivityByKey, linked, loadingCrop, cropError, loadCropDetail } =
+    useCropDetail(cropId);
+  // A HARVESTED crop is a closed season: this screen becomes a read-only history
+  // (no Edit). The server row wins; the list it was opened from covers the gap
+  // before that row arrives.
+  const isHarvested = (farmCrop?.status ?? crop?.cropStatus) === 'HARVESTED';
 
   const preset = getCropPreset(crop);
   const lifecycle = getCropLifecycle(crop);
@@ -1134,10 +643,10 @@ export function CropDetailScreen({
     }`
     : preset.expectedQty;
 
-  const mostRecentDiaryEntry = diaryEntries?.reduce<DiaryEntrySummary | null>(
-    (latest, entry) => (!latest || entry.loggedAt > latest.loggedAt ? entry : latest),
-    null,
-  );
+  // Newest first by the day the work was done (activityOn), never by when
+  // the row was saved (loggedAt) — see cropDetail/format.ts.
+  const diaryNewestFirst = (diaryEntries ?? []).slice().sort(compareDiaryNewestFirst);
+  const mostRecentDiaryEntry = diaryNewestFirst[0] ?? null;
   const diarySummaryText =
     diaryEntries === null || diaryEntries === undefined
       ? preset.diarySummary
@@ -1145,14 +654,17 @@ export function CropDetailScreen({
         ? t('farmer.crops.detail.diaryNone')
         : t('farmer.crops.detail.diarySummary', {
           count: diaryEntries.length,
-          days: mostRecentDiaryEntry ? Math.max(0, daysBetween(new Date(mostRecentDiaryEntry.loggedAt), new Date())) : 0,
+          days: mostRecentDiaryEntry ? daysSinceDiaryActivity(mostRecentDiaryEntry) : 0,
         });
-  const recentDiaryEntries = (diaryEntries ?? [])
-    .slice()
-    .sort((a, b) => (a.loggedAt < b.loggedAt ? 1 : -1))
-    .slice(0, RECENT_DIARY_LIMIT);
-  const heroImageUri = resolveHeroImageUri(crop, preset);
-  const thumbnailUri = resolveThumbnailUri(crop, preset);
+  const recentDiaryEntries = diaryNewestFirst.slice(0, RECENT_DIARY_LIMIT);
+  // The crop's own photo when the item carries one, else the bundled stock
+  // photo of that crop type (same helper as the dashboard and listings), else
+  // null -> neutral placeholder. Never another crop's picture.
+  const heroPhoto: ImageSourcePropType | null = crop?.imageUri
+    ? { uri: crop.imageUri }
+    : cropPhotoFor(farmCrop?.cropIconKey, farmCrop?.cropName, crop?.name);
+  // Closed season: "Harvested on" / "Season (days)" replace the growing counts.
+  const harvested = isHarvested ? harvestedStats(farmCrop) : null;
 
   // Growth Lifecycle calculations
   const totalCycleDays = lifecycle.totalDays;
@@ -1166,10 +678,11 @@ export function CropDetailScreen({
   }
   const currentStage = lifecycle.stages[activeStageIndex] ?? lifecycle.stages[0];
 
-  // Milestones summary for linked records card
-  const milestones = getCropMilestones(crop);
-  const achievedMilestonesCount = milestones.filter((m) => m.status === 'achieved').length;
-  const milestonesPercent = milestones.length > 0 ? Math.round((achievedMilestonesCount / milestones.length) * 100) : 0;
+  // Linked Records: each line is its sub-screen's own API figure, or '—'.
+  const milestonesSummary = milestonesSummaryText(linked.milestones);
+  const inputsSummary = inputsSummaryText(linked.inputs);
+  const workforceSummary = workforceSummaryText(linked.workforce);
+  const npkSummary = npkSummaryText(linked.npk);
 
   if (cropId && loadingCrop) {
     return (
@@ -1203,15 +716,16 @@ export function CropDetailScreen({
         showsVerticalScrollIndicator={false}
       >
         <CropHeroCard
-          heroImageUri={heroImageUri}
-          thumbnailUri={thumbnailUri}
+          photo={heroPhoto}
           title={title}
           subtitle={subtitle}
           daysOld={daysOld}
           daysToHarvest={daysToHarvest}
           grade={grade}
+          harvested={harvested}
           onBack={onBack}
           onEdit={onEdit}
+          showEdit={!isHarvested}
         />
 
         {/* Content body below hero */}
@@ -1228,13 +742,11 @@ export function CropDetailScreen({
           />
 
           <LinkedRecordsSection
-            achievedMilestonesCount={achievedMilestonesCount}
-            milestonesTotal={milestones.length}
-            milestonesPercent={milestonesPercent}
+            milestonesSummary={milestonesSummary}
             diarySummaryText={diarySummaryText}
-            inputsSummary={preset.inputsSummary}
-            workforceSummary={preset.workforceSummary}
-            npkSummary={preset.npkSummary}
+            inputsSummary={inputsSummary}
+            workforceSummary={workforceSummary}
+            npkSummary={npkSummary}
             onNavigateToMilestones={onNavigateToMilestones}
             onNavigateToDiary={onNavigateToDiary}
             onNavigateToInputs={onNavigateToInputs}
@@ -1245,6 +757,7 @@ export function CropDetailScreen({
           <RecentDiarySection
             hasFarmCrop={farmCrop !== null}
             recentDiaryEntries={recentDiaryEntries}
+            subActivityByKey={subActivityByKey}
             onNavigateToDiary={onNavigateToDiary}
           />
 

@@ -35,6 +35,10 @@ export function LearningHubScreen({
       <GroupDetailScreen
         group={hub.activeGroupDetail}
         onBack={() => hub.setActiveGroupDetail(null)}
+        onMembershipChange={(updated) => {
+          hub.setActiveGroupDetail(updated);
+          hub.updateGroupSnapshot(updated);
+        }}
       />
     );
   }

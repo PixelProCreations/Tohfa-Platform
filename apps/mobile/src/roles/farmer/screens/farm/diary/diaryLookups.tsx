@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { formatErrorMessage } from '../../../../../shell/api/client';
+import { getLocale } from '../../../../../i18n/farmer';
 import { authPalette as P } from '../../../theme';
 import {
   getDiaryCalendar,
@@ -23,6 +24,9 @@ import {
   type DiaryEntrySummary,
   type DiaryPlot,
   type DiarySubActivity,
+  type DiaryTaxonomy,
+  type ListDiaryEntriesQuery,
+  type ListDiaryEntriesResult,
 } from '../../../api/farmDiary';
 
 export type LoadState = 'loading' | 'error' | 'ready';
@@ -246,6 +250,40 @@ export function formatTimeOfDay(iso: string): string {
 }
 
 // ─────────────────────────────────────────────
+// Sub-activity display names
+// ─────────────────────────────────────────────
+
+/** Every sub-activity in the taxonomy (inactive ones too, so old entries still resolve), by key. */
+export function subActivitiesByKey(taxonomy: DiaryTaxonomy): Map<string, DiarySubActivity> {
+  const map = new Map<string, DiarySubActivity>();
+  for (const cat of taxonomy.categories) for (const sub of cat.subActivities) map.set(sub.key, sub);
+  return map;
+}
+
+/**
+ * `"weed_mgmt.weeding"` -> `"Weeding"`. Last resort when the taxonomy is not
+ * loaded or no longer has the key: the readable part of the key, never the
+ * raw dotted key itself.
+ */
+export function humaniseSubActivityKey(key: string): string {
+  const leaf = key.slice(key.lastIndexOf('.') + 1).replace(/_/g, ' ').trim();
+  return leaf ? leaf.charAt(0).toUpperCase() + leaf.slice(1) : key;
+}
+
+/**
+ * The name to show for a sub-activity key, in the app's language: the
+ * taxonomy's Tamil name in Tamil when it has one, else its (English) name,
+ * else the humanised key. The taxonomy is admin-managed server data, so its
+ * names are the one source of truth — there are no per-key i18n strings.
+ */
+export function subActivityLabel(key: string, byKey: ReadonlyMap<string, DiarySubActivity>): string {
+  const sub = byKey.get(key);
+  if (!sub) return humaniseSubActivityKey(key);
+  if (getLocale() === 'ta' && sub.nameTa) return sub.nameTa;
+  return sub.name || humaniseSubActivityKey(key);
+}
+
+// ─────────────────────────────────────────────
 // Reference data: plots + taxonomy (fetched once per screen mount)
 // ─────────────────────────────────────────────
 
@@ -325,6 +363,33 @@ export function useDiaryReferenceData(): DiaryReferenceData {
 const ENTRIES_PAGE_LIMIT = 100;
 /** Guard against a runaway cursor loop — a single day will never approach this. */
 const MAX_ENTRY_PAGES = 10;
+
+/**
+ * Every entry matching `query`, following the cursor to the last page (capped
+ * at MAX_ENTRY_PAGES), so counts and "most recent" are computed over all of
+ * them, not just the first page.
+ */
+export async function fetchAllDiaryEntries(
+  query: Omit<ListDiaryEntriesQuery, 'cursor' | 'limit'>,
+  signal?: AbortSignal,
+): Promise<DiaryEntrySummary[]> {
+  const all: DiaryEntrySummary[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_ENTRY_PAGES; page++) {
+    const res = await listDiaryEntries(
+      { ...query, limit: ENTRIES_PAGE_LIMIT, ...(cursor !== undefined ? { cursor } : {}) },
+      signal,
+    );
+    all.push(...res.items);
+    // A response without the page envelope is treated as the last page rather
+    // than failing the whole read (Crop Detail used to read one page and never
+    // looked at it).
+    const nextCursor = (res.page as ListDiaryEntriesResult['page'] | undefined)?.nextCursor ?? null;
+    if (nextCursor === null || !res.page.hasMore) break;
+    cursor = nextCursor;
+  }
+  return all;
+}
 
 /**
  * Follows the cursor so the day's stats (count, time logged, fields covered)

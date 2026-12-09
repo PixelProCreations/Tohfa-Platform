@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
@@ -14,10 +14,12 @@ import { t, type TranslationKey } from '../../../../../i18n/farmer';
 import { authPalette as P, spacing, typography } from '../../../theme';
 import type { CropItem } from './ProduceCalendarScreen';
 import {
+  ApiError,
   getFarmCrop,
   listCropMilestones,
   listCropMilestoneTemplates,
   updateCropMilestone,
+  type FarmCropStatus,
   type CropMilestoneResponse,
   type CropMilestonesListResponse,
   type CropMilestoneTemplateResponse,
@@ -140,7 +142,22 @@ function FlagIcon({ size = 16, color = P.brandGreen }: { size?: number; color?: 
 export interface CropMilestonesScreenProps {
   crop?: CropItem | null;
   onBack?: () => void;
+  /**
+   * Called with the crop's new status when a milestone change moved it
+   * (BR-254), so the caller can refresh its selected-crop snapshot.
+   */
+  onCropStatusChange?: (status: FarmCropStatus) => void;
 }
+
+/** How long the "Crop is now Growing" style notice stays up (same as Profile's saved notice). */
+const STAGE_NOTICE_MS = 3000;
+
+/** The notice shown when a milestone change moved the crop to this status (BR-254). */
+const STAGE_NOTICE_KEY: Partial<Record<FarmCropStatus, TranslationKey>> = {
+  PLANNED: 'farmer.cropMilestones.stageNowPlanned',
+  GROWING: 'farmer.cropMilestones.stageNowGrowing',
+  HARVESTED: 'farmer.cropMilestones.stageNowHarvested',
+};
 
 /** Shown wherever the API has no value; never replaced by a sample one. */
 const NO_VALUE = '—';
@@ -152,9 +169,11 @@ function formatDate(iso: string | null | undefined): string {
 
 /**
  * The category pill is the milestone's own stage code, translated. The six
- * codes seeded by migration 0036 have catalogue entries; any other code the
- * server sends is still shown, made readable (`STAGE_FRUITING` -> `Fruiting`),
- * rather than hidden. The stage name itself is the card title.
+ * codes seeded by migration 0036 have catalogue entries. Any other code is a
+ * crop's own stage (BR-264): its code is server-generated (`STAGE_ROOT_BULB_FILLING`,
+ * or `STAGE_X1a2b3c4d` for a name with no Latin letters), so the pill shows the
+ * server's stage name instead; only a milestone with no name falls back to the
+ * code made readable. The stage name itself is the card title.
  */
 const STAGE_CATEGORY_KEY: Partial<Record<string, TranslationKey>> = {
   STAGE_SOWING: 'farmer.cropMilestones.stage.STAGE_SOWING',
@@ -165,9 +184,11 @@ const STAGE_CATEGORY_KEY: Partial<Record<string, TranslationKey>> = {
   STAGE_HARVEST: 'farmer.cropMilestones.stage.STAGE_HARVEST',
 };
 
-function stageCategory(stageCode: string): string {
+function stageCategory(milestone: Pick<CropMilestoneResponse, 'stageCode' | 'stageName'>): string {
+  const { stageCode, stageName } = milestone;
   const key = STAGE_CATEGORY_KEY[stageCode];
   if (key !== undefined) return t(key);
+  if (typeof stageName === 'string' && stageName.trim() !== '') return stageName;
   const words = stageCode.replace(/^STAGE_/, '').replace(/_/g, ' ').toLowerCase();
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
@@ -187,6 +208,7 @@ type LoadState = 'idle' | 'loading' | 'error' | 'ready';
 export function CropMilestonesScreen({
   crop,
   onBack,
+  onCropStatusChange,
 }: CropMilestonesScreenProps): React.JSX.Element {
   // Listen for hardware back button on Android
   useEffect(() => {
@@ -211,7 +233,28 @@ export function CropMilestonesScreen({
   const [templates, setTemplates] = useState<CropMilestoneTemplateResponse[]>([]);
   const [expectedHarvestOn, setExpectedHarvestOn] = useState<string | null>(null);
   const [togglingId, setTogglingId] = useState<string | null>(null);
-  const [updateFailed, setUpdateFailed] = useState(false);
+  // The failure message for the last toggle, or null. Generic unless the server
+  // said why (CROP_PLOT_ALREADY_GROWING).
+  const [updateErrorKey, setUpdateErrorKey] = useState<TranslationKey | null>(null);
+  // The crop's status as last reported by the server (BR-254), else what the
+  // opening screen knew; null when neither said (an older server).
+  const [cropStatus, setCropStatus] = useState<FarmCropStatus | null>(crop?.cropStatus ?? null);
+  const [stageNoticeKey, setStageNoticeKey] = useState<TranslationKey | null>(null);
+  const stageNoticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearStageNotice = useCallback(() => {
+    if (stageNoticeTimer.current !== null) clearTimeout(stageNoticeTimer.current);
+    stageNoticeTimer.current = null;
+    setStageNoticeKey(null);
+  }, []);
+
+  // Never set state after the farmer has left the screen.
+  useEffect(
+    () => () => {
+      if (stageNoticeTimer.current !== null) clearTimeout(stageNoticeTimer.current);
+    },
+    [],
+  );
 
   const load = useCallback(async () => {
     if (!cropId) {
@@ -228,6 +271,7 @@ export function CropMilestonesScreen({
       ]);
       const templatesRes = await listCropMilestoneTemplates(farmCrop.cropMasterId);
       setData(milestonesRes);
+      if (milestonesRes.cropStatus) setCropStatus(milestonesRes.cropStatus);
       setTemplates(templatesRes);
       setExpectedHarvestOn(farmCrop.expectedHarvestOn);
       setLoadState('ready');
@@ -268,23 +312,51 @@ export function CropMilestonesScreen({
 
   // Toggle Completed action: PATCH the status, then re-read the list so the
   // counts and progress shown are the server's, not a client recomputation.
+  //
+  // BR-254: the change may also move the crop's stage (first milestone starts a
+  // PLANNED crop, last one harvests a GROWING crop, reverting undoes either). The
+  // server decides and reports `cropStatus`; this screen only announces it and
+  // hands it up so the selected-crop snapshot is not stale. Nothing is applied
+  // optimistically, so a rejected change leaves the server's state on screen.
   const handleToggleComplete = async (m: CropMilestoneResponse) => {
     if (!cropId || togglingId) return;
     setTogglingId(m.id);
-    setUpdateFailed(false);
+    setUpdateErrorKey(null);
+    clearStageNotice();
     try {
       // Going back to PENDING also clears completedOn: the PATCH schema accepts
       // `completedOn: null` and the repo writes it, whereas a bare status change
       // would leave the old completion date on a milestone that is no longer done.
-      await updateCropMilestone(
+      const updated = await updateCropMilestone(
         cropId,
         m.id,
         m.status === 'COMPLETED' ? { status: 'PENDING', completedOn: null } : { status: 'COMPLETED' },
       );
       setSelectedMilestoneId(m.id);
-      setData(await listCropMilestones(cropId));
-    } catch {
-      setUpdateFailed(true);
+      const refreshed = await listCropMilestones(cropId);
+      setData(refreshed);
+
+      // An older server sends no cropStatus: then there is nothing to announce.
+      const nextStatus = updated.cropStatus ?? refreshed.cropStatus ?? null;
+      if (nextStatus !== null && nextStatus !== cropStatus) {
+        setCropStatus(nextStatus);
+        onCropStatusChange?.(nextStatus);
+        // Only announce a change from a status we actually knew.
+        const noticeKey = cropStatus !== null ? STAGE_NOTICE_KEY[nextStatus] : undefined;
+        if (noticeKey !== undefined) {
+          setStageNoticeKey(noticeKey);
+          stageNoticeTimer.current = setTimeout(() => {
+            stageNoticeTimer.current = null;
+            setStageNoticeKey(null);
+          }, STAGE_NOTICE_MS);
+        }
+      }
+    } catch (err: unknown) {
+      setUpdateErrorKey(
+        err instanceof ApiError && err.is('CROP_PLOT_ALREADY_GROWING')
+          ? 'farmer.cropMilestones.plotAlreadyGrowing'
+          : 'farmer.cropMilestones.updateError',
+      );
     } finally {
       setTogglingId(null);
     }
@@ -438,7 +510,7 @@ export function CropMilestonesScreen({
                   >
                     {t('farmer.cropMilestones.tabLabel', {
                       number: m.sequenceOrder,
-                      category: stageCategory(m.stageCode),
+                      category: stageCategory(m),
                     })}
                   </Text>
                 </TouchableOpacity>
@@ -463,7 +535,7 @@ export function CropMilestonesScreen({
                   </Text>
                   <View style={styles.milestoneCategoryPill}>
                     <Text style={styles.milestoneCategoryText}>
-                      {stageCategory(selectedMilestone.stageCode)}
+                      {stageCategory(selectedMilestone)}
                     </Text>
                   </View>
                 </View>
@@ -519,9 +591,20 @@ export function CropMilestonesScreen({
               </TouchableOpacity>
             </View>
 
-            {updateFailed ? (
+            {updateErrorKey !== null ? (
               <Text style={styles.updateErrorText} accessibilityRole="alert">
-                {t('farmer.cropMilestones.updateError')}
+                {t(updateErrorKey)}
+              </Text>
+            ) : null}
+
+            {stageNoticeKey !== null ? (
+              <Text
+                style={styles.stageNoticeText}
+                accessibilityRole="alert"
+                accessibilityLiveRegion="polite"
+                testID="cropMilestones.stageNotice"
+              >
+                {t(stageNoticeKey)}
               </Text>
             ) : null}
 
@@ -1108,6 +1191,13 @@ const styles = StyleSheet.create({
   updateErrorText: {
     fontSize: typography.bodySmall,
     color: P.twRed600,
+    marginBottom: spacing.md,
+  },
+  // BR-254 stage-change notice: same weight as the error line, in the screen's green.
+  stageNoticeText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGreen700,
     marginBottom: spacing.md,
   },
 });

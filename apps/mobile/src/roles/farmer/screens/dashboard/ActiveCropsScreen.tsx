@@ -12,7 +12,7 @@ import { EmptyState, ErrorState, Skeleton, SafeAreaView } from '@tohfa/mobile-ui
 import { t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import type { DiaryPlot } from '../../api/farmDiary';
-import { listAllActiveFarmCrops, type FarmCropResponse } from '../../api/crops';
+import { listAllActiveFarmCrops, listAllHarvestedFarmCrops, type FarmCropResponse } from '../../api/crops';
 import type { CropItem } from '../farm/crops/ProduceCalendarScreen';
 
 // ─────────────────────────────────────────────
@@ -210,12 +210,15 @@ export interface ActiveCropsScreenProps {
   onNavigateBack: () => void;
   onNavigateToCropDetail?: (crop: CropItem) => void;
   onNavigateToNewCrop?: () => void;
+  /** Opens the Harvested Crops list. Without it, the "Harvested crops (N)" row is not shown. */
+  onNavigateToHarvestedCrops?: () => void;
 }
 
 export function ActiveCropsScreen({
   onNavigateBack,
   onNavigateToCropDetail,
   onNavigateToNewCrop,
+  onNavigateToHarvestedCrops,
 }: ActiveCropsScreenProps): React.JSX.Element {
   const [activeFilter, setActiveFilter] = useState<FilterTab>('all');
   const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
@@ -223,6 +226,8 @@ export function ActiveCropsScreen({
   const [plots, setPlots] = useState<DiaryPlot[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown | null>(null);
+  /** HARVESTED crop count for the "Harvested crops (N)" row; null when it could not be loaded. */
+  const [harvestedCount, setHarvestedCount] = useState<number | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -231,7 +236,16 @@ export function ActiveCropsScreen({
       // "All Active Crops" spans the whole farm, not one zone: every plot is
       // queried for GROWING and PLANNED crops with each cursor walked to the
       // end (shared with the Dashboard preview, so its count matches this list).
-      const { plots: fetchedPlots, items } = await listAllActiveFarmCrops();
+      // The harvested count rides along in the same load, but a failure there
+      // must never take down the active list: the row then shows no number.
+      const [{ plots: fetchedPlots, items }, harvested] = await Promise.all([
+        listAllActiveFarmCrops(),
+        listAllHarvestedFarmCrops().then(
+          (result) => result.items.length,
+          () => null,
+        ),
+      ]);
+      setHarvestedCount(harvested);
       setPlots(fetchedPlots);
       setCrops(items.map(({ crop, plot }) => toActiveCropData(crop, plot)));
     } catch (err: unknown) {
@@ -403,6 +417,25 @@ export function ActiveCropsScreen({
           </Text>
         </TouchableOpacity>
       </View>
+
+      {/* Entry to the Harvested Crops list (secondary link, between the chips and the cards) */}
+      {onNavigateToHarvestedCrops && (
+        <TouchableOpacity
+          testID="activeCrops.harvestedLink"
+          style={styles.harvestedLinkRow}
+          onPress={onNavigateToHarvestedCrops}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+          accessibilityLabel={t('farmer.crops.activeCrops.harvestedLinkA11y')}
+        >
+          <Text style={styles.harvestedLinkText}>
+            {harvestedCount === null
+              ? t('farmer.crops.activeCrops.harvestedLinkNoCount')
+              : t('farmer.crops.activeCrops.harvestedLink', { count: harvestedCount })}
+          </Text>
+          <ChevronRightIcon size={14} color={P.twBlue600} />
+        </TouchableOpacity>
+      )}
 
       {/* Crop Cards List */}
       <ScrollView
@@ -659,6 +692,21 @@ const styles = StyleSheet.create({
   filterChipTextActive: {
     color: P.white,
     fontWeight: '600',
+  },
+
+  // Harvested Crops entry row
+  harvestedLinkRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'flex-start',
+    gap: 2,
+    marginHorizontal: 16,
+    marginBottom: 12,
+  },
+  harvestedLinkText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '600',
+    color: P.twBlue600,
   },
 
   // Scroll Content & Cards

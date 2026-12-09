@@ -23,6 +23,7 @@ import {
   type CropNpkContributionResponse,
 } from '../../../api/crops';
 import { formatAppliedDate } from './inputApplications';
+import { formatNpkKg } from './npkFormat';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -115,11 +116,6 @@ interface ContributingApplication {
   amount: string;
   type: 'recycle' | 'flask' | 'sprout';
   tags: string[];
-}
-
-/** A kg total from the API, at most 2 decimals, without trailing zeros. */
-function formatKg(kg: number): string {
-  return t('farmer.npkContribution.amountKg', { amount: String(Math.round(kg * 100) / 100) });
 }
 
 function formatQuantity(quantity: number, unit: CropInputUnit): string {
@@ -246,9 +242,9 @@ export function CropNPKContributionScreen({
   // (see docs/rules.md Open contradictions), so no percentage is derived.
   const cumulativeIntake: CumulativeIntakeItem[] = npk
     ? [
-        { label: t('farmer.npkContribution.nitrogen'), amount: formatKg(npk.totalNitrogenKg) },
-        { label: t('farmer.npkContribution.phosphorus'), amount: formatKg(npk.totalPhosphorusKg) },
-        { label: t('farmer.npkContribution.potassium'), amount: formatKg(npk.totalPotassiumKg) },
+        { label: t('farmer.npkContribution.nitrogen'), amount: formatNpkKg(npk.totalNitrogenKg) },
+        { label: t('farmer.npkContribution.phosphorus'), amount: formatNpkKg(npk.totalPhosphorusKg) },
+        { label: t('farmer.npkContribution.potassium'), amount: formatNpkKg(npk.totalPotassiumKg) },
       ]
     : [];
   const contributingApplications = inputs.map(toContributingApplication);

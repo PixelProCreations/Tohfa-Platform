@@ -1,22 +1,45 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   KeyboardAvoidingView,
+  Linking,
+  Modal,
   Platform,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { appAlert, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { GroupItem } from './GroupsScreen';
 import { t } from '../../../../i18n/farmer';
 import { colors, authPalette as P, typography } from '../../theme';
-import { getGroup, type LearningGroupDto } from '../../api/learning';
+import {
+  createGroupPost,
+  createGroupPostComment,
+  deleteGroupPost,
+  getGroup,
+  joinGroup,
+  leaveGroup,
+  listGroupPostComments,
+  listGroupPosts,
+  type GroupPostCommentDto,
+  type GroupPostDto,
+  type LearningGroupDto,
+} from '../../api/learning';
 import { LEARNING_MESSAGE_MAX_LENGTH, messageError } from './learningValidation';
+import {
+  isGroupImageMimeType,
+  pickGroupPostMedia,
+  uploadGroupPostMedia,
+  type PickedGroupMedia,
+} from './groupMedia';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -133,24 +156,47 @@ function BanknotesCashIcon({ size = 22, color = P.twViolet600 }: { size?: number
   );
 }
 
-// ── Types & Feed Data ────────────────────────────────────────────────────────
-
-export interface FeedPost {
-  id: string;
-  authorName: string;
-  authorInitials: string;
-  avatarBg: string;
-  date: string;
-  body: string;
-  commentsCount: number;
-  isSelf?: boolean;
+function AttachMediaIcon({ size = 20, color = P.greenDeep1 }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="3" y="4" width="18" height="16" rx="2.5" stroke={color} strokeWidth="2" />
+      <Circle cx="8.5" cy="9.5" r="1.5" fill={color} />
+      <Path d="M4 17l5-5 3.5 3.5L16 12l4 5" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
 }
 
-/**
- * Shown only when the screen is opened without a `group` prop. Nothing here is
- * a real group: the name is an em-dash and the counts are zero, so a missing
- * prop can never be mistaken for a group the farmer belongs to.
- */
+function DocumentIcon({ size = 18, color = P.greenDeep1 }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M14 2H7a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7z" stroke={color} strokeWidth="2" strokeLinejoin="round" />
+      <Path d="M14 2v5h5M9 13h6M9 17h4" stroke={color} strokeWidth="2" strokeLinecap="round" />
+    </Svg>
+  );
+}
+
+// ── Types & Helpers ──────────────────────────────────────────────────────────
+
+function authorInitials(name: string, isSelf: boolean): string {
+  if (isSelf) return 'You';
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'F';
+  if (parts.length === 1) return parts[0]!.slice(0, 2).toUpperCase();
+  return `${parts[0]![0] ?? ''}${parts[1]![0] ?? ''}`.toUpperCase();
+}
+
+function formatPostDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return iso;
+  return date.toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function commentsLabel(count: number): string {
+  if (count === 0) return t('farmer.learning.group.commentsZero');
+  if (count === 1) return t('farmer.learning.group.commentsOne');
+  return t('farmer.learning.group.commentsMany', { count });
+}
+
 const PLACEHOLDER_GROUP: GroupItem = {
   id: '',
   name: '—',
@@ -164,27 +210,67 @@ const PLACEHOLDER_GROUP: GroupItem = {
 interface GroupDetailScreenProps {
   group?: GroupItem | undefined;
   onBack: () => void;
+  onMembershipChange?: ((updated: GroupItem) => void) | undefined;
 }
 
 export function GroupDetailScreen({
   group = PLACEHOLDER_GROUP,
   onBack,
+  onMembershipChange,
 }: GroupDetailScreenProps): React.JSX.Element {
+  const insets = useSafeAreaInsets();
   const currentGroup = group;
   const groupId = group.id;
-  // Fresh server detail (description, memberCount, isJoined); the prop is the list-row snapshot.
+
   const [detail, setDetail] = useState<LearningGroupDto | null>(null);
   const [detailLoading, setDetailLoading] = useState<boolean>(groupId !== '');
   const [isJoined, setIsJoined] = useState(group.isJoined);
   const [membersCount, setMembersCount] = useState(group.membersCount);
+  const [joinBusy, setJoinBusy] = useState(false);
+
+  const [feedPosts, setFeedPosts] = useState<GroupPostDto[]>([]);
+  const [feedLoading, setFeedLoading] = useState<boolean>(groupId !== '');
+  const [feedError, setFeedError] = useState<boolean>(false);
+
   const [newPostText, setNewPostText] = useState('');
-  // No group-feed endpoint exists under /farmers/me/learning/groups/*, so the
-  // feed starts empty; it only holds what the farmer posts in this session.
-  const [feedPosts, setFeedPosts] = useState<FeedPost[]>([]);
+  const [pendingMedia, setPendingMedia] = useState<PickedGroupMedia | null>(null);
+  const [posting, setPosting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [previewImageUrl, setPreviewImageUrl] = useState<string | null>(null);
+
+  const [expandedCommentsPostId, setExpandedCommentsPostId] = useState<string | null>(null);
+  const [commentsByPost, setCommentsByPost] = useState<Record<string, GroupPostCommentDto[]>>({});
+  const [commentsLoadingPostId, setCommentsLoadingPostId] = useState<string | null>(null);
+  const [commentDraftByPost, setCommentDraftByPost] = useState<Record<string, string>>({});
+  const [commentBusyPostId, setCommentBusyPostId] = useState<string | null>(null);
+  const scrollViewRef = useRef<ScrollViewInstance | null>(null);
+
+  const loadPosts = useCallback(
+    async (signal?: AbortSignal) => {
+      if (groupId === '') {
+        setFeedLoading(false);
+        return;
+      }
+      setFeedLoading(true);
+      setFeedError(false);
+      try {
+        const res = await listGroupPosts(groupId, { page: 1, limit: 50 }, signal);
+        if (signal?.aborted) return;
+        const chronological = [...res.items].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        setFeedPosts(chronological);
+      } catch {
+        if (!signal?.aborted) setFeedError(true);
+      } finally {
+        if (!signal?.aborted) setFeedLoading(false);
+      }
+    },
+    [groupId],
+  );
 
   useEffect(() => {
     if (groupId === '') {
       setDetailLoading(false);
+      setFeedLoading(false);
       return undefined;
     }
     const controller = new AbortController();
@@ -202,38 +288,196 @@ export function GroupDetailScreen({
       .finally(() => {
         if (!controller.signal.aborted) setDetailLoading(false);
       });
+    void loadPosts(controller.signal);
     return () => controller.abort();
-  }, [groupId]);
+  }, [groupId, loadPosts]);
 
   const groupName = detail?.name ?? currentGroup.name;
   const groupDescription = detail?.description ? detail.description : '—';
 
-  const toggleJoinStatus = () => {
-    if (isJoined) {
-      setIsJoined(false);
-      setMembersCount((prev) => prev - 1);
-    } else {
-      setIsJoined(true);
-      setMembersCount((prev) => prev + 1);
+  const performMembershipAction = async (action: 'join' | 'leave') => {
+    if (groupId === '' || joinBusy) return;
+    setJoinBusy(true);
+    try {
+      if (action === 'leave') {
+        await leaveGroup(groupId);
+      } else {
+        await joinGroup(groupId);
+      }
+      const nextJoined = action === 'join';
+      let nextMembers = Math.max(0, membersCount + (nextJoined ? 1 : -1));
+      try {
+        const refreshed = await getGroup(groupId);
+        setDetail(refreshed);
+        setIsJoined(refreshed.isJoined);
+        setMembersCount(refreshed.memberCount);
+        nextMembers = refreshed.memberCount;
+        onMembershipChange?.({
+          ...currentGroup,
+          name: refreshed.name,
+          membersCount: refreshed.memberCount,
+          isJoined: refreshed.isJoined,
+        });
+      } catch {
+        setIsJoined(nextJoined);
+        setMembersCount(nextMembers);
+        onMembershipChange?.({
+          ...currentGroup,
+          membersCount: nextMembers,
+          isJoined: nextJoined,
+        });
+      }
+    } catch {
+      appAlert(groupName, t('farmer.learning.group.membershipError'), undefined, { tone: 'error' });
+    } finally {
+      setJoinBusy(false);
     }
   };
 
-  const handleCreatePost = () => {
-    if (messageError(newPostText) !== null) return;
+  const requestLeaveGroup = () => {
+    if (groupId === '' || !isJoined || joinBusy) return;
+    appAlert(
+      t('farmer.learning.group.leaveConfirmTitle'),
+      t('farmer.learning.group.leaveConfirmBody'),
+      [
+        { text: t('farmer.common.cancel'), style: 'cancel' },
+        {
+          text: t('farmer.learning.group.leaveGroup'),
+          style: 'destructive',
+          onPress: () => {
+            void performMembershipAction('leave');
+          },
+        },
+      ],
+    );
+  };
 
-    const newPost: FeedPost = {
-      id: `post-${Date.now()}`,
-      authorName: 'You',
-      authorInitials: 'You',
-      avatarBg: P.greenDeep1,
-      date: 'Today',
-      body: newPostText.trim(),
-      commentsCount: 0,
-      isSelf: true,
-    };
+  const handleAttachMedia = async () => {
+    if (!isJoined || posting) return;
+    const outcome = await pickGroupPostMedia();
+    if (outcome.kind === 'picked') {
+      setPendingMedia(outcome.file);
+    } else if (outcome.kind === 'tooLarge') {
+      appAlert(groupName, t('farmer.learning.group.mediaTooLarge'), undefined, { tone: 'warning' });
+    } else if (outcome.kind === 'failed') {
+      appAlert(groupName, t('farmer.learning.group.mediaUploadError'), undefined, { tone: 'error' });
+    }
+  };
 
-    setFeedPosts([newPost, ...feedPosts]);
-    setNewPostText('');
+  const canSendPost =
+    isJoined &&
+    !posting &&
+    (newPostText.trim().length > 0 || pendingMedia !== null) &&
+    (newPostText.trim().length === 0 || newPostText.trim().length <= LEARNING_MESSAGE_MAX_LENGTH);
+
+  const handleCreatePost = async () => {
+    if (!canSendPost || groupId === '') return;
+    setPosting(true);
+    try {
+      let mediaUploadId: string | undefined;
+      if (pendingMedia !== null) {
+        setUploadProgress(0);
+        try {
+          mediaUploadId = await uploadGroupPostMedia(pendingMedia, (pct) => setUploadProgress(pct));
+        } catch {
+          appAlert(groupName, t('farmer.learning.group.mediaUploadError'), undefined, { tone: 'error' });
+          return;
+        } finally {
+          setUploadProgress(null);
+        }
+      }
+
+      const trimmed = newPostText.trim();
+      const created = await createGroupPost(groupId, {
+        ...(trimmed.length > 0 ? { body: trimmed } : {}),
+        ...(mediaUploadId !== undefined ? { mediaUploadId } : {}),
+      });
+      setFeedPosts((prev) => [...prev, created]);
+      setNewPostText('');
+      setPendingMedia(null);
+      scrollViewRef.current?.scrollToEnd?.({ animated: true });
+    } catch {
+      appAlert(groupName, t('farmer.learning.group.postError'), undefined, { tone: 'error' });
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const handleDeletePost = (postId: string) => {
+    if (groupId === '') return;
+    appAlert(
+      t('farmer.learning.group.deletePostConfirmTitle'),
+      t('farmer.learning.group.deletePostConfirmBody'),
+      [
+        { text: t('farmer.common.cancel'), style: 'cancel' },
+        {
+          text: t('farmer.learning.group.deletePost'),
+          style: 'destructive',
+          onPress: () => {
+            void deleteGroupPost(groupId, postId)
+              .then(() => {
+                setFeedPosts((prev) => prev.filter((p) => p.id !== postId));
+              })
+              .catch(() => {
+                appAlert(groupName, t('farmer.learning.group.deletePostError'), undefined, {
+                  tone: 'error',
+                });
+              });
+          },
+        },
+      ],
+    );
+  };
+
+  const handleToggleComments = async (postId: string) => {
+    if (groupId === '') return;
+    if (expandedCommentsPostId === postId) {
+      setExpandedCommentsPostId(null);
+      return;
+    }
+    setExpandedCommentsPostId(postId);
+    if (commentsByPost[postId] !== undefined) return;
+    setCommentsLoadingPostId(postId);
+    try {
+      const res = await listGroupPostComments(groupId, postId);
+      setCommentsByPost((prev) => ({ ...prev, [postId]: res.items }));
+    } catch {
+      appAlert(groupName, t('farmer.learning.group.commentError'), undefined, { tone: 'error' });
+    } finally {
+      setCommentsLoadingPostId((cur) => (cur === postId ? null : cur));
+    }
+  };
+
+  const handleSubmitComment = async (postId: string) => {
+    if (groupId === '' || !isJoined || commentBusyPostId === postId) return;
+    const text = commentDraftByPost[postId] ?? '';
+    if (messageError(text) !== null) return;
+    setCommentBusyPostId(postId);
+    try {
+      const created = await createGroupPostComment(groupId, postId, text.trim());
+      setCommentsByPost((prev) => ({
+        ...prev,
+        [postId]: [...(prev[postId] ?? []), created],
+      }));
+      setFeedPosts((prev) =>
+        prev.map((p) => (p.id === postId ? { ...p, commentsCount: p.commentsCount + 1 } : p)),
+      );
+      setCommentDraftByPost((prev) => ({ ...prev, [postId]: '' }));
+    } catch {
+      appAlert(groupName, t('farmer.learning.group.commentError'), undefined, { tone: 'error' });
+    } finally {
+      setCommentBusyPostId(null);
+    }
+  };
+
+  const openMediaAttachment = (url: string, mimeType: string) => {
+    if (isGroupImageMimeType(mimeType)) {
+      setPreviewImageUrl(url);
+      return;
+    }
+    void Linking.openURL(url).catch(() => {
+      appAlert(groupName, t('farmer.learning.group.mediaUploadError'), undefined, { tone: 'error' });
+    });
   };
 
   const renderGroupIcon = () => {
@@ -269,6 +513,23 @@ export function GroupDetailScreen({
           <ArrowBackIcon size={18} color={P.greenDeep1} />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>Group</Text>
+        {isJoined ? (
+          <TouchableOpacity
+            style={styles.headerLeaveButton}
+            onPress={requestLeaveGroup}
+            disabled={joinBusy || groupId === ''}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.learning.group.leaveGroup')}
+            testID="groupDetail.headerLeaveButton"
+          >
+            {joinBusy ? (
+              <ActivityIndicator size="small" color={P.twGray600} />
+            ) : (
+              <LeaveIcon size={18} color={P.twGray600} />
+            )}
+          </TouchableOpacity>
+        ) : null}
       </View>
       <View style={styles.headerDivider} />
 
@@ -277,9 +538,15 @@ export function GroupDetailScreen({
         behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       >
         <ScrollView
+          ref={scrollViewRef}
           style={styles.scrollView}
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          onContentSizeChange={() => {
+            if (feedPosts.length > 0) {
+              scrollViewRef.current?.scrollToEnd?.({ animated: false });
+            }
+          }}
         >
           {/* ── Top Group Card ── */}
           <View style={styles.groupHeaderCard}>
@@ -298,98 +565,335 @@ export function GroupDetailScreen({
             {detailLoading ? (
               <ActivityIndicator size="small" color={P.greenDeep1} style={styles.descriptionLoader} />
             ) : (
-              <Text style={styles.groupDescription}>{groupDescription}</Text>
+              <Text style={[styles.groupDescription, !isJoined && styles.groupDescriptionWithBtn]}>
+                {groupDescription}
+              </Text>
             )}
 
-            {/* Leave / Join Group Button */}
-            <TouchableOpacity
-              style={[styles.leaveGroupButton, !isJoined && styles.joinGroupButton]}
-              onPress={toggleJoinStatus}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={isJoined ? 'Leave group' : 'Join group'}
-            >
-              {isJoined ? (
-                <>
-                  <LeaveIcon size={18} color={P.twGray600} />
-                  <Text style={styles.leaveGroupButtonText}>Leave group</Text>
-                </>
-              ) : (
-                <>
-                  <JoinPlusIcon size={18} color={P.greenDeep1} />
-                  <Text style={styles.joinGroupButtonText}>Join group</Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-
-          {/* ── Share Something Box ── */}
-          <View style={styles.shareBoxRow}>
-            <TextInput
-              style={styles.shareInput}
-              placeholder="Share something with the group..."
-              placeholderTextColor={P.greyMid2}
-              value={newPostText}
-              onChangeText={setNewPostText}
-              maxLength={LEARNING_MESSAGE_MAX_LENGTH}
-              accessibilityLabel="Share with group"
-            />
-            <TouchableOpacity
-              style={[styles.sendButton, !newPostText.trim() && styles.sendButtonInactive]}
-              onPress={handleCreatePost}
-              activeOpacity={0.85}
-              accessibilityRole="button"
-              accessibilityLabel="Post message"
-            >
-              <SendPlaneIcon size={18} color={P.weatherCloudWhite} />
-            </TouchableOpacity>
+            {!isJoined ? (
+              <TouchableOpacity
+                style={[styles.leaveGroupButton, styles.joinGroupButton]}
+                onPress={() => void performMembershipAction('join')}
+                disabled={joinBusy || groupId === ''}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.learning.group.joinGroup')}
+                testID="groupDetail.joinLeaveButton"
+              >
+                {joinBusy ? (
+                  <ActivityIndicator size="small" color={P.greenDeep1} />
+                ) : (
+                  <>
+                    <JoinPlusIcon size={18} color={P.greenDeep1} />
+                    <Text style={styles.joinGroupButtonText}>
+                      {t('farmer.learning.group.joinGroup')}
+                    </Text>
+                  </>
+                )}
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           {/* ── GROUP FEED Header ── */}
           <Text style={styles.sectionHeaderTitle}>GROUP FEED</Text>
 
           {/* ── Posts List ── */}
-          {feedPosts.length === 0 && (
+          {feedLoading ? (
+            <ActivityIndicator size="small" color={P.greenDeep1} style={{ marginVertical: 24 }} />
+          ) : feedError ? (
+            <View style={styles.emptyPosts}>
+              <Text style={styles.emptyPostsTitle}>{t('farmer.learning.group.feedError')}</Text>
+              <TouchableOpacity
+                style={styles.retryFeedBtn}
+                onPress={() => void loadPosts()}
+                accessibilityRole="button"
+              >
+                <Text style={styles.retryFeedText}>{t('farmer.learning.group.retry')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : feedPosts.length === 0 ? (
             <View style={styles.emptyPosts}>
               <Text style={styles.emptyPostsTitle}>{t('farmer.learning.group.postsEmpty')}</Text>
               <Text style={styles.emptyPostsHint}>{t('farmer.learning.group.postsEmptyHint')}</Text>
             </View>
-          )}
-          {feedPosts.map((post) => (
-            <View
-              key={post.id}
-              style={[
-                styles.postCard,
-                post.isSelf && styles.postCardSelfHighlight,
-              ]}
-            >
-              {/* Author Row */}
-              <View style={styles.postAuthorRow}>
-                <View style={[styles.avatarCircle, { backgroundColor: post.avatarBg }]}>
-                  <Text style={styles.avatarText}>{post.authorInitials}</Text>
+          ) : null}
+
+          {feedPosts.map((post) => {
+            const commentsExpanded = expandedCommentsPostId === post.id;
+            const comments = commentsByPost[post.id] ?? [];
+            const commentsLoading = commentsLoadingPostId === post.id;
+            const commentDraft = commentDraftByPost[post.id] ?? '';
+            const commentSending = commentBusyPostId === post.id;
+
+            return (
+              <View
+                key={post.id}
+                style={[
+                  styles.postCard,
+                  post.isSelf && styles.postCardSelfHighlight,
+                ]}
+              >
+                {/* Author Row */}
+                <View style={styles.postAuthorRow}>
+                  <View
+                    style={[
+                      styles.avatarCircle,
+                      { backgroundColor: post.isSelf ? P.greenDeep1 : P.twGray600 },
+                    ]}
+                  >
+                    <Text style={styles.avatarText}>
+                      {authorInitials(post.authorName, post.isSelf)}
+                    </Text>
+                  </View>
+                  <View style={styles.postAuthorTextWrap}>
+                    <Text style={styles.postAuthorName}>
+                      {post.isSelf
+                        ? 'You'
+                        : post.authorRole === 'ADMIN'
+                          ? `${post.authorName} · Admin`
+                          : post.authorName}
+                    </Text>
+                    <Text style={styles.postDate}>{formatPostDate(post.createdAt)}</Text>
+                  </View>
+                  {post.isSelf && (
+                    <TouchableOpacity
+                      onPress={() => handleDeletePost(post.id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('farmer.learning.group.deletePost')}
+                      testID={`groupDetail.deletePost.${post.id}`}
+                    >
+                      <Text style={styles.deletePostText}>
+                        {t('farmer.learning.group.deletePost')}
+                      </Text>
+                    </TouchableOpacity>
+                  )}
                 </View>
-                <View style={styles.postAuthorTextWrap}>
-                  <Text style={styles.postAuthorName}>{post.authorName}</Text>
-                  <Text style={styles.postDate}>{post.date}</Text>
-                </View>
+
+                {/* Post Body Text */}
+                {post.body.trim().length > 0 && (
+                  <Text style={styles.postBodyText}>{post.body}</Text>
+                )}
+
+                {/* Attached Media */}
+                {post.media !== null &&
+                  (isGroupImageMimeType(post.media.mimeType) ? (
+                    <TouchableOpacity
+                      onPress={() => openMediaAttachment(post.media!.url, post.media!.mimeType)}
+                      activeOpacity={0.9}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('farmer.learning.group.openMedia')}
+                      testID={`groupDetail.postImage.${post.id}`}
+                    >
+                      <Image
+                        source={{ uri: post.media.url }}
+                        style={styles.postImage}
+                        resizeMode="cover"
+                      />
+                    </TouchableOpacity>
+                  ) : (
+                    <TouchableOpacity
+                      style={styles.postDocPill}
+                      onPress={() => openMediaAttachment(post.media!.url, post.media!.mimeType)}
+                      activeOpacity={0.8}
+                      accessibilityRole="button"
+                      testID={`groupDetail.postDoc.${post.id}`}
+                    >
+                      <DocumentIcon size={18} color={P.greenDeep1} />
+                      <Text style={styles.postDocPillText}>
+                        {t('farmer.learning.group.pdfAttachment')} · {t('farmer.learning.group.openMedia')}
+                      </Text>
+                    </TouchableOpacity>
+                  ))}
+
+                {/* Comments Footer */}
+                <TouchableOpacity
+                  style={styles.postFooter}
+                  onPress={() => void handleToggleComments(post.id)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  testID={`groupDetail.toggleComments.${post.id}`}
+                >
+                  <CommentBubbleIcon size={15} color={P.greyMid1} />
+                  <Text style={styles.postCommentsCount}>
+                    {commentsLabel(post.commentsCount)}
+                  </Text>
+                </TouchableOpacity>
+
+                {/* Comments Drawer */}
+                {commentsExpanded && (
+                  <View style={styles.commentsSection} testID={`groupDetail.comments.${post.id}`}>
+                    {commentsLoading ? (
+                      <ActivityIndicator size="small" color={P.greenDeep1} />
+                    ) : comments.length === 0 ? (
+                      <Text style={styles.commentsEmptyText}>
+                        {t('farmer.learning.group.commentsEmpty')}
+                      </Text>
+                    ) : (
+                      comments.map((c) => (
+                        <View key={c.id} style={styles.commentRow}>
+                          <Text style={styles.commentAuthor}>
+                            {c.isSelf
+                              ? 'You'
+                              : c.authorRole === 'ADMIN'
+                                ? `${c.authorName} · Admin`
+                                : c.authorName}
+                          </Text>
+                          <Text style={styles.commentBody}>{c.body}</Text>
+                        </View>
+                      ))
+                    )}
+
+                    {isJoined && (
+                      <View style={styles.commentComposerRow}>
+                        <TextInput
+                          style={styles.commentInput}
+                          placeholder={t('farmer.learning.group.commentPlaceholder')}
+                          placeholderTextColor={P.greyMid2}
+                          value={commentDraft}
+                          onChangeText={(val) =>
+                            setCommentDraftByPost((prev) => ({ ...prev, [post.id]: val }))
+                          }
+                          maxLength={LEARNING_MESSAGE_MAX_LENGTH}
+                          testID={`groupDetail.commentInput.${post.id}`}
+                        />
+                        <TouchableOpacity
+                          style={[
+                            styles.commentSendBtn,
+                            (messageError(commentDraft) !== null || commentSending) &&
+                              styles.sendButtonInactive,
+                          ]}
+                          disabled={messageError(commentDraft) !== null || commentSending}
+                          onPress={() => void handleSubmitComment(post.id)}
+                          accessibilityRole="button"
+                          testID={`groupDetail.sendComment.${post.id}`}
+                        >
+                          {commentSending ? (
+                            <ActivityIndicator size="small" color={P.weatherCloudWhite} />
+                          ) : (
+                            <SendPlaneIcon size={14} color={P.weatherCloudWhite} />
+                          )}
+                        </TouchableOpacity>
+                      </View>
+                    )}
+                  </View>
+                )}
               </View>
+            );
+          })}
 
-              {/* Post Body Text */}
-              <Text style={styles.postBodyText}>{post.body}</Text>
+          <View style={{ height: 12 }} />
+        </ScrollView>
 
-              {/* Comments Footer */}
-              <View style={styles.postFooter}>
-                <CommentBubbleIcon size={15} color={P.greyMid1} />
-                <Text style={styles.postCommentsCount}>
-                  {post.commentsCount} comments
-                </Text>
+        {/* ── Docked Bottom Composer / Join Notice ── */}
+        <View style={[styles.bottomDock, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+          {isJoined ? (
+            <View style={styles.composerWrap}>
+              {pendingMedia !== null && (
+                <View style={styles.pendingMediaCard} testID="groupDetail.pendingMedia">
+                  {isGroupImageMimeType(pendingMedia.contentType) ? (
+                    <Image source={{ uri: pendingMedia.uri }} style={styles.pendingThumb} />
+                  ) : (
+                    <View style={styles.pendingDocIcon}>
+                      <DocumentIcon size={20} color={P.greenDeep1} />
+                    </View>
+                  )}
+                  <View style={styles.pendingMediaMeta}>
+                    <Text style={styles.pendingMediaName} numberOfLines={1}>
+                      {pendingMedia.name}
+                    </Text>
+                    {uploadProgress !== null && (
+                      <Text style={styles.pendingMediaProgress}>
+                        {t('farmer.learning.group.mediaUploading')} ({uploadProgress}%)
+                      </Text>
+                    )}
+                  </View>
+                  {!posting && (
+                    <TouchableOpacity
+                      style={styles.removeMediaBtn}
+                      onPress={() => setPendingMedia(null)}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('farmer.learning.group.removeMediaLabel')}
+                    >
+                      <Text style={styles.removeMediaText}>✕</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
+              )}
+
+              <View style={styles.shareBoxRow}>
+                <TouchableOpacity
+                  style={styles.attachButton}
+                  onPress={() => void handleAttachMedia()}
+                  disabled={posting}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.learning.group.attachMediaLabel')}
+                  testID="groupDetail.attachMediaButton"
+                >
+                  <AttachMediaIcon size={20} color={P.greenDeep1} />
+                </TouchableOpacity>
+                <TextInput
+                  style={styles.shareInput}
+                  placeholder={t('farmer.learning.group.sharePlaceholder')}
+                  placeholderTextColor={P.greyMid2}
+                  value={newPostText}
+                  onChangeText={setNewPostText}
+                  maxLength={LEARNING_MESSAGE_MAX_LENGTH}
+                  accessibilityLabel="Share with group"
+                  testID="groupDetail.postInput"
+                />
+                <TouchableOpacity
+                  style={[styles.sendButton, !canSendPost && styles.sendButtonInactive]}
+                  onPress={() => void handleCreatePost()}
+                  disabled={!canSendPost}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Post message"
+                  testID="groupDetail.sendPostButton"
+                >
+                  {posting ? (
+                    <ActivityIndicator size="small" color={P.weatherCloudWhite} />
+                  ) : (
+                    <SendPlaneIcon size={18} color={P.weatherCloudWhite} />
+                  )}
+                </TouchableOpacity>
               </View>
             </View>
-          ))}
-
-          <View style={{ height: 40 }} />
-        </ScrollView>
+          ) : (
+            <View style={styles.joinPromptBanner} testID="groupDetail.joinToPostBanner">
+              <Text style={styles.joinPromptText}>{t('farmer.learning.group.joinToPostBanner')}</Text>
+            </View>
+          )}
+        </View>
       </KeyboardAvoidingView>
+
+      {/* Fullscreen Image Preview Modal */}
+      <Modal
+        visible={previewImageUrl !== null}
+        transparent
+        statusBarTranslucent
+        navigationBarTranslucent
+        animationType="fade"
+        onRequestClose={() => setPreviewImageUrl(null)}
+      >
+        <View style={[styles.imagePreviewOverlay, { paddingTop: insets.top + 12, paddingBottom: insets.bottom + 12 }]}>
+          <TouchableOpacity
+            style={styles.imagePreviewClose}
+            onPress={() => setPreviewImageUrl(null)}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.common.close')}
+          >
+            <Text style={styles.imagePreviewCloseText}>✕</Text>
+          </TouchableOpacity>
+          {previewImageUrl !== null && (
+            <Image
+              source={{ uri: previewImageUrl }}
+              style={styles.imagePreviewFull}
+              resizeMode="contain"
+            />
+          )}
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -429,10 +933,26 @@ const styles = StyleSheet.create({
     elevation: 1,
   },
   headerTitle: {
+    flex: 1,
     fontSize: typography.title,
     fontWeight: '800',
     color: colors.textDark,
     letterSpacing: -0.2,
+  },
+  headerLeaveButton: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: P.weatherCloudWhite,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: P.nearBlackDark1,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.05,
+    shadowRadius: 2,
+    elevation: 1,
   },
   headerDivider: {
     height: 1,
@@ -492,6 +1012,8 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     color: P.twGray600,
     lineHeight: 19,
+  },
+  groupDescriptionWithBtn: {
     marginBottom: 14,
   },
   descriptionLoader: {
@@ -541,12 +1063,80 @@ const styles = StyleSheet.create({
     color: P.greenDeep1,
   },
 
-  // Share Input Box
-  shareBoxRow: {
+  // Docked Bottom Share Input Box & Media Composer
+  bottomDock: {
+    backgroundColor: P.weatherCloudWhite,
+    borderTopWidth: 1,
+    borderTopColor: P.tanTint3,
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  composerWrap: {
+    gap: 10,
+  },
+  pendingMediaCard: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    marginBottom: 18,
+    backgroundColor: P.lightGreen,
+    borderWidth: 1,
+    borderColor: P.green100,
+    borderRadius: 12,
+    padding: 8,
+  },
+  pendingThumb: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+  },
+  pendingDocIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 8,
+    backgroundColor: P.weatherCloudWhite,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  pendingMediaMeta: {
+    flex: 1,
+  },
+  pendingMediaName: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: colors.textDark,
+  },
+  pendingMediaProgress: {
+    fontSize: typography.caption,
+    color: P.greenDeep1,
+    marginTop: 2,
+  },
+  removeMediaBtn: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: P.weatherCloudWhite,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  removeMediaText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGray600,
+  },
+  shareBoxRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  attachButton: {
+    width: 44,
+    height: 46,
+    borderRadius: 14,
+    backgroundColor: P.lightGreen,
+    borderWidth: 1,
+    borderColor: P.green100,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   shareInput: {
     flex: 1,
@@ -571,7 +1161,32 @@ const styles = StyleSheet.create({
     elevation: 2,
   },
   sendButtonInactive: {
-    opacity: 0.85,
+    opacity: 0.55,
+  },
+  joinPromptBanner: {
+    backgroundColor: P.twAmber50,
+    borderWidth: 1,
+    borderColor: P.twAmber200,
+    borderRadius: 12,
+    padding: 12,
+  },
+  joinPromptText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '600',
+    color: P.twAmber900,
+    textAlign: 'center',
+  },
+  retryFeedBtn: {
+    marginTop: 10,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: P.lightGreen,
+  },
+  retryFeedText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.greenDeep1,
   },
 
   // Section Header
@@ -646,5 +1261,108 @@ const styles = StyleSheet.create({
     fontSize: typography.bodySmall,
     fontWeight: '600',
     color: P.greyMid1,
+  },
+  deletePostText: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: P.twRed600,
+  },
+  postImage: {
+    width: '100%',
+    height: 200,
+    borderRadius: 12,
+    marginBottom: 10,
+    backgroundColor: P.tanTint1,
+  },
+  postDocPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: P.lightGreen,
+    borderWidth: 1,
+    borderColor: P.green100,
+    borderRadius: 12,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    marginBottom: 10,
+  },
+  postDocPillText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.greenDeep1,
+  },
+  commentsSection: {
+    marginTop: 10,
+    paddingTop: 10,
+    borderTopWidth: 1,
+    borderTopColor: P.tanTint2,
+    gap: 8,
+  },
+  commentsEmptyText: {
+    fontSize: typography.bodySmall,
+    color: P.greyMid1,
+  },
+  commentRow: {
+    backgroundColor: P.tanTint1,
+    borderRadius: 10,
+    padding: 10,
+  },
+  commentAuthor: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: colors.textDark,
+    marginBottom: 2,
+  },
+  commentBody: {
+    fontSize: typography.bodySmall,
+    color: P.twGray700,
+  },
+  commentComposerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 4,
+  },
+  commentInput: {
+    flex: 1,
+    height: 38,
+    backgroundColor: P.tanTint1,
+    borderRadius: 10,
+    paddingHorizontal: 10,
+    fontSize: typography.bodySmall,
+    color: colors.textDark,
+  },
+  commentSendBtn: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    backgroundColor: P.greenDeep1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  imagePreviewOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0, 0, 0, 0.9)',
+    paddingHorizontal: 16,
+    justifyContent: 'center',
+  },
+  imagePreviewClose: {
+    alignSelf: 'flex-end',
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    backgroundColor: 'rgba(255, 255, 255, 0.2)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 8,
+  },
+  imagePreviewCloseText: {
+    fontSize: typography.bodyLarge,
+    fontWeight: '700',
+    color: P.white,
+  },
+  imagePreviewFull: {
+    flex: 1,
+    width: '100%',
   },
 });

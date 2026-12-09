@@ -244,6 +244,7 @@ export type ScreenName =
   | 'NewFarmDiaryEntryStep2'
   | 'NewFarmDiaryEntryStep3'
   | 'ActiveCrops'
+  | 'HarvestedCrops'
   | 'MyListings'
   | 'DailyAttendance'
   | 'TohfaCalendar'

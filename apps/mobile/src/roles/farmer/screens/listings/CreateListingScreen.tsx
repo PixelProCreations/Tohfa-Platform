@@ -4,8 +4,7 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import { ErrorState, Skeleton, SafeAreaView, EmptyState } from '@tohfa/mobile-ui';
 import { getLocale, t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
-import { listCropMaster, type CropMasterResponse } from '../../api/crops';
-import { type ListingCropChoice } from '../../api/listings';
+import { listGrowableCrops, type GrowableCrop, type ListingCropChoice } from '../../api/listings';
 import { cropPhotoFor } from './cropImages';
 
 // Custom Icons
@@ -48,19 +47,22 @@ interface CreateListingScreenProps {
 }
 
 // ─────────────────────────────────────────────
-// Data: the active crop taxonomy from GET /farmers/me/crop-master
-// (`listCropMaster`). Left out of the approved design because crop_master has
-// no such fields (not faked): the per-crop grade badge and the
-// "Zone A · 180 kg available" line -- there is no harvest-record endpoint that
-// yields a grade, zone or available quantity for a listing.
+// Data: the crops this farmer grows, from GET /listings/growable-crops
+// (`listGrowableCrops`, BR-253: a farmer may list only a crop with a GROWING or
+// HARVESTED planting on their own plot). Not GET /farmers/me/crop-master, which
+// lists every active crop type and still feeds the new-crop picker. Left out of
+// the approved design because the endpoint has no such fields (not faked): the
+// per-crop grade badge and the "Zone A · 180 kg available" line -- there is no
+// harvest-record endpoint that yields a grade, zone or available quantity for a
+// listing.
 // ─────────────────────────────────────────────
 
 type LoadState =
   | { kind: 'loading' }
   | { kind: 'error'; error: unknown }
-  | { kind: 'ready'; crops: CropMasterResponse[] };
+  | { kind: 'ready'; crops: GrowableCrop[] };
 
-function displayNameOf(crop: CropMasterResponse): string {
+function displayNameOf(crop: GrowableCrop): string {
   return getLocale() === 'ta' && crop.nameTa ? crop.nameTa : crop.name;
 }
 
@@ -78,7 +80,7 @@ export function CreateListingScreen({
     controllerRef.current = controller;
     setState({ kind: 'loading' });
     try {
-      const crops = await listCropMaster(controller.signal);
+      const crops = await listGrowableCrops(controller.signal);
       if (controller.signal.aborted) return;
       setState({ kind: 'ready', crops });
     } catch (error) {
@@ -170,7 +172,7 @@ export function CreateListingScreen({
             onRetry={() => void load()}
           />
         ) : state.crops.length === 0 ? (
-          <EmptyState variant="compact" iconName="eco" title={t('farmer.listings.create.step1.empty')} />
+          <EmptyState variant="compact" iconName="eco" title={t('farmer.listings.create.step1.noGrownCrops')} />
         ) : (
           state.crops.map((crop) => {
             const isSelected = crop.id === selectedId;

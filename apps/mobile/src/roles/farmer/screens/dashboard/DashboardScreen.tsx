@@ -28,6 +28,7 @@ import { getMyListings, type Listing } from '../../api/listings';
 import { listNotifications } from '../../api/notifications';
 import { listMyAudits, shortMonthKey, type FarmerAuditSummary } from '../../api/audits';
 import { listAllActiveFarmCrops, type ActiveFarmCropsResult } from '../../api/crops';
+import { listArticles, listGroups, listTrainings, listVideos } from '../../api/learning';
 import { EmptyState, ErrorState, Icon, ModalSafeArea, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { getLocale, t, type TranslationKey } from '../../../../i18n/farmer';
 
@@ -462,10 +463,10 @@ export function DashboardScreen({
       icon: 'menu_book',
       iconBg: P.palePinkBg,
       iconColor: P.red600,
-      keywords: ['learning', 'tutorials', 'hub', 'guides', 'articles', 'education', 'training', 'organic'],
+      keywords: ['learning', 'community', 'groups', 'tutorials', 'hub', 'guides', 'articles', 'education', 'training', 'organic'],
       action: () => {
         setShowSearch(false);
-        onNavigateToProfile?.();
+        (onNavigateToLearningHub ?? onNavigateToProfile)?.();
       },
     },
     {
@@ -485,7 +486,7 @@ export function DashboardScreen({
     // getLocale() is listed below as a dependency (even though it's a read, not a prop/state
     // value) so a locale switch invalidates this memo and the t()-derived title/subtitle/
     // category strings above are recomputed in the new language.
-  ], [onNavigateToFarmManagement, onNavigateToCertifications, onNavigateToWeather, onNavigateToListings, onNavigateToCreateListing, onNavigateToNotifications, onNavigateToProfile, _onNavigateToWallet, getLocale()]);
+  ], [onNavigateToFarmManagement, onNavigateToCertifications, onNavigateToWeather, onNavigateToListings, onNavigateToCreateListing, onNavigateToNotifications, onNavigateToProfile, onNavigateToLearningHub, _onNavigateToWallet, getLocale()]);
 
   const filteredSearchItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -531,6 +532,35 @@ export function DashboardScreen({
   const [auditState, setAuditState] = useState<WidgetState<FarmerAuditSummary | null>>({ kind: 'loading' });
   const [certState, setCertState] = useState<WidgetState<Certification[]>>({ kind: 'loading' });
   const [cropsState, setCropsState] = useState<WidgetState<ActiveFarmCropsResult>>({ kind: 'loading' });
+  const [communityState, setCommunityState] = useState<
+    WidgetState<{ groupsCount: number; resourcesCount: number }>
+  >({ kind: 'loading' });
+
+  useEffect(() => {
+    const controller = new AbortController();
+    Promise.all([
+      listGroups(controller.signal),
+      listArticles(controller.signal),
+      listVideos(controller.signal),
+      listTrainings(controller.signal),
+    ])
+      .then(([groupsRes, articlesRes, videosRes, trainingsRes]) => {
+        if (controller.signal.aborted) return;
+        const groupsCount = groupsRes.total ?? groupsRes.items.length;
+        const resourcesCount =
+          (articlesRes.total ?? articlesRes.items.length) +
+          (videosRes.total ?? videosRes.items.length) +
+          (trainingsRes.total ?? trainingsRes.items.length);
+        setCommunityState({
+          kind: 'ready',
+          data: { groupsCount, resourcesCount },
+        });
+      })
+      .catch((err: unknown) => {
+        if (!controller.signal.aborted) setCommunityState({ kind: 'error', error: err });
+      });
+    return () => controller.abort();
+  }, [widgetReloadKey]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -942,22 +972,32 @@ export function DashboardScreen({
               <Text style={styles.gridSubtitle}>{t('farmer.dashboard.menu.calendarSubtitle')}</Text>
             </TouchableOpacity>
 
-            {/* Learning Hub: static design copy -- no learning-content endpoint exists, so the "4" badge and "4 new tutorials" are not real counts. */}
+            {/* Community / Learning Hub: live groups & resources count from /farmers/me/learning/*. */}
             <TouchableOpacity
               style={styles.gridCard}
               onPress={onNavigateToLearningHub}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel={t('farmer.dashboard.menu.learning')}
+              testID="dashboard.communityCard"
             >
               <View style={[styles.gridIconCircle, { backgroundColor: P.palePinkBg }]}>
                 <Icon name="menu_book" size={20} color={P.red600} />
               </View>
-              <View style={styles.badgeContainer}>
-                <Text style={styles.badgeText}>4</Text>
-              </View>
+              {communityState.kind === 'ready' && communityState.data.groupsCount > 0 && (
+                <View style={styles.badgeContainer} testID="dashboard.communityBadge">
+                  <Text style={styles.badgeText}>{communityState.data.groupsCount}</Text>
+                </View>
+              )}
               <Text style={styles.gridTitle}>{t('farmer.dashboard.menu.learning')}</Text>
-              <Text style={styles.gridSubtitle}>{t('farmer.dashboard.menu.learningSubtitle', { count: 4 })}</Text>
+              <Text style={styles.gridSubtitle}>
+                {communityState.kind === 'ready'
+                  ? t('farmer.dashboard.menu.communitySubtitle', {
+                      groups: communityState.data.groupsCount,
+                      resources: communityState.data.resourcesCount,
+                    })
+                  : '—'}
+              </Text>
             </TouchableOpacity>
           </View>
 

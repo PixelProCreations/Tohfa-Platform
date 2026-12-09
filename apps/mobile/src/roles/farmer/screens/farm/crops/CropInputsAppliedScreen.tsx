@@ -126,6 +126,11 @@ export interface CropInputsAppliedScreenProps {
   onNewInput?: () => void;
   /** Opens the edit screen for a crop-input row. Without it, rows offer no Edit. */
   onEditInput?: (target: EditInputTarget) => void;
+  /**
+   * A HARVESTED crop's history: rows are listed, but there is no "+" button and
+   * no row Edit / Delete (a closed season takes no new or changed inputs).
+   */
+  readOnly?: boolean;
 }
 
 export function CropInputsAppliedScreen({
@@ -133,6 +138,7 @@ export function CropInputsAppliedScreen({
   onBack,
   onNewInput,
   onEditInput,
+  readOnly = false,
 }: CropInputsAppliedScreenProps): React.JSX.Element {
   const [activeFilter, setActiveFilter] = useState<Filter>('all');
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
@@ -307,7 +313,7 @@ export function CropInputsAppliedScreen({
                 ) : null}
 
                 {/* Edit / Delete (BR-56l): crop inputs only; a pest treatment log lives in another table. */}
-                {item.cropInput !== null ? (
+                {item.cropInput !== null && !readOnly ? (
                   <View style={styles.rowActions}>
                     {onEditInput ? (
                       <TouchableOpacity
@@ -470,16 +476,18 @@ export function CropInputsAppliedScreen({
         </ScrollView>
 
         {/* ── Floating Action Button (FAB) ── */}
-        <TouchableOpacity
-          testID="inputHistory.fab"
-          style={styles.fabButton}
-          onPress={handleFabPress}
-          activeOpacity={0.85}
-          accessibilityRole="button"
-          accessibilityLabel={t('farmer.inputHistory.add')}
-        >
-          <PlusIcon size={24} color={P.white} />
-        </TouchableOpacity>
+        {readOnly ? null : (
+          <TouchableOpacity
+            testID="inputHistory.fab"
+            style={styles.fabButton}
+            onPress={handleFabPress}
+            activeOpacity={0.85}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.inputHistory.add')}
+          >
+            <PlusIcon size={24} color={P.white} />
+          </TouchableOpacity>
+        )}
       </View>
     </SafeAreaView>
   );

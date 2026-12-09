@@ -137,6 +137,11 @@ export interface NewFarmDiaryEntryStep1Data {
    * one. With a single active crop the server resolves it from `plotId`.
    */
   farmCropId?: string;
+  /**
+   * The picked farm crop, always set (even with a single crop) so Step 2 can
+   * offer only the activities allowed for that crop.
+   */
+  activeFarmCropId: string;
   cropName: string;
   date: string;
 }
@@ -247,6 +252,7 @@ export function NewFarmDiaryEntryScreen({
       // Only an explicit choice among several crops is sent; with one crop the
       // server derives it from the plot.
       ...(crops.length > 1 ? { farmCropId: selectedCrop.id } : {}),
+      activeFarmCropId: selectedCrop.id,
       cropName: selectedCrop.cropName,
       date: dateLabel,
     });

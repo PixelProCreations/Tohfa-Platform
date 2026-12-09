@@ -66,3 +66,6 @@ export function toIsoDate(date: Date): string {
 export function addMaturityDays(date: Date): Date {
   return new Date(date.getTime() + DEFAULT_MATURITY_DAYS * MS_PER_DAY);
 }
+
+/** Picker option list cap, as a share of the window height (leaves backdrop above and below the panel). */
+export const PICKER_LIST_MAX_HEIGHT_RATIO = 0.6;
