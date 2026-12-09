@@ -121,7 +121,7 @@ export const listSoilTestsResponse = z.object({
 });
 export type ListSoilTestsResponse = z.infer<typeof listSoilTestsResponse>;
 
-/** BR-249: `GET .../soil-tests/{testId}/report` — a short-lived signed read URL, never the storage key. */
+/** BR-260: `GET .../soil-tests/{testId}/report` — a short-lived signed read URL, never the storage key. */
 export const soilTestReportResponse = z
   .object({
     readUrl: z.string().url(),

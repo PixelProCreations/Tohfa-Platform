@@ -184,7 +184,7 @@ export function logout(): Promise<void> {
   return request<void>('/auth/logout', { method: 'POST' });
 }
 
-/** `POST /auth/switch-role` (BR-251) request body. */
+/** `POST /auth/switch-role` (BR-262) request body. */
 export interface SwitchRoleRequest {
   roleCode: 'FARMER' | 'CUSTOMER';
 }
@@ -206,7 +206,7 @@ export interface SwitchRoleResponse {
 }
 
 /**
- * BR-251: re-issue this session for the account's other role. The previous
+ * BR-262: re-issue this session for the account's other role. The previous
  * session is revoked server-side; 403 `ROLE_NOT_HELD` when not held.
  */
 export function switchRole(body: SwitchRoleRequest): Promise<SwitchRoleResponse> {

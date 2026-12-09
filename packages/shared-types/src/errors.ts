@@ -136,7 +136,7 @@ export const ErrorCode = {
   ROLE_NOT_FOUND: 'ROLE_NOT_FOUND',
   /** The community planting summary's minimum group size (system_config.community_planting_min_farmers) is missing or unusable; there is no fallback (BR-136). HTTP 503. */
   COMMUNITY_PLANTING_NOT_CONFIGURED: 'COMMUNITY_PLANTING_NOT_CONFIGURED',
-  /** POST /auth/switch-role named a role the signed-in account does not hold (BR-251; FARMER needs a live farmers row). HTTP 403. */
+  /** POST /auth/switch-role named a role the signed-in account does not hold (BR-262; FARMER needs a live farmers row). HTTP 403. */
   ROLE_NOT_HELD: 'ROLE_NOT_HELD',
   /** POST /auth/me/set-password only sets a FIRST password; this account already has one (BR-142). HTTP 409. */
   PASSWORD_ALREADY_SET: 'PASSWORD_ALREADY_SET',

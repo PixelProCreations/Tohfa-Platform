@@ -281,7 +281,7 @@ export const updateFarmerProfileBody = z
     address: z.string().optional(),
     preferredLocale: z.enum(['en', 'ta']).optional(),
     /**
-     * BR-248: id of the caller's own PROFILE_PHOTO upload (POST /uploads/sign); null removes
+     * BR-259: id of the caller's own PROFILE_PHOTO upload (POST /uploads/sign); null removes
      * the photo, absent leaves it unchanged. Ownership and purpose are checked in the service.
      */
     photoUploadId: z.string().uuid().nullable().optional(),

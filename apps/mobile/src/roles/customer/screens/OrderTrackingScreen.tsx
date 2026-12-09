@@ -21,7 +21,7 @@ import {
 } from '../theme';
 import { tohfaMarketLogo } from '../assets/images';
 import { ApiError } from '../../../shell/api/client';
-import { DocumentPreviewButton, useDocumentPreview } from '@tohfa/mobile-ui';
+import { useDocumentPreview } from '@tohfa/mobile-ui';
 import { customerDocumentViewerLabels, isCustomerNotFound } from '../utils/documentPreview';
 import { gradeLabel, productKey, useCatalogHome } from '../api/catalog';
 import {
@@ -37,7 +37,7 @@ import {
   type ReorderResult,
 } from '../api/orders';
 import { useOrderReview } from '../api/reviews';
-import { getInvoiceDownloadUrl, useInvoice } from '../api/invoices';
+import { getInvoiceDownloadDocument, useInvoice } from '../api/invoices';
 import { usePickupPoints } from '../api/pickup';
 import { formatAddressLine, useAddresses } from '../api/addresses';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
@@ -359,7 +359,7 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
     preview.open({
       key: invoiceId,
       title: t('customer.orders.tracking.invoice'),
-      source: { getUrl: (signal) => getInvoiceDownloadUrl(invoiceId, undefined, signal) },
+      source: { getUrl: (signal) => getInvoiceDownloadDocument(invoiceId, undefined, signal) },
     });
   };
 
@@ -828,17 +828,19 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
                   ))}
                 </TouchableOpacity>
               ) : null}
-              <DocumentPreviewButton
-                label={t('customer.documentPreview.button')}
-                accessibilityLabel={t('customer.documentPreview.a11y', { title: t('customer.orders.tracking.invoice') })}
-                busyAccessibilityLabel={t('customer.documentPreview.opening')}
-                color={customerColors.primary}
-                busy={preview.openingKey !== null && preview.openingKey === order.invoiceId}
-                disabled={!order.invoiceId}
-                style={styles.previewBtn}
+              <TouchableOpacity
+                style={styles.downloadPdfBtn}
+                activeOpacity={0.85}
                 onPress={handlePreviewInvoice}
+                disabled={!order.invoiceId || (preview.openingKey !== null && preview.openingKey === order.invoiceId)}
                 testID="invoice-download"
-              />
+              >
+                {preview.openingKey !== null && preview.openingKey === order.invoiceId ? (
+                  <ActivityIndicator color={customerColors.white} />
+                ) : (
+                  <Text style={styles.downloadPdfBtnText}>{t('customer.orders.tracking.downloadPdf')}</Text>
+                )}
+              </TouchableOpacity>
               <TouchableOpacity
                 style={styles.closeBtnOutlined}
                 activeOpacity={0.85}
@@ -947,17 +949,19 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
                   </View>
                 )}
               </ScrollView>
-              <DocumentPreviewButton
-                label={t('customer.documentPreview.button')}
-                accessibilityLabel={t('customer.documentPreview.a11y', { title: t('customer.orders.tracking.invoice') })}
-                busyAccessibilityLabel={t('customer.documentPreview.opening')}
-                color={customerColors.primary}
-                busy={preview.openingKey !== null && preview.openingKey === order.invoiceId}
-                disabled={!order.invoiceId}
-                style={styles.previewBtn}
+              <TouchableOpacity
+                style={styles.downloadPdfBtn}
+                activeOpacity={0.85}
                 onPress={handlePreviewInvoice}
+                disabled={!order.invoiceId || (preview.openingKey !== null && preview.openingKey === order.invoiceId)}
                 testID="invoice-full-download"
-              />
+              >
+                {preview.openingKey !== null && preview.openingKey === order.invoiceId ? (
+                  <ActivityIndicator color={customerColors.white} />
+                ) : (
+                  <Text style={styles.downloadPdfBtnText}>{t('customer.orders.tracking.downloadPdf')}</Text>
+                )}
+              </TouchableOpacity>
               <TouchableOpacity style={styles.closeBtnOutlined} activeOpacity={0.85} onPress={() => setShowFullInvoiceModal(false)}>
                 <Text style={styles.closeBtnOutlinedText}>{t('customer.common.close')}</Text>
               </TouchableOpacity>
@@ -1972,10 +1976,6 @@ const styles = StyleSheet.create({
   invFooterMeta: {
     fontSize: 7,
     color: customerColors.neutral.neutral500,
-  },
-  previewBtn: {
-    alignSelf: 'stretch',
-    marginBottom: customerSpacing[12],
   },
   downloadPdfBtn: {
     backgroundColor: customerColors.legacy.greenPine,

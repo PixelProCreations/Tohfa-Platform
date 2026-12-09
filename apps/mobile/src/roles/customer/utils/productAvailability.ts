@@ -1,5 +1,5 @@
 /**
- * BR-250: what the customer app may do with a catalog Product. The server lists active admin crops
+ * BR-261: what the customer app may do with a catalog Product. The server lists active admin crops
  * with no stock as `availability: RESTOCKING_SOON` (no grade, no price, 0 kg). The cart API refuses
  * them anyway (a hidden button is not a permission); these helpers keep the UI from offering the
  * purchase in the first place. Pure: no React, testable in plain Node.
@@ -37,23 +37,23 @@ export interface ProductCardVisual {
   tone: 'default' | 'highlight' | 'greyed';
   /** i18n key of the centred pill over the photo, or null for no pill. */
   badgeKey: 'catalog.card.restockingSoon' | 'catalog.card.comingTomorrow' | null;
-  /** False for a restocking-soon crop (BR-250: no price is quoted without stock) and for a missing product. */
+  /** False for a restocking-soon crop (BR-261: no price is quoted without stock) and for a missing product. */
   showPrice: boolean;
   dimImage: boolean;
 }
 
 /**
- * How the shared ProductCard draws a product. A restocking-soon crop deliberately reuses the
- * coming-tomorrow look (green card, photo, green pill) rather than a greyed tile: it is a crop
- * the customer should look forward to, not a dead row. It still never shows a price, and
- * purchasability is decided by `isPurchasable`, not by this.
+ * How the shared ProductCard draws a product. A restocking-soon crop keeps the
+ * greyed tile with a neutral "Restocking soon" pill, dimmed photo, and no price,
+ * distinct from an actual coming-tomorrow green highlight card. Purchasability is
+ * decided by `isPurchasable`, not by this.
  */
 export function productCardVisual(
   p: Pick<Product, 'availability' | 'isComingSoon' | 'isUnsalable' | 'comingTomorrow'> | null | undefined,
 ): ProductCardVisual {
   if (!p) return { tone: 'greyed', badgeKey: null, showPrice: false, dimImage: true };
   const restockingKey = availabilityLabelKey(p);
-  if (restockingKey !== null) return { tone: 'highlight', badgeKey: restockingKey, showPrice: false, dimImage: false };
+  if (restockingKey !== null) return { tone: 'greyed', badgeKey: restockingKey, showPrice: false, dimImage: true };
   const badgeKey = p.comingTomorrow ? 'catalog.card.comingTomorrow' : null;
   if (p.isComingSoon || p.isUnsalable) return { tone: 'greyed', badgeKey, showPrice: true, dimImage: true };
   return { tone: badgeKey ? 'highlight' : 'default', badgeKey, showPrice: true, dimImage: false };

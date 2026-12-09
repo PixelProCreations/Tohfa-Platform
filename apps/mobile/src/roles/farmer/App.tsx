@@ -6,7 +6,7 @@ import { configureTokenStorage, setOnAuthFailure } from '../../shell/api/client'
 import { SessionQueryProvider } from '../../shell/api/SessionQueryProvider';
 import { configureApiFromEnv } from '../../shell/config/env';
 import { tokenStorage } from './storage/tokenStorage';
-import { fetchMe, hasSessionCredentials, logout, resolveRouteAfterLogin, switchAccount } from './api/auth';
+import { fetchMe, hasSessionCredentials, logout, resolveRouteAfterLogin, switchAccountWithProfile } from './api/auth';
 import { canSwitchAccount, type SwitchSide } from '../../shell/auth/switchAccount';
 import { useWarehousePermissions } from '../admin/permissions/useWarehousePermissions';
 import {
@@ -719,7 +719,7 @@ export default function App(): React.JSX.Element {
   );
 
   /**
-   * BR-251: whether this account may Switch account (holds FARMER and
+   * BR-262: whether this account may Switch account (holds FARMER and
    * CUSTOMER). Read from /auth/me, which lists every role the account holds,
    * when either side's Settings can be reached; re-read on every new session.
    * Only shows or hides the row -- the server decides the switch itself.
@@ -742,7 +742,7 @@ export default function App(): React.JSX.Element {
   }, [switchCheckScreen, sessionEpoch]);
 
   /**
-   * BR-251: move to the account's other app. switchAccount() has the server
+   * BR-262: move to the account's other app. switchAccount() has the server
    * re-issue the session, stores it, remembers the side and clears the old
    * side's caches; the epoch bump here replaces the farmer per-session query
    * client. Then the new side's home opens on a fresh stack. Rejects (and
@@ -750,11 +750,10 @@ export default function App(): React.JSX.Element {
    */
   const switchAccountTo = useCallback(
     async (target: SwitchSide) => {
-      const outcome = await switchAccount(target);
+      const { session, me } = await switchAccountWithProfile(target);
       setLastAdminRole(undefined);
       setSessionEpoch((n) => n + 1);
-      const me = await fetchMe();
-      const route = resolveRouteAfterLogin(outcome, me);
+      const route = resolveRouteAfterLogin(session, me);
       setCurrentTab('Home');
       navigate(route.name, route.params);
       setHistory([]);

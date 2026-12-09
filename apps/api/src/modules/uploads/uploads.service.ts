@@ -107,7 +107,7 @@ export function createUploadsService(
 
   return {
     async signUpload(actor, input) {
-      // BR-248: a farmer's own profile photo is a face that may sit next to a farm identity, so
+      // BR-259: a farmer's own profile photo is a face that may sit next to a farm identity, so
       // it is never recorded as a public upload; it is served only as a short-lived signed URL
       // on GET /farmers/me. A customer's PROFILE_PHOTO keeps its existing flag (BR-160).
       const isFarmerProfilePhoto = input.purpose === 'PROFILE_PHOTO' && actor.farmerId !== null;

@@ -1,5 +1,5 @@
 /**
- * BR-250: active admin crops (crop_master) with no sellable ONLINE stock are listed as
+ * BR-261: active admin crops (crop_master) with no sellable ONLINE stock are listed as
  * RESTOCKING_SOON, after the in-stock items, with no price, grade or stock, and are never
  * purchasable. Unit tests over a fake catalog repo; the cart refusal over a fake cart repo.
  */
@@ -9,7 +9,7 @@ import type * as PoolModule from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { Actor } from '../../auth/requireAuth.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
-import type { CatalogRepo, RawCatalogProductRow, RawRestockingRow, RestockingFilters } from './catalog.repo.js';
+import { catalogRepo, type CatalogRepo, type RawCatalogProductRow, type RawRestockingRow, type RestockingFilters } from './catalog.repo.js';
 import { CatalogService, serializeRestockingProduct } from './catalog.service.js';
 import type { CategoryView, ListProductsQuery, SearchCatalogQuery } from './catalog.schema.js';
 import { createCartService } from '../cart/cart.service.js';
@@ -82,6 +82,16 @@ function restockRow(cropId: string, name: string): RawRestockingRow {
   };
 }
 
+function fakeDecodeOffset(raw: string | undefined): number {
+  if (!raw) return 0;
+  try {
+    const parsed = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8')) as { offset?: number };
+    return typeof parsed.offset === 'number' ? parsed.offset : 0;
+  } catch {
+    return 0;
+  }
+}
+
 class FakeRepo implements CatalogRepo {
   inStock: RawCatalogProductRow[] = [stockRow(IDS.carrot, 'Carrot')];
   /** The admin crop master (active, sellable-flagged); carrot also has stock. */
@@ -91,14 +101,22 @@ class FakeRepo implements CatalogRepo {
 
   async listProducts(_db: unknown, f: ListProductsQuery) {
     const rows = this.inStock.filter((r) => !f.grade || r.grade === f.grade);
-    return { items: rows.slice(0, f.limit), nextCursor: null, hasMore: this.inStockHasMore };
+    const offset = fakeDecodeOffset(f.cursor);
+    const slice = rows.slice(offset, offset + f.limit);
+    const hasMore = this.inStockHasMore || offset + slice.length < rows.length;
+    const nextCursor = hasMore ? Buffer.from(JSON.stringify({ offset: offset + slice.length }), 'utf8').toString('base64url') : null;
+    return { items: slice, nextCursor, hasMore };
   }
   async getProductById(_db: unknown, cropId: string) {
     return this.inStock.find((r) => r.crop_id === cropId) ?? null;
   }
   async searchProducts(_db: unknown, f: SearchCatalogQuery) {
     const rows = this.inStock.filter((r) => r.name.toLowerCase().includes(f.q.toLowerCase()));
-    return { items: rows.slice(0, f.limit), nextCursor: null, hasMore: this.inStockHasMore };
+    const offset = fakeDecodeOffset(f.cursor);
+    const slice = rows.slice(offset, offset + f.limit);
+    const hasMore = this.inStockHasMore || offset + slice.length < rows.length;
+    const nextCursor = hasMore ? Buffer.from(JSON.stringify({ offset: offset + slice.length }), 'utf8').toString('base64url') : null;
+    return { items: slice, nextCursor, hasMore };
   }
   async listCategories(): Promise<CategoryView[]> {
     return [];
@@ -108,11 +126,13 @@ class FakeRepo implements CatalogRepo {
   }
   async listRestockingProducts(_db: unknown, f: RestockingFilters): Promise<RawRestockingRow[]> {
     this.restockCalls.push(f);
+    const inStockIds = new Set(this.inStock.map((r) => r.crop_id));
+    const offset = f.offset ?? 0;
     return this.crops
-      .filter((c) => !f.excludeCropIds.includes(c.crop_id))
+      .filter((c) => !inStockIds.has(c.crop_id) && !f.excludeCropIds.includes(c.crop_id))
       .filter((c) => f.cropId === undefined || c.crop_id === f.cropId)
       .filter((c) => f.q === undefined || c.name.toLowerCase().includes(f.q.toLowerCase()))
-      .slice(0, f.limit);
+      .slice(offset, offset + f.limit);
   }
 }
 
@@ -144,8 +164,8 @@ const ALLOW_LIST = [
   'warehouseIds',
 ].sort();
 
-describe('BR-250: admin crops with no stock are listed as RESTOCKING_SOON', () => {
-  it('BR-250a: a short in-stock page is followed by restocking crops, in-stock first, no duplicate', async () => {
+describe('BR-261: admin crops with no stock are listed as RESTOCKING_SOON', () => {
+  it('BR-261a: a short in-stock page is followed by restocking crops, in-stock first, no duplicate', async () => {
     const repo = new FakeRepo();
     const service = new CatalogService(repo);
     const res = await service.listProducts({ limit: 20, sort: 'NAME_ASC' }, FAKE_DB);
@@ -160,7 +180,7 @@ describe('BR-250: admin crops with no stock are listed as RESTOCKING_SOON', () =
     expect(res.page.hasMore).toBe(false);
   });
 
-  it('BR-250a: restocking items respect the page limit and the category filter is passed through', async () => {
+  it('BR-261a: restocking items respect the page limit and the category filter is passed through', async () => {
     const repo = new FakeRepo();
     const service = new CatalogService(repo);
     const res = await service.listProducts({ limit: 2, sort: 'NAME_ASC', categoryId: IDS.veg }, FAKE_DB);
@@ -169,7 +189,7 @@ describe('BR-250: admin crops with no stock are listed as RESTOCKING_SOON', () =
     expect(repo.restockCalls[0]!.categoryId).toBe(IDS.veg);
   });
 
-  it('BR-250b: a RESTOCKING_SOON product has no price, grade or stock and only allow-listed keys (BR-16)', () => {
+  it('BR-261b: a RESTOCKING_SOON product has no price, grade or stock and only allow-listed keys (BR-16)', () => {
     const leaky = {
       ...restockRow(IDS.beans, 'Beans'),
       farmer_id: IDS.farmer,
@@ -202,13 +222,13 @@ describe('BR-250: admin crops with no stock are listed as RESTOCKING_SOON', () =
     }
   });
 
-  it('BR-250b: an in-stock product is flagged IN_STOCK', async () => {
+  it('BR-261b: an in-stock product is flagged IN_STOCK', async () => {
     const service = new CatalogService(new FakeRepo());
     const res = await service.listProducts({ limit: 1, sort: 'NAME_ASC' }, FAKE_DB);
     expect(res.items[0]!.availability).toBe('IN_STOCK');
   });
 
-  it('BR-250c: the detail of a crop with no stock is RESTOCKING_SOON with no variants; an unknown crop stays 404', async () => {
+  it('BR-261c: the detail of a crop with no stock is RESTOCKING_SOON with no variants; an unknown crop stays 404', async () => {
     const repo = new FakeRepo();
     const service = new CatalogService(repo);
 
@@ -221,7 +241,7 @@ describe('BR-250: admin crops with no stock are listed as RESTOCKING_SOON', () =
     await expect(service.getProductById(IDS.unknown, FAKE_DB)).rejects.toBeInstanceOf(AppError);
   });
 
-  it('BR-250d: search returns matching restocking crops after the in-stock matches', async () => {
+  it('BR-261d: search returns matching restocking crops after the in-stock matches', async () => {
     const repo = new FakeRepo();
     const service = new CatalogService(repo);
     const res = await service.searchCatalog({ q: 'e', limit: 20 }, FAKE_DB);
@@ -233,7 +253,7 @@ describe('BR-250: admin crops with no stock are listed as RESTOCKING_SOON', () =
     expect(repo.restockCalls[0]!.q).toBe('e');
   });
 
-  it('BR-250d: a grade filter or a full in-stock page adds no restocking items', async () => {
+  it('BR-261d: a grade filter or a full in-stock page adds no restocking items', async () => {
     const repo = new FakeRepo();
     const service = new CatalogService(repo);
     const graded = await service.listProducts({ limit: 20, sort: 'NAME_ASC', grade: 'GRADE_1' }, FAKE_DB);
@@ -245,15 +265,131 @@ describe('BR-250: admin crops with no stock are listed as RESTOCKING_SOON', () =
     expect(repo.restockCalls).toHaveLength(0);
   });
 
-  it('BR-250d: featured on the home stays in-stock only', async () => {
+  it('BR-261d: featured on the home stays in-stock only', async () => {
     const repo = new FakeRepo();
     const home = await new CatalogService(repo).getCatalogHome(undefined, FAKE_DB);
     expect(home.featured.map((p) => p.availability)).toEqual(['IN_STOCK']);
   });
+
+  it('BR-261a: cursor paging with 21+ in-stock rows shows restocking items after the last in-stock item', async () => {
+    const repo = new FakeRepo();
+    repo.inStock = Array.from({ length: 21 }, (_, i) =>
+      stockRow(`20000000-0000-4000-8100-${String(i + 1).padStart(12, '0')}`, `Crop ${String(i + 1).padStart(2, '0')}`),
+    );
+    repo.crops = [
+      ...repo.inStock.map((r) => restockRow(r.crop_id, r.name)),
+      restockRow(IDS.beans, 'Beans'),
+      restockRow(IDS.leek, 'Leek'),
+    ];
+    const service = new CatalogService(repo);
+
+    const page1 = await service.listProducts({ limit: 20, sort: 'NAME_ASC' }, FAKE_DB);
+    expect(page1.items).toHaveLength(20);
+    expect(page1.items.every((p) => p.availability === 'IN_STOCK')).toBe(true);
+    expect(page1.page.hasMore).toBe(true);
+    expect(page1.page.nextCursor).toBeTruthy();
+
+    const page2 = await service.listProducts({ cursor: page1.page.nextCursor!, limit: 20, sort: 'NAME_ASC' }, FAKE_DB);
+    expect(page2.items.map((p) => [p.name, p.availability])).toEqual([
+      ['Crop 21', 'IN_STOCK'],
+      ['Beans', 'RESTOCKING_SOON'],
+      ['Leek', 'RESTOCKING_SOON'],
+    ]);
+    expect(page2.page.hasMore).toBe(false);
+    expect(page2.page.nextCursor).toBeNull();
+  });
+
+  it('BR-261a: exact multiple of page limit of in-stock items (20 in-stock, 2 restocking) continues to restocking items on page 2', async () => {
+    const repo = new FakeRepo();
+    repo.inStock = Array.from({ length: 20 }, (_, i) =>
+      stockRow(`20000000-0000-4000-8100-${String(i + 1).padStart(12, '0')}`, `Crop ${String(i + 1).padStart(2, '0')}`),
+    );
+    repo.crops = [restockRow(IDS.beans, 'Beans'), restockRow(IDS.leek, 'Leek')];
+    const service = new CatalogService(repo);
+
+    const page1 = await service.listProducts({ limit: 20, sort: 'NAME_ASC' }, FAKE_DB);
+    expect(page1.items).toHaveLength(20);
+    expect(page1.page.hasMore).toBe(true);
+    expect(page1.page.nextCursor).toBeTruthy();
+
+    const page2 = await service.listProducts({ cursor: page1.page.nextCursor!, limit: 20, sort: 'NAME_ASC' }, FAKE_DB);
+    expect(page2.items.map((p) => [p.name, p.availability])).toEqual([
+      ['Beans', 'RESTOCKING_SOON'],
+      ['Leek', 'RESTOCKING_SOON'],
+    ]);
+    expect(page2.page.hasMore).toBe(false);
+    expect(page2.page.nextCursor).toBeNull();
+  });
+
+  it('BR-261a: empty shop with 25 restocking rows pages across cursors until all items are loaded', async () => {
+    const repo = new FakeRepo();
+    repo.inStock = [];
+    repo.crops = Array.from({ length: 25 }, (_, i) =>
+      restockRow(`20000000-0000-4000-9000-${String(i + 1).padStart(12, '0')}`, `Restock ${String(i + 1).padStart(2, '0')}`),
+    );
+    const service = new CatalogService(repo);
+
+    const page1 = await service.listProducts({ limit: 20, sort: 'NAME_ASC' }, FAKE_DB);
+    expect(page1.items).toHaveLength(20);
+    expect(page1.page.hasMore).toBe(true);
+    expect(page1.page.nextCursor).toBeTruthy();
+
+    const page2 = await service.listProducts({ cursor: page1.page.nextCursor!, limit: 20, sort: 'NAME_ASC' }, FAKE_DB);
+    expect(page2.items).toHaveLength(5);
+    expect(page2.items.map((p) => p.name)).toEqual(['Restock 21', 'Restock 22', 'Restock 23', 'Restock 24', 'Restock 25']);
+    expect(page2.page.hasMore).toBe(false);
+    expect(page2.page.nextCursor).toBeNull();
+  });
+
+  it('BR-261d: searchCatalog honours cursor pagination across in-stock and restocking results', async () => {
+    const repo = new FakeRepo();
+    repo.inStock = [];
+    repo.crops = Array.from({ length: 4 }, (_, i) =>
+      restockRow(`20000000-0000-4000-9000-${String(i + 1).padStart(12, '0')}`, `Organic Crop ${i + 1}`),
+    );
+    const service = new CatalogService(repo);
+
+    const page1 = await service.searchCatalog({ q: 'Organic', limit: 2 }, FAKE_DB);
+    expect(page1.items.map((p) => p.name)).toEqual(['Organic Crop 1', 'Organic Crop 2']);
+    expect(page1.page.hasMore).toBe(true);
+
+    const page2 = await service.searchCatalog({ q: 'Organic', cursor: page1.page.nextCursor!, limit: 2 }, FAKE_DB);
+    expect(page2.items.map((p) => p.name)).toEqual(['Organic Crop 3', 'Organic Crop 4']);
+    expect(page2.page.hasMore).toBe(false);
+  });
+
+  it('BR-261a: catalogRepo honours cursor OFFSET on listProducts/searchProducts and excludes in-stock crops in SQL', async () => {
+    const calls: Array<{ sql: string; params: unknown[] }> = [];
+    const fakeDb = {
+      query: vi.fn(async (sql: string, params: unknown[]) => {
+        calls.push({ sql, params });
+        return { rows: Array.from({ length: 21 }, (_, i) => stockRow(`20000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`, `Item ${i + 1}`)) };
+      }),
+    } as unknown as Parameters<CatalogRepo['listProducts']>[0];
+
+    const first = await catalogRepo.listProducts(fakeDb, { limit: 20, sort: 'NAME_ASC' });
+    expect(first.hasMore).toBe(true);
+    expect(first.nextCursor).toBeTruthy();
+
+    await catalogRepo.listProducts(fakeDb, { cursor: first.nextCursor!, limit: 20, sort: 'NAME_ASC' });
+    expect(calls[1]!.sql).toMatch(/OFFSET \$\d+/i);
+    expect(calls[1]!.params).toContain(20);
+
+    const searchFirst = await catalogRepo.searchProducts(fakeDb, { q: 'Item', limit: 20 });
+    expect(searchFirst.nextCursor).toBeTruthy();
+    await catalogRepo.searchProducts(fakeDb, { q: 'Item', cursor: searchFirst.nextCursor!, limit: 20 });
+    expect(calls[3]!.sql).toMatch(/OFFSET \$\d+/i);
+    expect(calls[3]!.params).toContain(20);
+
+    await catalogRepo.listRestockingProducts!(fakeDb, { excludeCropIds: [IDS.carrot], limit: 20, offset: 40 });
+    expect(calls[4]!.sql).toMatch(/NOT EXISTS/i);
+    expect(calls[4]!.sql).toMatch(/OFFSET \$\d+/i);
+    expect(calls[4]!.params).toContain(40);
+  });
 });
 
-describe('BR-250e: a restocking-soon crop cannot be added to a cart', () => {
-  it('BR-250e: a cart add for a crop with no ONLINE stock is 409 STOCK_UNAVAILABLE and reserves nothing', async () => {
+describe('BR-261e: a restocking-soon crop cannot be added to a cart', () => {
+  it('BR-261e: a cart add for a crop with no ONLINE stock is 409 STOCK_UNAVAILABLE and reserves nothing', async () => {
     const reserve = vi.fn();
     const upsert = vi.fn();
     const repo = {

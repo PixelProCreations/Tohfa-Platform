@@ -178,7 +178,7 @@
         "FARMER": "all",
         "CUSTOMER": "all"
       },
-      "source": "BR-251 (owner request 2026-12-08: Switch account in farmer and customer Settings)"
+      "source": "BR-262 (owner request 2026-12-08: Switch account in farmer and customer Settings)"
     },
     {
       "code": "auth.principal.view_own",

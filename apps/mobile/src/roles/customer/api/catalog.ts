@@ -26,7 +26,7 @@ export type CertificationType = 'PGS' | 'NPOP' | 'OTHER';
 export type FarmingType = 'ORGANIC' | 'NATURAL' | 'CONVENTIONAL';
 export type PackUnit = 'KG' | 'G' | 'PIECE' | 'BUNCH' | 'DOZEN' | 'PACK';
 
-/** BR-250: IN_STOCK = sellable now; RESTOCKING_SOON = an admin crop with no stock (never purchasable). */
+/** BR-261: IN_STOCK = sellable now; RESTOCKING_SOON = an admin crop with no stock (never purchasable). */
 export type ProductAvailability = 'IN_STOCK' | 'RESTOCKING_SOON';
 
 /** docs/openapi.yaml `Product` (one product at one grade). */
@@ -34,9 +34,9 @@ export interface Product {
   id: string;
   name: string;
   categoryId: string;
-  /** null only when `availability` is RESTOCKING_SOON (BR-250). */
+  /** null only when `availability` is RESTOCKING_SOON (BR-261). */
   grade: SellableGrade | null;
-  /** null only when `availability` is RESTOCKING_SOON: no price is quoted without stock (BR-250). */
+  /** null only when `availability` is RESTOCKING_SOON: no price is quoted without stock (BR-261). */
   pricePerKg: Money | null;
   availability: ProductAvailability;
   /** Pooled ONLINE availability in kg (note: `availableQty`, not `availableKg`). */
@@ -246,7 +246,7 @@ export const useProductReviews = (id: string | null | undefined, grade?: Sellabl
   });
 
 /**
- * `${productId}:${grade}` -- the identity of a sellable SKU (cart, wishlist). A BR-250
+ * `${productId}:${grade}` -- the identity of a sellable SKU (cart, wishlist). A BR-261
  * RESTOCKING_SOON product has no grade; its key is `${productId}:` (one row per crop, never in a
  * cart or wishlist).
  */

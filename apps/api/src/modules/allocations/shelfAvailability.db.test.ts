@@ -178,7 +178,7 @@ describeIfDatabase('BR-100 shelf-capped availability (PostgreSQL, real HTTP)', (
     const detail = await request(app).get(`/v1/catalog/products/${crop.id}`);
     for (const res of [list, search, home]) expect(res.status, JSON.stringify(res.body)).toBe(200);
     type P = { id: string; availableQty: string; availability?: string };
-    // BR-250: a crop with no sellable stock may be listed as RESTOCKING_SOON (never with a quantity).
+    // BR-261: a crop with no sellable stock may be listed as RESTOCKING_SOON (never with a quantity).
     const figure = (p: P | undefined): string | undefined =>
       p === undefined ? undefined : p.availability === 'RESTOCKING_SOON' ? 'RESTOCKING_SOON' : p.availableQty;
     return {
@@ -190,7 +190,7 @@ describeIfDatabase('BR-100 shelf-capped availability (PostgreSQL, real HTTP)', (
   }
 
   /**
-   * BR-100a as amended by BR-250: once the shelf is fully taken the product is never offered with
+   * BR-100a as amended by BR-261: once the shelf is fully taken the product is never offered with
    * stock: search and detail show it as RESTOCKING_SOON (not 404), featured drops it, and the list
    * either omits it (page full of other crops) or shows it as RESTOCKING_SOON.
    */

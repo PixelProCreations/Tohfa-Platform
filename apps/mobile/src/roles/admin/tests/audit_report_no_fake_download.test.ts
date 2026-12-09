@@ -126,6 +126,14 @@ describe('source guard: no fake "downloaded" success on the audit and payout scr
     // The old code fired the request and threw the URL away.
     expect(src).not.toMatch(/reportMutation\.mutate\(/);
     expect(src).toMatch(/preview\.open\(/);
+    expect(src).not.toContain("'Generating...'");
+    expect(src).not.toContain("'Generate Report'");
+    const enCat = en as Record<string, string>;
+    const taCat = ta as Record<string, string>;
+    for (const k of ['admin.audits.generateReport.generate', 'admin.audits.generateReport.generating']) {
+      expect(enCat[k]).toBeTruthy();
+      expect(taCat[k]).toBeTruthy();
+    }
   });
 
   it('PayoutBatchListScreen has no download action left (its only export is CSV, not previewable)', () => {

@@ -47,6 +47,6 @@ export function auditReportAction(auditId: string | null | undefined, canGenerat
 export function auditReportPreviewSource(
   auditId: string,
   fetchUrl: (auditId: string, variant: AuditReportVariant) => Promise<string> = getAuditReportUrl,
-): { getUrl: (signal?: AbortSignal) => Promise<string> } {
-  return { getUrl: () => fetchUrl(auditId, 'generated') };
+): { getUrl: (signal?: AbortSignal) => Promise<string>; contentType: string } {
+  return { getUrl: () => fetchUrl(auditId, 'generated'), contentType: 'application/pdf' };
 }

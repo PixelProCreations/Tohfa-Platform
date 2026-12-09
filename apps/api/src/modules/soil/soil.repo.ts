@@ -414,7 +414,7 @@ export interface SoilRepo {
   findOwnedPlotId(db: Executor, args: OwnedPlotArgs): Promise<string | null>;
   /** `undefined` = no such upload at all; `null`/a userId = its (possibly-null) owner. */
   findUploadOwner(db: Executor, uploadId: string): Promise<string | null | undefined>;
-  /** The live upload's storage key and owner, for signing a read URL (BR-249); null if absent/deleted. */
+  /** The live upload's storage key and owner, for signing a read URL (BR-260); null if absent/deleted. */
   findUploadForRead(db: Executor, uploadId: string): Promise<UploadForRead | null>;
   getClassificationBands(db: Executor): Promise<Record<SoilMetricKey, ClassificationBands>>;
 

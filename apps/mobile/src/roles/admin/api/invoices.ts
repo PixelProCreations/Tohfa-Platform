@@ -31,7 +31,7 @@
  * No UI imports, so the Main Warehouse admin can reuse this module.
  */
 import type { GenericProblemCode, Money, Problem } from '@tohfa/shared-types';
-import { ApiError, NetworkError, getAccessToken, refreshAuthTokens, resolveUrl } from '../../../shell/api/client';
+import { ApiError, NetworkError, getAccessToken, readDocumentContentType, refreshAuthTokens, resolveUrl } from '../../../shell/api/client';
 import type { Page } from '../../../shell/api/pagination';
 import { ADMIN_REQUEST_TIMEOUT_MS, adminGet, adminPost } from './http';
 
@@ -213,13 +213,17 @@ export function createInvoice(body: CreateInvoiceBody, idempotencyKey: string, s
   return adminPost<InvoiceDetailDto>('/admin/invoices', body, { idempotencyKey, signal });
 }
 
+export interface ResolvedInvoiceDocument {
+  url: string;
+  contentType: string;
+}
+
 /**
- * The invoice PDF as a short-lived signed URL the OS can open (see the module
- * docblock). Errors follow the shared client: problem+json -> ApiError (404
- * for an invoice outside the scope, BR-36), transport failure or timeout ->
- * NetworkError. A 401 gets one silent refresh and retry, as request() does.
+ * The invoice PDF as a short-lived signed URL plus its MIME content type (for
+ * extensionless API links). Errors follow the shared client: problem+json ->
+ * ApiError (404 outside scope, BR-36), transport/timeout -> NetworkError.
  */
-export async function getInvoiceDownloadUrl(id: string): Promise<string> {
+export async function getInvoiceDownloadDocument(id: string): Promise<ResolvedInvoiceDocument> {
   const requestUrl = resolveUrl(`${invoicePath(id)}/download?redirect=true`);
 
   const attempt = async (): Promise<Response> => {
@@ -246,6 +250,7 @@ export async function getInvoiceDownloadUrl(id: string): Promise<string> {
   if (!response.ok) throw new ApiError(await readProblem(response));
 
   const finalUrl = response.url;
+  const contentType = readDocumentContentType(response.headers) ?? 'application/pdf';
   // Only where the redirect landed matters; the PDF bytes are not read.
   void response.body?.cancel().catch(() => undefined);
 
@@ -255,7 +260,17 @@ export async function getInvoiceDownloadUrl(id: string): Promise<string> {
     // never a link that would open without the token.
     throw new ApiError({ type: 'about:blank', title: 'Invoice link unavailable', status: response.status, code: 'INTERNAL' });
   }
-  return finalUrl;
+  return { url: finalUrl, contentType };
+}
+
+/**
+ * The invoice PDF as a short-lived signed URL the OS can open (see the module
+ * docblock). Errors follow the shared client: problem+json -> ApiError (404
+ * for an invoice outside the scope, BR-36), transport failure or timeout ->
+ * NetworkError. A 401 gets one silent refresh and retry, as request() does.
+ */
+export async function getInvoiceDownloadUrl(id: string): Promise<string> {
+  return (await getInvoiceDownloadDocument(id)).url;
 }
 
 async function readProblem(response: Response): Promise<Problem> {

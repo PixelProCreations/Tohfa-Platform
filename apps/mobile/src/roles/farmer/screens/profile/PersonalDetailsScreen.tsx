@@ -284,7 +284,7 @@ export function PersonalDetailsScreen({
         : '',
   };
 
-  // BR-248: the camera badge sets / changes / removes the farmer's own photo. It saves on its
+  // BR-259: the camera badge sets / changes / removes the farmer's own photo. It saves on its
   // own (PATCH photoUploadId), independent of the text-field edit mode, and the screen shows
   // the profile exactly as the server returned it.
   const photo = useProfilePhoto({

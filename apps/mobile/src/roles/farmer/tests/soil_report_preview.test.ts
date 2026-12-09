@@ -38,21 +38,21 @@ function respond(status: number, body: unknown): typeof fetch {
 
 const problem = (status: number, code: string) => ({ type: 'about:blank', title: code, status, code });
 
-describe('BR-249: previewing a soil test lab report', () => {
+describe('BR-260: previewing a soil test lab report', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     setAccessToken(null);
   });
   afterEach(() => setAccessToken(null));
 
-  it('BR-249: only a test with an attached report gets a Preview button', () => {
+  it('BR-260: only a test with an attached report gets a Preview button', () => {
     expect(hasLabReport(withReport)).toBe(true);
     expect(hasLabReport(withoutReport)).toBe(false);
     expect(hasLabReport({ labReportUploadId: '' })).toBe(false);
     expect(hasLabReport({ labReportUploadId: '   ' })).toBe(false);
   });
 
-  it('BR-249: getSoilTestReportReadUrl calls GET /farms/{farmId}/plots/{plotId}/soil-tests/{testId}/report', async () => {
+  it('BR-260: getSoilTestReportReadUrl calls GET /farms/{farmId}/plots/{plotId}/soil-tests/{testId}/report', async () => {
     const fetchMock = respond(200, { readUrl: SIGNED_PDF, expiresAt: '2026-12-07T07:15:00.000Z' });
     global.fetch = fetchMock;
 
@@ -66,14 +66,14 @@ describe('BR-249: previewing a soil test lab report', () => {
     expect((init?.method ?? 'GET').toUpperCase()).toBe('GET');
   });
 
-  it('BR-249: a 200 without a usable http(s) readUrl is an ApiError, never a URL handed to the viewer', async () => {
+  it('BR-260: a 200 without a usable http(s) readUrl is an ApiError, never a URL handed to the viewer', async () => {
     for (const body of [{}, { readUrl: '' }, { readUrl: 'javascript:alert(1)', expiresAt: 'x' }, null]) {
       global.fetch = respond(200, body);
       await expect(getSoilTestReportReadUrl(FARM_ID, PLOT_ID, TEST_ID)).rejects.toBeInstanceOf(ApiError);
     }
   });
 
-  it('BR-249: each Preview tap asks the server again (no cached, possibly expired, signed URL)', async () => {
+  it('BR-260: each Preview tap asks the server again (no cached, possibly expired, signed URL)', async () => {
     const fetchMock = respond(200, { readUrl: SIGNED_PDF, expiresAt: '2026-12-07T07:15:00.000Z' });
     global.fetch = fetchMock;
     await resolveSoilReport(withReport, FARM_ID);
@@ -81,7 +81,7 @@ describe('BR-249: previewing a soil test lab report', () => {
     expect((fetchMock as unknown as { mock: { calls: unknown[] } }).mock.calls).toHaveLength(2);
   });
 
-  it('BR-249: resolveSoilReport opens the signed URL; a PDF and an image keep their viewer kind', async () => {
+  it('BR-260: resolveSoilReport opens the signed URL; a PDF and an image keep their viewer kind', async () => {
     const pdf = await resolveSoilReport(withReport, FARM_ID, async () => ({ readUrl: SIGNED_PDF, expiresAt: 'x' }));
     expect(pdf).toEqual({ kind: 'open', url: SIGNED_PDF });
     expect(documentKind(SIGNED_PDF)).toBe('pdf');
@@ -91,25 +91,25 @@ describe('BR-249: previewing a soil test lab report', () => {
     expect(documentKind(SIGNED_JPG)).toBe('image');
   });
 
-  it('BR-249: it asks for the report of exactly this test, on its own plot and the resolved farm', async () => {
+  it('BR-260: it asks for the report of exactly this test, on its own plot and the resolved farm', async () => {
     const fetchReadUrl = vi.fn(async () => ({ readUrl: SIGNED_PDF, expiresAt: 'x' }));
     await resolveSoilReport(withReport, FARM_ID, fetchReadUrl);
     expect(fetchReadUrl).toHaveBeenCalledWith(FARM_ID, PLOT_ID, TEST_ID, undefined);
   });
 
-  it('BR-249: no attached report, or no farm, is noDocument and never calls the server', async () => {
+  it('BR-260: no attached report, or no farm, is noDocument and never calls the server', async () => {
     const fetchReadUrl = vi.fn(async () => ({ readUrl: SIGNED_PDF, expiresAt: 'x' }));
     await expect(resolveSoilReport(withoutReport, FARM_ID, fetchReadUrl)).resolves.toEqual({ kind: 'noDocument' });
     await expect(resolveSoilReport(withReport, '', fetchReadUrl)).resolves.toEqual({ kind: 'noDocument' });
     expect(fetchReadUrl).not.toHaveBeenCalled();
   });
 
-  it('BR-249: a 404 (report gone / not yours) is noDocument', async () => {
+  it('BR-260: a 404 (report gone / not yours) is noDocument', async () => {
     global.fetch = respond(404, problem(404, 'NOT_FOUND'));
     await expect(resolveSoilReport(withReport, FARM_ID)).resolves.toEqual({ kind: 'noDocument' });
   });
 
-  it('BR-249: a server error or offline is failed, carrying the error and never a URL', async () => {
+  it('BR-260: a server error or offline is failed, carrying the error and never a URL', async () => {
     global.fetch = respond(500, problem(500, 'INTERNAL'));
     const serverFailure = await resolveSoilReport(withReport, FARM_ID);
     expect(serverFailure.kind).toBe('failed');
@@ -123,7 +123,7 @@ describe('BR-249: previewing a soil test lab report', () => {
     expect(offline.kind === 'failed' && offline.error).toBeInstanceOf(NetworkError);
   });
 
-  it('BR-249: an aborted request (screen left) is cancelled, so nothing is shown', async () => {
+  it('BR-260: an aborted request (screen left) is cancelled, so nothing is shown', async () => {
     const controller = new AbortController();
     const outcome = await resolveSoilReport(
       withReport,
@@ -137,7 +137,7 @@ describe('BR-249: previewing a soil test lab report', () => {
     expect(outcome).toEqual({ kind: 'cancelled' });
   });
 
-  it('BR-249: a failure maps to a translated message key -- offline vs generic, never raw error text', () => {
+  it('BR-260: a failure maps to a translated message key -- offline vs generic, never raw error text', () => {
     expect(reportPreviewFailureKey(new NetworkError('offline'))).toBe('farmer.profile.soil.reportPreview.offline');
     expect(
       reportPreviewFailureKey(new ApiError({ type: 'about:blank', title: 'Boom', status: 500, code: 'INTERNAL' })),

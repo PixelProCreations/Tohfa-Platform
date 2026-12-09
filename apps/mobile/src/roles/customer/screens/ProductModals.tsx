@@ -72,7 +72,7 @@ interface ProductDetailsModalProps {
   visible: boolean;
   product: Product | null;
   onClose: () => void;
-  /** Open the full product page for one grade (undefined for a BR-250 restocking-soon crop). */
+  /** Open the full product page for one grade (undefined for a BR-261 restocking-soon crop). */
   onOpenProduct?: (productId: string, grade: SellableGrade | undefined) => void;
   /** Called after every selected line was added (the cart cache is already updated). */
   onAdded?: (cart: Cart) => void;
@@ -89,7 +89,7 @@ interface VariantRow {
 function variantRows(product: Product, detail: ProductDetail | undefined): VariantRow[] {
   const variants = detail?.variants ?? [];
   if (variants.length === 0) {
-    // BR-250: a restocking-soon crop has no grade and no price, so there is nothing to select.
+    // BR-261: a restocking-soon crop has no grade and no price, so there is nothing to select.
     if (product.grade === null || product.pricePerKg === null) return [];
     return [
       {
@@ -121,7 +121,7 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
 
   React.useEffect(() => {
     if (visible && product) {
-      // BR-250: nothing is preselected for a product that cannot be bought (restocking soon).
+      // BR-261: nothing is preselected for a product that cannot be bought (restocking soon).
       setSelected(isPurchasable(product) ? { [product.grade]: clampKg('1.000', { ...STEP, max: product.availableQty }) } : {});
       setError(null);
     }
@@ -318,7 +318,7 @@ export function ProductDetailsModal({ visible, product, onClose, onOpenProduct, 
             <View style={styles.divider} />
 
             {restocking ? (
-              // BR-250: no purchase CTA for a restocking-soon crop, only its disabled label.
+              // BR-261: no purchase CTA for a restocking-soon crop, only its disabled label.
               <View style={[styles.addCartBtn, { opacity: 0.6 }]} accessibilityState={{ disabled: true }} testID="modal-restocking-soon">
                 <Text style={styles.addCartText}>{t('catalog.card.restockingSoon')}</Text>
               </View>

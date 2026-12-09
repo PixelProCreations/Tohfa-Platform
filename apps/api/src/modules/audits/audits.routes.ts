@@ -48,6 +48,7 @@ import { auditsService, type ReportAudience, type ReportResult } from './audits.
 
 function sendReport(res: Response, result: ReportResult): void {
   if (result.kind === 'redirect') {
+    res.setHeader('X-Document-Content-Type', result.contentType);
     res.redirect(302, result.url);
     return;
   }

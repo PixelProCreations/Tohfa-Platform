@@ -7,7 +7,7 @@ import { avatarPhotoUri } from './profilePhoto';
 interface FarmerInitialsAvatarProps {
   name: string | null | undefined;
   /**
-   * BR-248: the farmer's own photo (`FarmerProfile.photoUrl`, a short-lived signed
+   * BR-259: the farmer's own photo (`FarmerProfile.photoUrl`, a short-lived signed
    * URL). Shown when set; initials otherwise, and also when the image fails to load
    * (e.g. the signed URL has expired) so a broken image is never shown.
    */

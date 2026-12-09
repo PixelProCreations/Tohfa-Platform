@@ -11,7 +11,7 @@ import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { adminColors, adminSpacing, adminType } from '../../theme';
-import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import {
   AUDIT_REPORT_PREVIEW_KEY,
   AUDIT_REPORT_PREVIEW_KEYS,
@@ -244,15 +244,20 @@ export function AuditDetailRecordScreen({
 
         <View style={{ height: 16 }} />
 
-        {/* Action: preview the real report PDF (fresh signed URL per tap) */}
-        <AdminDocumentPreviewButton
-          preview={preview}
-          previewKey={AUDIT_REPORT_PREVIEW_KEY}
-          title={reportTitle}
+        {/* Action Button: opens real generated report PDF in shared viewer */}
+        <TouchableOpacity
+          style={[styles.exportBtn, (reportAction.kind !== 'preview' || preview.openingKey !== null) && styles.btnDisabled]}
           onPress={handlePreviewReport}
-          disabled={reportAction.kind !== 'preview'}
-          style={styles.previewBtn}
-        />
+          disabled={reportAction.kind !== 'preview' || preview.openingKey !== null}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: reportAction.kind !== 'preview' || preview.openingKey !== null,
+            busy: preview.openingKey === AUDIT_REPORT_PREVIEW_KEY,
+          }}
+        >
+          <Text style={styles.exportBtnText}>Export Complete Historical Log</Text>
+        </TouchableOpacity>
         {reportAction.kind !== 'preview' ? (
           <Text style={styles.unavailableNote}>{t(AUDIT_REPORT_PREVIEW_KEYS.unavailable)}</Text>
         ) : null}
@@ -477,9 +482,27 @@ const styles = StyleSheet.create({
   },
 
   // CTA
-  previewBtn: {
-    alignSelf: 'stretch',
+  exportBtn: {
+    backgroundColor: PALETTE.orange,
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: PALETTE.orange,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
     marginBottom: adminSpacing.sm,
+  },
+  exportBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+  },
+  btnDisabled: {
+    opacity: 0.45,
   },
   unavailableNote: {
     ...adminType.caption,

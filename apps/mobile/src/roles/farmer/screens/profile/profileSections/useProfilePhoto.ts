@@ -23,13 +23,13 @@ const ACTION_LABEL: Readonly<Record<ProfilePhotoAction, TranslationKey>> = {
 
 interface UseProfilePhotoOptions {
   hasPhoto: boolean;
-  /** Receives the profile exactly as the server returned it after the change (BR-248). */
+  /** Receives the profile exactly as the server returned it after the change (BR-259). */
   onUpdated: (profile: FarmerProfile) => void;
   deps?: ProfilePhotoDeps;
 }
 
 /**
- * BR-248: "Take photo / Choose from gallery / Remove photo" for the farmer's own
+ * BR-259: "Take photo / Choose from gallery / Remove photo" for the farmer's own
  * avatar. Shows the choice, runs the pure flow in profilePhoto.ts, reports the
  * result, and hands the server's updated profile back to the screen.
  */

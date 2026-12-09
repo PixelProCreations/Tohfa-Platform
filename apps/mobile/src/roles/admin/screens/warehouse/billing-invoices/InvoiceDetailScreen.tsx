@@ -44,8 +44,6 @@ import Svg, { Path } from 'react-native-svg';
 
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
-import { ADMIN_DOCUMENT_PREVIEW_KEYS } from '../../../utils/documentPreview';
-import { AdminDocumentPreviewButton, AdminPreviewIcon } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import {
@@ -54,6 +52,7 @@ import {
   BillingFooter,
   BillingScreen,
   Card,
+  DownloadIcon,
   HeaderIconButton,
   InfoCard,
   InfoNote,
@@ -136,6 +135,8 @@ export function InvoiceDetailScreen({
 
   const record = invoice;
   const previewPdf = canView && onPreview ? () => onPreview(record.id, record.invoiceNumber) : undefined;
+  const isDownloading = previewingId !== null;
+  const downloadLabel = t(isDownloading ? 'billing.action.downloading' : 'billing.action.downloadInvoice');
 
   const dash = t('billing.noValue');
   const orderContext = invoiceOrderContext(record, order);
@@ -166,11 +167,8 @@ export function InvoiceDetailScreen({
       onBack={onBack}
       headerRight={
         previewPdf ? (
-          <HeaderIconButton
-            onPress={previewingId !== null ? () => undefined : previewPdf}
-            accessibilityLabel={t(ADMIN_DOCUMENT_PREVIEW_KEYS.a11y, { title: record.invoiceNumber })}
-          >
-            <AdminPreviewIcon />
+          <HeaderIconButton onPress={isDownloading ? () => undefined : previewPdf} accessibilityLabel={downloadLabel}>
+            <DownloadIcon />
           </HeaderIconButton>
         ) : null
       }
@@ -178,12 +176,11 @@ export function InvoiceDetailScreen({
         previewPdf ? (
           <BillingFooter>
             <ActionError error={previewError} />
-            <AdminDocumentPreviewButton
-              preview={{ openingKey: previewingId }}
-              previewKey={record.id}
-              title={record.invoiceNumber}
+            <BillingButton
+              label={t(isDownloading ? 'billing.action.downloading' : 'billing.action.print')}
+              icon={<DownloadIcon />}
               onPress={previewPdf}
-              style={styles.previewBtn}
+              disabled={isDownloading}
             />
             <BillingButton label={t('billing.action.share')} variant="outline" onPress={() => onShare?.(record.id)} />
           </BillingFooter>
@@ -311,7 +308,6 @@ export function InvoiceDetailScreen({
 const TIMELINE_LINE_HEIGHT = 28;
 
 const styles = StyleSheet.create({
-  previewBtn: { alignSelf: 'stretch' },
   scrollContent: { paddingHorizontal: adminSpacing.lg, paddingTop: adminSpacing.md, paddingBottom: adminSpacing.xl },
   brandBlock: { alignItems: 'center', paddingVertical: adminSpacing.md },
   brandTitle: { ...adminType.title, color: adminColors.brand },

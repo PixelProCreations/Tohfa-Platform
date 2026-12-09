@@ -15,6 +15,7 @@ import {
   customerFonts,
   customerSpacing,
   customerColors,
+  customerType,
 } from '../theme';
 import { deleteCustomerAccount } from '../api/profile';
 import { logout } from '../api/auth';
@@ -28,7 +29,7 @@ export interface CustomerAccountSettingsScreenProps {
   /** Called after the account was deleted and the session cleaned up. Falls back to onNavigate('SignOut'). */
   onAccountDeleted?: () => void;
   /**
-   * BR-251: present only when the account also holds FARMER; the row is hidden
+   * BR-262: present only when the account also holds FARMER; the row is hidden
    * otherwise. Rejects when the server refuses, and this screen shows why.
    */
   onSwitchAccount?: (() => Promise<void>) | undefined;
@@ -229,7 +230,7 @@ export const CustomerAccountSettingsScreen: React.FC<CustomerAccountSettingsScre
         </TouchableOpacity>
         <View style={styles.rowDivider} />
 
-        {/* Switch account (BR-251): only for an account that is also a farmer */}
+        {/* Switch account (BR-262): only for an account that is also a farmer */}
         {onSwitchAccount !== undefined ? (
           <>
             <TouchableOpacity
@@ -397,7 +398,8 @@ const styles = StyleSheet.create({
     color: customerColors.palette.red.brick,
   },
   switchError: {
-    fontSize: 12.5,
+    fontSize: customerType.meta.fontSize,
+    lineHeight: customerType.meta.lineHeight,
     color: customerColors.palette.red.brick,
     fontFamily: customerFonts.regular,
     marginTop: customerSpacing.xs,

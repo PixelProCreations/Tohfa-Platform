@@ -1,5 +1,5 @@
 /**
- * BR-248: the farmer sets, changes or removes their own profile photo from
+ * BR-259: the farmer sets, changes or removes their own profile photo from
  * Personal Details. The orchestration (pick -> sign + upload -> PATCH
  * /farmers/me photoUploadId) is pure and dependency-injected, so it runs here in
  * plain Node; the screens only wire it to buttons. Render tests are not possible
@@ -52,14 +52,14 @@ function deps(overrides: Partial<ProfilePhotoDeps> = {}, pick?: ProfilePhotoPick
   return { d, bytes };
 }
 
-describe('BR-248: farmer profile photo menu', () => {
+describe('BR-259: farmer profile photo menu', () => {
   it('offers camera and gallery, and Remove only when a photo exists', () => {
     expect(profilePhotoActions(false)).toEqual(['camera', 'gallery']);
     expect(profilePhotoActions(true)).toEqual(['camera', 'gallery', 'remove']);
   });
 });
 
-describe('BR-248: content types', () => {
+describe('BR-259: content types', () => {
   it('accepts JPEG, PNG and WebP (the server allow-list), mapping image/jpg', () => {
     expect(normalizeProfilePhotoType('image/jpeg', 'a.jpg')).toBe('image/jpeg');
     expect(normalizeProfilePhotoType('image/jpg', 'a.jpg')).toBe('image/jpeg');
@@ -80,7 +80,7 @@ describe('BR-248: content types', () => {
   });
 });
 
-describe('BR-248: change photo orchestration', () => {
+describe('BR-259: change photo orchestration', () => {
   it('picks, uploads as PROFILE_PHOTO bytes, then PATCHes photoUploadId and returns the server profile', async () => {
     const { d, bytes } = deps();
     const out = await changeProfilePhoto('camera', d);
@@ -132,7 +132,7 @@ describe('BR-248: change photo orchestration', () => {
   });
 });
 
-describe('BR-248: remove photo', () => {
+describe('BR-259: remove photo', () => {
   it('PATCHes photoUploadId: null', async () => {
     const { d } = deps({ updateProfile: vi.fn(async () => ({ ...PROFILE, photoUrl: null })) });
     const out = await removeProfilePhoto(d);
@@ -147,7 +147,7 @@ describe('BR-248: remove photo', () => {
   });
 });
 
-describe('BR-248: avatar source', () => {
+describe('BR-259: avatar source', () => {
   it('shows only an http(s) photoUrl; anything else falls back to initials', () => {
     expect(avatarPhotoUri('https://blob.test/a.jpg?sig=1')).toBe('https://blob.test/a.jpg?sig=1');
     expect(avatarPhotoUri('http://localhost:3000/storage/a.jpg?sig=1')).toBe('http://localhost:3000/storage/a.jpg?sig=1');
@@ -158,7 +158,7 @@ describe('BR-248: avatar source', () => {
   });
 });
 
-describe('BR-248: user-facing messages', () => {
+describe('BR-259: user-facing messages', () => {
   it('maps each non-success outcome to a translated message key (cancel shows nothing)', () => {
     expect(profilePhotoErrorKey({ kind: 'cancelled' })).toBeNull();
     expect(profilePhotoErrorKey({ kind: 'updated', profile: PROFILE })).toBeNull();
@@ -184,7 +184,7 @@ describe('BR-248: user-facing messages', () => {
   });
 });
 
-describe('BR-248: which failures show the server message', () => {
+describe('BR-259: which failures show the server message', () => {
   const problem = (status: number) =>
     new ApiError({ type: 'about:blank', title: 'T', status, code: status === 422 ? 'VALIDATION_FAILED' : 'INTERNAL', detail: 'D' } as never);
 
@@ -203,7 +203,7 @@ describe('BR-248: which failures show the server message', () => {
   });
 });
 
-describe('BR-248: wiring', () => {
+describe('BR-259: wiring', () => {
   it('the Personal Details camera badge opens the photo menu (it used to have no onPress)', () => {
     const src = fs.readFileSync(path.join(FARMER_ROOT, 'screens', 'profile', 'PersonalDetailsScreen.tsx'), 'utf8');
     const badge = src.slice(src.indexOf('style={styles.cameraBadge}') - 200, src.indexOf('style={styles.cameraBadge}') + 400);
@@ -219,5 +219,15 @@ describe('BR-248: wiring', () => {
       const src = fs.readFileSync(path.join(FARMER_ROOT, ...rel), 'utf8');
       expect(src, rel.join('/')).toMatch(/<FarmerInitialsAvatar[\s\S]{0,300}photoUrl=\{/);
     }
+  });
+
+  it('profilePhotoNative downscales gallery photos like the camera path before uploading', () => {
+    const src = fs.readFileSync(
+      path.join(FARMER_ROOT, 'screens', 'profile', 'profileSections', 'profilePhotoNative.ts'),
+      'utf8',
+    );
+    expect(src).toContain('launchImageLibrary');
+    expect(src).toMatch(/pickFromGallery[\s\S]*launchImageLibrary[\s\S]*PHOTO_OPTIONS|maxWidth:\s*1600/);
+    expect(src).not.toContain('DocumentPicker.pickSingle');
   });
 });

@@ -557,3 +557,18 @@ export const api = {
   delete: <T>(path: string, extra?: ApiCallOptions): Promise<T> =>
     request<T>(path, { ...callOptions(extra), method: 'DELETE' }),
 };
+
+/**
+ * Extracts the document's MIME type (stripping parameters) from an HTTP
+ * redirect or download response. Prefers `X-Document-Content-Type` (sent on
+ * 302 link mints) and falls back to `Content-Type` (sent after redirect follow).
+ */
+export function readDocumentContentType(
+  headers: { get?: (name: string) => string | null } | undefined,
+): string | undefined {
+  if (!headers || typeof headers.get !== 'function') return undefined;
+  const raw = headers.get('x-document-content-type') ?? headers.get('content-type');
+  if (typeof raw !== 'string') return undefined;
+  const mime = raw.split(';', 1)[0]?.trim().toLowerCase() ?? '';
+  return mime === '' ? undefined : mime;
+}

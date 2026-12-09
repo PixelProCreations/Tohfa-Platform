@@ -16,6 +16,7 @@ vi.mock('react-native', () => ({
   Linking: { openURL: vi.fn(() => Promise.resolve()) },
   Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
+  Pressable: 'Pressable',
   SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   StatusBar: 'StatusBar',
@@ -23,6 +24,7 @@ vi.mock('react-native', () => ({
   Text: 'Text',
   TextInput: 'TextInput',
   TouchableOpacity: 'TouchableOpacity',
+  TurboModuleRegistry: { get: () => null },
   View: 'View',
 }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Line: 'Line', Path: 'Path', Rect: 'Rect' }));

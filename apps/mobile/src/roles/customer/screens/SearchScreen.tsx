@@ -104,7 +104,7 @@ export function SearchScreen({ onNavigate, onBack, initialQuery = '' }: SearchSc
     if (submitted) setSubmitted('');
   };
 
-  // BR-250: in-stock matches first, then restocking-soon crops.
+  // BR-261: in-stock matches first, then restocking-soon crops.
   const items: Product[] = sortInStockFirst(results.data?.pages.flatMap((p) => p.items) ?? []);
   const typing = !submitted && normalizeSearchQuery(debounced).length > 0;
 
@@ -119,7 +119,7 @@ export function SearchScreen({ onNavigate, onBack, initialQuery = '' }: SearchSc
           variant="grid"
           wishlisted={isFav}
           onPress={() => onNavigate?.('ProductDetail', { productId: item.id, grade: grade ?? undefined })}
-          // BR-250: a restocking-soon crop has no grade, so it cannot be wishlisted.
+          // BR-261: a restocking-soon crop has no grade, so it cannot be wishlisted.
           onToggleWishlist={grade === null ? undefined : () => toggleWishlist.mutate({ productId: item.id, grade, add: !isFav, product: item })}
         />
       </View>

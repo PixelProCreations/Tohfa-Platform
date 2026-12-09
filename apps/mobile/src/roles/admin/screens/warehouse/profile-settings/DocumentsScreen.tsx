@@ -34,7 +34,6 @@ import { Alert, Modal, RefreshControl, ScrollView, StyleSheet, Text, TextInput, 
 import { adminErrorKey } from '../../../api/errors';
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
-import { AdminDocumentPreviewButton } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import {
@@ -292,12 +291,10 @@ function DocumentDetail(
           <View style={warehouseProfileLayout.gap} />
 
           {detail.hasFile ? (
-            <AdminDocumentPreviewButton
-              preview={{ openingKey: props.isOpeningFile ? detail.id : null }}
-              previewKey={detail.id}
-              title={detail.title}
+            <WalletButton
+              label={t(props.isOpeningFile ? 'warehouseDocs.file.opening' : 'warehouseDocs.file.open')}
               onPress={() => props.onOpenFile(detail.id, detail.title)}
-              style={styles.previewBtn}
+              disabled={props.isOpeningFile ?? false}
             />
           ) : (
             <InfoNote tone="warning">{t('warehouseDocs.file.missing')}</InfoNote>
@@ -399,7 +396,6 @@ function FormField({
 }
 
 const styles = StyleSheet.create({
-  previewBtn: { alignSelf: 'stretch' },
   countText: { ...adminType.rowMeta, color: adminColors.muted, marginBottom: adminSpacing.sm },
   docCard: {
     flexDirection: 'row',

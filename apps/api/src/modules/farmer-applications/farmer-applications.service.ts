@@ -343,16 +343,16 @@ export interface FarmerApplicationsServiceDeps {
   idempotency?: IdempotencyStore;
   /** Only `getPublicUrl` is used: it proves a step-4 URL is one of this application's uploads (BR-219). */
   storage?: Pick<BlobStorage, 'getPublicUrl'>;
-  /** BR-248: the profile-photo upload lookup (ownership + purpose check). */
+  /** BR-259: the profile-photo upload lookup (ownership + purpose check). */
   uploads?: Pick<UploadsRepo, 'findById'>;
-  /** BR-248: reads the uploaded photo bytes and signs the farmer's short-lived read URL. */
+  /** BR-259: reads the uploaded photo bytes and signs the farmer's short-lived read URL. */
   photoStorage?: Pick<BlobStorage, 'generateReadUrl' | 'download'>;
-  /** BR-248 / BR-16: re-encodes the photo without EXIF/GPS and writes it back under the same key. */
+  /** BR-259 / BR-16: re-encodes the photo without EXIF/GPS and writes it back under the same key. */
   sanitizeImage?: UploadsService['processAndSanitizeImage'];
 }
 
 /**
- * BR-248: lifetime of the farmer's own profile-photo read URL. The same 15 minutes every other
+ * BR-259: lifetime of the farmer's own profile-photo read URL. The same 15 minutes every other
  * private file read in this API uses (farmer-documents, admin-farmers, certifications); the app
  * re-reads GET /farmers/me whenever it shows the profile, so a short URL never strands it.
  */
@@ -460,7 +460,7 @@ export function createFarmerApplicationsService(
 
   /**
    * The farmer's own profile, as FarmerProfile (docs/openapi.yaml). BR-33b: unmasked Aadhaar is
-   * never returned (only aadhaar_last4). BR-248: the photo goes out as a short-lived signed read
+   * never returned (only aadhaar_last4). BR-259: the photo goes out as a short-lived signed read
    * URL, never as its storage key, so the link a farmer's app holds expires on its own.
    */
   async function toFarmerProfileResponse(profile: FarmerProfileRow) {
@@ -497,7 +497,7 @@ export function createFarmerApplicationsService(
   }
 
   /**
-   * BR-248: turns a `photoUploadId` into the storage key to keep. The upload must be one the
+   * BR-259: turns a `photoUploadId` into the storage key to keep. The upload must be one the
    * caller signed themselves with purpose PROFILE_PHOTO and its bytes must have arrived; anything
    * else is 422 and nothing is written (the same ownership rule as BR-204 return photos). The bytes
    * are then re-encoded without EXIF/GPS (BR-16) even though the local upload route already did
@@ -977,7 +977,7 @@ export function createFarmerApplicationsService(
         throw new AppError('NOT_FOUND', { detail: 'Farmer profile not found.' });
       }
 
-      // BR-248: resolved (and 422-checked) before anything is written, so a bad photo never
+      // BR-259: resolved (and 422-checked) before anything is written, so a bad photo never
       // leaves a half-applied edit behind. undefined = unchanged, null = remove.
       const photoKey =
         body.photoUploadId === undefined || body.photoUploadId === null

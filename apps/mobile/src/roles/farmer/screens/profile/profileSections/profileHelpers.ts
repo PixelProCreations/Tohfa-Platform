@@ -13,7 +13,7 @@ export interface PersonalDetailsData {
   farmingType: string;
   farmName: string;
   location: string;
-  /** BR-248: the farmer's own photo (short-lived signed URL from GET /farmers/me), or null. */
+  /** BR-259: the farmer's own photo (short-lived signed URL from GET /farmers/me), or null. */
   photoUrl?: string | null;
 }
 

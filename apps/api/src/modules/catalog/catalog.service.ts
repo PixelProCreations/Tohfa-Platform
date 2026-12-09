@@ -78,7 +78,7 @@ export function serializeVariants(rows: RawCatalogProductRow[]): ProductVariantV
     if (byGrade.has(row.grade)) continue;
     byGrade.set(row.grade, {
       grade: row.grade,
-      // Straight from the in-stock row: the Product type allows a null price only for BR-250 rows.
+      // Straight from the in-stock row: the Product type allows a null price only for BR-261 rows.
       pricePerKg: parseMoney(row.price_per_kg),
       availableKg: p.availableQty,
       compareAtPrice: p.compareAtPrice,
@@ -90,7 +90,7 @@ export function serializeVariants(rows: RawCatalogProductRow[]): ProductVariantV
 }
 
 /**
- * BR-250 / BR-16: the RESTOCKING_SOON product, positively constructed like serializeProduct (no
+ * BR-261 / BR-16: the RESTOCKING_SOON product, positively constructed like serializeProduct (no
  * spread). No stock means no grade, no price and no warehouse to quote: those are null / empty
  * rather than a fallback figure, and the MRP is withheld so no strike-through shows without a price.
  */
@@ -144,6 +144,31 @@ const STATIC_BANNERS: BannerView[] = [
   },
 ];
 
+type CatalogCursorState = { phase: 'stock' | 'restock'; offset: number };
+
+function encodeCatalogCursor(state: CatalogCursorState): string {
+  return Buffer.from(JSON.stringify(state), 'utf8').toString('base64url');
+}
+
+function decodeCatalogCursor(raw: string | undefined): CatalogCursorState | null {
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (typeof parsed !== 'object' || parsed === null) return null;
+    const obj = parsed as { phase?: unknown; offset?: unknown };
+    const offset = typeof obj.offset === 'number' && Number.isFinite(obj.offset) ? Math.max(0, Math.trunc(obj.offset)) : 0;
+    if (obj.phase === 'restock') return { phase: 'restock', offset };
+    if (obj.phase === 'stock' || typeof obj.offset === 'number') return { phase: 'stock', offset };
+  } catch {
+    // Non-JSON cursor falls back to page start cleanly.
+  }
+  return null;
+}
+
+function encodeRepoStockCursor(offset: number): string {
+  return Buffer.from(JSON.stringify({ offset }), 'utf8').toString('base64url');
+}
+
 export class CatalogService {
   /**
    * `homeContent` (BR-152) is optional so a service built with only a catalog repo (unit tests)
@@ -164,35 +189,86 @@ export class CatalogService {
   }
 
   /**
-   * BR-250: serialize an in-stock page and, when it holds the last in-stock row of the scope
-   * (hasMore false) and still has room, append active admin crops with no stock as
-   * RESTOCKING_SOON. Excluding this page's crops is exact because the page is the whole in-stock
-   * set; a grade filter means "a sellable grade", which a restocking crop does not have.
+   * BR-261: fetch a restocking page slice starting at `offset` and determine whether additional
+   * restocking items follow it, returning a restocking cursor when `hasMore` is true.
+   */
+  private async restockingSlice(
+    db: Executor,
+    scope: { categoryId?: string | undefined; q?: string | undefined; warehouseId?: string | undefined },
+    limit: number,
+    offset: number,
+    excludeCropIds: string[],
+  ): Promise<{ items: ProductView[]; nextCursor: string | null; hasMore: boolean }> {
+    if (!this.repo.listRestockingProducts) {
+      return { items: [], nextCursor: null, hasMore: false };
+    }
+    const baseFilter = {
+      excludeCropIds,
+      categoryId: scope.categoryId,
+      warehouseId: scope.warehouseId,
+      q: scope.q,
+    };
+    if (limit <= 0) {
+      const peek = await this.repo.listRestockingProducts(db, { ...baseFilter, limit: 1, offset });
+      const hasMore = peek.length > 0;
+      return {
+        items: [],
+        hasMore,
+        nextCursor: hasMore ? encodeCatalogCursor({ phase: 'restock', offset }) : null,
+      };
+    }
+    const tail = await this.repo.listRestockingProducts(db, { ...baseFilter, limit, offset });
+    let hasMore = false;
+    if (tail.length === limit) {
+      const peek = await this.repo.listRestockingProducts(db, {
+        ...baseFilter,
+        limit: 1,
+        offset: offset + tail.length,
+      });
+      hasMore = peek.length > 0;
+    }
+    return {
+      items: tail.map(serializeRestockingProduct),
+      hasMore,
+      nextCursor: hasMore ? encodeCatalogCursor({ phase: 'restock', offset: offset + tail.length }) : null,
+    };
+  }
+
+  /**
+   * BR-261: serialize an in-stock page and, once the end of in-stock rows is reached
+   * (`hasMore === false`), append active admin crops with no stock as RESTOCKING_SOON.
+   * When the last in-stock page exactly fills `limit`, a cursor pointing to restocking offset 0
+   * is emitted so restocking crops still appear on the next page.
    */
   private async withRestocking(
     db: Executor,
     page: { items: RawCatalogProductRow[]; nextCursor: string | null; hasMore: boolean },
     limit: number,
-    scope: { categoryId?: string | undefined; q?: string | undefined; grade?: string | undefined },
+    scope: { categoryId?: string | undefined; q?: string | undefined; grade?: string | undefined; warehouseId?: string | undefined },
+    stockOffset = 0,
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
     const items = page.items.map(serializeProduct);
-    const room = limit - items.length;
-    if (page.hasMore || room <= 0 || scope.grade !== undefined || !this.repo.listRestockingProducts) {
-      return { items, page: { nextCursor: page.nextCursor, hasMore: page.hasMore } };
+    if (page.hasMore) {
+      return {
+        items,
+        page: {
+          nextCursor: encodeCatalogCursor({ phase: 'stock', offset: stockOffset + items.length }),
+          hasMore: true,
+        },
+      };
     }
-    const tail = await this.repo.listRestockingProducts(db, {
-      excludeCropIds: [...new Set(page.items.map((r) => r.crop_id))],
-      categoryId: scope.categoryId,
-      q: scope.q,
-      limit: room,
-    });
+    if (scope.grade !== undefined || !this.repo.listRestockingProducts) {
+      return { items, page: { nextCursor: null, hasMore: false } };
+    }
+    const excludeCropIds = [...new Set(page.items.map((r) => r.crop_id))];
+    const tail = await this.restockingSlice(db, scope, limit - items.length, 0, excludeCropIds);
     return {
-      items: [...items, ...tail.map(serializeRestockingProduct)],
-      page: { nextCursor: page.nextCursor, hasMore: false },
+      items: [...items, ...tail.items],
+      page: { nextCursor: tail.nextCursor, hasMore: tail.hasMore },
     };
   }
 
-  /** BR-250: the RESTOCKING_SOON view of one crop with no stock, or null when it is not eligible. */
+  /** BR-261: the RESTOCKING_SOON view of one crop with no stock, or null when it is not eligible. */
   private async restockingProduct(db: Executor, cropId: string): Promise<ProductView | null> {
     if (!this.repo.listRestockingProducts) return null;
     const rows = await this.repo.listRestockingProducts(db, { excludeCropIds: [], cropId, limit: 1 });
@@ -232,14 +308,35 @@ export class CatalogService {
     filters: ListProductsQuery,
     db: Executor = pool,
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
-    const page = await this.repo.listProducts(db, filters);
-    return this.withRestocking(db, page, filters.limit, { categoryId: filters.categoryId, grade: filters.grade });
+    const cursorState = decodeCatalogCursor(filters.cursor);
+    if (cursorState?.phase === 'restock') {
+      if (filters.grade !== undefined) return { items: [], page: { nextCursor: null, hasMore: false } };
+      const tail = await this.restockingSlice(
+        db,
+        { categoryId: filters.categoryId, warehouseId: filters.warehouseId },
+        filters.limit,
+        cursorState.offset,
+        [],
+      );
+      return { items: tail.items, page: { nextCursor: tail.nextCursor, hasMore: tail.hasMore } };
+    }
+    const stockOffset = cursorState?.offset ?? 0;
+    const repoFilters: ListProductsQuery =
+      stockOffset > 0 ? { ...filters, cursor: encodeRepoStockCursor(stockOffset) } : filters;
+    const page = await this.repo.listProducts(db, repoFilters);
+    return this.withRestocking(
+      db,
+      page,
+      filters.limit,
+      { categoryId: filters.categoryId, grade: filters.grade, warehouseId: filters.warehouseId },
+      stockOffset,
+    );
   }
 
   async getProductById(id: string, db: Executor = pool): Promise<ProductDetailView> {
     const row = await this.repo.getProductById(db, id);
     if (row === null) {
-      // BR-250: an eligible admin crop with no stock is shown as restocking, not 404.
+      // BR-261: an eligible admin crop with no stock is shown as restocking, not 404.
       const restocking = await this.restockingProduct(db, id);
       if (restocking !== null) return { ...restocking, variants: [] };
       throw new AppError(GenericProblemCode.NOT_FOUND, {
@@ -255,8 +352,22 @@ export class CatalogService {
     filters: SearchCatalogQuery,
     db: Executor = pool,
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
-    const page = await this.repo.searchProducts(db, filters);
-    return this.withRestocking(db, page, filters.limit, { q: filters.q });
+    const cursorState = decodeCatalogCursor(filters.cursor);
+    if (cursorState?.phase === 'restock') {
+      const tail = await this.restockingSlice(
+        db,
+        { q: filters.q, warehouseId: filters.warehouseId },
+        filters.limit,
+        cursorState.offset,
+        [],
+      );
+      return { items: tail.items, page: { nextCursor: tail.nextCursor, hasMore: tail.hasMore } };
+    }
+    const stockOffset = cursorState?.offset ?? 0;
+    const repoFilters: SearchCatalogQuery =
+      stockOffset > 0 ? { ...filters, cursor: encodeRepoStockCursor(stockOffset) } : filters;
+    const page = await this.repo.searchProducts(db, repoFilters);
+    return this.withRestocking(db, page, filters.limit, { q: filters.q, warehouseId: filters.warehouseId }, stockOffset);
   }
 
   async listCategories(db: Executor = pool): Promise<{ items: CategoryView[] }> {

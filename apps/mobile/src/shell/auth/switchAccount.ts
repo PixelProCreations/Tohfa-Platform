@@ -1,5 +1,5 @@
 /**
- * BR-251: "Switch account" between the farmer and the customer app for one
+ * BR-262: "Switch account" between the farmer and the customer app for one
  * account that holds both roles (BR-135).
  *
  * WHY THE SERVER DOES THE SWITCH: the session is re-issued by
@@ -36,6 +36,15 @@ export interface SwitchedSession {
 export interface SwitchAccountSteps {
   /** `POST /auth/switch-role`; rejects with the server's problem on refusal. */
   callSwitch: (roleCode: SwitchSide) => Promise<SwitchedSession>;
+  /**
+   * Temporarily activates the newly issued access token in memory (without
+   * persisting it) so the follow-up `/auth/me` verification can authenticate.
+   */
+  activateSession?: ((session: SwitchedSession) => void) | undefined;
+  /** Follow-up `/auth/me` verification run BEFORE persisting the new tokens. */
+  verifySession?: ((session: SwitchedSession) => Promise<void>) | undefined;
+  /** Restores the previous tokens if `verifySession` fails. */
+  restoreTokens?: (() => Promise<void>) | undefined;
   /** Persist the new pair where the refresh-on-401 path reads it, and set it in memory. */
   storeTokens: (accessToken: string, refreshToken: string) => Promise<void>;
   /** entryRole.ts: a cold start reopens the side switched to. */
@@ -45,9 +54,9 @@ export interface SwitchAccountSteps {
 }
 
 /**
- * Runs the switch. Nothing local changes until the server has issued the new
- * session, so a refused or failed switch leaves the user where they were. A
- * response for any other role than the one asked for is not adopted.
+ * Runs the switch. Nothing local is persisted until both the server switch and
+ * the optional follow-up `/auth/me` verification succeed; on any failure, old
+ * tokens are restored and caches/entry-role stay untouched.
  */
 export async function performAccountSwitch(
   target: SwitchSide,
@@ -57,6 +66,15 @@ export async function performAccountSwitch(
   const roles = session.user?.roles ?? [];
   if (roles.length === 0 || roles.some((r) => r?.code !== target)) {
     throw new Error(`switch-role answered for a different role than ${target}`);
+  }
+  if (steps.verifySession !== undefined) {
+    try {
+      steps.activateSession?.(session);
+      await steps.verifySession(session);
+    } catch (error) {
+      await steps.restoreTokens?.();
+      throw error;
+    }
   }
   await steps.storeTokens(session.accessToken, session.refreshToken);
   await steps.rememberEntry(target);

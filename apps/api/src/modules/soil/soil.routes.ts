@@ -140,7 +140,7 @@ soilRouter.get(
   }),
 );
 
-// BR-249: a fresh signed read URL for the test's attached lab report.
+// BR-260: a fresh signed read URL for the test's attached lab report.
 soilRouter.get(
   '/:farmId/plots/:plotId/soil-tests/:testId/report',
   requireAuth,

@@ -1,5 +1,5 @@
 /**
- * BR-248: the farmer's own profile photo -- pick (camera or gallery) -> sign +
+ * BR-259: the farmer's own profile photo -- pick (camera or gallery) -> sign +
  * upload as PROFILE_PHOTO -> PATCH /farmers/me `photoUploadId`; or PATCH
  * `photoUploadId: null` to remove it.
  *
