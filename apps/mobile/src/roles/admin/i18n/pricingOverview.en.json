@@ -27,7 +27,7 @@
   "pricingOverview.edit.title": "Edit retail price",
   "pricingOverview.edit.createTitle": "Set retail price",
   "pricingOverview.edit.selectCrop": "Select crop *",
-  "pricingOverview.edit.selectCropPlaceholder": "Choose a crop from Crop Data",
+  "pricingOverview.edit.selectCropPlaceholder": "Choose a crop from Farm Data",
   "pricingOverview.edit.selectGrade": "Select grade *",
   "pricingOverview.edit.noCeilingWarning": "No fair price ceiling is set for this crop and grade yet. Set the fair price ceiling first.",
   "pricingOverview.edit.section": "Retails price",

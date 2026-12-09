@@ -342,7 +342,7 @@ export function SuperAdminDashboardScreen({
       { id: 'manage-admins', title: 'Manage Admins', open: () => setActiveSubScreen('manage_admins') },
       { id: 'alert-thresholds', title: 'Alert Thresholds', open: () => setActiveSubScreen('alert_thresholds') },
       { id: 'audits', title: 'Audit Management', open: () => setActiveSubScreen('audit_management') },
-      { id: 'produce', title: 'Produce & Crop Data', open: () => setActiveSubScreen('produce_control') },
+      { id: 'produce', title: 'Produce & Farm Data', open: () => setActiveSubScreen('produce_control') },
       { id: 'customers', title: 'Customers', open: () => setActiveSubScreen('customers') },
       { id: 'payouts', title: 'Payouts', open: () => setActiveSubScreen('payout_processing') },
       { id: 'reports', title: 'Reports & Analytics', open: () => setActiveSubScreen('reports_main') },

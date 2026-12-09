@@ -1,7 +1,9 @@
 {
   "designBranch": "origin/Superadmin-main",
   "generatedAt": "2026-11-16",
-  "deliberatelyDropped": [],
+  "deliberatelyDropped": [
+    "AddActivityCategoryScreen"
+  ],
   "notYetBuilt": [
     "AddMaterialScreen",
     "AdminSalesFinanceOverviewScreen",

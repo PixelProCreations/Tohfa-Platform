@@ -3,7 +3,16 @@
  * the KPI counts. No React, no react-native, so it is unit-tested in plain
  * Node (tests/produce_logic.test.ts).
  */
-import type { CropMasterDto, PlatformEventListDto, ProduceCalendarDto } from '../../api/produce';
+import type {
+  CropMasterDto,
+  DiaryCategoryWithSubsDto,
+  PlatformEventListDto,
+  ProduceCalendarDto,
+  ProduceCalendarEventDto,
+  ProduceEventActivityDto,
+  ProduceEventType,
+} from '../../api/produce';
+import type { TranslationKey } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 
 /** The one placeholder for a value the backend does not supply yet. */
@@ -51,6 +60,8 @@ export interface DayMarks {
   planting: boolean;
   growthStage: boolean;
   harvest: boolean;
+  /** A farm diary activity was recorded that day. */
+  activity: boolean;
 }
 
 /** Which recorded events fall on `isoDate` (harvest = a RECORDED harvest, never a forecast). */
@@ -60,7 +71,54 @@ export function dayMarks(calendar: ProduceCalendarDto | undefined, isoDate: stri
     planting: (day?.planting ?? 0) > 0,
     growthStage: (day?.growthStage ?? 0) > 0,
     harvest: (day?.harvest ?? 0) > 0,
+    // Absent on a server older than the ACTIVITY event type: no activity, not an error.
+    activity: (day?.activity ?? 0) > 0,
   };
+}
+
+/** Joins the parts of a calendar card's meta line. */
+export const PRODUCE_META_SEPARATOR = ' · ';
+
+const EVENT_TITLE_KEY: Record<ProduceEventType, TranslationKey> = {
+  PLANTING: 'produce.event.PLANTING',
+  GROWTH_STAGE: 'produce.event.GROWTH_STAGE',
+  HARVEST: 'produce.event.HARVEST',
+  ACTIVITY: 'produce.event.ACTIVITY',
+};
+
+/** A taxonomy name in the app language: the Tamil name when the app is in Tamil and one exists, else English. */
+export function localizedTaxonomyName(name: string, nameTa: string | null | undefined, locale: string): string {
+  return locale === 'ta' && typeof nameTa === 'string' && nameTa.trim() !== '' ? nameTa : name;
+}
+
+/** The diary activity of an ACTIVITY item, or null (any other type, or a server that left it out). */
+function activityOf(item: ProduceCalendarEventDto): ProduceEventActivityDto | null {
+  return item.eventType === 'ACTIVITY' && item.activity != null ? item.activity : null;
+}
+
+/**
+ * A calendar card's title: an ACTIVITY item is titled with its sub-activity
+ * (data, so `text`); every other type with a catalogue key. An ACTIVITY item
+ * missing its `activity`, or an eventType this build does not know (a newer
+ * server), gets a neutral key so the list never crashes on version skew.
+ */
+export function produceEventTitle(item: ProduceCalendarEventDto, locale: string): { key: TranslationKey } | { text: string } {
+  const activity = activityOf(item);
+  if (activity !== null) {
+    return { text: localizedTaxonomyName(activity.subActivityName, activity.subActivityNameTa, locale) };
+  }
+  const key = Object.prototype.hasOwnProperty.call(EVENT_TITLE_KEY, item.eventType)
+    ? EVENT_TITLE_KEY[item.eventType]
+    : undefined;
+  return { key: key ?? 'produce.event.other' };
+}
+
+/** A calendar card's meta line: Crop · Farmer · Zone · Plot, prefixed with the diary category for ACTIVITY. */
+export function produceEventMeta(item: ProduceCalendarEventDto, locale: string): string {
+  const parts = [item.record.crop.name, item.record.farmer.name, item.record.zone?.name ?? PRODUCE_DASH, item.record.plot.name];
+  const activity = activityOf(item);
+  if (activity !== null) parts.unshift(localizedTaxonomyName(activity.categoryName, activity.categoryNameTa, locale));
+  return parts.join(PRODUCE_META_SEPARATOR);
 }
 
 /** Cycle a dropdown: All (undefined) -> first option -> ... -> last -> All. */
@@ -119,14 +177,49 @@ export function taxonomyKeyFrom(name: string): string {
     .slice(0, 80);
 }
 
-/** A crop_master slug from what was typed: lowercase letters, digits and "-" (crops.schema.ts). */
-export function cropSlugFrom(input: string): string {
-  return input
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 80);
+/** The longest key the server accepts for a diary sub-activity (DiarySubActivityCreateRequest). */
+const DIARY_KEY_MAX = 80;
+
+/**
+ * A sub-activity key: `<categoryKey>.<name slug>` (docs/openapi.yaml), the same
+ * convention Add Activity Category uses. A name with no latin letters or digits
+ * (Tamil only) falls back to `fallback`. Cut to the server's 80 characters.
+ */
+export function diarySubKeyFrom(categoryKey: string, name: string, fallback: number): string {
+  return `${categoryKey}.${taxonomyKeyFrom(name) || String(fallback)}`.slice(0, DIARY_KEY_MAX);
+}
+
+/**
+ * Why a typed sub-activity name cannot be added, or null. Duplicates are judged
+ * against every sub-activity the category already has (inactive ones too, they
+ * keep their key) and against names added in this session: same name in either
+ * language ignoring case, or, when the category key is known, a key that would
+ * collide with an existing one.
+ */
+export function subActivityNameProblem(
+  raw: string,
+  existing: readonly { key?: string | undefined; name?: string | undefined; nameTa?: string | null | undefined }[],
+  added: readonly string[],
+  categoryKey: string | undefined,
+): 'empty' | 'duplicate' | null {
+  const name = raw.trim();
+  if (name === '') return 'empty';
+  const lower = name.toLowerCase();
+  const slug = taxonomyKeyFrom(name);
+  const sameName = (other: string | null | undefined) => typeof other === 'string' && other.trim().toLowerCase() === lower;
+  if (existing.some((s) => sameName(s.name) || sameName(s.nameTa))) return 'duplicate';
+  if (added.some((a) => sameName(a) || (slug !== '' && taxonomyKeyFrom(a) === slug))) return 'duplicate';
+  if (categoryKey !== undefined && slug !== '') {
+    const candidate = diarySubKeyFrom(categoryKey, name, 0);
+    if (existing.some((s) => s.key === candidate)) return 'duplicate';
+  }
+  return null;
+}
+
+/** A server date (YYYY-MM-DD, or a full ISO timestamp) as the dd-mm-yyyy the event form reads; '' if it is not a date. */
+export function isoToDdMmYyyy(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso);
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : '';
 }
 
 // ---------------------------------------------------------------------------
@@ -177,6 +270,103 @@ export interface CropKpis {
 export function cropKpis(items: readonly CropMasterDto[]): CropKpis {
   const active = items.filter((c) => c.isActive).length;
   return { total: items.length, active, inactive: items.length - active };
+}
+
+/**
+ * The window of the RECENTLY ADDED (7D) tile. A display definition fixed by the
+ * tile's own label, not a business threshold, so it is not in system_config.
+ */
+export const RECENTLY_ADDED_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Crops created within the last `days` days of `nowMs` (the device clock), the
+ * boundary included. A crop with no createdAt, or one that does not parse, is
+ * not counted: the server has not said when it was added.
+ */
+export function recentlyAddedCount(
+  items: readonly { createdAt?: string | null | undefined }[],
+  nowMs: number,
+  days: number = RECENTLY_ADDED_DAYS,
+): number {
+  const since = nowMs - days * DAY_MS;
+  return items.filter((c) => {
+    if (typeof c.createdAt !== 'string') return false;
+    const at = Date.parse(c.createdAt);
+    return Number.isFinite(at) && at >= since;
+  }).length;
+}
+
+// ---------------------------------------------------------------------------
+// Diary activity taxonomy (GET /admin/diary/categories, BR-256)
+// ---------------------------------------------------------------------------
+
+export interface DiaryKpis {
+  /** Every category, inactive included. */
+  total: number;
+  active: number;
+  /** Every sub-activity under every category, inactive included. */
+  subActivities: number;
+  /** Categories that are no longer active (retired from the farmer's New Entry). */
+  retired: number;
+}
+
+/** The four Diary activity tiles, counted from the list. Undefined before the list has loaded, so a tile draws a dash, never a false zero. */
+export function diaryKpis(categories: readonly DiaryCategoryWithSubsDto[] | undefined): DiaryKpis | undefined {
+  if (categories === undefined) return undefined;
+  const active = categories.filter((c) => c.isActive === true).length;
+  const subActivities = categories.reduce((sum, c) => sum + (c.subActivities?.length ?? 0), 0);
+  return { total: categories.length, active, subActivities, retired: categories.length - active };
+}
+
+export interface DiarySubActivityRow {
+  key: string;
+  name: string;
+  isActive: boolean;
+}
+
+export interface DiaryCategoryRow {
+  key: string;
+  name: string;
+  isActive: boolean;
+  subCount: number;
+  subActivities: DiarySubActivityRow[];
+}
+
+/**
+ * The Diary activity list as the screen draws it. The server's order is kept
+ * (sortOrder then name, BR-256), so it is the order a farmer's New Entry shows.
+ * Every field but `key` may be missing: the name falls back to the key and a
+ * category with no sub-activities lists none. An entry with no key cannot be
+ * told apart from another, so it is skipped. Search matches the category name
+ * (either language), its key, or any sub-activity name.
+ */
+export function diaryRows(
+  categories: readonly DiaryCategoryWithSubsDto[] | undefined,
+  locale: string,
+  query: string,
+): DiaryCategoryRow[] {
+  const rows: DiaryCategoryRow[] = [];
+  for (const c of categories ?? []) {
+    if (typeof c.key !== 'string' || c.key === '') continue;
+    const subs: DiarySubActivityRow[] = [];
+    const subSearch: (string | null | undefined)[] = [];
+    for (const s of c.subActivities ?? []) {
+      if (typeof s.key !== 'string' || s.key === '') continue;
+      subs.push({ key: s.key, name: localizedTaxonomyName(s.name ?? s.key, s.nameTa, locale), isActive: s.isActive === true });
+      subSearch.push(s.name, s.nameTa);
+    }
+    const matches = matchesSearch(query, c.key, c.name, c.nameTa, ...subSearch);
+    if (!matches) continue;
+    rows.push({
+      key: c.key,
+      name: localizedTaxonomyName(c.name ?? c.key, c.nameTa, locale),
+      isActive: c.isActive === true,
+      subCount: subs.length,
+      subActivities: subs,
+    });
+  }
+  return rows;
 }
 
 export function matchesSearch(query: string, ...fields: (string | null | undefined)[]): boolean {

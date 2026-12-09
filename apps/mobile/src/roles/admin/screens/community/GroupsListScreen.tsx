@@ -27,6 +27,7 @@ import { t } from '../../i18n';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import { queryViewState } from '../warehouse/shared/queryViewState';
 import { canManageLearning, groupSortParam, matchesStatusFilter, searchParam, toGroupRow, totalText } from './communityLogic';
+import { useGroupActionDialogs } from './useGroupActionDialogs';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -108,6 +109,28 @@ function PlusMiniIcon({ size = 16, color = adminColors.ink }: { size?: number; c
   );
 }
 
+function ArchiveIcon({ size = 16, color = adminColors.ink }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M21 8v13H3V8M1 3h22v5H1V3zM10 12h4" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+    </Svg>
+  );
+}
+
+function TrashIcon({ size = 16, color = adminColors.danger.text }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14z"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
 // ─── Component Props ──────────────────────────────────────────────────────────
 
 export interface GroupsListScreenProps {
@@ -139,6 +162,7 @@ export function GroupsListScreen({
   const [searchQuery, setSearchQuery] = useState('');
   const [showFilterModal, setShowFilterModal] = useState(false);
   const [activeMenuGroupId, setActiveMenuGroupId] = useState<string | null>(null);
+  const [deletedGroupIds, setDeletedGroupIds] = useState<Record<string, boolean>>({});
 
   // Filter States
   const [filterCommunity, setFilterCommunity] = useState<string>('All');
@@ -149,8 +173,24 @@ export function GroupsListScreen({
   const q = searchParam(searchQuery);
   const list = useLearningGroups({ ...(q === undefined ? {} : { q }), sort: groupSortParam(sortBy) }, { enabled: allowed });
 
-  const rows = useMemo(() => list.items.map((dto, index) => toGroupRow(dto, index)), [list.items]);
+  const rows = useMemo(
+    () => list.items.filter((dto) => !deletedGroupIds[dto.id]).map((dto, index) => toGroupRow(dto, index)),
+    [deletedGroupIds, list.items],
+  );
   const filteredGroups = useMemo(() => rows.filter((row) => matchesStatusFilter(row.status, filterStatus)), [rows, filterStatus]);
+  const activeMenuGroup = useMemo(
+    () => rows.find((g) => g.id === activeMenuGroupId) ?? null,
+    [activeMenuGroupId, rows],
+  );
+  const { requestDeleteGroup, requestArchiveGroup, dialogElement } = useGroupActionDialogs({
+    onDeleted: (deletedId) => {
+      setDeletedGroupIds((prev) => ({ ...prev, [deletedId]: true }));
+      list.refresh();
+    },
+    onArchived: () => {
+      list.refresh();
+    },
+  });
 
   const viewState = queryViewState({ isLoading: list.isLoading, error: list.error, itemCount: filteredGroups.length });
 
@@ -293,6 +333,7 @@ export function GroupsListScreen({
                         }}
                         hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         accessibilityLabel="Group actions"
+                        testID={`community.groups.menuBtn.${group.id}`}
                       >
                         <ThreeDotsVerticalIcon size={16} color={adminColors.muted} />
                       </TouchableOpacity>
@@ -469,9 +510,48 @@ export function GroupsListScreen({
               <PlusMiniIcon size={16} color={adminColors.ink} />
               <Text style={styles.menuItemText}>Create post</Text>
             </TouchableOpacity>
+
+            {allowed && activeMenuGroup !== null && activeMenuGroup.status !== 'Archived' ? (
+              <>
+                <View style={styles.menuDivider} />
+                <TouchableOpacity
+                  style={styles.menuItemRow}
+                  onPress={() => {
+                    const target = activeMenuGroup;
+                    setActiveMenuGroupId(null);
+                    requestArchiveGroup({ groupId: target.id, groupName: target.name });
+                  }}
+                  activeOpacity={0.7}
+                  testID="community.groups.menuArchive"
+                >
+                  <ArchiveIcon size={16} color={adminColors.ink} />
+                  <Text style={styles.menuItemText}>{t('community.group.actions.archive')}</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
+
+            {allowed && activeMenuGroup !== null ? (
+              <>
+                <View style={styles.menuDivider} />
+                <TouchableOpacity
+                  style={styles.menuItemRow}
+                  onPress={() => {
+                    const target = activeMenuGroup;
+                    setActiveMenuGroupId(null);
+                    requestDeleteGroup({ groupId: target.id, groupName: target.name });
+                  }}
+                  activeOpacity={0.7}
+                  testID="community.groups.menuDelete"
+                >
+                  <TrashIcon size={16} color={adminColors.danger.text} />
+                  <Text style={styles.menuItemTextDanger}>{t('community.group.actions.delete')}</Text>
+                </TouchableOpacity>
+              </>
+            ) : null}
           </View>
         </TouchableOpacity>
       </Modal>
+      {dialogElement}
     </SafeAreaView>
   );
 }
@@ -797,6 +877,12 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontWeight: '600',
     color: adminColors.ink,
+  },
+  menuItemTextDanger: {
+    ...adminType.body,
+    fontSize: 14,
+    fontWeight: '600',
+    color: adminColors.danger.text,
   },
   menuDivider: {
     height: StyleSheet.hairlineWidth,

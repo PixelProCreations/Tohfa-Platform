@@ -7,31 +7,42 @@
  * Every hook takes `{ enabled }` so a screen skips a request its `can()` denies.
  * The server still decides (root CLAUDE.md 2.1).
  */
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import {
   CROP_TAXONOMY_MODULE,
+  DIARY_TAXONOMY_MODULE,
   PLATFORM_EVENTS_MODULE,
   countProduceRecords,
   createCropMaster,
-  createDiaryCategory,
+  createDiaryActivities,
   createDiarySubActivity,
   createPlatformEvent,
   deletePlatformEvent,
   getProduceCalendar,
   getProduceFilterOptions,
   listCatalogCategories,
+  listCropGrowthPatterns,
   listCropMaster,
+  listDiaryCategories,
   listPlatformEvents,
   listProduceCalendarEvents,
   produceKeys,
+  toProduceCalendarEvent,
   updateCropMaster,
+  updateDiaryCategory,
+  updateDiarySubActivity,
+  updatePlatformEvent,
   type CreateCropMasterBody,
-  type CreateDiaryCategoryBody,
+  type CreateDiaryActivitiesBody,
   type CreateDiarySubActivityBody,
   type CreatePlatformEventBody,
   type ProduceCalendarEventDto,
   type ProduceCalendarEventPage,
   type ProduceFilters,
   type UpdateCropMasterBody,
+  type UpdateDiaryCategoryBody,
+  type UpdateDiarySubActivityBody,
+  type UpdatePlatformEventBody,
 } from './produce';
 import {
   listProduceRecords,
@@ -45,10 +56,6 @@ import { adminKeys } from './queryKeys';
 
 export interface ProduceHookOptions {
   enabled?: boolean | undefined;
-}
-
-function keepEvent(dto: ProduceCalendarEventDto): ProduceCalendarEventDto {
-  return dto;
 }
 
 export function useProduceRecordCount(filters: ProduceFilters, options: ProduceHookOptions = {}) {
@@ -88,7 +95,7 @@ export function useProduceCalendarEvents(
   return useCursorList<ProduceCalendarEventDto, ProduceCalendarEventDto, ProduceCalendarEventPage>(
     produceKeys.events(date, filters),
     (cursor, signal) => listProduceCalendarEvents(date, filters, cursor, signal),
-    keepEvent,
+    toProduceCalendarEvent,
     options,
   );
 }
@@ -101,8 +108,18 @@ export function useCropMasterList(options: ProduceHookOptions = {}) {
   return useAdminQuery(produceKeys.cropMaster(), (signal) => listCropMaster(signal), options);
 }
 
+/** BR-264: the growth patterns the Add / Edit Crop Type form fills its stage list from (admin.crop_taxonomy.manage). */
+export function useCropGrowthPatterns(options: ProduceHookOptions = {}) {
+  return useAdminQuery(produceKeys.growthPatterns(), (signal) => listCropGrowthPatterns(signal), options);
+}
+
 export function useCatalogCategories(options: ProduceHookOptions = {}) {
   return useAdminQuery(produceKeys.categories(), (signal) => listCatalogCategories(signal), options);
+}
+
+/** Every diary category with its sub-activities, inactive included (admin.diary_taxonomy.manage, BR-256). */
+export function useDiaryCategoryList(options: ProduceHookOptions = {}) {
+  return useAdminQuery(produceKeys.diaryCategories(), (signal) => listDiaryCategories(signal), options);
 }
 
 export function usePlatformEventList(options: ProduceHookOptions = {}) {
@@ -126,27 +143,64 @@ export function useUpdateCropMaster() {
   });
 }
 
-export interface CreateDiaryCategoryVars {
-  category: CreateDiaryCategoryBody;
-  subActivities: CreateDiarySubActivityBody[];
-}
-
-/** The category first, then each sub-activity under it, in order. */
-export function useCreateDiaryCategory() {
-  return useAdminMutation({
-    mutationFn: async (vars: CreateDiaryCategoryVars) => {
-      const created = await createDiaryCategory(vars.category);
-      for (const sub of vars.subActivities) await createDiarySubActivity(created.key, sub);
-      return created;
-    },
-  });
-}
-
 export function useCreatePlatformEvent() {
   return useAdminMutation({
     mutationFn: (body: CreatePlatformEventBody) => createPlatformEvent(body),
     invalidates: EVENT_INVALIDATES,
   });
+}
+
+export function useUpdatePlatformEvent() {
+  return useAdminMutation({
+    mutationFn: (vars: { id: string; body: UpdatePlatformEventBody }) => updatePlatformEvent(vars.id, vars.body),
+    invalidates: EVENT_INVALIDATES,
+  });
+}
+
+const DIARY_INVALIDATES = [adminKeys.module(DIARY_TAXONOMY_MODULE)] as const;
+
+/**
+ * POST /admin/diary/activities. Unlike useAdminMutation this refetches the
+ * diary taxonomy on error too: a request that timed out after the server
+ * committed, or a 409 because another admin added the name meanwhile, must not
+ * leave Farm Data showing a list the server no longer has.
+ */
+export function useCreateDiaryActivities() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (body: CreateDiaryActivitiesBody) => createDiaryActivities(body),
+    onSettled: () => {
+      for (const queryKey of DIARY_INVALIDATES) void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+/** Same refetch-on-settle rule as useCreateDiaryActivities: an edit that failed midway must not leave a stale list. */
+function useDiaryTaxonomyMutation<V, R>(mutationFn: (vars: V) => Promise<R>) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn,
+    onSettled: () => {
+      for (const queryKey of DIARY_INVALIDATES) void queryClient.invalidateQueries({ queryKey });
+    },
+  });
+}
+
+/** PATCH /admin/diary/categories/{key}: name / nameTa / isActive. */
+export function useUpdateDiaryCategory() {
+  return useDiaryTaxonomyMutation((vars: { key: string; body: UpdateDiaryCategoryBody }) => updateDiaryCategory(vars.key, vars.body));
+}
+
+/** PATCH /admin/diary/sub-activities/{key}: name / nameTa / isActive / cropIds (replaces the set). */
+export function useUpdateDiarySubActivity() {
+  return useDiaryTaxonomyMutation((vars: { key: string; body: UpdateDiarySubActivityBody }) => updateDiarySubActivity(vars.key, vars.body));
+}
+
+/** POST /admin/diary/categories/{categoryKey}/sub-activities. */
+export function useCreateDiarySubActivity() {
+  return useDiaryTaxonomyMutation((vars: { categoryKey: string; body: CreateDiarySubActivityBody }) =>
+    createDiarySubActivity(vars.categoryKey, vars.body),
+  );
 }
 
 export function useDeletePlatformEvent() {

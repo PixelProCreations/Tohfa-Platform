@@ -29,9 +29,6 @@ import {
   UserPlusIcon,
 } from '../../components/AdminIcons';
 import { AdminCalendarPickerModal } from '../../components/AdminCalendarPickerModal';
-import { ModalSafeArea } from '@tohfa/mobile-ui';
-import { AdminAddFarmRecordScreen, type AddRecordTab } from './AdminAddFarmRecordScreen';
-import { AdminEditFarmRecordScreen, type EditFarmRecordData } from './AdminEditFarmRecordScreen';
 import type { Can } from '../../permissions/can';
 import { useProduceRecordList } from '../../api/produceHooks';
 import type { ProduceRecordStatus, ProduceRecordSummaryDto } from '../../api/w5ProduceRecords';
@@ -88,6 +85,16 @@ interface LivestockRecordItem {
   productOptions: string[];
   /** The server's terminal lifecycle status, when the animal is no longer active. */
   endedOutcome?: string | undefined;
+}
+
+/** One row of the Diary list: only what the read-only card draws. No admin diary endpoint exists yet. */
+interface DiaryListItem {
+  id: string;
+  category: string;
+  subCategory: string;
+  date: string;
+  plot: string;
+  timeSpent: string;
 }
 
 interface AssetRecordItem {
@@ -196,9 +203,6 @@ export interface FarmRecordsSectionProps {
   farmerName?: string | undefined;
   farmerCode?: string | undefined;
   zone?: string | undefined;
-  onAddRecord?: (tab: AddRecordTab) => void;
-  onEditDiary?: (entry: any) => void;
-  onEditRecord?: (record: EditFarmRecordData) => void;
 }
 
 /**
@@ -208,9 +212,10 @@ export interface FarmRecordsSectionProps {
  *   - Assets:        GET /admin/farmers/{id}/farm-assets (admin.assets.view_all)
  *   - Diary:         no admin endpoint exists, so the tab says "not loaded", never "none".
  * No admin write exists for any of them. The stage / harvest / production /
- * end-of-life / service / retire sheets and the Add / Edit screens open exactly
- * as the design draws them; only each one's final confirm is disabled (R3), with
- * a "saving isn't available yet" note, and nothing reports a save.
+ * end-of-life / service / retire sheets open exactly as the design draws them;
+ * only each one's final confirm is disabled (R3), with a "saving isn't available
+ * yet" note, and nothing reports a save. The Add / Edit record forms were removed
+ * (owner decision 2026-12-08).
  */
 export function FarmRecordsSection({
   farmerId,
@@ -218,21 +223,8 @@ export function FarmRecordsSection({
   farmerName = ADMIN_NO_VALUE,
   farmerCode = ADMIN_NO_VALUE,
   zone: _zone,
-  onAddRecord,
-  onEditDiary,
-  onEditRecord,
 }: FarmRecordsSectionProps): React.JSX.Element {
   const [activeSubTab, setActiveSubTab] = useState<FarmRecordSubTab>('Diary');
-  // The design's farmer detail opens Add / Edit as full screens. A host that routes
-  // them passes onAddRecord / onEditRecord; without one they open here, full screen.
-  const [ownAddTab, setOwnAddTab] = useState<AddRecordTab | null>(null);
-  const [ownEditRecord, setOwnEditRecord] = useState<EditFarmRecordData | null>(null);
-  const openAdd = (tab: AddRecordTab) => (onAddRecord ? onAddRecord(tab) : setOwnAddTab(tab));
-  const openEdit = (record: EditFarmRecordData) => {
-    if (onEditRecord) onEditRecord(record);
-    else if (record.type === 'diary' && onEditDiary) onEditDiary(record);
-    else setOwnEditRecord(record);
-  };
   const [searchQuery, setSearchQuery] = useState('');
   const [expandedCropId, setExpandedCropId] = useState<string | null>(null);
 
@@ -247,7 +239,7 @@ export function FarmRecordsSection({
   const livestockList = useMemo(() => (animalQuery.animals ?? []).map(toLivestockItem), [animalQuery.animals]);
   const assetsList = useMemo(() => assetQuery.items.map(toAssetItem), [assetQuery.items]);
   // No admin diary endpoint exists.
-  const diaryList: EditFarmRecordData[] = [];
+  const diaryList: DiaryListItem[] = [];
 
   /** Loading / error / not-loaded for a tab; null when its rows can be drawn. */
   const tabState = (q: { isLoading: boolean; error: unknown; refresh: () => void }, allowed: boolean) => {
@@ -363,25 +355,9 @@ export function FarmRecordsSection({
                   {entry.date} · {entry.plot} · {entry.timeSpent} minutes
                 </Text>
                 <Text style={styles.cardAddedByText}>Added by {farmerName}</Text>
-                <TouchableOpacity
-                  style={styles.outlineActionBtn}
-                  onPress={() => openEdit(entry)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.outlineActionBtnText}>Edit</Text>
-                </TouchableOpacity>
               </View>
             ))
           )}
-
-          <TouchableOpacity
-            testID="farmrec.add.diary"
-            style={styles.primarySolidBtn}
-            onPress={() => openAdd('Diary')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.primarySolidBtnText}>+ Add Diary Entry</Text>
-          </TouchableOpacity>
         </View>
       )}
 
@@ -527,29 +503,6 @@ export function FarmRecordsSection({
 
                     <View style={[styles.threeBtnsRow, { marginTop: adminSpacing.sm }]}>
                       <TouchableOpacity
-                        testID="farmrec.crop.edit"
-                        style={styles.outlineActionBtnFlex}
-                        onPress={() => {
-                          openEdit({
-                            id: crop.id,
-                            type: 'crop',
-                            headerTitle: 'Edit Crop Type',
-                            date: crop.plantedDate,
-                            plot: crop.plotDetail,
-                            subCategory: crop.title,
-                            growthStage: currentStageName,
-                            expectedHarvest: crop.expectedHarvest,
-                            seedSource: crop.seedSource,
-                            grade: crop.grade,
-                            notes: crop.notes,
-                            hasPhoto: crop.hasPhoto,
-                          });
-                        }}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.outlineActionBtnText}>Edit</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
                         testID="farmrec.crop.updateStage"
                         style={styles.outlineActionBtnFlex}
                         onPress={handleOpenUpdateStage}
@@ -571,15 +524,6 @@ export function FarmRecordsSection({
               </View>
             );
           })))}
-
-          <TouchableOpacity
-            testID="farmrec.add.plant"
-            style={styles.primarySolidBtn}
-            onPress={() => openAdd('Plant')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.primarySolidBtnText}>+ Plant a crop</Text>
-          </TouchableOpacity>
         </View>
       )}
 
@@ -655,28 +599,6 @@ export function FarmRecordsSection({
                     <Text style={styles.outlineActionBtnText}>Log production</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    testID="farmrec.livestock.edit"
-                    style={styles.outlineActionBtnFlex}
-                    onPress={() => {
-                      openEdit({
-                        id: animal.id,
-                        type: 'livestock',
-                        headerTitle: 'Edit Livestock',
-                        date: animal.acquiredDate,
-                        plot: animal.plot,
-                        category: animal.species,
-                        subCategory: animal.subCategory,
-                        breed: animal.breed,
-                        latestProduction: animal.latestProduction,
-                        notes: animal.notes,
-                        hasPhoto: false,
-                      });
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.outlineActionBtnText}>Edit</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
                     testID="farmrec.livestock.endRecord"
                     style={styles.dangerOutlineBtnFlex}
                     onPress={() => {
@@ -701,15 +623,6 @@ export function FarmRecordsSection({
               </View>
             );
           })))}
-
-          <TouchableOpacity
-            testID="farmrec.add.livestock"
-            style={styles.primarySolidBtn}
-            onPress={() => openAdd('Livestock')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.primarySolidBtnText}>+ Register animal</Text>
-          </TouchableOpacity>
         </View>
       )}
 
@@ -792,29 +705,6 @@ export function FarmRecordsSection({
                     <Text style={styles.outlineActionBtnText}>Record service</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
-                    testID="farmrec.asset.edit"
-                    style={styles.outlineActionBtnFlex}
-                    onPress={() => {
-                      openEdit({
-                        id: asset.id,
-                        type: 'asset',
-                        headerTitle: 'Edit Asset',
-                        date: asset.purchasedDate,
-                        plot: asset.plot,
-                        category: asset.category,
-                        subCategory: `${asset.name} (${asset.code})`,
-                        serviceInterval: asset.serviceInterval,
-                        lastService: asset.lastService,
-                        nextServiceDue: asset.nextServiceDue,
-                        notes: asset.notes,
-                        hasPhoto: false,
-                      });
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.outlineActionBtnText}>Edit</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
                     testID="farmrec.asset.retire"
                     style={styles.dangerOutlineBtnFlex}
                     onPress={() => {
@@ -829,15 +719,6 @@ export function FarmRecordsSection({
               </View>
             );
           })))}
-
-          <TouchableOpacity
-            testID="farmrec.add.assets"
-            style={styles.primarySolidBtn}
-            onPress={() => openAdd('Assets')}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.primarySolidBtnText}>+ Register asset</Text>
-          </TouchableOpacity>
         </View>
       )}
 
@@ -1513,45 +1394,6 @@ export function FarmRecordsSection({
         }}
         onClose={() => setCalendarTarget(null)}
       />
-
-      {/* The design's Add / Edit record screens, full screen, when no host routes them.
-          Routed as the design's farmer detail does: a diary entry opens the Edit screen;
-          a crop, animal or asset opens the Add screen in edit mode. Both screens' saves
-          are disabled until an admin write endpoint exists. */}
-      {ownAddTab !== null ? (
-        <Modal visible animationType="slide" statusBarTranslucent onRequestClose={() => setOwnAddTab(null)}>
-          <ModalSafeArea edges={['top']} style={{ flex: 1, backgroundColor: adminColors.canvas }}>
-            <AdminAddFarmRecordScreen
-              initialTab={ownAddTab}
-              farmerName={farmerName}
-              farmerId={farmerCode}
-              allowAddOptions={false}
-              onBack={() => setOwnAddTab(null)}
-            />
-          </ModalSafeArea>
-        </Modal>
-      ) : null}
-      {ownEditRecord !== null ? (
-        <Modal visible animationType="slide" statusBarTranslucent onRequestClose={() => setOwnEditRecord(null)}>
-          <ModalSafeArea edges={['top']} style={{ flex: 1, backgroundColor: adminColors.canvas }}>
-            {ownEditRecord.type === 'diary' ? (
-              <AdminEditFarmRecordScreen record={ownEditRecord} onBack={() => setOwnEditRecord(null)} />
-            ) : (
-              <AdminAddFarmRecordScreen
-                initialTab={
-                  ownEditRecord.type === 'crop' ? 'Plant' : ownEditRecord.type === 'livestock' ? 'Livestock' : 'Assets'
-                }
-                mode="edit"
-                initialRecord={ownEditRecord}
-                farmerName={farmerName}
-                farmerId={farmerCode}
-                allowAddOptions={false}
-              onBack={() => setOwnEditRecord(null)}
-            />
-          )}
-          </ModalSafeArea>
-        </Modal>
-      ) : null}
     </View>
   );
 }

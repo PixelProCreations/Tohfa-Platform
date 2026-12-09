@@ -1,7 +1,7 @@
 /**
  * ProduceControlFlow: Produce Calendar & Overview (M4-S01) and its Filters
- * popup (M4-S01-1), Crop Data (M4-S28a,b,c), Add / Edit Crop Type, Add
- * Activity Category (M3-S28b), Create Event, Zone & Crop Breakdown,
+ * popup (M4-S01-1), Crop Data (M4-S28a,b,c), Add / Edit Crop Type,
+ * Create Event, Zone & Crop Breakdown,
  * Crop Record Detail, Harvest Forecast & Insights, and Crop History Records.
  *
  * Gated with `can()`:
@@ -9,13 +9,17 @@
  *  - admin.crop_taxonomy.manage          crop types
  *  - admin.diary_taxonomy.manage         diary activity categories
  *  - platform.event.manage               platform events
+ *
+ * The 'farmRecordForm' sub-screen is the Farm Records form opened from the Farm Data tabs: design only (Save
+ * disabled) except its Diary tab, which defines diary activities under admin.diary_taxonomy.manage and, opened
+ * from a Diary card's Edit, edits that category.
  */
 import React, { useState } from 'react';
 import type { Can } from '../../permissions/can';
 import { useFlowBack } from '../warehouse/useFlowBack';
 import { CropDataScreen, type CropDataSegment, type CropTypeItem } from './CropDataScreen';
 import { AddCropTypeScreen } from './AddCropTypeScreen';
-import { AddActivityCategoryScreen } from './AddActivityCategoryScreen';
+import { AdminAddFarmRecordScreen, type AddRecordTab } from '../farmers/AdminAddFarmRecordScreen';
 import { CreateEventScreen } from './CreateEventScreen';
 import { ProduceCalendarView } from './ProduceCalendarView';
 import { ZoneCropBreakdownScreen } from './ZoneCropBreakdownScreen';
@@ -26,12 +30,13 @@ import { ProduceControlFiltersModal } from './ProduceControlFiltersModal';
 import { useProduceFilterOptions } from '../../api/produceHooks';
 import { useFarmerList } from '../../api/farmerHooks';
 import type { ProduceRecordSummaryDto } from '../../api/w5ProduceRecords';
+import type { DiaryCategoryWithSubsDto, PlatformEventDto } from '../../api/produce';
 
 export type ProduceControlSubScreen =
   | 'calendar'
   | 'cropData'
   | 'addCropType'
-  | 'addActivity'
+  | 'farmRecordForm'
   | 'createEvent'
   | 'zoneBreakdown'
   | 'cropDetail'
@@ -47,6 +52,10 @@ export interface ProduceControlFlowProps {
 export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: ProduceControlFlowProps): React.JSX.Element {
   const [activeSubScreen, setActiveSubScreen] = useState<ProduceControlSubScreen>(initialScreen);
   const [selectedCropItem, setSelectedCropItem] = useState<CropTypeItem | undefined>(undefined);
+  const [farmRecordTab, setFarmRecordTab] = useState<AddRecordTab>('Diary');
+  // Set only while a Diary category is being edited (card Edit); undefined means the form is in add mode.
+  const [selectedDiaryCategory, setSelectedDiaryCategory] = useState<DiaryCategoryWithSubsDto | undefined>(undefined);
+  const [selectedEvent, setSelectedEvent] = useState<PlatformEventDto | undefined>(undefined);
   const [_selectedRecordId, setSelectedRecordId] = useState<string | undefined>(undefined);
   const [selectedRecord, setSelectedRecord] = useState<ProduceRecordSummaryDto | undefined>(undefined);
   const [detailOriginScreen, setDetailOriginScreen] = useState<'zoneBreakdown' | 'cropHistory'>('zoneBreakdown');
@@ -77,6 +86,8 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
 
   const backToCropData = () => {
     setSelectedCropItem(undefined);
+    setSelectedEvent(undefined);
+    setSelectedDiaryCategory(undefined);
     setActiveSubScreen('cropData');
   };
   const backToCalendar = () => setActiveSubScreen('calendar');
@@ -85,7 +96,7 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
     if (activeSubScreen === 'calendar' || (activeSubScreen === 'cropData' && initialScreen === 'cropData')) return false;
     if (activeSubScreen === 'cropData') {
       backToCalendar();
-    } else if (activeSubScreen === 'addCropType' || activeSubScreen === 'addActivity' || activeSubScreen === 'createEvent') {
+    } else if (activeSubScreen === 'addCropType' || activeSubScreen === 'createEvent' || activeSubScreen === 'farmRecordForm') {
       backToCropData();
     } else if (activeSubScreen === 'cropDetail') {
       setActiveSubScreen(detailOriginScreen);
@@ -107,8 +118,20 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
           setSelectedCropItem(crop);
           setActiveSubScreen('addCropType');
         }}
-        onNavigateToAddActivity={() => setActiveSubScreen('addActivity')}
-        onNavigateToCreateEvent={() => setActiveSubScreen('createEvent')}
+        onNavigateToCreateEvent={(event) => {
+          setSelectedEvent(event);
+          setActiveSubScreen('createEvent');
+        }}
+        onNavigateToFarmRecordForm={(tab) => {
+          setFarmRecordTab(tab);
+          setSelectedDiaryCategory(undefined);
+          setActiveSubScreen('farmRecordForm');
+        }}
+        onEditDiaryCategory={(category) => {
+          setFarmRecordTab('Diary');
+          setSelectedDiaryCategory(category);
+          setActiveSubScreen('farmRecordForm');
+        }}
       />
     );
   }
@@ -117,12 +140,23 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
     return <AddCropTypeScreen can={can} crop={selectedCropItem} onBack={backToCropData} onSuccess={backToCropData} />;
   }
 
-  if (activeSubScreen === 'addActivity') {
-    return <AddActivityCategoryScreen can={can} onBack={backToCropData} onSuccess={backToCropData} />;
+  // The full Farm Records form. Plant, Crops, Livestock and Assets are design only (Save disabled until their
+  // server operations are decided); the Diary tab defines diary activities and saves for real when can() allows.
+  if (activeSubScreen === 'farmRecordForm') {
+    return (
+      <AdminAddFarmRecordScreen
+        initialTab={farmRecordTab}
+        saveEnabled={false}
+        canManageDiary={can('admin.diary_taxonomy.manage')}
+        mode={selectedDiaryCategory === undefined ? 'add' : 'edit'}
+        diaryEdit={selectedDiaryCategory}
+        onBack={backToCropData}
+      />
+    );
   }
 
   if (activeSubScreen === 'createEvent') {
-    return <CreateEventScreen can={can} onBack={backToCropData} onSuccess={backToCropData} />;
+    return <CreateEventScreen can={can} event={selectedEvent} onBack={backToCropData} onSuccess={backToCropData} />;
   }
 
   if (activeSubScreen === 'zoneBreakdown') {

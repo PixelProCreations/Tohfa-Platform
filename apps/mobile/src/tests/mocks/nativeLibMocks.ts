@@ -54,6 +54,25 @@ export function createImagePickerMock() {
   };
 }
 
+/**
+ * @react-native-documents/picker: a TurboModule whose JS imports react-native's
+ * Flow source, so it cannot even be imported in plain Node. Default: the user
+ * cancels. Screens that only import a module using it (e.g. the admin crop image
+ * upload) now load; tests that pick re-mock it in their own file.
+ */
+export function createDocumentPickerMock() {
+  const errorCodes = { OPERATION_CANCELED: 'OPERATION_CANCELED', IN_PROGRESS: 'ASYNC_OP_IN_PROGRESS', UNABLE_TO_OPEN_FILE_TYPE: 'UNABLE_TO_OPEN_FILE_TYPE' };
+  return {
+    errorCodes,
+    types: { allFiles: '*/*', images: 'image/*', pdf: 'application/pdf' },
+    isErrorWithCode: vi.fn((err: unknown) => typeof err === 'object' && err !== null && 'code' in err),
+    pick: vi.fn(async () => {
+      throw Object.assign(new Error('user canceled the document picker'), { code: errorCodes.OPERATION_CANCELED });
+    }),
+    keepLocalCopy: vi.fn(async () => [] as unknown[]),
+  };
+}
+
 export function createGeolocationMock() {
   const Geolocation = {
     getCurrentPosition: vi.fn(),

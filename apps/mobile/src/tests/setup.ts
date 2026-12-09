@@ -26,6 +26,7 @@ import {
   createFirebaseAppMock,
   createFirebaseMessagingMock,
   createGeolocationMock,
+  createDocumentPickerMock,
   createImagePickerMock,
   createRazorpayMock,
 } from './mocks/nativeLibMocks';
@@ -45,6 +46,7 @@ vi.mock('react-native-razorpay', () => createRazorpayMock());
 vi.mock('@react-native-firebase/app', () => createFirebaseAppMock());
 vi.mock('@react-native-firebase/messaging', () => createFirebaseMessagingMock());
 vi.mock('react-native-image-picker', () => createImagePickerMock());
+vi.mock('@react-native-documents/picker', () => createDocumentPickerMock());
 vi.mock('@react-native-community/geolocation', () => createGeolocationMock());
 /** react-native-qrcode-svg renders through react-native-svg; tests only assert the encoded value. */
 vi.mock('react-native-qrcode-svg', async () => {

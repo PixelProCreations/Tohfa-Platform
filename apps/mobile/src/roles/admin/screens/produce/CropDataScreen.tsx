@@ -1,11 +1,19 @@
 /**
- * Crop Data (M4-S28a Crop Types, M4-S28b Diary Activity, M4-S28c Platform Events).
+ * Farm Data, formerly Crop Data (M4-S28a Crops, M4-S28b Diary, M4-S28c Platform Events;
+ * Plants, Livestock and Assets are empty placeholders for now, each with a CTA into the Farm Records form).
  *
  * Data:
  *  - Crop types: GET /admin/crop-master (admin.crop_taxonomy.manage), category
  *    names from GET /catalog/categories; Activate / Deactivate is PATCH isActive.
- *  - Diary activity: the server has no admin list of diary categories, so the
- *    KPIs and list draw dashes; Add Activity Category writes for real.
+ *  - Diary activity: GET /admin/diary/categories (admin.diary_taxonomy.manage,
+ *    BR-256), every category with its sub-activities, inactive ones included:
+ *    the same taxonomy a farmer's New Entry offers (active rows only there).
+ *    KPI counts are computed from that list. The tab is read-only: each category
+ *    is a DiaryCategoryCard (name, status, code and activity count, the
+ *    sub-activities as chips). Edit opens the Farm Records Diary activity form
+ *    prefilled with that category (onEditDiaryCategory); Retire asks first (AdminConfirmDialog) and then PATCHes
+ *    the category isActive=false.
+ *    "+ Add Diary Entry" opens the same form empty.
  *  - Platform events: GET /admin/platform-events (platform.event.manage);
  *    Remove is DELETE.
  */
@@ -24,20 +32,24 @@ import {
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import type { Can } from '../../permissions/can';
-import { t, type TranslationKey } from '../../i18n';
+import { getLocale, t, type TranslationKey } from '../../i18n';
 import { adminErrorKey } from '../../api/errors';
 import { todayInIndia } from '../../api/pricingMappers';
-import type { PlatformEventAudience, PlatformEventDto, PlatformEventType } from '../../api/produce';
+import type { CropMasterDto, DiaryCategoryWithSubsDto, PlatformEventAudience, PlatformEventDto, PlatformEventType } from '../../api/produce';
 import {
   useCatalogCategories,
   useCreateCropMaster,
   useCropMasterList,
   useDeletePlatformEvent,
+  useDiaryCategoryList,
   usePlatformEventList,
   useUpdateCropMaster,
 } from '../../api/produceHooks';
 import { OverviewCardsGrid, OverviewDashboardCard } from '../../components/OverviewDashboardCard';
+import type { AddRecordTab } from '../farmers/AdminAddFarmRecordScreen';
 import { CropCategoryFilterSheet } from './CropCategoryFilterSheet';
+import { DiaryCategoryCard } from './DiaryCategoryCard';
+import { DiaryRetireConfirm } from './DiaryRetireConfirm';
 import { BackArrowIcon, CloseIcon, FilterSlidersIcon, SearchIcon } from './produceIcons';
 import { ProduceStatusBadge, formatProduceDate } from './produceParts';
 import {
@@ -47,19 +59,35 @@ import {
   countText,
   cropCategoryOptions,
   cropKpis,
-  cropSlugFrom,
   designCategoryForSlug,
+  diaryKpis,
+  diaryRows,
   eventKpis,
+  localizedTaxonomyName,
   matchesSearch,
+  recentlyAddedCount,
   type DesignCropCategory,
 } from './produceLogic';
 
-export type CropDataSegment = 'crop_types' | 'diary_activity' | 'platform_events';
+export type CropDataSegment = 'crop_types' | 'plants' | 'diary_activity' | 'livestock' | 'assets' | 'platform_events';
+
+/**
+ * The pill row, left to right. Plants, Livestock and Assets are placeholders until their lists exist. Plants and
+ * Crops were one "Plant & Crops" tab; the owner split them. Crops keeps the old segment key, crop_types.
+ */
+const TAB_ORDER: ReadonlyArray<{ segment: CropDataSegment; label: TranslationKey }> = [
+  { segment: 'diary_activity', label: 'produce.cropData.tab.diary' },
+  { segment: 'plants', label: 'produce.cropData.tab.plants' },
+  { segment: 'crop_types', label: 'produce.cropData.tab.crops' },
+  { segment: 'livestock', label: 'produce.cropData.tab.livestock' },
+  { segment: 'assets', label: 'produce.cropData.tab.assets' },
+  { segment: 'platform_events', label: 'produce.cropData.tab.events' },
+];
 
 /** One crop_master row as the crop screens show it. */
 export interface CropTypeItem {
   id: string;
-  /** crop_master.slug, the permanent identifier. */
+  /** crop_master.slug (an internal identifier; the visible code is master.code, CRP-nnn). */
   code: string;
   name: string;
   tamilName: string | null;
@@ -68,6 +96,10 @@ export interface CropTypeItem {
   categoryName: string | undefined;
   category: DesignCropCategory | undefined;
   status: 'ACTIVE' | 'INACTIVE';
+  /** The full crop_master row, so Add / Edit Crop Type can prefill every field it holds. */
+  master?: CropMasterDto | undefined;
+  /** BR-263: signed URL of the crop's image (short-lived), null / undefined when it has none. */
+  imageUrl?: string | null | undefined;
 }
 
 export interface CropDataScreenProps {
@@ -76,8 +108,15 @@ export interface CropDataScreenProps {
   onSegmentChange?: ((segment: CropDataSegment) => void) | undefined;
   onBack: () => void;
   onNavigateToAddCropType?: ((crop?: CropTypeItem) => void) | undefined;
-  onNavigateToAddActivity: () => void;
-  onNavigateToCreateEvent: () => void;
+  /** With an event it opens Create Event in edit mode. */
+  onNavigateToCreateEvent: (event?: PlatformEventDto) => void;
+  /**
+   * Opens the full Farm Records form (Diary, Plant, Livestock, Assets) on the given tab, as designed. Design only
+   * for now: the form's Save is disabled, the server operations are not decided yet. When omitted, no extra CTA shows.
+   */
+  onNavigateToFarmRecordForm?: ((tab: AddRecordTab) => void) | undefined;
+  /** Edit on a Diary category card: opens the Diary activity form in edit mode with the raw server category. */
+  onEditDiaryCategory?: ((category: DiaryCategoryWithSubsDto) => void) | undefined;
 }
 
 const CATEGORY_LABEL: Record<DesignCropCategory, TranslationKey> = {
@@ -105,14 +144,18 @@ function eventWhen(e: PlatformEventDto, time: string | null): string {
   return time === null ? date : `${date}, ${time}`;
 }
 
+// Bottom clearance used before the fixed CTA bar has been measured, and on a tab that shows no CTA.
+const DEFAULT_BOTTOM_CLEARANCE = 80;
+
 export function CropDataScreen({
   can,
   initialSegment = 'crop_types',
   onSegmentChange,
   onBack,
   onNavigateToAddCropType,
-  onNavigateToAddActivity,
   onNavigateToCreateEvent,
+  onNavigateToFarmRecordForm,
+  onEditDiaryCategory,
 }: CropDataScreenProps): React.JSX.Element {
   const [selectedSegment, setSelectedSegmentState] = useState<CropDataSegment>(initialSegment);
   // The selected catalog category id, null for All. By id, not by design label, because
@@ -121,6 +164,8 @@ export function CropDataScreen({
   const [showFilterSheet, setShowFilterSheet] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
 
+  // The diary category waiting on the Retire confirmation, if any.
+  const [retireTarget, setRetireTarget] = useState<DiaryCategoryWithSubsDto | null>(null);
   const [showAddCropModal, setShowAddCropModal] = useState(false);
   const [newCropName, setNewCropName] = useState('');
   const [newCropTamil, setNewCropTamil] = useState('');
@@ -130,8 +175,21 @@ export function CropDataScreen({
   const canManageDiaryTaxonomy = can('admin.diary_taxonomy.manage');
   const canManagePlatformEvents = can('platform.event.manage');
 
+  // The fixed bottom bar's measured height. The list's last card must clear the bar, whose height depends on font
+  // scale and padding, so a fixed number is not enough: the spacer follows the real height instead.
+  const [bottomBarHeight, setBottomBarHeight] = useState(DEFAULT_BOTTOM_CLEARANCE);
+  // Mirrors the CTA conditions in the bar below. A tab with no CTA leaves the bar empty (just padding), which must
+  // not shrink the spacer, so it falls back to the default.
+  const hasBottomCta =
+    (selectedSegment === 'crop_types' && canManageCropTaxonomy) ||
+    (selectedSegment === 'plants' && canManageCropTaxonomy && onNavigateToFarmRecordForm !== undefined) ||
+    (selectedSegment === 'diary_activity' && canManageDiaryTaxonomy && onNavigateToFarmRecordForm !== undefined) ||
+    ((selectedSegment === 'livestock' || selectedSegment === 'assets') && onNavigateToFarmRecordForm !== undefined) ||
+    (selectedSegment === 'platform_events' && canManagePlatformEvents);
+
   const crops = useCropMasterList({ enabled: canManageCropTaxonomy });
   const categories = useCatalogCategories({ enabled: canManageCropTaxonomy });
+  const diary = useDiaryCategoryList({ enabled: canManageDiaryTaxonomy });
   const events = usePlatformEventList({ enabled: canManagePlatformEvents });
   const updateCrop = useUpdateCropMaster();
   const createCrop = useCreateCropMaster();
@@ -156,6 +214,8 @@ export function CropDataScreen({
         categoryName: cat?.name,
         category: designCategoryForSlug(cat?.slug),
         status: c.isActive ? 'ACTIVE' : 'INACTIVE',
+        master: c,
+        imageUrl: c.imageUrl ?? null,
       };
     });
   }, [crops.data, categories.data]);
@@ -175,6 +235,24 @@ export function CropDataScreen({
       : (categoryChoices.find((c) => c.id === selectedCategoryFilter)?.label ?? PRODUCE_DASH);
 
   const cropCounts = crops.data ? cropKpis(crops.data.items) : undefined;
+  // Counted on the device clock from each crop's createdAt; a dash until the list loads.
+  const recentCropCount = crops.data ? recentlyAddedCount(crops.data.items, Date.now()) : undefined;
+  // Without the permission the query is disabled; ignore any cached rows too.
+  const diaryCategories = canManageDiaryTaxonomy ? diary.data?.categories : undefined;
+  const diaryLoaded = canManageDiaryTaxonomy && diary.data !== undefined;
+  const diaryCounts = diaryKpis(diaryCategories);
+  const locale = getLocale();
+  // The cards draw the raw DTO (chips need cropIds); diaryRows stays the source for search and the count.
+  const rawDiaryByKey = useMemo(() => new Map((diaryCategories ?? []).map((c) => [c.key, c])), [diaryCategories]);
+  // Crop id -> name for the chips' linked-crop label. Empty without the crop list (not loaded or not permitted):
+  // the card then says only how many crops.
+  const cropNameById = useMemo(
+    () =>
+      new Map(
+        (canManageCropTaxonomy ? (crops.data?.items ?? []) : []).map((c) => [c.id, localizedTaxonomyName(c.name, c.nameTa, locale)]),
+      ),
+    [canManageCropTaxonomy, crops.data, locale],
+  );
   const eventCounts = events.data ? eventKpis(events.data, today) : undefined;
 
   const showError = (err: unknown) => Alert.alert(t('produce.error.title'), t(adminErrorKey(err)));
@@ -185,12 +263,6 @@ export function CropDataScreen({
       return;
     }
     updateCrop.mutate({ id: item.id, body: { isActive: item.status !== 'ACTIVE' } }, { onError: showError });
-  };
-
-  const handleRetireActivity = () => {
-    if (!canManageDiaryTaxonomy) {
-      Alert.alert(t('produce.permissionDenied.title'), t('produce.permissionDenied.diaryTaxonomy'));
-    }
   };
 
   const handleRemoveEvent = (id: string) => {
@@ -220,7 +292,7 @@ export function CropDataScreen({
       return;
     }
     createCrop.mutate(
-      { slug: cropSlugFrom(name), name, nameTa: newCropTamil.trim(), categoryId },
+      { name, nameTa: newCropTamil.trim(), categoryId },
       {
         onSuccess: () => {
           setShowAddCropModal(false);
@@ -237,24 +309,18 @@ export function CropDataScreen({
       (selectedCategoryFilter === null || c.categoryId === selectedCategoryFilter) &&
       matchesSearch(searchQuery, c.name, c.code),
   );
+  const filteredDiary = diaryRows(diaryCategories, locale, searchQuery);
   const filteredEvents = (events.data?.items ?? []).filter((e) => matchesSearch(searchQuery, e.title, e.id));
 
+  // Plants, Livestock and Assets have no list yet, so they have nothing to count.
   const countLabel =
-    selectedSegment === 'crop_types'
-      ? t('produce.cropData.count.types', { count: crops.data ? filteredCrops.length : PRODUCE_DASH })
-      : selectedSegment === 'diary_activity'
-        ? t('produce.cropData.count.categories', { count: PRODUCE_DASH })
-        : t('produce.cropData.count.events', { count: events.data ? filteredEvents.length : PRODUCE_DASH });
-
-  const segmentButton = (segment: CropDataSegment, label: TranslationKey) => (
-    <TouchableOpacity
-      style={[styles.segmentBtn, selectedSegment === segment && styles.segmentBtnActive]}
-      onPress={() => setSelectedSegment(segment)}
-      activeOpacity={0.7}
-    >
-      <Text style={[styles.segmentBtnText, selectedSegment === segment && styles.segmentBtnTextActive]}>{t(label)}</Text>
-    </TouchableOpacity>
-  );
+    selectedSegment === 'plants' || selectedSegment === 'livestock' || selectedSegment === 'assets'
+      ? undefined
+      : selectedSegment === 'crop_types'
+        ? t('produce.cropData.count.types', { count: crops.data ? filteredCrops.length : PRODUCE_DASH })
+        : selectedSegment === 'diary_activity'
+          ? t('produce.cropData.count.categories', { count: diaryLoaded ? filteredDiary.length : PRODUCE_DASH })
+          : t('produce.cropData.count.events', { count: events.data ? filteredEvents.length : PRODUCE_DASH });
 
   const fieldRow = (label: TranslationKey, value: string, bold = false) => (
     <View style={styles.activityCardFieldRow}>
@@ -280,9 +346,14 @@ export function CropDataScreen({
         <Text style={styles.headerTitle}>{t('produce.cropData.title')}</Text>
       </View>
 
-      {/* No section heading above the cards: the segmented tab row below already
-          names the section, so a heading only repeated it. */}
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        {/* Owner design 12/8: Crops shows a "Crop Types" heading above its cards. The other tabs keep their layout. */}
+        {selectedSegment === 'crop_types' && (
+          <Text style={styles.sectionHeading} testID="cropData.heading">
+            {t('produce.cropData.heading.cropTypes')}
+          </Text>
+        )}
+
         {selectedSegment === 'crop_types' && (
           <OverviewCardsGrid style={styles.kpiGrid}>
             <OverviewDashboardCard title={t('produce.kpi.crop.total')} value={countText(cropCounts?.total)} titlePosition="top" />
@@ -293,16 +364,25 @@ export function CropDataScreen({
               tone="success"
             />
             <OverviewDashboardCard title={t('produce.kpi.crop.inactive')} value={countText(cropCounts?.inactive)} titlePosition="top" />
-            <OverviewDashboardCard title={t('produce.kpi.crop.recent')} value={PRODUCE_DASH} titlePosition="top" />
+            <OverviewDashboardCard title={t('produce.kpi.crop.recent')} value={countText(recentCropCount)} titlePosition="top" />
           </OverviewCardsGrid>
         )}
 
         {selectedSegment === 'diary_activity' && (
           <OverviewCardsGrid style={styles.kpiGrid}>
-            <OverviewDashboardCard title={t('produce.kpi.diary.total')} value={PRODUCE_DASH} titlePosition="top" />
-            <OverviewDashboardCard title={t('produce.kpi.diary.active')} value={PRODUCE_DASH} titlePosition="top" tone="success" />
-            <OverviewDashboardCard title={t('produce.kpi.diary.subActivities')} value={PRODUCE_DASH} titlePosition="top" />
-            <OverviewDashboardCard title={t('produce.kpi.diary.retired')} value={PRODUCE_DASH} titlePosition="top" />
+            <OverviewDashboardCard title={t('produce.kpi.diary.total')} value={countText(diaryCounts?.total)} titlePosition="top" />
+            <OverviewDashboardCard
+              title={t('produce.kpi.diary.active')}
+              value={countText(diaryCounts?.active)}
+              titlePosition="top"
+              tone="success"
+            />
+            <OverviewDashboardCard
+              title={t('produce.kpi.diary.subActivities')}
+              value={countText(diaryCounts?.subActivities)}
+              titlePosition="top"
+            />
+            <OverviewDashboardCard title={t('produce.kpi.diary.retired')} value={countText(diaryCounts?.retired)} titlePosition="top" />
           </OverviewCardsGrid>
         )}
 
@@ -320,11 +400,24 @@ export function CropDataScreen({
           </OverviewCardsGrid>
         )}
 
-        <View style={styles.segmentRow}>
-          {segmentButton('crop_types', 'produce.cropData.segment.cropTypes')}
-          {segmentButton('diary_activity', 'produce.cropData.segment.diary')}
-          {segmentButton('platform_events', 'produce.cropData.segment.events')}
-        </View>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subTabBar}>
+          {TAB_ORDER.map(({ segment, label }) => {
+            const isActive = selectedSegment === segment;
+            return (
+              <TouchableOpacity
+                key={segment}
+                style={[styles.subTabItem, isActive && styles.subTabItemActive]}
+                onPress={() => setSelectedSegment(segment)}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isActive }}
+                testID={`cropData.tab.${segment}`}
+              >
+                <Text style={[styles.subTabItemText, isActive && styles.subTabItemTextActive]}>{t(label)}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
 
         <View style={styles.searchBar}>
           <SearchIcon size={18} color={adminColors.muted} />
@@ -370,7 +463,25 @@ export function CropDataScreen({
           </View>
         )}
 
-        <Text style={styles.countLabel}>{countLabel}</Text>
+        {countLabel !== undefined && <Text style={styles.countLabel}>{countLabel}</Text>}
+
+        {selectedSegment === 'plants' && (
+          <Text style={[styles.stateHint, styles.placeholderBlock]} testID="cropData.plantsPlaceholder">
+            {t('produce.cropData.plants.empty')}
+          </Text>
+        )}
+
+        {selectedSegment === 'livestock' && (
+          <Text style={[styles.stateHint, styles.placeholderBlock]} testID="cropData.livestockPlaceholder">
+            {t('produce.cropData.livestock.empty')}
+          </Text>
+        )}
+
+        {selectedSegment === 'assets' && (
+          <Text style={[styles.stateHint, styles.placeholderBlock]} testID="cropData.assetsPlaceholder">
+            {t('produce.cropData.assets.empty')}
+          </Text>
+        )}
 
         {selectedSegment === 'crop_types' && (
           <View style={styles.listContainer}>
@@ -378,7 +489,8 @@ export function CropDataScreen({
               <View key={item.id} style={styles.cardItem}>
                 <View style={styles.cardTopRow}>
                   <Text style={styles.cardItemTitle}>
-                    {item.code} {'·'} {item.name}
+                    {/* The server's crop code (CRP-001), as the design shows; item.code is the slug the edit form needs. */}
+                    {item.master?.code ?? item.code} {'·'} {item.name}
                   </Text>
                   <ProduceStatusBadge
                     label={item.status === 'ACTIVE' ? t('produce.status.active') : t('produce.status.inactive')}
@@ -389,12 +501,22 @@ export function CropDataScreen({
                 <Text style={styles.cardItemSubtitle}>
                   {item.tamilName ?? PRODUCE_DASH} {'·'} {item.categoryName ?? PRODUCE_DASH}
                 </Text>
-                <Text style={styles.cardItemMeta}>
-                  {t('produce.cropData.createdUpdated', { creator: PRODUCE_DASH, updated: PRODUCE_DASH })}
-                </Text>
-
-                {item.status === 'INACTIVE' && (
-                  <Text style={styles.deactivationReasonText}>{t('produce.cropData.reason', { reason: PRODUCE_DASH })}</Text>
+                {/* Line 3. Inactive: deactivation date and reason. The server has no deactivated-at field;
+                    deactivating stamps updatedAt, so that is the date shown. */}
+                {item.status === 'INACTIVE' ? (
+                  <Text style={styles.deactivationReasonText}>
+                    {t('produce.cropData.deactivatedReason', {
+                      date: formatProduceDate(item.master?.updatedAt),
+                      reason: item.master?.deactivationReason ?? PRODUCE_DASH,
+                    })}
+                  </Text>
+                ) : (
+                  <Text style={styles.cardItemMeta}>
+                    {t('produce.cropData.createdUpdated', {
+                      creator: item.master?.createdByName ?? PRODUCE_DASH,
+                      updated: formatProduceDate(item.master?.updatedAt ?? item.master?.createdAt),
+                    })}
+                  </Text>
                 )}
 
                 <View style={styles.cardActionsRow}>
@@ -439,31 +561,52 @@ export function CropDataScreen({
 
         {selectedSegment === 'diary_activity' && (
           <View style={styles.listContainer}>
-            <View style={styles.cardItem}>
-              {fieldRow('produce.diary.code', PRODUCE_DASH, true)}
-              {fieldRow('produce.diary.name', PRODUCE_DASH, true)}
-              {fieldRow('produce.diary.subCount', PRODUCE_DASH)}
-              {fieldRow('produce.diary.description', PRODUCE_DASH)}
-              {fieldRow('produce.field.status', PRODUCE_DASH)}
-              {fieldRow('produce.field.createdBy', PRODUCE_DASH)}
-              {fieldRow('produce.field.lastUpdated', PRODUCE_DASH)}
-
-              <View style={styles.activityButtonsRow}>
-                <TouchableOpacity style={styles.pillButton} activeOpacity={0.7}>
-                  <Text style={styles.pillButtonText}>{t('produce.action.view')}</Text>
+            {!canManageDiaryTaxonomy ? (
+              <Text style={styles.stateHint} testID="diaryActivity.noAccess">
+                {t('produce.diary.noAccess')}
+              </Text>
+            ) : diary.data === undefined && diary.isError ? (
+              <View testID="diaryActivity.error">
+                <Text style={styles.stateHint}>{t('produce.diary.loadError')}</Text>
+                <TouchableOpacity
+                  style={styles.pillButton}
+                  onPress={() => void diary.refetch()}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  testID="diaryActivity.retry"
+                >
+                  <Text style={styles.pillButtonText}>{t('async.retry')}</Text>
                 </TouchableOpacity>
-                {canManageDiaryTaxonomy && (
-                  <>
-                    <TouchableOpacity style={styles.pillButton} activeOpacity={0.7}>
-                      <Text style={styles.pillButtonText}>{t('produce.action.edit')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity style={[styles.pillButton, styles.pillButtonDanger]} onPress={handleRetireActivity} activeOpacity={0.7}>
-                      <Text style={styles.pillButtonDangerText}>{t('produce.action.retire')}</Text>
-                    </TouchableOpacity>
-                  </>
-                )}
               </View>
-            </View>
+            ) : diary.data === undefined ? (
+              <Text style={styles.stateHint} testID="diaryActivity.loading">
+                {t('async.loading')}
+              </Text>
+            ) : filteredDiary.length === 0 ? (
+              <Text style={styles.stateHint} testID="diaryActivity.empty">
+                {t('produce.diary.empty')}
+              </Text>
+            ) : null}
+
+            {filteredDiary.length > 0 && (
+              <View style={styles.diaryCardList}>
+                {filteredDiary.map((item) => {
+                  const category = rawDiaryByKey.get(item.key);
+                  if (category === undefined) return null;
+                  return (
+                    <DiaryCategoryCard
+                      key={item.key}
+                      category={category}
+                      locale={locale}
+                      cropNameById={cropNameById}
+                      canManage={canManageDiaryTaxonomy}
+                      onEdit={() => onEditDiaryCategory?.(category)}
+                      onRetire={() => setRetireTarget(category)}
+                    />
+                  );
+                })}
+              </View>
+            )}
           </View>
         )}
 
@@ -500,7 +643,7 @@ export function CropDataScreen({
 
                   {canManagePlatformEvents && (
                     <>
-                      <TouchableOpacity style={styles.pillButton} activeOpacity={0.7}>
+                      <TouchableOpacity style={styles.pillButton} onPress={() => onNavigateToCreateEvent(item)} activeOpacity={0.7}>
                         <Text style={styles.pillButtonText}>{t('produce.action.edit')}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
@@ -519,10 +662,17 @@ export function CropDataScreen({
           </View>
         )}
 
-        <View style={styles.bottomSpacer} />
+        <View
+          testID="cropData.bottomSpacer"
+          style={{ height: hasBottomCta ? bottomBarHeight : DEFAULT_BOTTOM_CLEARANCE }}
+        />
       </ScrollView>
 
-      <View style={styles.bottomBar}>
+      <View
+        testID="cropData.bottomBar"
+        style={styles.bottomBar}
+        onLayout={(e) => setBottomBarHeight(e.nativeEvent.layout.height)}
+      >
         {selectedSegment === 'crop_types' && canManageCropTaxonomy && (
           <TouchableOpacity
             style={styles.ctaPrimaryBtn}
@@ -535,15 +685,53 @@ export function CropDataScreen({
             <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.addCropType')}</Text>
           </TouchableOpacity>
         )}
+        {selectedSegment === 'plants' && canManageCropTaxonomy && onNavigateToFarmRecordForm && (
+          <TouchableOpacity
+            testID="cropData.cta.plantCrop"
+            style={styles.ctaPrimaryBtn}
+            onPress={() => onNavigateToFarmRecordForm('Plant')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.plantCrop')}</Text>
+          </TouchableOpacity>
+        )}
 
-        {selectedSegment === 'diary_activity' && canManageDiaryTaxonomy && (
-          <TouchableOpacity style={styles.ctaPrimaryBtn} onPress={onNavigateToAddActivity} activeOpacity={0.8}>
-            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.addActivity')}</Text>
+        {selectedSegment === 'diary_activity' && canManageDiaryTaxonomy && onNavigateToFarmRecordForm && (
+          <TouchableOpacity
+            testID="cropData.cta.addDiaryEntry"
+            style={styles.ctaPrimaryBtn}
+            onPress={() => onNavigateToFarmRecordForm('Diary')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.addDiaryEntry')}</Text>
+          </TouchableOpacity>
+        )}
+
+        {/* Livestock and Assets have no taxonomy permission of their own (rbac.json has only the view_all codes),
+            so these two show to anyone who can open Farm Data, once the flow supplies the handler. */}
+        {selectedSegment === 'livestock' && onNavigateToFarmRecordForm && (
+          <TouchableOpacity
+            testID="cropData.cta.registerAnimal"
+            style={styles.ctaPrimaryBtn}
+            onPress={() => onNavigateToFarmRecordForm('Livestock')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.registerAnimal')}</Text>
+          </TouchableOpacity>
+        )}
+        {selectedSegment === 'assets' && onNavigateToFarmRecordForm && (
+          <TouchableOpacity
+            testID="cropData.cta.registerAsset"
+            style={styles.ctaPrimaryBtn}
+            onPress={() => onNavigateToFarmRecordForm('Assets')}
+            activeOpacity={0.8}
+          >
+            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.registerAsset')}</Text>
           </TouchableOpacity>
         )}
 
         {selectedSegment === 'platform_events' && canManagePlatformEvents && (
-          <TouchableOpacity style={styles.ctaPrimaryBtn} onPress={onNavigateToCreateEvent} activeOpacity={0.8}>
+          <TouchableOpacity style={styles.ctaPrimaryBtn} onPress={() => onNavigateToCreateEvent()} activeOpacity={0.8}>
             <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.createEvent')}</Text>
           </TouchableOpacity>
         )}
@@ -558,12 +746,23 @@ export function CropDataScreen({
         onClose={() => setShowFilterSheet(false)}
       />
 
+      {retireTarget !== null && canManageDiaryTaxonomy ? (
+        <DiaryRetireConfirm category={retireTarget} locale={locale} onClose={() => setRetireTarget(null)} />
+      ) : null}
+
       <Modal visible={showAddCropModal} transparent animationType="fade" onRequestClose={() => setShowAddCropModal(false)}>
         <View style={styles.modalOverlay}>
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{t('produce.addCrop.titleAdd')}</Text>
-              <TouchableOpacity onPress={() => setShowAddCropModal(false)} activeOpacity={0.7} accessibilityLabel={t('produce.close')}>
+              <TouchableOpacity
+                onPress={() => setShowAddCropModal(false)}
+                activeOpacity={0.7}
+                hitSlop={adminSpacing.md}
+                accessibilityRole="button"
+                accessibilityLabel={t('produce.close')}
+                testID="cropData.addCropModal.close"
+              >
                 <CloseIcon size={20} color={adminColors.muted} />
               </TouchableOpacity>
             </View>
@@ -638,30 +837,39 @@ const styles = StyleSheet.create({
   headerTitle: { ...adminType.title, color: adminColors.onBrand },
   scroll: { flex: 1 },
   scrollContent: { padding: adminSpacing.md },
+  sectionHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.sm },
   kpiGrid: { marginBottom: adminSpacing.md },
-  segmentRow: {
+  // Pill tab row, same look as the Farm Records sub-tabs.
+  subTabBar: {
     flexDirection: 'row',
+    gap: adminSpacing.sm,
+    marginBottom: adminSpacing.md,
+    paddingVertical: adminSpacing.xs,
+  },
+  subTabItem: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.md,
-    padding: adminSpacing.xs,
-    marginBottom: adminSpacing.md,
+    paddingHorizontal: adminSpacing.mdLg,
+    paddingVertical: adminSpacing.smMd,
     borderWidth: 1,
     borderColor: adminColors.border,
-  },
-  segmentBtn: {
-    flex: 1,
-    // A tab is a tap target, not a caption: sm gives it a comfortable height
-    // instead of the 4px the caption style was drawn at.
-    paddingVertical: adminSpacing.sm,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: adminRadius.sm,
+    ...adminShadow.sm,
   },
-  segmentBtnActive: { backgroundColor: adminColors.brand },
-  // rowTitle (12.5/800), not caption (10/700): caption is the KPI-delta style
-  // and is too small to read as an interactive label.
-  segmentBtnText: { ...adminType.rowTitle, color: adminColors.ink },
-  segmentBtnTextActive: { color: adminColors.onBrand },
+  subTabItemActive: {
+    backgroundColor: adminColors.brand,
+    borderColor: adminColors.brand,
+  },
+  subTabItemText: {
+    ...adminType.rowTitle,
+    fontWeight: '700',
+    color: adminColors.ink,
+  },
+  subTabItemTextActive: {
+    color: adminColors.onBrand,
+    fontWeight: '700',
+  },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -685,8 +893,11 @@ const styles = StyleSheet.create({
     marginBottom: adminSpacing.sm,
   },
   activeFilterText: { ...adminType.caption, color: adminColors.brandDeep },
-  countLabel: { ...adminType.caption, color: adminColors.muted, marginBottom: adminSpacing.sm },
+  // Size from adminType.body: the 10px caption read far smaller than the Diary cards beneath it.
+  countLabel: { ...adminType.caption, fontSize: adminType.body.fontSize, lineHeight: adminType.body.lineHeight, color: adminColors.muted, marginBottom: adminSpacing.sm },
   listContainer: { gap: adminSpacing.sm },
+  // The Diary cards' own card-to-card rhythm; listContainer stays as the other tabs have it.
+  diaryCardList: { gap: adminSpacing.md },
   cardItem: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.lg,
@@ -745,7 +956,9 @@ const styles = StyleSheet.create({
   pillButtonText: { ...adminType.caption, color: adminColors.ink },
   pillButtonDanger: { borderColor: adminColors.danger.border },
   pillButtonDangerText: { ...adminType.caption, color: adminColors.danger.text },
-  bottomSpacer: { height: 80 },
+  stateHint: { ...adminType.caption, fontSize: adminType.body.fontSize, lineHeight: adminType.body.lineHeight, color: adminColors.muted, marginBottom: adminSpacing.sm },
+  // Plants / Livestock / Assets have no list yet; the hint gets the room an empty list would take.
+  placeholderBlock: { paddingVertical: adminSpacing.xl, paddingHorizontal: adminSpacing.md },
   bottomBar: {
     position: 'absolute',
     bottom: 0,

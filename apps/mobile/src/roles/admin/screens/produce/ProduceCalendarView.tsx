@@ -17,10 +17,10 @@ import {
 import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import type { Can } from '../../permissions/can';
-import { t, type TranslationKey } from '../../i18n';
+import { getLocale, t, type TranslationKey } from '../../i18n';
 import { todayInIndia } from '../../api/pricingMappers';
 import { useFarmerList } from '../../api/farmerHooks';
-import type { ProduceEventType, ProduceFilters } from '../../api/produce';
+import type { ProduceCalendarEventDto, ProduceEventType, ProduceFilters } from '../../api/produce';
 import {
   useProduceCalendar,
   useProduceCalendarEvents,
@@ -41,7 +41,19 @@ import {
   TrendChartIcon,
 } from './produceIcons';
 import { ProduceStatusBadge, formatProduceDate, longMonthName } from './produceParts';
-import { PRODUCE_DASH, countText, dayMarks, dayParam, monthCells, monthParam, nextOption, shiftMonth, yearMonthOf } from './produceLogic';
+import {
+  PRODUCE_DASH,
+  countText,
+  dayMarks,
+  dayParam,
+  monthCells,
+  monthParam,
+  nextOption,
+  produceEventMeta,
+  produceEventTitle,
+  shiftMonth,
+  yearMonthOf,
+} from './produceLogic';
 
 /** The farmer a filter is set to; the name is kept so the dropdown can show it after the picker list is gone. */
 interface FarmerChoice {
@@ -68,16 +80,21 @@ const WEEKDAY_KEYS: readonly TranslationKey[] = [
   'produce.weekday.sun',
 ];
 
-const EVENT_TITLE: Record<ProduceEventType, TranslationKey> = {
-  PLANTING: 'produce.event.PLANTING',
-  GROWTH_STAGE: 'produce.event.GROWTH_STAGE',
-  HARVEST: 'produce.event.HARVEST',
-};
+/** Farm diary activity: purple, the one admin semantic tone the other three markers do not use. */
+const ACTIVITY_DOT_COLOR = adminColors.purple.text;
 
 function eventDotColor(type: ProduceEventType): string {
   if (type === 'PLANTING') return adminColors.info.text;
   if (type === 'HARVEST') return adminColors.success.text;
-  return adminColors.brandDeep;
+  if (type === 'GROWTH_STAGE') return adminColors.brandDeep;
+  if (type === 'ACTIVITY') return ACTIVITY_DOT_COLOR;
+  // A type a newer server sends that this build does not know: neutral, never a guess.
+  return adminColors.muted;
+}
+
+function eventTitleText(item: ProduceCalendarEventDto): string {
+  const title = produceEventTitle(item, getLocale());
+  return 'text' in title ? title.text : t(title.key);
 }
 
 export function ProduceCalendarView({
@@ -270,6 +287,7 @@ export function ProduceCalendarView({
                     {marks.planting && <View style={[styles.calendarDot, { backgroundColor: adminColors.info.text }]} />}
                     {marks.growthStage && <View style={[styles.calendarDot, { backgroundColor: adminColors.brandDeep }]} />}
                     {marks.harvest && <View style={[styles.calendarDot, { backgroundColor: adminColors.success.text }]} />}
+                    {marks.activity && <View style={[styles.calendarDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />}
                   </View>
                 </TouchableOpacity>
               );
@@ -293,6 +311,10 @@ export function ProduceCalendarView({
           <View style={styles.legendItem}>
             <View style={[styles.legendDot, { backgroundColor: adminColors.success.text }]} />
             <Text style={styles.legendText}>{t('produce.legend.pastHarvest')}</Text>
+          </View>
+          <View style={styles.legendItem}>
+            <View style={[styles.legendDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />
+            <Text style={styles.legendText}>{t('produce.legend.activity')}</Text>
           </View>
         </View>
 
@@ -322,15 +344,11 @@ export function ProduceCalendarView({
             <View style={styles.activityTopRow}>
               <View style={styles.activityTitleWrap}>
                 <View style={[styles.activityDot, { backgroundColor: eventDotColor(item.eventType) }]} />
-                <Text style={styles.activityTitle}>{t(EVENT_TITLE[item.eventType])}</Text>
+                <Text style={styles.activityTitle}>{eventTitleText(item)}</Text>
               </View>
               <ProduceStatusBadge label={t('produce.event.recorded')} tone="success" />
             </View>
-            <Text style={styles.activityMeta}>
-              {[item.record.crop.name, item.record.farmer.name, item.record.zone?.name ?? PRODUCE_DASH, item.record.plot.name].join(
-                ' · ',
-              )}
-            </Text>
+            <Text style={styles.activityMeta}>{produceEventMeta(item, getLocale())}</Text>
             <Text style={styles.activityDate}>{formatProduceDate(item.date)}</Text>
           </View>
         ))}

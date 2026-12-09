@@ -189,6 +189,50 @@ export interface LearningGroupDto extends LearningReviewFields {
   updatedAt: string;
 }
 
+export interface AdminGroupPostMediaDto {
+  uploadId: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface AdminGroupPostDto {
+  id: string;
+  groupId: string;
+  authorFarmerId: string | null;
+  authorRole: 'FARMER' | 'ADMIN';
+  authorName: string;
+  isSelf: boolean;
+  body: string;
+  media: AdminGroupPostMediaDto | null;
+  commentsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminGroupPostCommentDto {
+  id: string;
+  postId: string;
+  authorFarmerId: string | null;
+  authorRole: 'FARMER' | 'ADMIN';
+  authorName: string;
+  isSelf: boolean;
+  body: string;
+  createdAt: string;
+}
+
+export type AdminGroupPostsPage = NumberedPage<AdminGroupPostDto>;
+
+export interface AdminGroupPostCommentsResponse {
+  items: AdminGroupPostCommentDto[];
+  total: number;
+}
+
+export interface CreateAdminGroupPostBody {
+  body?: string;
+  mediaUploadId?: string;
+}
+
 /** docs/openapi.yaml LearningArticlesListResponse. */
 export type LearningArticlesPage = NumberedPage<LearningArticleSummaryDto>;
 /** docs/openapi.yaml LearningVideosListResponse. */
@@ -528,6 +572,66 @@ export function deleteLearningGroup(id: string, signal?: AbortSignal): Promise<v
 /** Archive a community group: the soft-delete that works whatever its membership (BR-59q). */
 export function archiveLearningGroup(id: string, signal?: AbortSignal): Promise<LearningGroupDto> {
   return adminPost<LearningGroupDto>(`${itemPath(GROUPS, id)}/archive`, {}, { signal });
+}
+
+// ── Group Feed Posts & Comments ─────────────────────────────────────────────
+
+/** Paginated live group feed posts (farmers & admins) for an admin-managed group. */
+export function listAdminGroupPosts(
+  groupId: string,
+  params: { page?: number; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<AdminGroupPostsPage> {
+  return adminGet<AdminGroupPostsPage>(
+    `${itemPath(GROUPS, groupId)}/posts`,
+    { page: params.page, limit: params.limit },
+    signal,
+  );
+}
+
+/** Publish a message or media post into a community group as Admin (`learning.admin.manage`). */
+export function createAdminGroupPost(
+  groupId: string,
+  body: CreateAdminGroupPostBody,
+  signal?: AbortSignal,
+): Promise<AdminGroupPostDto> {
+  return adminPost<AdminGroupPostDto>(`${itemPath(GROUPS, groupId)}/posts`, body, { signal });
+}
+
+/** Soft-delete any post inside a community group (`learning.admin.manage`). */
+export function deleteAdminGroupPost(
+  groupId: string,
+  postId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return adminDelete(`${itemPath(GROUPS, groupId)}/posts/${encodeURIComponent(postId)}`, { signal });
+}
+
+/** List replies/comments on a specific group post. */
+export function listAdminGroupPostComments(
+  groupId: string,
+  postId: string,
+  signal?: AbortSignal,
+): Promise<AdminGroupPostCommentsResponse> {
+  return adminGet<AdminGroupPostCommentsResponse>(
+    `${itemPath(GROUPS, groupId)}/posts/${encodeURIComponent(postId)}/comments`,
+    undefined,
+    signal,
+  );
+}
+
+/** Post an Admin reply/comment under a specific group post (`learning.admin.manage`). */
+export function createAdminGroupPostComment(
+  groupId: string,
+  postId: string,
+  body: string,
+  signal?: AbortSignal,
+): Promise<AdminGroupPostCommentDto> {
+  return adminPost<AdminGroupPostCommentDto>(
+    `${itemPath(GROUPS, groupId)}/posts/${encodeURIComponent(postId)}/comments`,
+    { body },
+    { signal },
+  );
 }
 
 // ── Review workflow (BR-59t) ────────────────────────────────────────────────

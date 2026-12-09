@@ -59,6 +59,12 @@ const hooks = vi.hoisted(() => ({
   useProduceFilterOptions: vi.fn(),
   useAdminFarmerAnimals: vi.fn(),
   useAdminFarmerAssets: vi.fn(),
+  useCreateDiaryActivities: vi.fn(),
+  useCatalogCategories: vi.fn(),
+  useCropMasterList: vi.fn(),
+  useCreateAdminAnimal: vi.fn(),
+  useCreateAdminFarmAsset: vi.fn(),
+  useUpdateAdminFarmAsset: vi.fn(),
 }));
 vi.mock('../api/farmerHooks', () => ({
   useFarmerBankAccounts: hooks.useFarmerBankAccounts,
@@ -71,9 +77,17 @@ vi.mock('../api/w5FarmRecords', () => ({
   useAdminFarmerAnimals: hooks.useAdminFarmerAnimals,
   useAdminFarmerAssets: hooks.useAdminFarmerAssets,
 }));
+vi.mock('../api/adminFarmRecordsHooks', () => ({
+  useCreateAdminAnimal: hooks.useCreateAdminAnimal,
+  useCreateAdminFarmAsset: hooks.useCreateAdminFarmAsset,
+  useUpdateAdminFarmAsset: hooks.useUpdateAdminFarmAsset,
+}));
 vi.mock('../api/produceHooks', () => ({
   useProduceRecordList: hooks.useProduceRecordList,
   useProduceFilterOptions: hooks.useProduceFilterOptions,
+  useCreateDiaryActivities: hooks.useCreateDiaryActivities,
+  useCatalogCategories: hooks.useCatalogCategories,
+  useCropMasterList: hooks.useCropMasterList,
 }));
 
 import { FarmerPayoutTabSection } from '../screens/farmers/FarmerPayoutTabSection';
@@ -143,6 +157,14 @@ beforeEach(() => {
   hooks.useProduceFilterOptions.mockReturnValue({ data: undefined, isPending: false, error: null });
   hooks.useAdminFarmerAnimals.mockReturnValue({ animals: undefined, isLoading: false, error: null, refresh: vi.fn() });
   hooks.useAdminFarmerAssets.mockReturnValue(LIST_IDLE);
+  // Idle react-query shapes: no data yet, nothing pending, so the screens render their empty state.
+  hooks.useCreateDiaryActivities.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
+  hooks.useCatalogCategories.mockReturnValue({ data: undefined, isPending: false, error: null });
+  hooks.useCropMasterList.mockReturnValue({ data: undefined, isPending: false, error: null });
+  const idleMutation = { mutate: vi.fn(), isPending: false, error: null };
+  hooks.useCreateAdminAnimal.mockReturnValue(idleMutation);
+  hooks.useCreateAdminFarmAsset.mockReturnValue(idleMutation);
+  hooks.useUpdateAdminFarmAsset.mockReturnValue(idleMutation);
 });
 
 // ---------------------------------------------------------------------------
@@ -536,17 +558,25 @@ describe('Farm records: fetched, or honestly "not loaded"; no fake record action
   });
 
   it('Add farm record: every tab renders without demo values and keeps its final Save disabled', () => {
+    // Diary Save is now a real POST /admin/diary/activities governed by canManageDiary, not by saveEnabled:
+    // without the permission it is flagged disabled for accessibility, and pressing it sends nothing.
+    const diaryRoot = render(<AdminAddFarmRecordScreen initialTab="Diary" saveEnabled={false} onBack={vi.fn()} />);
+    const diarySave = diaryRoot.findByProps({ testID: 'farmrec.add.diary.save' });
+    expect(diarySave.props.accessibilityState.disabled).toBe(true);
+    act(() => {
+      diarySave.props.onPress();
+    });
+    expect(hooks.useCreateDiaryActivities.mock.results[0]!.value.mutate).not.toHaveBeenCalled();
     for (const [tab, testID] of [
-      ['Diary', 'farmrec.add.diary.save'],
       ['Plant', 'farmrec.add.plant.save'],
       ['Crops', 'farmrec.add.crops.save'],
       ['Assets', 'farmrec.add.assets.save'],
     ] as const) {
-      const root = render(<AdminAddFarmRecordScreen initialTab={tab} onBack={vi.fn()} />);
+      const root = render(<AdminAddFarmRecordScreen initialTab={tab} saveEnabled={false} onBack={vi.fn()} />);
       expect(root.findByProps({ testID }).props.disabled).toBe(true);
       expect(allText(root)).toContain(t('wiringFarmers.records.saveUnavailable'));
     }
-    const livestockRoot = render(<AdminAddFarmRecordScreen initialTab="Livestock" onBack={vi.fn()} />);
+    const livestockRoot = render(<AdminAddFarmRecordScreen initialTab="Livestock" saveEnabled={false} onBack={vi.fn()} />);
     for (let step = 0; step < 4; step++) {
       act(() => {
         button(livestockRoot, 'Next').props.onPress();

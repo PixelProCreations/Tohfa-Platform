@@ -2,6 +2,11 @@
  * Create Event, platform.event.manage. Save & Publish is POST
  * /admin/platform-events with isPublished = true. Event type and target
  * audience pick from the server's enums (calendar.schema.ts).
+ *
+ * Edit mode (an `event` is passed, from the Platform events card's Edit, the
+ * same way AddCropTypeScreen is reused for crop types): the fields are
+ * prefilled and Save is PATCH /admin/platform-events/{id} with only the fields
+ * that changed. The published / draft state is left as it is.
  */
 import React, { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
@@ -14,33 +19,41 @@ import {
   PLATFORM_EVENT_AUDIENCES,
   PLATFORM_EVENT_TYPES,
   type PlatformEventAudience,
+  type PlatformEventDto,
   type PlatformEventType,
+  type UpdatePlatformEventBody,
 } from '../../api/produce';
-import { useCreatePlatformEvent } from '../../api/produceHooks';
+import { useCreatePlatformEvent, useUpdatePlatformEvent } from '../../api/produceHooks';
 import { BackArrowIcon, CalendarIcon, CheckmarkIcon, DownloadIcon, HistoryClockIcon, PlusIcon } from './produceIcons';
 import { AUDIENCE_LABEL, EVENT_TYPE_LABEL } from './CropDataScreen';
-import { nextOption, parseClock, parseDdMmYyyy } from './produceLogic';
+import { isoToDdMmYyyy, nextOption, parseClock, parseDdMmYyyy } from './produceLogic';
 
 export interface CreateEventScreenProps {
   can: Can;
+  /** The event being edited; absent means Create. */
+  event?: PlatformEventDto | undefined;
   onBack: () => void;
   onSuccess?: (() => void) | undefined;
 }
 
-export function CreateEventScreen({ can, onBack, onSuccess }: CreateEventScreenProps): React.JSX.Element {
+export function CreateEventScreen({ can, event, onBack, onSuccess }: CreateEventScreenProps): React.JSX.Element {
   const canManage = can('platform.event.manage');
-  const [eventTitle, setEventTitle] = useState('');
-  const [eventType, setEventType] = useState<PlatformEventType>(PLATFORM_EVENT_TYPES[0]);
-  const [description, setDescription] = useState('');
-  const [eventLocation, setEventLocation] = useState('');
+  const [eventTitle, setEventTitle] = useState(event?.title ?? '');
+  const [eventType, setEventType] = useState<PlatformEventType>(event?.eventType ?? PLATFORM_EVENT_TYPES[0]);
+  const [description, setDescription] = useState(event?.description ?? '');
+  const [eventLocation, setEventLocation] = useState(event?.locationName ?? '');
   const [registerLink, setRegisterLink] = useState('');
-  const [startDate, setStartDate] = useState('');
+  const [startDate, setStartDate] = useState(event ? isoToDdMmYyyy(event.eventDate) : '');
   const [endDate, setEndDate] = useState('');
-  const [startTime, setStartTime] = useState('');
-  const [endTime, setEndTime] = useState('');
-  const [targetAudience, setTargetAudience] = useState<PlatformEventAudience>(PLATFORM_EVENT_AUDIENCES[0]);
+  // The server may send HH:MM:SS; the form reads HH:MM.
+  const [startTime, setStartTime] = useState(event?.startTime?.slice(0, 5) ?? '');
+  const [endTime, setEndTime] = useState(event?.endTime?.slice(0, 5) ?? '');
+  const [targetAudience, setTargetAudience] = useState<PlatformEventAudience>(
+    event?.targetAudience ?? PLATFORM_EVENT_AUDIENCES[0],
+  );
   const [audienceConfirmed, setAudienceConfirmed] = useState(false);
   const createEvent = useCreatePlatformEvent();
+  const updateEvent = useUpdatePlatformEvent();
 
   const handleSaveAndPublish = () => {
     if (!canManage) {
@@ -64,6 +77,32 @@ export function CreateEventScreen({ can, onBack, onSuccess }: CreateEventScreenP
     }
     if (!audienceConfirmed) {
       Alert.alert(t('produce.event.confirmTitle'), t('produce.event.confirmBody'));
+      return;
+    }
+    if (event) {
+      const body: UpdatePlatformEventBody = {};
+      if (eventTitle.trim() !== event.title) body.title = eventTitle.trim();
+      if (eventType !== event.eventType) body.eventType = eventType;
+      if (description.trim() !== (event.description ?? '')) body.description = description.trim() === '' ? null : description.trim();
+      if (eventDate !== event.eventDate.slice(0, 10)) body.eventDate = eventDate;
+      if ((start ?? null) !== (event.startTime?.slice(0, 5) ?? null)) body.startTime = start ?? null;
+      if ((end ?? null) !== (event.endTime?.slice(0, 5) ?? null)) body.endTime = end ?? null;
+      if (eventLocation.trim() !== (event.locationName ?? '')) body.locationName = eventLocation.trim() === '' ? null : eventLocation.trim();
+      if (targetAudience !== event.targetAudience) body.targetAudience = targetAudience;
+      if (Object.keys(body).length === 0) {
+        onBack();
+        return;
+      }
+      updateEvent.mutate(
+        { id: event.id, body },
+        {
+          onSuccess: () =>
+            Alert.alert(t('produce.event.updatedTitle'), t('produce.event.updatedBody'), [
+              { text: t('produce.ok'), onPress: () => (onSuccess ? onSuccess() : onBack()) },
+            ]),
+          onError: (err) => Alert.alert(t('produce.error.title'), t(adminErrorKey(err))),
+        },
+      );
       return;
     }
     createEvent.mutate(
@@ -115,7 +154,7 @@ export function CreateEventScreen({ can, onBack, onSuccess }: CreateEventScreenP
         >
           <BackArrowIcon size={22} color={adminColors.onBrand} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{t('produce.createEvent.title')}</Text>
+        <Text style={styles.headerTitle}>{event ? t('produce.createEvent.titleEdit') : t('produce.createEvent.title')}</Text>
       </View>
 
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
@@ -245,8 +284,8 @@ export function CreateEventScreen({ can, onBack, onSuccess }: CreateEventScreenP
       </ScrollView>
 
       <View style={styles.bottomBar}>
-        <TouchableOpacity style={styles.saveBtn} onPress={handleSaveAndPublish} activeOpacity={0.8} disabled={createEvent.isPending}>
-          <Text style={styles.saveBtnText}>{t('produce.createEvent.publish')}</Text>
+        <TouchableOpacity style={styles.saveBtn} onPress={handleSaveAndPublish} activeOpacity={0.8} disabled={createEvent.isPending || updateEvent.isPending}>
+          <Text style={styles.saveBtnText}>{event ? t('produce.createEvent.saveEdit') : t('produce.createEvent.publish')}</Text>
         </TouchableOpacity>
         <TouchableOpacity style={styles.cancelBtn} onPress={onBack} activeOpacity={0.8}>
           <Text style={styles.cancelBtnText}>{t('produce.cancel')}</Text>

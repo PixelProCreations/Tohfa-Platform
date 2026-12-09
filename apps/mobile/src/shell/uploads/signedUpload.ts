@@ -27,7 +27,10 @@ export type UploadPurpose =
   | 'WORKER_PHOTO'
   | 'WORKER_ID_PROOF'
   | 'AUDIT_REPORT'
-  | 'WAREHOUSE_DOCUMENT';
+  | 'WAREHOUSE_DOCUMENT'
+  | 'INPUT_DOCUMENT'
+  | 'GROUP_POST_MEDIA'
+  | 'CROP_IMAGE';
 
 export interface SignUploadRequest {
   purpose: UploadPurpose;

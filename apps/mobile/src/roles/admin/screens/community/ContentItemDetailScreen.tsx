@@ -34,6 +34,8 @@ import { useContentItem } from './useContentItem';
 import { useReviewActions } from './useReviewActions';
 import { contentTypeOf } from './reviewLogic';
 import { questionRow } from './qaLogic';
+import { AdminGroupFeedSection } from './AdminGroupFeedSection';
+import { useGroupActionDialogs } from './useGroupActionDialogs';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -50,6 +52,20 @@ function PencilEditIcon({ size = 18, color = adminColors.onBrand }: { size?: num
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
         d="M17 3a2.828 2.828 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5L17 3z"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function TrashDeleteIcon({ size = 18, color = adminColors.onBrand }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2m3 0v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6h14z"
         stroke={color}
         strokeWidth="2"
         strokeLinecap="round"
@@ -131,6 +147,10 @@ export function ContentItemDetailScreen({
 }: ContentItemDetailScreenProps) {
   const allowed = canManageLearning(can);
   const content = useContentItem(contentKind, contentId, allowed);
+  const { requestDeleteGroup, dialogElement } = useGroupActionDialogs({
+    onDeleted: () => onBack(),
+    onArchived: () => content.refetch(),
+  });
   // Edit needs an opened item whose kind has an edit form; otherwise it would
   // open a blank form and Save there would create a duplicate.
   const editDisabled = !allowed || contentId === undefined || editRouteOf(contentKind) === null;
@@ -200,6 +220,24 @@ export function ContentItemDetailScreen({
           <Text style={styles.headerTitle} numberOfLines={1} testID="community.contentItem.title">
             {view.title}
           </Text>
+          {contentKind === 'group' && contentId !== undefined ? (
+            <TouchableOpacity
+              style={[styles.headerDeleteBtn, !allowed && styles.actionUnavailable]}
+              onPress={
+                !allowed
+                  ? undefined
+                  : () => requestDeleteGroup({ groupId: contentId, groupName: view.title })
+              }
+              disabled={!allowed}
+              activeOpacity={0.8}
+              accessibilityLabel={t('community.group.actions.delete')}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: !allowed }}
+              testID="community.contentItem.deleteGroup"
+            >
+              <TrashDeleteIcon size={18} color={adminColors.onBrand} />
+            </TouchableOpacity>
+          ) : null}
           {/* Edit Pencil Icon Button: redirects directly to Create Content with resumed details (No popup!) */}
           <TouchableOpacity
             style={[styles.headerEditBtn, editDisabled && styles.actionUnavailable]}
@@ -244,6 +282,11 @@ export function ContentItemDetailScreen({
             <Text style={styles.sectionHeading}>{t('community.section.video')}</Text>
             <MetaCard rows={view.videoRows} />
           </>
+        ) : null}
+
+        {/* ─── Group Feed & Media Section: drawn for a community group ─── */}
+        {contentKind === 'group' && contentId !== undefined ? (
+          <AdminGroupFeedSection groupId={contentId} allowed={allowed} />
         ) : null}
 
         {/* ─── Replies Section (Screenshot 1) ─── */}
@@ -374,6 +417,7 @@ export function ContentItemDetailScreen({
           </TouchableOpacity>
         </View>
       )}
+      {dialogElement}
     </SafeAreaView>
   );
 }
@@ -416,6 +460,14 @@ const styles = StyleSheet.create({
     height: 34,
     borderRadius: 17,
     backgroundColor: adminColors.brandDeep,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerDeleteBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    backgroundColor: adminColors.danger.text,
     alignItems: 'center',
     justifyContent: 'center',
   },
