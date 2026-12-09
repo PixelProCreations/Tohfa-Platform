@@ -5,16 +5,17 @@
  * server only renders it once the audit is COMPLETED.
  */
 import React from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import type { Can } from '../../../permissions/can';
 import { adminColors } from '../../../theme';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { formatAdminDay } from '../../../utils/datetime';
-import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
+import { useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { AdminErrorState, AdminLoadingState } from '../../warehouse/shared/AsyncStates';
 import { useAuditReport } from '../../audits/useAuditsData';
 import { ds } from './i18n';
+import { DownloadIcon } from './icons';
 import { MetaGrid, ScreenHeader, parts, type SelectedAudit } from './detailParts';
 import { auditCode, auditorOf, badgeKeyOf, orDash, scoreParts, typeKeyOf } from './scheduleFormat';
 import { detailStyles as styles } from './detailStyles';
@@ -49,7 +50,7 @@ export function AuditReportView(props: AuditReportViewProps) {
 
   const previewReport = () => {
     if (!downloadEnabled) return;
-    preview.open({ key: 'report', source: { getUrl: () => report.mutateAsync('generated') }, title: reportTitle });
+    preview.open({ key: 'report', contentType: 'application/pdf', source: { getUrl: () => report.mutateAsync('generated') }, title: reportTitle });
   };
 
   return (
@@ -166,20 +167,22 @@ export function AuditReportView(props: AuditReportViewProps) {
       </ScrollView>
 
       <View style={styles.reportBottomStickyBar}>
-        <AdminDocumentPreviewButton
-          preview={preview}
-          previewKey="report"
-          title={reportTitle}
+        <TouchableOpacity
+          style={[styles.downloadPdfBtn, (!downloadEnabled || preview.openingKey !== null) && parts.disabled]}
+          disabled={!downloadEnabled || preview.openingKey !== null}
           onPress={previewReport}
-          disabled={!downloadEnabled}
-          style={local.previewBtn}
-        />
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: !downloadEnabled || preview.openingKey !== null,
+            busy: preview.openingKey === 'report',
+          }}
+        >
+          <DownloadIcon size={18} color={adminColors.onBrand} />
+          <Text style={styles.downloadPdfBtnText}>{ds('admin.audits.dashSchedule.report.downloadPdf')}</Text>
+        </TouchableOpacity>
       </View>
       {preview.viewer}
     </SafeAreaView>
   );
 }
-
-const local = StyleSheet.create({
-  previewBtn: { alignSelf: 'stretch' },
-});

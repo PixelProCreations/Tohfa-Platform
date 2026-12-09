@@ -955,5 +955,7 @@
   "admin.documentPreview.failed.title": "ஆவணத்தைத் திறக்க முடியவில்லை",
   "admin.documentPreview.failed.body": "ஆவணத்தை ஏற்ற முடியவில்லை. மீண்டும் முயற்சிக்கவும்.",
   "admin.documentPreview.openFailed.title": "வேறு செயலியில் திறக்க முடியவில்லை",
-  "admin.documentPreview.openFailed.body": "இந்தச் சாதனத்தில் உள்ள எந்தச் செயலியாலும் இந்தக் கோப்பைத் திறக்க முடியவில்லை."
+  "admin.documentPreview.openFailed.body": "இந்தச் சாதனத்தில் உள்ள எந்தச் செயலியாலும் இந்தக் கோப்பைத் திறக்க முடியவில்லை.",
+  "admin.audits.generateReport.generate": "அறிக்கையை உருவாக்கு",
+  "admin.audits.generateReport.generating": "உருவாக்கப்படுகிறது..."
 }

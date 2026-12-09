@@ -95,7 +95,7 @@ export const refreshTokenBody = z.object({
 export type RefreshTokenBody = z.infer<typeof refreshTokenBody>;
 
 /**
- * BR-251: the role to make active. Only the two BR-135 roles that each have
+ * BR-262: the role to make active. Only the two BR-135 roles that each have
  * their own app on mobile; a staff role is never switched into.
  */
 export const switchRoleBody = z

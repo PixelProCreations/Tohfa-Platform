@@ -22,6 +22,7 @@ import {
   ApiError,
   getAccessToken,
   NetworkError,
+  readDocumentContentType,
   refreshAuthTokens,
   resolveUrl,
 } from '../../../shell/api/client';
@@ -175,10 +176,15 @@ export async function getMyAudit(auditId: string, signal?: AbortSignal): Promise
  * failure -> NetworkError. A 401 gets one silent refresh-and-retry, like
  * `request()` does.
  */
-export async function getMyAuditReportUrl(
+export interface ResolvedAuditReportDocument {
+  url: string;
+  contentType?: string | undefined;
+}
+
+export async function getMyAuditReportDocument(
   auditId: string,
   variant: AuditReportVariant = 'generated',
-): Promise<string> {
+): Promise<ResolvedAuditReportDocument> {
   const path = `/farmers/me/audits/${encodeURIComponent(auditId)}/report?variant=${variant}&redirect=true`;
   const requestUrl = resolveUrl(path);
 
@@ -204,6 +210,7 @@ export async function getMyAuditReportUrl(
   }
 
   const finalUrl = response.url;
+  const contentType = readDocumentContentType(response.headers) ?? (variant === 'generated' ? 'application/pdf' : undefined);
   // Drop the PDF body: we only wanted where the redirect landed.
   void response.body?.cancel().catch(() => undefined);
 
@@ -218,7 +225,14 @@ export async function getMyAuditReportUrl(
       code: 'INTERNAL',
     } as Problem);
   }
-  return finalUrl;
+  return contentType === undefined ? { url: finalUrl } : { url: finalUrl, contentType };
+}
+
+export async function getMyAuditReportUrl(
+  auditId: string,
+  variant: AuditReportVariant = 'generated',
+): Promise<string> {
+  return (await getMyAuditReportDocument(auditId, variant)).url;
 }
 
 async function readProblem(response: Response): Promise<Problem> {

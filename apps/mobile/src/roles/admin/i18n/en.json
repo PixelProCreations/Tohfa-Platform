@@ -374,6 +374,7 @@
   "admin.error.EMAIL_NOT_CONFIGURED": "Email is not set up right now. Please try again later.",
   "admin.error.EMAIL_DELIVERY_FAILED": "The email could not be sent. Please try again.",
   "admin.error.ROLE_NOT_FOUND": "This role is not defined, so it cannot be assigned.",
+  "admin.error.ROLE_NOT_HELD": "This account does not hold the requested role.",
   "admin.error.WALLET_TRANSFER_DISABLED": "Wallet transfers are switched off right now.",
   "admin.error.WALLET_TRANSFER_LIMIT_EXCEEDED": "This amount is outside the wallet transfer limits.",
   "admin.error.WALLET_TRANSFER_SELF": "Money cannot be sent to the same wallet.",
@@ -5347,5 +5348,7 @@
   "admin.documentPreview.failed.title": "Could not open the document",
   "admin.documentPreview.failed.body": "The document could not be loaded. Please try again.",
   "admin.documentPreview.openFailed.title": "Could not open in another app",
-  "admin.documentPreview.openFailed.body": "No app on this device could open this file."
+  "admin.documentPreview.openFailed.body": "No app on this device could open this file.",
+  "admin.audits.generateReport.generate": "Generate Report",
+  "admin.audits.generateReport.generating": "Generating..."
 }

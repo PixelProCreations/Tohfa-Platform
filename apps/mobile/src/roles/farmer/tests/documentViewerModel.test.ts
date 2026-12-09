@@ -37,6 +37,30 @@ describe('viewerKindFor', () => {
     expect(viewerKindFor({ url: 'https://cdn.tohfa.in/docs/abc', inlinePdfAvailable: true })).toBe('external');
   });
 
+  it('uses contentType to open extensionless invoice and audit report links inline before falling back to extension', () => {
+    expect(
+      viewerKindFor({
+        url: 'https://api.tohfa.in/v1/invoices/123/download?token=abc&expires=1',
+        contentType: 'application/pdf',
+        inlinePdfAvailable: true,
+      }),
+    ).toBe('pdf-inline');
+    expect(
+      viewerKindFor({
+        url: 'https://api.tohfa.in/v1/admin/audits/123/report?variant=agency&token=abc',
+        contentType: 'image/png',
+        inlinePdfAvailable: true,
+      }),
+    ).toBe('image');
+    expect(
+      viewerKindFor({
+        url: 'https://api.tohfa.in/v1/invoices/123/download?token=abc&expires=1',
+        contentType: 'application/pdf',
+        inlinePdfAvailable: false,
+      }),
+    ).toBe('external');
+  });
+
   it('never loads a non-http(s) URL in-app, even with a PDF or image extension', () => {
     for (const url of ['file:///sdcard/a.pdf', 'content://media/a.pdf', '/storage/a.pdf', 'javascript:alert(1)//a.png', '']) {
       expect(viewerKindFor({ url, inlinePdfAvailable: true })).toBe('external');

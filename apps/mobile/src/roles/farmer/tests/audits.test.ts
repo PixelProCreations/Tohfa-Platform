@@ -5,6 +5,7 @@ import {
   deriveAuditsOverview,
   fiscalYearLabel,
   getMyAudit,
+  getMyAuditReportDocument,
   getMyAuditReportUrl,
   isAuditNotFound,
   istDateParts,
@@ -166,6 +167,19 @@ describe('Farmer audits: api client (GET /farmers/me/audits*)', () => {
       }) as typeof fetch;
 
       await expect(getMyAuditReportUrl('a-1')).rejects.toBeInstanceOf(ApiError);
+    });
+
+    it('BR-04: getMyAuditReportDocument returns contentType from response headers with the signed URL', async () => {
+      global.fetch = vi.fn(async () => {
+        const res = new Response('%PDF-1.4', { status: 200, headers: { 'Content-Type': 'application/pdf' } });
+        Object.defineProperty(res, 'url', { value: 'https://api.tohfa.in/v1/farmers/me/audits/a-1/report?token=t&expires=1' });
+        return res;
+      }) as typeof fetch;
+
+      await expect(getMyAuditReportDocument('a-1', 'generated')).resolves.toEqual({
+        url: 'https://api.tohfa.in/v1/farmers/me/audits/a-1/report?token=t&expires=1',
+        contentType: 'application/pdf',
+      });
     });
   });
 });

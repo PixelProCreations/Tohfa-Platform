@@ -11,7 +11,7 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { t } from '../../i18n';
 import { adminColors, adminSpacing, adminType } from '../../theme';
-import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import type { AuditReportData } from './AuditReportScreen';
 import {
   AUDIT_REPORT_PREVIEW_KEY,
@@ -53,6 +53,20 @@ function BackChevronIcon() {
         d="M15 19l-7-7 7-7"
         stroke="#1A1412"
         strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function DownloadIcon() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"
+        stroke="#FFFFFF"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -259,15 +273,21 @@ export function AuditPdfPreviewScreen({
 
         <View style={{ height: 16 }} />
 
-        {/* CTA 1: Preview the real report PDF (fresh signed URL per tap) */}
-        <AdminDocumentPreviewButton
-          preview={preview}
-          previewKey={AUDIT_REPORT_PREVIEW_KEY}
-          title={reportTitle}
+        {/* CTA 1: Download PDF (opens real generated report PDF in shared viewer) */}
+        <TouchableOpacity
+          style={[styles.primaryBtn, (reportAction.kind !== 'preview' || preview.openingKey !== null) && styles.btnDisabled]}
           onPress={handlePreviewReport}
-          disabled={reportAction.kind !== 'preview'}
-          style={styles.previewBtn}
-        />
+          disabled={reportAction.kind !== 'preview' || preview.openingKey !== null}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: reportAction.kind !== 'preview' || preview.openingKey !== null,
+            busy: preview.openingKey === AUDIT_REPORT_PREVIEW_KEY,
+          }}
+        >
+          <DownloadIcon />
+          <Text style={styles.primaryBtnText}>Download PDF Certificate</Text>
+        </TouchableOpacity>
         {reportAction.kind !== 'preview' ? (
           <Text style={styles.unavailableNote}>{t(AUDIT_REPORT_PREVIEW_KEYS.unavailable)}</Text>
         ) : null}
@@ -510,9 +530,29 @@ const styles = StyleSheet.create({
   },
 
   // CTA
-  previewBtn: {
-    alignSelf: 'stretch',
-    marginBottom: adminSpacing.sm,
+  primaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: PALETTE.orange,
+    borderRadius: 14,
+    paddingVertical: 16,
+    marginBottom: 12,
+    shadowColor: PALETTE.orange,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  primaryBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+  },
+  btnDisabled: {
+    opacity: 0.45,
   },
   unavailableNote: {
     ...adminType.caption,

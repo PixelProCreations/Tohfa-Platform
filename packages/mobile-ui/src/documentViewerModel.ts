@@ -15,9 +15,12 @@ export type ViewerKind = 'image' | 'pdf-inline' | 'external';
 
 export function viewerKindFor({
   url,
+  contentType,
   inlinePdfAvailable,
 }: {
   url: string;
+  /** Optional MIME content type resolved by the API (used before URL extension fallback). */
+  contentType?: string | null | undefined;
   /**
    * Whether this binary contains the native PDF viewer. False on an APK / IPA
    * built before react-native-pdf was added, where the JS bundle can still be
@@ -28,7 +31,7 @@ export function viewerKindFor({
   // Never fetch a non-http(s) value in-app: the same allow-list that guards
   // the hand-off to another app (isOpenableDocumentUrl) guards the download.
   if (!isOpenableDocumentUrl(url)) return 'external';
-  const kind = documentKind(url);
+  const kind = documentKind(url, contentType);
   if (kind === 'image') return 'image';
   if (kind === 'pdf' && inlinePdfAvailable) return 'pdf-inline';
   return 'external';

@@ -42,6 +42,7 @@ export interface DocumentViewerLabels {
 
 export interface DocumentViewerProps {
   url: string;
+  contentType?: string | null | undefined;
   labels: DocumentViewerLabels;
   onClose: () => void;
   /**
@@ -117,10 +118,10 @@ function getPdfSupport(): PdfSupport | null {
  * Render it as a route screen (inside the app root, which reserves the system
  * bars) or inside `ModalSafeArea` when it is shown in a `<Modal>`.
  */
-export function DocumentViewer({ url, labels, onClose, onOpenFailed }: DocumentViewerProps): React.JSX.Element {
+export function DocumentViewer({ url, contentType, labels, onClose, onOpenFailed }: DocumentViewerProps): React.JSX.Element {
   const theme = useTheme();
   const support = getPdfSupport();
-  const kind = viewerKindFor({ url, inlinePdfAvailable: support !== null });
+  const kind = viewerKindFor({ url, contentType, inlinePdfAvailable: support !== null });
   const openable = isOpenableDocumentUrl(url);
   const [imageState, setImageState] = useState<'loading' | 'loaded' | 'failed'>('loading');
   // Bumped by Retry so <Image> drops its failed request and fetches again.

@@ -1,5 +1,6 @@
 /**
- * Regression for the farmer profile-photo 500 (BR-248), which is a shared-uploader bug.
+ * Regression for single-PUT uploads on non-resumable signed targets
+ * (`uploadWithResume`), which caused a 500 on whole-object uploads.
  *
  * A signed target with `resumable: false` (every local/mock target, and an Azure
  * block-blob PUT) is a whole-object PUT: each request REPLACES the stored blob.
@@ -23,7 +24,7 @@ describe('uploadWithResume: non-resumable targets', () => {
     resetAllUploadSessions();
   });
 
-  it('BR-248: sends the whole file in ONE request when the target is not resumable', async () => {
+  it('sends the whole file in ONE request when the target is not resumable', async () => {
     const bodies: Array<Uint8Array> = [];
     const headers: Array<Record<string, string>> = [];
     global.fetch = vi.fn(async (_url: RequestInfo | URL, init?: RequestInit) => {

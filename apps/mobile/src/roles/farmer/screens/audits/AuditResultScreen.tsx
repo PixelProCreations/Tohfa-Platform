@@ -26,7 +26,7 @@ import {
   auditScore,
   fullMonthKey,
   getMyAudit,
-  getMyAuditReportUrl,
+  getMyAuditReportDocument,
   isAuditNotFound,
   istDateParts,
   pad2,
@@ -352,7 +352,7 @@ export function AuditResultScreen({ onBack, auditId }: AuditResultScreenProps): 
     }
     preview.open({
       key: variant,
-      source: { getUrl: () => getMyAuditReportUrl(audit.id, variant) },
+      source: { getUrl: () => getMyAuditReportDocument(audit.id, variant) },
       title: variant === 'generated' ? t('farmer.auditResult.attachment.auditReport') : t('farmer.auditResult.attachment.agencyReport'),
     });
   };

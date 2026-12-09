@@ -49,7 +49,12 @@ vi.mock('react-native-svg', () => ({
   Path: 'Path',
   Rect: 'Rect',
 }));
-vi.mock('@tohfa/mobile-ui', () => ({ Icon: 'Icon', SafeAreaView: 'SafeAreaView', ScreenStatusBar: 'ScreenStatusBar' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  Icon: 'Icon',
+  SafeAreaView: 'SafeAreaView',
+  ScreenStatusBar: 'ScreenStatusBar',
+  useDocumentPreview: () => ({ open: vi.fn(), openingKey: null, viewer: null }),
+}));
 
 const api = vi.hoisted(() => ({
   getAudit: vi.fn(),

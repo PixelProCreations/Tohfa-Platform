@@ -39,7 +39,7 @@ export function ProductGridScreen({ categoryId, sort: initialSort, title, onNavi
 
   // BR-16 / S-48 defence in depth: a REJECT row must never render.
   const items = useMemo(
-    // BR-250: in-stock first; restocking-soon crops (server-appended) after them.
+    // BR-261: in-stock first; restocking-soon crops (server-appended) after them.
     () => sortInStockFirst((query.data?.pages.flatMap((p) => p.items) ?? []).filter((p) => (p.grade as string) !== 'REJECT')),
     [query.data],
   );
@@ -56,7 +56,7 @@ export function ProductGridScreen({ categoryId, sort: initialSort, title, onNavi
 
   const renderItem = ({ item }: { item: Product }) => {
     const key = productKey(item);
-    // BR-250: a restocking-soon crop has no grade: no wishlist, no quick add (the card shows its label).
+    // BR-261: a restocking-soon crop has no grade: no wishlist, no quick add (the card shows its label).
     const grade = item.grade;
     return (
       <View style={styles.cell}>

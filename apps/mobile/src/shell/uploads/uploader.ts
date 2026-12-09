@@ -135,7 +135,7 @@ export async function uploadWithResume(options: UploadOptions): Promise<UploadRe
   // A non-resumable target (every local/mock target, and an Azure block-blob PUT) is a
   // whole-object PUT: each request REPLACES the stored file. Splitting the file into
   // pieces there stores only a fragment -- the server saw the first 64 KiB of a farmer's
-  // profile photo as the whole image and could not decode it (BR-248). Only a resumable
+  // profile photo as the whole image and could not decode it (BR-259). Only a resumable
   // target, which reassembles by Content-Range, may receive chunks.
   const effectiveChunkSize = resumable ? chunkSize : Math.max(totalBytes, 1);
 

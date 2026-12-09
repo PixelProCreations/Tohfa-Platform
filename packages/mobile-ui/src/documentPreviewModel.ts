@@ -16,9 +16,16 @@
  * live in apps/mobile's shell, which this package must not import.
  */
 
+export interface DocumentPreviewResolvedUrl {
+  url: string | null | undefined;
+  contentType?: string | null | undefined;
+}
+
+export type DocumentPreviewUrlResult = string | DocumentPreviewResolvedUrl | null | undefined;
+
 export type DocumentPreviewSource =
-  | { url: string | null | undefined }
-  | { getUrl: (signal?: AbortSignal) => Promise<string | null | undefined> };
+  | { url: string | null | undefined; contentType?: string | null | undefined }
+  | { getUrl: (signal?: AbortSignal) => Promise<DocumentPreviewUrlResult>; contentType?: string | null | undefined };
 
 /**
  * - `open`: a URL for the DocumentViewer (images / PDFs in-app, anything else
@@ -30,7 +37,7 @@ export type DocumentPreviewSource =
  * - `cancelled`: the request was aborted (screen left); show nothing.
  */
 export type DocumentPreviewOutcome =
-  | { kind: 'open'; url: string }
+  | { kind: 'open'; url: string; contentType?: string }
   | { kind: 'noDocument' }
   | { kind: 'failed'; error: unknown }
   | { kind: 'cancelled' };
@@ -39,6 +46,10 @@ function nonBlank(value: string | null | undefined): string | null {
   if (typeof value !== 'string') return null;
   const trimmed = value.trim();
   return trimmed === '' ? null : trimmed;
+}
+
+function openOutcome(url: string, contentType: string | null): DocumentPreviewOutcome {
+  return contentType === null ? { kind: 'open', url } : { kind: 'open', url, contentType };
 }
 
 /**
@@ -57,14 +68,18 @@ export async function resolveDocumentPreview(
 ): Promise<DocumentPreviewOutcome> {
   const { signal, isNotFound } = options;
   if (signal?.aborted) return { kind: 'cancelled' };
+  const sourceType = nonBlank(source.contentType);
   if (!('getUrl' in source)) {
     const url = nonBlank(source.url);
-    return url === null ? { kind: 'noDocument' } : { kind: 'open', url };
+    return url === null ? { kind: 'noDocument' } : openOutcome(url, sourceType);
   }
   try {
-    const url = nonBlank(await source.getUrl(signal));
+    const resolved = await source.getUrl(signal);
     if (signal?.aborted) return { kind: 'cancelled' };
-    return url === null ? { kind: 'noDocument' } : { kind: 'open', url };
+    const url = nonBlank(typeof resolved === 'object' && resolved !== null ? resolved.url : resolved);
+    if (url === null) return { kind: 'noDocument' };
+    const resolvedType = typeof resolved === 'object' && resolved !== null ? nonBlank(resolved.contentType) : null;
+    return openOutcome(url, resolvedType ?? sourceType);
   } catch (error) {
     if (signal?.aborted) return { kind: 'cancelled' };
     if (isNotFound?.(error) === true) return { kind: 'noDocument' };

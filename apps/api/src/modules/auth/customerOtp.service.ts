@@ -238,7 +238,7 @@ export function createCustomerOtpService(overrides: Partial<CustomerOtpDeps> = {
         deviceId: input.deviceInfo?.deviceId,
         platform: input.deviceInfo?.platform,
       });
-      // BR-251: bound to CUSTOMER, so a refresh never widens this customer-entry
+      // BR-262: bound to CUSTOMER, so a refresh never widens this customer-entry
       // session to the FARMER role (and farmerId) a BR-135 account also holds.
       const tokenPair = signTokenPair(
         { sub: user.id, roles, farmerId: null, customerId },

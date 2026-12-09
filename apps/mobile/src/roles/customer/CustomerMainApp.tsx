@@ -108,7 +108,7 @@ export function CustomerMainApp({
   onSwitchAccount,
 }: {
   onSignOut: () => void;
-  /** BR-251: set by the shell only for a FARMER + CUSTOMER account; opens the farmer app. */
+  /** BR-262: set by the shell only for a FARMER + CUSTOMER account; opens the farmer app. */
   onSwitchAccount?: (() => Promise<void>) | undefined;
 }): React.JSX.Element {
   const [currentScreen, setCurrentScreen] = useState<ScreenName>('Home');

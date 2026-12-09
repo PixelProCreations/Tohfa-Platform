@@ -64,7 +64,7 @@ const refreshPayloadSchema = z.object({
    */
   nonce: z.string().min(1).optional(),
   /**
-   * BR-251: the one role this session was issued for, when it was narrowed to
+   * BR-262: the one role this session was issued for, when it was narrowed to
    * one (a login completed with `roleCode`, the customer OTP sign-in, a role
    * switch). Refresh re-reads the roles from the database as before, then keeps
    * only this one, so a session never widens back to every role the account

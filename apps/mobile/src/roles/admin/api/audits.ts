@@ -44,7 +44,7 @@
  * roles/farmer/api/audits.ts, for the same cross-role reason. No UI imports.
  */
 import type { ErrorCode, GenericProblemCode, Problem } from '@tohfa/shared-types';
-import { ApiError, NetworkError, getAccessToken, refreshAuthTokens, resolveUrl } from '../../../shell/api/client';
+import { ApiError, NetworkError, getAccessToken, readDocumentContentType, refreshAuthTokens, resolveUrl } from '../../../shell/api/client';
 import type { Page, PageMeta } from '../../../shell/api/pagination';
 import { ADMIN_REQUEST_TIMEOUT_MS, adminGet, adminPatch, adminPost, adminPut } from './http';
 
@@ -606,14 +606,20 @@ export function updateAuditTierThresholds(body: TierBandsBody, signal?: AbortSig
   return adminPatch<TierBandsGenerationDto>('/admin/audit-tier-thresholds', body, { signal });
 }
 
+export interface ResolvedAuditReportDocument {
+  url: string;
+  contentType?: string | undefined;
+}
+
 /**
- * The report as a short-lived signed URL the OS can open (see the module
- * docblock). 409 INVALID_STATE_TRANSITION before COMPLETED for `generated`,
- * 404 for `agency` with no upload, 404 outside the scope. A 401 gets one
- * silent refresh and retry, as request() does; a transport failure or the
- * timeout is a NetworkError.
+ * The report as a short-lived signed URL plus its MIME content type (for
+ * extensionless API links). 409 INVALID_STATE_TRANSITION before COMPLETED for
+ * `generated`, 404 for `agency` with no upload, 404 outside the scope.
  */
-export async function getAuditReportUrl(auditId: string, variant: AuditReportVariant = 'generated'): Promise<string> {
+export async function getAuditReportDocument(
+  auditId: string,
+  variant: AuditReportVariant = 'generated',
+): Promise<ResolvedAuditReportDocument> {
   const requestUrl = resolveUrl(`${auditPath(auditId)}/report?variant=${variant}&redirect=true`);
 
   const attempt = async (): Promise<Response> => {
@@ -640,6 +646,7 @@ export async function getAuditReportUrl(auditId: string, variant: AuditReportVar
   if (!response.ok) throw new ApiError(await readProblem(response));
 
   const finalUrl = response.url;
+  const contentType = readDocumentContentType(response.headers) ?? (variant === 'generated' ? 'application/pdf' : undefined);
   // Only where the redirect landed matters; the file bytes are not read.
   void response.body?.cancel().catch(() => undefined);
 
@@ -649,7 +656,18 @@ export async function getAuditReportUrl(auditId: string, variant: AuditReportVar
     // link that would open without the token.
     throw new ApiError({ type: 'about:blank', title: 'Report link unavailable', status: response.status, code: 'INTERNAL' });
   }
-  return finalUrl;
+  return contentType === undefined ? { url: finalUrl } : { url: finalUrl, contentType };
+}
+
+/**
+ * The report as a short-lived signed URL the OS can open (see the module
+ * docblock). 409 INVALID_STATE_TRANSITION before COMPLETED for `generated`,
+ * 404 for `agency` with no upload, 404 outside the scope. A 401 gets one
+ * silent refresh and retry, as request() does; a transport failure or the
+ * timeout is a NetworkError.
+ */
+export async function getAuditReportUrl(auditId: string, variant: AuditReportVariant = 'generated'): Promise<string> {
+  return (await getAuditReportDocument(auditId, variant)).url;
 }
 
 async function readProblem(response: Response): Promise<Problem> {

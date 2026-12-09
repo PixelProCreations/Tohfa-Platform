@@ -3,7 +3,7 @@
  *
  * Why initials: the app used to show one bundled stock photo (a single bundled
  * .jpg under assets/) to every farmer. The farmer's own photo is now shown when
- * they have set one (BR-248, `FarmerProfile.photoUrl`, see profilePhoto.ts);
+ * they have set one (BR-259, `FarmerProfile.photoUrl`, see profilePhoto.ts);
  * until then -- or when the photo cannot load -- the avatar is derived from the
  * farmer's own name so no farmer is shown someone else's face.
  *

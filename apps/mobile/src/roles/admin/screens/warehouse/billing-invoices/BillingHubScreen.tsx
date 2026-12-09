@@ -38,7 +38,6 @@ import Svg, { Path } from 'react-native-svg';
 
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
-import { AdminDocumentPreviewButton } from '../../../utils/useAdminDocumentPreview';
 import { OverviewDashboardCard } from '../../../components';
 import { SWABottomNav } from '../../swa/components';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
@@ -229,12 +228,13 @@ export function BillingHubScreen({
               onPress={() => onNavigateToInvoiceDetail(recent.id)}
             />
             {onPreview ? (
-              <AdminDocumentPreviewButton
-                preview={{ openingKey: previewingId }}
-                previewKey={recent.id}
-                title={recent.invoiceNumber}
+              <BillingButton
+                label={t(previewingId === recent.id ? 'billing.action.downloading' : 'billing.action.download')}
+                variant="tint"
+                compact
+                flex
+                disabled={previewingId !== null}
                 onPress={() => onPreview(recent.id, recent.invoiceNumber)}
-                style={styles.previewBtn}
               />
             ) : null}
           </View>
@@ -422,7 +422,6 @@ const styles = StyleSheet.create({
   invoiceDate: { ...adminType.rowMeta, color: adminColors.muted },
   invoiceAmount: { ...adminType.sectionHead, color: adminColors.ink },
   recentActions: { flexDirection: 'row', gap: adminSpacing.sm, marginTop: adminSpacing.md },
-  previewBtn: { flex: 1 },
   errorWrap: { marginTop: adminSpacing.sm },
 
   // Main Warehouse hub tiles (kept from the Main design, on admin tokens)

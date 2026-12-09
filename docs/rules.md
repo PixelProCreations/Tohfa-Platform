@@ -2413,7 +2413,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 **Failure mode if unenforced.** The catalog and cart offer stock a counter sale already took; customers reserve it and build a cart that fails 409 `STOCK_UNAVAILABLE` at checkout; the dashboard and market-day screens tell staff there is stock that is not on the shelf.
 
 **Test contract.**
-- `BR-100a` After a DIRECT sale takes 9.5 kg of a 10 kg batch allocated ONLINE 7 / LIVE_MARKET 1 / RESERVE 1 / BUFFER 1, the catalog list, detail, search and featured reads show `availableQty` `0.500`, not `7.000`; after the shelf is fully taken the product is never offered with stock: it is not featured, and list, search and detail show it only as `RESTOCKING_SOON` with no price or quantity (amended 2026-12-07 by BR-250; it used to be "not listed and the detail is 404").
+- `BR-100a` After a DIRECT sale takes 9.5 kg of a 10 kg batch allocated ONLINE 7 / LIVE_MARKET 1 / RESERVE 1 / BUFFER 1, the catalog list, detail, search and featured reads show `availableQty` `0.500`, not `7.000`; after the shelf is fully taken the product is never offered with stock: it is not featured, and list, search and detail show it only as `RESTOCKING_SOON` with no price or quantity (amended 2026-12-07 by BR-261; it used to be "not listed and the detail is 404").
 - `BR-100b` In that state a cart add of 1 kg is 409 `STOCK_UNAVAILABLE` with no reservation written; 0.5 kg succeeds; one more gram is then 409 (the shelf is held by the first cart); a request above the ONLINE bucket itself is still 409 `INSUFFICIENT_ALLOCATION` (BR-12c).
 - `BR-100c` The allocation dashboard returns `availableQtyKg` `0.500` for the ONLINE row and the stored `allocatedQtyKg`, `consumedQtyKg` and `reservedQtyKg` unchanged; no allocation row is written by the reads.
 - `BR-100d` The market-day `remainingQtyKg` is capped by the shelf in the same way (`0.500`, not the LIVE_MARKET allocation's `1.000`).
@@ -4929,7 +4929,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-219a` Approval inserts one `farmer_documents` row per recognised application document with its verification status, verifier and time; a REJECTED document blocks approval and is never copied.
 - `BR-219b` A document with no matching upload is not copied and is named in the audit row.
 
-### BR-248 — A farmer's own profile photo is private, EXIF-stripped and never reaches a customer
+### BR-259 — A farmer's own profile photo is private, EXIF-stripped and never reaches a customer
 
 | | |
 |---|---|
@@ -4948,16 +4948,16 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A farmer's face, possibly photographed on the farm with GPS in its EXIF, becomes a permanent public link or leaks into the customer app — the farm-identity breach BR-16 forbids — or a farmer attaches someone else's upload as their photo.
 
-**Test contract.** `apps/api/src/modules/farmer-applications/farmer-profile-photo.test.ts` (`BR-248a`..`BR-248f`), `apps/api/src/modules/catalog/catalog.test.ts` (`BR-248g`).
-- `BR-248a` `GET /farmers/me` returns `photoUrl` as a short-lived signed URL (never the key), or `null`.
-- `BR-248b` An upload that is unknown, another user's, another purpose or not yet uploaded is 422 and writes nothing.
-- `BR-248c` An accepted photo is re-sanitised; the stored bytes carry no EXIF/GPS.
-- `BR-248d` `photoUploadId: null` removes the photo; omitting it leaves the photo unchanged.
-- `BR-248e` The PATCH body accepts only a uuid or `null` for `photoUploadId`.
-- `BR-248f` A farmer's `PROFILE_PHOTO` upload is recorded non-public.
-- `BR-248g` A farmer photo key/URL on a catalog row never reaches the customer serializer.
+**Test contract.** `apps/api/src/modules/farmer-applications/farmer-profile-photo.test.ts` (`BR-259a`..`BR-259f`), `apps/api/src/modules/catalog/catalog.test.ts` (`BR-259g`).
+- `BR-259a` `GET /farmers/me` returns `photoUrl` as a short-lived signed URL (never the key), or `null`.
+- `BR-259b` An upload that is unknown, another user's, another purpose or not yet uploaded is 422 and writes nothing.
+- `BR-259c` An accepted photo is re-sanitised; the stored bytes carry no EXIF/GPS.
+- `BR-259d` `photoUploadId: null` removes the photo; omitting it leaves the photo unchanged.
+- `BR-259e` The PATCH body accepts only a uuid or `null` for `photoUploadId`.
+- `BR-259f` A farmer's `PROFILE_PHOTO` upload is recorded non-public.
+- `BR-259g` A farmer photo key/URL on a catalog row never reaches the customer serializer.
 
-### BR-249 — A soil test's attached lab report is read only by its own farmer, through a short-lived signed URL
+### BR-260 — A soil test's attached lab report is read only by its own farmer, through a short-lived signed URL
 
 | | |
 |---|---|
@@ -4974,14 +4974,14 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A farmer cannot open the lab report they uploaded (the reported bug), or — if the key were returned or signed without the ownership check — a soil test row could be pointed at someone else's file and used to read it.
 
-**Test contract.** `apps/api/src/modules/soil/soil.test.ts` (`BR-249a`..`BR-249e`); app side `apps/mobile/src/roles/farmer/tests/soil_report_preview.test.ts`.
-- `BR-249a` The own attached report returns a short-lived signed read URL, never the bare key.
-- `BR-249b` A test with no attached report is 404.
-- `BR-249c` Another farmer's plot, a test on another plot and an unknown test id all 404, never 403.
-- `BR-249d` An attached upload the caller did not sign, or a deleted one, is never signed (404).
-- `BR-249e` The signed URL keeps the stored file extension.
+**Test contract.** `apps/api/src/modules/soil/soil.test.ts` (`BR-260a`..`BR-260e`); app side `apps/mobile/src/roles/farmer/tests/soil_report_preview.test.ts`.
+- `BR-260a` The own attached report returns a short-lived signed read URL, never the bare key.
+- `BR-260b` A test with no attached report is 404.
+- `BR-260c` Another farmer's plot, a test on another plot and an unknown test id all 404, never 403.
+- `BR-260d` An attached upload the caller did not sign, or a deleted one, is never signed (404).
+- `BR-260e` The signed URL keeps the stored file extension.
 
-### BR-250 — Active admin crops with no sellable stock are listed as "Restocking soon" and are never purchasable
+### BR-261 — Active admin crops with no sellable stock are listed as "Restocking soon" and are never purchasable
 
 | | |
 |---|---|
@@ -5000,17 +5000,17 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** Customers see an empty shop until farmers list (the reported problem), or a restocking item shows a fabricated price (the old `50.00` fallback) or a buy button, or the "coming soon" query joins farm data and leaks the source farm.
 
-**Test contract.** `apps/api/src/modules/catalog/catalog.restocking.test.ts` (`BR-250a`..`BR-250f`); `BR-100a` in `apps/api/src/modules/allocations/shelfAvailability.db.test.ts` (now reads the emptied product as `RESTOCKING_SOON`); app side `apps/mobile/src/roles/customer/tests/br-250.test.ts`.
-- `BR-250a` A list whose in-stock rows end before `limit` appends eligible crops with no stock as `RESTOCKING_SOON`, in-stock first; a crop with stock is not duplicated.
-- `BR-250b` A `RESTOCKING_SOON` product has null grade, price, MRP and discount, `0.000` kg, no warehouses, and exactly the allow-listed keys (BR-16).
-- `BR-250c` The detail of a crop with no stock is 200 `RESTOCKING_SOON` with no variants; an unknown crop is still 404.
-- `BR-250d` Search returns matching restocking crops after the in-stock matches; a `grade` filter or a full in-stock page returns no restocking items.
-- `BR-250e` A cart add for a crop with no ONLINE stock is refused (409 `STOCK_UNAVAILABLE`) and reserves nothing.
-- `BR-250f` (app) `isPurchasable` is false for `RESTOCKING_SOON` (and for coming-soon / unsalable / zero stock); the label key is the restocking-soon string; sort puts `IN_STOCK` first.
+**Test contract.** `apps/api/src/modules/catalog/catalog.restocking.test.ts` (`BR-261a`..`BR-261f`); `BR-100a` in `apps/api/src/modules/allocations/shelfAvailability.db.test.ts` (now reads the emptied product as `RESTOCKING_SOON`); app side `apps/mobile/src/roles/customer/tests/br-261.test.ts`.
+- `BR-261a` A list whose in-stock rows end before `limit` appends eligible crops with no stock as `RESTOCKING_SOON`, in-stock first; a crop with stock is not duplicated.
+- `BR-261b` A `RESTOCKING_SOON` product has null grade, price, MRP and discount, `0.000` kg, no warehouses, and exactly the allow-listed keys (BR-16).
+- `BR-261c` The detail of a crop with no stock is 200 `RESTOCKING_SOON` with no variants; an unknown crop is still 404.
+- `BR-261d` Search returns matching restocking crops after the in-stock matches; a `grade` filter or a full in-stock page returns no restocking items.
+- `BR-261e` A cart add for a crop with no ONLINE stock is refused (409 `STOCK_UNAVAILABLE`) and reserves nothing.
+- `BR-261f` (app) `isPurchasable` is false for `RESTOCKING_SOON` (and for coming-soon / unsalable / zero stock); the label key is the restocking-soon string; sort puts `IN_STOCK` first.
 
 ---
 
-### BR-251 — A FARMER + CUSTOMER account switches between the farmer and customer app; a session keeps the role it was issued for
+### BR-262 — A FARMER + CUSTOMER account switches between the farmer and customer app; a session keeps the role it was issued for
 
 | | |
 |---|---|
@@ -5028,13 +5028,13 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Failure mode if unenforced.** A customer-entry session silently refreshes into FARMER + CUSTOMER with a `farmerId` (observed before this rule), so the "side" chosen at sign-in is only a client-side convention; a client-side switch would have to re-ask for credentials or trust the client's claimed role; farmer data cached in the farmer app could render in the customer app.
 
 **Test contract.** `apps/api/src/modules/auth/switchRole.test.ts`; `apps/api/src/rbac/rbac.test.ts` (`auth.session.switch_role_own` rows); app side `apps/mobile/src/shell/auth/switchAccount.test.ts`.
-- `BR-251` No token is 401; a staff session is 403 `FORBIDDEN`; a `roleCode` other than FARMER/CUSTOMER is 422 and issues nothing.
-- `BR-251a` CUSTOMER -> FARMER issues FARMER only with the `farmerId` and no `customerId`; FARMER -> CUSTOMER issues CUSTOMER only with the `customerId` and no `farmerId`.
-- `BR-251b` The switched-from refresh token is refused (401), its session is revoked `ROLE_SWITCHED`, and the new refresh token works.
-- `BR-251c` A role not held, or FARMER without a live farmers row, is 403 `ROLE_NOT_HELD` and the calling session stays usable.
-- `BR-251d` Refresh keeps the bound role: after a switch, after a login with `roleCode`, and after a customer OTP sign-in of a FARMER + CUSTOMER account.
-- `BR-251e` One `auth.session.switch_role` audit row naming the new role and the previous roles.
-- `BR-251f` (app) `canSwitchAccount` is true only for FARMER + CUSTOMER; `switchTargetFor` gives the other side; the switch stores tokens, remembers the entry, clears caches, and routes to the new side's home; a failed switch changes nothing locally.
+- `BR-262` No token is 401; a staff session is 403 `FORBIDDEN`; a `roleCode` other than FARMER/CUSTOMER is 422 and issues nothing.
+- `BR-262a` CUSTOMER -> FARMER issues FARMER only with the `farmerId` and no `customerId`; FARMER -> CUSTOMER issues CUSTOMER only with the `customerId` and no `farmerId`.
+- `BR-262b` The switched-from refresh token is refused (401), its session is revoked `ROLE_SWITCHED`, and the new refresh token works.
+- `BR-262c` A role not held, or FARMER without a live farmers row, is 403 `ROLE_NOT_HELD` and the calling session stays usable.
+- `BR-262d` Refresh keeps the bound role: after a switch, after a login with `roleCode`, and after a customer OTP sign-in of a FARMER + CUSTOMER account.
+- `BR-262e` One `auth.session.switch_role` audit row naming the new role and the previous roles.
+- `BR-262f` (app) `canSwitchAccount` is true only for FARMER + CUSTOMER; `switchTargetFor` gives the other side; the switch stores tokens, remembers the entry, clears caches, and routes to the new side's home; a failed switch changes nothing locally.
 
 ## Open contradictions — DO NOT GUESS
 

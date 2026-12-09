@@ -3,7 +3,7 @@ import { ApiError, NetworkError } from '../../../../shell/api/client';
 import type { TranslationKey } from '../../../../i18n/farmer';
 
 /**
- * What the Soil Test screen's lab-report "Preview" button does (BR-249).
+ * What the Soil Test screen's lab-report "Preview" button does (BR-260).
  * React-free so the plain-Node vitest can cover it
  * (tests/soil_report_preview.test.ts). Same shape as the Certifications
  * "View" flow (certificateDocument.ts): the stored upload id is private, so

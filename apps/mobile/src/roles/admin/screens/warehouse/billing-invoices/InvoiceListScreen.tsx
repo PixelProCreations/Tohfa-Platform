@@ -28,7 +28,6 @@ import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } 
 
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
-import { AdminDocumentPreviewButton } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
 import { useWarehouseOptions } from '../shared/useWarehouseOptions';
@@ -152,12 +151,13 @@ export function InvoiceListScreen({
               onPress={() => onNavigateToInvoiceDetail(inv.id)}
             />
             {onPreview ? (
-              <AdminDocumentPreviewButton
-                preview={{ openingKey: previewingId }}
-                previewKey={inv.id}
-                title={inv.invoiceNumber}
+              <BillingButton
+                label={t(previewingId === inv.id ? 'billing.action.downloading' : 'billing.action.download')}
+                variant="tint"
+                compact
+                flex
+                disabled={previewingId !== null}
                 onPress={() => onPreview(inv.id, inv.invoiceNumber)}
-                style={styles.previewBtn}
               />
             ) : null}
           </View>
@@ -275,5 +275,4 @@ const styles = StyleSheet.create({
   metaText: { ...adminType.rowMeta, color: adminColors.muted, marginTop: 2 },
   amountText: { ...adminType.sectionHead, color: adminColors.ink },
   actionRow: { flexDirection: 'row', gap: adminSpacing.sm, marginTop: adminSpacing.md },
-  previewBtn: { flex: 1 },
 });

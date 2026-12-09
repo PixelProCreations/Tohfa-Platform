@@ -357,7 +357,7 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: SoilRepo; calls: RepoC
 }
 
 const STORAGE_BASE = 'http://localhost:3000';
-const storage = new InMemoryBlobStorage(STORAGE_BASE, 'br-249-test-signing-secret-0123456789');
+const storage = new InMemoryBlobStorage(STORAGE_BASE, 'br-260-test-signing-secret-0123456789');
 
 function service(options: FakeRepoOptions = {}) {
   const { repo, calls } = fakeRepo(options);
@@ -639,11 +639,11 @@ describe('soil tests', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BR-249 — a soil test's lab report is read through a short-lived signed URL
+// BR-260 — a soil test's lab report is read through a short-lived signed URL
 // ---------------------------------------------------------------------------
 
-describe('BR-249 — soil test lab report read URL', () => {
-  it('BR-249a: returns a short-lived signed read URL for the own attached report, never the bare key', async () => {
+describe('BR-260 — soil test lab report read URL', () => {
+  it('BR-260a: returns a short-lived signed read URL for the own attached report, never the bare key', async () => {
     const uploadId = newId();
     const key = `soil-test-report/${uploadId}.pdf`;
     const record = aSoilTest({ labReportUploadId: uploadId });
@@ -660,7 +660,7 @@ describe('BR-249 — soil test lab report read URL', () => {
     expect(expiresMs).toBeLessThanOrEqual(before + 15 * 60 * 1000 + 1000);
   });
 
-  it('BR-249b: a soil test with no attached report is 404', async () => {
+  it('BR-260b: a soil test with no attached report is 404', async () => {
     const record = aSoilTest({ labReportUploadId: null });
     const { svc } = service({ soilTests: [record] });
 
@@ -669,7 +669,7 @@ describe('BR-249 — soil test lab report read URL', () => {
     });
   });
 
-  it("BR-249c: another farmer's plot, a test on another plot and an unknown test id all 404, never 403", async () => {
+  it("BR-260c: another farmer's plot, a test on another plot and an unknown test id all 404, never 403", async () => {
     const uploadId = newId();
     const onOtherPlot = aSoilTest({ plotId: newId(), labReportUploadId: uploadId });
     const foreignPlot = newId();
@@ -693,7 +693,7 @@ describe('BR-249 — soil test lab report read URL', () => {
     }
   });
 
-  it('BR-249d: an attached upload the caller did not sign, or one that no longer exists, is never signed (404)', async () => {
+  it('BR-260d: an attached upload the caller did not sign, or one that no longer exists, is never signed (404)', async () => {
     const someoneElses = newId();
     const deleted = newId();
     const planted = aSoilTest({ labReportUploadId: someoneElses });
@@ -711,7 +711,7 @@ describe('BR-249 — soil test lab report read URL', () => {
     });
   });
 
-  it('BR-249e: the signed URL keeps the stored file extension so the app can tell an image from a PDF', async () => {
+  it('BR-260e: the signed URL keeps the stored file extension so the app can tell an image from a PDF', async () => {
     const uploadId = newId();
     const record = aSoilTest({ labReportUploadId: uploadId });
     const { svc } = service({

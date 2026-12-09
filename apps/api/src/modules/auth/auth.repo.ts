@@ -157,6 +157,11 @@ export interface AuthRepo {
     // null when the old token was already used or revoked (lost a rotation race).
   ): Promise<RefreshTokenRow | null>;
   revokeSessionTokenFamily(db: Executor, sessionId: string, reason: string): Promise<void>;
+  /**
+   * Atomically claims + revokes a live session inside a transaction, returning
+   * false when the session was already revoked or expired (lost a switch race).
+   */
+  revokeLiveSessionTokenFamily?(db: Executor, sessionId: string, reason: string): Promise<boolean>;
   createOtpVerification(
     db: Executor,
     params: {
@@ -452,6 +457,30 @@ export const authRepo: AuthRepo = {
       [sessionId],
     );
     await this.revokeSession(db, sessionId, undefined, reason);
+  },
+
+  async revokeLiveSessionTokenFamily(db, sessionId, reason) {
+    const claimed = await db.query<{ id: string }>(
+      `UPDATE sessions
+          SET revoked_at = now(),
+              revoked_by = NULL,
+              revoke_reason = $2,
+              updated_at = now()
+        WHERE id = $1
+          AND revoked_at IS NULL
+          AND expires_at > now()
+        RETURNING id`,
+      [sessionId, reason],
+    );
+    if ((claimed.rowCount ?? 0) === 0) return false;
+    await db.query(
+      `UPDATE refresh_tokens
+          SET revoked_at = now(),
+              updated_at = now()
+        WHERE session_id = $1 AND revoked_at IS NULL`,
+      [sessionId],
+    );
+    return true;
   },
 
   async createOtpVerification(db, params) {

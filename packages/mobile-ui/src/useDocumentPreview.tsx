@@ -22,6 +22,8 @@ export interface DocumentPreviewRequest {
   /** Identifies the row whose button shows the spinner (e.g. the document / invoice id). */
   key: string;
   source: DocumentPreviewSource;
+  /** Optional MIME content type hint when the signed URL has no extension. */
+  contentType?: string | null | undefined;
   /** Viewer header title. */
   title: string;
 }
@@ -53,11 +55,11 @@ export function useDocumentPreview(options: UseDocumentPreviewOptions): Document
   optionsRef.current = options;
   const [openingKey, setOpeningKey] = useState<string | null>(null);
   const openingRef = useRef<string | null>(null);
-  const [shown, setShown] = useState<{ url: string; title: string } | null>(null);
+  const [shown, setShown] = useState<{ url: string; contentType?: string; title: string } | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => request.current?.abort(), []);
 
-  const open = useCallback(({ key, source, title }: DocumentPreviewRequest) => {
+  const open = useCallback(({ key, source, contentType, title }: DocumentPreviewRequest) => {
     if (openingRef.current !== null) return;
     const controller = new AbortController();
     request.current = controller;
@@ -71,9 +73,11 @@ export function useDocumentPreview(options: UseDocumentPreviewOptions): Document
       openingRef.current = null;
       setOpeningKey(null);
       switch (outcome.kind) {
-        case 'open':
-          setShown({ url: outcome.url, title });
+        case 'open': {
+          const resolvedType = outcome.contentType ?? (typeof contentType === 'string' && contentType.trim() !== '' ? contentType.trim() : undefined);
+          setShown(resolvedType === undefined ? { url: outcome.url, title } : { url: outcome.url, contentType: resolvedType, title });
           return;
+        }
         case 'noDocument':
           optionsRef.current.onNoDocument();
           return;
@@ -100,6 +104,7 @@ export function useDocumentPreview(options: UseDocumentPreviewOptions): Document
         <ModalSafeArea style={[styles.modal, { backgroundColor: theme.colors.white }]}>
           <DocumentViewer
             url={shown.url}
+            contentType={shown.contentType}
             labels={options.viewerLabels(shown.title)}
             onClose={close}
             onOpenFailed={options.onOpenFailed}

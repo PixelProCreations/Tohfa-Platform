@@ -55,6 +55,22 @@ describe('resolveDocumentPreview', () => {
     await expect(resolveDocumentPreview(source)).resolves.toEqual({ kind: 'open', url: `${SIGNED}&n=2` });
   });
 
+  it('carries contentType returned by the fetcher or declared on the source for extensionless PDF links', async () => {
+    const extensionless = 'https://api.tohfa.in/v1/invoices/inv-1/download?token=abc&expires=123';
+    await expect(
+      resolveDocumentPreview({
+        getUrl: () => Promise.resolve({ url: extensionless, contentType: 'application/pdf' }),
+      }),
+    ).resolves.toEqual({ kind: 'open', url: extensionless, contentType: 'application/pdf' });
+
+    await expect(
+      resolveDocumentPreview({
+        getUrl: () => Promise.resolve(extensionless),
+        contentType: 'application/pdf',
+      }),
+    ).resolves.toEqual({ kind: 'open', url: extensionless, contentType: 'application/pdf' });
+  });
+
   it('passes the abort signal to the fetcher', async () => {
     const controller = new AbortController();
     let seen: AbortSignal | undefined;

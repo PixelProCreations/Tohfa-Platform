@@ -118,7 +118,7 @@ export interface FarmerProfileRow {
   /** Mirrors the `farmers.gender` CHECK constraint (0003_farmers_and_farms.sql). */
   gender: 'MALE' | 'FEMALE' | 'OTHER' | 'UNDISCLOSED' | null;
   /**
-   * BR-248: storage key of the farmer's own profile photo, or null. Never sent to a
+   * BR-259: storage key of the farmer's own profile photo, or null. Never sent to a
    * client -- the service turns it into a short-lived signed read URL (`photoUrl`).
    */
   photo_key: string | null;
@@ -216,7 +216,7 @@ export interface FarmerApplicationsRepo {
       farmingExperienceYears?: number | undefined;
       addressLine1?: string | undefined;
       preferredLocale?: 'en' | 'ta' | undefined;
-      /** BR-248: undefined leaves the photo unchanged; null removes it. */
+      /** BR-259: undefined leaves the photo unchanged; null removes it. */
       photoKey?: string | null | undefined;
     },
   ): Promise<FarmerProfileRow | null>;
@@ -637,7 +637,7 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
     }
 
     // photo_key cannot use COALESCE like the columns above: null is a real value here
-    // (remove the photo), so "unchanged" is signalled by $5 = false instead (BR-248).
+    // (remove the photo), so "unchanged" is signalled by $5 = false instead (BR-259).
     const result = await db.query<FarmerProfileRow>(
       `UPDATE farmers
           SET farming_experience_years = COALESCE($2, farming_experience_years),

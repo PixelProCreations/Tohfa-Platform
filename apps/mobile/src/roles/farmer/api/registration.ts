@@ -46,7 +46,7 @@ export interface SignUploadPayload {
     | 'PEST_PHOTO'
     | 'WORKER_PHOTO'
     | 'WORKER_ID_PROOF'
-    // The farmer's own profile photo (BR-248), attached via PATCH /farmers/me photoUploadId.
+    // The farmer's own profile photo (BR-259), attached via PATCH /farmers/me photoUploadId.
     | 'PROFILE_PHOTO';
   fileName: string;
   contentType: string;

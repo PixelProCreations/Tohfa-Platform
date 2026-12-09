@@ -371,7 +371,7 @@ export function GenerateAuditReportScreen({
           activeOpacity={0.8}
         >
           <Text style={styles.generateReportBtnText}>
-            {reportOpening ? 'Generating...' : 'Generate Report'}
+            {reportOpening ? t('admin.audits.generateReport.generating') : t('admin.audits.generateReport.generate')}
           </Text>
         </TouchableOpacity>
       </ScrollView>

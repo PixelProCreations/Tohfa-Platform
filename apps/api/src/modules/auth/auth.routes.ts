@@ -104,7 +104,7 @@ authRouter.post(
   }),
 );
 
-// BR-251: a FARMER + CUSTOMER account (BR-135) moves its session to its other
+// BR-262: a FARMER + CUSTOMER account (BR-135) moves its session to its other
 // role without re-entering credentials. The user id comes from the token only;
 // the service checks the role is held and revokes the calling session.
 authRouter.post(

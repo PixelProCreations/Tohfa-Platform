@@ -171,7 +171,7 @@ export function ProductCard({
   addDisabled = false,
 }: ProductCardProps) {
   const displayName = name ?? product?.name ?? '';
-  // BR-250: a restocking-soon crop (admin crop, no stock) wears the coming-tomorrow look with its
+  // BR-261: a restocking-soon crop (admin crop, no stock) wears the coming-tomorrow look with its
   // own pill, shows no price and is never addable (isPurchasable is false for it).
   const visual = productCardVisual(product);
   const greyed = visual.tone === 'greyed';
@@ -224,7 +224,10 @@ export function ProductCard({
           )}
           {visual.badgeKey !== null && (
             <View
-              style={styles.comingTomorrowBadge}
+              style={[
+                styles.comingTomorrowBadge,
+                visual.badgeKey === 'catalog.card.restockingSoon' && styles.restockingBadge,
+              ]}
               testID={visual.badgeKey === 'catalog.card.restockingSoon' ? 'card-restocking-soon' : undefined}
             >
               <Text style={styles.comingTomorrowText}>{t(visual.badgeKey)}</Text>
@@ -233,12 +236,8 @@ export function ProductCard({
         </View>
 
         {product && !visual.showPrice ? (
-          // BR-250: same price row as the coming-tomorrow card, minus the price (none is quoted
-          // without stock) and minus the add button.
-          <View style={styles.priceRow}>
-            <View style={styles.spacer} />
-            <Text style={[styles.unitText, compact && styles.smallText]}>{t('catalog.card.perKg')}</Text>
-          </View>
+          // BR-261: restocking crops show their label once in the photo pill above and never quote a price or lone "/kg".
+          <View style={styles.priceRow} />
         ) : product ? (
           <View style={styles.priceRow}>
             <Text style={[styles.priceBold, compact && styles.priceBoldCompact]}>{formatRupees(product.pricePerKg)}</Text>
@@ -365,6 +364,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     elevation: 4,
+  },
+  restockingBadge: {
+    backgroundColor: customerColors.neutral.neutral700,
   },
   comingTomorrowText: {
     color: customerColors.white,

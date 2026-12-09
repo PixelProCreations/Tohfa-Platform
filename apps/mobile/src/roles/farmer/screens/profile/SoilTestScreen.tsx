@@ -160,7 +160,7 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
     };
   }, [farmId]);
 
-  // BR-249: the test whose lab report's signed URL is being fetched (its Preview
+  // BR-260: the test whose lab report's signed URL is being fetched (its Preview
   // button shows a spinner; every Preview is disabled meanwhile), and the URL
   // being shown. The request is aborted if the screen goes away.
   const [openingReportId, setOpeningReportId] = useState<string | null>(null);
@@ -258,7 +258,7 @@ export function SoilTestScreen({ farmId, onNavigateBack, onNavigateToNewSoilTest
 }
 
 /**
- * The lab report's "Preview" action (BR-249), on the attached-report card and on
+ * The lab report's "Preview" action (BR-260), on the attached-report card and on
  * each history row that has a report. Shows a spinner while the signed URL is
  * fetched; disabled while any report is opening.
  */
@@ -310,7 +310,7 @@ export interface SoilTestScreenViewProps {
   onNavigateToNewSoilTest?: ((farmId: string) => void) | undefined;
   /** The test whose lab report is being opened (its Preview shows a spinner). */
   openingReportId?: string | null | undefined;
-  /** Preview a test's attached lab report (BR-249). Without it no Preview button renders. */
+  /** Preview a test's attached lab report (BR-260). Without it no Preview button renders. */
   onPreviewReport?: ((test: SoilTestRecord) => void) | undefined;
 }
 
@@ -639,7 +639,7 @@ export function SoilTestScreenView({
 
                 {/*
                   Only a real attached report is shown, with no invented file name/size.
-                  Preview asks the server for a fresh signed read URL (BR-249,
+                  Preview asks the server for a fresh signed read URL (BR-260,
                   GET .../soil-tests/{testId}/report): the upload id alone is private.
                 */}
                 {hasLabReport(latestTest) ? (

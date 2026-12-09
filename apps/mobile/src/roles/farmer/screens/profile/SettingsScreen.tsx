@@ -289,7 +289,7 @@ function SignOutIcon({ size = 20, color = P.twRed600 }: { size?: number; color?:
   );
 }
 
-/** BR-251: two opposing arrows, the "switch" glyph. */
+/** BR-262: two opposing arrows, the "switch" glyph. */
 function SwitchAccountIcon({ size = 20, color = colors.brandGreen }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -366,7 +366,7 @@ interface SettingsScreenProps {
   onNavigateToAboutSupport?: (() => void) | undefined;
   onSignOut: () => void;
   /**
-   * BR-251: present only when the account holds FARMER and CUSTOMER (App.tsx
+   * BR-262: present only when the account holds FARMER and CUSTOMER (App.tsx
    * decides with canSwitchAccount); the row is hidden otherwise. Rejects when
    * the server refuses, and this screen shows why.
    */
@@ -858,7 +858,7 @@ export function SettingsScreen({
         {/* ── SECTION 4: ACCOUNT ── */}
         <Text style={styles.sectionHeaderTitle}>{t('farmer.profile.settings.sectionAccount')}</Text>
 
-        {/* Switch account (BR-251): only for an account that is also a customer */}
+        {/* Switch account (BR-262): only for an account that is also a customer */}
         {onSwitchAccount !== undefined ? (
           <TouchableOpacity
             style={styles.settingCard}

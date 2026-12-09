@@ -33,6 +33,9 @@ import { isRestockingSoon } from '../utils/productAvailability';
 import {
   customerFonts,
   customerColors,
+  customerRadius,
+  customerSpacing,
+  customerType,
 } from '../theme';
 
 interface ProductDetailScreenProps {
@@ -90,7 +93,7 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
   const variants: ProductVariant[] = useMemo(() => {
     if (!product) return [];
     if (product.variants && product.variants.length > 0) return product.variants;
-    // BR-250: a restocking-soon crop has no grade and no price, so it has no variant to sell.
+    // BR-261: a restocking-soon crop has no grade and no price, so it has no variant to sell.
     if (product.grade === null || product.pricePerKg === null) return [];
     return [
       {
@@ -196,7 +199,7 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
     );
   }
 
-  // BR-250: an admin crop with no stock shows its details and a "Restocking soon" label; never a
+  // BR-261: an admin crop with no stock shows its details and a "Restocking soon" label; never a
   // price, quantity stepper or purchase button (the cart API refuses it as well).
   if (product && isRestockingSoon(product)) {
     const restockInfo = productInfoRows(product);
@@ -206,8 +209,7 @@ export function ProductDetailScreen({ productId, grade: initialGrade, onGoBack, 
         {topBar}
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           <View style={styles.heroContainer}>
-            {heroUri ? <Image source={{ uri: heroUri }} style={styles.heroImage} resizeMode="cover" /> : <View style={styles.heroImage} />}
-            {/* Same centred green pill as the catalog card (ProductCard comingTomorrowBadge). */}
+            {heroUri ? <Image source={{ uri: heroUri }} style={[styles.heroImage, styles.heroImageGreyed]} resizeMode="cover" /> : <View style={styles.heroImage} />}
             <View style={styles.restockingHeroOverlay} pointerEvents="none">
               <View style={styles.restockingHeroPill} testID="detail-restocking-pill">
                 <Text style={styles.restockingHeroPillText}>{t('catalog.card.restockingSoon')}</Text>
@@ -607,6 +609,9 @@ const styles = StyleSheet.create({
     width: '100%',
     height: '100%',
   },
+  heroImageGreyed: {
+    opacity: 0.6,
+  },
   restockingHeroOverlay: {
     position: 'absolute',
     top: 0,
@@ -617,15 +622,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   restockingHeroPill: {
-    backgroundColor: customerColors.legacy.greenDark,
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 16,
+    backgroundColor: customerColors.neutral.neutral700,
+    paddingHorizontal: customerSpacing.md,
+    paddingVertical: customerSpacing.xs,
+    borderRadius: customerRadius.md,
     elevation: 4,
   },
   restockingHeroPillText: {
     color: customerColors.white,
-    fontSize: 13,
+    fontSize: customerType.meta.fontSize,
     fontFamily: customerFonts.bold,
   },
   organicBadge: {

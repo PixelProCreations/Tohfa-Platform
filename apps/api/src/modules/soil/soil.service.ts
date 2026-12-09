@@ -73,7 +73,7 @@ export interface SoilServiceDeps {
 }
 
 /**
- * BR-249: lifetime of a lab report's signed read URL -- the same 15 minutes as
+ * BR-260: lifetime of a lab report's signed read URL -- the same 15 minutes as
  * every other private-document read URL (BR-54c, certifications, farmer
  * documents). The app fetches a fresh one on every Preview tap.
  */
@@ -251,14 +251,14 @@ export function createSoilService(deps: Partial<SoilServiceDeps> = {}): SoilServ
 
     async getSoilTestReport(scope, farmId, plotId, testId) {
       const notFound = () => new AppError('NOT_FOUND', { detail: 'Soil test lab report not found.' });
-      // BR-249c / BR-36: another farmer's plot, a test on another plot, an
+      // BR-260c / BR-36: another farmer's plot, a test on another plot, an
       // unknown test and a test with no report all look the same -- 404, never 403.
       await requireOwnPlot(db, scope, farmId, plotId);
       const record = await repo.findSoilTestById(db, plotId, testId);
       const uploadId = record?.labReportUploadId ?? null;
       if (uploadId === null) throw notFound();
 
-      // BR-249d: createSoilTest already refuses a foreign upload id, but the
+      // BR-260d: createSoilTest already refuses a foreign upload id, but the
       // signing step re-checks ownership itself so no older or hand-written row
       // can turn this endpoint into a read of someone else's file.
       const upload = await repo.findUploadForRead(db, uploadId);
@@ -792,7 +792,7 @@ export interface SoilService {
     plotId: string,
     testId: string,
   ): Promise<SoilTestRecordResponse>;
-  /** BR-249: a fresh signed read URL for the test's attached lab report. */
+  /** BR-260: a fresh signed read URL for the test's attached lab report. */
   getSoilTestReport(
     scope: ResolvedScope,
     farmId: string,

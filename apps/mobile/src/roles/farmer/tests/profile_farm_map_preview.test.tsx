@@ -51,6 +51,7 @@ vi.mock('@tohfa/mobile-ui', () => ({
   ModalSafeArea: 'ModalSafeArea',
   appAlert: () => undefined,
   Skeleton: 'Skeleton',
+  useDocumentPreview: () => ({ open: vi.fn(), openingKey: null, viewer: null }),
 }));
 
 const farmsApi = vi.hoisted(() => ({ getFarms: vi.fn(), getPlots: vi.fn(), updateFarm: vi.fn() }));

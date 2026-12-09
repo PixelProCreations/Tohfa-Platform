@@ -37,7 +37,7 @@ function DocPdfIcon({ color = '#FFFFFF', size = 16 }: { color?: string; size?: n
 }
 
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
-import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 
 export interface InvoiceItem {
   description: string;
@@ -72,7 +72,7 @@ export function SalesInvoiceScreen({
 
   const handlePreviewPdf = () => {
     if (!invoiceId) return;
-    preview.open({ key: invoiceId, source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
+    preview.open({ key: invoiceId, contentType: 'application/pdf', source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
   };
 
   return (
@@ -146,14 +146,19 @@ export function SalesInvoiceScreen({
 
         {/* Action Buttons */}
         <View style={styles.actionButtonsContainer}>
-          <AdminDocumentPreviewButton
-            preview={preview}
-            previewKey={invoiceId ?? ''}
-            title={invoiceNumber}
-            onPress={handlePreviewPdf}
-            disabled={!invoiceId}
-            style={styles.previewPdfBtn}
-          />
+          <TouchableOpacity
+            style={[styles.generatePdfBtn, (!invoiceId || preview.openingKey === invoiceId) && { opacity: 0.45 }]}
+            onPress={invoiceId ? handlePreviewPdf : undefined}
+            disabled={!invoiceId || preview.openingKey === invoiceId}
+            accessibilityState={{
+              disabled: !invoiceId || preview.openingKey === invoiceId,
+              busy: invoiceId !== undefined && preview.openingKey === invoiceId,
+            }}
+            activeOpacity={0.85}
+          >
+            <DocPdfIcon color="#FFFFFF" size={16} />
+            <Text style={styles.generatePdfBtnText}>{t('wiringSales.invoice.downloadPdf')}</Text>
+          </TouchableOpacity>
           {!invoiceId ? (
             <Text style={styles.itemDescMuted}>{t('wiringSales.invoice.downloadUnavailable')}</Text>
           ) : null}
@@ -320,8 +325,24 @@ const styles = StyleSheet.create({
   actionButtonsContainer: {
     gap: 12,
   },
-  previewPdfBtn: {
-    alignSelf: 'stretch',
+  generatePdfBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: SALES_PALETTE.primaryOrange,
+    borderRadius: 14,
+    paddingVertical: 15,
+    gap: 8,
+    shadowColor: SALES_PALETTE.primaryOrange,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.28,
+    shadowRadius: 8,
+    elevation: 4,
+  },
+  generatePdfBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
   },
   gstInvoiceBtn: {
     flexDirection: 'row',

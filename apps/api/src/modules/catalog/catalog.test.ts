@@ -304,8 +304,8 @@ describe('CatalogService (Unit & Business Rules S-29)', () => {
       assertNoDenylistKeys(serialized);
     });
 
-    it('BR-248g / BR-16: a farmer profile photo on a catalog row never reaches the customer serializer', () => {
-      // Regression guard for BR-248: farmers.photo_key exists now. Even if a future catalog query
+    it('BR-259g / BR-16: a farmer profile photo on a catalog row never reaches the customer serializer', () => {
+      // Regression guard for BR-259: farmers.photo_key exists now. Even if a future catalog query
       // joins it in, the allow-list serializer must drop it (and any signed URL built from it).
       const farmerPhotoKey = 'profile_photo/5f0c2a8e-0000-4000-8000-000000000001.jpg';
       const row = {

@@ -7,7 +7,7 @@
  * are drawn once here, on the admin theme.
  */
 import React from 'react';
-import { StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Image, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
 
@@ -17,7 +17,7 @@ import { t, type TranslationKey } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType, ADMIN_BUTTON_HEIGHT, type AdminTone } from '../../../theme';
 import { formatKg } from '../../../money/quantity';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
-import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
+import { useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { conditionLabel, returnPhotoItems, returnPhotoUrlAt, returnWriteErrorKey } from './mappers';
 import type { ReturnDetailView, ReturnItemView, ReturnsLiveStateProps, ReturnTimelineEntry, WarehouseScope } from './types';
@@ -429,16 +429,14 @@ export function ReturnEvidencePhotos({ returnId, photos }: { returnId: string; p
     return <Text style={styles.evidenceEmpty}>{t('returns.detail.evidenceEmpty')}</Text>;
   }
   return (
-    <View style={styles.evidenceList}>
-      {items.map((item, position) => (
-        <View key={item.key} style={[styles.evidenceItem, position > 0 ? styles.evidenceItemDivider : null]}>
-          <Text style={styles.evidenceTitle} numberOfLines={1}>
-            {item.title}
-          </Text>
-          <AdminDocumentPreviewButton
-            preview={preview}
-            previewKey={item.key}
-            title={item.title}
+    <View style={styles.evidenceRow}>
+      {items.map((item) => {
+        const thumbUrl = photos[item.index];
+        const isOpening = preview.openingKey === item.key;
+        return (
+          <TouchableOpacity
+            key={item.key}
+            style={styles.evidenceBox}
             onPress={() =>
               preview.open({
                 key: item.key,
@@ -446,10 +444,26 @@ export function ReturnEvidencePhotos({ returnId, photos }: { returnId: string; p
                 source: { getUrl: async (signal) => returnPhotoUrlAt(await getReturn(returnId, signal), item.index) },
               })
             }
+            disabled={preview.openingKey !== null}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={item.title}
+            accessibilityState={{ disabled: preview.openingKey !== null, busy: isOpening }}
             testID={`returns.evidence.preview.${item.index}`}
-          />
-        </View>
-      ))}
+          >
+            {thumbUrl ? (
+              <Image source={{ uri: thumbUrl }} style={styles.evidenceThumb} resizeMode="cover" />
+            ) : (
+              <Text style={styles.evidenceDash}>{ADMIN_NO_VALUE}</Text>
+            )}
+            {isOpening ? (
+              <View style={styles.evidenceBusyOverlay}>
+                <ActivityIndicator size="small" color={adminColors.brand} />
+              </View>
+            ) : null}
+          </TouchableOpacity>
+        );
+      })}
       {preview.viewer}
     </View>
   );
@@ -472,6 +486,7 @@ const BACK_BUTTON = 36;
 const HERO_CIRCLE = 80;
 const ICON_SIZE = 18;
 const SELECTOR_ICON = 14;
+const EVIDENCE_SIZE = 72;
 const SEARCH_HEIGHT = 48;
 
 const styles = StyleSheet.create({
@@ -634,22 +649,31 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.brandDeep,
   },
   selectorPillText: { ...adminType.rowTitle, color: adminColors.onBrand },
-  evidenceList: {
-    backgroundColor: adminColors.card,
+  evidenceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: adminSpacing.md },
+  evidenceBox: {
+    width: EVIDENCE_SIZE,
+    height: EVIDENCE_SIZE,
     borderRadius: adminRadius.lg,
+    backgroundColor: adminColors.brandTint,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: adminSpacing.lg,
-  },
-  evidenceItem: {
-    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: adminSpacing.md,
-    paddingVertical: adminSpacing.sm,
+    justifyContent: 'center',
+    overflow: 'hidden',
   },
-  evidenceItemDivider: { borderTopWidth: 1, borderTopColor: adminColors.border },
-  evidenceTitle: { ...adminType.rowTitle, color: adminColors.ink, flex: 1 },
+  evidenceThumb: { width: EVIDENCE_SIZE, height: EVIDENCE_SIZE },
+  evidenceBusyOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    backgroundColor: adminColors.card,
+    opacity: 0.7,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  evidenceDash: { ...adminType.sectionHead, color: adminColors.muted },
   evidenceEmpty: { ...adminType.rowMeta, color: adminColors.muted },
   noticeBox: {
     backgroundColor: adminColors.brandTint,

@@ -109,6 +109,7 @@ invoicesRouter.get(
     const query = getValidated(req, 'query', downloadInvoiceQuery);
     if (query.redirect) {
       const signed = await invoicesService.signedDownloadUrlFor(actor, id);
+      res.setHeader('X-Document-Content-Type', signed.contentType);
       res.redirect(302, signed.url);
       return;
     }

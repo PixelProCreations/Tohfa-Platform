@@ -106,7 +106,7 @@ export interface SoilTestReportReadUrl {
 }
 
 /**
- * A fresh signed read URL for one own soil test's attached lab report (BR-249):
+ * A fresh signed read URL for one own soil test's attached lab report (BR-260):
  * GET /farms/{farmId}/plots/{plotId}/soil-tests/{testId}/report. Called on every
  * Preview tap and never cached -- the URL expires (15 minutes), and
  * `labReportUploadId` alone is not readable (a private upload). Throws ApiError

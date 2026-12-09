@@ -1,5 +1,5 @@
 /**
- * BR-248: a farmer's own profile photo (PATCH /farmers/me `photoUploadId`, GET /farmers/me
+ * BR-259: a farmer's own profile photo (PATCH /farmers/me `photoUploadId`, GET /farmers/me
  * `photoUrl`). Unit tests against a mocked repo, upload lookup, storage and sanitiser; the one
  * EXIF test runs the REAL sanitiser (sharp) against an in-memory storage so "EXIF stripped" is
  * proven on bytes, not on a spy.
@@ -109,8 +109,8 @@ function harness(opts: {
 
 const farmer = () => anActor({ userId: FARMER_USER, farmerId: IDS.farmer });
 
-describe('BR-248: farmer profile photo', () => {
-  it('BR-248a: GET /farmers/me carries photoUrl as a short-lived signed read URL, never the storage key', async () => {
+describe('BR-259: farmer profile photo', () => {
+  it('BR-259a: GET /farmers/me carries photoUrl as a short-lived signed read URL, never the storage key', async () => {
     const h = harness({ profile: { photo_key: PHOTO_KEY } });
     const profile = (await h.service.getMyProfile(farmer())) as Record<string, unknown>;
 
@@ -123,14 +123,14 @@ describe('BR-248: farmer profile photo', () => {
     expect(profile).not.toHaveProperty('photo_key');
   });
 
-  it('BR-248a: photoUrl is present-and-null for a farmer without a photo', async () => {
+  it('BR-259a: photoUrl is present-and-null for a farmer without a photo', async () => {
     const h = harness({});
     const profile = (await h.service.getMyProfile(farmer())) as Record<string, unknown>;
     expect(profile).toHaveProperty('photoUrl', null);
     expect(h.readUrl).not.toHaveBeenCalled();
   });
 
-  it('BR-248b: rejects a photoUploadId owned by another user with 422 and writes nothing', async () => {
+  it('BR-259b: rejects a photoUploadId owned by another user with 422 and writes nothing', async () => {
     const h = harness({ upload: anUpload({ uploaded_by: OTHER_USER }) });
     await expect(h.service.updateMyProfile(farmer(), { photoUploadId: UPLOAD_ID })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
@@ -140,7 +140,7 @@ describe('BR-248: farmer profile photo', () => {
     expect(h.sanitize).not.toHaveBeenCalled();
   });
 
-  it('BR-248b: rejects an unknown photoUploadId with 422', async () => {
+  it('BR-259b: rejects an unknown photoUploadId with 422', async () => {
     const h = harness({ upload: null });
     await expect(h.service.updateMyProfile(farmer(), { photoUploadId: UPLOAD_ID })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
@@ -149,7 +149,7 @@ describe('BR-248: farmer profile photo', () => {
     expect(h.updates).toHaveLength(0);
   });
 
-  it('BR-248b: rejects an upload signed for a purpose other than PROFILE_PHOTO with 422', async () => {
+  it('BR-259b: rejects an upload signed for a purpose other than PROFILE_PHOTO with 422', async () => {
     const h = harness({ upload: anUpload({ storage_key: 'farmer_document/5f0c2a8e-0000-4000-8000-000000000001.jpg' }) });
     await expect(h.service.updateMyProfile(farmer(), { photoUploadId: UPLOAD_ID })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
@@ -158,7 +158,7 @@ describe('BR-248: farmer profile photo', () => {
     expect(h.updates).toHaveLength(0);
   });
 
-  it('BR-248b: rejects an upload whose bytes never arrived with 422', async () => {
+  it('BR-259b: rejects an upload whose bytes never arrived with 422', async () => {
     const h = harness({ upload: anUpload(), stored: null });
     await expect(h.service.updateMyProfile(farmer(), { photoUploadId: UPLOAD_ID })).rejects.toMatchObject({
       code: 'VALIDATION_FAILED',
@@ -167,7 +167,7 @@ describe('BR-248: farmer profile photo', () => {
     expect(h.updates).toHaveLength(0);
   });
 
-  it('BR-248c: an accepted photo is re-sanitised (EXIF/GPS stripped) before its key is stored', async () => {
+  it('BR-259c: an accepted photo is re-sanitised (EXIF/GPS stripped) before its key is stored', async () => {
     const h = harness({ upload: anUpload() });
     const updated = (await h.service.updateMyProfile(farmer(), { photoUploadId: UPLOAD_ID })) as Record<string, unknown>;
 
@@ -178,7 +178,7 @@ describe('BR-248: farmer profile photo', () => {
     expect(updated).not.toHaveProperty('photoKey');
   });
 
-  it('BR-248d: photoUploadId null removes the photo', async () => {
+  it('BR-259d: photoUploadId null removes the photo', async () => {
     const h = harness({ profile: { photo_key: OLD_KEY } });
     const updated = (await h.service.updateMyProfile(farmer(), { photoUploadId: null })) as Record<string, unknown>;
 
@@ -187,20 +187,20 @@ describe('BR-248: farmer profile photo', () => {
     expect(h.sanitize).not.toHaveBeenCalled();
   });
 
-  it('BR-248d: omitting photoUploadId leaves the stored photo untouched', async () => {
+  it('BR-259d: omitting photoUploadId leaves the stored photo untouched', async () => {
     const h = harness({ profile: { photo_key: OLD_KEY } });
     await h.service.updateMyProfile(farmer(), { fullName: 'Murugan Selvam' });
 
     expect(h.updates[0]).not.toHaveProperty('photoKey');
   });
 
-  it('BR-248e: PATCH body accepts photoUploadId as a uuid or null and rejects anything else', () => {
+  it('BR-259e: PATCH body accepts photoUploadId as a uuid or null and rejects anything else', () => {
     expect(updateFarmerProfileBody.safeParse({ photoUploadId: UPLOAD_ID }).success).toBe(true);
     expect(updateFarmerProfileBody.safeParse({ photoUploadId: null }).success).toBe(true);
     expect(updateFarmerProfileBody.safeParse({ photoUploadId: 'profile_photo/x.jpg' }).success).toBe(false);
   });
 
-  it('BR-16 / BR-248c: the stored farmer profile photo carries no EXIF or GPS (real sanitiser)', async () => {
+  it('BR-16 / BR-259c: the stored farmer profile photo carries no EXIF or GPS (real sanitiser)', async () => {
     const withExif = await sharp({ create: { width: 40, height: 40, channels: 3, background: { r: 90, g: 160, b: 70 } } })
       .withMetadata({
         exif: { IFD0: { Make: 'FarmPhone', ImageDescription: 'Farm at 11.3530, 76.7959' } },
@@ -234,7 +234,7 @@ describe('BR-248: farmer profile photo', () => {
     expect((await sharp(stored!).metadata()).exif).toBeUndefined();
   });
 
-  it('BR-248f: a farmer signing a PROFILE_PHOTO upload is never recorded as a public upload', async () => {
+  it('BR-259f: a farmer signing a PROFILE_PHOTO upload is never recorded as a public upload', async () => {
     const created: Array<{ isPublic?: boolean | undefined }> = [];
     const repo: UploadsRepo = {
       createUpload: async (_db, params) => {
@@ -249,7 +249,7 @@ describe('BR-248: farmer profile photo', () => {
     expect(created[0]!.isPublic).toBe(false);
   });
 
-  it('BR-248: findFarmerByUserId and findFarmerById select farmers.photo_key', async () => {
+  it('BR-259: findFarmerByUserId and findFarmerById select farmers.photo_key', async () => {
     const { farmerApplicationsRepo } = await import('./farmer-applications.repo.js');
     const sqls: string[] = [];
     const executor = {

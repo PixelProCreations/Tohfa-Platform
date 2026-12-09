@@ -401,7 +401,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
         wishlisted={isFav}
         onPress={() => setSelectedProductForModal(item)}
         onPressRating={() => setSelectedProductForReviews(item)}
-        // BR-250: a restocking-soon crop has no grade, so it cannot be wishlisted (a wishlist row is crop + grade).
+        // BR-261: a restocking-soon crop has no grade, so it cannot be wishlisted (a wishlist row is crop + grade).
         onToggleWishlist={grade === null ? undefined : () => toggleWishlist.mutate({ productId: item.id, grade, add: !isFav, product: item })}
       />
     );

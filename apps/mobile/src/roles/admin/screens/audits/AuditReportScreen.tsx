@@ -10,7 +10,7 @@ import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { t } from '../../i18n';
 import { adminColors, adminSpacing, adminType } from '../../theme';
-import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import type { AuditEntry } from './AuditInspectionScreen';
 import {
   AUDIT_REPORT_PREVIEW_KEY,
@@ -82,6 +82,27 @@ function WarningOrangeIcon() {
         d="M12 9v4m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"
         stroke={PALETTE.orange}
         strokeWidth="1.8"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function DocumentPdfIcon() {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"
+        stroke="#FFFFFF"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <Path
+        d="M14 2v6h6M16 13H8M16 17H8M10 9H8"
+        stroke="#FFFFFF"
+        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -262,15 +283,21 @@ export function AuditReportScreen({
 
         <View style={{ height: 12 }} />
 
-        {/* CTA 1: Preview the server-rendered report PDF (fresh signed URL per tap) */}
-        <AdminDocumentPreviewButton
-          preview={preview}
-          previewKey={AUDIT_REPORT_PREVIEW_KEY}
-          title={reportTitle}
+        {/* CTA 1: Generate Report PDF (opens real server-rendered PDF in shared viewer) */}
+        <TouchableOpacity
+          style={[styles.primaryBtn, (reportAction.kind !== 'preview' || preview.openingKey !== null) && styles.btnDisabled]}
           onPress={handlePreviewReport}
-          disabled={reportAction.kind !== 'preview'}
-          style={styles.previewBtn}
-        />
+          disabled={reportAction.kind !== 'preview' || preview.openingKey !== null}
+          activeOpacity={0.85}
+          accessibilityRole="button"
+          accessibilityState={{
+            disabled: reportAction.kind !== 'preview' || preview.openingKey !== null,
+            busy: preview.openingKey === AUDIT_REPORT_PREVIEW_KEY,
+          }}
+        >
+          <DocumentPdfIcon />
+          <Text style={styles.primaryBtnText}>Generate Report PDF</Text>
+        </TouchableOpacity>
         {reportAction.kind !== 'preview' ? (
           <Text style={styles.unavailableNote}>{t(AUDIT_REPORT_PREVIEW_KEYS.unavailable)}</Text>
         ) : null}
@@ -422,6 +449,30 @@ const styles = StyleSheet.create({
   },
 
   // Secondary Button
+  primaryBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    backgroundColor: PALETTE.orange,
+    borderRadius: 14,
+    paddingVertical: 16,
+    marginBottom: 12,
+    shadowColor: PALETTE.orange,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.25,
+    shadowRadius: 8,
+    elevation: 3,
+  },
+  primaryBtnText: {
+    fontSize: 15,
+    fontWeight: '700',
+    color: '#FFFFFF',
+    letterSpacing: 0.2,
+  },
+  btnDisabled: {
+    opacity: 0.45,
+  },
   secondaryBtn: {
     flexDirection: 'row',
     alignItems: 'center',

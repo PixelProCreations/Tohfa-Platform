@@ -30,6 +30,7 @@ import {
   createAuditFinding,
   getAudit,
   getAuditCompliance,
+  getAuditReportDocument,
   getAuditReportUrl,
   listAudits,
   redFlagAudit,
@@ -210,5 +211,19 @@ describe('getAuditReportUrl', () => {
       return res;
     }) as typeof fetch;
     await expect(getAuditReportUrl(AUDIT)).rejects.toBeInstanceOf(ApiError);
+  });
+
+  it('BR-04: getAuditReportDocument returns contentType from the response alongside the signed URL', async () => {
+    const signed = `http://localhost:3000/v1/admin/audits/${AUDIT}/report?variant=agency&token=t&expires=1`;
+    global.fetch = vi.fn(async () => {
+      const res = new Response('bytes', { status: 200, headers: { 'Content-Type': 'application/pdf' } });
+      Object.defineProperty(res, 'url', { value: signed });
+      return res;
+    }) as typeof fetch;
+
+    await expect(getAuditReportDocument(AUDIT, 'agency')).resolves.toEqual({
+      url: signed,
+      contentType: 'application/pdf',
+    });
   });
 });

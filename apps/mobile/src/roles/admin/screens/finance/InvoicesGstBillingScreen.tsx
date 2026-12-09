@@ -24,7 +24,7 @@ import { t, type TranslationKey } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { formatAdminDay } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
-import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
+import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { countText, moneyText } from '../dashboard/saOverviewFormat';
 import { LiveInvoiceDetail } from '../warehouse/billing-invoices';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
@@ -144,7 +144,7 @@ export function InvoicesGstBillingScreen({ onBack, can = () => false }: Invoices
     : rows;
 
   function handlePreview(invoiceId: string, invoiceNumber: string) {
-    preview.open({ key: invoiceId, source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
+    preview.open({ key: invoiceId, contentType: 'application/pdf', source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
   }
 
   if (showHistory) {
@@ -260,31 +260,22 @@ export function InvoicesGstBillingScreen({ onBack, can = () => false }: Invoices
 
                 {/* Action Buttons Row */}
                 <View style={styles.actionsRow}>
-                  {item.actions.map((act) =>
-                    act === 'Download' ? (
-                      <AdminDocumentPreviewButton
-                        key={act}
-                        preview={preview}
-                        previewKey={item.dto.id}
-                        title={item.dto.invoiceNumber}
-                        onPress={() => handlePreview(item.dto.id, item.dto.invoiceNumber)}
-                        testID={`finance.invoices.download.${item.dto.id}`}
-                      />
-                    ) : (
-                      <TouchableOpacity
-                        key={act}
-                        testID={`finance.invoices.${act.toLowerCase()}.${item.dto.id}`}
-                        onPress={() => {
-                          if (act === 'History') setShowHistory(true);
-                          else setOpenInvoiceId(item.dto.id);
-                        }}
-                        activeOpacity={0.7}
-                        hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
-                      >
-                        <Text style={styles.actionBtnText}>{act}</Text>
-                      </TouchableOpacity>
-                    ),
-                  )}
+                  {item.actions.map((act) => (
+                    <TouchableOpacity
+                      key={act}
+                      testID={`finance.invoices.${act.toLowerCase()}.${item.dto.id}`}
+                      onPress={() => {
+                        if (act === 'History') setShowHistory(true);
+                        else if (act === 'Download') handlePreview(item.dto.id, item.dto.invoiceNumber);
+                        else setOpenInvoiceId(item.dto.id);
+                      }}
+                      disabled={act === 'Download' && preview.openingKey === item.dto.id}
+                      activeOpacity={0.7}
+                      hitSlop={{ top: 8, bottom: 8, left: 6, right: 6 }}
+                    >
+                      <Text style={styles.actionBtnText}>{act}</Text>
+                    </TouchableOpacity>
+                  ))}
                 </View>
               </TouchableOpacity>
             );

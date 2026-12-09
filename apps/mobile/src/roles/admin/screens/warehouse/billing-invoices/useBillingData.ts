@@ -118,7 +118,7 @@ export function useInvoicePreview(): InvoicePreview {
   const run = useCallback(
     (invoiceId: string, invoiceNumber: string) => {
       setError(null);
-      open({ key: invoiceId, source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
+      open({ key: invoiceId, contentType: 'application/pdf', source: { getUrl: () => getInvoiceDownloadUrl(invoiceId) }, title: invoiceNumber });
     },
     [open],
   );

@@ -319,7 +319,7 @@ describe('Uploads Module & BR-16 Privacy Test Contract', () => {
       return webp;
     }
 
-    it('BR-248: a whole WebP profile photo larger than 64 KiB PUT in one request is stored (201)', async () => {
+    it('BR-259: a whole WebP profile photo larger than 64 KiB PUT in one request is stored (201)', async () => {
       const webp = await largeWebp();
       const storageKey = `profile_photo/br248-route-${Date.now()}.webp`;
       const res = await request(app).put(`/v1/uploads/mock/${storageKey}`).set('Content-Type', 'image/webp').send(webp);
@@ -332,7 +332,7 @@ describe('Uploads Module & BR-16 Privacy Test Contract', () => {
       }
     });
 
-    it('BR-248: a truncated image (e.g. only the first 64 KiB chunk of a WebP) is a 422 the client can explain, never a 500', async () => {
+    it('BR-259: a truncated image (e.g. only the first 64 KiB chunk of a WebP) is a 422 the client can explain, never a 500', async () => {
       // The reported phone bug: the app PUT the photo in 64 KiB pieces to this whole-object target,
       // so the first PUT carried a valid WebP header and a cut-off body; sharp threw while decoding
       // and the route answered 500 INTERNAL.

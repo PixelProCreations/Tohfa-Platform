@@ -47,7 +47,7 @@ export type ProductIdParam = z.infer<typeof productIdParam>;
  * Strict allow-list per OpenAPI spec (BR-16): the original 10 fields plus the BR-181 display
  * metadata. `unit` stays 'kg' (the ordering unit); the sales-unit label is packSize + packUnit.
  */
-/** BR-250: IN_STOCK = effective ONLINE stock; RESTOCKING_SOON = an active admin crop with none. */
+/** BR-261: IN_STOCK = effective ONLINE stock; RESTOCKING_SOON = an active admin crop with none. */
 export const productAvailabilityEnum = z.enum(['IN_STOCK', 'RESTOCKING_SOON']);
 export type ProductAvailability = z.infer<typeof productAvailabilityEnum>;
 
@@ -56,7 +56,7 @@ export const productSchema = z
     id: z.string().uuid(),
     name: z.string(),
     categoryId: z.string().uuid(),
-    // BR-250: null only for RESTOCKING_SOON (no stock, so no grade and no price to quote).
+    // BR-261: null only for RESTOCKING_SOON (no stock, so no grade and no price to quote).
     grade: productGradeEnum.nullable(),
     pricePerKg: z.string().nullable(),
     availability: productAvailabilityEnum,
