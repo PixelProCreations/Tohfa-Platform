@@ -8,7 +8,15 @@ export type MarketModalMode =
   | 'confirm_close'
   | 'confirm_open'
   | 'success_closed'
-  | 'success_opened';
+  | 'success_opened'
+  | 'success_scheduled';
+
+export interface MarketScheduleSavedEvent {
+  type: 'open' | 'close';
+  date: string;
+  time: string;
+  repeat: string;
+}
 
 @Component({
   selector: 'tohfa-market-control-modal',
@@ -26,7 +34,6 @@ export type MarketModalMode =
         box-sizing: border-box;
       }
 
-      /* Modal Backdrop */
       .modal-backdrop {
         position: fixed;
         inset: 0;
@@ -45,7 +52,6 @@ export type MarketModalMode =
         to { opacity: 1; }
       }
 
-      /* Modal Window */
       .modal-dialog {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
@@ -71,7 +77,6 @@ export type MarketModalMode =
         }
       }
 
-      /* Modal Header */
       .modal-header {
         display: flex;
         align-items: flex-start;
@@ -112,18 +117,46 @@ export type MarketModalMode =
         color: var(--tohfa-ink, #1D2420);
       }
 
-      /* Modal Body */
       .modal-body {
-        padding: 20px 24px;
+        padding: 18px 24px 20px;
         overflow-y: auto;
       }
 
-      /* Form Controls */
+      .mode-switch-bar {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 6px;
+        padding: 4px;
+        border-radius: 10px;
+        background: var(--tohfa-page, #F7F5EE);
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        margin-bottom: 16px;
+      }
+
+      .mode-switch-btn {
+        border: none;
+        border-radius: 7px;
+        padding: 8px 10px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--tohfa-slate, #5C6B63);
+        background: transparent;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .mode-switch-btn.active {
+        background: #ffffff;
+        color: var(--tohfa-brown, #8A4E15);
+        box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+      }
+
       .grid-2-col {
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 14px;
-        margin-bottom: 18px;
+        margin-bottom: 16px;
       }
 
       .form-group {
@@ -173,12 +206,11 @@ export type MarketModalMode =
         pointer-events: none;
       }
 
-      /* Repeat Tabs */
       .repeat-tabs-row {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
         gap: 8px;
-        margin-bottom: 18px;
+        margin-bottom: 16px;
       }
 
       .repeat-tab {
@@ -187,6 +219,7 @@ export type MarketModalMode =
         padding: 10px 6px;
         background: #ffffff;
         text-align: center;
+        font-family: inherit;
         font-size: 12.5px;
         font-weight: 600;
         color: var(--tohfa-ink, #1D2420);
@@ -195,7 +228,7 @@ export type MarketModalMode =
       }
 
       .repeat-tab:hover {
-        border-color: rgba(228, 137, 50, 0.4);
+        border-color: rgba(228, 137, 50, 0.45);
       }
 
       .repeat-tab.active {
@@ -205,13 +238,11 @@ export type MarketModalMode =
         font-weight: 700;
       }
 
-      /* Summary Box */
       .summary-card {
         background: var(--tohfa-page, #F7F5EE);
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: 12px;
-        padding: 16px 18px;
-        margin-bottom: 6px;
+        padding: 15px 18px;
       }
 
       .summary-head {
@@ -220,7 +251,7 @@ export type MarketModalMode =
         text-transform: uppercase;
         letter-spacing: 0.5px;
         color: var(--tohfa-slate, #5C6B63);
-        margin: 0 0 12px;
+        margin: 0 0 11px;
       }
 
       .summary-row {
@@ -245,7 +276,13 @@ export type MarketModalMode =
         font-weight: 700;
       }
 
-      /* Confirmation Modal Elements */
+      .validation-msg {
+        margin-top: 10px;
+        font-size: 12px;
+        font-weight: 600;
+        color: var(--tohfa-err, #9C2525);
+      }
+
       .center-badge-wrap {
         display: flex;
         justify-content: center;
@@ -292,7 +329,6 @@ export type MarketModalMode =
         margin: 0 0 18px;
       }
 
-      /* Status Strip */
       .status-strip-box {
         background: var(--tohfa-amber-tint, #FBEEDE);
         border: 1px solid rgba(228, 137, 50, 0.2);
@@ -301,7 +337,7 @@ export type MarketModalMode =
         display: grid;
         grid-template-columns: 1fr 1fr;
         gap: 12px;
-        margin-bottom: 18px;
+        margin-bottom: 16px;
       }
 
       .strip-item {
@@ -372,7 +408,6 @@ export type MarketModalMode =
         margin-top: 4px;
       }
 
-      /* Success Status Strip */
       .success-strip {
         border: 1px solid var(--tohfa-border, #E4E0D3);
         border-radius: 10px;
@@ -381,7 +416,7 @@ export type MarketModalMode =
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 24px;
+        margin-bottom: 18px;
       }
 
       .success-strip-left {
@@ -393,7 +428,6 @@ export type MarketModalMode =
         color: var(--tohfa-ink, #1D2420);
       }
 
-      /* Footer */
       .modal-footer {
         padding: 16px 24px;
         border-top: 1px solid var(--tohfa-border, #E4E0D3);
@@ -422,7 +456,7 @@ export type MarketModalMode =
       }
 
       .btn-amber {
-        flex: 1.5;
+        flex: 1.35;
         border: none;
         background: var(--tohfa-amber, #E48932);
         color: #ffffff;
@@ -454,12 +488,20 @@ export type MarketModalMode =
     <div class="modal-backdrop" (click)="onBackdropClick($event)">
       <div class="modal-dialog" (click)="$event.stopPropagation()">
 
-        <!-- ================= CASE 1: SCHEDULE MARKET OPEN ================= -->
-        <ng-container *ngIf="currentMode() === 'schedule_open'">
+        <!-- ================= SCHEDULE MARKET OPEN / CLOSE (SA-Market-Control-S01 / S02) ================= -->
+        @if (currentMode() === 'schedule_open' || currentMode() === 'schedule_close') {
           <div class="modal-header">
             <div>
-              <h2 class="modal-title">Schedule Market Open</h2>
-              <p class="modal-sub">Set a date and time to automatically open the market for customers.</p>
+              <h2 class="modal-title">
+                {{ isCloseSchedule() ? 'Schedule Market Close' : 'Schedule Market Open' }}
+              </h2>
+              <p class="modal-sub">
+                {{
+                  isCloseSchedule()
+                    ? 'Set a date and time to automatically close the market for customers.'
+                    : 'Set a date and time to automatically open the market for customers.'
+                }}
+              </p>
             </div>
             <button class="close-btn" type="button" (click)="closeModal()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -470,15 +512,36 @@ export type MarketModalMode =
           </div>
 
           <div class="modal-body">
+            <div class="mode-switch-bar">
+              <button
+                type="button"
+                class="mode-switch-btn"
+                [class.active]="currentMode() === 'schedule_open'"
+                (click)="switchScheduleMode('schedule_open')"
+              >
+                Schedule Open
+              </button>
+              <button
+                type="button"
+                class="mode-switch-btn"
+                [class.active]="currentMode() === 'schedule_close'"
+                (click)="switchScheduleMode('schedule_close')"
+              >
+                Schedule Close
+              </button>
+            </div>
+
             <div class="grid-2-col">
               <div class="form-group">
-                <label class="form-label">Opening Date <span class="req">*</span></label>
+                <label class="form-label">
+                  {{ isCloseSchedule() ? 'Closing Date' : 'Opening Date' }} <span class="req">*</span>
+                </label>
                 <div class="input-with-icon">
                   <input
                     type="text"
                     class="text-input"
-                    [ngModel]="openDate()"
-                    (ngModelChange)="openDate.set($event)"
+                    [ngModel]="activeDate()"
+                    (ngModelChange)="setActiveDate($event)"
                   />
                   <svg class="input-icon-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
@@ -490,13 +553,15 @@ export type MarketModalMode =
               </div>
 
               <div class="form-group">
-                <label class="form-label">Opening Time <span class="req">*</span></label>
+                <label class="form-label">
+                  {{ isCloseSchedule() ? 'Closing Time' : 'Opening Time' }} <span class="req">*</span>
+                </label>
                 <div class="input-with-icon">
                   <input
                     type="text"
                     class="text-input"
-                    [ngModel]="openTime()"
-                    (ngModelChange)="openTime.set($event)"
+                    [ngModel]="activeTime()"
+                    (ngModelChange)="setActiveTime($event)"
                   />
                   <svg class="input-icon-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <circle cx="12" cy="12" r="10"></circle>
@@ -506,17 +571,19 @@ export type MarketModalMode =
               </div>
             </div>
 
-            <div class="form-group" style="margin-bottom: 18px;">
+            <div class="form-group">
               <label class="form-label">Repeat Option</label>
               <div class="repeat-tabs-row">
-                <div
-                  class="repeat-tab"
-                  *ngFor="let opt of repeatOptions"
-                  [class.active]="repeatOpen() === opt"
-                  (click)="repeatOpen.set(opt)"
-                >
-                  {{ opt }}
-                </div>
+                @for (opt of repeatOptions; track opt) {
+                  <button
+                    type="button"
+                    class="repeat-tab"
+                    [class.active]="activeRepeat() === opt"
+                    (click)="setActiveRepeat(opt)"
+                  >
+                    {{ opt }}
+                  </button>
+                }
               </div>
             </div>
 
@@ -524,125 +591,38 @@ export type MarketModalMode =
               <div class="summary-head">SCHEDULE SUMMARY</div>
               <div class="summary-row">
                 <span class="summary-label">Action</span>
-                <span class="summary-val">Open Market</span>
+                <span class="summary-val">{{ isCloseSchedule() ? 'Close Market' : 'Open Market' }}</span>
               </div>
               <div class="summary-row">
                 <span class="summary-label">Date</span>
-                <span class="summary-val">{{ openDate() }}</span>
+                <span class="summary-val">{{ activeDate() }}</span>
               </div>
               <div class="summary-row">
                 <span class="summary-label">Time</span>
-                <span class="summary-val">{{ openTime() }}</span>
+                <span class="summary-val">{{ activeTime() }}</span>
               </div>
               <div class="summary-row">
                 <span class="summary-label">Repeat</span>
-                <span class="summary-val">{{ repeatOpen() }}</span>
+                <span class="summary-val">{{ activeRepeat() }}</span>
               </div>
             </div>
+
+            @if (formError()) {
+              <div class="validation-msg">{{ formError() }}</div>
+            }
           </div>
 
           <div class="modal-footer">
             <button class="btn-cancel" type="button" (click)="closeModal()">Cancel</button>
-            <button class="btn-amber" type="button" (click)="applyScheduleOpen()">Schedule Open</button>
-          </div>
-        </ng-container>
-
-        <!-- ================= CASE 2: SCHEDULE MARKET CLOSE ================= -->
-        <ng-container *ngIf="currentMode() === 'schedule_close'">
-          <div class="modal-header">
-            <div>
-              <h2 class="modal-title">Schedule Market Close</h2>
-              <p class="modal-sub">Set a date and time to automatically close the market for customers.</p>
-            </div>
-            <button class="close-btn" type="button" (click)="closeModal()">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" x2="6" y1="6" y2="18"></line>
-                <line x1="6" x2="18" y1="6" y2="18"></line>
-              </svg>
+            <button class="btn-amber" type="button" (click)="applySchedule()">
+              {{ isCloseSchedule() ? 'Schedule Close' : 'Schedule Open' }}
             </button>
           </div>
+        }
 
-          <div class="modal-body">
-            <div class="grid-2-col">
-              <div class="form-group">
-                <label class="form-label">Closing Date <span class="req">*</span></label>
-                <div class="input-with-icon">
-                  <input
-                    type="text"
-                    class="text-input"
-                    [ngModel]="closeDate()"
-                    (ngModelChange)="closeDate.set($event)"
-                  />
-                  <svg class="input-icon-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
-                    <line x1="16" x2="16" y1="2" y2="6"></line>
-                    <line x1="8" x2="8" y1="2" y2="6"></line>
-                    <line x1="3" x2="21" y1="10" y2="10"></line>
-                  </svg>
-                </div>
-              </div>
-
-              <div class="form-group">
-                <label class="form-label">Closing Time <span class="req">*</span></label>
-                <div class="input-with-icon">
-                  <input
-                    type="text"
-                    class="text-input"
-                    [ngModel]="closeTime()"
-                    (ngModelChange)="closeTime.set($event)"
-                  />
-                  <svg class="input-icon-right" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <circle cx="12" cy="12" r="10"></circle>
-                    <polyline points="12 6 12 12 16 14"></polyline>
-                  </svg>
-                </div>
-              </div>
-            </div>
-
-            <div class="form-group" style="margin-bottom: 18px;">
-              <label class="form-label">Repeat Option</label>
-              <div class="repeat-tabs-row">
-                <div
-                  class="repeat-tab"
-                  *ngFor="let opt of repeatOptions"
-                  [class.active]="repeatClose() === opt"
-                  (click)="repeatClose.set(opt)"
-                >
-                  {{ opt }}
-                </div>
-              </div>
-            </div>
-
-            <div class="summary-card">
-              <div class="summary-head">SCHEDULE SUMMARY</div>
-              <div class="summary-row">
-                <span class="summary-label">Action</span>
-                <span class="summary-val">Close Market</span>
-              </div>
-              <div class="summary-row">
-                <span class="summary-label">Date</span>
-                <span class="summary-val">{{ closeDate() }}</span>
-              </div>
-              <div class="summary-row">
-                <span class="summary-label">Time</span>
-                <span class="summary-val">{{ closeTime() }}</span>
-              </div>
-              <div class="summary-row">
-                <span class="summary-label">Repeat</span>
-                <span class="summary-val">{{ repeatClose() }}</span>
-              </div>
-            </div>
-          </div>
-
-          <div class="modal-footer">
-            <button class="btn-cancel" type="button" (click)="closeModal()">Cancel</button>
-            <button class="btn-amber" type="button" (click)="applyScheduleClose()">Schedule Close</button>
-          </div>
-        </ng-container>
-
-        <!-- ================= CASE 3: CLOSE MARKET CONFIRMATION ================= -->
-        <ng-container *ngIf="currentMode() === 'confirm_close'">
-          <div style="padding: 24px 24px 0; text-align: right;">
+        <!-- ================= CONFIRM CLOSE MARKET ================= -->
+        @if (currentMode() === 'confirm_close') {
+          <div style="padding: 20px 24px 0; text-align: right;">
             <button class="close-btn" type="button" style="margin-left: auto;" (click)="closeModal()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="18" x2="6" y1="6" y2="18"></line>
@@ -699,65 +679,26 @@ export type MarketModalMode =
                 class="text-area"
                 placeholder="Enter reason for closing the market..."
                 [ngModel]="closeReason()"
-                (ngModelChange)="closeReason.set($event)"
+                (ngModelChange)="closeReason.set($event); formError.set(null)"
                 maxlength="250"
               ></textarea>
               <div class="char-count">{{ closeReason().length }} / 250</div>
             </div>
+
+            @if (formError()) {
+              <div class="validation-msg">{{ formError() }}</div>
+            }
           </div>
 
           <div class="modal-footer">
             <button class="btn-cancel" type="button" (click)="closeModal()">Cancel</button>
             <button class="btn-amber" type="button" (click)="executeCloseMarket()">Confirm Close Market</button>
           </div>
-        </ng-container>
+        }
 
-        <!-- ================= CASE 4: MARKET CLOSED SUCCESS POPUP ================= -->
-        <ng-container *ngIf="currentMode() === 'success_closed'">
-          <div style="padding: 24px 24px 0; text-align: right;">
-            <button class="close-btn" type="button" style="margin-left: auto;" (click)="closeModal()">
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <line x1="18" x2="6" y1="6" y2="18"></line>
-                <line x1="6" x2="18" y1="6" y2="18"></line>
-              </svg>
-            </button>
-          </div>
-
-          <div class="modal-body" style="padding-top: 0;">
-            <div class="center-badge-wrap">
-              <div class="badge-circle red">
-                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-                  <polyline points="20 6 9 17 4 12"></polyline>
-                </svg>
-              </div>
-            </div>
-
-            <h2 class="center-title">Market Closed Successfully!</h2>
-            <p class="center-desc">The market has been closed. Customers can no longer place new orders.</p>
-
-            <div class="success-strip">
-              <div class="success-strip-left">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
-                  <line x1="16" x2="16" y1="2" y2="6"></line>
-                  <line x1="8" x2="8" y1="2" y2="6"></line>
-                  <line x1="3" x2="21" y1="10" y2="10"></line>
-                </svg>
-                <span>Market Status</span>
-              </div>
-              <span class="strip-val err">
-                <span class="dot-pill red"></span>
-                Market is Closed
-              </span>
-            </div>
-
-            <button class="btn-amber btn-full" type="button" (click)="closeModal()">OK</button>
-          </div>
-        </ng-container>
-
-        <!-- ================= CASE 5: MARKET OPENED SUCCESS POPUP ================= -->
-        <ng-container *ngIf="currentMode() === 'success_opened'">
-          <div style="padding: 24px 24px 0; text-align: right;">
+        <!-- ================= CONFIRM OPEN MARKET ================= -->
+        @if (currentMode() === 'confirm_open') {
+          <div style="padding: 20px 24px 0; text-align: right;">
             <button class="close-btn" type="button" style="margin-left: auto;" (click)="closeModal()">
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="18" x2="6" y1="6" y2="18"></line>
@@ -769,34 +710,116 @@ export type MarketModalMode =
           <div class="modal-body" style="padding-top: 0;">
             <div class="center-badge-wrap">
               <div class="badge-circle green">
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="5 3 19 12 5 21 5 3"></polygon>
+                </svg>
+              </div>
+            </div>
+
+            <h2 class="center-title">Open Market — Confirmation</h2>
+            <p class="center-desc">
+              Are you sure you want to reopen the market now?<br />
+              Customers will immediately be able to browse and place orders.
+            </p>
+
+            <div class="status-strip-box">
+              <div class="strip-item">
+                <svg class="strip-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                </svg>
+                <div class="strip-col">
+                  <span class="strip-lbl">Current Status</span>
+                  <span class="strip-val err">
+                    <span class="dot-pill red"></span>
+                    Market is Closed
+                  </span>
+                </div>
+              </div>
+
+              <div class="strip-item">
+                <svg class="strip-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <div class="strip-col">
+                  <span class="strip-lbl">Action</span>
+                  <span class="strip-val ok">Open Market (Immediately)</span>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="modal-footer">
+            <button class="btn-cancel" type="button" (click)="closeModal()">Cancel</button>
+            <button class="btn-amber" type="button" (click)="executeOpenMarket()">Confirm Open Market</button>
+          </div>
+        }
+
+        <!-- ================= MARKET CLOSED / OPENED / SCHEDULED SUCCESS ================= -->
+        @if (currentMode() === 'success_closed' || currentMode() === 'success_opened' || currentMode() === 'success_scheduled') {
+          <div style="padding: 20px 24px 0; text-align: right;">
+            <button class="close-btn" type="button" style="margin-left: auto;" (click)="closeModal()">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="18" x2="6" y1="6" y2="18"></line>
+                <line x1="6" x2="18" y1="6" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+
+          <div class="modal-body" style="padding-top: 0;">
+            <div class="center-badge-wrap">
+              <div
+                class="badge-circle"
+                [class.red]="currentMode() === 'success_closed'"
+                [class.green]="currentMode() === 'success_opened'"
+                [class.amber]="currentMode() === 'success_scheduled'"
+              >
                 <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
                   <polyline points="20 6 9 17 4 12"></polyline>
                 </svg>
               </div>
             </div>
 
-            <h2 class="center-title">Market Opened Successfully!</h2>
-            <p class="center-desc">The market is now open. Customers can place new orders.</p>
+            <h2 class="center-title">{{ successTitle() }}</h2>
+            <p class="center-desc">{{ successDescription() }}</p>
 
-            <div class="success-strip">
-              <div class="success-strip-left">
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
-                  <line x1="16" x2="16" y1="2" y2="6"></line>
-                  <line x1="8" x2="8" y1="2" y2="6"></line>
-                  <line x1="3" x2="21" y1="10" y2="10"></line>
-                </svg>
-                <span>Market Status</span>
+            @if (currentMode() === 'success_scheduled' && lastScheduled(); as sch) {
+              <div class="summary-card" style="margin-bottom: 18px;">
+                <div class="summary-head">CONFIRMED SCHEDULE</div>
+                <div class="summary-row">
+                  <span class="summary-label">Action</span>
+                  <span class="summary-val">{{ sch.type === 'close' ? 'Close Market' : 'Open Market' }}</span>
+                </div>
+                <div class="summary-row">
+                  <span class="summary-label">Date &amp; Time</span>
+                  <span class="summary-val">{{ sch.date }} · {{ sch.time }}</span>
+                </div>
+                <div class="summary-row">
+                  <span class="summary-label">Repeat</span>
+                  <span class="summary-val">{{ sch.repeat }}</span>
+                </div>
               </div>
-              <span class="strip-val ok">
-                <span class="dot-pill green"></span>
-                Market is Open
-              </span>
-            </div>
+            } @else {
+              <div class="success-strip">
+                <div class="success-strip-left">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
+                    <line x1="16" x2="16" y1="2" y2="6"></line>
+                    <line x1="8" x2="8" y1="2" y2="6"></line>
+                    <line x1="3" x2="21" y1="10" y2="10"></line>
+                  </svg>
+                  <span>Market Status</span>
+                </div>
+                <span class="strip-val" [class.err]="currentMode() === 'success_closed'" [class.ok]="currentMode() === 'success_opened'">
+                  <span class="dot-pill" [class.red]="currentMode() === 'success_closed'" [class.green]="currentMode() === 'success_opened'"></span>
+                  {{ currentMode() === 'success_closed' ? 'Market is Closed' : 'Market is Open' }}
+                </span>
+              </div>
+            }
 
             <button class="btn-amber btn-full" type="button" (click)="closeModal()">OK</button>
           </div>
-        </ng-container>
+        }
 
       </div>
     </div>
@@ -804,27 +827,83 @@ export type MarketModalMode =
 })
 export class MarketControlModalComponent {
   @Input() set mode(val: MarketModalMode) {
+    this.formError.set(null);
     this.currentMode.set(val);
   }
   @Output() close = new EventEmitter<void>();
   @Output() marketStatusChanged = new EventEmitter<boolean>();
+  @Output() scheduleSaved = new EventEmitter<MarketScheduleSavedEvent>();
 
-  readonly currentMode = signal<MarketModalMode>('schedule_open');
+  readonly currentMode = signal<MarketModalMode>('schedule_close');
+  readonly formError = signal<string | null>(null);
+  readonly lastScheduled = signal<MarketScheduleSavedEvent | null>(null);
 
-  // Schedule Open Form
-  readonly openDate = signal('Nov 19, 2026');
+  readonly openDate = signal('Nov 18, 2026');
   readonly openTime = signal('6:00 AM');
-  readonly repeatOpen = signal('One Time');
+  readonly repeatOpen = signal('Daily');
 
-  // Schedule Close Form
   readonly closeDate = signal('Nov 19, 2026');
   readonly closeTime = signal('9:00 PM');
   readonly repeatClose = signal('Daily');
 
   readonly repeatOptions = ['One Time', 'Daily', 'Weekly', 'Monthly'];
-
-  // Confirmation Form
   readonly closeReason = signal('');
+
+  isCloseSchedule(): boolean {
+    return this.currentMode() === 'schedule_close';
+  }
+
+  activeDate(): string {
+    return this.isCloseSchedule() ? this.closeDate() : this.openDate();
+  }
+
+  setActiveDate(val: string): void {
+    this.formError.set(null);
+    if (this.isCloseSchedule()) this.closeDate.set(val);
+    else this.openDate.set(val);
+  }
+
+  activeTime(): string {
+    return this.isCloseSchedule() ? this.closeTime() : this.openTime();
+  }
+
+  setActiveTime(val: string): void {
+    this.formError.set(null);
+    if (this.isCloseSchedule()) this.closeTime.set(val);
+    else this.openTime.set(val);
+  }
+
+  activeRepeat(): string {
+    return this.isCloseSchedule() ? this.repeatClose() : this.repeatOpen();
+  }
+
+  setActiveRepeat(opt: string): void {
+    if (this.isCloseSchedule()) this.repeatClose.set(opt);
+    else this.repeatOpen.set(opt);
+  }
+
+  switchScheduleMode(mode: 'schedule_open' | 'schedule_close'): void {
+    this.formError.set(null);
+    this.currentMode.set(mode);
+  }
+
+  successTitle(): string {
+    const mode = this.currentMode();
+    if (mode === 'success_closed') return 'Market Closed Successfully!';
+    if (mode === 'success_opened') return 'Market Opened Successfully!';
+    const sch = this.lastScheduled();
+    return sch?.type === 'close' ? 'Market Close Scheduled!' : 'Market Open Scheduled!';
+  }
+
+  successDescription(): string {
+    const mode = this.currentMode();
+    if (mode === 'success_closed') return 'The market has been closed. Customers can no longer place new orders.';
+    if (mode === 'success_opened') return 'The market is now open. Customers can place new orders.';
+    const sch = this.lastScheduled();
+    return sch?.type === 'close'
+      ? 'Your automatic market close schedule has been saved.'
+      : 'Your automatic market open schedule has been saved.';
+  }
 
   onBackdropClick(event: MouseEvent): void {
     if (event.target === event.currentTarget) {
@@ -836,17 +915,30 @@ export class MarketControlModalComponent {
     this.close.emit();
   }
 
-  applyScheduleOpen(): void {
-    this.marketStatusChanged.emit(true);
-    this.currentMode.set('success_opened');
-  }
-
-  applyScheduleClose(): void {
-    this.marketStatusChanged.emit(false);
-    this.currentMode.set('success_closed');
+  applySchedule(): void {
+    const date = this.activeDate().trim();
+    const time = this.activeTime().trim();
+    if (!date || !time) {
+      this.formError.set('Please enter both a date and time.');
+      return;
+    }
+    const payload: MarketScheduleSavedEvent = {
+      type: this.isCloseSchedule() ? 'close' : 'open',
+      date,
+      time,
+      repeat: this.activeRepeat(),
+    };
+    this.lastScheduled.set(payload);
+    this.scheduleSaved.emit(payload);
+    this.currentMode.set('success_scheduled');
   }
 
   executeCloseMarket(): void {
+    if (!this.closeReason().trim()) {
+      this.formError.set('Please enter a reason before closing the market.');
+      return;
+    }
+    this.closeReason.set('');
     this.marketStatusChanged.emit(false);
     this.currentMode.set('success_closed');
   }

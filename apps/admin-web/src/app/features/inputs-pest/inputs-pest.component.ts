@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 
@@ -996,6 +996,13 @@ export class InputsPestComponent implements OnInit {
   // Navigation helpers
   navigateTo(view: InputsPestView, inputId?: string, incidentId?: string): void {
     this.currentView.set(view);
+    if (view === 'dashboard') {
+      void this.router.navigate([], {
+        relativeTo: this.route,
+        queryParams: {},
+      });
+      return;
+    }
     const queryParams: Record<string, string> = { view };
     if (inputId) {
       queryParams['inputId'] = inputId;
@@ -1003,10 +1010,9 @@ export class InputsPestComponent implements OnInit {
     if (incidentId) {
       queryParams['incidentId'] = incidentId;
     }
-    this.router.navigate([], {
+    void this.router.navigate([], {
       relativeTo: this.route,
       queryParams,
-      queryParamsHandling: 'merge',
     });
   }
 
@@ -1257,7 +1263,7 @@ export class InputsPestComponent implements OnInit {
     const newGuide: TreatmentGuideItem = {
       id: `GD-0${this.treatmentGuides.length + 1}`,
       title: this.newGuideForm.title,
-      guideType: (this.newGuideForm.guideType as any) || 'Input Application',
+      guideType: (this.newGuideForm.guideType as TreatmentGuideItem['guideType']) || 'Input Application',
       linkedInputPest: this.newGuideForm.linkedInput || this.newGuideForm.linkedPest || 'General Input',
       applicableCrops: this.newGuideForm.applicableCrops || 'All Crops',
       version: 'v1',

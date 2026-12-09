@@ -12,15 +12,6 @@ export type ApprovalViewMode =
   | 'settled'
   | 'settlement_full';
 
-interface TimelineStep {
-  title: string;
-  desc: string;
-  time?: string;
-  badge: string;
-  badgeType: 'submitted' | 'reviewed' | 'escalated' | 'approved' | 'processed' | 'settled' | 'in_progress';
-  status: 'done' | 'current' | 'warn' | 'pending';
-}
-
 @Component({
   selector: 'tohfa-approval-payout-detail',
   standalone: true,
@@ -1170,126 +1161,531 @@ interface TimelineStep {
         background: var(--tohfa-amber, #E48932);
         color: #ffffff;
       }
+
+      /* Screen 2 Request Details Exact UI (SA-M2-S19b) */
+      .detail-hero-banner {
+        display: grid;
+        grid-template-columns: 1.8fr 1fr 1fr 1fr;
+        align-items: center;
+        background: #FCF4EA;
+        border: 1px solid #F0DFC8;
+        border-radius: 14px;
+        padding: 16px 22px;
+        margin-bottom: 18px;
+      }
+
+      .hero-title-block {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        padding-right: 18px;
+      }
+
+      .hero-icon-box {
+        width: 42px;
+        height: 42px;
+        border-radius: 11px;
+        background: #F6E4CE;
+        color: #9C5A1E;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .hero-title {
+        font-size: 16px;
+        font-weight: 800;
+        color: var(--tohfa-ink, #1D2420);
+        margin: 0 0 2px;
+      }
+
+      .hero-sub {
+        font-size: 11.5px;
+        color: var(--tohfa-slate, #5C6B63);
+        margin: 0;
+        font-weight: 500;
+      }
+
+      .hero-stat-col {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        border-left: 1px solid #EBDAC3;
+        padding: 2px 14px;
+      }
+
+      .hero-stat-label {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--tohfa-slate, #5C6B63);
+      }
+
+      .hero-stat-value-red {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #B3261E;
+      }
+
+      .hero-stat-value-amber {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        font-size: 12px;
+        font-weight: 700;
+        color: #C98A02;
+      }
+
+      .hero-waiting-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        background: #FFF9EB;
+        border: 1px solid #EAD4A6;
+        border-radius: 8px;
+        padding: 4px 10px;
+        font-size: 11.5px;
+        font-weight: 700;
+        color: #9C6B14;
+      }
+
+      .kv-list {
+        display: flex;
+        flex-direction: column;
+      }
+
+      .kv-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        padding: 11px 0;
+        border-bottom: 1px solid #F3F0E7;
+        font-size: 12px;
+      }
+
+      .kv-row:first-child {
+        padding-top: 2px;
+      }
+
+      .kv-row:last-child {
+        border-bottom: none;
+        padding-bottom: 2px;
+      }
+
+      .kv-key {
+        color: var(--tohfa-slate, #5C6B63);
+        font-weight: 500;
+      }
+
+      .kv-val {
+        color: var(--tohfa-ink, #1D2420);
+        font-weight: 700;
+        text-align: right;
+      }
+
+      .kv-val-orange {
+        color: var(--tohfa-amber, #E48932);
+        font-weight: 800;
+        text-align: right;
+      }
+
+      .justification-box-warm {
+        background: #FCF4EA;
+        border: 1px solid #F0DFC8;
+        border-radius: 10px;
+        padding: 14px 16px;
+        font-size: 11.5px;
+        line-height: 1.65;
+        color: #6B5642;
+      }
+
+      .doc-row-white {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 12px 14px;
+        background: #FFFFFF;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 10px;
+      }
+
+      .timeline-dot-check {
+        position: absolute;
+        left: -21px;
+        top: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #E6F5ED;
+        color: #1E8E5A;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 9px;
+        font-weight: 800;
+      }
+
+      .timeline-dot-amber {
+        position: absolute;
+        left: -21px;
+        top: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: #FBEEDE;
+        border: 1px solid #F3D1A7;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+
+      .amber-inner-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: var(--tohfa-amber, #E48932);
+      }
+
+      .timeline-right-meta {
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 4px;
+        flex-shrink: 0;
+      }
+
+      @media (max-width: 960px) {
+        .detail-hero-banner {
+          grid-template-columns: 1fr 1fr;
+          gap: 12px;
+        }
+        .hero-stat-col {
+          border-left: none;
+          align-items: flex-start;
+          padding-left: 0;
+        }
+      }
     `,
   ],
   template: `
-    <!-- Quick Stage Navigation Strip for seamless testing & transition -->
-    <div class="stage-nav-bar">
-      <div class="stage-nav-inner">
-        <span class="stage-nav-title">Workflow Stage:</span>
-        <div class="stage-pills-row">
-          <button type="button" class="stage-pill-btn" [class.active]="currentView() === 'details'" (click)="currentView.set('details')">
-            <span class="pill-dot">1</span>
-            <span>Request Details</span>
-          </button>
-          <button type="button" class="stage-pill-btn" [class.active]="currentView() === 'review'" (click)="currentView.set('review')">
-            <span class="pill-dot">2</span>
-            <span>Review Decision</span>
-          </button>
-          <button type="button" class="stage-pill-btn" [class.active]="currentView() === 'approved_detail'" (click)="currentView.set('approved_detail')">
-            <span class="pill-dot">3</span>
-            <span>Approved</span>
-          </button>
-          <button type="button" class="stage-pill-btn" [class.active]="currentView() === 'processing'" (click)="currentView.set('processing')">
-            <span class="pill-dot">4</span>
-            <span>Finance Processing</span>
-          </button>
-          <button type="button" class="stage-pill-btn" [class.active]="currentView() === 'paid_awaiting'" (click)="currentView.set('paid_awaiting')">
-            <span class="pill-dot">5</span>
-            <span>Paid (Awaiting)</span>
-          </button>
-          <button type="button" class="stage-pill-btn" [class.active]="currentView() === 'settled'" (click)="currentView.set('settled')">
-            <span class="pill-dot">6</span>
-            <span>Settled Summary</span>
-          </button>
-          <button type="button" class="stage-pill-btn" [class.active]="currentView() === 'settlement_full'" (click)="currentView.set('settlement_full')">
-            <span class="pill-dot">7</span>
-            <span>Payout Settled Details</span>
-          </button>
-        </div>
-      </div>
-      <button type="button" class="btn-pdf-quick" (click)="openDoc('Bank_Transfer_Confirmation.pdf')">
-        <span>📄 View Bank PDF</span>
-      </button>
-    </div>
-
     <!-- ========================================================================= -->
-    <!-- SCREEN 2: FARMER PAYOUT REQUEST DETAILS                                   -->
+    <!-- SCREEN 2: FARMER PAYOUT REQUEST DETAILS (SA-M2-S19b)                      -->
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'details'">
-      <div class="top-card">
-        <div class="req-info-grid">
-          <div class="info-item"><span class="info-lbl">Farmer</span><span class="info-val">Ramesh Kumar</span></div>
-          <div class="info-item"><span class="info-lbl">Farmer ID</span><span class="info-val">FMR-00124</span></div>
-          <div class="info-item"><span class="info-lbl">Zone</span><span class="info-val">Coonoor</span></div>
-          <div class="info-item"><span class="info-lbl">Requested Payout</span><span class="info-val-orange">₹18,500</span></div>
-          <div class="info-item"><span class="info-lbl">Payout Purpose</span><span class="info-val">Produce procurement settlement</span></div>
-          <div class="info-item"><span class="info-lbl">Requested by</span><span class="info-val">TOHFA Admin</span></div>
-          <div class="info-item"><span class="info-lbl">Submitted On</span><span class="info-val">14 Oct 2026, 12:30 PM</span></div>
+      <!-- Warm Header Strip -->
+      <div class="detail-hero-banner">
+        <div class="hero-title-block">
+          <div class="hero-icon-box">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect width="20" height="12" x="2" y="6" rx="2"></rect>
+              <circle cx="12" cy="12" r="2"></circle>
+              <path d="M6 12h.01M18 12h.01"></path>
+            </svg>
+          </div>
+          <div>
+            <h2 class="hero-title">{{ detailRecord().bannerTitle }}</h2>
+            <p class="hero-sub">Request ID: {{ detailRecord().requestId }}</p>
+          </div>
+        </div>
+
+        <div class="hero-stat-col">
+          <span class="hero-stat-label">Status</span>
+          <span [class]="detailRecord().status === 'Escalated' ? 'hero-stat-value-red' : 'hero-stat-value-amber'">
+            • {{ detailRecord().status }}
+          </span>
+        </div>
+
+        <div class="hero-stat-col">
+          <span class="hero-stat-label">Priority</span>
+          <span [class]="detailRecord().priority === 'High' ? 'hero-stat-value-red' : 'hero-stat-value-amber'">
+            • {{ detailRecord().priority }}
+          </span>
+        </div>
+
+        <div class="hero-stat-col">
+          <span class="hero-stat-label">Waiting</span>
+          <span class="hero-waiting-pill">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="12" cy="12" r="10"></circle>
+              <polyline points="12 6 12 12 16 14"></polyline>
+            </svg>
+            {{ detailRecord().waiting }}
+          </span>
         </div>
       </div>
 
+      <!-- 2-Column Content Grid -->
       <div class="layout-2col">
+        <!-- Left Column -->
         <div class="col-stack">
+          <!-- Request Details -->
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Payout Breakdown</h3></div>
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="card-header-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="12" cy="7" r="4"></circle>
+                  </svg>
+                </span>
+                <h3 class="card-title">Request Details</h3>
+              </div>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">{{ detailRecord().subjectLabel }}</span>
+                <span class="kv-val">{{ detailRecord().subjectName }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">{{ detailRecord().subjectIdLabel }}</span>
+                <span class="kv-val">{{ detailRecord().subjectId }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Zone</span>
+                <span class="kv-val">{{ detailRecord().zone }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">{{ detailRecord().amountLabel }}</span>
+                <span class="kv-val-orange">{{ detailRecord().amountValue }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">{{ detailRecord().purposeLabel }}</span>
+                <span class="kv-val">{{ detailRecord().purpose }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Requested by</span>
+                <span class="kv-val">{{ detailRecord().requestedBy }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Submitted On</span>
+                <span class="kv-val">{{ detailRecord().submittedOn }}</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Payout Breakdown -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="card-header-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polygon points="12 2 2 7 12 12 22 7 12 2"></polygon>
+                    <polyline points="2 17 12 22 22 17"></polyline>
+                    <polyline points="2 12 12 17 22 12"></polyline>
+                  </svg>
+                </span>
+                <h3 class="card-title">{{ detailRecord().breakdownTitle }}</h3>
+              </div>
+            </div>
             <table class="payout-table">
-              <thead><tr><th>Description</th><th>Amount (₹)</th></tr></thead>
+              <thead>
+                <tr>
+                  <th>Description</th>
+                  <th>Amount (₹)</th>
+                </tr>
+              </thead>
               <tbody>
-                <tr><td>Produce amount</td><td>₹16,800</td></tr>
-                <tr><td>Quality adjustment</td><td>₹700</td></tr>
-                <tr><td>Previous balance (credit)</td><td>₹1,000</td></tr>
-                <tr class="total-row"><td>Total Requested Payout</td><td>₹18,500</td></tr>
+                <tr *ngFor="let item of detailRecord().breakdownRows">
+                  <td>{{ item.label }}</td>
+                  <td>{{ item.amount }}</td>
+                </tr>
+                <tr class="total-row">
+                  <td>{{ detailRecord().breakdownTotalLabel }}</td>
+                  <td>{{ detailRecord().amountValue }}</td>
+                </tr>
               </tbody>
             </table>
           </div>
 
+          <!-- Requester's Justification -->
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Requester's Justification</h3></div>
-            <div class="justification-box">
-              Payment for produce procurement from farmer Ramesh Kumar for the period 01 Oct 2026 - 10 Oct 2026. Quality verified and accepted by the procurement team. Requesting payout of ₹18,500 as per the attached statement.
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="card-header-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                  </svg>
+                </span>
+                <h3 class="card-title">Requester's Justification</h3>
+              </div>
+            </div>
+            <div class="justification-box-warm">
+              {{ detailRecord().justification }}
             </div>
           </div>
         </div>
 
+        <!-- Right Column -->
         <div class="col-stack">
+          <!-- Supporting Documents -->
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Supporting Documents (2)</h3></div>
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="card-header-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                  </svg>
+                </span>
+                <h3 class="card-title">Supporting Documents (2)</h3>
+              </div>
+            </div>
             <div class="doc-list">
-              <div class="doc-row">
-                <div class="doc-left"><p class="doc-name">Purchase_Statement_Oct.pdf</p><p class="doc-meta">2.4 MB | Uploaded on 14 Oct 2026, 12:10 PM</p></div>
+              <div class="doc-row-white">
+                <div class="doc-left">
+                  <div class="doc-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                      <polyline points="14 2 14 8 20 8"></polyline>
+                      <line x1="9" y1="15" x2="15" y2="15"></line>
+                    </svg>
+                  </div>
+                  <div>
+                    <p class="doc-name">Purchase_Statement_Oct.pdf</p>
+                    <p class="doc-meta">2.4 MB | Uploaded on 14 Oct 2026, 12:10 PM</p>
+                  </div>
+                </div>
                 <div class="doc-actions">
                   <button type="button" class="btn-doc-action" (click)="openDoc('Purchase_Statement_Oct.pdf')">View</button>
-                  <button type="button" class="btn-doc-action">Download</button>
+                  <button type="button" class="btn-doc-action" (click)="openDoc('Purchase_Statement_Oct.pdf')">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="7 10 12 15 17 10"></polyline>
+                      <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    <span>Download</span>
+                  </button>
                 </div>
               </div>
-              <div class="doc-row">
-                <div class="doc-left"><p class="doc-name">Quality_Verification.pdf</p><p class="doc-meta">1.8 MB | Uploaded on 14 Oct 2026, 12:12 PM</p></div>
+
+              <div class="doc-row-white">
+                <div class="doc-left">
+                  <div class="doc-icon">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                      <polyline points="14 2 14 8 20 8"></polyline>
+                      <line x1="9" y1="15" x2="15" y2="15"></line>
+                    </svg>
+                  </div>
+                  <div>
+                    <p class="doc-name">Quality_Verification.pdf</p>
+                    <p class="doc-meta">1.8 MB | Uploaded on 14 Oct 2026, 12:12 PM</p>
+                  </div>
+                </div>
                 <div class="doc-actions">
                   <button type="button" class="btn-doc-action" (click)="openDoc('Quality_Verification.pdf')">View</button>
-                  <button type="button" class="btn-doc-action">Download</button>
+                  <button type="button" class="btn-doc-action" (click)="openDoc('Quality_Verification.pdf')">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                      <polyline points="7 10 12 15 17 10"></polyline>
+                      <line x1="12" y1="15" x2="12" y2="3"></line>
+                    </svg>
+                    <span>Download</span>
+                  </button>
                 </div>
               </div>
             </div>
           </div>
 
+          <!-- Approval History -->
           <div class="card">
-            <div class="card-header"><h3 class="card-title">Approval History</h3></div>
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="card-header-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                  </svg>
+                </span>
+                <h3 class="card-title">Approval History</h3>
+              </div>
+            </div>
             <div class="timeline-wrap">
               <div class="timeline-step">
-                <div class="timeline-dot"><span class="green-dot"></span></div>
-                <div class="timeline-header-row"><span class="timeline-step-title">Submitted by TOHFA Admin</span><span class="timeline-time">14 Oct 2026, 12:30 PM</span></div>
-                <p class="timeline-step-desc">Request created and submitted for approval.</p>
+                <div class="timeline-dot-check">✓</div>
+                <div class="timeline-header-row" style="align-items: flex-start; gap: 12px;">
+                  <div>
+                    <p class="timeline-step-title">Submitted by {{ detailRecord().requestedBy }}</p>
+                    <p class="timeline-step-desc">Request created and submitted for approval.</p>
+                  </div>
+                  <div class="timeline-right-meta">
+                    <span class="timeline-time">{{ detailRecord().submittedOn }}</span>
+                    <span class="pill-badge pill-submitted">Submitted</span>
+                  </div>
+                </div>
               </div>
+
               <div class="timeline-step">
-                <div class="timeline-dot"><span class="green-dot"></span></div>
-                <div class="timeline-header-row"><span class="timeline-step-title">Reviewed by Finance Team</span><span class="timeline-time">14 Oct 2026, 02:10 PM</span></div>
-                <p class="timeline-step-desc">Payout details and documents verified.</p>
+                <div class="timeline-dot-check">✓</div>
+                <div class="timeline-header-row" style="align-items: flex-start; gap: 12px;">
+                  <div>
+                    <p class="timeline-step-title">Reviewed by Finance Team</p>
+                    <p class="timeline-step-desc">Payout details and documents verified.</p>
+                  </div>
+                  <div class="timeline-right-meta">
+                    <span class="timeline-time">14 Oct 2026, 02:10 PM</span>
+                    <span class="pill-badge pill-reviewed">Reviewed</span>
+                  </div>
+                </div>
               </div>
+
               <div class="timeline-step">
-                <div class="timeline-dot escalated"><span class="red-dot"></span></div>
-                <div class="timeline-header-row"><span class="timeline-step-title">Escalated to Super Admin</span><span class="timeline-time">14 Oct 2026, 06:30 PM</span></div>
-                <p class="timeline-step-desc">Escalated due to high payout amount (₹18,500).</p>
+                <div class="timeline-dot-amber"><span class="amber-inner-dot"></span></div>
+                <div class="timeline-header-row" style="align-items: flex-start; gap: 12px;">
+                  <div>
+                    <p class="timeline-step-title">Escalated to Super Admin</p>
+                    <p class="timeline-step-desc">Escalated due to high payout amount ({{ detailRecord().amountValue }}).</p>
+                  </div>
+                  <div class="timeline-right-meta">
+                    <span class="timeline-time">{{ detailRecord().lastUpdatedOn }}</span>
+                    <span class="pill-badge pill-escalated">Escalated</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Audit Information -->
+          <div class="card">
+            <div class="card-header">
+              <div class="card-title-group">
+                <span class="card-header-icon">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <polyline points="9 12 11 14 15 10"></polyline>
+                  </svg>
+                </span>
+                <h3 class="card-title">Audit Information</h3>
+              </div>
+            </div>
+
+            <div class="kv-list">
+              <div class="kv-row">
+                <span class="kv-key">Request Created On</span>
+                <span class="kv-val">{{ detailRecord().submittedOn }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Last Updated On</span>
+                <span class="kv-val">{{ detailRecord().lastUpdatedOn }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Source Module</span>
+                <span class="kv-val">{{ detailRecord().sourceModule }}</span>
+              </div>
+              <div class="kv-row">
+                <span class="kv-key">Assigned Approver</span>
+                <span class="kv-val">Super Admin</span>
               </div>
             </div>
           </div>
@@ -2351,10 +2747,191 @@ export class ApprovalPayoutDetailComponent {
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
 
+  readonly requestId = signal('PAY-2026-00128');
   readonly currentView = signal<ApprovalViewMode>('details');
   showDecisionModal = false;
   showDocViewerModal = false;
   activeDocName = 'Bank_Transfer_Confirmation.pdf';
+
+  detailRecord(): {
+    bannerTitle: string;
+    requestId: string;
+    status: string;
+    priority: string;
+    waiting: string;
+    subjectLabel: string;
+    subjectName: string;
+    subjectIdLabel: string;
+    subjectId: string;
+    zone: string;
+    amountLabel: string;
+    amountValue: string;
+    purposeLabel: string;
+    purpose: string;
+    requestedBy: string;
+    submittedOn: string;
+    lastUpdatedOn: string;
+    sourceModule: string;
+    breakdownTitle: string;
+    breakdownTotalLabel: string;
+    breakdownRows: readonly { label: string; amount: string }[];
+    justification: string;
+  } {
+    const id = this.requestId();
+    if (id === 'TRF-2026-00342') {
+      return {
+        bannerTitle: 'Inter-Warehouse Transfer',
+        requestId: id,
+        status: 'Pending',
+        priority: 'High',
+        waiting: '2h waiting',
+        subjectLabel: 'Route',
+        subjectName: 'Ooty Main → Coonoor Sub',
+        subjectIdLabel: 'Transfer ID',
+        subjectId: id,
+        zone: 'Ooty / Coonoor',
+        amountLabel: 'Transfer Value',
+        amountValue: '₹64,200',
+        purposeLabel: 'Transfer Purpose',
+        purpose: 'Rebalancing fresh produce stock',
+        requestedBy: 'Warehouse Admin',
+        submittedOn: '14 Oct 2026, 04:30 PM',
+        lastUpdatedOn: '14 Oct 2026, 05:15 PM',
+        sourceModule: 'Inventory & Warehouse',
+        breakdownTitle: 'Transfer Breakdown',
+        breakdownTotalLabel: 'Total Transfer Value',
+        breakdownRows: [
+          { label: 'Organic Carrots (420 kg)', amount: '₹33,600' },
+          { label: 'Nilgiri Potatoes (380 kg)', amount: '₹22,800' },
+          { label: 'Packaging & Cold Logistics', amount: '₹7,800' },
+        ],
+        justification:
+          'High-value inter-warehouse transfer requested from Ooty Main to Coonoor Sub to fulfil confirmed retail & HORECA orders for the weekend cycle.',
+      };
+    }
+    if (id === 'ADM-2026-00089') {
+      return {
+        bannerTitle: 'Admin Role Promotion',
+        requestId: id,
+        status: 'Pending',
+        priority: 'Medium',
+        waiting: '1d waiting',
+        subjectLabel: 'Staff Member',
+        subjectName: 'Priya Nair',
+        subjectIdLabel: 'Employee ID',
+        subjectId: 'EMP-0042',
+        zone: 'Ooty Main Warehouse',
+        amountLabel: 'Target Role',
+        amountValue: 'Main Warehouse Admin',
+        purposeLabel: 'Promotion Scope',
+        purpose: 'Supervisory warehouse sign-off authority',
+        requestedBy: 'HR Admin',
+        submittedOn: '13 Oct 2026, 10:15 AM',
+        lastUpdatedOn: '14 Oct 2026, 09:00 AM',
+        sourceModule: 'Workforce & Staff',
+        breakdownTitle: 'Role & Access Changes',
+        breakdownTotalLabel: 'Proposed Authority Level',
+        breakdownRows: [
+          { label: 'Current Role', amount: 'Warehouse Admin' },
+          { label: 'Primary Hub Assignment', amount: 'Ooty Main' },
+          { label: 'Approval Threshold', amount: '₹25,000' },
+        ],
+        justification:
+          'Priya Nair has managed Ooty sub-warehouse reconciliation with zero audit discrepancies over two quarters and is recommended for Main Warehouse Admin responsibilities.',
+      };
+    }
+    if (id === 'STK-2026-00512') {
+      return {
+        bannerTitle: 'Stock Adjustment',
+        requestId: id,
+        status: 'Pending',
+        priority: 'High',
+        waiting: '11h waiting',
+        subjectLabel: 'Warehouse',
+        subjectName: 'Kotagiri Sub Warehouse',
+        subjectIdLabel: 'Adjustment ID',
+        subjectId: id,
+        zone: 'Kotagiri',
+        amountLabel: 'Adjustment Qty',
+        amountValue: '-42 kg Carrot',
+        purposeLabel: 'Adjustment Reason',
+        purpose: 'Grading & moisture shrinkage write-off',
+        requestedBy: 'Warehouse Admin',
+        submittedOn: '14 Oct 2026, 07:20 AM',
+        lastUpdatedOn: '14 Oct 2026, 11:45 AM',
+        sourceModule: 'Inventory & Warehouse',
+        breakdownTitle: 'Stock Valuation Breakdown',
+        breakdownTotalLabel: 'Total Adjustment Value',
+        breakdownRows: [
+          { label: 'Grade-B Spoilage (28 kg)', amount: '₹2,240' },
+          { label: 'Moisture Weight Loss (14 kg)', amount: '₹1,120' },
+        ],
+        justification:
+          'Cycle count verification identified 42 kg variance in Organic Carrots stored in Cold Bay 2 due to post-harvest moisture loss and sorting rejects.',
+      };
+    }
+    if (id.startsWith('APP-')) {
+      return {
+        bannerTitle: 'Farmer Application',
+        requestId: id,
+        status: id === 'APP-2026-00196' ? 'Pending' : 'Awaiting Review',
+        priority: id === 'APP-2026-00196' ? 'High' : 'Medium',
+        waiting: id === 'APP-2026-00195' ? '7h waiting' : id === 'APP-2026-00196' ? '1d 2h waiting' : '4h waiting',
+        subjectLabel: 'Applicant',
+        subjectName: id === 'APP-2026-00195' ? 'Ramesh Babu' : id === 'APP-2026-00196' ? 'Meena Devi' : '3 Applicants Batch',
+        subjectIdLabel: 'Application ID',
+        subjectId: id,
+        zone: id === 'APP-2026-00195' ? 'Gudalur' : 'Coonoor',
+        amountLabel: 'Cultivated Area',
+        amountValue: '4.5 Acres',
+        purposeLabel: 'Onboarding Type',
+        purpose: 'Organic certification & collective onboarding',
+        requestedBy: 'Field Coordinator',
+        submittedOn: id === 'APP-2026-00196' ? '13 Oct 2026, 05:40 PM' : '14 Oct 2026, 02:45 PM',
+        lastUpdatedOn: '14 Oct 2026, 04:20 PM',
+        sourceModule: 'Farmers Management',
+        breakdownTitle: 'Verification Summary',
+        breakdownTotalLabel: 'Compliance Readout',
+        breakdownRows: [
+          { label: 'KYC & FMB Land Match', amount: 'Verified' },
+          { label: 'Soil & Water Residue Check', amount: 'Passed' },
+          { label: 'Field Inspector Rating', amount: '92 / 100' },
+        ],
+        justification:
+          'Field verification, land FMB boundary checks, and organic cultivation compliance records have been completed and submitted for final collective approval.',
+      };
+    }
+
+    return {
+      bannerTitle: 'Farmer Payout',
+      requestId: id,
+      status: 'Escalated',
+      priority: 'High',
+      waiting: '6h waiting',
+      subjectLabel: 'Farmer',
+      subjectName: 'Ramesh Kumar',
+      subjectIdLabel: 'Farmer ID',
+      subjectId: 'FMR-00124',
+      zone: 'Coonoor',
+      amountLabel: 'Requested Payout',
+      amountValue: '₹18,500',
+      purposeLabel: 'Payout Purpose',
+      purpose: 'Produce procurement settlement',
+      requestedBy: 'TOHFA Admin',
+      submittedOn: '14 Oct 2026, 12:30 PM',
+      lastUpdatedOn: '14 Oct 2026, 06:30 PM',
+      sourceModule: 'Purchase Management',
+      breakdownTitle: 'Payout Breakdown',
+      breakdownTotalLabel: 'Total Requested Payout',
+      breakdownRows: [
+        { label: 'Produce amount', amount: '₹16,800' },
+        { label: 'Quality adjustment', amount: '₹700' },
+        { label: 'Previous balance (credit)', amount: '₹1,000' },
+      ],
+      justification:
+        'Payment for produce procurement from farmer Ramesh Kumar for the period 01 Oct 2026 – 10 Oct 2026. Quality verified and accepted by the procurement team. Requesting payout of ₹18,500 (including quality adjustment and previous balance credit) as per the attached statement.',
+    };
+  }
 
   // Review Form
   chkDetails = true;
@@ -2379,6 +2956,13 @@ export class ApprovalPayoutDetailComponent {
   chkProof = true;
 
   constructor() {
+    this.route.paramMap.subscribe((params) => {
+      const id = params.get('id');
+      if (id) {
+        this.requestId.set(id);
+      }
+    });
+
     this.route.queryParams.subscribe((params) => {
       const mode = params['mode'] || params['tab'];
       if (mode === 'review') {

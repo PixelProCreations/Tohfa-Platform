@@ -315,7 +315,12 @@ export interface ApprovalRowItem {
       .req-waiting {
         font-size: 11.5px;
         font-weight: var(--fw-bold, 700);
-        color: var(--tohfa-brown, #8A4E15);
+        color: #C98A02;
+        white-space: nowrap;
+      }
+
+      .req-waiting.urgent {
+        color: #B3261E;
       }
 
       .priority-indicator {
@@ -324,6 +329,7 @@ export interface ApprovalRowItem {
         gap: 4px;
         font-weight: var(--fw-bold, 700);
         font-size: 11.5px;
+        white-space: nowrap;
       }
 
       .priority-indicator.high {
@@ -344,6 +350,7 @@ export interface ApprovalRowItem {
         border-radius: 999px;
         font-size: 10.5px;
         font-weight: var(--fw-bold, 700);
+        white-space: nowrap;
       }
 
       .status-pill.red {
@@ -382,6 +389,7 @@ export interface ApprovalRowItem {
         font-weight: var(--fw-bold, 700);
         color: var(--tohfa-ink, #1D2420);
         cursor: pointer;
+        white-space: nowrap;
         transition: all 0.15s ease;
       }
 
@@ -576,15 +584,11 @@ export interface ApprovalRowItem {
         <option value="Awaiting Review">Awaiting Review</option>
       </select>
 
-      <button type="button" class="btn-date-range">
-        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
-          <line x1="16" x2="16" y1="2" y2="6"></line>
-          <line x1="8" x2="8" y1="2" y2="6"></line>
-          <line x1="3" x2="21" y1="10" y2="10"></line>
-        </svg>
-        <span>Select date range</span>
-      </button>
+      <select class="filter-select" [ngModel]="selectedDateRange()" (ngModelChange)="selectedDateRange.set($event)">
+        <option value="All">Select date range</option>
+        <option value="14 Oct 2026">14 Oct 2026</option>
+        <option value="13 Oct 2026">13 Oct 2026</option>
+      </select>
 
       <button type="button" class="btn-reset" (click)="resetFilters()">
         <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -660,7 +664,11 @@ export interface ApprovalRowItem {
             <td class="req-submitted">{{ row.submitted }}</td>
 
             <!-- Waiting -->
-            <td class="req-waiting">{{ row.waiting }}</td>
+            <td>
+              <span class="req-waiting" [class.urgent]="row.waiting.startsWith('11h') || row.waiting.startsWith('1d 2h')">
+                {{ row.waiting }}
+              </span>
+            </td>
 
             <!-- Priority -->
             <td>
@@ -692,7 +700,7 @@ export interface ApprovalRowItem {
 
       <!-- Table Footer -->
       <div class="table-footer">
-        <span class="footer-info">Showing 1 - 7 of 7</span>
+        <span class="footer-info">Showing 1 – {{ filteredApprovals().length }} of {{ approvals().length }}</span>
         <div class="pagination-row">
           <button type="button" class="page-btn">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -718,6 +726,7 @@ export class ApprovalsInboxComponent {
   readonly selectedType = signal('All');
   readonly selectedPriority = signal('All');
   readonly selectedStatus = signal('All');
+  readonly selectedDateRange = signal('All');
 
   readonly approvals = signal<readonly ApprovalRowItem[]>([
     {
@@ -807,15 +816,17 @@ export class ApprovalsInboxComponent {
   ]);
 
   filteredApprovals(): readonly ApprovalRowItem[] {
-    const q = this.tableSearchQuery().toLowerCase().trim();
+    const q = (this.tableSearchQuery() || this.topSearchQuery()).toLowerCase().trim();
     const type = this.selectedType();
     const priority = this.selectedPriority();
     const status = this.selectedStatus();
+    const dateRange = this.selectedDateRange();
 
     return this.approvals().filter((item) => {
       if (type !== 'All' && item.type !== type) return false;
       if (priority !== 'All' && item.priority !== priority) return false;
       if (status !== 'All' && item.status !== status) return false;
+      if (dateRange !== 'All' && !item.submitted.includes(dateRange)) return false;
       if (q) {
         const matchTitle = item.title.toLowerCase().includes(q);
         const matchReq = item.requestedBy.toLowerCase().includes(q);
@@ -835,9 +846,11 @@ export class ApprovalsInboxComponent {
   }
 
   resetFilters(): void {
+    this.topSearchQuery.set('');
     this.tableSearchQuery.set('');
     this.selectedType.set('All');
     this.selectedPriority.set('All');
     this.selectedStatus.set('All');
+    this.selectedDateRange.set('All');
   }
 }

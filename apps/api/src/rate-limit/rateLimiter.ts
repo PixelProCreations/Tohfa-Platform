@@ -102,12 +102,17 @@ export async function consumeBucket(
   };
 }
 
-/** Fail-safe consume: any Redis error is logged and treated as "not limited". */
+/** Fail-safe consume: any Redis error or disconnected client is logged and treated as "not limited". */
 async function consumeOrFailOpen(
   client: Redis,
   key: string,
   limit: RateLimit,
 ): Promise<Bucket> {
+  const clientStatus = (client as { status?: unknown }).status;
+  if (typeof clientStatus === 'string' && clientStatus !== 'ready') {
+    logger.warn({ key, status: clientStatus }, 'rate limiter unavailable; failing open');
+    return { limited: false, retryAfterSeconds: 0 };
+  }
   try {
     const result = await consumeBucket(client, key, limit);
     return { limited: !result.allowed, retryAfterSeconds: result.retryAfterSeconds };

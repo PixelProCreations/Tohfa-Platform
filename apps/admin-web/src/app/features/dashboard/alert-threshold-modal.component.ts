@@ -1,6 +1,30 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, EventEmitter, Output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+
+export interface AlertThresholdSavedEvent {
+  id?: string;
+  alertName: string;
+  description: string;
+  category: string;
+  condition: string;
+  thresholdValue: number;
+  thresholdUnit: string;
+  appliesTo: 'all' | 'specific';
+  warehouseName: string;
+  recipients: string[];
+  isActive: boolean;
+}
+
+export interface AlertThresholdInitialData {
+  id: string;
+  alertName: string;
+  description: string;
+  category: string;
+  thresholdValue?: number;
+  thresholdUnit?: string;
+  isActive: boolean;
+}
 
 @Component({
   selector: 'tohfa-alert-threshold-modal',
@@ -461,6 +485,20 @@ import { FormsModule } from '@angular/forms';
       .btn-save:active {
         transform: translateY(1px);
       }
+
+      .form-error {
+        background: #FDECEA;
+        color: #9C2525;
+        border: 1px solid #F5C2C0;
+        border-radius: 10px;
+        padding: 10px 14px;
+        font-size: 12px;
+        font-weight: 600;
+      }
+
+      .warehouse-select-wrap {
+        margin-top: 10px;
+      }
     `,
   ],
   template: `
@@ -477,7 +515,7 @@ import { FormsModule } from '@angular/forms';
                 <polyline points="2 12 12 17 22 12"></polyline>
               </svg>
             </span>
-            <h2 class="modal-title">Add Compliance Tier Threshold</h2>
+            <h2 class="modal-title">{{ isEditMode() ? 'Edit Compliance Tier Threshold' : 'Add Compliance Tier Threshold' }}</h2>
           </div>
 
           <button class="close-btn" type="button" aria-label="Close" (click)="closeModal()">
@@ -502,6 +540,7 @@ import { FormsModule } from '@angular/forms';
               <input
                 type="text"
                 class="text-input"
+                placeholder="Enter alert name"
                 [ngModel]="alertName()"
                 (ngModelChange)="alertName.set($event)"
               />
@@ -511,6 +550,7 @@ import { FormsModule } from '@angular/forms';
               <label class="form-label">Description <span class="req">*</span></label>
               <textarea
                 class="text-area"
+                placeholder="Enter description or reason"
                 [ngModel]="description()"
                 (ngModelChange)="description.set($event)"
                 maxlength="250"
@@ -531,7 +571,13 @@ import { FormsModule } from '@angular/forms';
                   [ngModel]="category()"
                   (ngModelChange)="category.set($event)"
                 >
+                  <option value="" disabled>Select category</option>
                   <option value="Stock">Stock</option>
+                  <option value="Audit">Audit</option>
+                  <option value="Soil Test">Soil Test</option>
+                  <option value="FMB Verification">FMB Verification</option>
+                  <option value="KYC Verification">KYC Verification</option>
+                  <option value="Farmer Rating">Farmer Rating</option>
                   <option value="Pricing">Pricing</option>
                   <option value="Compliance">Compliance</option>
                   <option value="Quality">Quality</option>
@@ -559,6 +605,7 @@ import { FormsModule } from '@angular/forms';
                   [ngModel]="condition()"
                   (ngModelChange)="condition.set($event)"
                 >
+                  <option value="" disabled>Select alert condition</option>
                   <option value="Stock is less than or equal to">Stock is less than or equal to</option>
                   <option value="Stock is greater than">Stock is greater than</option>
                   <option value="Variance exceeds">Variance exceeds</option>
@@ -576,8 +623,9 @@ import { FormsModule } from '@angular/forms';
                 <input
                   type="number"
                   class="text-input"
+                  placeholder="Enter value"
                   [ngModel]="thresholdValue()"
-                  (ngModelChange)="thresholdValue.set($event)"
+                  (ngModelChange)="thresholdValue.set($event === '' || $event === null ? null : Number($event))"
                 />
                 <div class="select-wrap">
                   <select
@@ -585,10 +633,12 @@ import { FormsModule } from '@angular/forms';
                     [ngModel]="thresholdUnit()"
                     (ngModelChange)="thresholdUnit.set($event)"
                   >
+                    <option value="" disabled>Unit</option>
                     <option value="Kg">Kg</option>
                     <option value="Bags">Bags</option>
                     <option value="Litres">Litres</option>
                     <option value="Units">Units</option>
+                    <option value="Score">Score</option>
                   </select>
                   <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <polyline points="6 9 12 15 18 9"></polyline>
@@ -622,6 +672,24 @@ import { FormsModule } from '@angular/forms';
                   <span class="radio-text">Specific Warehouse</span>
                 </div>
               </div>
+
+              @if (appliesTo() === 'specific') {
+                <div class="select-wrap warehouse-select-wrap">
+                  <select
+                    class="select-input"
+                    [ngModel]="warehouseName()"
+                    (ngModelChange)="warehouseName.set($event)"
+                  >
+                    <option value="Ooty Main Warehouse">Ooty Main Warehouse</option>
+                    <option value="Coonoor Sub Warehouse">Coonoor Sub Warehouse</option>
+                    <option value="Kotagiri Sub Warehouse">Kotagiri Sub Warehouse</option>
+                    <option value="Gudalur Sub Warehouse">Gudalur Sub Warehouse</option>
+                  </select>
+                  <svg class="select-chevron" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <polyline points="6 9 12 15 18 9"></polyline>
+                  </svg>
+                </div>
+              }
             </div>
           </div>
 
@@ -671,6 +739,10 @@ import { FormsModule } from '@angular/forms';
               <span class="status-text">{{ isActive() ? 'Active' : 'Inactive' }}</span>
             </div>
           </div>
+
+          @if (formError()) {
+            <div class="form-error">{{ formError() }}</div>
+          }
         </div>
 
         <!-- Footer -->
@@ -683,17 +755,55 @@ import { FormsModule } from '@angular/forms';
   `,
 })
 export class AlertThresholdModalComponent {
-  @Output() close = new EventEmitter<void>();
-  @Output() saved = new EventEmitter<void>();
+  readonly Number = Number;
 
-  readonly alertName = signal('Low Stock Alert');
-  readonly description = signal('Get alerted when the stock of a product falls below the configured minimum level');
-  readonly category = signal('Stock');
-  readonly condition = signal('Stock is less than or equal to');
-  readonly thresholdValue = signal(100);
-  readonly thresholdUnit = signal('Kg');
-  readonly appliesTo = signal<'all' | 'specific'>('all');
-  readonly isActive = signal(true);
+  @Input() set initialTier(data: AlertThresholdInitialData | null) {
+    if (!data) {
+      this.editingId.set(null);
+      this.alertName.set('');
+      this.description.set('');
+      this.category.set('');
+      this.condition.set('');
+      this.thresholdValue.set(null);
+      this.thresholdUnit.set('');
+      this.appliesTo.set(null);
+      this.warehouseName.set('Ooty Main Warehouse');
+      this.selectedRecipients.set(new Set());
+      this.isActive.set(false);
+      this.formError.set(null);
+      return;
+    }
+    this.editingId.set(data.id);
+    this.alertName.set(data.alertName);
+    this.description.set(data.description);
+    this.category.set(data.category);
+    this.condition.set('Stock is less than or equal to');
+    this.thresholdValue.set(data.thresholdValue ?? 100);
+    this.thresholdUnit.set(data.thresholdUnit ?? 'Kg');
+    this.appliesTo.set('all');
+    this.selectedRecipients.set(new Set(['tohfa_admins']));
+    this.isActive.set(data.isActive);
+    this.formError.set(null);
+  }
+
+  @Output() close = new EventEmitter<void>();
+  @Output() saved = new EventEmitter<AlertThresholdSavedEvent>();
+
+  readonly editingId = signal<string | null>(null);
+  readonly alertName = signal('');
+  readonly description = signal('');
+  readonly category = signal('');
+  readonly condition = signal('');
+  readonly thresholdValue = signal<number | null>(null);
+  readonly thresholdUnit = signal('');
+  readonly appliesTo = signal<'all' | 'specific' | null>(null);
+  readonly warehouseName = signal('Ooty Main Warehouse');
+  readonly isActive = signal(false);
+  readonly formError = signal<string | null>(null);
+
+  isEditMode(): boolean {
+    return this.editingId() !== null;
+  }
 
   readonly recipientOptions = [
     { key: 'tohfa_admins', label: 'TOHFA Admins' },
@@ -703,7 +813,7 @@ export class AlertThresholdModalComponent {
     { key: 'farmer', label: 'Farmer' },
   ];
 
-  readonly selectedRecipients = signal<Set<string>>(new Set(['tohfa_admins']));
+  readonly selectedRecipients = signal<Set<string>>(new Set());
 
   isRecipientSelected(key: string): boolean {
     return this.selectedRecipients().has(key);
@@ -734,7 +844,55 @@ export class AlertThresholdModalComponent {
   }
 
   saveThreshold(): void {
-    this.saved.emit();
+    if (!this.alertName().trim()) {
+      this.formError.set('Please enter an alert name.');
+      return;
+    }
+    if (!this.description().trim()) {
+      this.formError.set('Please enter a description or reason.');
+      return;
+    }
+    if (!this.category()) {
+      this.formError.set('Please select a category.');
+      return;
+    }
+    if (!this.condition()) {
+      this.formError.set('Please select an alert condition.');
+      return;
+    }
+    const numericValue = this.thresholdValue();
+    if (numericValue === null || !Number.isFinite(numericValue) || numericValue <= 0) {
+      this.formError.set('Please enter a valid threshold value greater than 0.');
+      return;
+    }
+    if (!this.thresholdUnit()) {
+      this.formError.set('Please select a threshold unit.');
+      return;
+    }
+    const scope = this.appliesTo();
+    if (!scope) {
+      this.formError.set('Please choose where this threshold applies.');
+      return;
+    }
+    if (this.selectedRecipients().size === 0) {
+      this.formError.set('Please select at least one notification recipient.');
+      return;
+    }
+    this.formError.set(null);
+    const editId = this.editingId();
+    this.saved.emit({
+      ...(editId ? { id: editId } : {}),
+      alertName: this.alertName().trim(),
+      description: this.description().trim(),
+      category: this.category(),
+      condition: this.condition(),
+      thresholdValue: numericValue,
+      thresholdUnit: this.thresholdUnit(),
+      appliesTo: scope,
+      warehouseName: this.warehouseName(),
+      recipients: Array.from(this.selectedRecipients()),
+      isActive: this.isActive(),
+    });
     this.closeModal();
   }
 }

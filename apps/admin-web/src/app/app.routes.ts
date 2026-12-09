@@ -32,6 +32,7 @@ export const NAV: readonly NavRoute[] = [
   { path: 'payouts', label: 'Accounts & Finance', permission: 'payout.dues.view', icon: 'account_balance_wallet' },
   { path: 'workforce', label: 'Workforce & Staff', permission: 'wallet.cash_topup.process', icon: 'badge' },
   { path: 'community', label: 'Community & Knowledge Management', permission: 'auth.principal.view_own', icon: 'menu_book' },
+  { path: 'zones', label: 'Zone Management', permission: 'auth.principal.view_own', icon: 'location_on' },
   { path: 'reports', label: 'Notifications & Reports', permission: 'auth.principal.view_own', icon: 'notifications' },
   { path: 'settings', label: 'Settings', permission: 'auth.principal.view_own', icon: 'settings' },
 ];
@@ -825,6 +826,14 @@ export const routes: Routes = [
           (await import('./features/community/community-knowledge.component')).CommunityKnowledgeComponent,
       },
 
+      {
+        path: 'zones',
+        canActivate: [permissionGuard('auth.principal.view_own')],
+        data: { title: 'Zone Management' },
+        loadComponent: async () =>
+          (await import('./features/zones/zone-management.component')).ZoneManagementComponent,
+      },
+
   {
     path: 'reports',
     canActivate: [permissionGuard('auth.principal.view_own')],
@@ -838,18 +847,11 @@ export const routes: Routes = [
     canActivate: [permissionGuard('auth.principal.view_own')],
     data: { title: 'Settings & Profile' },
     loadComponent: async () =>
-      (await import('./features/placeholder/placeholder.component')).PlaceholderComponent,
+      (await import('./features/settings/settings-profile.component')).SettingsProfileComponent,
   },
 
   {
     path: 'work-queue',
-    canActivate: [permissionGuard('auth.principal.view_own')],
-    loadComponent: async () =>
-      (await import('./features/dashboard/dashboard.component')).DashboardComponent,
-  },
-
-  {
-    path: 'alert-thresholds',
     canActivate: [permissionGuard('auth.principal.view_own')],
     loadComponent: async () =>
       (await import('./features/dashboard/dashboard.component')).DashboardComponent,

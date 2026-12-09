@@ -6,12 +6,14 @@
  */
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { NavigationEnd, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import type { RoleCode } from '@tohfa/shared-types';
 import { NAV, type NavRoute } from '../app.routes';
 import { AuthService } from '../core/auth.service';
 import { RbacService } from '../core/rbac.service';
+import { LogoutPromptService, TohfaLogoutConfirmComponent } from '../shared/tohfa-logout-confirm.component';
 
 interface ShellNotification {
   id: number;
@@ -23,7 +25,7 @@ interface ShellNotification {
 @Component({
   selector: 'tohfa-shell',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterOutlet, RouterLink, RouterLinkActive],
+  imports: [CommonModule, FormsModule, RouterOutlet, RouterLink, RouterLinkActive, TohfaLogoutConfirmComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -272,6 +274,16 @@ interface ShellNotification {
         align-items: center;
         gap: 10px;
         background: rgba(0, 0, 0, 0.1);
+        text-decoration: none;
+        color: #ffffff;
+        cursor: pointer;
+        transition: background 0.15s ease;
+      }
+
+      .sidebar-footer:hover {
+        background: rgba(255, 255, 255, 0.08);
+        text-decoration: none;
+        color: #ffffff;
       }
 
       .sidebar-avatar {
@@ -672,7 +684,7 @@ interface ShellNotification {
               type="button"
               class="nav-link"
               [attr.aria-expanded]="inputsPestExpanded()"
-              (click)="inputsPestExpanded.set(!inputsPestExpanded())"
+              (click)="openInputsPestDashboard()"
             >
               <span class="nav-link-icon">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -692,6 +704,7 @@ interface ShellNotification {
             </button>
 
             <div class="nav-sub-list" *ngIf="inputsPestExpanded()">
+              <a [routerLink]="['/inputs-pest']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Dashboard</a>
               <a [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'catalog' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Input Catalog</a>
               <a [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'pest_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Pest & Disease Library</a>
               <a [routerLink]="['/inputs-pest']" [queryParams]="{ view: 'guides_library' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Application Guides</a>
@@ -724,10 +737,12 @@ interface ShellNotification {
 
             <div class="nav-sub-list" *ngIf="produceExpanded()">
               <a [routerLink]="['/listings']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop Calendar</a>
+              <a [routerLink]="['/listings']" [queryParams]="{ view: 'breakdown' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone &amp; Crop Breakdown</a>
+              <a [routerLink]="['/listings']" [queryParams]="{ view: 'forecast_insights' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Harvest Forecast &amp; Insights</a>
               <a [routerLink]="['/listings']" [queryParams]="{ view: 'crop_detail', tab: 'Crop history' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop History</a>
               <a [routerLink]="['/listings']" [queryParams]="{ view: 'crop_data' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop Data</a>
               <a [routerLink]="['/listings']" [queryParams]="{ view: 'crop_compare' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Crop Compare</a>
-              <a [routerLink]="['/listings']" [queryParams]="{ view: 'breakdown' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Breakdown</a>
+              <a [routerLink]="['/listings']" [queryParams]="{ view: 'product_listings' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Product Listings</a>
             </div>
 </div>
           </ng-container>
@@ -897,10 +912,80 @@ interface ShellNotification {
             </div>
           </ng-container>
 
+          <!-- Settings & Profile with Submenu -->
+          <ng-container *ngIf="item.path === 'settings'">
+            <div class="nav-group" routerLinkActive="group-active" [class.group-active]="onSettingsRoute()">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="settingsExpanded()"
+                (click)="openSettingsOverview()"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="3"></circle>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="settingsExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="settingsExpanded()">
+                <a [routerLink]="['/settings']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Settings Overview</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'profile' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">My Profile</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'edit-profile' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Edit Profile</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'notifications' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Notification Settings</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'bank-accounts' }" class="nav-sub-item" [class.active]="settingsSectionIn(bankSections)">Bank Accounts</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'security' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Security</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'system-audit' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">System &amp; Audit Log</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'system-configuration' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">System Configuration</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'audit-log' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Audit Log</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'integration-keys' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Integration Keys</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'emergency-export' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Emergency Export</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'roles-access' }" class="nav-sub-item" [class.active]="settingsSectionIn(roleSections)">Roles &amp; Access</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'help-support' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Help &amp; Support</a>
+                <a [routerLink]="['/settings']" [queryParams]="{ section: 'about' }" class="nav-sub-item" [class.active]="settingsSectionIn(aboutSections)">About TOHFA</a>
+              </div>
+            </div>
+          </ng-container>
+
+          <!-- Zone Management with Submenu -->
+          <ng-container *ngIf="item.path === 'zones'">
+            <div class="nav-group" routerLinkActive="group-active">
+              <button
+                type="button"
+                class="nav-link"
+                [attr.aria-expanded]="zonesExpanded()"
+                (click)="openZonesDashboard()"
+              >
+                <span class="nav-link-icon">
+                  <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"></path>
+                    <circle cx="12" cy="10" r="3"></circle>
+                  </svg>
+                </span>
+                <span class="nav-link-text">{{ item.label }}</span>
+                <svg class="nav-chevron" [class.open]="zonesExpanded()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"></path></svg>
+              </button>
+
+              <div class="nav-sub-list" *ngIf="zonesExpanded()">
+                <a [routerLink]="['/zones']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Dashboard</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'list' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone List</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'create' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Create Zone</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'details', zoneId: 'ZN-001', tab: 'overview' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Details</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'locations', zoneId: 'ZN-001' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Location Management</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'assign', zoneId: 'ZN-001' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Assign Farmers</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'map', zoneId: 'ZN-001' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone Map &amp; Boundary</a>
+                <a [routerLink]="['/zones']" [queryParams]="{ view: 'reports' }" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Zone-wise Reports</a>
+              </div>
+            </div>
+          </ng-container>
+
           <!-- Standard Nav Item -->
           <a
-            *ngIf="item.path !== 'farmers' && item.path !== 'inputs-pest' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'customers' && item.path !== 'workforce' && item.path !== 'community' && item.path !== 'reports'"
-            [routerLink]="item.path"
+            *ngIf="item.path !== 'farmers' && item.path !== 'inputs-pest' && item.path !== 'listings' && item.path !== 'purchases' && item.path !== 'customers' && item.path !== 'workforce' && item.path !== 'community' && item.path !== 'reports' && item.path !== 'settings' && item.path !== 'zones'"
+            [routerLink]="['/' + item.path]"
             routerLinkActive="active"
             class="nav-link"
           >
@@ -1024,17 +1109,17 @@ interface ShellNotification {
     </nav>
 
       <!-- Sidebar User Footer -->
-      <div class="sidebar-footer">
+      <a [routerLink]="['/settings']" [queryParams]="{ section: 'profile' }" class="sidebar-footer">
         <div class="sidebar-avatar">{{ profileInitials() }}</div>
         <span class="sidebar-user-name">{{ activeRoleDisplay() }}</span>
-      </div>
+      </a>
     </aside>
 
     <!-- FIXED TOP HEADER -->
     <header class="top-header">
       <div class="header-left">
         <h1 class="header-greeting-title">Good Morning, {{ activeRoleDisplay() }}</h1>
-        <p class="header-greeting-sub">Nilgiris Horticulture Organic Farmers Association · Platform-wide view</p>
+        <p class="header-greeting-sub">Nilgiris Horticulture Organic Farmers Association · {{ headerScope() }}</p>
       </div>
 
       <div class="header-right">
@@ -1106,14 +1191,14 @@ interface ShellNotification {
 
           <!-- Profile Dropdown -->
           <div class="dropdown-box profile-box" *ngIf="profileOpen()">
-            <a routerLink="/settings" class="profile-box-item" (click)="closeMenus()">
+            <a [routerLink]="['/settings']" [queryParams]="{ section: 'profile' }" class="profile-box-item" (click)="closeMenus()">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"></path>
                 <circle cx="12" cy="7" r="4"></circle>
               </svg>
               View Profile
             </a>
-            <a routerLink="/settings" class="profile-box-item" (click)="closeMenus()">
+            <a [routerLink]="['/settings']" class="profile-box-item" (click)="closeMenus()">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <circle cx="12" cy="12" r="3"></circle>
                 <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
@@ -1121,7 +1206,7 @@ interface ShellNotification {
               Account Settings
             </a>
             <div class="profile-box-divider"></div>
-            <button class="profile-box-item" type="button" (click)="onLogout()" style="color: #DC2626;">
+            <button class="profile-box-item" type="button" (click)="onLogout()" style="color: var(--err);">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
                 <polyline points="16 17 21 12 16 7"></polyline>
@@ -1145,11 +1230,51 @@ interface ShellNotification {
     <main class="content-area">
       <router-outlet />
     </main>
+
+    <!-- SA-M15-S35: the single Logout confirmation, shared by every Logout entry point -->
+    <tohfa-logout-confirm
+      *ngIf="logoutPrompt.isOpen()"
+      (cancelled)="logoutPrompt.close()"
+      (confirmed)="confirmLogout()"
+    />
   `,
 })
 export class ShellComponent {
   private readonly rbac = inject(RbacService);
   private readonly auth = inject(AuthService);
+  private readonly router = inject(Router);
+  readonly logoutPrompt = inject(LogoutPromptService);
+
+  /**
+   * The active route's `data.title`, shown after the org name in the header ("… · Zone
+   * Management"). Routes without a title keep the platform-wide wording.
+   */
+  private readonly pageTitle = signal(this.activeTitle());
+
+  constructor() {
+    this.router.events.pipe(takeUntilDestroyed()).subscribe((event) => {
+      if (event instanceof NavigationEnd) {
+        this.pageTitle.set(this.activeTitle());
+        this.currentUrl.set(event.urlAfterRedirects);
+        if (this.onSettingsRoute()) this.settingsExpanded.set(true);
+        // A confirmation belongs to the screen it was asked on; browser Back dismisses it.
+        this.logoutPrompt.close();
+      }
+    });
+  }
+
+  headerScope(): string {
+    const title = this.pageTitle();
+    return title === '' ? 'Platform-wide view' : title;
+  }
+
+  /** The deepest activated route's `data.title`, or '' when none declares one. */
+  private activeTitle(): string {
+    let route = this.router.routerState.snapshot.root;
+    while (route.firstChild) route = route.firstChild;
+    const title = route.data['title'];
+    return typeof title === 'string' ? title : '';
+  }
 
   // Collapsed by default; the group containing the current route is highlighted via routerLinkActive.
   readonly farmersExpanded = signal(false);
@@ -1160,6 +1285,18 @@ export class ShellComponent {
   readonly workforceExpanded = signal(false);
   readonly communityExpanded = signal(false);
   readonly reportsExpanded = signal(false);
+  readonly zonesExpanded = signal(this.router.url.startsWith('/zones'));
+  readonly settingsExpanded = signal(this.router.url.startsWith('/settings'));
+  /**
+   * Current URL, tracked so the Settings group stays highlighted while collapsed and so a
+   * sub-item can stay active across its child screens (Roles & Access -> Assign & Access),
+   * which exact routerLinkActive matching cannot express.
+   */
+  private readonly currentUrl = signal(this.router.url);
+  readonly bankSections: readonly string[] = ['bank-accounts', 'add-bank-account', 'edit-bank-account', 'bank-details'];
+  readonly roleSections: readonly string[] = ['roles-access', 'assign-access'];
+  // About stays highlighted while a legal dialog is open (?section=about&doc=privacy).
+  readonly aboutSections: readonly string[] = ['about'];
   // Sub-items match on path plus exact query params so each one highlights on its own.
   readonly subActive = { paths: 'exact', queryParams: 'exact', fragment: 'ignored', matrixParams: 'ignored' } as const;
   readonly isAuthenticated = computed(() => this.auth.isAuthenticated());
@@ -1233,6 +1370,50 @@ export class ShellComponent {
     this.roleMenuOpen.set(false);
   }
 
+  openInputsPestDashboard(): void {
+    const urlPath = this.router.url.split('?')[0];
+    const onDashboard = urlPath === '/inputs-pest' && !this.router.url.includes('view=');
+    if (onDashboard) {
+      this.inputsPestExpanded.update((open) => !open);
+      return;
+    }
+    this.inputsPestExpanded.set(true);
+    void this.router.navigate(['/inputs-pest']);
+  }
+
+  openZonesDashboard(): void {
+    const urlPath = this.router.url.split('?')[0];
+    const onDashboard = urlPath === '/zones' && !this.router.url.includes('view=');
+    if (onDashboard) {
+      this.zonesExpanded.update((open) => !open);
+      return;
+    }
+    this.zonesExpanded.set(true);
+    void this.router.navigate(['/zones']);
+  }
+
+  onSettingsRoute(): boolean {
+    return this.currentUrl().split('?')[0] === '/settings';
+  }
+
+  settingsSectionIn(sections: readonly string[]): boolean {
+    if (!this.onSettingsRoute()) return false;
+    const query = this.currentUrl().split('?')[1] ?? '';
+    const section = new URLSearchParams(query).get('section');
+    return section !== null && sections.includes(section);
+  }
+
+  openSettingsOverview(): void {
+    const urlPath = this.router.url.split('?')[0];
+    const onOverview = urlPath === '/settings' && !this.router.url.includes('section=');
+    if (onOverview) {
+      this.settingsExpanded.update((open) => !open);
+      return;
+    }
+    this.settingsExpanded.set(true);
+    void this.router.navigate(['/settings']);
+  }
+
   markAllRead(): void {
     this.notifications.update((list) => list.map((n) => ({ ...n, unread: false })));
   }
@@ -1242,7 +1423,14 @@ export class ShellComponent {
     this.closeMenus();
   }
 
+  /** Profile-menu Logout asks first (SA-M15-S35); only the dialog's Logout signs out. */
   onLogout(): void {
+    this.closeMenus();
+    this.logoutPrompt.open();
+  }
+
+  confirmLogout(): void {
+    this.logoutPrompt.close();
     this.auth.logout();
   }
 }
