@@ -73,6 +73,20 @@ FMB survey number, plots with soil/irrigation, 4–5 crops (3 GROWING, 1–2 HAR
 yield), a VERIFIED PGS/NPOP certificate valid today (market block lifted), a verified default bank
 account (fake: IFSC `DEMO0NLG00n`, last 4 only), and a FARMER wallet at 0 with no ledger rows.
 
+Every crop also carries its history, recorded by the farmer through the farm diary, crop milestone
+and crop input services (fixtures in `stageA.history.data.ts`, logic in `stageA.history.ts`):
+3-6 diary entries (valid category/sub-activity pairs, some with paid workers), the template
+milestones completed in order (all of them, the last on the harvest day, for a HARVESTED crop; the
+stages already due, never the harvest, for a GROWING one), and 1-3 organic input applications from
+the farmer app's approved list (Vermicompost, Panchagavya, Jeevamrutha, Bone meal, Trichoderma; no
+NPK percentages or costs, which have no real source). All dates sit inside the crop's own
+planted -> harvest (or planted -> today) window. A HARVESTED crop's diary is written while it is
+GROWING (BR-42b) and the crop is closed afterwards; on a database seeded before this history
+existed, the plot's current GROWING crop is moved to PLANNED for those few writes and back to
+GROWING straight after, and no date or yield changes. A re-run skips what is there (diary by
+sub-activity, inputs by name, milestones by stage); a GROWING crop's milestones follow today, so a
+re-run on a later day may complete a stage that has since fallen due.
+
 ## What stage B creates
 
 22 fair-price ceilings and 18 retail prices (Super Admin, retail ≤ ceiling), crop display metadata

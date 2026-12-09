@@ -923,6 +923,8 @@ See also BR-66.
 - `BR-45b` Deactivating a sub-activity that is in use does not fail or alter existing entries; it disappears from the farmer taxonomy fetch and is rejected by BR-42a for new entries.
 - `BR-45c` Every admin taxonomy mutation writes exactly one `audit_log` row in the same transaction.
 
+**Extended 2026-12-08 by BR-258.** `POST /admin/diary/activities` creates a category (or reuses one) and several sub-activities in one transaction, each optionally limited to crop types; it writes one BR-45 audit row per row it creates. **Extended again 2026-12-08:** `PATCH /admin/diary/sub-activities/{key}` and `POST /admin/diary/categories/{categoryKey}/sub-activities` accept `cropIds` to replace / set an activity's crop links (BR-258, items 5).
+
 ---
 
 ### BR-46 — A plot cannot have two crops simultaneously in status GROWING
@@ -941,6 +943,8 @@ See also BR-66.
 - `BR-46a` Transitioning a crop to `status: GROWING` via `PATCH` on a plot that already has a live `GROWING` crop → 409, `code: CROP_PLOT_ALREADY_GROWING`.
 - `BR-46b` The same plot may have any number of `PLANNED`, `HARVESTED` or `FAILED` crops at once — only two simultaneous `GROWING` rows are rejected.
 - `BR-46c` Ending the existing `GROWING` crop (moving it to `HARVESTED` or `FAILED`) before transitioning the new one into `GROWING` succeeds.
+
+**Extended 2026-12-07 by BR-254.** A milestone update (`PATCH /farmers/me/crops/{farmCropId}/milestones/{id}`) can also move a crop into `GROWING`; it goes through the same index and the same 409 translation.
 
 ---
 
@@ -1294,6 +1298,8 @@ See also BR-66.
 - `BR-57c` Marking milestone as `COMPLETED` updates progress percentage and completion date; moves between `PENDING`, `COMPLETED` and `SKIPPED`, only `COMPLETED` counts toward progress.
 - `BR-57d` Cross-farmer access returns 404 `NOT_FOUND` on list, initialize and update (BR-36).
 - `BR-57e` Mutations lock farmer row and write audit log records (BR-35); the auto-initialising GET writes one masked audit row when it inserts and none on a repeat; explicit initialize reports created (201) only when rows were inserted.
+
+**Extended 2026-12-07 by BR-254.** Completing or reverting a crop's first or last milestone now moves the crop's status (`PLANNED` -> `GROWING` -> `HARVESTED`), in the milestone update's transaction; the list and update responses carry `cropStatus`.
 
 ---
 
@@ -3395,6 +3401,8 @@ Every other place that adds a role creates a brand-new account in the same trans
 | **Layer** | Server-side: `apps/api/src/modules/admin-produce/` (`adminProduceRepo`, `adminProduceService`, `adminProduceRoutes`); no schema change |
 | **Scope** | Track 1 |
 
+
+**Extended 2026-12-07 by BR-255.** The calendar day events gain an `ACTIVITY` type (one per farm diary entry, with its category and sub-activity), every event item gains `activity` (null for the other types), and each month day gains an `activity` count. The day-events order gains a tie-breaker id. Records, totals and detail are unchanged.
 **Rule.** `GET /v1/admin/produce/records`, `GET /v1/admin/produce/records/{id}`, `GET /v1/admin/produce/calendar`, `GET /v1/admin/produce/calendar/events`, and `GET /v1/admin/produce/filter-options` provide scoped, read-only produce and crop planting data for the admin Produce Control Calendar.
 1. **Permission and grants.** Gated by `produce.calendar.view_consolidated`: SUPER_ADMIN `all`, TOHFA_ADMIN `all`, FARMER_ADMIN `view`, MAIN_WH_ADMIN `view`, SUB_WH_ADMIN `view`. FARMER and CUSTOMER roles have no grant (403). Unauthenticated requests are 401.
 2. **Scope (BR-108a pattern).** A crop record is visible to the caller exactly when its farmer is visible to the caller in `GET /admin/farmers`:
@@ -3551,6 +3559,8 @@ Every other place that adds a role creates a brand-new account in the same trans
 | **Layer** | Server-side: `apps/api/src/modules/admin-produce/` (`adminProduceRepo`, `adminProduceService`, `adminProduceRouter`); no schema change |
 | **Scope** | Track 1 |
 
+
+**Extended 2026-12-07 by BR-255.** The calendar day events gain an `ACTIVITY` type (one per farm diary entry, with its category and sub-activity), every event item gains `activity` (null for the other types), and each month day gains an `activity` count. The day-events order gains a tie-breaker id. Records, totals and detail are unchanged.
 **Rule.** `GET /v1/admin/produce/records`, `GET /v1/admin/produce/records/{id}`, `GET /v1/admin/produce/calendar`, `GET /v1/admin/produce/calendar/events`, and `GET /v1/admin/produce/filter-options` provide scoped, read-only produce and crop planting data for the admin Produce Control Calendar.
 1. **Permission and grants.** Gated by `produce.calendar.view_consolidated`: SUPER_ADMIN `all`, TOHFA_ADMIN `all`, FARMER_ADMIN `view`, MAIN_WH_ADMIN `view`, SUB_WH_ADMIN `view`. FARMER and CUSTOMER roles have no grant (403). Unauthenticated requests are 401.
 2. **Scope (BR-108a pattern).** A crop record is visible to the caller exactly when its farmer is visible to the caller in `GET /admin/farmers`:
@@ -3761,6 +3771,10 @@ Crop master entities maintain screen parity with the admin Crop Data management 
 3. `deactivation_reason`: Persisted when `isActive: false` (retiring a crop type).
 4. `created_by`: UUID FK to `users(id)`, capturing the admin user who created the crop type.
 5. **Response fields (`BR-150n`, added 2026-11-24 — owner to sign off).** Every `CropMaster` response carries `createdAt` (ISO-8601, always present) and `updatedAt` (ISO-8601, `null` until the first edit; stamped by the generic `app_touch_updated_at` trigger), so the admin screen can show "Updated" and compute "Recently added (7d)". It carries `createdByName`, the creator's `users.full_name`, beside — never instead of — the `createdBy` uuid; it is `null` when `created_by` is `NULL` (seeded or legacy crops) or the user row is gone. `createdByName` is an admin-staff identity and is returned only by the admin endpoints (`GET/POST/PATCH /admin/crop-master`), never by the farmer-facing `GET /farmers/me/crop-master`. The create body accepts `gradeSystem`, `durationDays`, `storageTemp` and `description`, and the update body those four plus `deactivationReason`, `comingTomorrow` and `isUnsalable`, exactly as the implementation does. `hsn_code` remains outside the response allow-list. No migration: every column already exists.
+
+**Extended 2026-12-08 by BR-263.** Create/update accept `imageUploadId`; every crop master response (admin and farmer) carries `imageUrl` (signed URL or null).
+
+**Extended 2026-12-08 by BR-257.** The admin create and update bodies gain `family`, `classification`, `variety`, `suitableZones`, `suitableSoils`, `notes` and `growthStages` (the crop's own milestone template), and the admin responses carry them; the farmer-facing list is unchanged.
 
 **Test contract.**
 - `BR-150a`: Creating a crop accepts metadata fields, generates unique sequential code, records creator, and returns in response.
@@ -4642,7 +4656,9 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Rule.** `GET /v1/wallets/me/transactions` rows add `txnCode` (`TXN-` plus ten hex characters derived from the ledger id) and `orderNumber` (for rows referring to an order, else null); customer tickets add `orderNumber`. The shared admin wallet serializer is unchanged.
 
-**Test contract.** `wallet/wallet.insufficient.test.ts`, `customer-support/customer-support.test.ts` (BR-197).
+**Note (2026-12-07, bug fix).** An online-checkout `ORDER_DEBIT` stores the cart id in `ref_id`, so its `orderNumber` was always null. The ledger is append-only, so the number is resolved at read time through `orders.cart_id` (the wallet owner's own orders only): the order number when the cart produced exactly one order, null when none or several (never a guessed number). No ledger row is changed.
+
+**Test contract.** `wallet/wallet.insufficient.test.ts`, `customer-support/customer-support.test.ts`, `wallet/wallet.order-number.test.ts`, `wallet/wallet.order-number.db.test.ts` (BR-197).
 
 ---
 
@@ -5079,6 +5095,280 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-252` (`apps/api/src/modules/invoices/invoices.refund-credit.db.test.ts`) cancelling an order issues a full credit note for the invoice in the same transaction; a refunded return issues a credit note for the refunded amount; the original becomes CREDIT_NOTED only when its credits reach its total; replaying a cancel or refund (same or new key) does not issue a second credit note; a failed credit note rolls back the wallet credit and restock (cancel and refund); an order without a checkout invoice is cancelled and refunded as before with no credit note.
 - `BR-16` the credit note issued by a cancellation (detail and PDF) contains no farmer id or name, farm name, batch code or plot.
 - `BR-252` / `BR-16` (`apps/api/src/seed/demo/demoSeedStageD.db.test.ts`) every cancelled or refunded seeded order has a credit note whose total equals the wallet refund; seeded credit notes contain no farm-identifying text.
+
+---
+
+### BR-253 — A farmer may list only a crop they grow
+
+| | |
+|---|---|
+| **Source** | Owner approval 2026-12-07 (Create Listing offered every active crop in `crop_master`, so a farmer could list produce they do not grow) |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `listingsService.listGrowableCrops` (`GET /listings/growable-crops`) and `listingsService.createListing` (`POST /listings`) in `apps/api/src/modules/listings/`; permission `listing.create_own` for both |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Grows.** A farmer grows a crop when at least one `farm_crops` row for that crop, not soft-deleted (`deleted_at IS NULL`), sits on one of the farmer's own plots (`farm_crops.plot_id` → `plots.farm_id` → `farms.farmer_id` = the farmer; the plot and the farm are not soft-deleted either, the same ownership test as `crops.repo isPlotOwnedByFarmer`), with status `GROWING` or `HARVESTED`. `PLANNED` and `FAILED` do not count.
+2. **Create.** `POST /listings` refuses a `cropId` the farmer does not grow with 422 `LISTING_CROP_NOT_GROWN` and writes nothing. The check runs after the certificate, market-block, free-tier and `REJECT`-grade gates and before the fair-price-ceiling lookup, so a crop the farmer does not grow is never reported as a missing or exceeded ceiling. A replay of an `Idempotency-Key` that already created a listing still returns the original 201 listing (BR-68), even if the crop has since stopped counting as grown.
+3. **Picker.** `GET /listings/growable-crops` returns `{ items: [{ id, slug, name, nameTa }] }`: each crop the caller grows (rule 1) exactly once, active and not deleted in `crop_master`, ordered by name. Nothing else (no plot, farm, status or dates). A caller with no farmer profile gets an empty list, never 403 (cross-scope reads are empty). `GET /farmers/me/crop-master` is unchanged and still returns every active crop (the new-crop picker needs it).
+
+**Failure mode if unenforced.** A farmer lists (and TOHFA buys) produce the farmer has no planting record for, so the listing cannot be traced back to a plot, and the Create Listing picker offers crops the farmer then cannot honestly sell.
+
+**Test contract.** (`apps/api/src/modules/listings/listings-crop-grown.test.ts`, `apps/api/src/modules/listings/listings-crop-grown.db.test.ts`, `apps/mobile/src/roles/farmer/tests/create_listing_crop_picker.test.tsx`)
+- `BR-253` creating a listing for a crop the farmer does not grow is 422 `LISTING_CROP_NOT_GROWN`; no listing number is drawn, no ceiling is looked up and no row is inserted.
+- `BR-253` a crop the farmer grows (GROWING or HARVESTED) passes the gate and the listing is created as before.
+- `BR-253` an idempotent replay of a created listing returns the original listing without re-running the gate.
+- `BR-253` the picker returns only `{ id, slug, name, nameTa }` per crop, and an empty list for a caller with no farmer profile.
+- `BR-253` (database) a GROWING or HARVESTED crop counts; PLANNED, FAILED, a soft-deleted `farm_crops` row, a soft-deleted plot or farm, and another farmer's plot do not; a crop on two plots appears once; an inactive crop is not offered.
+- `BR-253` (mobile) Create Listing step 1 loads its crops from `GET /listings/growable-crops`, not `/farmers/me/crop-master`, and shows "Add a crop to your farm first" when the list is empty.
+- `BR-253` (`apps/api/src/seed/demo/demoSeedReconciliation.db.test.ts`) every seeded listing's crop is grown by its farmer.
+
+---
+
+### BR-254 — Completing a crop's first and last growth milestone moves the crop's stage
+
+| | |
+|---|---|
+| **Source** | Owner approval 2026-12-07 (a crop's status could change only through `PATCH /farmers/me/crops/{id}`, which no screen uses, so a `PLANNED` crop could never become `GROWING`); extends BR-57 and BR-46 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `cropMilestonesService.updateMilestone` (`apps/api/src/modules/crop-milestones/`), writing the crop through `updateFarmCropForFarmer` and `cropsRepo.updateFarmCrop` (`apps/api/src/modules/crops/`); BR-46's partial unique index `uq_farm_crops_one_growing_per_plot`. Permission `farmer.crop_milestone.manage_own` (unchanged) |
+| **Scope** | Track 1 |
+
+**Rule.** "First" and "last" are the lowest and highest stage order in the crop's own milestone set (the order the list endpoint returns). They are decided by sort order only, never by stage code, so a crop whose stages are named freely by the admin (BR-264, e.g. "Nursery sowing" ... "Repeat cuts") starts and finishes the same way (proved by `BR-264e`). Completing means the milestone moves from `PENDING` or `SKIPPED` to `COMPLETED`; reverting means it moves from `COMPLETED` to `PENDING`.
+1. **Start.** Completing the first milestone of a `PLANNED` crop moves the crop to `GROWING`. If `planted_on` is empty it becomes the milestone's `completedOn`; an existing `planted_on` is never overwritten.
+2. **One growing crop per plot (BR-46).** If the move would give the plot a second live `GROWING` crop, the whole update is rejected with 409 `CROP_PLOT_ALREADY_GROWING` and the milestone stays unchanged (same transaction, nothing partly applied). A concurrent request that wins the race is caught by the database index and answered the same way.
+3. **Finish.** Completing the last milestone of a `GROWING` crop moves it to `HARVESTED` and sets `actual_harvest_on` to the milestone's `completedOn` (today in Asia/Kolkata when absent). `actual_yield_kg` is not changed.
+4. **Undo.** Reverting the last milestone of a `HARVESTED` crop moves it back to `GROWING` (409 `CROP_PLOT_ALREADY_GROWING` if another crop now grows on the plot) and clears `actual_harvest_on`. Reverting the first milestone of a `GROWING` crop that has no other completed milestone moves it back to `PLANNED` (`planted_on` is kept). Any other revert, including `COMPLETED` to `SKIPPED`, moves nothing.
+5. **No-ops and exclusions.** `SKIPPED` never moves a crop. A `FAILED` crop never moves. Middle milestones never move a crop. Each move starts from one status only, so a move to the status the crop already has never happens (re-running an update, or re-seeding data that already has its final status, writes no crop row). Completion order is not enforced (BR-57 does not), so completing the last milestone of a `PLANNED` crop moves nothing. A crop with a single milestone starts on its completion and is not also finished by the same call.
+6. **Dates stay in order (BR-254i, BR-254j).** A move must keep `planted_on` on or before `actual_harvest_on` (the database also enforces it: `farm_crops_harvest_after_planting_chk`). Finishing with a completion date before `planted_on` (a backdated `completedOn`, or a stored one older than a later-changed `planted_on`), or starting with a completion date after an existing `actual_harvest_on`, is rejected with 422 `VALIDATION_FAILED` on `body.completedOn`, and the whole update is rolled back (nothing written). The same day is allowed. **Owner decision 2026-12-07: reject, never clamp the date.** An update that moves no crop is not checked and behaves exactly as before.
+7. **No lost update (BR-254k).** The crop write is conditional on the status the move was decided from (`AND status = <from>`). The crops `PATCH` and the admin paths take no farmer lock, so if another request changed the crop's status meanwhile (for example to `FAILED`), the milestone update is rejected with 409 `CONFLICT`, nothing is written, and the other request's status stands.
+8. **Same transaction, lock and audit.** The move runs inside the milestone update's transaction, under the farmer-row lock of BR-57e. The `crop_milestone.update` audit row's after-image gains `cropStatusTransition: { from, to }` (status codes only) when the crop moved, and `changedFields` names it.
+9. **Contract.** `PATCH .../milestones/{id}` answers the milestone plus `cropStatus` (the crop's status after the call); `GET .../milestones` and `POST .../milestones/initialize` carry `cropStatus` on the envelope (the status read under the farmer lock when the GET initialises).
+
+**Open items awaiting an owner decision (not stated by this rule).** (i) Finishing a crop records no harvest yield: `actual_yield_kg` stays as it was (usually empty), because the milestone screen has no yield input. (ii) Completion order is not enforced, so a farmer can complete the last milestone first; on a `PLANNED` crop that moves nothing. If the first milestone is completed afterwards, the crop starts (`GROWING`) with every milestone already `COMPLETED`, and the finish never happens on its own: it is stuck until the last milestone is completed again (`COMPLETED` -> `SKIPPED` or `PENDING`, then `COMPLETED`), or the crop is moved through `PATCH /farmers/me/crops/{id}`. A crop whose only milestone is both first and last ends in the same state. (iii) Undoing the start keeps the `planted_on` that the start filled in.
+
+**Failure mode if unenforced.** A crop the farmer is visibly growing stays `PLANNED` for ever, so it is never counted as grown (BR-253 refuses its listing), BR-42b refuses its diary entries, and the produce calendar and harvest history are wrong.
+
+**Test contract.** (`apps/api/src/modules/crop-milestones/crop-milestones.test.ts`, `apps/api/src/modules/crop-milestones/crop-milestones.crop-status.db.test.ts`)
+- `BR-254a` Completing the first milestone of a `PLANNED` crop makes it `GROWING`; `planted_on` is set only when it was empty (to the completion date, or today when none is sent).
+- `BR-254b` When the plot already grows another crop the update is 409 `CROP_PLOT_ALREADY_GROWING`, the milestone and the crop are unchanged and no audit row is written.
+- `BR-254c` Completing the last milestone of a `GROWING` crop makes it `HARVESTED` with `actual_harvest_on` = the completion date (or today); the yield is untouched.
+- `BR-254d` Undo: the last milestone back to `PENDING` re-opens a `HARVESTED` crop as `GROWING` and clears `actual_harvest_on` (409 when the plot grows another crop); the first back to `PENDING` returns a `GROWING` crop to `PLANNED` only when no other milestone is completed; every other revert moves nothing.
+- `BR-254e` `SKIPPED`, a `FAILED` crop, a middle milestone, an out-of-order last completion and a move to the status the crop already has (including re-completing a completed milestone) write no crop row.
+- `BR-254f` The `crop_milestone.update` audit row records `cropStatusTransition: { from, to }` when the crop moved and nothing when it did not.
+- `BR-254g` A `GROWING` crop committed by a concurrent transaction while the milestone update waits on the index is answered 409 and the milestone is rolled back.
+- `BR-254h` The update and list (and initialize) responses carry `cropStatus` and match their schemas; an auto-initialising GET returns the status read under the lock.
+- `BR-254i` Finishing with a completion date before `planted_on` (sent, or a stale stored date) is 422 `VALIDATION_FAILED` on `body.completedOn`, never a 500; milestone, crop and audit are unchanged; the planting day itself is accepted; a backdated date on an update that moves nothing behaves as before.
+- `BR-254j` Starting a crop whose new `planted_on` would fall after its `actual_harvest_on` is 422 `VALIDATION_FAILED` on `body.completedOn`; nothing is written; the harvest day itself is accepted.
+- `BR-254k` A crop status changed by a concurrent request after the milestone update read it is answered 409 `CONFLICT`; the other request's status stands and the milestone is rolled back.
+
+### BR-255 — The admin produce calendar also shows every farm diary activity, with its category and sub-activity
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-07 (the admin Crop & Produce Calendar showed plantings, growth stages and harvests, but none of the farm activity farmers log in the diary); extends BR-142; reads the diary of BR-42 / BR-45 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/admin-produce/` (`adminProduceRepo.listCalendarEvents` / `getCalendar`, `adminProduceService`, `admin-produce.schema.ts`). Permission `produce.calendar.view_consolidated` (unchanged, no new code in `docs/rbac.json`). Read-only, no audit row, no schema change |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **One event per diary entry.** `GET /v1/admin/produce/calendar/events` returns a fourth event type, `ACTIVITY`, for every `diary_entries` row with `deleted_at IS NULL` whose `activity_on` is the requested date. The event's `date` is `activity_on`, `stage` is null, and `record` is the entry's crop record (`diary_entries.farm_crop_id`) with the crop, farmer, zone and the crop's plot, exactly as for the other event types.
+2. **Same visibility, scope and filters as BR-142.** The entry is reached through its crop record, so it is shown only when the crop record, its plot, farm, farmer, user and crop are not soft-deleted, and only when the crop record is visible to the caller (BR-142 rule 2: Super Admin, Tohfa Admin and Main WH Admin all; Farmer Admin its zones; Sub WH Admin its warehouse's zones). Out-of-scope requests return an empty result, never 403. The `farmerId`, `zoneId`, `cropId`, `q` and `status` filters apply to the crop record exactly as for the other event types. `diary_entries.farm_crop_id` is `NOT NULL` (0021), so there is no entry without a crop to exclude.
+3. **`activity` on every item.** Every event item carries `activity`: for `ACTIVITY`, `{ id, categoryKey, categoryName, categoryNameTa, subActivityKey, subActivityName, subActivityNameTa }` (`id` is the diary entry id; Tamil names are null when the taxonomy has none); for `PLANTING`, `GROWTH_STAGE` and `HARVEST`, null. The response has no language switch; the app picks the English or Tamil name.
+4. **Names come from the taxonomy, by key, whatever it holds now.** Category and sub-activity names are read from `diary_activity_categories` and `diary_sub_activities` by key at request time, with a left join and no `is_active` filter. A type an admin adds through BR-45 labels its entries with no code or deploy change; a type later renamed shows its current name; a deactivated type still labels its historic entries. A key with no taxonomy row (not possible while the foreign keys hold) is labelled with the humanised key (the part after the last `.`, underscores as spaces, first letter capitalised) and the event is never dropped.
+5. **Month markers.** Each day of `GET /v1/admin/produce/calendar` gains `activity`, the number of `ACTIVITY` events that day under the same scope and filters. A day with only diary activity is listed. `planting`, `growthStage` and `harvest` are unchanged.
+6. **Total, stable paging.** Day events are ordered by event type (`GROWTH_STAGE`, `HARVEST`, `PLANTING`, `ACTIVITY`: the three older types keep their earlier relative order and diary activities, which can be many per day, come last), then crop record id, then a tie-breaker id: the milestone id for `GROWTH_STAGE`, the diary entry id for `ACTIVITY` (one crop can have several of either on one day), none for `PLANTING` and `HARVEST`. The cursor carries all three, so no event is skipped or repeated across pages. A cursor issued before this rule (event type and record id only) is still accepted and resumes after that pair, as it did before. Any other cursor is 422 `VALIDATION_FAILED`.
+7. **Nothing else changes.** `GET /admin/produce/records`, its `total`, the record detail and the filter options do not read diary entries; their results are unchanged.
+
+**Failure mode if unenforced.** The admin calendar hides most of what happens on the farms (weeding, ploughing, spraying), so an admin cannot see from it whether a crop is being looked after; a Farmer Admin could see diary activity of another zone's farmers; a newly added activity type would show as nothing until a developer changed code; or a page boundary inside a busy day would skip or repeat activities.
+
+**Test contract.** (`apps/api/src/modules/admin-produce/admin-produce.test.ts`, `apps/api/src/modules/admin-produce/admin-produce.activity.db.test.ts`)
+- `BR-255a` A diary entry appears as an `ACTIVITY` event on its `activity_on` date, not on another day, with its crop record, plot, category and sub-activity keys and English and Tamil names.
+- `BR-255b` A Farmer Admin of zone A sees zone A activities only; asking for zone B or a zone B farmer returns no events and no month days (not 403); Super Admin sees both.
+- `BR-255c` The farmer, zone and crop filters apply to activities; filtering by crop Y drops crop X's activities.
+- `BR-255d` Month days carry `activity` counting that day's entries (a day with only activity is listed; next month's entries are not); a day without `activity` fails the schema.
+- `BR-255e` Paging with limits 1, 2 and 3 through one crop's same-day planting, harvest, two growth stages and seven diary entries returns every event once, in the same order as one page; cursors issued before BR-255 resume after their (event type, record id) pair; malformed cursors are 422.
+- `BR-255f` Soft-deleted diary entries, crop records, plots and farms hide their activities from events and month counts.
+- `BR-255g` Every item of every type validates against the strict schema; `activity` is required on every item, non-null only for `ACTIVITY`; extra keys are rejected.
+- `BR-255h` Adding diary entries changes neither the crop records list nor its `total`, nor the planting, growth-stage and harvest counts; the records query does not read `diary_entries`.
+- `BR-255i` A category and sub-activity created through the BR-45 taxonomy service label a diary entry on the calendar with their new names, with no code change.
+- `BR-255j` A deactivated sub-activity, and a deactivated and renamed category, still label their historic entries (with the current name); a key with no taxonomy row is labelled with the humanised key.
+
+**Open items (not decided by this rule).** (i) `diary_entries` has no index on `activity_on` alone (only `(farmer_id, activity_on)` and `farm_crop_id`), so the all-farmers day and month queries scan the table; an index (`activity_on WHERE deleted_at IS NULL`) needs a migration if the diary grows large. (ii) The diary entry's own `plot_id` is not used; the event shows the crop record's plot (they are the same plot when the entry was logged through the diary API).
+
+### BR-256 — An admin can list the whole diary activity taxonomy, with its sub-activities, retired rows included
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-07 (the admin Crop Data "Diary activity" tab was empty: it had no list of the categories and sub-activities farmers pick in New Entry); reads the taxonomy of BR-45 and extends the admin list of BR-146 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/farm-diary/` (`farm-diary.admin.routes.ts`, `diaryTaxonomyAdminService.listCategories`, `farmDiaryRepo.listAllTaxonomy`, `farm-diary.schema.ts`). Permission `admin.diary_taxonomy.manage` (unchanged: the same one the BR-45 writes use; no new code in `docs/rbac.json`, only its description now says it also covers listing). Read-only, no audit row, no schema change |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Everything, nested.** `GET /v1/admin/diary/categories` returns `categories`: every row of `diary_activity_categories`, active or not, each with `subActivities`, every row of `diary_sub_activities` of that category, active or not. A category with none has `subActivities: []`. Each category carries `key, name, nameTa, iconKey, sortOrder, isActive`; each sub-activity `key, categoryKey, name, nameTa, sortOrder, isActive`.
+2. **Order.** Categories, and the sub-activities within a category, are ordered by `sortOrder`, then `key` (so the order is total). This is the same rule the farmer's `GET /farmers/me/diary/taxonomy` and the BR-146 summary use, so a tie on `sortOrder` shows the same order in all three; `name` plays no part.
+3. **Same source as the farmer's list.** The farmer's `GET /farmers/me/diary/taxonomy` (BR-42a) reads the same two tables and shows only the active rows of active categories. So a type an admin adds through BR-45 is in this list at once and, while active, in the farmer's New Entry; a type retired through BR-45 stays here with `isActive: false` and leaves the farmer's list.
+4. **Same permission as the writes.** `admin.diary_taxonomy.manage` (Super Admin and Tohfa Admin `all`; every other role `none`). A Farmer or Customer, and the other admin roles, get 403 from `requirePermission` before any handler logic. The list is global, not zone- or warehouse-scoped: the taxonomy is not farmer data.
+5. **Additive over BR-146.** `GET /admin/diary/categories` already existed (BR-146: flat `items` with a `subActivityCount`, and the summary counts). Those fields are kept unchanged beside `categories`, so nothing that read them breaks. The response is strict: no other field is sent.
+6. **No N+1.** Two flat reads (categories, sub-activities) folded into the nesting in memory, however many categories exist.
+
+**Failure mode if unenforced.** The admin cannot see which activity types farmers already have, so they add duplicates or cannot retire the right one; a retired type vanishes from the admin screen while old entries still show it; a Farmer or Customer reads the admin list; or the list costs one query per category.
+
+**Test contract.** (`apps/api/src/modules/farm-diary/farm-diary.test.ts`, `apps/api/src/modules/farm-diary/farm-diary.taxonomy.db.test.ts`, `apps/api/src/rbac/rbac.test.ts`)
+- `BR-256a` Every category is listed with its nested sub-activities, inactive ones included, ordered by `sortOrder` then `key` (a tie on `sortOrder` is broken by key, against the name order, and the farmer taxonomy lists the active rows in the same order); every sub-activity appears exactly once under its own category; the seeded farmer-facing categories are present.
+- `BR-256b` A category with no sub-activities lists an empty `subActivities` array.
+- `BR-256c` A category and sub-activity created through the BR-45 admin service appear in the admin list at once, and in the farmer taxonomy while active.
+- `BR-256d` A deactivated sub-activity and a deactivated category are in the admin list with `isActive: false` and absent from the farmer taxonomy.
+- `BR-256e` A Farmer and a Customer get 403 over HTTP (no token is 401), Super Admin and Tohfa Admin get 200; reading writes no audit row; `rbac.test.ts` pins the grant of `admin.diary_taxonomy.manage` for all seven roles.
+- `BR-256f` The response validates against the strict zod schema (an extra key on a category or sub-activity is rejected), and the repo reads the whole taxonomy in two queries.
+
+**Extended 2026-12-08 by BR-258.** Each sub-activity in this list (and in the farmer's `GET /farmers/me/diary/taxonomy`) also carries `cropIds`, read in one extra query.
+
+### BR-257 — The admin crop form is the crop-type master record: botanical and growing fields, and growth stages that become the crop's own milestone template
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 (the admin Crop Data "Add / Edit Crop Type" screen is replaced by the Crops tab of the admin Farm Records "Add record" design, `docs/antigravity/08a-farm-records-fields.md` section 5; the seven growth stages are the farmer's milestone data); extends the crop taxonomy of BR-150 and the milestone templates of BR-57 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/crops/` (`crops.admin.routes.ts`, `crops.schema.ts`, `cropTaxonomyAdminService`, `cropsRepo`) and `db/migrations/0222_crop_master_botanical_growing_fields.sql`. Permission `admin.crop_taxonomy.manage` (unchanged; no new code in `docs/rbac.json`). Audit rows as BR-150 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **New fields.** `POST /admin/crop-master` and `PATCH /admin/crop-master/{id}` accept `family`, `classification`, `variety` (text, 1-120), `suitableZones`, `suitableSoils` (up to 20 labels of 1-80 characters each) and `notes` (text, up to 2000), all optional on create and nullable on update (null clears). They are stored in new nullable `crop_master` columns (`family`, `classification`, `variety`, `suitable_zones`, `suitable_soils`, `notes`). Every field that existed keeps its meaning (`botanicalName` is the Scientific Name, `durationDays` the expected harvest days, `gradeSystem` the chosen grades joined as text; `seasonMonths` is computed from the Suitable Season by the app and stored as sent).
+2. **Growth stages.** Both bodies accept `growthStages`: up to seven `{stageCode, days}` objects, `stageCode` one of `seeding, germination, vegetative, flowering, fruit_setting, ripening, harvest` at most once each, `days` a whole number 0 to 3650 (the days spent IN that stage). A duplicate code, an unknown code, a negative, fractional or over-limit day count, an extra key or more than seven entries is 422 `VALIDATION_FAILED`. **Extended 2026-12-08 by BR-264**: this legacy shape is still accepted unchanged, and the bodies also accept BR-264's named stages `{name, nameTa?, days}` (up to 20, in the order sent; never mixed with this shape).
+3. **They are the crop's own milestone template.** Only stages with `days` above 0 are written, in the fixed order above whatever order the client sent, to `crop_milestone_templates` for that crop: `stage_code` `STAGE_SEEDING`, `STAGE_GERMINATION`, `STAGE_VEGETATIVE`, `STAGE_FLOWERING`, `STAGE_FRUIT_SETTING`, `STAGE_RIPENING`, `STAGE_HARVEST` (the `STAGE_` convention of the universal templates), `stage_name` the readable name (Seeding, Germination, Vegetative, Flowering, Fruit-setting, Ripening, Harvest), `sequence_order` 1 to n, and `expected_days_after_planting` the CUMULATIVE sum of the stage days up to and including that stage. By BR-57b a crop with templates of its own gets only those stages when its milestones are initialised; the universal templates remain the fallback. **Extended 2026-12-08 by BR-264**: for the legacy shape this is unchanged (fixed order, these codes and names, `stage_name_ta` NULL); for named stages the rows follow the order sent and the code is derived from the name.
+4. **Update semantics.** On `PATCH`, `growthStages` absent or `null` leaves the template alone; an array REPLACES it (stages that stay keep their template row, stages that went are deleted); an empty array removes the crop's own template, so the universal one applies again. A template-only edit stamps `updatedAt`.
+5. **Atomic and audited.** The crop write, the template write and the audit row are one transaction: a failure in any of them leaves no crop change, no template change and no audit row. The audit row carries the growth stages (before and after).
+6. **Existing farm crops are not rewritten.** Replacing a template never inserts, updates or deletes a `farm_crop_milestones` row. Milestones a farmer's crop already has keep their stage, status and dates; a milestone pointing at a stage that was dropped loses only its `template_id` link (the foreign key's `ON DELETE SET NULL`), nothing else. A farm crop whose milestones have not been initialised yet is initialised from whatever template the crop has at that moment (BR-57b).
+7. **Admin responses only.** The admin endpoints (`GET`, `POST`, `PATCH /admin/crop-master`) additionally return `family`, `classification`, `variety`, `suitableZones`, `suitableSoils`, `notes` (null when unset) and `growthStages: [{stageCode, days}]`, rebuilt from the crop's own template (the days of a stage are the difference of consecutive cumulative offsets; `[]` when the crop has no own template, never the universal stages). `GET /farmers/me/crop-master` is unchanged: its SELECT, its response and its allow-list do not carry any of them (BR-150, BR-16 doctrine). **Extended 2026-12-08 by BR-264**: each item is now `{stageCode, name, nameTa, days}` (`stageCode` null for a stage that is not one of the seven), EVERY own template row is reported, and the admin responses also carry `growthPatternKey`; the farmer list still carries none of it.
+9. **The slug is derived (BR-257k, 2026-12-08).** The admin form has no "Crop Code" field: the visible code `CRP-nnn` is generated by the server (BR-150), so `slug` on `POST /admin/crop-master` is OPTIONAL. Absent, the server derives it from `name` in the create transaction: lowercase letters, digits and `-` (diacritics folded, other runs collapsed to one `-`, at most 70 characters before the suffix), `crop` when the name has no Latin letter or digit (never `CRP`, which would look like the display code), then the first free of `base`, `base-2`, `base-3` ... checked against EVERY crop including soft-deleted ones (the unique constraint covers them). If a concurrent create takes the chosen slug first, the unique constraint rejects ours, that transaction rolls back and a new one re-picks, at most 5 attempts, then 409 `CONFLICT`. An explicit `slug` (existing API clients, seeds) is stored as sent and a taken one is 409 `CONFLICT`, not retried. `PATCH` never changes a slug.
+8. **Not in scope.** The crop image and document upload of the design have no endpoint and are not stored. **Superseded for the image by BR-263 (2026-12-08)**: the crop image is now stored and served; the document upload was dropped from the form.
+
+**Failure mode if unenforced.** A crop's stages and its milestone template drift apart, so a farmer sees stages the admin never set; a half-written template (the crop saved, its stages not) misleads BR-57b; editing a template rewrites the milestones farmers have already worked through; the new admin-only fields leak into the farmer's crop picker.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.growth-stages.test.ts`, `apps/api/src/modules/crops/crops.growth-stages.db.test.ts`)
+- `BR-257a` Create with every new field stores and returns them; a crop created without them returns nulls and `growthStages: []`; the response satisfies the admin schema.
+- `BR-257b` `growthStages` become template rows with the right codes, names, order and cumulative offsets; zero-day stages are skipped and the rest close up; the universal templates are untouched.
+- `BR-257c` Update replaces the template; `null` or absent leaves it; `[]` removes it and a crop planted afterwards is initialised from the universal template (BR-57b prefers the crop's own while it has them); a template-only edit stamps `updatedAt`.
+- `BR-257d` The template write rolls back with the crop write (create and update), the old template survives a failed update, and a failed write leaves no audit row.
+- `BR-257e` Replacing a template leaves existing `farm_crop_milestones` rows unchanged (identical when the stages stay; for a dropped stage only `template_id` is cleared); the audit row records the growth stages.
+- `BR-257f` Responses (create, update, list) carry per-stage days rebuilt from the cumulative offsets, `[]` for a crop with no own template, and ignore a template row that is not one of the seven stages; the list reads every crop's template in one query. **Superseded 2026-12-08 by BR-264** for the "ignore" part: such a row is now reported with `stageCode: null` (the test asserts that), and every item carries `name` / `nameTa`.
+- `BR-257g` `GET /farmers/me/crop-master` carries none of the new fields (exact key list), even for a crop that has them, and the farmer path never reads the admin shape or the templates.
+- `BR-257h` A Farmer and a Customer get 403 on the list, create and update routes; Super Admin and Tohfa Admin pass.
+- `BR-257i` A duplicate stage, an unknown stage code, negative, fractional or over-limit days, an extra key, more than seven stages, or an over-long new text field is 422 `VALIDATION_FAILED` and writes nothing. **Extended 2026-12-08 by BR-264**: "more than seven" applies to the legacy `{stageCode, days}` shape only; the named shape allows up to 20 (`BR-264d`).
+- `BR-257j` `slug` is optional on create (a body with none validates; an explicit one is still validated; `code` cannot be sent). (`crops.slug.test.ts`)
+- `BR-257k` The derived slug is lowercase letters, digits and `-`; a long name leaves room for the suffix; a name with no Latin letter gets `crop`; create with no slug returns the crop with the derived slug and a `CRP-nnn` code; two crops with the same name get `-2`, `-3`; a soft-deleted crop's slug is skipped. (`crops.slug.test.ts`, `crops.slug.db.test.ts`)
+- `BR-257l` An explicit slug still works, and a duplicate of it is 409 `CONFLICT`. (`crops.slug.test.ts`, `crops.slug.db.test.ts`)
+- `BR-257m` Losing the unique-constraint race on a derived slug retries with the next free suffix; the retry is bounded and ends in 409; an explicit slug is not retried. (`crops.slug.test.ts`)
+
+### BR-258 — A diary activity may be limited to crop types; an admin creates a category and its activities in one operation
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 (the admin "add activity" form defines a category and one or more activities at once, each optionally linked to crops; farmers see them as the New Entry dropdown options). Extends the taxonomy of BR-45, the lists of BR-256 and the entry validation of BR-42 |
+| **Status** | DERIVED |
+| **Layer** | Server-side, `apps/api/src/modules/farm-diary/` (`farm-diary.admin.routes.ts` `POST /admin/diary/activities`, `diaryTaxonomyAdminService.createActivities`, the entry create/edit paths of `farm-diary.service.ts`, `farmDiaryRepo`), and `db/migrations/0224_diary_sub_activity_crops.sql`. Permission `admin.diary_taxonomy.manage` (unchanged; no new code in `docs/rbac.json`). Audit rows as BR-45 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Crop links.** `diary_sub_activity_crops (sub_activity_key, crop_master_id)` links an activity to crop types. An activity with NO links is available for ALL crops (every activity that existed before keeps working; no backfill). An activity WITH links is available only for those crops.
+2. **One operation.** `POST /admin/diary/activities` takes `category {name, nameTa?, key?}`, `activities [{name, nameTa?}]` (1 to 20) and `cropIds` (0 to 50, default `[]`) and, in ONE transaction:
+   - **Category.** `key` given: that existing category (unknown is 422 `VALIDATION_FAILED` naming `body.category.key`). Otherwise the existing category with the same name, compared case- and whitespace-insensitively. Otherwise a new active category: key = slug of the name (lowercase letters and digits joined by `_`, at most 40 characters, numbered `_2`, `_3`... if another category already owns it), `sort_order` after the last category. An existing category is used as it is (name, icon, order and active flag unchanged). The response says `created: true|false`.
+   - **Activities.** Each one a new active sub-activity of that category, key `<categoryKey>.<slug of its name>` (at most 80 characters), `sort_order` after the category's last one, in request order. A name with no Latin letter or digit (no slug) is 422.
+   - **Duplicates.** An activity whose key already exists, whose name already exists in the category (case- and whitespace-insensitive), or that is repeated in the request is 409 `CONFLICT` (the BR-45 sub-activity create's code) and NOTHING is saved, not even a new category.
+   - **Links.** Every `cropIds` entry must be a live (`deleted_at IS NULL`) `crop_master` row, else 422 `VALIDATION_FAILED` naming `body.cropIds` and nothing is saved. Duplicates collapse. The same crop set is linked to every activity of the request.
+   - **Audit.** One `audit_log` row per row created (`diary_taxonomy.category.create` when the category is new, `diary_taxonomy.sub_activity.create` per activity with its `cropIds`), on the same transaction: a rollback leaves none.
+3. **Lists.** Every sub-activity in `GET /admin/diary/categories` (BR-256) and `GET /farmers/me/diary/taxonomy` carries `cropIds` (ascending; `[]` = all crops), read in one extra query, never one per row. The farmer list stays active-rows-only and gains no other field.
+4. **Enforcement.** Creating a diary entry (farmer's own, BR-42, and an admin's on-behalf create, BR-231/BR-237) with an activity whose links do not include the entry's crop (`farm_crops.crop_id` of the resolved GROWING crop) is 422 `VALIDATION_FAILED` with `errors["body.subActivityKey"]`, and nothing is written. Editing an entry (farmer or admin) to a different `subActivityKey` is checked the same way against the entry's crop. Activities without links accept every crop.
+5. **Editing links (extension 2026-12-08).** `PATCH /admin/diary/sub-activities/{key}` accepts `cropIds` (0 to 50 uuids). When present it REPLACES the activity's whole link set (duplicates collapse; `[]` removes every link, making the activity available for every crop); when omitted the links are untouched. It is validated like the create (every id a live `crop_master` row, else 422 naming `body.cropIds`, and neither the name/flags nor the links change) and applied in the SAME transaction as the other fields, with the one BR-45 `diary_taxonomy.sub_activity.update` audit row recording the `cropIds` before and after. `POST /admin/diary/categories/{categoryKey}/sub-activities` accepts the same optional `cropIds` (omitted = `[]`), validated and linked in the same transaction, so an admin can add an activity to an existing category with its crops. Both responses carry the current `cropIds`. Enforcement (item 4) reads the links live, so a change takes effect for the very next entry create or edit.
+6. **Not in scope.** Entries filed before a link was added or changed (they are not re-validated).
+
+**Failure mode if unenforced.** A farmer logs an activity that makes no sense for the crop (an activity meant only for one crop shows up and is accepted for every crop); the admin form half-saves (a category with only some of its activities, or activities without their crop links) and leaves duplicates behind; a link to a deleted or invented crop sits in the table; or the taxonomy lists cost one query per activity.
+
+**Test contract.** (`apps/api/src/modules/farm-diary/farm-diary.test.ts`, `apps/api/src/modules/farm-diary/farm-diary.activities.db.test.ts`, `apps/api/src/rbac/rbac.test.ts`)
+- `BR-258a` A new category and two activities are created in one call: slug keys, sort orders after the last, active, `created: true`; a slug owned by another category gets a numbered key.
+- `BR-258b` An existing category is reused by case/space-insensitive name and by key (`created: false`), its activities placed after its last; an unknown key is 422 and saves nothing.
+- `BR-258c` A duplicate activity (existing key, existing name in another case, repeat in the request) is 409 and nothing is saved, including a newly named category.
+- `BR-258d` Crop links are stored for every activity and returned as `cropIds`; an unknown or deleted crop id is 422 naming `body.cropIds` and nothing is saved.
+- `BR-258e` The admin list and the farmer taxonomy return `cropIds`; an unlinked activity has `[]`.
+- `BR-258f` A farmer diary entry on a linked activity is refused for another crop (422 naming `body.subActivityKey`, nothing written) and accepted for the linked crop; an unlinked activity is accepted for every crop; the admin on-behalf create and an edit onto a linked activity get the same check.
+- `BR-258g` The audit rows are written in the same transaction; a failure after the writes leaves no category, activity, link or audit row.
+- `BR-258h` A Farmer and a Customer get 403 (no token 401); Farmer Admin and the warehouse admins get 403; Super Admin and Tohfa Admin pass.
+- `BR-258i` The farmer taxonomy exposes exactly the earlier fields plus `cropIds`.
+- `BR-258j` `PATCH` with `cropIds` replaces the link set (`[]` clears; omitted leaves it), in one transaction with the name change; the response and the single audit row carry `cropIds` (before/after); an unknown or deleted id is 422 naming `body.cropIds` and changes nothing.
+- `BR-258k` `POST .../sub-activities` with optional `cropIds` links them in the same transaction and returns them (`[]` when omitted); an unknown or deleted id is 422 and creates nothing.
+- `BR-258l` Changing an activity's `cropIds` changes what a farmer diary entry is allowed: 422 for a crop no longer linked, accepted for a newly linked crop, accepted for every crop once cleared (create and edit).
+
+### BR-263 — A crop type has one image, uploaded by an admin, served as a signed URL to every role
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-08 (the admin "Add / Edit Crop Type" form's crop image upload, a disabled placeholder until now, must work; the one image is used for the crop type everywhere: admin lists, farmer pickers and cards, customer catalog). Extends BR-150 / BR-257 (crop taxonomy) and BR-16 (farm anonymity, EXIF stripping) |
+| **Status** | DERIVED |
+| **Layer** | Server-side: `apps/api/src/modules/uploads/` (upload purpose `CROP_IMAGE`, `PURPOSE_SIGN_PERMISSION`, `IMAGE_ONLY_PURPOSES`), `apps/api/src/modules/crops/cropImage.ts` (attach checks + signer), `cropTaxonomyAdminService`, `cropsService.listCropMaster`, `ListingsService.listGrowableCrops`, `CatalogService` / `serializeProduct`; `db/migrations/0227_crop_master_image.sql`. Permissions: `upload.signed_url.create` (route) plus `admin.crop_taxonomy.manage` (unchanged codes) |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Storage.** `crop_master.image_key` (nullable text) holds the storage key of the crop type's ONE image; NULL = no image. Only the key is stored.
+2. **Upload.** The image is uploaded with `POST /uploads/sign` purpose `CROP_IMAGE` (key prefix `crop_image/`), then a PUT of the bytes to the signed target. `CROP_IMAGE` accepts only `image/jpeg`, `image/png`, `image/webp` (anything else is 422 `VALIDATION_FAILED` naming `body.contentType`) and the common upload size cap (`UPLOAD_MAX_BYTES`, `@tohfa/shared-types`). Signing a `CROP_IMAGE` additionally needs `admin.crop_taxonomy.manage` (resolved from `docs/rbac.json`), else 403 `FORBIDDEN`; every other purpose is unchanged.
+3. **Attach.** `POST /admin/crop-master` accepts optional `imageUploadId` (uuid); `PATCH /admin/crop-master/{id}` accepts `imageUploadId` uuid (set or replace), `null` (remove) or absent (unchanged). The upload must be the CALLER's own (`uploads.uploaded_by`), signed for `CROP_IMAGE`, recorded with an image type, and its bytes must be in storage and sniff as JPEG/PNG/WebP. Otherwise 422 `VALIDATION_FAILED` with `errors["body.imageUploadId"]` and NOTHING is written (no crop, no change, no audit row). An unknown id gets the same answer as another user's upload. Bytes that still carry EXIF/XMP/IPTC are stripped and written back before the key is stored (BR-16; covers a direct-to-storage PUT that never passed the stripping route).
+4. **Audit.** The crop write and its one `audit_log` row (`crop_taxonomy.crop_master.create` / `.update`) are one transaction. Before/after carry `imageKey` (the stored key), never the signed URL.
+5. **Replace / remove.** Only `image_key` changes. The previous object is NOT deleted synchronously (a rollback never loses a file; an orphan sweep is a later job, not implemented).
+6. **Serving.** Every crop-type response carries `imageUrl: string | null`: a short-lived (15-minute) signed read URL minted from the key by the same storage helper as other signed file URLs, or null. The key itself never appears in any response. Caching is the storage read route's (`Cache-Control: private, no-store`) or the provider SAS expiry. Responses: admin `GET/POST/PATCH /admin/crop-master`, farmer `GET /farmers/me/crop-master`, farmer `GET /listings/growable-crops`, customer catalog products (list, search, detail, home featured and sections).
+7. **Customer allow-list.** `imageUrl` is added to the catalog serializer's allow-list explicitly, and nothing else: a crop-type image is generic (no farm, farmer, location or GPS; EXIF stripped), so it does not breach BR-16. `crop_image_key` is never copied.
+8. **Not in scope.** Farmer and customer screens displaying the image (later phases); deleting replaced objects; farm-crop and order/cart/wishlist shapes (they keep `iconKey` / existing photos).
+
+**Failure mode if unenforced.** A farmer or customer uploads (or an admin attaches someone else's) picture as a crop type's image; a half-uploaded or non-image file is attached and every role sees a broken image; a storage key (or a permanent URL) leaks, so the file stays reachable forever; a photo carrying a farm's GPS reaches customers (BR-16); a failed save leaves an audit trail claiming a change.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.image.test.ts`, `apps/api/src/modules/crops/crops.image.db.test.ts`, `apps/api/src/modules/catalog/catalog.test.ts`, mobile `apps/mobile/src/roles/admin/tests/cropImageUpload.test.ts`, `addCropType_image.test.tsx`)
+- `BR-263a` Create with an own, completed CROP_IMAGE upload stores the key and returns a signed `imageUrl` (never the key); without one, `imageUrl` is null; the audit row carries `imageKey`, not `imageUrl`.
+- `BR-263b` Update with a new upload replaces the image; before/after keys audited, `imageKey` in changed fields; the old object is not deleted.
+- `BR-263c` `imageUploadId: null` removes it; an update not mentioning the image leaves it.
+- `BR-263d` Another user's upload, or an unknown id, is 422 on `body.imageUploadId` and nothing is saved or audited (create and update).
+- `BR-263e` An upload signed for another purpose is 422.
+- `BR-263f` A signed-but-never-PUT upload, a PDF row or non-image bytes is 422.
+- `BR-263g` An image still carrying EXIF is stripped when attached.
+- `BR-263h` The admin list, the farmer crop picker and Create Listing growable crops carry the same signed `imageUrl`, never the key.
+- `BR-263i` The catalog serializer exposes `imageUrl` from the allow-list (exact key list, BR-16b) and still leaks no farm field or the key.
+- `BR-263j` Super/Tohfa Admin sign CROP_IMAGE under `crop_image/`; Farmer, Customer, warehouse admins and Farmer Admin are 403; a PDF is 422 on `body.contentType`.
+- `BR-263k..n` (PostgreSQL + HTTP) sign -> PUT -> create -> replace -> remove end to end; the signed URL serves the EXIF-free bytes with `private, no-store` and the bare key path is 404; rejections as above over HTTP; non-admins 403; the catalog and growable-crops SQL run against the migrated schema.
+
+### BR-264 — A crop's growth stages are picked from a growth pattern and then edited freely; the result is the crop's own milestone template
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-08 (crop milestones are no longer a fixed list of seven stages: the admin crop form picks a growth pattern that pre-fills the stages, then the admin renames, re-days, removes, adds and reorders them). Extends BR-257 (and supersedes parts of it, marked there), BR-57b and BR-254 |
+| **Status** | DERIVED |
+| **Layer** | Server-side: `apps/api/src/modules/crops/` (`growthStageKey.ts`, `crops.schema.ts`, `cropTaxonomyAdminService` incl. `listGrowthPatterns`, `cropsRepo.listGrowthPatterns` / `isActiveGrowthPattern` / `replaceOwnMilestoneTemplate`, `crops.admin.routes.ts` `GET /admin/crop-growth-patterns`), `apps/api/src/modules/crop-milestones/` (`stageNameTa`), `db/migrations/0228_crop_growth_patterns.sql`. Permission `admin.crop_taxonomy.manage` (unchanged; no new code in `docs/rbac.json`). Audit rows as BR-150 / BR-257 |
+| **Scope** | Track 1 |
+
+**Rule.**
+1. **Growth patterns are reference data.** `crop_growth_patterns (key, name, name_ta, sort_order, is_active)` and `crop_growth_pattern_stages (pattern_key, sort_order, name, name_ta)`, seeded by migration 0228: `root_bulb`, `tuber`, `leaf_head`, `cut_greens`, `pods`, `short_fruiting_cereal`, `perennial_tree`, `standard` (the seven BR-257 stages). `GET /admin/crop-growth-patterns` returns every ACTIVE pattern ordered by `sortOrder`, each with its stages in order (`{ items: [{ key, name, nameTa, sortOrder, stages: [{ name, nameTa, sortOrder }] }] }`, strict), read in two queries. A pattern is a PREFILL only: nothing references its stages after a crop is saved.
+2. **The crop's template is edited freely.** `POST` / `PATCH /admin/crop-master` accept `growthStages` as named items `{name, nameTa?, days}`: written to `crop_milestone_templates` for that crop in the ORDER SENT, a 0-day stage dropped and the rest closing up, `sequence_order` 1..n, `expected_days_after_planting` cumulative, `stage_name` = name, `stage_name_ta` = nameTa (or NULL). Update semantics are BR-257 item 4 (null/absent leaves the template; an array replaces it; `[]` removes it).
+3. **Stage codes are derived from names.** `STAGE_` + the name folded (NFKD, combining marks removed), upper-cased, every run of characters other than A-Z/0-9 turned into one `_`, `_` trimmed, at most 60 characters; a name with no Latin letter or digit gets `STAGE_X` + the first 8 lower-case hex characters of the SHA-256 of the lower-cased, whitespace-collapsed name. So the seven standard names keep their legacy codes (`Seeding` -> `STAGE_SEEDING`, `Fruit setting` and `Fruit-setting` -> `STAGE_FRUIT_SETTING`), and re-saving a legacy crop through the named shape keeps the same template rows (same ids; farm milestones keep `template_id`). **Rename semantics:** renaming a stage changes its code, so its old template row is deleted and a new one inserted; a farmer's existing milestone for it keeps its own copied name, status and dates and only loses `template_id` (the BR-257e behaviour of a dropped stage). Reordering or re-daying a stage that keeps its name keeps its row.
+4. **The legacy shape is still accepted** exactly as BR-257 items 2-3 (`{stageCode, days}`, at most seven, fixed order, BR-257's names, `stage_name_ta` NULL). One list is either all legacy or all named.
+5. **Validation (422 `VALIDATION_FAILED`, keyed under `body.growthStages`, nothing written).** At most 20 named items; a name is trimmed with inner whitespace collapsed and must then be 1-80 characters; `nameTa` 1-80 (trimmed) or null; `days` a whole number 0-3650 (a perennial's first harvest can take months or years); no two names equal ignoring case; no two names deriving the same code; no extra keys; no mixing of shapes.
+6. **First and last are by sort order.** BR-254's first / last milestone is the lowest / highest `sequence_order` of the crop's own milestone set, regardless of stage code, so a crop with custom stages starts (`PLANNED` -> `GROWING`) and finishes (`GROWING` -> `HARVESTED`) and undoes exactly as BR-254 says.
+7. **`growthPatternKey` is display only.** `crop_master.growth_pattern_key` (nullable, FK `ON DELETE SET NULL`) records the pattern the admin last picked; the template rows are the truth. `POST` accepts it optionally, `PATCH` accepts a key, `null` (clears) or absent (leaves). It must be an existing, ACTIVE pattern, else 422 `VALIDATION_FAILED` with `errors["body.growthPatternKey"]` and nothing is written (no crop, no template, no audit row). Admin responses carry `growthPatternKey` (null when none); `GET /farmers/me/crop-master` carries neither it nor the stages (BR-257g).
+8. **Responses.** Admin `growthStages` items are `{stageCode, name, nameTa, days}` for EVERY own template row in sequence order; `stageCode` is the legacy lowercase code when the row's code is `STAGE_<one of the seven>`, else null (supersedes BR-257f's "ignore").
+9. **Farmer milestones carry `stageNameTa`.** `farm_crop_milestones.stage_name_ta` is copied from the template at initialisation like `stage_name`; milestone and template responses (`GET/POST .../milestones`, `PATCH .../milestones/{id}`, `GET /farmers/me/crop-milestone-templates`) gain `stageNameTa` (null when none). Field names are otherwise unchanged.
+10. **Audit.** Unchanged mechanism (one `crop_taxonomy.crop_master.create` / `.update` row in the same transaction); before/after now carry the named stages and `growthPatternKey`.
+11. **Existing data keeps working.** Migration 0228 adds only nullable columns with no default and no backfill: existing crops (BR-257 legacy stages), universal templates, farmers' milestones and the demo seed are unchanged.
+12. **Not in scope.** Farmer screens showing Tamil stage names. The Tamil names of the patterns and their stages are NULL pending a native speaker's review (not invented).
+
+**Failure mode if unenforced.** The admin cannot describe a potato, a coriander or a tea bush with the seven fruiting stages, so farmers track stages that do not exist; a rename silently rewrites the history farmers have already worked through; two stages that differ only in punctuation collide on one template row; a typo in a pattern key is stored; or BR-254 depends on fixed codes and a crop with custom stages never starts or finishes.
+
+**Test contract.** (`apps/api/src/modules/crops/crops.growth-patterns.test.ts`, `apps/api/src/modules/crops/crops.growth-patterns.db.test.ts`)
+- `BR-264a` `GET /admin/crop-growth-patterns` returns the 8 patterns in order with ordered stages, matching the strict schema; Super Admin and Tohfa Admin 200, Farmer and Customer 403 (and the other admin roles 403 at `requirePermission`), no token 401; an inactive pattern is not listed; two queries. (both files)
+- `BR-264b` Stage-code derivation (legacy names keep legacy codes; punctuation, diacritics, the 60 cap, the Tamil hash); create with named stages round-trips names, nameTa, days and order; template rows have derived codes, sequence 1..n, cumulative offsets; 0-day dropped; `stageCode` null for custom names and the legacy code for standard names. (both files)
+- `BR-264c` The legacy `{stageCode, days}` shape still writes exactly the BR-257 rows (the BR-257 tests stay green, with names added to the expected responses), and re-saving a legacy crop with the named shape built from its own response keeps the same template row ids, and its farm milestones keep `template_id`. (both files)
+- `BR-264d` 422 and nothing written for duplicate names (case-insensitive), names deriving the same code, more than 20 entries, an empty or whitespace name, a name or nameTa over 80, days over 3650 / negative / fractional, mixed shapes and extra keys (create and update, schema and HTTP); a bad `growthPatternKey` format is 422. (both files)
+- `BR-264e` A farmer crop planted from a custom template gets milestones with the custom names, nameTa, order and target dates; with first and last stages that are NOT legacy codes, completing the first moves `PLANNED -> GROWING`, completing the last `GROWING -> HARVESTED`, a middle one nothing, and the undo rules hold. (db)
+- `BR-264f` Migration 0228 adds only nullable, default-less columns; the universal templates are exactly 0036's with `stage_name_ta` NULL; its Up section has no UPDATE / DELETE and inserts only into the two new tables. (db; plus a before/after demo-seed snapshot comparison recorded with the change)
+- `BR-264g` `growthPatternKey` is stored and returned (create, update, list); unknown or inactive is 422 naming `body.growthPatternKey` with nothing written (create and update, no audit row); `null` clears; absent leaves; the farmer crop list does not carry it. (both files)
+- `BR-264h` The audit row, in the same transaction, carries the named stages and `growthPatternKey` (create; update before/after and changed fields); a failure after the template write leaves no crop, template change or audit row. (both files)
+- `BR-264i` Reordering a template keeps its rows and leaves existing `farm_crop_milestones` identical; renaming a stage leaves the farmer's milestone unchanged except `template_id` cleared (and the trigger-stamped `updated_at`). (db)
 
 ## Open contradictions — DO NOT GUESS
 

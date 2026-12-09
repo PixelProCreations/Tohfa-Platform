@@ -6474,9 +6474,11 @@ paths:
       description: |
         Logs a diary entry for the given farmer (zone-scoped for FARMER_ADMIN; out-of-scope returns 404).
         Sets `created_by_admin_id` / `addedOnBehalf: true` and writes an `audit_log` row inside the
-        same transaction (BR-231).
+        same transaction (BR-231). A crop-limited activity is checked against the entry's crop
+        exactly as on the farmer's own create (BR-258: 422 `VALIDATION_FAILED` naming
+        `body.subActivityKey`).
       x-permission: farmer.farm_records.manage
-      x-business-rules: [BR-40, BR-42, BR-231]
+      x-business-rules: [BR-40, BR-42, BR-231, BR-258]
       parameters:
         - name: farmerId
           in: path
@@ -6529,8 +6531,12 @@ paths:
       tags: [Farm Diary]
       operationId: updateFarmerDiaryEntryAdmin
       summary: Update a farmer's diary entry on behalf (zone-scoped)
+      description: |
+        Same validation as the farmer's own edit, including BR-258: changing `subActivityKey`
+        to an activity limited to other crops is 422 `VALIDATION_FAILED` naming
+        `body.subActivityKey`.
       x-permission: farmer.farm_records.manage
-      x-business-rules: [BR-43, BR-231]
+      x-business-rules: [BR-43, BR-231, BR-258]
       parameters:
         - name: farmerId
           in: path
@@ -7380,9 +7386,12 @@ paths:
         The current, active-only activity taxonomy (categories and their nested
         sub-activities) used to populate the diary entry form. Backed by the
         admin-manageable `diary_activity_categories` / `diary_sub_activities` tables,
-        not a fixed seed (BR-42a).
+        not a fixed seed (BR-42a). Each sub-activity carries `cropIds`, the crop types
+        (`crop_master` ids, the ones `GET /farmers/me/crop-master` lists) it is limited to;
+        `[]` means it is offered for every crop. The New Entry form offers a linked activity
+        only for those crops, and the create/edit endpoints enforce it (BR-258).
       x-permission: farmer.diary.view_own
-      x-business-rules: [BR-42]
+      x-business-rules: [BR-42, BR-258]
       responses:
         '200':
           description: The active diary taxonomy.
@@ -7453,8 +7462,11 @@ paths:
         (`minutes` missing or not greater than zero), `DIARY_WORKER_HOURS_INVALID`
         (a worker's `hoursWorked` is not in `(0, 24]`), or `DIARY_WAGE_RATE_INVALID` (a
         worker's `wageRatePaise` is not a positive whole number of paise).
+        A sub-activity limited to crop types (its `cropIds` in the taxonomy) that do not
+        include the entry's crop is 422 `VALIDATION_FAILED` with `errors["body.subActivityKey"]`
+        (BR-258); an activity with no crop links is accepted for every crop.
       x-permission: farmer.diary.create_own
-      x-business-rules: [BR-40, BR-42, BR-44]
+      x-business-rules: [BR-40, BR-42, BR-44, BR-258]
       requestBody:
         required: true
         content:
@@ -7534,9 +7546,11 @@ paths:
         when `minutes` is supplied it is re-checked (`DIARY_MINUTES_REQUIRED`); when
         `workers` is supplied it fully replaces the existing set and each worker is
         re-validated (`DIARY_WORKER_HOURS_INVALID`, `DIARY_WAGE_RATE_INVALID`).
+        Changing `subActivityKey` to one limited to other crops than the entry's crop is
+        422 `VALIDATION_FAILED` naming `body.subActivityKey` (BR-258).
         Succeeds regardless of how old the entry's `activityOn` is (BR-43c).
       x-permission: farmer.diary.edit_own
-      x-business-rules: [BR-42, BR-43, BR-44]
+      x-business-rules: [BR-42, BR-43, BR-44, BR-258]
       parameters:
         - name: entryId
           in: path
@@ -7630,6 +7644,34 @@ paths:
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/diary/categories:
+    get:
+      tags: [Farm Diary]
+      operationId: listAdminDiaryTaxonomy
+      summary: List the whole diary activity taxonomy (admin)
+      description: |
+        Every diary activity category, active or retired, each with its nested
+        sub-activities (also active or retired), so the admin can see and manage the same
+        types the farmer's New Entry screen offers (BR-256). Categories and sub-activities
+        are each ordered by `sortOrder`, then `key` (the same order as the farmer's New Entry
+        list and the flat summary below). A category with no sub-activities has
+        `subActivities: []`. Retired rows carry `isActive: false`; only active rows reach
+        the farmer (`GET /farmers/me/diary/taxonomy`). Each sub-activity carries `cropIds`,
+        the crop types it is limited to (`[]` = every crop, BR-258).
+
+        The response also keeps the earlier flat summary (`items` with a `subActivityCount`
+        per category, and the counts), which the admin screen already read (BR-146). Read-only:
+        no audit row.
+      x-permission: admin.diary_taxonomy.manage
+      x-business-rules: [BR-256, BR-146, BR-45, BR-258]
+      responses:
+        '200':
+          description: The whole taxonomy.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminDiaryTaxonomy' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Farm Diary]
       operationId: createDiaryCategory
@@ -7698,9 +7740,12 @@ paths:
         Adds a new sub-activity beneath an existing category. `key` must be
         `<categoryKey>.<name>` (e.g. `land_prep.ploughing_tilling`) or the request is
         rejected with `VALIDATION_FAILED`; a `key` that already exists returns 409
-        (BR-45).
+        (BR-45). Optional `cropIds` (BR-258) links the new activity to crop types in the
+        same transaction; each must be a live `crop_master` id, else 422 naming
+        `body.cropIds`. Omitted or `[]` = available for every crop. The response carries
+        the stored `cropIds`.
       x-permission: admin.diary_taxonomy.manage
-      x-business-rules: [BR-45]
+      x-business-rules: [BR-45, BR-258]
       parameters:
         - name: categoryKey
           in: path
@@ -7716,9 +7761,56 @@ paths:
           description: Sub-activity created.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/DiarySubActivity' }
+              schema: { $ref: '#/components/schemas/DiaryTaxonomySubActivity' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/diary/activities:
+    post:
+      tags: [Farm Diary]
+      operationId: createDiaryActivities
+      summary: Create a category and its activities, optionally limited to crops, in one call
+      description: |
+        The admin "add activity" form (BR-258). In ONE transaction:
+
+        1. **Category.** With `category.key`, that existing category is used (an unknown key
+           is 422 naming `body.category.key`). Otherwise an existing category with the same
+           name (case- and whitespace-insensitive) is used, else a new one is created: key =
+           the name's slug (lowercase letters/digits joined by `_`, at most 40 characters,
+           numbered `_2`, `_3`, ... when another category owns it), placed after the last
+           category, active. `category.created` says which happened. An existing category is
+           used as it is (its name, icon, order and active flag are not changed).
+        2. **Activities.** Each becomes a sub-activity of that category with key
+           `<categoryKey>.<slug of its name>` (at most 80 characters), placed after the
+           category's last one in request order, active. An activity whose key already
+           exists, whose name already exists in the category (case- and
+           whitespace-insensitive), or that is repeated in the request rejects the WHOLE
+           request with 409 `CONFLICT`: nothing is saved, not even a new category.
+        3. **Crop links.** `cropIds` (de-duplicated) is linked to every activity of the
+           request: a linked activity is offered to, and accepted for, only a diary entry
+           whose crop is one of them; `[]` (the default) means every crop. An id that is not
+           a live `crop_master` row is 422 naming `body.cropIds`.
+
+        Writes one `audit_log` row per row created (`diary_taxonomy.category.create`,
+        `diary_taxonomy.sub_activity.create` with its `cropIds`), in the same transaction.
+      x-permission: admin.diary_taxonomy.manage
+      x-business-rules: [BR-258, BR-45]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DiaryActivitiesCreateRequest' }
+      responses:
+        '201':
+          description: The category (found or created) and the activities created.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DiaryActivitiesCreateResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -7731,8 +7823,13 @@ paths:
       description: |
         Partially updates a sub-activity, including retiring it via `isActive: false`,
         following the same never-hard-delete rule as its parent category (BR-45).
+        `cropIds` (BR-258), when present, REPLACES the activity's crop links in the same
+        transaction as the other fields (`[]` = available for every crop; omitted = links
+        unchanged). Each id must be a live `crop_master` row, else 422 naming
+        `body.cropIds` and nothing is changed. The audit row records the crop ids before
+        and after. The response always carries the current `cropIds`.
       x-permission: admin.diary_taxonomy.manage
-      x-business-rules: [BR-45]
+      x-business-rules: [BR-45, BR-258]
       parameters:
         - name: key
           in: path
@@ -7749,7 +7846,7 @@ paths:
           description: Updated sub-activity.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/DiarySubActivity' }
+              schema: { $ref: '#/components/schemas/DiaryTaxonomySubActivity' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
@@ -8295,8 +8392,9 @@ paths:
         Returns ordered growth milestones and completion progress for a crop. Auto-initializes from templates if uninitialized (BR-57b):
         the crop's own templates if it has any, otherwise the universal ones. That first call is the only GET that writes; it takes the
         farmer lock and writes one `crop_milestone.initialize` audit row, and later calls write nothing (BR-57e).
+        `cropStatus` is the crop's current status, which milestone updates move (BR-254).
       x-permission: farmer.crop_milestone.manage_own
-      x-business-rules: [BR-57, BR-36]
+      x-business-rules: [BR-57, BR-36, BR-254]
       parameters:
         - name: farmCropId
           in: path
@@ -8356,8 +8454,20 @@ paths:
       description: |
         Marks a milestone as COMPLETED or SKIPPED, recording completion date and notes (BR-57c). A `completedOn` in the
         future (Asia/Kolkata) is 422 `VALIDATION_FAILED` whatever the status (BR-57a); both dates must be real calendar dates.
+
+        The first and last milestones move the crop's status in the same transaction (BR-254). Completing the first
+        milestone of a `PLANNED` crop makes it `GROWING` (an empty `plantedOn` becomes the completion date); completing the
+        last milestone of a `GROWING` crop makes it `HARVESTED` with `actualHarvestOn` = the completion date (the actual yield
+        is not changed). Reverting the last milestone to `PENDING` re-opens a `HARVESTED` crop as `GROWING` and clears
+        `actualHarvestOn`; reverting the first to `PENDING` returns a `GROWING` crop with no other completed milestone to
+        `PLANNED`. `SKIPPED`, a `FAILED` crop and the middle milestones never move the crop. When the move would give the plot
+        a second `GROWING` crop the whole update is rejected with 409 `CROP_PLOT_ALREADY_GROWING` (BR-46) and nothing is saved.
+        A move that would put the harvest before the planting date (finishing with a `completedOn` before `plantedOn`, or
+        starting with one after `actualHarvestOn`) is 422 `VALIDATION_FAILED` on `body.completedOn`, nothing saved (BR-254i/j).
+        If another request changed the crop's status meanwhile, the move is not applied over it: 409 `CONFLICT`, nothing saved
+        (BR-254k). The response carries `cropStatus`, the crop's status after the call.
       x-permission: farmer.crop_milestone.manage_own
-      x-business-rules: [BR-57, BR-36, BR-35]
+      x-business-rules: [BR-57, BR-36, BR-35, BR-254, BR-46]
       parameters:
         - name: farmCropId
           in: path
@@ -8375,14 +8485,15 @@ paths:
               $ref: '#/components/schemas/UpdateCropMilestoneRequest'
       responses:
         '200':
-          description: Updated milestone.
+          description: Updated milestone, with the crop's status after the update.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CropMilestone'
+                $ref: '#/components/schemas/CropMilestoneUpdateResponse'
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -8836,6 +8947,141 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /farmers/me/learning/groups/{id}/posts:
+    get:
+      tags: [Learning Hub]
+      operationId: listLearningGroupPosts
+      summary: List posts in a group feed
+      description: Returns paginated feed posts (with optional signed media URL and comment count) for a community group.
+      x-permission: farmer.learning.view
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Group feed posts
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createLearningGroupPost
+      summary: Create a post in a group feed
+      description: Publishes a post (text and/or GROUP_POST_MEDIA upload) in a community group for members.
+      x-permission: farmer.learning.participate_own
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Post created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /farmers/me/learning/groups/{id}/posts/{postId}:
+    delete:
+      tags: [Learning Hub]
+      operationId: deleteLearningGroupPost
+      summary: Delete own post from a group feed
+      description: Soft-deletes a post authored by the caller farmer.
+      x-permission: farmer.learning.participate_own
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Post deleted
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /farmers/me/learning/groups/{id}/posts/{postId}/comments:
+    get:
+      tags: [Learning Hub]
+      operationId: listLearningGroupPostComments
+      summary: List comments on a group post
+      description: Returns comments on a group feed post in chronological order.
+      x-permission: farmer.learning.view
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Post comments
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createLearningGroupPostComment
+      summary: Comment on a group post
+      description: Adds a comment on a group feed post for group members.
+      x-permission: farmer.learning.participate_own
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Comment created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/learning-hub:
@@ -9462,6 +9708,141 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/learning/groups/{id}/posts:
+    get:
+      tags: [Learning Hub]
+      operationId: listAdminLearningGroupPosts
+      summary: List posts in a group feed (admin)
+      description: Returns paginated farmer and admin posts in a learning group.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 1, default: 1 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Group feed posts
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createAdminLearningGroupPost
+      summary: Create a post in a group feed (admin)
+      description: Publishes an admin post (text and/or GROUP_POST_MEDIA upload) in a community group.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Post created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/learning/groups/{id}/posts/{postId}:
+    delete:
+      tags: [Learning Hub]
+      operationId: deleteAdminLearningGroupPost
+      summary: Delete a post from a group feed (admin)
+      description: Soft-deletes a group post for moderation.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Post deleted
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/learning/groups/{id}/posts/{postId}/comments:
+    get:
+      tags: [Learning Hub]
+      operationId: listAdminLearningGroupPostComments
+      summary: List comments on a group post (admin)
+      description: Returns comments on a group feed post.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Post comments
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Learning Hub]
+      operationId: createAdminLearningGroupPostComment
+      summary: Reply to a group post (admin)
+      description: Adds an admin comment on a group feed post.
+      x-permission: learning.admin.manage
+      x-business-rules: [BR-59]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: postId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Comment created
+          content:
+            application/json:
+              schema: { type: object }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/learning/{type}/{id}/submit-review:
@@ -10549,7 +10930,9 @@ paths:
       tags: [Crops]
       operationId: listCropMaster
       summary: Every crop type, active and inactive
-      description: The full crop taxonomy, for the admin crop taxonomy screen.
+      description: |
+        The full crop taxonomy, for the admin crop taxonomy screen. Each item also carries the
+        botanical / growing fields and the crop's own growth stages (BR-257).
       x-permission: admin.crop_taxonomy.manage
       responses:
         '200':
@@ -10562,7 +10945,7 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: '#/components/schemas/CropMaster' }
+                    items: { $ref: '#/components/schemas/CropMasterAdmin' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
@@ -10570,8 +10953,15 @@ paths:
       operationId: createCropMaster
       summary: Create a crop type
       description: |
-        Adds a new row to the crop taxonomy. A `slug` that already exists returns
-        409.
+        Adds a new row to the crop taxonomy. `slug` is optional (BR-257k): absent, it is derived
+        from `name` and made unique by the server; an explicit `slug` that already exists returns
+        409. `growthStages` (BR-257, BR-264) becomes the crop's own milestone template, written in
+        the same transaction as the crop; an invalid growth stage list is 422. Either BR-257's
+        legacy `{stageCode, days}` items or BR-264's named `{name, nameTa?, days}` items (never
+        both). `growthPatternKey` (BR-264) records the growth pattern the admin picked; an unknown
+        or inactive key is 422 naming `body.growthPatternKey` and nothing is created.
+        `imageUploadId` (BR-263) sets the crop's image; the response carries it as a signed
+        `imageUrl`.
       x-permission: admin.crop_taxonomy.manage
       requestBody:
         required: true
@@ -10583,7 +10973,7 @@ paths:
           description: Crop type created.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CropMaster' }
+              schema: { $ref: '#/components/schemas/CropMasterAdmin' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
@@ -10598,6 +10988,12 @@ paths:
         Partially updates a crop type, including retiring it via `isActive: false`.
         A retired crop type is excluded from the farmer-facing picker, but is never
         hard-deleted — existing `farm_crops`/listings referencing it remain valid.
+        `growthStages` (BR-257, BR-264) replaces the crop's own milestone template (`null`/absent
+        leaves it, `[]` removes it); existing farm milestones are never rewritten (a renamed or
+        dropped stage only loses its `templateId` link). `growthPatternKey` (BR-264) sets (an
+        active pattern key, else 422 naming `body.growthPatternKey`) or clears (`null`) the
+        remembered pattern. `imageUploadId` (BR-263) sets/replaces (uuid) or removes (`null`) the
+        crop's image.
       x-permission: admin.crop_taxonomy.manage
       parameters:
         - name: id
@@ -10614,10 +11010,32 @@ paths:
           description: Updated crop type.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CropMaster' }
+              schema: { $ref: '#/components/schemas/CropMasterAdmin' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/crop-growth-patterns:
+    get:
+      tags: [Crops]
+      operationId: listCropGrowthPatterns
+      summary: The growth patterns that pre-fill the admin crop form's stages
+      description: |
+        BR-264. Reference data (migration 0228): every ACTIVE growth pattern, ordered by
+        `sortOrder`, each with its stage names in order. The admin crop form picks one to pre-fill
+        `growthStages`; the admin may then rename, re-day, remove, add and reorder stages freely,
+        and the result is saved as the crop's own milestone template. Read-only; no audit row.
+        Tamil names (`nameTa`) are null until a native speaker has reviewed them.
+      x-permission: admin.crop_taxonomy.manage
+      responses:
+        '200':
+          description: The active growth patterns.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CropGrowthPatternList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/produce/records:
@@ -10715,10 +11133,12 @@ paths:
       operationId: getProduceCalendar
       summary: Get produce calendar month grid markers
       description: |
-        Returns day-by-day counts of recorded events (plantings, completed growth stages, actual harvests)
-        for the given month (BR-142). Expected harvests are forecasts and are never counted.
+        Returns day-by-day counts of recorded events (plantings, completed growth stages, actual harvests,
+        and farm diary activities) for the given month (BR-142, BR-255). Expected harvests are forecasts
+        and are never counted. `activity` counts the non-deleted diary entries logged on that day
+        against a visible crop record, under the same scope and filters as the other counts.
       x-permission: produce.calendar.view_consolidated
-      x-business-rules: [BR-142]
+      x-business-rules: [BR-142, BR-255]
       parameters:
         - name: month
           in: query
@@ -10766,12 +11186,16 @@ paths:
       operationId: listProduceCalendarEvents
       summary: List recorded produce events on a selected date
       description: |
-        Returns paginated list of recorded produce events (PLANTING, GROWTH_STAGE, HARVEST)
-        for a specific date (BR-142). Stable sort by eventType, then record id, then milestone id
-        (several growth stages of one record can complete on the same date). The cursor is opaque;
-        one not issued by this endpoint is 422 VALIDATION_FAILED.
+        Returns paginated list of recorded produce events (PLANTING, GROWTH_STAGE, HARVEST, ACTIVITY)
+        for a specific date (BR-142, BR-255). ACTIVITY is one non-deleted farm diary entry whose
+        `activity_on` is the date, shown against its crop record and carrying its category and
+        sub-activity in `activity`. Stable total order: event type (GROWTH_STAGE, HARVEST, PLANTING,
+        then ACTIVITY), then record id, then milestone id for GROWTH_STAGE / diary entry id for
+        ACTIVITY (several growth stages or diary entries of one record can fall on the same date).
+        The cursor is opaque; one not issued by this endpoint is 422 VALIDATION_FAILED. A cursor
+        issued before BR-255 is still accepted and resumes after its (eventType, record id) pair.
       x-permission: produce.calendar.view_consolidated
-      x-business-rules: [BR-142]
+      x-business-rules: [BR-142, BR-255]
       parameters:
         - name: date
           in: query
@@ -12451,8 +12875,15 @@ paths:
       summary: Create a produce listing
       description: |
         Server-side gates, in order: certificate eligibility (BR-01, BR-02), free-tier
-        listing quota (BR-14, `FREE_TIER_LIMIT`), and price ceiling (BR-07,
-        `PRICE_ABOVE_CEILING`). A `REJECT` grade may not be listed.
+        listing quota (BR-14, `FREE_TIER_LIMIT`), a `REJECT` grade may not be listed, the
+        farmer grows the crop (BR-253, `LISTING_CROP_NOT_GROWN`), and price ceiling (BR-07,
+        `PRICE_ABOVE_CEILING`).
+
+        BR-253: the farmer may list only a crop they grow, meaning a `farm_crops` row for
+        `cropId` in status `GROWING` or `HARVESTED` (not `PLANNED` or `FAILED`), not deleted,
+        on one of the farmer's own plots. Otherwise 422 `LISTING_CROP_NOT_GROWN`, checked
+        before the fair price ceiling so it is never reported as a ceiling problem. The
+        Create Listing picker lists these crops from `GET /listings/growable-crops`.
 
         Certificate eligibility is decided for the farmer, not per certificate. Holding
         any one verified, unexpired PGS or NPOP certificate is enough; other expired,
@@ -12474,7 +12905,7 @@ paths:
         The `listingNumber` (`LST-YYYY-NNNN`) is unique even when many farmers create at the
         same moment, and a number is never reused (BR-71); concurrent creates never fail on it.
       x-permission: listing.create_own
-      x-business-rules: [BR-01, BR-02, BR-07, BR-14, BR-68, BR-71]
+      x-business-rules: [BR-01, BR-02, BR-07, BR-14, BR-68, BR-71, BR-253]
       parameters:
         - $ref: '#/components/parameters/IdempotencyKeyHeader'
       requestBody:
@@ -12505,7 +12936,8 @@ paths:
             Refused with 422 in every case: field validation (`VALIDATION_FAILED`, also for a
             `REJECT` grade, and a missing or blank `Idempotency-Key`), certificate eligibility (`CERT_MISSING`, `CERT_UNVERIFIED`,
             `CERT_EXPIRED`; BR-01, BR-02 — see the operation description), free-tier quota
-            (`FREE_TIER_LIMIT`; BR-14) or price ceiling (`PRICE_ABOVE_CEILING`; BR-07). Only PGS
+            (`FREE_TIER_LIMIT`; BR-14), a crop the farmer does not grow (`LISTING_CROP_NOT_GROWN`;
+            BR-253) or price ceiling (`PRICE_ABOVE_CEILING`; BR-07). Only PGS
             and NPOP certificates are considered: a farmer holding only `OTHER` certificates gets
             `CERT_MISSING`, and an `OTHER` certificate is never the one named as pending or expired.
           content:
@@ -12549,6 +12981,15 @@ paths:
                     code: PRICE_ABOVE_CEILING
                     meta: { ceilingPrice: '52.00', attemptedPrice: '52.01' }
                     traceId: 01J9F1B2C3D4E5F6G7H8J9K1
+                cropNotGrown:
+                  summary: The farmer has no GROWING or HARVESTED planting of this crop (BR-253)
+                  value:
+                    type: https://api.tohfa.in/problems/listing-crop-not-grown
+                    title: Crop is not grown on your farm
+                    status: 422
+                    detail: You can list only a crop that is growing or harvested on your own farm.
+                    code: LISTING_CROP_NOT_GROWN
+                    traceId: 01J9F1B2C3D4E5F6G7H8J9K1
         '500': { $ref: '#/components/responses/ServerError' }
     get:
       tags: [Marketing]
@@ -12578,6 +13019,48 @@ paths:
                     items: { $ref: '#/components/schemas/Listing' }
                   page: { $ref: '#/components/schemas/PageMeta' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /listings/growable-crops:
+    get:
+      tags: [Marketing]
+      operationId: listGrowableCrops
+      summary: Crops the caller may list (Create Listing picker)
+      description: |
+        BR-253 — the crops the caller grows: each crop with at least one `farm_crops` row in
+        status `GROWING` or `HARVESTED` (not `PLANNED` or `FAILED`), not deleted, on one of the
+        caller's own plots (plot and farm not deleted). Each crop appears once, ordered by
+        name; inactive or deleted `crop_master` rows are left out. Only the fields the picker
+        renders are returned, never the plot, farm or planting.
+
+        These are exactly the crops `POST /listings` accepts as `cropId` (any other is 422
+        `LISTING_CROP_NOT_GROWN`). A caller with no farmer profile gets an empty list, never
+        403. `GET /farmers/me/crop-master` is unchanged and still lists every active crop
+        type (the new-crop picker).
+      x-permission: listing.create_own
+      x-business-rules: [BR-253]
+      responses:
+        '200':
+          description: The caller's growable crops (possibly empty).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/GrowableCrop' }
+              example:
+                items:
+                  - id: 11112222-3333-4444-5555-666677778888
+                    slug: carrot
+                    name: Carrot
+                    nameTa: கேரட்
+                    imageUrl: null
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /listings/{id}:
@@ -20317,8 +20800,10 @@ paths:
         Clients upload documents, certificates, produce photos and pod photos directly to
         blob storage using the returned pre-signed URL, then send the resulting `fileUrl`
         to the relevant endpoint. Large files may be uploaded in resumable chunks.
+        Purpose `CROP_IMAGE` (BR-263) additionally requires `admin.crop_taxonomy.manage` (403
+        `FORBIDDEN` otherwise) and accepts images only.
       x-permission: upload.signed_url.create
-      x-business-rules: []
+      x-business-rules: [BR-263]
       requestBody:
         required: true
         content:
@@ -20332,6 +20817,7 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/SignedUploadTarget' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -24951,6 +25437,7 @@ components:
         * `PRICE_ABOVE_CEILING` — a retail price exceeds the fair price ceiling (BR-09).
         * `FREE_TIER_LIMIT` — the free-tier listing quota is exhausted; a subscription is required (BR-14).
         * `LISTING_NOT_PENDING` — the listing is no longer editable or actionable.
+        * `LISTING_CROP_NOT_GROWN` — the farmer has no growing or harvested planting of the crop they tried to list (BR-253).
         * `COUNTER_LIMIT_REACHED` — all 3 counter rounds have been used (BR-11).
         * `COUNTER_OFFER_EXPIRED` — the 24-hour counter-offer window has closed (BR-10).
         * `SELF_APPROVAL_FORBIDDEN` — an actor may not approve their own submission (BR-29, BR-37).
@@ -24996,7 +25483,7 @@ components:
         * `DIARY_MINUTES_REQUIRED` — diary entry time-spent minutes is missing or not greater than zero (BR-42).
         * `DIARY_WORKER_HOURS_INVALID` — a diary workforce entry's hoursWorked is not greater than 0 and at most 24 (BR-44).
         * `DIARY_WAGE_RATE_INVALID` — a diary workforce entry's wageRatePaise is not a positive integer number of paise (BR-44).
-        * `CROP_PLOT_ALREADY_GROWING` — the plot already has another live crop in status GROWING (BR-46).
+        * `CROP_PLOT_ALREADY_GROWING` — the plot already has another live crop in status GROWING (BR-46); also returned when a milestone update would start or re-open a crop on such a plot (BR-254).
         * `LIVESTOCK_ALREADY_EXITED` — the animal already has a lifecycle event recorded; it cannot leave the herd twice (BR-47).
         * `TRAINING_FULL` — the training workshop has reached full capacity (BR-59).
         * `SALE_PRICE_CHANGED` — a sale line price differs from the quote the client echoed back; re-quote and confirm (BR-89). HTTP 409.
@@ -25110,7 +25597,11 @@ components:
       properties:
         purpose:
           type: string
-          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT]
+          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, GROUP_POST_MEDIA, CROP_IMAGE]
+          description: |
+            `CROP_IMAGE` (BR-263) is a crop type's image: only `image/jpeg`, `image/png` or `image/webp`
+            (else 422 naming `body.contentType`), and signing it also needs `admin.crop_taxonomy.manage`
+            (else 403). Keys are `crop_image/<uuid><ext>`.
         contentType: { type: string, examples: [image/jpeg, application/pdf] }
         sizeBytes: { type: integer, minimum: 1, maximum: 26214400 }
         fileName: { type: string, maxLength: 200 }
@@ -25297,6 +25788,19 @@ components:
                 farmVerification: { $ref: '#/components/schemas/ApplicationReviewGate' }
                 approval: { $ref: '#/components/schemas/ApplicationReviewGate' }
 
+    GrowableCrop:
+      type: object
+      description: |
+        A crop the caller grows, as the Create Listing picker shows it (BR-253). An
+        allow-list: no plot, farm or planting data.
+      required: [id, slug, name, nameTa, imageUrl]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid, description: '`crop_master.id`; what `ListingCreate.cropId` takes.' }
+        slug: { type: string }
+        name: { type: string }
+        nameTa: { type: [string, 'null'], description: Tamil name, when set. }
+        imageUrl: { type: [string, 'null'], format: uri, description: 'BR-263: the crop type image, a short-lived (15 min) signed URL; null when none. Never the storage key.' }
     ListingStatus:
       type: string
       enum: [DRAFT, PENDING_APPROVAL, COUNTER_OFFERED, ACCEPTED, REJECTED, WITHDRAWN, EXPIRED, FULFILLED]
@@ -26352,6 +26856,7 @@ components:
         - farmCropId
         - stageCode
         - stageName
+        - stageNameTa
         - sequenceOrder
         - status
         - createdAt
@@ -26362,6 +26867,9 @@ components:
         templateId: { type: [string, 'null'], format: uuid }
         stageCode: { type: string }
         stageName: { type: string }
+        stageNameTa:
+          type: [string, 'null']
+          description: BR-264. The Tamil stage name, copied from the template when the milestones were initialised; null when none.
         sequenceOrder: { type: integer }
         status:
           type: string
@@ -26371,6 +26879,15 @@ components:
         notes: { type: [string, 'null'], maxLength: 2000 }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
+
+    CropMilestoneUpdateResponse:
+      description: A `CropMilestone` plus the crop's status after the update (BR-254).
+      allOf:
+        - $ref: '#/components/schemas/CropMilestone'
+        - type: object
+          required: [cropStatus]
+          properties:
+            cropStatus: { $ref: '#/components/schemas/FarmCropStatus' }
 
     UpdateCropMilestoneRequest:
       type: object
@@ -26389,6 +26906,7 @@ components:
         - totalCount
         - completedCount
         - progressPct
+        - cropStatus
       properties:
         items:
           type: array
@@ -26397,6 +26915,10 @@ components:
         totalCount: { type: integer, minimum: 0 }
         completedCount: { type: integer, minimum: 0 }
         progressPct: { type: number, minimum: 0, maximum: 100 }
+        cropStatus:
+          description: The crop's status (BR-254).
+          allOf:
+            - $ref: '#/components/schemas/FarmCropStatus'
 
     CropMilestoneTemplate:
       type: object
@@ -26404,12 +26926,14 @@ components:
         - id
         - stageCode
         - stageName
+        - stageNameTa
         - sequenceOrder
       properties:
         id: { type: string, format: uuid }
         cropMasterId: { type: [string, 'null'], format: uuid }
         stageCode: { type: string }
         stageName: { type: string }
+        stageNameTa: { type: [string, 'null'], description: BR-264. The Tamil stage name; null when none. }
         description: { type: [string, 'null'] }
         sequenceOrder: { type: integer }
         expectedDaysAfterPlanting: { type: [integer, 'null'] }
@@ -27527,6 +28051,74 @@ components:
         sortOrder: { type: integer, minimum: 0, maximum: 32767 }
         isActive: { type: boolean }
 
+    DiaryTaxonomySubActivity:
+      description: |
+        A sub-activity as the taxonomy lists show it (BR-258): the BR-45 fields plus
+        `cropIds`, the crop types (`crop_master` ids, ascending) it is limited to. `[]` means
+        it is available for every crop.
+      allOf:
+        - $ref: '#/components/schemas/DiarySubActivity'
+        - type: object
+          required: [cropIds]
+          properties:
+            cropIds:
+              type: array
+              items: { type: string, format: uuid }
+
+    DiaryActivitiesCreateRequest:
+      type: object
+      description: Body of `POST /admin/diary/activities` (BR-258).
+      required: [category, activities]
+      additionalProperties: false
+      properties:
+        category:
+          type: object
+          required: [name]
+          additionalProperties: false
+          properties:
+            name: { type: string, minLength: 1, maxLength: 120, description: 'Trimmed. Matches an existing category by name, or names the new one.' }
+            nameTa: { type: string, minLength: 1, maxLength: 120, description: Tamil name, used only when the category is created. }
+            key:
+              type: string
+              minLength: 1
+              maxLength: 80
+              pattern: '^[a-z0-9_.]+$'
+              description: An EXISTING category to add the activities to; unknown is 422.
+        activities:
+          type: array
+          minItems: 1
+          maxItems: 20
+          items:
+            type: object
+            required: [name]
+            additionalProperties: false
+            properties:
+              name: { type: string, minLength: 1, maxLength: 120 }
+              nameTa: { type: string, minLength: 1, maxLength: 120 }
+        cropIds:
+          type: array
+          maxItems: 50
+          default: []
+          description: Crop types every activity of the request is limited to; `[]` = all crops.
+          items: { type: string, format: uuid }
+
+    DiaryActivitiesCreateResponse:
+      type: object
+      description: 201 of `POST /admin/diary/activities` (BR-258).
+      required: [category, activities]
+      additionalProperties: false
+      properties:
+        category:
+          allOf:
+            - $ref: '#/components/schemas/DiaryCategory'
+            - type: object
+              required: [created]
+              properties:
+                created: { type: boolean, description: True when this call created the category. }
+        activities:
+          type: array
+          items: { $ref: '#/components/schemas/DiaryTaxonomySubActivity' }
+
     DiaryCategory:
       type: object
       description: A top-level diary activity category (BR-45).
@@ -27538,6 +28130,49 @@ components:
         iconKey: { type: [string, 'null'] }
         sortOrder: { type: integer, minimum: 0, maximum: 32767 }
         isActive: { type: boolean }
+
+    AdminDiaryTaxonomy:
+      type: object
+      description: |
+        The whole admin diary taxonomy (BR-256): every category, active or retired, with
+        its nested sub-activities, ordered by `sortOrder` then `key`; plus the earlier flat
+        summary (BR-146).
+      additionalProperties: false
+      required: [categories, items, totalActivityTypes, activeCategories, totalSubActivities, retiredActivities, counts]
+      properties:
+        categories:
+          type: array
+          items:
+            allOf:
+              - $ref: '#/components/schemas/DiaryCategory'
+              - type: object
+                required: [subActivities]
+                properties:
+                  subActivities:
+                    type: array
+                    items: { $ref: '#/components/schemas/DiaryTaxonomySubActivity' }
+        items:
+          type: array
+          description: Flat category list with a sub-activity count each (BR-146).
+          items:
+            allOf:
+              - $ref: '#/components/schemas/DiaryCategory'
+              - type: object
+                required: [subActivityCount]
+                properties:
+                  subActivityCount: { type: integer, minimum: 0 }
+        totalActivityTypes: { type: integer, minimum: 0 }
+        activeCategories: { type: integer, minimum: 0 }
+        totalSubActivities: { type: integer, minimum: 0 }
+        retiredActivities: { type: integer, minimum: 0 }
+        counts:
+          type: object
+          required: [totalActivityTypes, activeCategories, totalSubActivities, retiredActivities]
+          properties:
+            totalActivityTypes: { type: integer, minimum: 0 }
+            activeCategories: { type: integer, minimum: 0 }
+            totalSubActivities: { type: integer, minimum: 0 }
+            retiredActivities: { type: integer, minimum: 0 }
 
     DiaryTaxonomy:
       type: object
@@ -27556,7 +28191,7 @@ components:
                 properties:
                   subActivities:
                     type: array
-                    items: { $ref: '#/components/schemas/DiarySubActivity' }
+                    items: { $ref: '#/components/schemas/DiaryTaxonomySubActivity' }
 
     DiaryWorkerInput:
       type: object
@@ -27827,6 +28462,13 @@ components:
         name: { type: string, maxLength: 120 }
         nameTa: { type: string, maxLength: 120 }
         sortOrder: { type: integer, minimum: 0, maximum: 32767 }
+        cropIds:
+          type: array
+          maxItems: 50
+          items: { type: string, format: uuid }
+          description: >-
+            BR-258. Crop types (`crop_master` ids) the activity is limited to; duplicates
+            collapse. Omitted or `[]` = available for every crop.
       additionalProperties: false
 
     DiarySubActivityUpdateRequest:
@@ -27840,6 +28482,14 @@ components:
         nameTa: { type: [string, 'null'], maxLength: 120 }
         sortOrder: { type: integer, minimum: 0, maximum: 32767 }
         isActive: { type: boolean }
+        cropIds:
+          type: array
+          maxItems: 50
+          items: { type: string, format: uuid }
+          description: >-
+            BR-258. When present, REPLACES the crop types the activity is limited to
+            (duplicates collapse; `[]` = available for every crop). Omit to leave the links
+            unchanged.
       additionalProperties: false
 
     GeoJsonPolygon:
@@ -28972,13 +29622,17 @@ components:
     ProduceCalendarDay:
       type: object
       additionalProperties: false
-      description: Recorded produce events for a single day of the month (BR-142).
-      required: [date, planting, growthStage, harvest]
+      description: Recorded produce events for a single day of the month (BR-142, BR-255). Only days with at least one count above zero are listed.
+      required: [date, planting, growthStage, harvest, activity]
       properties:
         date: { type: string, format: date }
         planting: { type: integer, minimum: 0 }
         growthStage: { type: integer, minimum: 0 }
         harvest: { type: integer, minimum: 0 }
+        activity:
+          type: integer
+          minimum: 0
+          description: Number of farm diary entries (ACTIVITY events) logged on this day (BR-255).
 
     ProduceCalendarResponse:
       type: object
@@ -29051,26 +29705,59 @@ components:
             - type: 'null'
         plot: { $ref: '#/components/schemas/ProduceEventPlot' }
 
+    ProduceEventActivity:
+      type: object
+      additionalProperties: false
+      description: |
+        The farm diary entry behind an ACTIVITY event (BR-255). Names are read from the diary
+        taxonomy by key, including deactivated or renamed types; a key with no taxonomy row is
+        labelled with the humanised key. Tamil names are null when the taxonomy row has none.
+      required: [id, categoryKey, categoryName, categoryNameTa, subActivityKey, subActivityName, subActivityNameTa]
+      properties:
+        id: { type: string, format: uuid, description: Diary entry id. }
+        categoryKey: { type: string, example: land_prep }
+        categoryName: { type: string, example: Land Preparation }
+        categoryNameTa: { type: [string, 'null'] }
+        subActivityKey: { type: string, example: land_prep.ploughing_tilling }
+        subActivityName: { type: string, example: Ploughing/Tilling }
+        subActivityNameTa: { type: [string, 'null'] }
+
     ProduceCalendarEventItem:
       type: object
       additionalProperties: false
-      description: One recorded produce event on a specific date (BR-142).
-      required: [eventType, date, stage, record]
+      description: |
+        One recorded produce event on a specific date (BR-142, BR-255). `activity` is present on
+        every item: the diary entry for ACTIVITY, null for every other event type. `stage` is set
+        only for GROWTH_STAGE.
+      required: [eventType, date, stage, record, activity]
       properties:
         eventType:
           type: string
-          enum: [PLANTING, GROWTH_STAGE, HARVEST]
+          enum: [PLANTING, GROWTH_STAGE, HARVEST, ACTIVITY]
         date: { type: string, format: date }
         stage:
           anyOf:
             - $ref: '#/components/schemas/ProduceEventStage'
             - type: 'null'
         record: { $ref: '#/components/schemas/ProduceEventRecord' }
+        activity:
+          anyOf:
+            - $ref: '#/components/schemas/ProduceEventActivity'
+            - type: 'null'
+      if:
+        properties:
+          eventType: { const: ACTIVITY }
+      then:
+        properties:
+          activity: { $ref: '#/components/schemas/ProduceEventActivity' }
+      else:
+        properties:
+          activity: { type: 'null' }
 
     ProduceCalendarEventsResponse:
       type: object
       additionalProperties: false
-      description: Paginated list of recorded produce events for a date (BR-142), ordered by eventType, then record id, then milestone id.
+      description: Paginated list of recorded produce events for a date (BR-142, BR-255), ordered by event type (GROWTH_STAGE, HARVEST, PLANTING, ACTIVITY), then record id, then milestone id or diary entry id.
       required: [items, page]
       properties:
         items:
@@ -29117,7 +29804,8 @@ components:
         A crop taxonomy row (`crop_master`). Allow-list response: `hsnCode` is
         internal and never exposed. The admin Crop Data screen also reads the
         taxonomy fields, `createdBy`/`createdByName` and the timestamps (BR-150, BR-150n).
-      required: [id, code, slug, name, nameTa, categoryId, botanicalName, defaultUnit, seasonMonths, shelfLifeDays, iconKey, isActive, gradeSystem, durationDays, storageTemp, description, deactivationReason, createdBy, createdAt, updatedAt]
+        `imageUrl` is the crop type's image (BR-263), on the admin and farmer shapes alike.
+      required: [id, code, slug, name, nameTa, categoryId, botanicalName, defaultUnit, seasonMonths, shelfLifeDays, iconKey, isActive, gradeSystem, durationDays, storageTemp, description, deactivationReason, createdBy, createdAt, updatedAt, imageUrl]
       properties:
         id: { type: string, format: uuid }
         code: { type: string, example: CRP-001, description: Human-readable crop code, server-generated and unique (BR-150). }
@@ -29148,13 +29836,141 @@ components:
             `GET /farmers/me/crop-master`.
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time, description: Null until the first edit. }
+        imageUrl:
+          type: [string, 'null']
+          format: uri
+          description: |
+            BR-263: the crop type's one image as a short-lived (15-minute) signed read URL, minted per
+            response; null when the crop has none. The storage key is never returned.
+
+    GrowthStage:
+      type: object
+      description: |
+        One stage of the crop's own milestone template as the admin endpoints return it (BR-257,
+        BR-264): EVERY own template row, in sequence order. `days` is the typical days spent IN
+        the stage (the difference of consecutive cumulative `expected_days_after_planting`).
+      required: [stageCode, name, nameTa, days]
+      properties:
+        stageCode:
+          type: [string, 'null']
+          enum: [seeding, germination, vegetative, flowering, fruit_setting, ripening, harvest, null]
+          description: The legacy BR-257 code when the stage's template code is `STAGE_<one of the seven>`, else null.
+        name: { type: string, description: The stored stage name (BR-257's readable name for a legacy stage). }
+        nameTa: { type: [string, 'null'] }
+        days: { type: integer, minimum: 0 }
+
+    GrowthStageLegacyInput:
+      type: object
+      description: |
+        BR-257's legacy growth stage item, still accepted: one of the seven fixed stages and the
+        typical days spent IN it. Written in the fixed order whatever order is sent, as
+        `STAGE_<CODE>` template rows with BR-257's readable names; 0-day stages are not written.
+      required: [stageCode, days]
+      properties:
+        stageCode: { type: string, enum: [seeding, germination, vegetative, flowering, fruit_setting, ripening, harvest] }
+        days: { type: integer, minimum: 0, maximum: 3650 }
+      additionalProperties: false
+
+    GrowthStageNamedInput:
+      type: object
+      description: |
+        BR-264's named growth stage item: any stage the admin typed or kept from a growth
+        pattern. Written in the ORDER SENT (0-day stages dropped, the rest closing up), with
+        `sequence_order` 1..n and cumulative `expected_days_after_planting`. The stage code is
+        derived from the name (`STAGE_` + the name folded to A-Z/0-9 with `_`, at most 60
+        characters; `STAGE_X<8 hex>` for a name with no Latin letter or digit), so the seven
+        standard names keep their legacy codes and renaming a stage changes its code.
+      required: [name, days]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 80, description: Trimmed and inner whitespace collapsed before the length check. }
+        nameTa: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        days: { type: integer, minimum: 0, maximum: 3650 }
+      additionalProperties: false
+
+    GrowthStagesInput:
+      type: array
+      maxItems: 20
+      description: |
+        Either all `GrowthStageLegacyInput` items (at most 7, each code once) or all
+        `GrowthStageNamedInput` items (at most 20; no two names equal ignoring case; no two names
+        deriving the same stage code, e.g. `Fruit setting` and `Fruit-setting`); a mixed list is
+        422 `VALIDATION_FAILED` keyed under `body.growthStages`.
+      items:
+        oneOf:
+          - $ref: '#/components/schemas/GrowthStageLegacyInput'
+          - $ref: '#/components/schemas/GrowthStageNamedInput'
+
+    CropGrowthPatternStage:
+      type: object
+      required: [name, nameTa, sortOrder]
+      properties:
+        name: { type: string }
+        nameTa: { type: [string, 'null'] }
+        sortOrder: { type: integer, minimum: 1 }
+      additionalProperties: false
+
+    CropGrowthPattern:
+      type: object
+      description: BR-264. A growth pattern (reference data) and its stage names in order; a prefill only.
+      required: [key, name, nameTa, sortOrder, stages]
+      properties:
+        key: { type: string, pattern: '^[a-z0-9_]{1,40}$' }
+        name: { type: string }
+        nameTa: { type: [string, 'null'] }
+        sortOrder: { type: integer }
+        stages:
+          type: array
+          items: { $ref: '#/components/schemas/CropGrowthPatternStage' }
+      additionalProperties: false
+
+    CropGrowthPatternList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/CropGrowthPattern' }
+      additionalProperties: false
+
+    CropMasterAdmin:
+      description: |
+        A `CropMaster` as the ADMIN endpoints return it (BR-257): the same fields plus the
+        botanical / growing fields and the crop's own growth stages. `GET /farmers/me/crop-master`
+        keeps returning plain `CropMaster`.
+      allOf:
+        - $ref: '#/components/schemas/CropMaster'
+        - type: object
+          required: [family, classification, variety, suitableZones, suitableSoils, notes, growthStages, growthPatternKey]
+          properties:
+            family: { type: [string, 'null'] }
+            classification: { type: [string, 'null'] }
+            variety: { type: [string, 'null'] }
+            suitableZones: { type: [array, 'null'], items: { type: string } }
+            suitableSoils: { type: [array, 'null'], items: { type: string } }
+            notes: { type: [string, 'null'] }
+            growthStages:
+              type: array
+              description: Rebuilt from the crop's own milestone template; `[]` when it has none (never the universal stages).
+              items: { $ref: '#/components/schemas/GrowthStage' }
+            growthPatternKey:
+              type: [string, 'null']
+              description: BR-264. The growth pattern the admin last picked (display only; the template is the truth).
 
     CropMasterCreateRequest:
       type: object
       description: Body of `POST /admin/crop-master`.
-      required: [slug, name, categoryId]
+      required: [name, categoryId]
       properties:
-        slug: { type: string, minLength: 1, maxLength: 80, pattern: '^[a-z0-9-]+$' }
+        slug:
+          type: string
+          minLength: 1
+          maxLength: 80
+          pattern: '^[a-z0-9-]+$'
+          description: |
+            Optional (BR-257k). When absent the server derives it from `name` (lowercase letters,
+            digits and `-`; `crop` when the name has no Latin letter or digit) and numbers it `-2`,
+            `-3` ... if another crop, even a deleted one, already has it. The crop's visible code
+            (`CRP-nnn`) is always generated by the server and cannot be sent.
         name: { type: string, maxLength: 120 }
         nameTa: { type: string, maxLength: 120 }
         categoryId: { type: string, format: uuid }
@@ -29170,6 +29986,28 @@ components:
         durationDays: { type: string, minLength: 1, maxLength: 120, example: 90 - 120 days }
         storageTemp: { type: string, minLength: 1, maxLength: 120 }
         description: { type: string, maxLength: 2000 }
+        # BR-257
+        family: { type: string, minLength: 1, maxLength: 120 }
+        classification: { type: string, minLength: 1, maxLength: 120 }
+        variety: { type: string, minLength: 1, maxLength: 120 }
+        suitableZones: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 80 } }
+        suitableSoils: { type: array, maxItems: 20, items: { type: string, minLength: 1, maxLength: 80 } }
+        notes: { type: string, minLength: 1, maxLength: 2000 }
+        growthStages:
+          description: Becomes the crop's own milestone template (BR-257, BR-264). Stages with 0 days are not written.
+          allOf:
+            - $ref: '#/components/schemas/GrowthStagesInput'
+        growthPatternKey:
+          type: string
+          pattern: '^[a-z0-9_]{1,40}$'
+          description: BR-264. An active `CropGrowthPattern.key`; unknown or inactive is 422 naming `body.growthPatternKey`.
+        imageUploadId:
+          type: string
+          format: uuid
+          description: |
+            BR-263: the caller's own, completed `CROP_IMAGE` upload (`SignedUploadTarget.id`). Another
+            user's, unknown, wrong-purpose, never-uploaded or non-image upload is 422 naming
+            `body.imageUploadId`, and nothing is created.
       additionalProperties: false
 
     CropMasterUpdateRequest:
@@ -29196,6 +30034,33 @@ components:
         storageTemp: { type: [string, 'null'], minLength: 1, maxLength: 120 }
         description: { type: [string, 'null'], maxLength: 2000 }
         deactivationReason: { type: [string, 'null'], maxLength: 1000, description: Recorded when retiring a crop type (`isActive` false). }
+        # BR-257
+        family: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        classification: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        variety: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        suitableZones: { type: [array, 'null'], maxItems: 20, items: { type: string, minLength: 1, maxLength: 80 } }
+        suitableSoils: { type: [array, 'null'], maxItems: 20, items: { type: string, minLength: 1, maxLength: 80 } }
+        notes: { type: [string, 'null'], minLength: 1, maxLength: 2000 }
+        growthStages:
+          description: |
+            Replaces the crop's own milestone template (BR-257, BR-264). `null` or absent leaves it
+            untouched; `[]` removes it so the universal template applies. A stage that keeps its
+            code keeps its template row; a renamed or dropped one is deleted, and existing farm
+            milestones for it only lose their `templateId`.
+          oneOf:
+            - $ref: '#/components/schemas/GrowthStagesInput'
+            - type: 'null'
+        growthPatternKey:
+          type: [string, 'null']
+          pattern: '^[a-z0-9_]{1,40}$'
+          description: BR-264. An active pattern key sets it (else 422 naming `body.growthPatternKey`); `null` clears it; absent leaves it.
+        imageUploadId:
+          type: [string, 'null']
+          format: uuid
+          description: |
+            BR-263: a `CROP_IMAGE` upload id sets or replaces the image (same checks as create, 422
+            naming `body.imageUploadId`); `null` removes it; absent leaves it. The replaced object is
+            not deleted synchronously.
         # BR-181 catalog display metadata (shown on GET /catalog/products; not echoed in this response).
         tasteNotes: { type: [string, 'null'], maxLength: 300 }
         harvestSeason: { type: [string, 'null'], maxLength: 80 }
@@ -31406,6 +32271,12 @@ components:
         isUnsalable: { type: boolean }
         ratingAverage: { type: [number, 'null'], minimum: 1, maximum: 5, description: 'Mean of per-line product ratings (order_review_items), 1 decimal. Farm ratings are separate and untouched (BR-06).' }
         ratingCount: { type: integer, minimum: 0 }
+        imageUrl:
+          type: [string, 'null']
+          format: uri
+          description: |
+            BR-263: the crop type's admin-uploaded image as a short-lived signed URL, or null. A generic
+            crop picture (EXIF stripped, no farm data), so it is on this allow-list (BR-16).
 
     SearchSuggestion:
       type: object
@@ -31939,7 +32810,7 @@ components:
         performedAt: { type: string, format: date-time }
         remarks: { type: [string, 'null'] }
         txnCode: { type: string, example: TXN-9F3A1C7B20, description: 'Own ledger (`GET /wallets/me/transactions`) only (BR-197). Display code derived from the ledger id: `TXN-` plus ten upper-case hex characters.' }
-        orderNumber: { type: [string, 'null'], description: 'Own ledger only (BR-197). Number of the order a row refers to (`refType` ORDER), null otherwise.' }
+        orderNumber: { type: [string, 'null'], description: 'Own ledger only (BR-197). Number of the order a row refers to (`refType` ORDER), null otherwise. An online-checkout `ORDER_DEBIT` row references the cart (`refId` is the cart id), so its order is resolved at read time through the order(s) that cart produced: the number when it produced exactly one order, null when none or several. Only the order number is exposed (BR-16).' }
         status:
           type: string
           enum: [COMPLETED]

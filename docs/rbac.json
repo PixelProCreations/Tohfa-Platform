@@ -1068,7 +1068,7 @@
     {
       "code": "admin.diary_taxonomy.manage",
       "module": "Farm Diary",
-      "description": "Create, edit and retire the farm diary activity category / sub-activity taxonomy.",
+      "description": "List (including retired rows), create, edit and retire the farm diary activity category / sub-activity taxonomy.",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",
@@ -4180,7 +4180,7 @@
     {
       "code": "upload.signed_url.create",
       "module": "Settings & Profile",
-      "description": "Request a pre-signed URL for a direct document, certificate or photo upload.",
+      "description": "Request a pre-signed URL for a direct document, certificate or photo upload. Purpose CROP_IMAGE (BR-263) additionally requires admin.crop_taxonomy.manage (uploads.schema.ts PURPOSE_SIGN_PERMISSION).",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",

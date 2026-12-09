@@ -31,6 +31,8 @@ export const ErrorCode = {
   COUNTER_OFFER_EXPIRED: 'COUNTER_OFFER_EXPIRED',
   /** Listing is not in PENDING, so it cannot be approved/rejected/countered. */
   LISTING_NOT_PENDING: 'LISTING_NOT_PENDING',
+  /** The farmer has no GROWING or HARVESTED planting of the crop they tried to list (BR-253). */
+  LISTING_CROP_NOT_GROWN: 'LISTING_CROP_NOT_GROWN',
   /** An actor tried to approve their own submission (auto-route instead). */
   SELF_APPROVAL_FORBIDDEN: 'SELF_APPROVAL_FORBIDDEN',
   /** Actor attempted to act outside their assigned warehouse/zone scope. */
