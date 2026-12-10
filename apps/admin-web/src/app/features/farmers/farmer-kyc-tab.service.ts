@@ -1,13 +1,16 @@
 /**
- * Data access and pure helpers for the Farmer Details → KYC tab. Every call is a documented
- * docs/openapi.yaml operation; the API re-checks each permission named below.
+ * INTENTIONALLY STATIC (demo data, no API) per product request.
  *
- * Documents come through FarmersService.documents() (GET /admin/farmers/{id}/documents) so the
- * farmer feature keeps one client for that endpoint.
+ * Data access and pure helpers for the Farmer Details → KYC tab. FarmerKycService keeps its public
+ * methods and types but answers from ./farmers.static-data.ts via RxJS `of(...)`: no HTTP client,
+ * no network. To restore the real API, revert this file and farmers.service.ts from git and delete
+ * farmers.static-data.ts.
+ *
+ * Documents come through FarmersService.documents() so the farmer feature keeps one source for them.
  */
-import { HttpClient, HttpParams } from '@angular/common/http';
-import { inject, Injectable } from '@angular/core';
-import type { Observable } from 'rxjs';
+import { Injectable } from '@angular/core';
+import { of, type Observable } from 'rxjs';
+import { STATIC_STORE, staticPayoutDestinations, staticPayouts } from './farmers.static-data';
 import type { PageMeta } from './farmers.service';
 
 /** Mirrors docs/openapi.yaml `AdminFarmerPayoutDestination`. Account number is last 4 only (BR-53a). */
@@ -42,19 +45,16 @@ export interface PayoutSummary {
 
 @Injectable({ providedIn: 'root' })
 export class FarmerKycService {
-  private readonly http = inject(HttpClient);
-
-  /** GET /v1/admin/farmers/{id}/bank-accounts — `farmer.bank_account.view`; bank accounts and UPI ids. */
+  /** GET /v1/admin/farmers/{id}/bank-accounts — static sample bank accounts and UPI ids. */
   payoutDestinations(farmerId: string): Observable<{ items: AdminFarmerPayoutDestination[] }> {
-    return this.http.get<{ items: AdminFarmerPayoutDestination[] }>(
-      `/v1/admin/farmers/${encodeURIComponent(farmerId)}/bank-accounts`,
-    );
+    return of({ items: staticPayoutDestinations(farmerId, STATIC_STORE.farmers) });
   }
 
-  /** GET /v1/admin/payouts?farmerId= — `payout.view`, newest first. */
+  /** GET /v1/admin/payouts?farmerId= — static sample payouts, newest first. */
   payouts(farmerId: string, limit: number): Observable<{ items: PayoutSummary[]; page: PageMeta }> {
-    const params = new HttpParams().set('farmerId', farmerId).set('limit', String(limit));
-    return this.http.get<{ items: PayoutSummary[]; page: PageMeta }>('/v1/admin/payouts', { params });
+    const all = staticPayouts(farmerId, STATIC_STORE.farmers);
+    const hasMore = all.length > limit;
+    return of({ items: all.slice(0, limit), page: { nextCursor: hasMore ? String(limit) : null, hasMore } });
   }
 }
 

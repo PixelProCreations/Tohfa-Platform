@@ -12,9 +12,10 @@
  * helper, never floats.
  */
 import { CommonModule, formatDate } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input, LOCALE_ID, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
 import { format as formatMoney, type Money } from '@tohfa/shared-types';
 import { DataTableCellDirective, DataTableComponent, type Column } from '../../shared/data-table/data-table.component';
+import { FarmerKycService, type AdminFarmerPayoutDestination } from './farmer-kyc-tab.service';
 import { FARMER_PAYOUT_MOCK, PAYOUT_REFERENCE_DATE, type PayoutStatusMock } from './farmer-payout.mock';
 import { FARMER_PAYOUT_STRINGS as S } from './farmer-payout-tab.strings';
 
@@ -202,6 +203,102 @@ let nextId = 0;
         color: var(--err);
       }
 
+      /* ---------- Payout account card ---------- */
+      .account {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-16);
+        margin: 0 0 var(--space-32);
+        padding: var(--space-16);
+      }
+      .account.clickable {
+        cursor: pointer;
+      }
+      .account.clickable:hover {
+        background: var(--tohfa-page);
+      }
+      .account.clickable:focus-visible {
+        outline: 2px solid var(--tohfa-primary);
+      }
+      .account-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-12);
+      }
+      .account-title {
+        display: flex;
+        align-items: center;
+        gap: var(--space-8);
+        margin: 0;
+        font-size: var(--fs-page);
+        font-weight: var(--fw-bold);
+      }
+      .account-title .icon {
+        font-size: var(--icon-nav);
+        color: var(--tohfa-amber);
+      }
+      .account-body {
+        display: flex;
+        align-items: center;
+        gap: var(--space-20);
+      }
+      .bank-block {
+        display: flex;
+        flex: none;
+        flex-direction: column;
+        align-items: center;
+        gap: var(--space-6);
+        min-width: calc(var(--space-20) * 5);
+        font-weight: var(--fw-semi);
+        text-align: center;
+      }
+      .bank-tile {
+        width: calc(var(--space-11) * 5);
+        height: calc(var(--space-11) * 5);
+        background: var(--err-bg);
+        color: var(--err);
+      }
+      .account-fields {
+        display: grid;
+        flex: 1;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: var(--space-8) var(--space-16);
+        margin: 0;
+      }
+      .account-fields dt {
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-semi);
+        color: var(--tohfa-slate);
+      }
+      .account-fields dd {
+        margin: 0;
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+        overflow-wrap: anywhere;
+      }
+      .chevron {
+        display: inline-flex;
+        flex: none;
+        align-items: center;
+        justify-content: center;
+        min-width: var(--tohfa-min-touch-target);
+        min-height: var(--tohfa-min-touch-target);
+        border: 0;
+        border-radius: var(--r-md);
+        background: transparent;
+        color: var(--tohfa-slate);
+        cursor: pointer;
+      }
+      .chevron:focus-visible {
+        outline: 2px solid var(--tohfa-primary);
+      }
+      .account-note {
+        margin: 0;
+        font-size: var(--fs-cell);
+        color: var(--tohfa-slate);
+      }
+
       /* ---------- Payout history ---------- */
       .section-title {
         margin: 0;
@@ -328,6 +425,53 @@ let nextId = 0;
       </div>
     </div>
 
+    <!-- Payout account: static destination from FarmerKycService (no network). The account number is
+         last-4 only (BR-53a), so there is deliberately no reveal button: there is nothing more to show. -->
+    <section
+      class="tohfa-card account"
+      [class.clickable]="!!account()"
+      [attr.aria-labelledby]="ids.account"
+      [attr.role]="account() ? 'button' : null"
+      [attr.tabindex]="account() ? 0 : null"
+      (click)="onCardClick($event)"
+      (keydown.enter)="onCardKey($event)"
+      (keydown.space)="onCardKey($event)"
+    >
+      <div class="account-head">
+        <h3 class="account-title" [id]="ids.account">
+          <span class="material-symbols-outlined icon" aria-hidden="true">account_balance</span>{{ S.ACCOUNT_TITLE }}
+        </h3>
+        <span *ngIf="account() as a" class="tohfa-badge tohfa-badge-sm pill" [ngClass]="a.isVerified ? 'tohfa-badge-success' : 'tohfa-badge-warning'">
+          <span class="material-symbols-outlined icon" aria-hidden="true">{{ a.isVerified ? 'check_circle' : 'schedule' }}</span>{{ verifiedLabel(a) }}
+        </span>
+      </div>
+      <p *ngIf="accountLoading()" class="account-note" aria-live="polite">{{ S.ACCOUNT_LOADING }}</p>
+      <p *ngIf="!accountLoading() && !account()" class="account-note">{{ S.ACCOUNT_EMPTY }}</p>
+      <div *ngIf="account() as a" class="account-body">
+        <div class="bank-block">
+          <span class="tile bank-tile" aria-hidden="true"><span class="material-symbols-outlined icon">account_balance</span></span>
+          <span>{{ a.kind === 'BANK' ? a.bankName : S.ACCOUNT_UPI_NAME }}</span>
+        </div>
+        <dl class="account-fields">
+          <dt>{{ S.ACCOUNT_HOLDER }}</dt>
+          <dd>{{ a.accountHolderName }}</dd>
+          <ng-container *ngIf="a.kind === 'BANK'; else upi">
+            <dt>{{ S.ACCOUNT_NUMBER }}</dt>
+            <dd>{{ S.maskedAccount(a.accountNumberLast4 ?? '') }}</dd>
+            <dt>{{ S.ACCOUNT_IFSC }}</dt>
+            <dd>{{ a.ifsc }}</dd>
+          </ng-container>
+          <ng-template #upi>
+            <dt>{{ S.ACCOUNT_UPI_ID }}</dt>
+            <dd>{{ a.upiVpa }}</dd>
+          </ng-template>
+        </dl>
+        <button type="button" class="chevron" [attr.aria-label]="S.ACCOUNT_OPEN_LABEL" tabindex="-1" (click)="$event.stopPropagation(); openBank.emit()">
+          <span class="material-symbols-outlined icon" aria-hidden="true">chevron_right</span>
+        </button>
+      </div>
+    </section>
+
     <section [attr.aria-labelledby]="ids.history">
       <h3 class="section-title" [id]="ids.history">{{ S.HISTORY_TITLE }}</h3>
       <p class="section-sub">{{ S.HISTORY_SUBTITLE }}</p>
@@ -403,12 +547,48 @@ export class FarmerPayoutTabComponent {
   /** Display name of the farmer; reserved for the detail view / API wiring. */
   @Input() farmerName = '';
 
+  private readonly kyc = inject(FarmerKycService);
+
+  /** Farmer whose payout account is shown; the static store is keyed by this id. */
+  @Input() set farmerId(id: string) {
+    this.accountLoading.set(true);
+    this.kyc.payoutDestinations(id).subscribe((res) => {
+      // Prefer the default BANK account, then any BANK, then the first destination (UPI).
+      const items = res.items;
+      this.account.set(
+        items.find((d) => d.kind === 'BANK' && d.isDefault) ?? items.find((d) => d.kind === 'BANK') ?? items[0] ?? null,
+      );
+      this.accountLoading.set(false);
+    });
+  }
+  /** Parent opens the Bank Account Details screen. Emitted by the whole card and by its chevron. */
+  @Output() readonly openBank = new EventEmitter<void>();
+
+  onCardClick(event: Event): void {
+    if (this.account()) this.openBank.emit();
+    event.stopPropagation();
+  }
+
+  onCardKey(event: Event): void {
+    // Only when the card itself is focused; the chevron button handles its own keys.
+    if (event.target !== event.currentTarget || !this.account()) return;
+    event.preventDefault();
+    this.openBank.emit();
+  }
+
+  readonly account = signal<AdminFarmerPayoutDestination | null>(null);
+  readonly accountLoading = signal(true);
+
+  verifiedLabel(a: AdminFarmerPayoutDestination): string {
+    return !a.isVerified ? S.ACCOUNT_NOT_VERIFIED : a.kind === 'BANK' ? S.ACCOUNT_VERIFIED : S.ACCOUNT_UPI_VERIFIED;
+  }
+
   readonly S = S;
   readonly dateRanges = DATE_RANGES;
   readonly statusFilters = STATUS_FILTERS;
 
   private readonly uid = nextId++;
-  readonly ids = { history: `payout-history-${this.uid}` };
+  readonly ids = { history: `payout-history-${this.uid}`, account: `payout-account-${this.uid}` };
 
   readonly columns: readonly Column[] = [
     { key: 'payoutId', header: S.COL_PAYOUT_ID },

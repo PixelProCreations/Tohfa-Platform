@@ -296,6 +296,15 @@ export const routes: Routes = [
       },
 
       {
+        // Bank Account Details (static demo data), opened from the Payout tab's account card.
+        // Declared before `farmers/:id`; the extra segment already keeps it from being shadowed.
+        path: 'farmers/:id/bank-account',
+        canActivate: [permissionGuard('farmer.profile.view_all')],
+        loadComponent: async () =>
+          (await import('./features/farmers/farmer-bank-account.component')).FarmerBankAccountComponent,
+      },
+
+      {
         // Edit Farmer Profile (SA-M3-S02a). Guarded by PATCH /admin/farmers/{id}'s own permission;
         // the leave guard asks before discarding unsaved edits.
         path: 'farmers/:id/edit',
