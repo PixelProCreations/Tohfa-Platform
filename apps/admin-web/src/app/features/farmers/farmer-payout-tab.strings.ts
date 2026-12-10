@@ -10,6 +10,21 @@ export const FARMER_PAYOUT_STRINGS = {
   TITLE: 'Payout',
   SUBTITLE: "View the farmer's payout summary and transaction history.",
 
+  // ---------- Payout account card ----------
+  ACCOUNT_TITLE: 'Payout Account',
+  ACCOUNT_VERIFIED: 'Bank verified',
+  ACCOUNT_UPI_VERIFIED: 'UPI verified',
+  ACCOUNT_NOT_VERIFIED: 'Not verified',
+  ACCOUNT_HOLDER: 'Account Holder',
+  ACCOUNT_NUMBER: 'Account Number',
+  ACCOUNT_IFSC: 'IFSC Code',
+  ACCOUNT_UPI_ID: 'UPI ID',
+  ACCOUNT_UPI_NAME: 'UPI',
+  ACCOUNT_LOADING: 'Loading payout account...',
+  ACCOUNT_EMPTY: 'No payout account on record',
+  ACCOUNT_OPEN_LABEL: 'Open bank account details',
+  maskedAccount: (last4: string): string => `******${last4}`,
+
   // ---------- Summary cards ----------
   STAT_TOTAL_PAID: 'Total Paid',
   STAT_PENDING: 'Pending Payout',

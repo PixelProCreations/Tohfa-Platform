@@ -15,7 +15,7 @@ export const FARMER_LISTINGS_STRINGS = {
   STAT_REJECTED: 'Rejected',
   STAT_TOTAL_QTY: 'Total Listed Qty',
 
-  SEARCH_PLACEHOLDER: 'Search produce or listing ID…',
+  SEARCH_PLACEHOLDER: 'Search produce or listing ID...',
   FILTER_ALL_STATUS: 'All Status',
   FILTER_ALL_CROPS: 'All Crops',
   FILTER_ALL_GRADES: 'All Grades',
@@ -53,6 +53,9 @@ export const FARMER_LISTINGS_STRINGS = {
     GRADE_1: 'Grade 1',
     GRADE_2: 'Grade 2',
     GRADE_3: 'Grade 3',
+    GRADE_A: 'Grade A',
+    GRADE_B: 'Grade B',
+    GRADE_C: 'Grade C',
     REJECT: 'Reject',
   },
 
@@ -69,10 +72,32 @@ export const FARMER_LISTINGS_STRINGS = {
   ACTIVITY_EMPTY: 'Listing activity is not available yet.',
 
   TABLE_EMPTY: 'No listings to show for this farmer yet.',
+  DATE_FROM: 'From',
+  DATE_TO: 'To',
+  DATE_CLEAR: 'Clear',
+  DATE_APPLY_HINT: 'Filters by listed date',
+  EXPORT_FILENAME: 'produce-listings.csv',
+  CSV_HEADERS: ['Listing ID', 'Produce', 'Grade', 'Quantity (kg)', 'Counter Price (INR / kg)', 'Listed Date', 'Status'],
+  /** Row-action stubs: the demo has no listing detail/edit screens. */
+  ACTION_STATIC_HINT: 'Demo data — no listing detail screen',
+
+  ACTIVITY_SUBMITTED: 'Listing Submitted',
+  ACTIVITY_UNDER_REVIEW: 'Under Review',
+  ACTIVITY_PENDING: 'Pending Review',
+  ACTIVITY_APPROVED: 'Approved',
+  ACTIVITY_SOLD: 'Sold',
+  ACTIVITY_REJECTED: 'Rejected',
+  ACTIVITY_SENT_FOR_APPROVAL: 'Listing sent for approval',
+  ACTIVITY_AWAITING_APPROVAL: 'Awaiting approval by Super Admin',
+  activityListing: (num: string, crop: string, qty: string): string => `${num} (${crop} · ${qty})`,
+
   NOT_AVAILABLE_YET: 'Not available yet',
   /** Tooltip on everything the farmer-scoped listing API would feed (spec gap). */
   NO_FARMER_LISTINGS_API: 'Not available yet — the API has no farmer-scoped listing endpoint',
 
+  /** Pager-aware footer: "Showing 1 – 5 of 5 listings". */
+  showingOf: (first: number, last: number, total: number): string =>
+    total === 0 ? 'Showing 0 listings' : `Showing ${first} – ${last} of ${total} listings`,
   listedMeta: (date: string, qty: string): string => `Listed ${date} · ${qty}`,
   produceTitle: (crop: string, grade: string): string => `${crop} · ${grade}`,
   /** Cursor paging: the API reports no total, so the footer names the visible range only. */

@@ -44,7 +44,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { RbacService } from '../../core/rbac.service';
 import { DataTableCellDirective, DataTableComponent, type Column } from '../../shared/data-table/data-table.component';
 import { FarmerActionsMenuComponent, type MenuItem } from './farmer-actions-menu.component';
@@ -925,7 +925,7 @@ function activityTone(action: string): ActivityTone {
         </ng-template>
         <ng-template #tabPayout>
           <div *ngIf="tab() === 'payout'" role="tabpanel" id="panel-payout" aria-labelledby="tab-payout">
-            <tohfa-farmer-payout-tab [farmerName]="f.fullName" />
+            <tohfa-farmer-payout-tab [farmerName]="f.fullName" [farmerId]="f.id" (openBank)="openBankAccount(f.id)" />
           </div>
         </ng-template>
       </ng-template>
@@ -979,6 +979,7 @@ export class FarmerDetailComponent implements OnInit {
   private readonly service = inject(FarmersService);
   private readonly rbac = inject(RbacService);
   private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
   private readonly destroyRef = inject(DestroyRef);
 
   @ViewChild('reasonInput') private reasonInput?: ElementRef<HTMLTextAreaElement>;
@@ -1109,9 +1110,15 @@ export class FarmerDetailComponent implements OnInit {
   ngOnInit(): void {
     this.route.paramMap.pipe(takeUntilDestroyed(this.destroyRef)).subscribe((params) => {
       this.farmerId = params.get('id') ?? '';
-      this.tab.set('farm');
+      // Optional ?tab=<id> (e.g. returning from Bank Account Details); unknown values fall back to 'farm'.
+      const requested = this.route.snapshot.queryParamMap.get('tab');
+      this.tab.set(this.tabs.find((t) => t.id === requested)?.id ?? 'farm');
       this.load();
     });
+  }
+
+  openBankAccount(farmerId: string): void {
+    void this.router.navigate(['/farmers', farmerId, 'bank-account']);
   }
 
   load(): void {

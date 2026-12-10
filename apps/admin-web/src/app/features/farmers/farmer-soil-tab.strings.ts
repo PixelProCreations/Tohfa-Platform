@@ -60,11 +60,31 @@ export const FARMER_SOIL_TAB_STRINGS = {
   COL_P: 'P',
   COL_K: 'K',
   COL_HEALTH: 'Health',
-  HISTORY_EMPTY: 'No soil test records available. Soil tests are not yet readable from the admin console.',
+  HISTORY_EMPTY: 'No soil tests have been recorded for this farmer yet.',
+
+  // Classification labels (sample data) and sample-data note
+  LABELS: {
+    OPTIMAL: 'Optimal',
+    GOOD: 'Good',
+    NORMAL: 'Normal',
+    MODERATE: 'Moderate',
+    LOW: 'Low',
+    HIGH: 'High',
+    POOR: 'Poor',
+  },
+  UNIT_KG_HA: 'kg/ha',
+  UNIT_PCT: '%',
+  UNIT_EC: 'dS/m',
 
   // Recommendations
   RECOMMENDATIONS_TITLE: 'Soil Recommendations',
   RECOMMENDATIONS_EMPTY_TITLE: 'No recommendations',
-  RECOMMENDATIONS_EMPTY_BODY:
-    'Soil recommendations are not generated yet. Automated advisory content is on hold (BR-38).',
+  RECOMMENDATIONS_EMPTY_BODY: 'Recommendations appear once a soil test has been recorded.',
+  RECOMMENDATIONS: {
+    INCREASE_P: { title: 'Increase Phosphorus (P)', body: 'Apply farmyard manure, compost or rock phosphate.' },
+    INCREASE_N: { title: 'Increase Nitrogen (N)', body: 'Apply compost, green manure or a legume cover crop.' },
+    MAINTAIN_OM: { title: 'Maintain Organic Matter', body: 'Continue adding compost and green manure.' },
+    PH_OPTIMAL: { title: 'pH is in Optimal Range', body: (ph: string) => `Current pH (${ph}) is suitable for most crops.` },
+    ADJUST_PH: { title: 'Adjust Soil pH', body: (ph: string) => `Current pH (${ph}) is outside the optimal range for most crops.` },
+  },
 } as const;

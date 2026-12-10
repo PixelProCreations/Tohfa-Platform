@@ -1,112 +1,107 @@
 /**
  * Farmer Details → Produce Listing tab.
  *
- * Data source — SPEC GAP. docs/openapi.yaml has no farmer-scoped listing read for admins:
- * - `GET /v1/admin/listings` (`listPendingListings`, `listing.queue.view_pending`) filters by
- *   `status`, `cropId` and `zoneId` only. Paging that all-farmer queue and filtering it by
- *   `farmerId` in the browser would show a partial, page-dependent subset with wrong counts, so
- *   this tab does not do it.
- * - `GET /v1/listings` is the farmer's own list (`listing.view_own`), not callable for another farmer.
- * - No endpoint returns per-farmer listing counts, and `GET /v1/admin/audit-log` can only narrow to
- *   one listing (`entityId`), which needs the listing ids this tab cannot fetch.
- *
- * So the tab renders the real layout with honest empty states: stat tiles show "—", the table and
- * side cards are empty, and filters / search / date range / export / row actions are disabled with
- * a "Not available yet" tooltip. "View All" links to the existing admin queue at `/listings`.
- *
- * The row/summary rendering is already typed against `AdminListing` (docs/openapi.yaml), so wiring
- * a future `GET /v1/admin/farmers/{id}/listings` only needs to fill `listings`.
+ * INTENTIONALLY STATIC (demo data, no API). Rows and activity events come from
+ * farmer-listings.static-data.ts, keyed by farmer id; no HttpClient and no network call is made.
+ * (docs/openapi.yaml has no farmer-scoped admin listing read, so this is also the honest state of
+ * the spec.) Filters, search, date range, paging and CSV export all run locally on those rows.
+ * Farmers with no static entry render the empty state (zero tiles, empty table and side cards).
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, Input, computed, inject, signal } from '@angular/core';
-import { RouterLink } from '@angular/router';
+import { ChangeDetectionStrategy, Component, ElementRef, Input, computed, inject, signal } from '@angular/core';
 import { format as formatMoney, parseMoney } from '@tohfa/shared-types';
-import { RbacService } from '../../core/rbac.service';
 import { DataTableCellDirective, DataTableComponent, type Column } from '../../shared/data-table/data-table.component';
 import { FARMER_LISTINGS_STRINGS as S } from './farmer-listings-tab.strings';
+import {
+  STATIC_FARMER_LISTINGS,
+  STATIC_FARMER_LISTING_ACTIVITY,
+  cropThumbnail,
+  type StaticActivityKind,
+  type StaticListing,
+  type StaticListingStatus,
+} from './farmer-listings.static-data';
 
-/** docs/openapi.yaml `ListingStatus`. */
-type ListingStatus = keyof typeof S.STATUS;
-/** docs/openapi.yaml `Grade`. */
-type Grade = keyof typeof S.GRADE;
-type Tone = 'warning' | 'success' | 'info' | 'danger' | 'purple' | 'neutral';
-
-/** The fields of docs/openapi.yaml `AdminListing` this tab renders. Money/Quantity are decimal strings. */
-export interface FarmerListing {
-  id: string;
-  listingNumber?: string;
-  cropName: string;
-  grade: Grade;
-  quantityKg: string;
-  askingPricePerKg: string;
-  finalPricePerKg?: string | null;
-  activeCounterOffer?: { pricePerKg: string } | null;
-  photos: string[];
-  status: ListingStatus;
-  createdAt: string;
-}
+type ListingStatus = StaticListingStatus;
+type Tone = 'warning' | 'success' | 'info' | 'danger' | 'neutral';
 
 type ListingRow = {
   id: string;
   listingId: string;
   produce: string;
-  initial: string;
-  photo: string | null;
+  photo: string;
   grade: string;
   quantity: string;
+  quantityKg: string;
   price: string;
+  pricePerKg: string;
   listedAt: string;
+  listedOn: string;
   status: ListingStatus;
   actions: null;
 };
 
 const STATUS_TONE: Record<ListingStatus, Tone> = {
-  DRAFT: 'neutral',
   PENDING_APPROVAL: 'warning',
-  COUNTER_OFFERED: 'purple',
   ACCEPTED: 'success',
   REJECTED: 'danger',
-  WITHDRAWN: 'neutral',
-  EXPIRED: 'neutral',
   FULFILLED: 'info',
 };
+const STATUS_ORDER: readonly ListingStatus[] = ['PENDING_APPROVAL', 'ACCEPTED', 'REJECTED', 'FULFILLED'];
 
-/** Statuses an admin could still edit — FULFILLED ("Sold") never shows Edit, per the design. */
-const EDITABLE: ReadonlySet<ListingStatus> = new Set<ListingStatus>(['PENDING_APPROVAL', 'COUNTER_OFFERED']);
+/** "Sold" rows never show Edit, per the design. */
+const EDITABLE: ReadonlySet<ListingStatus> = new Set<ListingStatus>(['PENDING_APPROVAL', 'ACCEPTED', 'REJECTED']);
+
+const PAGE_SIZE = 5;
+
+const ACTIVITY_LOOK: Record<StaticActivityKind, { icon: string; cls: string }> = {
+  SUBMITTED: { icon: 'check', cls: 'ok' },
+  UNDER_REVIEW: { icon: '', cls: 'hollow' },
+  PENDING: { icon: '', cls: 'warn' },
+  APPROVED: { icon: 'check', cls: 'ok' },
+  SOLD: { icon: 'shopping_cart', cls: 'info' },
+  REJECTED: { icon: 'close', cls: 'err' },
+};
 
 function isStatus(value: unknown): value is ListingStatus {
   return typeof value === 'string' && value in STATUS_TONE;
 }
 
 /** "1234.5" → "₹1,234.50" through the shared Money helpers; never a float. */
-function rupees(value: string | null | undefined): string | null {
-  if (value === null || value === undefined) return null;
+function rupees(value: string): string {
   try {
     return formatMoney(parseMoney(value));
   } catch {
-    return null;
+    return '—';
   }
 }
 
-/**
- * The price the design calls "Counter Price": the live counter-offer if one is open, else the
- * agreed final price, else the farmer's asking price (all per kg).
- */
-function counterPrice(l: FarmerListing): string {
-  const value = rupees(l.activeCounterOffer?.pricePerKg ?? l.finalPricePerKg ?? l.askingPricePerKg);
-  return value === null ? '—' : value + S.PER_KG;
+/** Sums decimal-string quantities in thousandths of a kg (integers), so nothing is a float. */
+function sumKg(values: readonly string[]): string {
+  let milli = 0;
+  for (const v of values) {
+    const [whole = '0', frac = ''] = v.split('.');
+    milli += Number(whole) * 1000 + Number(frac.padEnd(3, '0').slice(0, 3));
+  }
+  const w = Math.trunc(milli / 1000);
+  const f = String(milli % 1000).padStart(3, '0').replace(/0+$/, '');
+  return f ? `${w}.${f}` : String(w);
 }
 
-/** "150.000" → "150 kg" by trimming the decimal string; Quantity is never parsed as a float. */
-function quantity(q: string): string {
-  const trimmed = q.includes('.') ? q.replace(/0+$/, '').replace(/\.$/, '') : q;
-  return trimmed + S.UNIT_KG;
+function trimQty(q: string): string {
+  return q.includes('.') ? q.replace(/0+$/, '').replace(/\.$/, '') : q;
 }
+
+function csvCell(v: string): string {
+  return /[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+}
+
+const DATE_FMT: Intl.DateTimeFormatOptions = { day: '2-digit', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata' };
+const TIME_FMT: Intl.DateTimeFormatOptions = { hour: '2-digit', minute: '2-digit', hour12: true, timeZone: 'Asia/Kolkata' };
 
 @Component({
   selector: 'tohfa-farmer-listings-tab',
   standalone: true,
-  imports: [CommonModule, RouterLink, DataTableComponent, DataTableCellDirective],
+  imports: [CommonModule, DataTableComponent, DataTableCellDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -126,9 +121,6 @@ function quantity(q: string): string {
       }
       .icon {
         font-size: var(--icon-btn);
-      }
-      [aria-disabled='true'] {
-        cursor: not-allowed;
       }
       .muted {
         color: var(--tohfa-muted);
@@ -239,10 +231,106 @@ function quantity(q: string): string {
       }
       .search input {
         padding-left: var(--space-32);
-        cursor: not-allowed;
       }
-      .search input:disabled {
+      .date-wrap {
+        position: relative;
+      }
+      .date-wrap .dropdown {
+        width: 100%;
+        justify-content: flex-start;
+      }
+      .date-pop {
+        position: absolute;
+        top: 100%;
+        right: 0;
+        z-index: 5;
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-8);
+        margin-top: var(--space-4);
+        padding: var(--space-12);
+        border: var(--border-card);
+        border-radius: var(--r-stat-mini);
         background: var(--tohfa-surface);
+        font-size: var(--fs-cell);
+      }
+      .date-pop label {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-4);
+        color: var(--tohfa-slate);
+      }
+      select.dropdown {
+        appearance: auto;
+        width: 100%;
+      }
+      /* ---------- Activity timeline ---------- */
+      .timeline {
+        position: relative;
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .tl-item {
+        position: relative;
+        display: grid;
+        grid-template-columns: 24px minmax(0, 1fr);
+        gap: var(--space-10);
+        padding-bottom: var(--space-14);
+      }
+      .tl-item:not(:last-child)::before {
+        content: '';
+        position: absolute;
+        left: 11px;
+        top: 24px;
+        bottom: 0;
+        width: 2px;
+        background: var(--tohfa-line, var(--tohfa-muted));
+        opacity: 0.5;
+      }
+      .dot {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        color: var(--tohfa-surface);
+        box-sizing: border-box;
+      }
+      .dot .icon {
+        font-size: var(--fs-cell);
+      }
+      .dot.ok {
+        background: var(--ok);
+      }
+      .dot.info {
+        background: var(--info);
+      }
+      .dot.err {
+        background: var(--err);
+      }
+      .dot.warn {
+        background: var(--warn);
+        transform: scale(0.6);
+      }
+      .dot.hollow {
+        border: 2px solid var(--tohfa-muted);
+        background: var(--tohfa-surface);
+        transform: scale(0.75);
+      }
+      .tl-title {
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+      }
+      .tl-title.warn {
+        color: var(--warn);
+      }
+      .tl-detail,
+      .tl-time {
+        margin-top: var(--space-4);
+        font-size: var(--fs-badge);
+        color: var(--tohfa-muted);
       }
       .dropdown {
         display: flex;
@@ -276,18 +364,12 @@ function quantity(q: string): string {
         gap: var(--space-8);
       }
       .thumb {
-        display: inline-flex;
+        display: inline-block;
         flex: none;
-        align-items: center;
-        justify-content: center;
         width: 30px;
         height: 30px;
         border-radius: var(--r-xs);
         object-fit: cover;
-        background: var(--tohfa-amber-tint);
-        color: var(--tohfa-brown);
-        font-size: var(--fs-cell);
-        font-weight: var(--fw-bold);
       }
       .thumb.lg {
         width: 42px;
@@ -307,6 +389,7 @@ function quantity(q: string): string {
         gap: var(--space-10);
       }
       .row-actions button {
+        cursor: pointer;
         display: inline-flex;
         align-items: center;
         gap: var(--space-4);
@@ -395,7 +478,7 @@ function quantity(q: string): string {
   ],
   template: `
     <!-- Left: Produce Listing -->
-    <section class="tohfa-card" aria-labelledby="produce-listing-title">
+    <section class="tohfa-card" aria-labelledby="produce-listing-title" #tableCard>
       <div class="card-head">
         <h2 class="card-title" id="produce-listing-title">
           <span class="material-symbols-outlined icon" aria-hidden="true">stacks</span>{{ S.TITLE }}
@@ -403,55 +486,69 @@ function quantity(q: string): string {
       </div>
       <p class="subtitle">{{ S.SUBTITLE }}</p>
 
-      <!-- Stat tiles: no per-farmer count endpoint exists, so each shows "—" (spec gap). -->
       <div class="stats">
-        <div class="stat" [title]="S.NO_FARMER_LISTINGS_API">
+        <div class="stat">
           <span class="stat-label">{{ S.STAT_TOTAL }}</span>
-          <span class="stat-val muted">—</span>
+          <span class="stat-val">{{ stats().total }}</span>
         </div>
-        <div class="stat tone-warning" [title]="S.NO_FARMER_LISTINGS_API">
+        <div class="stat tone-warning">
           <span class="stat-label">{{ S.STAT_PENDING }}</span>
-          <span class="stat-val muted">—</span>
+          <span class="stat-val">{{ stats().pending }}</span>
         </div>
-        <div class="stat tone-success" [title]="S.NO_FARMER_LISTINGS_API">
+        <div class="stat tone-success">
           <span class="stat-label">{{ S.STAT_APPROVED }}</span>
-          <span class="stat-val muted">—</span>
+          <span class="stat-val">{{ stats().approved }}</span>
         </div>
-        <div class="stat tone-danger" [title]="S.NO_FARMER_LISTINGS_API">
+        <div class="stat tone-danger">
           <span class="stat-label">{{ S.STAT_REJECTED }}</span>
-          <span class="stat-val muted">—</span>
+          <span class="stat-val">{{ stats().rejected }}</span>
         </div>
-        <div class="stat" [title]="S.NO_FARMER_LISTINGS_API">
+        <div class="stat">
           <span class="stat-label">{{ S.STAT_TOTAL_QTY }}</span>
-          <span class="stat-val muted">—</span>
+          <span class="stat-val">{{ stats().qty }}<span *ngIf="stats().total > 0"> kg</span></span>
         </div>
       </div>
 
-      <!-- Filters: no farmer-scoped endpoint to send them to, so all are disabled. -->
       <div class="filters">
-        <label class="search" [title]="S.NO_FARMER_LISTINGS_API">
+        <label class="search">
           <span class="material-symbols-outlined icon" aria-hidden="true">search</span>
           <input
+            #searchBox
             type="search"
             class="tohfa-input tohfa-input-filter"
             [placeholder]="S.SEARCH_PLACEHOLDER"
             [attr.aria-label]="S.SEARCH_PLACEHOLDER"
-            disabled
+            [value]="search()"
+            (input)="setSearch($any($event.target).value)"
           />
         </label>
-        <button type="button" class="dropdown" aria-disabled="true" [title]="S.NO_FARMER_LISTINGS_API">
-          {{ S.FILTER_ALL_STATUS }}<span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
-        </button>
-        <button type="button" class="dropdown" aria-disabled="true" [title]="S.NO_FARMER_LISTINGS_API">
-          {{ S.FILTER_ALL_CROPS }}<span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
-        </button>
-        <button type="button" class="dropdown" aria-disabled="true" [title]="S.NO_FARMER_LISTINGS_API">
-          {{ S.FILTER_ALL_GRADES }}<span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
-        </button>
-        <button type="button" class="dropdown" aria-disabled="true" [title]="S.NO_FARMER_LISTINGS_API">
-          <span class="material-symbols-outlined icon" aria-hidden="true">calendar_today</span>{{ S.FILTER_DATE_RANGE }}
-        </button>
-        <button type="button" class="tohfa-btn tohfa-btn-outline-amber export" aria-disabled="true" [title]="S.NOT_AVAILABLE_YET">
+        <select class="dropdown" [attr.aria-label]="S.FILTER_ALL_STATUS" (change)="setStatus($any($event.target).value)">
+          <option value="">{{ S.FILTER_ALL_STATUS }}</option>
+          <option *ngFor="let st of statusOptions" [value]="st" [selected]="statusFilter() === st">{{ S.STATUS[st] }}</option>
+        </select>
+        <select class="dropdown" [attr.aria-label]="S.FILTER_ALL_CROPS" (change)="setCrop($any($event.target).value)">
+          <option value="">{{ S.FILTER_ALL_CROPS }}</option>
+          <option *ngFor="let c of cropOptions()" [value]="c" [selected]="cropFilter() === c">{{ c }}</option>
+        </select>
+        <select class="dropdown" [attr.aria-label]="S.FILTER_ALL_GRADES" (change)="setGrade($any($event.target).value)">
+          <option value="">{{ S.FILTER_ALL_GRADES }}</option>
+          <option *ngFor="let g of gradeOptions()" [value]="g" [selected]="gradeFilter() === g">{{ g }}</option>
+        </select>
+        <div class="date-wrap">
+          <button type="button" class="dropdown" [attr.aria-expanded]="dateOpen()" (click)="dateOpen.set(!dateOpen())">
+            <span class="material-symbols-outlined icon" aria-hidden="true">calendar_today</span>{{ dateLabel() }}
+          </button>
+          <div class="date-pop" *ngIf="dateOpen()" role="group" [attr.aria-label]="S.DATE_APPLY_HINT">
+            <label>{{ S.DATE_FROM }}
+              <input type="date" class="tohfa-input" [value]="dateFrom()" (input)="setDateFrom($any($event.target).value)" />
+            </label>
+            <label>{{ S.DATE_TO }}
+              <input type="date" class="tohfa-input" [value]="dateTo()" (input)="setDateTo($any($event.target).value)" />
+            </label>
+            <button type="button" class="link" (click)="clearDates()">{{ S.DATE_CLEAR }}</button>
+          </div>
+        </div>
+        <button type="button" class="tohfa-btn tohfa-btn-outline-amber export" (click)="exportCsv()">
           <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.BTN_EXPORT }}
         </button>
       </div>
@@ -459,10 +556,12 @@ function quantity(q: string): string {
       <tohfa-data-table
         [embedded]="true"
         [columns]="columns"
-        [rows]="rows()"
-        [total]="null"
-        [hasMore]="false"
-        [page]="1"
+        [rows]="pageRows()"
+        [total]="filtered().length"
+        [pageSize]="pageSize"
+        [page]="page()"
+        (pageChange)="page.set($event)"
+        [alwaysShowPager]="filtered().length > 0"
         [footerLabel]="footer()"
         [prevLabel]="S.PAGER_PREV"
         [nextLabel]="S.PAGER_NEXT"
@@ -473,10 +572,7 @@ function quantity(q: string): string {
         </ng-template>
         <ng-template tohfaCell="produce" let-row>
           <span class="produce">
-            <img *ngIf="row.photo; else initialTile" class="thumb" [src]="row.photo" alt="" />
-            <ng-template #initialTile>
-              <span class="thumb" aria-hidden="true">{{ row.initial }}</span>
-            </ng-template>
+            <img class="thumb" [src]="row.photo" alt="" />
             {{ row.produce }}
           </span>
         </ng-template>
@@ -487,15 +583,14 @@ function quantity(q: string): string {
           </span>
         </ng-template>
         <ng-template tohfaCell="actions" let-row>
-          <!-- No admin listing detail route or admin edit endpoint exists yet. -->
           <span class="row-actions">
-            <button type="button" aria-disabled="true" [title]="S.NOT_AVAILABLE_YET">
+            <button type="button" [title]="S.ACTION_STATIC_HINT" (click)="noop()">
               <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.ACTION_VIEW }}
             </button>
-            <button *ngIf="isEditable(row.status)" type="button" aria-disabled="true" [title]="S.NOT_AVAILABLE_YET">
+            <button *ngIf="isEditable(row.status)" type="button" [title]="S.ACTION_STATIC_HINT" (click)="noop()">
               <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.ACTION_EDIT }}
             </button>
-            <button type="button" class="kebab" aria-disabled="true" [title]="S.NOT_AVAILABLE_YET" [attr.aria-label]="S.ACTION_MORE">
+            <button type="button" class="kebab" [title]="S.ACTION_MORE" [attr.aria-label]="S.ACTION_MORE" (click)="noop()">
               <span class="material-symbols-outlined icon" aria-hidden="true">more_vert</span>
             </button>
           </span>
@@ -510,22 +605,14 @@ function quantity(q: string): string {
           <h2 class="card-title" id="listing-summary-title">
             <span class="material-symbols-outlined icon" aria-hidden="true">stacks</span>{{ S.SUMMARY_TITLE }}
           </h2>
-          <a *ngIf="canViewQueue(); else viewAllOff" class="link" routerLink="/listings" [title]="S.VIEW_ALL_HINT">
+          <button type="button" class="link" (click)="focusTable()">
             {{ S.VIEW_ALL }}<span class="material-symbols-outlined icon" aria-hidden="true">arrow_forward</span>
-          </a>
-          <ng-template #viewAllOff>
-            <button type="button" class="link" aria-disabled="true" [title]="S.NOT_AVAILABLE_YET">
-              {{ S.VIEW_ALL }}<span class="material-symbols-outlined icon" aria-hidden="true">arrow_forward</span>
-            </button>
-          </ng-template>
+          </button>
         </div>
         <p class="eyebrow">{{ S.RECENTLY_LISTED }}</p>
         <ul class="recent" *ngIf="recent().length > 0; else noRecent">
           <li class="recent-item" *ngFor="let r of recent()">
-            <img *ngIf="r.photo; else recentInitial" class="thumb lg" [src]="r.photo" alt="" />
-            <ng-template #recentInitial>
-              <span class="thumb lg" aria-hidden="true">{{ r.initial }}</span>
-            </ng-template>
+            <img class="thumb lg" [src]="r.photo" alt="" />
             <div>
               <div class="recent-title">{{ S.produceTitle(r.produce, r.grade) }}</div>
               <div class="recent-meta">{{ S.listedMeta(r.listedAt, r.quantity) }}</div>
@@ -537,7 +624,7 @@ function quantity(q: string): string {
           </li>
         </ul>
         <ng-template #noRecent>
-          <p class="card-empty" [title]="S.NO_FARMER_LISTINGS_API">{{ S.RECENT_EMPTY }}</p>
+          <p class="card-empty">{{ S.RECENT_EMPTY }}</p>
         </ng-template>
       </section>
 
@@ -547,19 +634,38 @@ function quantity(q: string): string {
             <span class="material-symbols-outlined icon" aria-hidden="true">history</span>{{ S.ACTIVITY_TITLE }}
           </h2>
         </div>
-        <!-- No farmer-scoped listing status history in the spec (gap); see the file header. -->
-        <p class="card-empty" [title]="S.NO_FARMER_LISTINGS_API">{{ S.ACTIVITY_EMPTY }}</p>
+        <ol class="timeline" *ngIf="timeline().length > 0; else noActivity">
+          <li class="tl-item" *ngFor="let e of timeline()">
+            <span class="dot {{ e.cls }}" aria-hidden="true">
+              <span *ngIf="e.icon" class="material-symbols-outlined icon">{{ e.icon }}</span>
+            </span>
+            <div>
+              <div class="tl-title" [class.warn]="e.cls === 'warn'">{{ e.title }}</div>
+              <div class="tl-detail">{{ e.detail }}</div>
+              <div class="tl-time">{{ e.when }}</div>
+            </div>
+          </li>
+        </ol>
+        <ng-template #noActivity>
+          <p class="card-empty">{{ S.ACTIVITY_EMPTY }}</p>
+        </ng-template>
       </section>
     </div>
   `,
 })
 export class FarmerListingsTabComponent {
-  private readonly rbac = inject(RbacService);
+  private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
-  /** The farmer whose listings this tab shows. Kept for the farmer-scoped endpoint once it exists. */
-  @Input({ required: true }) farmerId = '';
+  /** The farmer whose static sample listings this tab shows. */
+  @Input({ required: true }) set farmerId(id: string) {
+    this.id.set(id);
+    this.page.set(1);
+  }
+  private readonly id = signal('');
 
   readonly S = S;
+  readonly pageSize = PAGE_SIZE;
+  readonly statusOptions = STATUS_ORDER;
 
   readonly columns: readonly Column[] = [
     { key: 'listingId', header: S.COL_LISTING_ID },
@@ -572,18 +678,104 @@ export class FarmerListingsTabComponent {
     { key: 'actions', header: S.COL_ACTIONS },
   ];
 
-  /** UI courtesy only; the API re-checks `listing.queue.view_pending` on `/listings`. */
-  readonly canViewQueue = computed(() => this.rbac.can('listing.queue.view_pending'));
+  // Local filter state.
+  readonly search = signal('');
+  readonly statusFilter = signal<ListingStatus | ''>('');
+  readonly cropFilter = signal('');
+  readonly gradeFilter = signal('');
+  readonly dateFrom = signal('');
+  readonly dateTo = signal('');
+  readonly dateOpen = signal(false);
+  readonly page = signal(1);
 
-  /**
-   * The farmer's listings, newest first. Stays empty: docs/openapi.yaml has no farmer-scoped admin
-   * listing endpoint to fill it from (see the file header).
-   */
-  readonly listings = signal<readonly FarmerListing[]>([]);
+  private readonly source = computed<readonly StaticListing[]>(() => STATIC_FARMER_LISTINGS[this.id()] ?? []);
 
-  readonly rows = computed<ListingRow[]>(() => this.listings().map((l) => this.toRow(l)));
+  /** All rows for the farmer, newest first. Tiles and "recent" ignore the filters. */
+  readonly rows = computed<ListingRow[]>(() =>
+    [...this.source()].sort((a, b) => b.listedOn.localeCompare(a.listedOn)).map((l) => this.toRow(l)),
+  );
   readonly recent = computed(() => this.rows().slice(0, 2));
-  readonly footer = computed(() => S.showing(this.rows().length === 0 ? 0 : 1, this.rows().length));
+
+  readonly stats = computed(() => {
+    const rows = this.rows();
+    const count = (st: ListingStatus): number => rows.filter((r) => r.status === st).length;
+    return {
+      total: rows.length,
+      pending: count('PENDING_APPROVAL'),
+      approved: count('ACCEPTED'),
+      rejected: count('REJECTED'),
+      qty: rows.length === 0 ? '—' : trimQty(sumKg(rows.map((r) => r.quantityKg))),
+    };
+  });
+
+  readonly cropOptions = computed(() => [...new Set(this.rows().map((r) => r.produce))].sort());
+  readonly gradeOptions = computed(() => [...new Set(this.rows().map((r) => r.grade))].sort());
+
+  readonly filtered = computed(() => {
+    const q = this.search().trim().toLowerCase();
+    const st = this.statusFilter();
+    const crop = this.cropFilter();
+    const grade = this.gradeFilter();
+    const from = this.dateFrom();
+    const to = this.dateTo();
+    return this.rows().filter(
+      (r) =>
+        (!q || r.listingId.toLowerCase().includes(q) || r.produce.toLowerCase().includes(q)) &&
+        (!st || r.status === st) &&
+        (!crop || r.produce === crop) &&
+        (!grade || r.grade === grade) &&
+        (!from || r.listedOn >= from) &&
+        (!to || r.listedOn <= to),
+    );
+  });
+
+  readonly pageRows = computed(() => {
+    const start = (this.page() - 1) * PAGE_SIZE;
+    return this.filtered().slice(start, start + PAGE_SIZE);
+  });
+
+  readonly footer = computed(() => {
+    const n = this.filtered().length;
+    const first = n === 0 ? 0 : (this.page() - 1) * PAGE_SIZE + 1;
+    return S.showingOf(first, Math.min(this.page() * PAGE_SIZE, n), n);
+  });
+
+  readonly dateLabel = computed(() => {
+    const f = this.dateFrom();
+    const t = this.dateTo();
+    return f || t ? `${f || '…'} – ${t || '…'}` : S.FILTER_DATE_RANGE;
+  });
+
+  /** Timeline, newest first, with the wording and dot style for each event kind. */
+  readonly timeline = computed(() =>
+    (STATIC_FARMER_LISTING_ACTIVITY[this.id()] ?? []).map((e) => {
+      const at = new Date(e.at);
+      const subject = S.activityListing(e.listingNumber, e.cropName, trimQty(e.quantityKg) + S.UNIT_KG);
+      const text: Record<StaticActivityKind, [string, string]> = {
+        SUBMITTED: [S.ACTIVITY_SUBMITTED, subject],
+        UNDER_REVIEW: [S.ACTIVITY_UNDER_REVIEW, S.ACTIVITY_SENT_FOR_APPROVAL],
+        PENDING: [S.ACTIVITY_PENDING, S.ACTIVITY_AWAITING_APPROVAL],
+        APPROVED: [S.ACTIVITY_APPROVED, subject],
+        SOLD: [S.ACTIVITY_SOLD, subject],
+        REJECTED: [S.ACTIVITY_REJECTED, subject],
+      };
+      const [title, detail] = text[e.kind];
+      return {
+        ...ACTIVITY_LOOK[e.kind],
+        title,
+        detail,
+        when: `${at.toLocaleDateString('en-IN', DATE_FMT)}, ${at.toLocaleTimeString('en-US', TIME_FMT)}`,
+      };
+    }),
+  );
+
+  setSearch(v: string): void { this.search.set(v); this.page.set(1); }
+  setStatus(v: string): void { this.statusFilter.set(isStatus(v) ? v : ''); this.page.set(1); }
+  setCrop(v: string): void { this.cropFilter.set(v); this.page.set(1); }
+  setGrade(v: string): void { this.gradeFilter.set(v); this.page.set(1); }
+  setDateFrom(v: string): void { this.dateFrom.set(v); this.page.set(1); }
+  setDateTo(v: string): void { this.dateTo.set(v); this.page.set(1); }
+  clearDates(): void { this.dateFrom.set(''); this.dateTo.set(''); this.page.set(1); }
 
   // Cell templates hand rows over as the table's untyped `Row`, hence `unknown` + a guard.
   toneOf(status: unknown): Tone {
@@ -598,17 +790,47 @@ export class FarmerListingsTabComponent {
     return isStatus(status) && EDITABLE.has(status);
   }
 
-  private toRow(l: FarmerListing): ListingRow {
+  /** View / Edit / kebab have no demo destination; intentionally a no-op. */
+  noop(): void {}
+
+  /** "View All": bring the listing table into view and focus its search box. */
+  focusTable(): void {
+    const el = this.host.nativeElement;
+    el.querySelector('section')?.scrollIntoView?.({ block: 'start', behavior: 'smooth' });
+    el.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+  }
+
+  /** Client-side CSV of the currently filtered rows, with the exact money strings. */
+  exportCsv(): void {
+    const lines = [S.CSV_HEADERS.map(csvCell).join(',')];
+    for (const r of this.filtered()) {
+      lines.push(
+        [r.listingId, r.produce, r.grade, r.quantityKg, r.pricePerKg, r.listedOn, this.statusLabel(r.status)]
+          .map(csvCell)
+          .join(','),
+      );
+    }
+    const url = URL.createObjectURL(new Blob([lines.join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = S.EXPORT_FILENAME;
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  private toRow(l: StaticListing): ListingRow {
     return {
-      id: l.id,
-      listingId: l.listingNumber ?? l.id.slice(0, 8),
+      id: l.listingNumber,
+      listingId: l.listingNumber,
       produce: l.cropName,
-      initial: l.cropName.charAt(0).toUpperCase(),
-      photo: l.photos[0] ?? null,
+      photo: cropThumbnail(l.cropName),
       grade: S.GRADE[l.grade],
-      quantity: quantity(l.quantityKg),
-      price: counterPrice(l),
-      listedAt: new Date(l.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
+      quantity: trimQty(l.quantityKg) + S.UNIT_KG,
+      quantityKg: l.quantityKg,
+      price: rupees(l.pricePerKg) + S.PER_KG,
+      pricePerKg: l.pricePerKg,
+      listedAt: new Date(`${l.listedOn}T00:00:00+05:30`).toLocaleDateString('en-IN', DATE_FMT),
+      listedOn: l.listedOn,
       status: l.status,
       actions: null,
     };

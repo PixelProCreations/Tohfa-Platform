@@ -2,17 +2,11 @@
  * Farmers Management → Farmer Details → Soil tab (SA-M3-S03). Renders only the tab panel body;
  * the page header and tab pills belong to farmer-detail.component.ts.
  *
- * Data, from docs/openapi.yaml:
- * - GET /v1/admin/farmers/{id} (`farmer.profile.view_all`): the plots' `soilType`, shown as the
- *   Soil Type row. The parent may pass the already-loaded `farmer` to avoid a second request.
- *
- * Spec gap — everything else on this tab. Soil test records (pH, EC, organic carbon, N/P/K, test
- * dates, their BR-40 labels) exist only behind `/farms/{farmId}/plots/{plotId}/soil-tests*`, gated
- * by `farmer.soil.manage_own`, which every admin role holds as `none` in docs/rbac.json. There is
- * no admin read, no soil health score, no texture field and no recommendation source. So those
- * boxes render "—" / an empty state, never invented values, and no status pill is computed here:
- * classification bands are server-side `system_config` (BR-40), never a client literal, and
- * recommendation text is automated advice, which BR-38 holds back.
+ * INTENTIONALLY STATIC (demo data, no API) per product request. The soil tests, health score,
+ * texture and recommendations come from ./farmers.static-data.ts (staticSoilFor); the plots' soil
+ * type comes from the farmer profile (FarmersService, also static). Nothing is fetched. A farmer with
+ * no sample soil tests keeps the empty state (dashes, empty table, "no recommendations"). To restore
+ * the real behaviour, revert this file and farmer-soil-tab.strings.ts from git.
  */
 import { CommonModule } from '@angular/common';
 import {
@@ -29,23 +23,29 @@ import {
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import type { Subscription } from 'rxjs';
 import { RbacService } from '../../core/rbac.service';
-import { DataTableComponent, type Column } from '../../shared/data-table/data-table.component';
+import { DataTableCellDirective, DataTableComponent, type Column } from '../../shared/data-table/data-table.component';
 import { FARMER_SOIL_TAB_STRINGS as S } from './farmer-soil-tab.strings';
 import { FarmersService, type AdminFarmerDetail } from './farmers.service';
+import { SOIL_LABEL_TONE, staticSoilFor, type SoilLabel, type SoilRecommendation, type SoilTestRecord, type SoilTone } from './farmers.static-data';
 
 /** Geometry of the score ring, in SVG user units (viewBox 0 0 100 100). */
 const RING_RADIUS = 42;
 const RING_CIRCUMFERENCE = 2 * Math.PI * RING_RADIUS;
 
-interface NutrientTile {
-  symbol: string;
-  name: string;
+/** "2025-02-12" → "12 Feb 2025" (UTC, so the day never shifts with the viewer's timezone). */
+function formatDay(isoDate: string): string {
+  return new Date(`${isoDate}T00:00:00Z`).toLocaleDateString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
 }
 
 @Component({
   selector: 'tohfa-farmer-soil-tab',
   standalone: true,
-  imports: [CommonModule, DataTableComponent],
+  imports: [CommonModule, DataTableComponent, DataTableCellDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -64,6 +64,67 @@ interface NutrientTile {
       }
       .error {
         margin: 0;
+      }
+      .ok {
+        color: var(--ok);
+      }
+      .warn {
+        color: var(--warn);
+      }
+      .err {
+        color: var(--err);
+      }
+      .stat-ok .stat-chip {
+        background: var(--ok-bg);
+        color: var(--ok);
+      }
+      .nutrient.tone-err {
+        border-color: var(--err-bd);
+        background: var(--err-bg);
+      }
+      .nutrient.tone-warn {
+        border-color: var(--warn-bd);
+        background: var(--warn-bg);
+      }
+      .nutrient-label,
+      .kv-label {
+        font-size: var(--fs-badge);
+        font-weight: var(--fw-bold);
+      }
+      .kv-label {
+        margin-left: var(--space-6);
+      }
+      .recs {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-10);
+        margin: 0;
+        padding: 0;
+        list-style: none;
+      }
+      .rec {
+        display: flex;
+        gap: var(--space-10);
+        padding: var(--space-10) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-md);
+        background: var(--tohfa-page);
+      }
+      .rec.tone-ok {
+        border-color: var(--ok-bd);
+        background: var(--ok-bg);
+      }
+      .rec.tone-warn {
+        border-color: var(--warn-bd);
+        background: var(--warn-bg);
+      }
+      .rec-title {
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+      }
+      .rec-body {
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
       }
 
       /* ---------- Summary tiles ---------- */
@@ -285,34 +346,32 @@ interface NutrientTile {
       </div>
     </ng-container>
 
-    <!-- Summary tiles: soil test records have no admin API, so every count and date is "—". -->
     <section class="stats">
-      <div class="tohfa-card stat" [title]="S.NO_ADMIN_SOIL_API">
+      <div class="tohfa-card stat">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">layers</span></span>
         <div>
-          <div class="stat-val muted">{{ S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [class.muted]="!hasTests()">{{ hasTests() ? records() : S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_SOIL_RECORDS }}</div>
         </div>
       </div>
-      <div class="tohfa-card stat" [title]="S.NO_ADMIN_SOIL_API">
+      <div class="tohfa-card stat">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">science</span></span>
         <div>
-          <div class="stat-val muted">{{ S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [class.muted]="!hasTests()">{{ hasTests() ? completed() : S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_TESTS_COMPLETED }}</div>
         </div>
       </div>
-      <div class="tohfa-card stat" [title]="S.NO_ADMIN_SOIL_API">
+      <div class="tohfa-card stat">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">calendar_month</span></span>
         <div>
-          <div class="stat-val muted">{{ S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [class.muted]="!hasTests()">{{ lastDate() ?? S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_LAST_TEST }}</div>
         </div>
       </div>
-      <!-- The design's green tint signals a server-classified "good" result; with none it stays neutral. -->
-      <div class="tohfa-card stat" [title]="S.NO_ADMIN_SOIL_API">
+      <div class="tohfa-card stat" [class.stat-ok]="healthTone() === 'ok'">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">eco</span></span>
         <div>
-          <div class="stat-val muted">{{ S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [ngClass]="healthTone() ?? 'muted'">{{ healthText() ?? S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_OVERALL_HEALTH }}</div>
         </div>
       </div>
@@ -327,7 +386,7 @@ interface NutrientTile {
           </h2>
         </div>
         <div class="overview">
-          <div class="ring" role="img" [attr.aria-label]="S.SCORE_ARIA_EMPTY" [title]="S.NO_ADMIN_SOIL_API">
+          <div class="ring" role="img" [attr.aria-label]="score() === null ? S.SCORE_ARIA_EMPTY : S.SCORE_LABEL + ' ' + score()">
             <svg viewBox="0 0 100 100" aria-hidden="true">
               <circle class="ring-track" cx="50" cy="50" [attr.r]="ringRadius" stroke-width="10" />
               <!-- Drawn only when the API reports a score; there is none to draw today. -->
@@ -346,7 +405,7 @@ interface NutrientTile {
               <span class="ring-score" [class.muted]="score() === null">
                 {{ score() ?? S.EMPTY_VALUE }} <small>{{ S.SCORE_OUT_OF }}</small>
               </span>
-              <span class="ring-label">{{ S.SCORE_LABEL }}</span>
+              <span class="ring-label" [ngClass]="healthTone() ?? ''">{{ healthText() ?? S.SCORE_LABEL }}</span>
             </div>
           </div>
 
@@ -362,24 +421,31 @@ interface NutrientTile {
             </div>
             <div class="kv-row">
               <dt>{{ S.TEXTURE }}</dt>
-              <dd class="muted" [title]="S.NOT_AVAILABLE_YET">{{ S.EMPTY_VALUE }}</dd>
+              <dd [class.muted]="!soil().texture">{{ soil().texture ?? S.EMPTY_VALUE }}</dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.PH_LATEST }}</dt>
-              <dd class="muted" [title]="S.NO_ADMIN_SOIL_API">{{ S.EMPTY_VALUE }}</dd>
+              <dd *ngIf="latest() as t; else dash">
+                {{ t.ph }}<span class="kv-label" [ngClass]="tone(t.labels.ph)">{{ label(t.labels.ph) }}</span>
+              </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.ORGANIC_CARBON }}</dt>
-              <dd class="muted" [title]="S.NO_ADMIN_SOIL_API">{{ S.EMPTY_VALUE }}</dd>
+              <dd *ngIf="latest() as t; else dash">
+                {{ t.organicCarbonPct }}{{ S.UNIT_PCT }}<span class="kv-label" [ngClass]="tone(t.labels.organicCarbon)">{{ label(t.labels.organicCarbon) }}</span>
+              </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.EC }}</dt>
-              <dd class="muted" [title]="S.NO_ADMIN_SOIL_API">{{ S.EMPTY_VALUE }}</dd>
+              <dd *ngIf="latest() as t; else dash">
+                {{ t.ecDsPerM }} {{ S.UNIT_EC }}<span class="kv-label" [ngClass]="tone(t.labels.ec)">{{ label(t.labels.ec) }}</span>
+              </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.LAST_TESTED_ON }}</dt>
-              <dd class="muted" [title]="S.NO_ADMIN_SOIL_API">{{ S.EMPTY_VALUE }}</dd>
+              <dd [class.muted]="!hasTests()">{{ lastDate() ?? S.EMPTY_VALUE }}</dd>
             </div>
+            <ng-template #dash><dd class="muted">{{ S.EMPTY_VALUE }}</dd></ng-template>
           </dl>
         </div>
       </section>
@@ -393,10 +459,11 @@ interface NutrientTile {
           <span class="card-sub">{{ S.NUTRIENTS_SUBTITLE }}</span>
         </div>
         <div class="nutrients">
-          <div class="nutrient" *ngFor="let n of nutrients" [title]="S.NO_ADMIN_SOIL_API">
+          <div class="nutrient" *ngFor="let n of nutrientTiles()" [ngClass]="n.tone ? 'tone-' + n.tone : ''">
             <span class="nutrient-symbol">{{ n.symbol }}</span>
             <span class="nutrient-name">{{ n.name }}</span>
-            <span class="nutrient-val muted">{{ S.EMPTY_VALUE }}</span>
+            <span class="nutrient-val" [class.muted]="n.value === null">{{ n.value ?? S.EMPTY_VALUE }}</span>
+            <span class="nutrient-label" *ngIf="n.label" [ngClass]="n.tone ?? ''">{{ n.label }}</span>
           </div>
         </div>
       </section>
@@ -410,7 +477,11 @@ interface NutrientTile {
             <span class="material-symbols-outlined icon" aria-hidden="true">science</span>{{ S.HISTORY_TITLE }}
           </h2>
         </div>
-        <tohfa-data-table [embedded]="true" [columns]="historyColumns" [rows]="historyRows" [emptyMessage]="S.HISTORY_EMPTY" />
+        <tohfa-data-table [embedded]="true" [columns]="historyColumns" [rows]="historyRows()" [emptyMessage]="S.HISTORY_EMPTY">
+          <ng-template tohfaCell="health" let-row>
+            <span class="nutrient-label" [ngClass]="row['tone']">{{ row['health'] }}</span>
+          </ng-template>
+        </tohfa-data-table>
       </section>
 
       <!-- Soil Recommendations -->
@@ -420,11 +491,22 @@ interface NutrientTile {
             <span class="material-symbols-outlined icon" aria-hidden="true">potted_plant</span>{{ S.RECOMMENDATIONS_TITLE }}
           </h2>
         </div>
+        <ul class="recs" *ngIf="recommendationItems().length > 0; else noRecs">
+          <li class="rec" *ngFor="let r of recommendationItems()" [ngClass]="'tone-' + r.tone">
+            <span class="material-symbols-outlined icon" [ngClass]="r.tone" aria-hidden="true">{{ r.icon }}</span>
+            <div>
+              <div class="rec-title">{{ r.title }}</div>
+              <div class="rec-body">{{ r.body }}</div>
+            </div>
+          </li>
+        </ul>
+        <ng-template #noRecs>
         <div class="empty">
           <span class="material-symbols-outlined icon" aria-hidden="true">tips_and_updates</span>
           <span class="empty-title">{{ S.RECOMMENDATIONS_EMPTY_TITLE }}</span>
           <span>{{ S.RECOMMENDATIONS_EMPTY_BODY }}</span>
         </div>
+        </ng-template>
       </section>
     </section>
   `,
@@ -435,7 +517,13 @@ export class FarmerSoilTabComponent implements OnChanges {
   private readonly destroyRef = inject(DestroyRef);
 
   /** The farmer whose soil is shown (`AdminFarmerDetail.id`). */
-  @Input({ required: true }) farmerId = '';
+  @Input({ required: true }) set farmerId(v: string) {
+    this.farmerId$.set(v);
+  }
+  get farmerId(): string {
+    return this.farmerId$();
+  }
+  private readonly farmerId$ = signal('');
   /** Optional: the profile the parent already loaded, so this tab does not fetch it again. */
   @Input() farmer: AdminFarmerDetail | null = null;
 
@@ -443,12 +531,6 @@ export class FarmerSoilTabComponent implements OnChanges {
   readonly ringRadius = RING_RADIUS;
   readonly ringCircumference = RING_CIRCUMFERENCE;
 
-  readonly nutrients: readonly NutrientTile[] = [
-    { symbol: S.NUTRIENT_N, name: S.NUTRIENT_N_NAME },
-    { symbol: S.NUTRIENT_P, name: S.NUTRIENT_P_NAME },
-    { symbol: S.NUTRIENT_K, name: S.NUTRIENT_K_NAME },
-    { symbol: S.NUTRIENT_OC, name: S.NUTRIENT_OC_NAME },
-  ];
 
   /** Mirrors the fields of docs/openapi.yaml `SoilTestRecord` the design's table shows. */
   readonly historyColumns: readonly Column[] = [
@@ -462,8 +544,77 @@ export class FarmerSoilTabComponent implements OnChanges {
     { key: 'potassiumKgPerHa', header: S.COL_K },
     { key: 'health', header: S.COL_HEALTH },
   ];
-  /** Always empty: no admin endpoint returns soil test records (spec gap). */
-  readonly historyRows: readonly never[] = [];
+
+  /** Sample soil profile for this farmer (static; see farmers.static-data.ts). */
+  readonly soil = computed(() => staticSoilFor(this.farmerId$()));
+  readonly latest = computed<SoilTestRecord | null>(() => this.soil().tests[0] ?? null);
+  readonly hasTests = computed(() => this.soil().tests.length > 0);
+  readonly records = computed(() => this.soil().tests.length);
+  readonly completed = computed(() => this.soil().tests.filter((t) => t.labCompleted).length);
+  readonly lastDate = computed(() => {
+    const t = this.latest();
+    return t ? formatDay(t.testDate) : null;
+  });
+  readonly healthText = computed(() => {
+    const t = this.latest();
+    return t ? S.LABELS[t.health] : null;
+  });
+  readonly healthTone = computed<SoilTone | null>(() => {
+    const t = this.latest();
+    return t ? SOIL_LABEL_TONE[t.health] : null;
+  });
+
+  readonly historyRows = computed(() =>
+    this.soil().tests.map((t) => ({
+      id: t.id,
+      testDate: formatDay(t.testDate),
+      ph: String(t.ph),
+      ecDsPerM: t.ecDsPerM.toFixed(2),
+      organicCarbonPct: `${t.organicCarbonPct.toFixed(2)}${S.UNIT_PCT}`,
+      nitrogenKgPerHa: String(t.nitrogenKgPerHa),
+      phosphorusKgPerHa: String(t.phosphorusKgPerHa),
+      potassiumKgPerHa: String(t.potassiumKgPerHa),
+      health: S.LABELS[t.health],
+      tone: SOIL_LABEL_TONE[t.health],
+    })),
+  );
+
+  readonly nutrientTiles = computed(() => {
+    const t = this.latest();
+    const tile = (symbol: string, name: string, value: string | null, l: SoilLabel | null) => ({
+      symbol,
+      name,
+      value,
+      label: l ? S.LABELS[l] : null,
+      tone: l ? SOIL_LABEL_TONE[l] : null,
+    });
+    return [
+      tile(S.NUTRIENT_N, S.NUTRIENT_N_NAME, t ? `${t.nitrogenKgPerHa} ${S.UNIT_KG_HA}` : null, t?.labels.n ?? null),
+      tile(S.NUTRIENT_P, S.NUTRIENT_P_NAME, t ? `${t.phosphorusKgPerHa} ${S.UNIT_KG_HA}` : null, t?.labels.p ?? null),
+      tile(S.NUTRIENT_K, S.NUTRIENT_K_NAME, t ? `${t.potassiumKgPerHa} ${S.UNIT_KG_HA}` : null, t?.labels.k ?? null),
+      tile(S.NUTRIENT_OC, S.NUTRIENT_OC_NAME, t ? `${t.organicCarbonPct}${S.UNIT_PCT}` : null, t?.labels.organicCarbon ?? null),
+    ];
+  });
+
+  readonly recommendationItems = computed(() => {
+    const ph = String(this.latest()?.ph ?? '');
+    return this.soil().recommendations.map((r: SoilRecommendation) => {
+      const text = S.RECOMMENDATIONS[r.code];
+      return {
+        tone: r.tone,
+        icon: r.tone === 'ok' ? 'check_circle' : 'warning',
+        title: text.title,
+        body: typeof text.body === 'function' ? text.body(ph) : text.body,
+      };
+    });
+  });
+
+  label(l: SoilLabel): string {
+    return S.LABELS[l];
+  }
+  tone(l: SoilLabel): SoilTone {
+    return SOIL_LABEL_TONE[l];
+  }
 
   // UI courtesy only; the API re-checks `farmer.profile.view_all` and answers 404 out of scope.
   readonly canView = computed(() => this.rbac.can('farmer.profile.view_all'));
@@ -472,8 +623,8 @@ export class FarmerSoilTabComponent implements OnChanges {
   private readonly profile = signal<AdminFarmerDetail | null>(null);
   private request: Subscription | null = null;
 
-  /** No API returns a soil health score (spec gap), so this is always null today. */
-  readonly score = signal<number | null>(null);
+  /** Sample soil health score (out of 100) from the latest sample test; null with no tests. */
+  readonly score = computed(() => this.soil().score);
   readonly ringOffset = computed(() => {
     const s = this.score();
     return s === null ? RING_CIRCUMFERENCE : RING_CIRCUMFERENCE * (1 - Math.min(Math.max(s, 0), 100) / 100);
