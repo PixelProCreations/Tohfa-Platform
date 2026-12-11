@@ -2,31 +2,85 @@
  * Create account: one form for a person who works for TOHFA, with or without
  * a login.
  *
- *   Application login       POST /admin/accounts (SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN;
- *                           admin.<role>.create) or POST /admin/sub-warehouse-admins
+ *   Application login       POST /admin/accounts (SUPER_ADMIN, TOHFA_ADMIN, FARMER_ADMIN,
+ *                           MAIN_WH_ADMIN; admin.<role>.create) or POST /admin/sub-warehouse-admins
  *                           (admin.sub_wh_admin.create, needs a warehouse)
  *   No application access   POST /admin/warehouse-staff (admin.staff.manage, needs a warehouse)
  *
  * Only roles the viewer holds a create code for can be picked; the server
- * checks again (BR-28). What the endpoints carry is sent: the name (first,
- * middle and last joined), the mobile, and for a staff record the
- * designation, joining date, status and warehouse. Every other field of the
- * form shows the module's dash and does not take input, because no endpoint
- * stores it. Farmer Admin needs a zone and the app has no zone list, so it
- * cannot be created here yet.
+ * checks again (BR-28).
+ *
+ * A staff record (no login) carries: first and last name, mobile, designation,
+ * joining date, status, warehouse and the BR-252 details (personal, contact,
+ * ID proof type, employment, bank account, emergency contact). The personal
+ * fields BR-252 dropped from this form (see staffDetailsValidation.ts) are not
+ * collected or sent. The ID proof NUMBER is an input as on the login path:
+ * the full number is sent and the server keeps its last 4 characters (BR-263).
+ * The photo, the bank proof and the documents are real uploads (BR-264): each
+ * row picks a file and uploads it at once (POST /uploads/sign, STAFF_PHOTO /
+ * STAFF_DOCUMENT), shows uploading / uploaded / failed with Retry and Remove,
+ * and only finished uploads are sent (staffUploads.ts); Create is disabled
+ * while one is uploading. Everything is checked by staffDetailsValidation
+ * before sending, and a 422 / 409 from the server is shown under the field or
+ * upload row it names.
+ *
+ * A login creates an admin account and NO staff record, and both login bodies
+ * are strict, so a login shows only what they store (BR-253): first and last
+ * name, mobile, a REQUIRED login email, and the optional alternate mobile, ID
+ * proof type and number (last 4 kept) and ONE emergency number,
+ * checked by loginAccountDetails before sending. The staff-only sections
+ * (personal, address, employment, bank, the full emergency contact) are
+ * hidden for a login with one note saying what a login stores, and the photo
+ * and document upload rows are not drawn at all. A Farmer Admin picks its one
+ * zone from GET /admin/zones (zone.view), as the Create Admin screen does.
+ *
+ * Selects open OptionSheetModal and dates open DatePickerModal, both Modals:
+ * menus drawn inside the scrolling cards could not be tapped reliably.
  */
 // Design id: SA-M14 Create account
-import React, { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
+import React, { useRef, useState } from 'react';
+import { ActivityIndicator, Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import Svg, { Circle } from 'react-native-svg';
 
+import { ApiError } from '../../../../../shell/api/client';
+import { ADMIN_EMAIL_MAX, ADMIN_ID_PROOF_NUMBER_INPUT_MAX } from '../../../api/adminAccounts';
 import { adminErrorKey } from '../../../api/errors';
-import type { StaffStatus } from '../../../api/staff';
+import {
+  STAFF_BANK_ACCOUNT_TYPES,
+  STAFF_BLOOD_GROUPS,
+  STAFF_EMERGENCY_RELATIONSHIPS,
+  STAFF_EMPLOYMENT_TYPES,
+  STAFF_GENDERS,
+  STAFF_ID_PROOF_TYPES,
+  STAFF_LANGUAGES,
+  STAFF_MIN_DATE_OF_BIRTH,
+  STAFF_PROFILE_LIMITS,
+  type StaffStatus,
+} from '../../../api/staff';
+import { useAdminZones } from '../../../api/zonesHooks';
 import { t, type TranslationKey } from '../../../i18n';
+import { staffUploadDeps } from '../../../native/staffFilePicker';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
+import { ADMIN_ACCOUNT_CODES } from '../../dashboard/admin-accounts/adminAccountsModel';
+import { zonePickerRows } from '../../dashboard/admin-accounts/createAdminModel';
 import { AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { CalendarIcon, WalletButton, WalletFooter, WalletScreen } from '../wallet-cashtopup/WalletParts';
 import {
+  canGoNextMonth,
+  canGoPrevMonth,
+  clampDate,
+  joiningDateText,
+  maxDayIn,
+  nextMonthDate,
+  nextYearDate,
+  optionRows,
+  pickerStartDate,
+  previousMonthDate,
+  previousYearDate,
+  type OptionRow,
+} from './createAccountFields';
+import {
+  accountServerFieldErrors,
   APPLICATION_ROLE_LABEL,
   APPLICATION_ROLES,
   applicationRoleSelectable,
@@ -37,8 +91,33 @@ import {
   type AccountForm,
   type ApplicationRole,
 } from './accessMappers';
-import { canManageStaff, istToday, STAFF_CODES, STAFF_NONE_KEY, staffStatusLabel } from './mappers';
-import { ChevronDownIcon } from './StaffParts';
+import type { LoginDetailsForm } from './loginAccountDetails';
+import { calendarMonthOf, canManageStaff, dayOf, istToday, STAFF_CODES, STAFF_NONE_KEY, staffStatusLabel, withDay } from './mappers';
+import {
+  optionLabel,
+  type AccountFormField,
+  type FieldErrors,
+  type OptionKind,
+  type StaffBankForm,
+  type StaffDetailsForm,
+  type StaffEmergencyForm,
+} from './staffDetailsValidation';
+import { ChevronDownIcon, DatePickerModal, OptionSheetModal } from './StaffParts';
+import {
+  isAnyUploading,
+  pickAndUploadStaffFile,
+  STAFF_DOCUMENT_ROWS,
+  staffUploadErrorKey,
+  staffUploadServerErrors,
+  uploadFailed,
+  uploadRefused,
+  uploadRemoved,
+  uploadStarted,
+  uploadSucceeded,
+  withServerUploadErrors,
+  type StaffUploads,
+  type StaffUploadSlot,
+} from './staffUploads';
 import type { WarehouseScreenBaseProps } from './types';
 import { useCreateAccountMutation, useStaffWarehouses } from './useStaffData';
 
@@ -49,25 +128,34 @@ export interface CreateStaffAccountScreenProps extends WarehouseScreenBaseProps 
 
 const STATUS_OPTIONS: readonly StaffStatus[] = ['ACTIVE', 'INACTIVE'];
 
-const DOCUMENTS: readonly { title: TranslationKey; sub: TranslationKey }[] = [
-  { title: 'staffAccess.create.doc.idProof', sub: 'staffAccess.create.doc.idProofSub' },
-  { title: 'staffAccess.create.doc.addressProof', sub: 'staffAccess.create.doc.policyOptional' },
-  { title: 'staffAccess.create.doc.bankProof', sub: 'staffAccess.create.doc.bankProofSub' },
-  { title: 'staffAccess.create.doc.appointment', sub: 'staffAccess.create.doc.policyOptional' },
-  { title: 'staffAccess.create.doc.agreement', sub: 'staffAccess.create.doc.agreementSub' },
-  { title: 'staffAccess.create.doc.education', sub: 'staffAccess.create.doc.policyOptional' },
-  { title: 'staffAccess.create.doc.experience', sub: 'staffAccess.create.doc.policyOptional' },
-  { title: 'staffAccess.create.doc.other', sub: 'staffAccess.create.doc.policyOptional' },
-];
+/** The BR-252 enum selects, by the option-label kind they use. */
+type DetailSelect = OptionKind;
+type SelectField = 'role' | 'status' | 'warehouse' | 'zone' | DetailSelect;
 
-function UploadIcon({ size = 16, color = adminColors.ink }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Path d="M17 8l-5-5-5 5" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Line x1="12" y1="3" x2="12" y2="15" stroke={color} strokeWidth="2" strokeLinecap="round" />
-    </Svg>
-  );
+/** What the one OptionSheetModal shows for the open select. */
+interface SheetSpec {
+  titleKey: TranslationKey;
+  rows: OptionRow<string>[];
+  pick: (value: string) => void;
+}
+
+function sheetFor<T extends string>(
+  titleKey: TranslationKey,
+  options: readonly T[],
+  selected: T | null | undefined,
+  labelOf: (option: T) => string,
+  onPick: (option: T) => void,
+  enabled?: (option: T) => boolean,
+): SheetSpec {
+  return {
+    titleKey,
+    rows: optionRows(options, selected, labelOf, enabled),
+    // Looked up rather than cast, so only a real option can reach the form.
+    pick: (value) => {
+      const option = options.find((o) => o === value);
+      if (option !== undefined) onPick(option);
+    },
+  };
 }
 
 function RadioIcon({ selected, color }: { selected: boolean; color: string }) {
@@ -79,13 +167,32 @@ function RadioIcon({ selected, color }: { selected: boolean; color: string }) {
   );
 }
 
-function EyeIcon() {
+/** A date field: shows the picked day, opens the calendar sheet on tap. */
+function DateRow({ labelKey, value, onPress }: { labelKey: TranslationKey; value: string; onPress: () => void }) {
+  const text = joiningDateText(value);
   return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <Path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" stroke={adminColors.muted} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Circle cx="12" cy="12" r="3" stroke={adminColors.muted} strokeWidth="2" />
-    </Svg>
+    <TouchableOpacity
+      style={styles.inputRow}
+      onPress={onPress}
+      activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityLabel={`${t(labelKey)}, ${text || t('staffAccountCreate.pickDate')}`}
+    >
+      <Text style={text === '' ? styles.mutedText : styles.inputText}>{text || t('staffAccountCreate.pickDate')}</Text>
+      <CalendarIcon color={adminColors.brand} />
+    </TouchableOpacity>
   );
+}
+
+type Mark = 'required' | 'optional' | 'none';
+type DateTarget = 'joinedOn' | 'dateOfBirth';
+
+interface TextOptions {
+  keyboardType?: 'default' | 'phone-pad' | 'email-address' | 'number-pad';
+  maxLength?: number;
+  autoCapitalize?: 'none' | 'sentences' | 'words' | 'characters';
+  multiline?: boolean;
+  secure?: boolean;
 }
 
 export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateStaffAccountScreenProps) {
@@ -94,22 +201,87 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     ...emptyAccountForm(istToday(now)),
     access: creatableLoginRoles(can).length > 0 ? 'login' : 'no_login',
   }));
-  const [openField, setOpenField] = useState<'role' | 'status' | 'warehouse' | null>(null);
+  const [openField, setOpenField] = useState<SelectField | null>(null);
+  const [dateTarget, setDateTarget] = useState<DateTarget | null>(null);
+  const [pickerDate, setPickerDate] = useState('');
   const [pickedWarehouseId, setPickedWarehouseId] = useState<string | undefined>(undefined);
   const [formError, setFormError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
 
   const confined = scope.warehouseId !== undefined;
   const pickerAllowed = !confined && can(STAFF_CODES.warehouseList);
   const warehouses = useStaffWarehouses(scope, pickerAllowed ? can : () => false);
   const create = useCreateAccountMutation();
 
+  // BR-112: a Farmer Admin needs exactly one zone, from GET /admin/zones (zone.view).
+  const zoneWanted = form.access === 'login' && form.role === 'FARMER_ADMIN';
+  const zoneViewAllowed = can(ADMIN_ACCOUNT_CODES.zoneView);
+  const zones = useAdminZones({ enabled: zoneWanted && zoneViewAllowed });
+  const zoneRows = zonePickerRows(zones.zones ?? [], form.zoneId === null ? [] : [form.zoneId]);
+
   const dash = t(STAFF_NONE_KEY);
   const loginAllowed = creatableLoginRoles(can).length > 0;
   const recordAllowed = canManageStaff(can);
+  const isRecord = form.access === 'no_login';
   const warehouseId = confined ? scope.warehouseId : pickedWarehouseId;
   const warehouseText = confined ? (scope.warehouseName ?? dash) : pickedWarehouseId === undefined ? dash : warehouses.nameOf(pickedWarehouseId);
+  const today = istToday(now);
+  const pickerCal = calendarMonthOf(pickerDate === '' ? today : pickerDate);
+  const details = form.details;
+
+  const clearError = (field: AccountFormField) =>
+    setFieldErrors((prev) => {
+      if (prev[field] === undefined) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
   const set = (patch: Partial<AccountForm>) => setForm((prev) => ({ ...prev, ...patch }));
-  const toggle = (field: 'role' | 'status' | 'warehouse') => setOpenField((prev) => (prev === field ? null : field));
+  const setDetails = (patch: Partial<StaffDetailsForm>) => setForm((prev) => ({ ...prev, details: { ...prev.details, ...patch } }));
+  const setBank = (patch: Partial<StaffBankForm>) =>
+    setForm((prev) => ({ ...prev, details: { ...prev.details, bank: { ...prev.details.bank, ...patch } } }));
+  const setEmergency = (patch: Partial<StaffEmergencyForm>) =>
+    setForm((prev) => ({ ...prev, details: { ...prev.details, emergency: { ...prev.details.emergency, ...patch } } }));
+  const setLogin = (patch: Partial<LoginDetailsForm>) => setForm((prev) => ({ ...prev, login: { ...prev.login, ...patch } }));
+  const login = form.login;
+
+  // BR-264: each pick gets a token, so a late result of a removed or replaced upload is ignored.
+  const uploadToken = useRef(0);
+  const setUploads = (change: (uploads: StaffUploads) => StaffUploads) => setForm((prev) => ({ ...prev, uploads: change(prev.uploads) }));
+  const uploading = isRecord && isAnyUploading(form.uploads);
+
+  const startUpload = async (slot: StaffUploadSlot) => {
+    uploadToken.current += 1;
+    const token = uploadToken.current;
+    let started = false;
+    const outcome = await pickAndUploadStaffFile(slot, staffUploadDeps, (fileName) => {
+      started = true;
+      setUploads((u) => uploadStarted(u, slot, token, fileName));
+    });
+    if (outcome.kind === 'uploaded') {
+      setUploads((u) => uploadSucceeded(u, slot, token, outcome.uploadId));
+      return;
+    }
+    const errorKey = staffUploadErrorKey(outcome);
+    if (errorKey === null) return;
+    setUploads((u) => (started ? uploadFailed(u, slot, token, errorKey) : uploadRefused(u, slot, errorKey)));
+  };
+
+  const openJoiningDate = () => {
+    setPickerDate(pickerStartDate(form.joinedOn, today));
+    setDateTarget('joinedOn');
+  };
+
+  const openDateOfBirth = () => {
+    setPickerDate(clampDate(pickerStartDate(details.dateOfBirth, today), STAFF_MIN_DATE_OF_BIRTH, today));
+    setDateTarget('dateOfBirth');
+  };
+
+  // The date of birth is bounded by 1900-01-01 and today (BR-252); the joining date is not.
+  const dobBounded = dateTarget === 'dateOfBirth';
+  const bounded = (date: string) => (dobBounded ? clampDate(date, STAFF_MIN_DATE_OF_BIRTH, today) : date);
+  const prevAllowed = !dobBounded || canGoPrevMonth(pickerDate, STAFF_MIN_DATE_OF_BIRTH);
+  const nextAllowed = !dobBounded || canGoNextMonth(pickerDate, today);
 
   const setAccess = (access: AccountAccess) => {
     // A role chosen for the other kind of account no longer applies.
@@ -117,17 +289,40 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
   };
 
   const submit = () => {
-    const result = buildAccountRequest(form, warehouseId);
+    const result = buildAccountRequest(form, warehouseId, today);
     if (!result.ok) {
       setFormError(t(result.errorKey));
+      setFieldErrors(result.fieldErrors ?? {});
       return;
     }
     setFormError(null);
+    setFieldErrors({});
+    // Server paths are read for the endpoint this request goes to (login vs staff record).
+    const access = form.access;
+    // BR-264: the documents as sent, so body.documents.<i> errors land on the right row.
+    const sentDocuments = result.body.kind === 'staff' ? result.body.body.documents : undefined;
     create.mutate(result.body, {
       onSuccess: (code) => {
         Alert.alert(t('staffAccess.create.doneTitle'), t('staffAccess.create.doneMessage', { code: code ?? dash }), [
           { text: t('staffAccess.common.ok'), onPress: onSave },
         ]);
+      },
+      onError: (err) => {
+        // 422 field details and a taken employee id / login email / mobile (409) are shown under their fields.
+        const serverFieldErrors = err instanceof ApiError ? accountServerFieldErrors(access, err.problem.code, err.problem.errors) : {};
+        setFieldErrors(serverFieldErrors);
+        // A taken mobile / email is named in the popup, not the generic "changed by someone else" (that field may be scrolled out of view).
+        const takenKey = serverFieldErrors.mobile ?? serverFieldErrors['login.email'] ?? serverFieldErrors.email;
+        if (takenKey !== undefined && err instanceof ApiError && (err.problem.code === 'CONFLICT' || err.problem.code === 'ADMIN_EMAIL_TAKEN')) {
+          Alert.alert(t('staffAccountCreate.failedTitle'), t(takenKey), [{ text: t('staffAccess.common.ok') }]);
+          return;
+        }
+        // A refused or already-attached upload (422 / 409) is dropped from its row with the reason.
+        if (access === 'no_login' && err instanceof ApiError) {
+          const slotErrors = staffUploadServerErrors(err.problem.code, err.problem.errors, sentDocuments);
+          setUploads((u) => withServerUploadErrors(u, slotErrors));
+        }
+        Alert.alert(t('staffAccountCreate.failedTitle'), t(adminErrorKey(err)), [{ text: t('staffAccess.common.ok') }]);
       },
     });
   };
@@ -150,75 +345,178 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     </View>
   );
 
-  const field = (labelKey: TranslationKey, mark: 'required' | 'optional' | 'none', children: React.ReactNode, helper?: TranslationKey) => (
-    <View style={styles.field}>
-      <View style={styles.labelRow}>
-        <Text style={styles.label}>{t(labelKey)}</Text>
-        {mark === 'required' ? <Text style={styles.requiredStar}>{t('staffAccess.common.required')}</Text> : null}
-        {mark === 'optional' ? <Text style={styles.optionalText}>{t('staffAccess.create.optional')}</Text> : null}
+  const field = (
+    labelKey: TranslationKey,
+    mark: Mark,
+    children: React.ReactNode,
+    helper?: TranslationKey,
+    errorField?: AccountFormField,
+    onClear?: () => void,
+  ) => {
+    const errorKey = errorField === undefined ? undefined : fieldErrors[errorField];
+    return (
+      <View style={styles.field}>
+        <View style={styles.labelRow}>
+          <Text style={styles.label}>{t(labelKey)}</Text>
+          {mark === 'required' ? <Text style={styles.requiredStar}>{t('staffAccess.common.required')}</Text> : null}
+          {mark === 'optional' ? <Text style={styles.optionalText}>{t('staffAccess.create.optional')}</Text> : null}
+          {onClear !== undefined ? (
+            <TouchableOpacity
+              style={styles.clearLink}
+              onPress={onClear}
+              hitSlop={CLEAR_HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel={`${t('staffAccountCreate.clear')}, ${t(labelKey)}`}
+            >
+              <Text style={styles.clearText}>{t('staffAccountCreate.clear')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+        {children}
+        {helper !== undefined ? <Text style={styles.helper}>{t(helper)}</Text> : null}
+        {errorKey !== undefined ? (
+          <Text style={styles.fieldError} accessibilityLiveRegion="polite">
+            {t(errorKey)}
+          </Text>
+        ) : null}
       </View>
-      {children}
-      {helper !== undefined ? <Text style={styles.helper}>{t(helper)}</Text> : null}
+    );
+  };
+
+  /** A non-input row: what the design drew as an input but nothing stores, and why. */
+  const note = (labelKey: TranslationKey, noteKey: TranslationKey) => (
+    <View style={styles.field}>
+      <Text style={styles.label}>{t(labelKey)}</Text>
+      <View style={styles.noteRow} accessible accessibilityLabel={`${t(labelKey)}, ${t(noteKey)}`}>
+        <Text style={styles.noteText}>{t(noteKey)}</Text>
+      </View>
     </View>
   );
 
-  /** A field no endpoint stores: rendered, shows the dash, takes no input. */
-  const dashInput = (labelKey: TranslationKey, mark: 'required' | 'optional' | 'none' = 'none', helper?: TranslationKey, icon?: React.ReactNode) =>
-    field(
-      labelKey,
-      mark,
-      <View style={[styles.inputRow, styles.disabled]}>
-        <Text style={styles.mutedText}>{dash}</Text>
-        {icon}
-      </View>,
-      helper,
+  /** One upload's state, as text: never "uploaded" unless the upload finished (BR-264). */
+  const uploadStatusText = (slot: StaffUploadSlot): string => {
+    const state = form.uploads[slot];
+    if (state.status === 'uploading') return t('staffAccountCreate.upload.uploading', { name: state.fileName });
+    if (state.status === 'uploaded') return t('staffAccountCreate.upload.uploaded', { name: state.fileName });
+    if (state.status === 'failed') return t(state.errorKey);
+    return t('staffAccountCreate.upload.notUploaded');
+  };
+
+  /** BR-264: pick + upload at once, with uploading / uploaded / failed state, Retry and Remove. */
+  const uploadControl = (slot: StaffUploadSlot, labelKey: TranslationKey) => {
+    const state = form.uploads[slot];
+    const busy = state.status === 'uploading';
+    const actionKey: TranslationKey =
+      state.status === 'failed'
+        ? 'staffAccountCreate.upload.retry'
+        : state.status === 'uploaded'
+          ? 'staffAccountCreate.upload.replace'
+          : slot === 'photo'
+            ? 'staffAccountCreate.upload.choosePhoto'
+            : 'staffAccountCreate.upload.chooseFile';
+    return (
+      <View style={styles.uploadBox}>
+        <Text style={state.status === 'failed' ? styles.uploadErrorText : styles.uploadStatusText} accessibilityLiveRegion="polite">
+          {uploadStatusText(slot)}
+        </Text>
+        <View style={styles.uploadActions}>
+          {busy ? (
+            <ActivityIndicator color={adminColors.brand} accessibilityLabel={uploadStatusText(slot)} />
+          ) : (
+            <TouchableOpacity
+              style={styles.uploadButton}
+              onPress={() => void startUpload(slot)}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={`${t(actionKey)}, ${t(labelKey)}`}
+            >
+              <Text style={styles.uploadButtonText}>{t(actionKey)}</Text>
+            </TouchableOpacity>
+          )}
+          {state.status !== 'empty' ? (
+            <TouchableOpacity
+              style={styles.clearLink}
+              onPress={() => setUploads((u) => uploadRemoved(u, slot))}
+              hitSlop={CLEAR_HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel={`${t('staffAccountCreate.upload.remove')}, ${t(labelKey)}`}
+            >
+              <Text style={styles.clearText}>{t('staffAccountCreate.upload.remove')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      </View>
     );
+  };
 
-  const dashSelect = (labelKey: TranslationKey, mark: 'required' | 'optional' | 'none' = 'none', helper?: TranslationKey) =>
-    dashInput(labelKey, mark, helper, <ChevronDownIcon size={16} color={adminColors.muted} />);
-
-  const textInput = (value: string, onChange: (v: string) => void, labelKey: TranslationKey, keyboardType: 'default' | 'phone-pad' = 'default') => (
+  const textInput = (value: string, onChange: (v: string) => void, labelKey: TranslationKey, options: TextOptions = {}, errorField?: AccountFormField) => (
     <TextInput
-      style={styles.input}
+      style={[styles.input, options.multiline === true && styles.inputMultiline, errorField !== undefined && fieldErrors[errorField] !== undefined && styles.inputError]}
       value={value}
-      onChangeText={onChange}
-      keyboardType={keyboardType}
+      onChangeText={(v) => {
+        onChange(v);
+        if (errorField !== undefined) clearError(errorField);
+      }}
+      keyboardType={options.keyboardType ?? 'default'}
+      maxLength={options.maxLength}
+      autoCapitalize={options.autoCapitalize}
+      autoCorrect={options.autoCapitalize === 'none' || options.autoCapitalize === 'characters' ? false : undefined}
+      multiline={options.multiline}
+      secureTextEntry={options.secure}
       placeholderTextColor={adminColors.placeholder}
       accessibilityLabel={t(labelKey)}
     />
   );
 
-  const select = (value: string, open: boolean, onPress: () => void, placeholder: boolean) => (
-    <TouchableOpacity style={styles.inputRow} onPress={onPress} activeOpacity={0.75} accessibilityRole="button" accessibilityState={{ expanded: open }}>
-      <Text style={placeholder ? styles.mutedText : styles.inputText}>{value}</Text>
+  /** A text field of the form: label, input and its inline error. */
+  const textField = (
+    labelKey: TranslationKey,
+    mark: Mark,
+    value: string,
+    onChange: (v: string) => void,
+    errorField: AccountFormField,
+    options: TextOptions = {},
+    helper?: TranslationKey,
+  ) => field(labelKey, mark, textInput(value, onChange, labelKey, options, errorField), helper, errorField);
+
+  /** A select: opens its OptionSheetModal (rendered once, at the end of the screen). */
+  const select = (selectField: SelectField, labelKey: TranslationKey, value: string, placeholder: boolean, errorField?: AccountFormField) => (
+    <TouchableOpacity
+      style={[styles.inputRow, errorField !== undefined && fieldErrors[errorField] !== undefined && styles.inputError]}
+      onPress={() => setOpenField(selectField)}
+      activeOpacity={0.75}
+      accessibilityRole="button"
+      accessibilityLabel={`${t(labelKey)}, ${value}`}
+      accessibilityState={{ expanded: openField === selectField }}
+    >
+      <Text style={placeholder ? styles.mutedText : styles.inputText} numberOfLines={1}>
+        {value}
+      </Text>
       <ChevronDownIcon size={16} color={adminColors.ink} />
     </TouchableOpacity>
   );
 
-  const menu = <T extends string>(options: readonly T[], value: T | null | undefined, labelOf: (o: T) => string, onPick: (o: T) => void, enabled: (o: T) => boolean = () => true) => (
-    <View style={styles.menu}>
-      {options.map((option) => {
-        const active = option === value;
-        const on = enabled(option);
-        return (
-          <TouchableOpacity
-            key={option}
-            style={[styles.menuItem, active && styles.menuItemActive]}
-            disabled={!on}
-            onPress={() => {
-              onPick(option);
-              setOpenField(null);
-            }}
-            activeOpacity={0.7}
-            accessibilityRole="button"
-            accessibilityState={{ disabled: !on, selected: active }}
-          >
-            <Text style={[styles.menuText, active && styles.menuTextActive, !on && styles.menuTextDisabled]}>{labelOf(option)}</Text>
-          </TouchableOpacity>
-        );
-      })}
-    </View>
-  );
+  /** An optional BR-252 enum select with its inline error and a Clear action once set. */
+  const detailSelect = (
+    kind: DetailSelect,
+    labelKey: TranslationKey,
+    mark: Mark,
+    value: string | null,
+    errorField: AccountFormField,
+    onClear: () => void,
+    helper?: TranslationKey,
+  ) =>
+    field(
+      labelKey,
+      mark,
+      select(kind, labelKey, value === null ? dash : optionLabel(kind, value), value === null, errorField),
+      helper,
+      errorField,
+      value === null ? undefined : () => {
+        onClear();
+        clearError(errorField);
+      },
+    );
 
   const radio = (access: AccountAccess, titleKey: TranslationKey, subKey: TranslationKey, enabled: boolean) => {
     const selected = form.access === access;
@@ -240,9 +538,108 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     );
   };
 
+  const zoneLabel = (id: string) => {
+    const zone = (zones.zones ?? []).find((z) => z.id === id);
+    if (zone === undefined) return dash;
+    return zone.isActive ? zone.name : t('staffAccountCreate.zoneInactive', { name: zone.name });
+  };
+
+  const sheet: SheetSpec | null = (() => {
+    switch (openField) {
+      case 'status':
+        return sheetFor('staffAccess.create.employmentStatus', STATUS_OPTIONS, form.status, staffStatusLabel, (status) => set({ status }));
+      case 'warehouse':
+        return sheetFor(
+          'staffAccess.create.workLocation',
+          warehouses.options.map((o) => o.warehouseId),
+          pickedWarehouseId,
+          warehouses.nameOf,
+          (id) => {
+            setPickedWarehouseId(id);
+            clearError('warehouse');
+          },
+        );
+      case 'role':
+        return sheetFor<ApplicationRole>(
+          'staffAccess.create.appRole',
+          APPLICATION_ROLES,
+          form.role,
+          (r) => t(APPLICATION_ROLE_LABEL[r]),
+          // A zone belongs to a Farmer Admin only; another role never keeps one.
+          (role) => set({ role, zoneId: role === 'FARMER_ADMIN' ? form.zoneId : null }),
+          (r) => applicationRoleSelectable(r, form.access, can),
+        );
+      case 'zone':
+        return sheetFor(
+          'adminAccountCreate.field.zone',
+          zoneRows.map((z) => z.id),
+          form.zoneId,
+          zoneLabel,
+          (zoneId) => {
+            set({ zoneId });
+            clearError('zone');
+          },
+        );
+      case 'gender':
+        return sheetFor('staffAccess.create.gender', STAFF_GENDERS, details.gender, (v) => optionLabel('gender', v), (gender) => setDetails({ gender }));
+      case 'preferredLanguage':
+        return sheetFor('staffAccess.create.language', STAFF_LANGUAGES, details.preferredLanguage, (v) => optionLabel('preferredLanguage', v), (preferredLanguage) =>
+          setDetails({ preferredLanguage }),
+        );
+      case 'bloodGroup':
+        return sheetFor('staffAccess.create.bloodGroup', STAFF_BLOOD_GROUPS, details.bloodGroup, (v) => optionLabel('bloodGroup', v), (bloodGroup) =>
+          setDetails({ bloodGroup }),
+        );
+      case 'idProofType':
+        // One ID type select; a login keeps its own value (BR-253), a staff record its BR-252 one.
+        return isRecord
+          ? sheetFor('staffAccess.create.idProofType', STAFF_ID_PROOF_TYPES, details.idProofType, (v) => optionLabel('idProofType', v), (idProofType) => {
+              setDetails({ idProofType });
+              clearError('idProofType');
+            })
+          : sheetFor('staffAccess.create.idProofType', STAFF_ID_PROOF_TYPES, login.idProofType, (v) => optionLabel('idProofType', v), (idProofType) => {
+              setLogin({ idProofType });
+              clearError('login.idProofType');
+            });
+      case 'employmentType':
+        return sheetFor('staffAccess.create.employmentType', STAFF_EMPLOYMENT_TYPES, details.employmentType, (v) => optionLabel('employmentType', v), (employmentType) =>
+          setDetails({ employmentType }),
+        );
+      case 'accountType':
+        return sheetFor('staffAccess.create.accountType', STAFF_BANK_ACCOUNT_TYPES, details.bank.accountType, (v) => optionLabel('accountType', v), (accountType) => {
+          setBank({ accountType });
+          clearError('bank.accountType');
+        });
+      case 'relationship':
+        return sheetFor('staffAccess.create.relationship', STAFF_EMERGENCY_RELATIONSHIPS, details.emergency.relationship, (v) => optionLabel('relationship', v), (relationship) => {
+          setEmergency({ relationship });
+          clearError('emergency.relationship');
+        });
+      default:
+        return null;
+    }
+  })();
+
   const statusBoxText =
     form.access === 'login' ? t('staffAccess.create.statusLogin') : staffStatusLabel(form.status);
   const statusBoxHelper = form.access === 'login' ? t('staffAccess.create.statusLoginHelp') : t('staffAccess.create.statusRecordHelp');
+
+  const zoneField = (() => {
+    if (!zoneWanted) return null;
+    if (!zoneViewAllowed) return note('adminAccountCreate.field.zone', 'staffAccountCreate.zoneNoPermission');
+    if (zones.isLoading) return field('adminAccountCreate.field.zone', 'required', <AdminLoadingState />);
+    if (zones.error) return field('adminAccountCreate.field.zone', 'required', <AdminErrorState error={zones.error} onRetry={zones.refresh} />);
+    if (zoneRows.length === 0) return note('adminAccountCreate.field.zone', 'staffAccountCreate.zoneEmpty');
+    return field(
+      'adminAccountCreate.field.zone',
+      'required',
+      select('zone', 'adminAccountCreate.field.zone', form.zoneId === null ? dash : zoneLabel(form.zoneId), form.zoneId === null, 'zone'),
+      undefined,
+      'zone',
+    );
+  })();
+
+  const L = STAFF_PROFILE_LIMITS;
 
   return (
     <WalletScreen
@@ -251,7 +648,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
       footer={
         <WalletFooter>
           <View style={styles.footerRow}>
-            <WalletButton flex label={t('staffAccess.create.submit')} disabled={create.isPending} onPress={submit} />
+            <WalletButton flex label={t('staffAccess.create.submit')} disabled={create.isPending || uploading} onPress={submit} />
             <WalletButton flex label={t('staff.common.cancel')} variant="neutral" onPress={onBack} />
           </View>
         </WalletFooter>
@@ -263,30 +660,44 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
           'staffAccess.create.personal',
           'staffAccess.create.personalSub',
           <>
-            {field(
-              'staffAccess.create.photo',
-              'optional',
-              <View style={styles.photoRow}>
-                <View style={styles.photoPlaceholder}>
-                  <Text style={styles.photoPlaceholderText}>{dash}</Text>
-                </View>
-                <View style={[styles.uploadBtn, styles.disabled]}>
-                  <UploadIcon color={adminColors.muted} />
-                  <Text style={styles.mutedStrong}>{t('staffAccess.create.uploadPhoto')}</Text>
-                </View>
-              </View>,
-              'staffAccess.create.photoHelp',
-            )}
-            {field('staffAccess.create.firstName', 'required', textInput(form.firstName, (v) => set({ firstName: v }), 'staffAccess.create.firstName'))}
-            {field('staffAccess.create.middleName', 'optional', textInput(form.middleName, (v) => set({ middleName: v }), 'staffAccess.create.middleName'))}
-            {field('staffAccess.create.lastName', 'required', textInput(form.lastName, (v) => set({ lastName: v }), 'staffAccess.create.lastName'))}
-            {dashInput('staffAccess.create.dob', 'optional', undefined, <CalendarIcon color={adminColors.muted} />)}
-            {dashSelect('staffAccess.create.gender')}
-            {dashSelect('staffAccess.create.marital')}
-            {dashInput('staffAccess.create.guardian', 'optional')}
-            {dashInput('staffAccess.create.nationality', 'optional')}
-            {dashSelect('staffAccess.create.language', 'optional')}
-            {dashSelect('staffAccess.create.bloodGroup')}
+            {/* A login has no photo upload row (BR-253); a staff record uploads one (BR-264). */}
+            {isRecord
+              ? field(
+                  'staffAccess.create.photo',
+                  'optional',
+                  <View style={styles.photoRow}>
+                    <View style={styles.photoPlaceholder}>
+                      <Text style={styles.photoPlaceholderText}>{dash}</Text>
+                    </View>
+                    <View style={styles.flex}>{uploadControl('photo', 'staffAccess.create.photo')}</View>
+                  </View>,
+                  'staffAccountCreate.upload.photoHelp',
+                )
+              : null}
+            {textField('staffAccess.create.firstName', 'required', form.firstName, (v) => set({ firstName: v }), 'firstName', { autoCapitalize: 'words' })}
+            {textField('staffAccess.create.lastName', 'required', form.lastName, (v) => set({ lastName: v }), 'lastName', { autoCapitalize: 'words' })}
+            {isRecord ? (
+              <>
+                {field(
+                  'staffAccess.create.dob',
+                  'optional',
+                  <DateRow labelKey="staffAccess.create.dob" value={details.dateOfBirth} onPress={openDateOfBirth} />,
+                  undefined,
+                  'dateOfBirth',
+                  details.dateOfBirth === ''
+                    ? undefined
+                    : () => {
+                        setDetails({ dateOfBirth: '' });
+                        clearError('dateOfBirth');
+                      },
+                )}
+                {detailSelect('gender', 'staffAccess.create.gender', 'optional', details.gender, 'gender', () => setDetails({ gender: null }))}
+                {detailSelect('preferredLanguage', 'staffAccess.create.language', 'optional', details.preferredLanguage, 'preferredLanguage', () =>
+                  setDetails({ preferredLanguage: null }),
+                )}
+                {detailSelect('bloodGroup', 'staffAccess.create.bloodGroup', 'optional', details.bloodGroup, 'bloodGroup', () => setDetails({ bloodGroup: null }))}
+              </>
+            ) : null}
           </>,
         )}
 
@@ -295,19 +706,44 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
           'staffAccess.create.contact',
           'staffAccess.create.contactSub',
           <>
-            {field(
+            {textField(
               'staffAccess.create.mobile',
               'required',
-              textInput(form.mobile, (v) => set({ mobile: v }), 'staffAccess.create.mobile', 'phone-pad'),
+              form.mobile,
+              (v) => set({ mobile: v }),
+              'mobile',
+              { keyboardType: 'phone-pad' },
               'staffAccess.create.mobileHelp',
             )}
-            {dashInput('staffAccess.create.altMobile')}
-            {dashInput('staffAccess.create.email', 'none', 'staffAccess.create.emailHelp')}
-            {dashInput('staffAccess.create.address')}
-            {dashInput('staffAccess.create.state')}
-            {dashInput('staffAccess.create.district')}
-            {dashInput('staffAccess.create.city')}
-            {dashInput('staffAccess.create.pin')}
+            {isRecord ? (
+              <>
+                {textField('staffAccess.create.altMobile', 'optional', details.altPhone, (v) => setDetails({ altPhone: v }), 'altPhone', { keyboardType: 'phone-pad' })}
+                {textField(
+                  'staffAccess.create.email',
+                  'optional',
+                  details.email,
+                  (v) => setDetails({ email: v }),
+                  'email',
+                  { keyboardType: 'email-address', autoCapitalize: 'none', maxLength: L.email },
+                  'staffAccess.create.emailHelp',
+                )}
+                {textField('staffAccess.create.address', 'optional', details.addressLine, (v) => setDetails({ addressLine: v }), 'addressLine', {
+                  multiline: true,
+                  maxLength: L.addressLine,
+                })}
+                {textField('staffAccess.create.state', 'optional', details.state, (v) => setDetails({ state: v }), 'state', { autoCapitalize: 'words', maxLength: L.state })}
+                {textField('staffAccess.create.district', 'optional', details.district, (v) => setDetails({ district: v }), 'district', {
+                  autoCapitalize: 'words',
+                  maxLength: L.district,
+                })}
+                {textField('staffAccess.create.city', 'optional', details.city, (v) => setDetails({ city: v }), 'city', { autoCapitalize: 'words', maxLength: L.city })}
+                {textField('staffAccess.create.pin', 'optional', details.pinCode, (v) => setDetails({ pinCode: v }), 'pinCode', { keyboardType: 'number-pad', maxLength: L.pinCode })}
+              </>
+            ) : (
+              textField('staffAccess.create.altMobile', 'optional', login.altMobile, (v) => setLogin({ altMobile: v }), 'login.altMobile', {
+                keyboardType: 'phone-pad',
+              })
+            )}
           </>,
         )}
 
@@ -315,39 +751,103 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
           '3',
           'staffAccess.create.idProofSection',
           'staffAccess.create.idProofSectionSub',
-          <>
-            {dashSelect('staffAccess.create.idProofType', 'none', 'staffAccess.create.idProofTypeHelp')}
-            {dashInput('staffAccess.create.idProofNumber', 'none', 'staffAccess.create.idProofNumberHelp')}
-            {dashInput('staffAccess.create.idProofName')}
-          </>,
+          isRecord ? (
+            <>
+              {detailSelect(
+                'idProofType',
+                'staffAccess.create.idProofType',
+                'optional',
+                details.idProofType,
+                'idProofType',
+                () => setDetails({ idProofType: null }),
+                'staffAccess.create.idProofTypeHelp',
+              )}
+              {/* BR-263: the full number is sent; the server keeps only its last 4 characters. */}
+              {textField(
+                'staffAccountCreate.idProofNumber',
+                'optional',
+                details.idProofNumber,
+                (v) => setDetails({ idProofNumber: v }),
+                'idProofNumber',
+                { autoCapitalize: 'characters', maxLength: ADMIN_ID_PROOF_NUMBER_INPUT_MAX },
+                'staffAccountCreate.idProofNumberLast4Note',
+              )}
+              {/* BR-264: the ID_PROOF document slot (the Documents card shows its state only). */}
+              {field('staffAccountCreate.upload.idProofDocument', 'optional', uploadControl('ID_PROOF', 'staffAccountCreate.upload.idProofDocument'), 'staffAccountCreate.upload.documentHelp')}
+            </>
+          ) : (
+            <>
+              {detailSelect(
+                'idProofType',
+                'staffAccess.create.idProofType',
+                'optional',
+                login.idProofType,
+                'login.idProofType',
+                () => setLogin({ idProofType: null }),
+                'staffAccess.create.idProofTypeHelp',
+              )}
+              {/* BR-253: the full number is sent; the server keeps only its last 4 characters. */}
+              {textField(
+                'staffAccountCreate.idProofNumber',
+                'optional',
+                login.idProofNumber,
+                (v) => setLogin({ idProofNumber: v }),
+                'login.idProofNumber',
+                { autoCapitalize: 'characters', maxLength: ADMIN_ID_PROOF_NUMBER_INPUT_MAX },
+                'staffAccountCreate.idProofNumberLast4Note',
+              )}
+            </>
+          ),
         )}
 
-        {card(
-          '4',
-          'staffAccess.create.bank',
-          'staffAccess.create.bankSub',
-          <>
-            {dashInput('staffAccess.create.accountHolder')}
-            {dashInput('staffAccess.create.bankName')}
-            {dashInput('staffAccess.create.accountNumber', 'none', undefined, <EyeIcon />)}
-            {dashInput('staffAccess.create.confirmAccount')}
-            {dashInput('staffAccess.create.ifsc', 'none', 'staffAccess.create.ifscHelp')}
-            {dashInput('staffAccess.create.branch')}
-            {dashSelect('staffAccess.create.accountType')}
-            {field(
-              'staffAccess.create.bankProofUpload',
-              'optional',
-              <View style={styles.dropZone}>
-                <UploadIcon size={24} color={adminColors.muted} />
-                <Text style={styles.dropZoneTitle}>{dash}</Text>
-                <Text style={styles.helper}>{t('staffAccess.create.fileTypes')}</Text>
-                <View style={[styles.browseBtn, styles.disabled]}>
-                  <Text style={styles.mutedStrong}>{t('staffAccess.create.browse')}</Text>
-                </View>
-              </View>,
-            )}
-          </>,
-        )}
+        {/* A login has no bank details and no bank-proof upload row (BR-253): the card is not drawn. */}
+        {isRecord
+          ? card(
+              '4',
+              'staffAccess.create.bank',
+              'staffAccess.create.bankSub',
+              <>
+                {textField('staffAccess.create.accountHolder', 'optional', details.bank.accountHolderName, (v) => setBank({ accountHolderName: v }), 'bank.accountHolderName', {
+                  autoCapitalize: 'words',
+                  maxLength: L.bankText,
+                })}
+                {textField('staffAccess.create.bankName', 'optional', details.bank.bankName, (v) => setBank({ bankName: v }), 'bank.bankName', {
+                  autoCapitalize: 'words',
+                  maxLength: L.bankText,
+                })}
+                {textField('staffAccess.create.accountNumber', 'optional', details.bank.accountNumber, (v) => setBank({ accountNumber: v }), 'bank.accountNumber', {
+                  keyboardType: 'number-pad',
+                  secure: true,
+                })}
+                {textField(
+                  'staffAccess.create.confirmAccount',
+                  'optional',
+                  details.bank.confirmAccountNumber,
+                  (v) => setBank({ confirmAccountNumber: v }),
+                  'bank.confirmAccountNumber',
+                  { keyboardType: 'number-pad' },
+                )}
+                {textField(
+                  'staffAccess.create.ifsc',
+                  'optional',
+                  details.bank.ifsc,
+                  (v) => setBank({ ifsc: v }),
+                  'bank.ifsc',
+                  { autoCapitalize: 'characters', maxLength: L.ifsc },
+                  'staffAccess.create.ifscHelp',
+                )}
+                {textField('staffAccess.create.branch', 'optional', details.bank.branchName, (v) => setBank({ branchName: v }), 'bank.branchName', {
+                  autoCapitalize: 'words',
+                  maxLength: L.bankText,
+                })}
+                {detailSelect('accountType', 'staffAccess.create.accountType', 'optional', details.bank.accountType, 'bank.accountType', () =>
+                  setBank({ accountType: null }),
+                )}
+                {/* BR-264: the BANK_PROOF document slot (the Documents card shows its state only). */}
+                {field('staffAccess.create.bankProofUpload', 'optional', uploadControl('BANK_PROOF', 'staffAccess.create.bankProofUpload'), 'staffAccountCreate.upload.documentHelp')}
+              </>,
+            )
+          : null}
 
         {card(
           '5',
@@ -361,37 +861,28 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
                 <Text style={styles.mutedText}>{t('staffAccess.create.generatedOnSave')}</Text>
               </View>,
             )}
-            {dashInput('staffAccess.create.employeeId', 'optional')}
-            {field(
-              'staffAccess.create.joiningDate',
-              form.access === 'no_login' ? 'required' : 'optional',
-              <View style={styles.inputRow}>
-                <TextInput
-                  style={styles.embeddedInput}
-                  value={form.joinedOn}
-                  onChangeText={(v) => set({ joinedOn: v.trim() })}
-                  placeholder={t('staff.form.datePlaceholder')}
-                  placeholderTextColor={adminColors.placeholder}
-                  accessibilityLabel={t('staffAccess.create.joiningDate')}
-                />
-                <CalendarIcon color={adminColors.brand} />
-              </View>,
-            )}
-            {dashSelect('staffAccess.create.employmentType')}
-            {dashSelect('staffAccess.create.department')}
-            {field(
-              'staffAccess.create.designation',
-              form.access === 'no_login' ? 'required' : 'none',
-              textInput(form.designation, (v) => set({ designation: v }), 'staffAccess.create.designation'),
-            )}
-            {field(
-              'staffAccess.create.employmentStatus',
-              'optional',
+            {isRecord ? (
               <>
-                {select(staffStatusLabel(form.status), openField === 'status', () => toggle('status'), false)}
-                {openField === 'status' ? menu(STATUS_OPTIONS, form.status, staffStatusLabel, (status) => set({ status })) : null}
-              </>,
-            )}
+                {textField('staffAccess.create.employeeId', 'optional', details.employeeId, (v) => setDetails({ employeeId: v }), 'employeeId', {
+                  autoCapitalize: 'characters',
+                  maxLength: L.employeeId,
+                })}
+                {field('staffAccess.create.joiningDate', 'required', <DateRow labelKey="staffAccess.create.joiningDate" value={form.joinedOn} onPress={openJoiningDate} />, undefined, 'joinedOn')}
+                {detailSelect('employmentType', 'staffAccess.create.employmentType', 'optional', details.employmentType, 'employmentType', () =>
+                  setDetails({ employmentType: null }),
+                )}
+                {textField('staffAccess.create.department', 'optional', details.department, (v) => setDetails({ department: v }), 'department', {
+                  autoCapitalize: 'words',
+                  maxLength: L.department,
+                })}
+                {textField('staffAccess.create.designation', 'required', form.designation, (v) => set({ designation: v }), 'designation', { autoCapitalize: 'words' })}
+                {field(
+                  'staffAccess.create.employmentStatus',
+                  'optional',
+                  select('status', 'staffAccess.create.employmentStatus', staffStatusLabel(form.status), false),
+                )}
+              </>
+            ) : null}
             {field(
               'staffAccess.create.workLocation',
               'none',
@@ -408,18 +899,10 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
               ) : warehouses.error ? (
                 <AdminErrorState error={warehouses.error} onRetry={warehouses.refresh} />
               ) : (
-                <>
-                  {select(warehouseText, openField === 'warehouse', () => toggle('warehouse'), pickedWarehouseId === undefined)}
-                  {openField === 'warehouse'
-                    ? menu(
-                        warehouses.options.map((o) => o.warehouseId),
-                        pickedWarehouseId,
-                        warehouses.nameOf,
-                        setPickedWarehouseId,
-                      )
-                    : null}
-                </>
+                select('warehouse', 'staffAccess.create.workLocation', warehouseText, pickedWarehouseId === undefined, 'warehouse')
               ),
+              undefined,
+              'warehouse',
             )}
           </>,
         )}
@@ -440,21 +923,18 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
             {field(
               'staffAccess.create.appRole',
               'required',
-              <>
-                {select(form.role === null ? dash : t(APPLICATION_ROLE_LABEL[form.role]), openField === 'role', () => toggle('role'), form.role === null)}
-                {openField === 'role'
-                  ? menu<ApplicationRole>(
-                      APPLICATION_ROLES,
-                      form.role,
-                      (r) => t(APPLICATION_ROLE_LABEL[r]),
-                      (role) => set({ role }),
-                      (r) => applicationRoleSelectable(r, form.access, can),
-                    )
-                  : null}
-              </>,
+              select('role', 'staffAccess.create.appRole', form.role === null ? dash : t(APPLICATION_ROLE_LABEL[form.role]), form.role === null),
               'staffAccess.create.appRoleHelp',
             )}
-            {dashInput('staffAccess.create.loginEmail', 'none', 'staffAccess.create.loginEmailHelp')}
+            {zoneField}
+            {/* BR-253: the client requires a login email (the API takes it as optional for other callers). */}
+            {form.access === 'login'
+              ? textField('staffAccountCreate.loginEmail', 'required', login.email, (v) => setLogin({ email: v }), 'login.email', {
+                  keyboardType: 'email-address',
+                  autoCapitalize: 'none',
+                  maxLength: ADMIN_EMAIL_MAX,
+                })
+              : null}
             {field(
               'staffAccess.create.accountStatus',
               'none',
@@ -469,55 +949,120 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
         {card(
           '8',
           'staffAccess.create.emergency',
-          'staffAccess.create.emergencySub',
-          <>
-            {dashInput('staffAccess.create.contactName')}
-            {dashSelect('staffAccess.create.relationship')}
-            {dashInput('staffAccess.create.contactPhone')}
-            {dashInput('staffAccess.create.contactAltPhone', 'optional')}
-            {dashInput('staffAccess.create.contactAddress', 'optional')}
-          </>,
+          isRecord ? 'staffAccess.create.emergencySub' : 'staffAccountCreate.emergencyLoginSub',
+          isRecord ? (
+            <>
+              {textField('staffAccess.create.contactName', 'optional', details.emergency.name, (v) => setEmergency({ name: v }), 'emergency.name', {
+                autoCapitalize: 'words',
+                maxLength: L.emergencyName,
+              })}
+              {detailSelect('relationship', 'staffAccess.create.relationship', 'optional', details.emergency.relationship, 'emergency.relationship', () =>
+                setEmergency({ relationship: null }),
+              )}
+              {textField('staffAccess.create.contactPhone', 'optional', details.emergency.phone, (v) => setEmergency({ phone: v }), 'emergency.phone', {
+                keyboardType: 'phone-pad',
+              })}
+              {textField('staffAccess.create.contactAltPhone', 'optional', details.emergency.altPhone, (v) => setEmergency({ altPhone: v }), 'emergency.altPhone', {
+                keyboardType: 'phone-pad',
+              })}
+              {textField('staffAccess.create.contactAddress', 'optional', details.emergency.address, (v) => setEmergency({ address: v }), 'emergency.address', {
+                multiline: true,
+                maxLength: L.emergencyAddress,
+              })}
+            </>
+          ) : (
+            // A login keeps one optional emergency number, nothing else (BR-253).
+            textField('staffAccountCreate.emergencyPhone', 'optional', login.emergencyPhone, (v) => setLogin({ emergencyPhone: v }), 'login.emergencyPhone', {
+              keyboardType: 'phone-pad',
+            })
+          ),
         )}
 
-        {card(
-          '9',
-          'staffAccess.create.documents',
-          'staffAccess.create.documentsSub',
-          <>
-            <View style={styles.callout}>
-              <Text style={styles.calloutText}>{t('staffAccess.create.documentsCallout')}</Text>
-            </View>
-            {DOCUMENTS.map((doc, i) => (
-              <View key={doc.title} style={[styles.docItem, i === DOCUMENTS.length - 1 && styles.docItemLast]}>
-                <Text style={styles.docTitle}>{t(doc.title)}</Text>
-                <Text style={styles.helper}>{t(doc.sub)}</Text>
-                <View style={styles.docPill}>
-                  <Text style={styles.docPillText}>{t('staffAccess.create.optionalPill')}</Text>
-                </View>
-                <Text style={styles.mutedText}>{dash}</Text>
-                <Text style={styles.helper}>{t('staffAccess.create.verification')}</Text>
-                <View style={styles.verifyPill}>
-                  <Text style={styles.verifyPillText}>{dash}</Text>
-                </View>
-                <View style={[styles.docBtn, styles.disabled]}>
-                  <Text style={styles.mutedStrong}>{t('staffAccess.create.browse')}</Text>
-                </View>
-              </View>
-            ))}
-          </>,
-        )}
+        {/* No document uploads exist for a login at all (BR-253): the section is not drawn. */}
+        {isRecord
+          ? card(
+              '9',
+              'staffAccess.create.documents',
+              'staffAccess.create.documentsSub',
+              <>
+                {STAFF_DOCUMENT_ROWS.map((doc, i) => (
+                  <View key={doc.docType} style={[styles.docItem, i === STAFF_DOCUMENT_ROWS.length - 1 && styles.docItemLast]}>
+                    <Text style={styles.docTitle}>{t(doc.title)}</Text>
+                    <Text style={styles.helper}>{t(doc.sub)}</Text>
+                    <View style={styles.docPill}>
+                      <Text style={styles.docPillText}>{t('staffAccess.create.optionalPill')}</Text>
+                    </View>
+                    {/* ID proof and bank proof are uploaded in their own cards; one slot each, never sent twice. */}
+                    {doc.managedIn === null ? (
+                      uploadControl(doc.docType, doc.title)
+                    ) : (
+                      <Text style={form.uploads[doc.docType].status === 'failed' ? styles.uploadErrorText : styles.uploadStatusText}>
+                        {uploadStatusText(doc.docType)}
+                      </Text>
+                    )}
+                  </View>
+                ))}
+              </>,
+            )
+          : null}
 
         {formError !== null ? <Text style={styles.errorText}>{formError}</Text> : null}
         {create.error ? <Text style={styles.errorText}>{t(adminErrorKey(create.error))}</Text> : null}
       </ScrollView>
+
+      <OptionSheetModal
+        visible={sheet !== null}
+        title={sheet === null ? '' : t('staffAccountCreate.selectTitle', { field: t(sheet.titleKey) })}
+        rows={sheet?.rows ?? []}
+        disabledHint={t('staffAccountCreate.optionUnavailable')}
+        onPick={(value) => {
+          sheet?.pick(value);
+          setOpenField(null);
+        }}
+        onClose={() => setOpenField(null)}
+      />
+
+      <DatePickerModal
+        visible={dateTarget !== null}
+        monthLabel={pickerCal.label}
+        daysInMonth={pickerCal.daysInMonth}
+        firstWeekday={pickerCal.firstWeekday}
+        selectedDay={dayOf(pickerDate)}
+        maxDay={dobBounded ? maxDayIn(pickerDate, today) : undefined}
+        onSelectDay={(day) => setPickerDate(withDay(pickerDate, day))}
+        onPrevMonth={prevAllowed ? () => setPickerDate(bounded(previousMonthDate(pickerDate))) : undefined}
+        onNextMonth={nextAllowed ? () => setPickerDate(bounded(nextMonthDate(pickerDate))) : undefined}
+        yearNav={
+          dobBounded
+            ? {
+                onPrevYear: prevAllowed ? () => setPickerDate(bounded(previousYearDate(pickerDate))) : undefined,
+                onNextYear: nextAllowed ? () => setPickerDate(bounded(nextYearDate(pickerDate))) : undefined,
+                prevLabel: t('staffAccountCreate.previousYear'),
+                nextLabel: t('staffAccountCreate.nextYear'),
+              }
+            : undefined
+        }
+        onApply={() => {
+          if (dateTarget === 'dateOfBirth') {
+            setDetails({ dateOfBirth: bounded(pickerDate) });
+            clearError('dateOfBirth');
+          } else {
+            set({ joinedOn: pickerDate });
+            clearError('joinedOn');
+          }
+          setDateTarget(null);
+        }}
+        onClose={() => setDateTarget(null)}
+      />
     </WalletScreen>
   );
 }
 
 const STEP_BADGE = 24;
 const INPUT_HEIGHT = 44;
+const MULTILINE_HEIGHT = 2 * INPUT_HEIGHT;
 const PHOTO = 58;
-const BUTTON_HEIGHT = 44;
+const CLEAR_HIT_SLOP = { top: adminSpacing.sm, bottom: adminSpacing.sm, left: adminSpacing.sm, right: adminSpacing.sm };
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
@@ -550,7 +1095,10 @@ const styles = StyleSheet.create({
   label: { ...adminType.rowTitle, color: adminColors.ink },
   requiredStar: { ...adminType.rowTitle, color: adminColors.danger.text },
   optionalText: { ...adminType.rowMeta, color: adminColors.muted, marginLeft: adminSpacing.xsSm },
+  clearLink: { marginLeft: 'auto' },
+  clearText: { ...adminType.rowMeta, color: adminColors.brand },
   helper: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xs },
+  fieldError: { ...adminType.rowMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
   input: {
     height: INPUT_HEIGHT,
     backgroundColor: adminColors.card,
@@ -561,6 +1109,8 @@ const styles = StyleSheet.create({
     ...adminType.body,
     color: adminColors.ink,
   },
+  inputMultiline: { height: MULTILINE_HEIGHT, paddingTop: adminSpacing.sm, textAlignVertical: 'top' },
+  inputError: { borderColor: adminColors.danger.text },
   inputRow: {
     height: INPUT_HEIGHT,
     backgroundColor: adminColors.card,
@@ -572,11 +1122,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  embeddedInput: { flex: 1, height: INPUT_HEIGHT, ...adminType.body, color: adminColors.ink, padding: 0 },
   disabled: { backgroundColor: adminColors.canvas },
   inputText: { ...adminType.body, color: adminColors.ink },
   mutedText: { ...adminType.body, color: adminColors.muted },
-  mutedStrong: { ...adminType.rowTitle, color: adminColors.muted },
   photoRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.mdLg },
   photoPlaceholder: {
     width: PHOTO,
@@ -589,36 +1137,16 @@ const styles = StyleSheet.create({
     borderColor: adminColors.border,
   },
   photoPlaceholderText: { ...adminType.title, color: adminColors.brandDeep },
-  uploadBtn: {
-    flex: 1,
-    height: BUTTON_HEIGHT,
-    borderRadius: adminRadius.sm,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    flexDirection: 'row',
-    alignItems: 'center',
+  noteRow: {
+    minHeight: INPUT_HEIGHT,
     justifyContent: 'center',
-    gap: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    marginTop: adminSpacing.xsSm,
+    borderRadius: adminRadius.sm,
+    backgroundColor: adminColors.canvas,
   },
-  menu: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    overflow: 'hidden',
-    marginTop: adminSpacing.xs,
-    ...adminShadow.sm,
-  },
-  menuItem: {
-    paddingHorizontal: adminSpacing.lg,
-    paddingVertical: adminSpacing.md,
-    borderBottomWidth: 1,
-    borderBottomColor: adminColors.border,
-  },
-  menuItemActive: { backgroundColor: adminColors.brandTint },
-  menuText: { ...adminType.rowTitle, color: adminColors.ink },
-  menuTextActive: { color: adminColors.brand },
-  menuTextDisabled: { color: adminColors.placeholder },
+  noteText: { ...adminType.rowMeta, color: adminColors.muted },
   radioCard: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -642,34 +1170,6 @@ const styles = StyleSheet.create({
   },
   statusBoxText: { ...adminType.rowTitle, color: adminColors.warning.text },
   statusBoxHelper: { ...adminType.rowMeta, color: adminColors.warning.text, marginTop: adminSpacing.xs },
-  dropZone: {
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.md,
-    backgroundColor: adminColors.canvas,
-    padding: adminSpacing.input,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dropZoneTitle: { ...adminType.rowTitle, color: adminColors.muted, marginTop: adminSpacing.smMd },
-  browseBtn: {
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.xs,
-    paddingHorizontal: adminSpacing.lg,
-    paddingVertical: adminSpacing.sm,
-    marginTop: adminSpacing.md,
-  },
-  callout: {
-    backgroundColor: adminColors.info.bg,
-    borderWidth: 1,
-    borderColor: adminColors.info.border,
-    borderRadius: adminRadius.sm,
-    padding: adminSpacing.md,
-    marginBottom: adminSpacing.mdLg,
-  },
-  calloutText: { ...adminType.rowMeta, color: adminColors.info.text },
   docItem: { paddingVertical: adminSpacing.md, borderBottomWidth: 1, borderBottomColor: adminColors.border, gap: adminSpacing.xs },
   docItemLast: { borderBottomWidth: 0 },
   docTitle: { ...adminType.rowTitle, color: adminColors.ink },
@@ -681,23 +1181,18 @@ const styles = StyleSheet.create({
     paddingVertical: adminSpacing.xs / 2,
   },
   docPillText: { ...adminType.caption, color: adminColors.muted },
-  verifyPill: {
-    alignSelf: 'flex-start',
-    backgroundColor: adminColors.warning.bg,
-    borderRadius: adminRadius.xs / 2,
-    paddingHorizontal: adminSpacing.xsSm,
-    paddingVertical: adminSpacing.xs / 2,
-  },
-  verifyPillText: { ...adminType.caption, color: adminColors.warning.text },
-  docBtn: {
-    alignSelf: 'flex-start',
+  uploadBox: { gap: adminSpacing.xsSm, marginTop: adminSpacing.xs },
+  uploadStatusText: { ...adminType.rowMeta, color: adminColors.muted },
+  uploadErrorText: { ...adminType.rowMeta, color: adminColors.danger.text },
+  uploadActions: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.md },
+  uploadButton: {
     borderWidth: 1,
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.xs,
+    borderColor: adminColors.brand,
+    borderRadius: adminRadius.sm,
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.xsSm,
-    marginTop: adminSpacing.xs,
   },
+  uploadButtonText: { ...adminType.rowTitle, color: adminColors.brand },
   footerRow: { flexDirection: 'row', gap: adminSpacing.md },
   errorText: { ...adminType.rowMeta, color: adminColors.danger.text, marginBottom: adminSpacing.md },
 });

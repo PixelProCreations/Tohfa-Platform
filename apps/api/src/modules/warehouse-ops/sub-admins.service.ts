@@ -12,6 +12,10 @@
  *    The audit image names the role, warehouse and admin code only: never the name or the mobile.
  *  - a taken mobile is 409 and the message never echoes it: an admin is never attached to an
  *    existing account.
+ *  - BR-253: the optional login details (email, alternate mobile, ID proof, emergency number) are
+ *    checked before any write and stored in the same transaction (shared with POST /admin/accounts,
+ *    admin-accounts/admin-login-details.ts); a taken email is 409 ADMIN_EMAIL_TAKEN. The audit row
+ *    names the details provided, never a value.
  */
 import type { Executor } from '../../db/pool.js';
 import { pool, withTransaction } from '../../db/pool.js';
@@ -21,6 +25,14 @@ import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { warehouseScopeFilter, warehouseVisible } from '../../rbac/warehouseScope.js';
 import { confineToAssignedWarehouses, warehouseExists, warehouseNotFound } from './scope.js';
 import { subAdminsRepo, type SubAdminsRepo } from './sub-admins.repo.js';
+import {
+  adminLoginDetailsRepo,
+  assertLoginDetails,
+  loginDetailsOf,
+  providedLoginDetailFields,
+  saveLoginDetails,
+  type AdminLoginDetailsRepo,
+} from '../admin-accounts/admin-login-details.js';
 import type {
   CreateSubAdminBody,
   CreatedSubAdmin,
@@ -32,6 +44,8 @@ export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise
 
 export interface SubAdminsServiceDeps {
   repo: SubAdminsRepo;
+  /** BR-253 login details of a created account (users.email + admin_profiles). */
+  loginDetailsRepo: AdminLoginDetailsRepo;
   db: Executor;
   runTx: TransactionRunner;
 }
@@ -64,6 +78,7 @@ const invalidWarehouse = (detail: string): AppError =>
 
 export function createSubAdminsService(deps: Partial<SubAdminsServiceDeps> = {}): SubAdminsService {
   const repo = deps.repo ?? subAdminsRepo;
+  const loginDetailsRepo = deps.loginDetailsRepo ?? adminLoginDetailsRepo;
   const db = deps.db ?? pool;
   const runTx: TransactionRunner = deps.runTx ?? ((fn) => withTransaction(fn));
 
@@ -77,6 +92,11 @@ export function createSubAdminsService(deps: Partial<SubAdminsServiceDeps> = {})
           errors: { 'body.warehouseId': ['Required.'] },
         });
       }
+      // BR-253: cross-field checks on the login details, before any write.
+      assertLoginDetails(body.mobile, body);
+      // The full ID number stops here: only its last 4 go on (BR-253).
+      const details = loginDetailsOf(body);
+      const detailFields = providedLoginDetailFields(details);
 
       return runTx(async (tx) => {
         if (!warehouseVisible(confineToAssignedWarehouses(scope), warehouseId)) throw warehouseNotFound(warehouseId);
@@ -113,6 +133,7 @@ export function createSubAdminsService(deps: Partial<SubAdminsServiceDeps> = {})
           }
           throw error;
         }
+        await saveLoginDetails(loginDetailsRepo, tx, userId, details);
         const assignedAt = await repo.insertAssignment(tx, { userId, warehouseId, assignedBy: scope.userId });
 
         await writeAuditLog(tx, {
@@ -123,6 +144,7 @@ export function createSubAdminsService(deps: Partial<SubAdminsServiceDeps> = {})
           entityId: userId,
           warehouseId,
           after: { role: 'SUB_WH_ADMIN', warehouseId, adminCode },
+          ...(detailFields.length > 0 ? { changedFields: detailFields } : {}),
         });
 
         return {
@@ -132,6 +154,7 @@ export function createSubAdminsService(deps: Partial<SubAdminsServiceDeps> = {})
           status: 'ACTIVE',
           warehouseId,
           assignedAt: assignedAt.toISOString(),
+          ...details,
         };
       });
     },

@@ -6,15 +6,21 @@
 
 import { createApp } from './app.js';
 import { config } from './config.js';
-import { closePool } from './db/pool.js';
+import { closePool, pool } from './db/pool.js';
 import { logger } from './logger.js';
 import { initSentry, reportError } from './obs/sentry.js';
 import { closeRedis } from './redis.js';
+import { enableGrantOverrides, grantOverridesStatus, pgGrantOverrideSource } from './rbac/grantOverrides.js';
 import { loadRbac } from './rbac/loadRbac.js';
 
 // Load and validate docs/rbac.json before accepting traffic: a malformed
 // permission matrix must stop the deploy, not fail the first request.
 const rbac = loadRbac();
+
+// BR-265: in-app grant overrides (role_permissions.is_override) overlay rbac.json at runtime. Load
+// them before accepting traffic; if they cannot be read the process must not serve (fail closed:
+// serving from rbac.json alone would silently restore every grant a Super Admin removed).
+await enableGrantOverrides(pgGrantOverrideSource(pool));
 
 // Start Sentry before the app so the first request is already reportable.
 initSentry();
@@ -28,6 +34,7 @@ const server = app.listen(config.PORT, '0.0.0.0', () => {
       port: config.PORT,
       env: config.NODE_ENV,
       rbacVersion: rbac.version,
+      grantOverrides: grantOverridesStatus(),
       permissions: rbac.byCode.size,
       paymentProvider: config.PAYMENT_PROVIDER,
       smsProvider: config.SMS_PROVIDER,

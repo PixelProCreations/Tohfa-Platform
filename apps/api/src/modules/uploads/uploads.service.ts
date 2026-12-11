@@ -110,6 +110,7 @@ export function createUploadsService(
       // BR-259: a farmer's own profile photo is a face that may sit next to a farm identity, so
       // it is never recorded as a public upload; it is served only as a short-lived signed URL
       // on GET /farmers/me. A customer's PROFILE_PHOTO keeps its existing flag (BR-160).
+      // BR-264: STAFF_PHOTO and STAFF_DOCUMENT are deliberately absent from the public list below.
       const isFarmerProfilePhoto = input.purpose === 'PROFILE_PHOTO' && actor.farmerId !== null;
       const isPublic =
         input.purpose === 'LISTING_PHOTO' ||

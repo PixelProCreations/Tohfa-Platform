@@ -97,6 +97,25 @@ import produceChecksEn from './produceChecks.en.json';
 // Admin role home dashboards catalogue.
 import homeDashboardsEn from './homeDashboards.en.json';
 
+// Staff & Admin Accounts module: one catalogue per screen group so parallel work never edits the same JSON.
+import adminAccountsEn from './adminAccounts.en.json';
+import adminAccountsTa from './adminAccounts.ta.json';
+import adminAccountCreateEn from './adminAccountCreate.en.json';
+import adminAccountCreateTa from './adminAccountCreate.ta.json';
+import adminProfileEn from './adminProfile.en.json';
+import adminProfileTa from './adminProfile.ta.json';
+import adminGovernanceEn from './adminGovernance.en.json';
+import adminGovernanceTa from './adminGovernance.ta.json';
+// Create account (SA-M14) pickers and the "not saved yet" rows.
+import staffAccountCreateEn from './staffAccountCreate.en.json';
+import staffAccountCreateTa from './staffAccountCreate.ta.json';
+// Staff list: floor staff and admin accounts in one list (staff-attendance/staffAccountsMerge.ts).
+import staffAccountsEn from './staffAccounts.en.json';
+import staffAccountsTa from './staffAccounts.ta.json';
+// Super Admin Market Control card + schedule screen (BR-252).
+import marketControlEn from './marketControl.en.json';
+import marketControlTa from './marketControl.ta.json';
+
 export const en = {
   ...errorsEn,
   ...adminEn,
@@ -140,6 +159,13 @@ export const en = {
   ...wiringFarmersEn,
   ...homeDashboardsEn,
   ...produceChecksEn,
+  ...adminAccountsEn,
+  ...adminAccountCreateEn,
+  ...adminProfileEn,
+  ...adminGovernanceEn,
+  ...staffAccountCreateEn,
+  ...staffAccountsEn,
+  ...marketControlEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -161,6 +187,13 @@ const ta: Record<string, string> = {
   ...purchaseOrdersTa,
   ...listingsAdminTa,
   ...notificationsCenterTa,
+  ...marketControlTa,
+  ...adminAccountsTa,
+  ...adminAccountCreateTa,
+  ...adminProfileTa,
+  ...adminGovernanceTa,
+  ...staffAccountCreateTa,
+  ...staffAccountsTa,
 };
 
 export type TranslationKey = keyof typeof en;

@@ -16,6 +16,13 @@
  *   0  in sync (or the table does not exist yet — see NOTE below)
  *   1  drift detected, or the check could not run against a configured database
  *
+ * BR-265 (in-app grant overrides, migration 0229): a role_permissions row marked `is_override`
+ * is a grant a Super Admin changed on purpose. It is REPORTED (exit 0), not failed, provided it
+ * obeys the BR-265 policy, which this script re-implements independently of the API
+ * (apps/api/src/rbac/grantPolicy.ts) for the same reason it re-reads rbac.json: a bug in one copy
+ * must not hide behind itself. An override on a locked role, or over the privilege ceiling, FAILS.
+ * An UNMARKED row that disagrees with rbac.json is drift and FAILS, exactly as before.
+ *
  * NOTE: when `role_permissions` has not been created yet this exits 0 with a
  * warning, so the check can be wired into CI before the migration that creates
  * the table lands. Once db/migrations creates it, drift becomes a hard failure.
@@ -36,9 +43,11 @@ loadDotenv({ path: join(REPO_ROOT, '.env') });
 
 interface RbacFile {
   version: string;
+  roles: Array<{ code: string; scopeDimension: string | null }>;
   permissions: Array<{
     code: string;
     grants: Record<string, string>;
+    predicate?: string;
   }>;
 }
 
@@ -49,8 +58,11 @@ function key(role: string, permission: string): string {
   return `${role}|${permission}`;
 }
 
-function readExpected(): GrantMap {
-  const parsed = JSON.parse(readFileSync(RBAC_PATH, 'utf8')) as RbacFile;
+function readRbac(): RbacFile {
+  return JSON.parse(readFileSync(RBAC_PATH, 'utf8')) as RbacFile;
+}
+
+function readExpected(parsed: RbacFile): GrantMap {
   const expected: GrantMap = new Map();
 
   for (const permission of parsed.permissions) {
@@ -68,35 +80,94 @@ function readExpected(): GrantMap {
  * we join back to `roles.code` and `permissions.code` — those codes, not the
  * surrogate uuids, are what rbac.json speaks.
  */
-async function readActual(client: pg.Client): Promise<GrantMap | null> {
+interface ActualGrants {
+  /** Unmarked rows (non-`none`): must equal rbac.json. */
+  grants: GrantMap;
+  /** BR-265: marked overrides, `none` included: `ROLE|perm` -> scope. */
+  overrides: GrantMap;
+}
+
+async function readActual(client: pg.Client): Promise<ActualGrants | null> {
   const exists = await client.query<{ present: boolean }>(
     "SELECT to_regclass('public.role_permissions') IS NOT NULL AS present",
   );
   if (exists.rows[0]?.present !== true) return null;
 
+  const column = await client.query<{ present: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM information_schema.columns
+        WHERE table_schema = current_schema() AND table_name = 'role_permissions' AND column_name = 'is_override'
+     ) AS present`,
+  );
+  const withOverrides = column.rows[0]?.present === true;
+
   const result = await client.query<{
     role_code: string;
     permission_code: string;
     scope: string;
+    is_override: boolean;
   }>(
-    `SELECT r.code AS role_code, p.code AS permission_code, rp.scope
+    `SELECT r.code AS role_code, p.code AS permission_code, rp.scope,
+            ${withOverrides ? 'rp.is_override' : 'false'} AS is_override
        FROM role_permissions rp
        JOIN roles r       ON r.id = rp.role_id
        JOIN permissions p ON p.id = rp.permission_id`,
   );
 
-  const actual: GrantMap = new Map();
+  const grants: GrantMap = new Map();
+  const overrides: GrantMap = new Map();
   for (const row of result.rows) {
+    const k = key(row.role_code, row.permission_code);
+    if (row.is_override) {
+      overrides.set(k, row.scope);
+      continue;
+    }
     if (row.scope === 'none') continue;
-    actual.set(key(row.role_code, row.permission_code), row.scope);
+    grants.set(k, row.scope);
   }
-  return actual;
+  return { grants, overrides };
 }
 
-function diff(expected: GrantMap, actual: GrantMap): string[] {
+/**
+ * BR-265 policy, re-implemented independently of apps/api/src/rbac/grantPolicy.ts (see docs/rules.md
+ * BR-265). Returns null when the override is allowed, else why not.
+ */
+function overrideViolation(rbac: RbacFile, role: string, permissionCode: string, scope: string): string | null {
+  const roleDef = rbac.roles.find((r) => r.code === role);
+  if (roleDef === undefined) return 'unknown role';
+  const editors = new Set(
+    Object.entries(rbac.permissions.find((p) => p.code === 'role.permission.edit')?.grants ?? {})
+      .filter(([, level]) => level !== 'none')
+      .map(([code]) => code),
+  );
+  if (editors.size === 0) return 'no role holds role.permission.edit, so nothing is editable';
+  if (editors.has(role)) return 'locked role (holds role.permission.edit)';
+  if (roleDef.scopeDimension === 'farmer_id' || roleDef.scopeDimension === 'customer_id') {
+    return 'locked role (end-user role)';
+  }
+  const permission = rbac.permissions.find((p) => p.code === permissionCode);
+  if (permission === undefined) return 'unknown permission';
+  if (!['all', 'own', 'view', 'conditional', 'none'].includes(scope)) return 'invalid scope';
+  const fallback = permission.grants[role] ?? 'none';
+  if (scope === fallback || scope === 'none') return null;
+  const superAdminOnly = rbac.roles
+    .filter((r) => !editors.has(r.code))
+    .every((r) => (permission.grants[r.code] ?? 'none') === 'none');
+  if (superAdminOnly) return 'Super-Admin-only permission';
+  if (fallback === 'conditional') return 'conditional grant may only stay conditional or be removed';
+  if (scope === 'conditional') return 'conditional cannot be introduced';
+  if (scope !== 'all' && !Object.values(permission.grants).includes(scope)) return `no role holds "${scope}" for it`;
+  if (scope === 'all' && (roleDef.scopeDimension === 'warehouse_id' || roleDef.scopeDimension === 'zone_id')) {
+    return 'warehouse/zone-confined role raised to "all"';
+  }
+  return null;
+}
+
+function diff(expected: GrantMap, actual: GrantMap, overridden: ReadonlySet<string>): string[] {
   const problems: string[] = [];
 
   for (const [k, level] of expected) {
+    if (overridden.has(k)) continue;
     const [role, permission] = k.split('|');
     const found = actual.get(k);
     if (found === undefined) {
@@ -126,7 +197,8 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const expected = readExpected();
+  const rbac = readRbac();
+  const expected = readExpected(rbac);
   const client = new pg.Client({ connectionString });
   try {
     await client.connect();
@@ -147,15 +219,33 @@ async function main(): Promise<number> {
       return 0;
     }
 
-    const problems = diff(expected, actual);
+    const problems = diff(expected, actual.grants, new Set(actual.overrides.keys()));
+    const intended: string[] = [];
+    for (const [k, scope] of actual.overrides) {
+      const [role, permission] = k.split('|') as [string, string];
+      const fallback = rbac.permissions.find((p) => p.code === permission)?.grants[role] ?? 'none';
+      const why = overrideViolation(rbac, role, permission, scope);
+      if (why === null) {
+        intended.push(`OVERRIDE        ${role} -> ${permission}: db="${scope}" rbac.json="${fallback}" (BR-265, intended)`);
+      } else {
+        problems.push(`ILLEGAL OVERRIDE ${role} -> ${permission}: db="${scope}" rbac.json="${fallback}" (${why})`);
+      }
+    }
+    intended.sort((a, b) => a.localeCompare(b, 'en'));
+    problems.sort((a, b) => a.localeCompare(b, 'en'));
 
     if (problems.length === 0) {
-      console.log(`RBAC in sync: ${expected.size} grants match docs/rbac.json.`);
+      console.log(
+        `RBAC in sync: ${expected.size} grants match docs/rbac.json, ` +
+          `${intended.length} marked in-app override(s) (BR-265).`,
+      );
+      for (const line of intended) console.log(`  ${line}`);
       return 0;
     }
 
     console.error(`RBAC drift detected (${problems.length} problem(s)):\n`);
     for (const problem of problems) console.error(`  ${problem}`);
+    for (const line of intended) console.error(`  ${line}`);
     console.error(
       '\nFix docs/rbac.json, then re-run `node db/seed/002_permissions.js` to ' +
         're-project it. Never edit permissions/role_permissions by hand.',

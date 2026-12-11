@@ -110,7 +110,9 @@ export class InventoryService {
     // that actually holds that grant. Who holds it is a fact in docs/rbac.json (a Sub Warehouse
     // Admin holds `none`), so it is read from there rather than naming a role here (CLAUDE.md 2.1).
     // requirePermission already stops such a scope at the route; this is the in-service backstop
-    // for callers that build a scope by hand (jobs, scripts, tests).
+    // for callers that build a scope by hand (jobs, scripts, tests). BR-265: deliberately the FILE
+    // default, not the in-app effective grant, so an override cannot let a Sub Warehouse Admin
+    // approve stock adjustments.
     if (
       input.movementType === 'ADJUSTMENT' &&
       scope.permission === 'inventory.stock_adjustment.approve' &&

@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { parseMoney, type Money } from '@tohfa/shared-types';
 import type { Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
+import { isWarehouseMarketOpen as isEffectiveMarketOpen } from '../warehouses/market-control.js';
 import type {
   DeliverySlot,
   FulfillmentType,
@@ -451,12 +452,10 @@ export const ordersRepo: OrdersRepo = {
     return { orders, nextCursor, hasMore };
   },
 
+  // BR-252: the same effective state (flag + due schedules) the customer
+  // market card shows, so the card and this gate cannot disagree.
   async isWarehouseMarketOpen(db, warehouseId) {
-    const res = await db.query<{ is_market_open: boolean }>(
-      `SELECT is_market_open FROM warehouses WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
-      [warehouseId],
-    );
-    return res.rows[0]?.is_market_open ?? false;
+    return isEffectiveMarketOpen(db, warehouseId);
   },
 
   async checkAndBookDeliverySlot(db, warehouseId, slotDate, slot) {

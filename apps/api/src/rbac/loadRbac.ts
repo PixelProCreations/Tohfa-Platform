@@ -10,6 +10,11 @@
  * The file is read once and cached. It is a build artefact of the repo, not
  * runtime-mutable state, so a process restart is the correct way to pick up an
  * edit (and CI blocks an edit that drifts from the DB).
+ *
+ * BR-265: the file is the DEFAULT. A Super Admin can override a grant in-app; those overrides live
+ * in role_permissions and are overlaid at runtime by rbac/grantOverrides.ts (`effectiveGrant`).
+ * Authorization decisions must go through `effectiveGrant` / `resolveScope`, not `grantFor` or
+ * `permission.grants` directly, unless the file default is deliberately wanted.
  */
 import { readFileSync } from 'node:fs';
 import { z } from 'zod';

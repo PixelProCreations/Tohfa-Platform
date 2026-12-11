@@ -1765,6 +1765,11 @@ const GRANT_CASES: readonly GrantCase[] = [
     expected: ScopeLevel.NONE,
     because: 'D11: Customers have no access to agricultural inputs catalogue.',
   },
+  // --- BR-252 (amended 2026-12-08): the farmer dashboard market card reads its own market's state. ---
+  { permission: 'farmer.market_status.view_own', role: RoleCode.FARMER, expected: ScopeLevel.OWN, because: "BR-252: a farmer sees whether its own zone warehouse's market is open." },
+  { permission: 'farmer.market_status.view_own', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-252: customers use GET /market/status (catalog.browse), not the farmer read.' },
+  { permission: 'farmer.market_status.view_own', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-252: admins read GET /admin/warehouses/{id}/market-status (market.schedule.manage).' },
+  { permission: 'farmer.market_status.view_own', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-252: not a warehouse-admin read.' },
 ];
 
 describe('docs/rbac.json grants', () => {

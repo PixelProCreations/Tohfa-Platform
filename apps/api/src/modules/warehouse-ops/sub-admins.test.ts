@@ -66,7 +66,11 @@ describe('sub warehouse admin schemas', () => {
       { ...body, role: 'SUPER_ADMIN' },
       { ...body, roleCode: 'SUPER_ADMIN' },
       { ...body, password: 'Password@123' },
-      { ...body, email: 'a@b.test' },
+      // BR-253 made a valid `email` and an ID number accepted login details; a malformed email, a
+      // name on the ID and a client-sent last 4 are not.
+      { ...body, email: 'not-an-email' },
+      { ...body, idProofName: 'Karthik Kumar' },
+      { ...body, idProofNumberLast4: '234F' },
       { ...body, status: 'ACTIVE' },
       { ...body, adminCode: 'SWA-001' },
       { ...body, isStandby: true },
@@ -189,7 +193,11 @@ describeIfDatabase('sub warehouse admin service (PostgreSQL)', () => {
 
       expect(created).toMatchObject({ fullName: 'Karthik Kumar', status: 'ACTIVE', warehouseId: wh.coonoor });
       expect(created.adminCode).toMatch(/^SWA-\d{3,}$/);
-      expect(Object.keys(created).sort()).toEqual(['adminCode', 'assignedAt', 'fullName', 'status', 'userId', 'warehouseId']);
+      // BR-253: the create answer also echoes the login details as stored (none sent here: all null).
+      expect(Object.keys(created).sort()).toEqual([
+        'adminCode', 'altMobile', 'assignedAt', 'email', 'emergencyContactPhone', 'fullName', 'idProofNumberLast4', 'idProofType', 'status', 'userId', 'warehouseId',
+      ]);
+      expect(created).toMatchObject({ email: null, altMobile: null, idProofType: null, idProofNumberLast4: null, emergencyContactPhone: null });
 
       const user = (await tx.query<{ mobile: string; password_hash: string | null; user_type: string; status: string }>(
         `SELECT mobile, password_hash, user_type, status FROM users WHERE id = $1`, [created.userId])).rows[0]!;

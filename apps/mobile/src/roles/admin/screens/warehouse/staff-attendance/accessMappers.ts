@@ -13,15 +13,36 @@
  * Role codes below are API request values and display lookups for role
  * definitions returned by the server; they never decide what the viewer may do.
  */
-import type { AdminAccountRole, CreateAdminAccountBody } from '../../../api/adminAccounts';
-import { ADMIN_MOBILE_PATTERN, ADMIN_NAME_MAX } from '../../../api/adminAccounts';
+import type { AdminAccountListItemDto, AdminAccountRole, CreateAdminAccountBody } from '../../../api/adminAccounts';
+import { ADMIN_NAME_MAX } from '../../../api/adminAccounts';
 import type { AttendanceStatusCode, MarkAttendanceBody } from '../../../api/attendance';
 import type { RoleDefinitionDto, RolePermissionGrantDto } from '../../../api/roles';
 import type { CreateSubAdminBody } from '../../../api/subAdmins';
 import type { CreateStaffBody, StaffStatus } from '../../../api/staff';
 import type { TranslationKey } from '../../../i18n';
-import { ACCOUNT_CREATE_CODES, buildCreateStaffBody, STAFF_CODES, type FormResult, type StaffForm } from './mappers';
+import { ACCOUNT_CREATE_CODES, buildCreateStaffBody, istToday, STAFF_CODES, type FormResult, type StaffForm } from './mappers';
+import {
+  buildStaffDetailsPayload,
+  emptyStaffDetails,
+  serverFieldErrors,
+  validateStaffDetails,
+  type FieldErrors,
+  type StaffDetailsForm,
+} from './staffDetailsValidation';
+import {
+  buildLoginDetailsPayload,
+  emptyLoginDetails,
+  loginServerFieldErrors,
+  toE164,
+  validateLoginDetails,
+  type LoginDetailsForm,
+} from './loginAccountDetails';
+import { buildStaffUploadsPayload, emptyStaffUploads, isAnyUploading, type StaffUploads } from './staffUploads';
+// Type-only: erased at runtime, so this file stays free of react-native in tests.
+import type { OptionSheetRow } from './StaffParts';
 import type { PermissionCheck } from './types';
+
+export { toE164 };
 
 /** Every role a login can be created for (keys of ACCOUNT_CREATE_CODES). */
 export type LoginRole = AdminAccountRole | 'SUB_WH_ADMIN';
@@ -77,7 +98,6 @@ export function applicationRoleSelectable(role: ApplicationRole, access: Account
 
 export interface AccountForm {
   firstName: string;
-  middleName: string;
   lastName: string;
   /** Digits as typed; a 10-digit number gets the India prefix. */
   mobile: string;
@@ -87,12 +107,19 @@ export interface AccountForm {
   status: StaffStatus;
   access: AccountAccess;
   role: ApplicationRole | null;
+  /** A Farmer Admin's one zone (GET /admin/zones), sent only for that role (BR-112). */
+  zoneId: string | null;
+  /** BR-252 details: sent only on a staff record (no login). */
+  details: StaffDetailsForm;
+  /** BR-253 details: sent only with an application login. */
+  login: LoginDetailsForm;
+  /** BR-264 photo / document uploads: sent only on a staff record (no login). */
+  uploads: StaffUploads;
 }
 
 export function emptyAccountForm(today: string): AccountForm {
   return {
     firstName: '',
-    middleName: '',
     lastName: '',
     mobile: '',
     designation: '',
@@ -100,25 +127,19 @@ export function emptyAccountForm(today: string): AccountForm {
     status: 'ACTIVE',
     access: 'login',
     role: null,
+    zoneId: null,
+    details: emptyStaffDetails(),
+    login: emptyLoginDetails(),
+    uploads: emptyStaffUploads(),
   };
 }
 
-export function fullNameOf(form: Pick<AccountForm, 'firstName' | 'middleName' | 'lastName'>): string {
-  return [form.firstName, form.middleName, form.lastName]
+/** First and last name; neither mode has a middle name (BR-252, BR-253). */
+export function fullNameOf(form: Pick<AccountForm, 'firstName' | 'lastName'>): string {
+  return [form.firstName, form.lastName]
     .map((part) => part.trim())
     .filter((part) => part !== '')
     .join(' ');
-}
-
-/** The design's field helper: "10-digit Indian mobile number". */
-const INDIA_PREFIX = '+91';
-const TEN_DIGITS = /^[0-9]{10}$/;
-
-/** E.164 for the login endpoints, or null when it cannot be one. */
-export function toE164(mobile: string): string | null {
-  const compact = mobile.replace(/[\s-]/g, '');
-  const candidate = TEN_DIGITS.test(compact) ? `${INDIA_PREFIX}${compact}` : compact;
-  return ADMIN_MOBILE_PATTERN.test(candidate) ? candidate : null;
 }
 
 export type AccountRequest =
@@ -126,15 +147,35 @@ export type AccountRequest =
   | { kind: 'subAdmin'; body: CreateSubAdminBody }
   | { kind: 'staff'; body: CreateStaffBody };
 
+/** As FormResult, plus the per-field errors of the staff details when those are what failed. */
+export type AccountRequestResult =
+  | { ok: true; body: AccountRequest }
+  | { ok: false; errorKey: TranslationKey; fieldErrors?: FieldErrors };
+
 /**
  * The request the form sends. A login goes to POST /admin/accounts, or to
  * POST /admin/sub-warehouse-admins for a Sub Warehouse Admin (which needs a
  * warehouse). A record without a login goes to POST /admin/warehouse-staff
- * through the same body builder as the Add Staff form. FARMER_ADMIN needs a
- * zone the app cannot list yet (no zone list endpoint), so it is refused here
- * rather than sent to a certain 422.
+ * through the same body builder as the Add Staff form, plus the BR-252 details
+ * (validated first; any invalid one stops the request with field errors), the
+ * BR-263 ID proof number, and the BR-264 photo / document upload ids (only
+ * finished uploads; the request is refused while one is still uploading).
+ *
+ * The login endpoints create no warehouse_staff record, so the BR-252 details
+ * are never sent with a login (the screen hides them). A login sends instead
+ * its BR-253 details (loginAccountDetails.ts): the required login email and
+ * the optional alternate mobile, ID proof type, name on ID and emergency
+ * number, each validated first and omitted when empty. Both modes' fullName is
+ * first + last name (no middle name, BR-252 / BR-253). FARMER_ADMIN needs its one zone (BR-112), picked from
+ * GET /admin/zones; no other role ever sends one.
+ *
+ * `today` is the Asia/Kolkata date a birth date may not be after.
  */
-export function buildAccountRequest(form: AccountForm, warehouseId: string | undefined): FormResult<AccountRequest> {
+export function buildAccountRequest(
+  form: AccountForm,
+  warehouseId: string | undefined,
+  today: string = istToday(new Date()),
+): AccountRequestResult {
   if (form.firstName.trim() === '') return { ok: false, errorKey: 'staffAccess.create.error.firstName' };
   if (form.lastName.trim() === '') return { ok: false, errorKey: 'staffAccess.create.error.lastName' };
   const fullName = fullNameOf(form);
@@ -151,18 +192,47 @@ export function buildAccountRequest(form: AccountForm, warehouseId: string | und
       status: form.status,
     };
     const result = buildCreateStaffBody(staffForm, warehouseId);
-    return result.ok ? { ok: true, body: { kind: 'staff', body: result.body } } : result;
+    if (!result.ok) return result;
+    const fieldErrors = validateStaffDetails(form.details, today);
+    if (Object.keys(fieldErrors).length > 0) return { ok: false, errorKey: 'staffAccountCreate.error.fixFields', fieldErrors };
+    // BR-264: never send while a file is still uploading (its id is not known yet).
+    if (isAnyUploading(form.uploads)) return { ok: false, errorKey: 'staffAccountCreate.upload.error.pending' };
+    return {
+      ok: true,
+      body: { kind: 'staff', body: { ...result.body, ...buildStaffDetailsPayload(form.details), ...buildStaffUploadsPayload(form.uploads) } },
+    };
   }
 
   if (form.role === 'WAREHOUSE_STAFF' || form.role === 'DRIVER') return { ok: false, errorKey: 'staffAccess.create.error.role' };
   const mobile = toE164(form.mobile);
   if (mobile === null) return { ok: false, errorKey: 'staffAccess.create.error.mobile' };
-  if (form.role === 'FARMER_ADMIN') return { ok: false, errorKey: 'staffAccess.create.error.zone' };
-  if (form.role === 'SUB_WH_ADMIN') {
+  const role = form.role;
+  const zoneId = form.zoneId ?? '';
+  // Zone and warehouse first, as before BR-253; then the login details, all at once with field errors.
+  if (role === 'FARMER_ADMIN' && zoneId === '') return { ok: false, errorKey: 'staffAccess.create.error.zone' };
+  if (role === 'SUB_WH_ADMIN' && warehouseId === undefined) return { ok: false, errorKey: 'staff.form.error.warehouse' };
+  const fieldErrors = validateLoginDetails(form.login, form.mobile);
+  if (Object.keys(fieldErrors).length > 0) return { ok: false, errorKey: 'staffAccountCreate.error.fixFields', fieldErrors };
+  const details = buildLoginDetailsPayload(form.login);
+  if (role === 'SUB_WH_ADMIN') {
     if (warehouseId === undefined) return { ok: false, errorKey: 'staff.form.error.warehouse' };
-    return { ok: true, body: { kind: 'subAdmin', body: { fullName, mobile, warehouseId } } };
+    return { ok: true, body: { kind: 'subAdmin', body: { fullName, mobile, warehouseId, ...details } } };
   }
-  return { ok: true, body: { kind: 'admin', body: { role: form.role, fullName, mobile } } };
+  if (role === 'FARMER_ADMIN') return { ok: true, body: { kind: 'admin', body: { role, fullName, mobile, zoneId, ...details } } };
+  return { ok: true, body: { kind: 'admin', body: { role, fullName, mobile, ...details } } };
+}
+
+/**
+ * Inline errors for a failed create, read with the paths of the endpoint the
+ * form sent to: a login's body.email / body.altMobile are its BR-253 fields,
+ * a staff record's body.email / body.altPhone are its BR-252 ones.
+ */
+export function accountServerFieldErrors(
+  access: AccountAccess,
+  code: string,
+  errors: Record<string, string[]> | undefined,
+): FieldErrors {
+  return access === 'login' ? loginServerFieldErrors(code, errors) : serverFieldErrors(code, errors);
 }
 
 // ─── Roles and module permissions ────────────────────────────────────────────
@@ -213,6 +283,62 @@ export function accessModuleRows(roles: readonly RoleDefinitionDto[], roleCode: 
   }
   for (const grant of selected?.permissions ?? []) byModule.get(grant.module)?.push(grant);
   return [...byModule.entries()].map(([module, grants], i) => ({ index: i + 1, module, grants }));
+}
+
+// ─── Assign Access selectors ─────────────────────────────────────────────────
+
+/**
+ * The role an admin user is shown with: their highest role (`roleCode`) when
+ * the server has its definition, else the highest-authority (lowest level)
+ * of their other roles that has one, else none.
+ */
+export function roleCodeForAdminUser(
+  user: Pick<AdminAccountListItemDto, 'roleCode' | 'roles'>,
+  roles: readonly RoleDefinitionDto[],
+): string | undefined {
+  if (roles.some((r) => r.code === user.roleCode)) return user.roleCode;
+  const held = roles.filter((r) => user.roles.includes(r.code)).sort((a, b) => a.level - b.level);
+  return held[0]?.code;
+}
+
+/** The Assign Role select: every role definition, in the server's order. */
+export function assignRoleOptions(roles: readonly RoleDefinitionDto[], selectedCode: string | undefined): OptionSheetRow[] {
+  return roles.map((r) => ({ value: r.code, label: r.name, selected: r.code === selectedCode, disabled: false }));
+}
+
+export interface AssignUserOption {
+  value: string;
+  name: string;
+  /** The role definition's name, or the raw code when the server has no definition for it. */
+  roleName: string;
+  selected: boolean;
+}
+
+/** The Select Admin User select: the admin directory (GET /admin/accounts). */
+export function assignUserOptions(
+  admins: readonly AdminAccountListItemDto[],
+  roles: readonly RoleDefinitionDto[],
+  selectedId: string | undefined,
+): AssignUserOption[] {
+  return admins.map((a) => {
+    const code = roleCodeForAdminUser(a, roles);
+    const roleName = roles.find((r) => r.code === code)?.name ?? a.roleCode;
+    return { value: a.id, name: a.fullName, roleName, selected: a.id === selectedId };
+  });
+}
+
+export type AssignPickerState = 'loading' | 'failed' | 'empty' | 'ready';
+
+/**
+ * Whether a select can open. Options already loaded stay pickable even while
+ * a later page loads or a refresh fails; otherwise the select says why it is
+ * closed instead of silently ignoring the tap.
+ */
+export function assignPickerState(input: { loading: boolean; failed: boolean; count: number }): AssignPickerState {
+  if (input.count > 0) return 'ready';
+  if (input.loading) return 'loading';
+  if (input.failed) return 'failed';
+  return 'empty';
 }
 
 export type ModuleIconKind =

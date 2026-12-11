@@ -31,5 +31,9 @@
   "settings.changePassword.cancel": "Cancel",
   "settings.changePassword.placeholder.current": "Enter current password",
   "settings.changePassword.placeholder.new": "Enter new password (min {{min}} characters)",
-  "settings.changePassword.placeholder.confirm": "Re-enter new password"
+  "settings.changePassword.placeholder.confirm": "Re-enter new password",
+  "settings.account.roleMain": "Main Warehouse Admin",
+  "settings.account.roleSub": "Sub Warehouse Admin",
+  "settings.account.scopeAll": "All Warehouses",
+  "settings.changePassword.unavailable": "Changing the password is not available from this screen. Open Profile or Security to change it."
 }

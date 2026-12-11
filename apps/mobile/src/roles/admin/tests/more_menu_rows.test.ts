@@ -48,12 +48,13 @@ const GATED: Array<[MoreRowId, string]> = [
   ['customers', 'customer.list.view'],
   ['reports', 'report.export.file'],
   ['staff', 'admin.staff.list_view'],
+  ['admin_accounts', 'role.definition.view'],
   ['community', 'farmer.learning.view'],
   ['notifications', 'notification.own.view'],
 ];
 
 describe('more menu rows: table', () => {
-  it('has the eighteen rows in the design order', () => {
+  it('has the nineteen rows in the design order', () => {
     expect(ALL_IDS).toEqual([
       'farmers',
       'produce',
@@ -68,6 +69,7 @@ describe('more menu rows: table', () => {
       'reports',
       'workforce',
       'staff',
+      'admin_accounts',
       'community',
       'switch_role',
       'notifications',
@@ -160,6 +162,7 @@ describe('more menu rows: visibility', () => {
       'customers',
       'reports',
       'staff',
+      'admin_accounts',
       'community',
       'notifications',
       'settings',
@@ -176,6 +179,7 @@ describe('more menu rows: visibility', () => {
       'pricing',
       'disputes',
       'reports',
+      'admin_accounts',
       'community',
       'notifications',
       'settings',

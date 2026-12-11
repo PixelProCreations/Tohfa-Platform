@@ -26,6 +26,7 @@ import {
   toE164,
   type AccountForm,
 } from '../screens/warehouse/staff-attendance/accessMappers';
+import { emptyLoginDetails } from '../screens/warehouse/staff-attendance/loginAccountDetails';
 import { ACCOUNT_CREATE_CODES, canOpenStaffRoute, STAFF_CODES, staffRouteCode } from '../screens/warehouse/staff-attendance/mappers';
 
 const REPO_ROOT = path.join(__dirname, '..', '..', '..', '..', '..', '..');
@@ -38,6 +39,9 @@ const tohfaCan = canOf('TOHFA_ADMIN');
 const mainCan = canOf('MAIN_WH_ADMIN');
 const subCan = canOf('SUB_WH_ADMIN');
 const WH = '11111111-1111-4111-8111-111111111111';
+
+/** A login's required email (BR-253), typed with capitals: it is sent lower-cased. */
+const LOGIN = { ...emptyLoginDetails(), email: 'Meena@Tohfa.in' };
 
 function form(over: Partial<AccountForm> = {}): AccountForm {
   return { ...emptyAccountForm('2026-11-11'), firstName: 'Meena', lastName: 'V', mobile: '9876500001', ...over };
@@ -98,22 +102,26 @@ describe('BR-28 creatable roles', () => {
 
 describe('BR-112 account request', () => {
   it('joins the name parts and adds the India prefix to a 10-digit mobile', () => {
-    expect(fullNameOf({ firstName: ' Meena ', middleName: '', lastName: 'V' })).toBe('Meena V');
+    expect(fullNameOf({ firstName: ' Meena ', lastName: 'V' })).toBe('Meena V');
     expect(toE164('98765 00001')).toBe('+919876500001');
     expect(toE164('+447700900123')).toBe('+447700900123');
     expect(toE164('12345')).toBeNull();
   });
 
-  it('a Main Warehouse Admin login goes to POST /admin/accounts with role, name and mobile only', () => {
-    const result = buildAccountRequest(form({ role: 'MAIN_WH_ADMIN' }), WH);
-    expect(result).toEqual({ ok: true, body: { kind: 'admin', body: { role: 'MAIN_WH_ADMIN', fullName: 'Meena V', mobile: '+919876500001' } } });
+  // BR-253 changed these two deliberately: a login now also sends its (client-required) login email.
+  it('a Main Warehouse Admin login goes to POST /admin/accounts with role, name, mobile and login email only', () => {
+    const result = buildAccountRequest(form({ role: 'MAIN_WH_ADMIN', login: LOGIN }), WH);
+    expect(result).toEqual({
+      ok: true,
+      body: { kind: 'admin', body: { role: 'MAIN_WH_ADMIN', fullName: 'Meena V', mobile: '+919876500001', email: 'meena@tohfa.in' } },
+    });
   });
 
   it('BR-81: a Sub login goes to the sub-admin endpoint and needs a warehouse', () => {
-    expect(buildAccountRequest(form({ role: 'SUB_WH_ADMIN' }), undefined)).toEqual({ ok: false, errorKey: 'staff.form.error.warehouse' });
-    expect(buildAccountRequest(form({ role: 'SUB_WH_ADMIN' }), WH)).toEqual({
+    expect(buildAccountRequest(form({ role: 'SUB_WH_ADMIN', login: LOGIN }), undefined)).toEqual({ ok: false, errorKey: 'staff.form.error.warehouse' });
+    expect(buildAccountRequest(form({ role: 'SUB_WH_ADMIN', login: LOGIN }), WH)).toEqual({
       ok: true,
-      body: { kind: 'subAdmin', body: { fullName: 'Meena V', mobile: '+919876500001', warehouseId: WH } },
+      body: { kind: 'subAdmin', body: { fullName: 'Meena V', mobile: '+919876500001', warehouseId: WH, email: 'meena@tohfa.in' } },
     });
   });
 
@@ -147,7 +155,9 @@ describe('BR-109 role definitions', () => {
       level: 4,
       scopeDimension: 'warehouse_id',
       summary: 'Runs the main warehouse',
-      permissions: [{ code: 'admin.staff.list_view', module: 'Workforce & Staff', description: 'List staff', scope: 'own', predicate: null }],
+      editable: true,
+      overrides: [],
+      permissions: [{ code: 'admin.staff.list_view', module: 'Workforce & Staff', description: 'List staff', scope: 'own', predicate: null, isOverride: false, defaultScope: 'own' }],
     },
     {
       code: 'SUPER_ADMIN',
@@ -155,9 +165,11 @@ describe('BR-109 role definitions', () => {
       level: 1,
       scopeDimension: null,
       summary: null,
+      editable: false,
+      overrides: [],
       permissions: [
-        { code: 'farmer.profile.view_all', module: 'Farmers Management', description: 'View farmers', scope: 'all', predicate: null },
-        { code: 'admin.staff.list_view', module: 'Workforce & Staff', description: 'List staff', scope: 'all', predicate: null },
+        { code: 'farmer.profile.view_all', module: 'Farmers Management', description: 'View farmers', scope: 'all', predicate: null, isOverride: false, defaultScope: 'all' },
+        { code: 'admin.staff.list_view', module: 'Workforce & Staff', description: 'List staff', scope: 'all', predicate: null, isOverride: false, defaultScope: 'all' },
       ],
     },
   ];

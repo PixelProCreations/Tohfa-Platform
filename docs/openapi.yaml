@@ -2114,8 +2114,18 @@ paths:
         Account, admin profile, assignment and ONE `admin.sub_wh_admin.create` audit row (masked: role,
         warehouse and admin code; never the name or the mobile) are one transaction (BR-35, BR-81).
         Deactivation is not offered (the design shows no status-changing action).
+
+        BR-253: the optional login details (`email`, `altMobile`, `idProofType`, `idProofNumber`,
+        `emergencyContactPhone`) are stored in the same transaction: the email lower-cased on the
+        user (an email held by another live user is 409 `ADMIN_EMAIL_TAKEN` on `body.email`, never
+        echoed), the rest on the admin profile. An `altMobile` equal to `mobile` is 422 on
+        `body.altMobile`. The ID number is accepted in full, normalised (spaces and hyphens removed,
+        upper case) and checked against its type (422 on `body.idProofNumber`; without a type 422 on
+        `body.idProofType`); only its LAST 4 characters are stored and answered (`idProofNumberLast4`,
+        as BR-33 / BR-53), never the full number. The audit row names the details provided in
+        `changedFields`, never a value.
       x-permission: admin.sub_wh_admin.create
-      x-business-rules: [BR-25, BR-28, BR-30, BR-35, BR-81]
+      x-business-rules: [BR-25, BR-28, BR-30, BR-35, BR-81, BR-253]
       requestBody:
         required: true
         content:
@@ -2126,7 +2136,7 @@ paths:
           description: Sub Warehouse Admin created.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/SubWarehouseAdmin' }
+              schema: { $ref: '#/components/schemas/SubWarehouseAdminCreated' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -19105,20 +19115,25 @@ paths:
       operationId: listRoles
       summary: Role definitions and their granted permissions
       description: |
-        Read-only. Every role with its code, name, hierarchy level (1 = highest authority) and scope
+        Every role with its code, name, hierarchy level (1 = highest authority) and scope
         dimension, and the permissions the role is granted with their scope (`all`, `own`, `view`,
         `conditional`) and, for `conditional`, the predicate name (BR-109). Roles are ordered by
         level, then code; permissions by code. A permission the role holds at `none` is omitted.
 
         The data comes from the `roles`, `permissions` and `role_permissions` tables, which
-        `db/seed/002_permissions.js` syncs from `docs/rbac.json`. There is no write route here:
-        editing a grant is `role.permission.edit` and is not built.
+        `db/seed/002_permissions.js` syncs from `docs/rbac.json`. Since BR-265 a Super Admin can
+        edit the grants of the editable roles (`PUT /roles/{code}/permissions`, permission
+        `role.permission.edit`); such a grant is an in-app override of `docs/rbac.json`, enforced at
+        runtime. Each granted permission therefore also says whether it is an override
+        (`isOverride`) and what `docs/rbac.json` grants (`defaultScope`); `overrides` lists every
+        override of the role, removals (`scope: none`) included; `editable` is false for the locked
+        roles (SUPER_ADMIN, FARMER, CUSTOMER).
 
         Scope (`role.definition.view`): SUPER_ADMIN and TOHFA_ADMIN (`all`), FARMER_ADMIN,
         MAIN_WH_ADMIN and SUB_WH_ADMIN (`view`) read the same, unfiltered list (role definitions are
         not warehouse, zone or farmer rows). FARMER and CUSTOMER are 403.
       x-permission: role.definition.view
-      x-business-rules: [BR-109]
+      x-business-rules: [BR-109, BR-265]
       responses:
         '200':
           description: Every role, with its granted permissions.
@@ -19139,10 +19154,10 @@ paths:
       operationId: getRole
       summary: One role definition and its granted permissions
       description: |
-        The same object as one item of `GET /roles` (BR-109). An unknown role code is 404.
+        The same object as one item of `GET /roles` (BR-109, BR-265). An unknown role code is 404.
         Scope as `GET /roles`.
       x-permission: role.definition.view
-      x-business-rules: [BR-109]
+      x-business-rules: [BR-109, BR-265]
       parameters:
         - name: code
           in: path
@@ -19159,6 +19174,103 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
+
+  /roles/{code}/permissions:
+    put:
+      tags: [Platform]
+      operationId: updateRolePermissions
+      summary: Set grants of an editable role (in-app override of docs/rbac.json)
+      description: |
+        BR-265. SUPER_ADMIN only (`role.permission.edit`). PATCH semantics: each listed permission is
+        set to the given scope (`none` removes it); permissions not listed are unchanged. A grant set
+        to its `docs/rbac.json` value stops being an override. The change is enforced from the very
+        next request on this API instance and within `RBAC_OVERRIDE_TTL_MS` (default 5 s) on every
+        other instance.
+
+        * Editable roles: TOHFA_ADMIN, FARMER_ADMIN, MAIN_WH_ADMIN, SUB_WH_ADMIN. SUPER_ADMIN, FARMER
+          and CUSTOMER are locked: 409 `ROLE_LOCKED`.
+        * Unknown role code: 404. Unknown permission code: 422 `VALIDATION_FAILED` on
+          `body.grants.<i>.permissionCode`.
+        * Privilege ceiling: 422 `ROLE_GRANT_NOT_ALLOWED` with `errors` on `body.grants.<i>.scope` and
+          `meta.violations` (`SUPER_ADMIN_ONLY`, `CONDITIONAL_NOT_DEFAULT`, `PREDICATE_MUST_STAY`,
+          `SCOPE_NOT_IN_USE`, `DIMENSION_ESCAPE`); see docs/rules.md BR-265. Nothing is written.
+        * One transaction: the grants, the override version and ONE `role.permission.edit` audit row
+          (before/after of the changed grants, actor, role). Edits of one role are serialized.
+          Saving what is already stored writes nothing and audits nothing.
+
+        Returns the role as `GET /roles/{code}`.
+      x-permission: role.permission.edit
+      x-business-rules: [BR-265]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64, example: MAIN_WH_ADMIN }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/UpdateRolePermissionsRequest' }
+      responses:
+        '200':
+          description: The role after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleDefinition' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The role is locked (`ROLE_LOCKED`, BR-265).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503':
+          description: The grant overrides could not be verified; refused, fail closed (`AUTHORIZATION_UNAVAILABLE`, BR-265).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /roles/{code}/permissions/overrides:
+    delete:
+      tags: [Platform]
+      operationId: resetRolePermissions
+      summary: Reset an editable role to its docs/rbac.json grants
+      description: |
+        BR-265. SUPER_ADMIN only (`role.permission.edit`). Every in-app override of the role is
+        restored to its `docs/rbac.json` value in one transaction with ONE `role.permission.reset`
+        audit row. A role with no override is a no-op (no audit row). Locked roles: 409
+        `ROLE_LOCKED`; unknown role: 404. Returns the role as `GET /roles/{code}`.
+      x-permission: role.permission.edit
+      x-business-rules: [BR-265]
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 64, example: MAIN_WH_ADMIN }
+      responses:
+        '200':
+          description: The role after the reset.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RoleDefinition' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: The role is locked (`ROLE_LOCKED`, BR-265).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503':
+          description: The grant overrides could not be verified; refused, fail closed (`AUTHORIZATION_UNAVAILABLE`, BR-265).
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /admin/accounts:
     get:
@@ -19228,8 +19340,19 @@ paths:
         Account, admin profile (with `created_by`), role assignment and ONE audit row (action code =
         the role's create permission, entity type `user`; masked: role, zone and admin code, never the
         name or the mobile) are one transaction (BR-35).
+
+        BR-253: the optional login details (`email`, `altMobile`, `idProofType`, `idProofNumber`,
+        `emergencyContactPhone`) are stored in the same transaction: the email lower-cased on the
+        user (an email held by another live user, case-insensitively, is 409 `ADMIN_EMAIL_TAKEN` on
+        `body.email`, never echoed), the rest on the admin profile. An `altMobile` equal to `mobile`
+        is 422 on `body.altMobile`. The ID number is accepted in full, normalised (spaces and hyphens
+        removed, upper case) and checked against its type (422 on `body.idProofNumber`; without a
+        type 422 on `body.idProofType`); only its LAST 4 characters are stored and answered
+        (`idProofNumberLast4`, as BR-33 / BR-53), never the full number. The audit row names the
+        details provided in `changedFields`, never a value. The email is not (yet) a sign-in or
+        password-reset identifier: both are by mobile.
       x-permission-any-of: [admin.super_admin.create, admin.tohfa_admin.create, admin.farmer_admin.create, admin.main_wh_admin.create, admin.sub_wh_admin.create]
-      x-business-rules: [BR-28, BR-112, BR-35]
+      x-business-rules: [BR-28, BR-112, BR-35, BR-253]
       requestBody:
         required: true
         content:
@@ -19252,9 +19375,9 @@ paths:
       tags: [Platform]
       operationId: getAdminAccount
       summary: Get an admin account detail
-      description: Returns an admin account's roles, zones, status, and admin code without credentials or mobile number (BR-28, BR-221).
+      description: Returns an admin account's roles, zones, status, admin code and BR-253 login details (email, alternate mobile, ID proof type and the last 4 characters of its number, emergency contact number) without credentials or the login mobile number (BR-28, BR-221, BR-253).
       x-permission-any-of: [admin.staff.list_view, role.definition.view]
-      x-business-rules: [BR-28, BR-221]
+      x-business-rules: [BR-28, BR-221, BR-253]
       parameters:
         - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
       responses:
@@ -21136,22 +21259,86 @@ paths:
         is a documented spec gap whose grants copy `admin.staff.list_view` (Sub = none); the field
         set is the one the designed Staff screens show; `phone` is 10 to 15 digits with an optional
         leading `+`; there is no payroll, salary or pay-rate field.
+
+        BR-252 (DERIVED, awaiting owner sign-off): the personal, contact, employment, bank and
+        emergency details of the "Create account" form are optional fields of this body. They are
+        written with the staff row, the optional bank account and emergency contact, and ONE
+        `staff.create` audit row in a single transaction (all or nothing). The audit row names the
+        details provided in `changedFields`, never a value. The bank account keeps only the last 4
+        digits of `accountNumber` (as BR-53 for farmers): no response carries the full number.
+        `employeeId` is unique case-insensitively among ACTIVE staff across all warehouses: a
+        duplicate is 409 `STAFF_EMPLOYEE_ID_TAKEN`. A `dateOfBirth` after today (Asia/Kolkata) is
+        422. The response is the detail view (`WarehouseStaffDetail`).
+
+        BR-263: `idProofNumber` is the full ID number; it needs `idProofType` (422 on
+        `body.idProofType`) and must have that type's shape (422 on `body.idProofNumber`, never
+        echoed). Only its last 4 characters are stored and answered (`idProofNumberLast4`).
+
+        BR-264: `photoUploadId` (a `STAFF_PHOTO` upload) and `documents` (`STAFF_DOCUMENT`
+        uploads, one per `docType`) must each be the caller's own upload, signed for that purpose,
+        already uploaded, and an image (re-encoded without EXIF/GPS) or, for a document, a PDF.
+        Any failure is 422 on `body.photoUploadId` / `body.documents.<i>.uploadId` with nothing
+        written. An upload already attached to another staff record is 409 `CONFLICT` on the same
+        field. The audit row names `idProofNumber`, `photo`, `documents`, never a value, key or id.
       x-permission: admin.staff.manage
-      x-business-rules: [BR-83]
+      x-business-rules: [BR-83, BR-252, BR-263, BR-264]
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: '#/components/schemas/WarehouseStaffCreate' }
+            example:
+              fullName: Lakshmi Devi Raman
+              designation: Packer
+              phone: '+919899970001'
+              joinedOn: '2026-01-15'
+              warehouseId: 3f1c2b9e-8f43-4d55-9a5e-2f0b8c1d7a10
+              dateOfBirth: '1990-05-17'
+              gender: FEMALE
+              maritalStatus: MARRIED
+              guardianName: Raman K
+              nationality: Indian
+              preferredLanguage: ta
+              bloodGroup: O_POS
+              altPhone: '+919899970002'
+              email: lakshmi@example.com
+              addressLine: 12 Church Road, Fernhill
+              state: Tamil Nadu
+              district: Nilgiris
+              city: Ooty
+              pinCode: '643001'
+              idProofType: AADHAAR
+              idProofName: Lakshmi Devi R
+              idProofNumber: 2345 6789 0123
+              photoUploadId: 5b0e7d8a-3c21-4f9e-9a41-0d2c6e7f8a90
+              documents:
+                - { docType: ID_PROOF, uploadId: 9e1f2a3b-4c5d-4e6f-8a7b-1c2d3e4f5a6b }
+              employeeId: EMP-0042
+              employmentType: FULL_TIME
+              department: Dispatch
+              bankAccount:
+                accountHolderName: Lakshmi Devi R
+                bankName: State Bank of India
+                accountNumber: '123456789012'
+                ifsc: SBIN0001234
+                branchName: Ooty Main
+                accountType: SAVINGS
+              emergencyContact:
+                name: Raman K
+                relationship: SPOUSE
+                phone: '+919899970003'
+                altPhone: '+919899970004'
+                address: 12 Church Road, Fernhill
       responses:
         '201':
-          description: Staff member created.
+          description: Staff member created; the detail view (bank account as last 4 digits only).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/WarehouseStaff' }
+              schema: { $ref: '#/components/schemas/WarehouseStaffDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/WarehouseStaffForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
     get:
@@ -21196,17 +21383,22 @@ paths:
       tags: [Warehouse Staff]
       operationId: getWarehouseStaff
       summary: Warehouse staff detail
-      description: 404, not 403, when the staff member is absent or outside the caller's warehouse scope (BR-83).
+      description: |
+        404, not 403, when the staff member is absent or outside the caller's warehouse scope (BR-83).
+        The only read that returns the BR-252 details (date of birth, contact, employment, ID type,
+        bank account as last 4 digits only, emergency contact); the list rows do not carry them.
+        Every holder of `admin.staff.list_view` sees them (owner question, BR-252). Also carries the
+        ID number's last 4 (BR-263) and the photo and documents as 15-minute signed URLs (BR-264).
       x-permission: admin.staff.list_view
-      x-business-rules: [BR-83]
+      x-business-rules: [BR-83, BR-252, BR-263, BR-264]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
         '200':
-          description: The staff member.
+          description: The staff member with every detail.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/WarehouseStaff' }
+              schema: { $ref: '#/components/schemas/WarehouseStaffDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/WarehouseStaffForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -21221,9 +21413,18 @@ paths:
         code cannot be changed. `status` ACTIVE or INACTIVE also reactivates or deactivates. Sending
         the same values again is a no-op: no write, no audit row. A real change writes a
         `staff.update` audit row listing the changed field NAMES with a masked image (BR-83).
-        404 when absent or outside the caller's scope.
+        404 when absent or outside the caller's scope. The BR-252 scalars can be set or cleared
+        (`null`) here; the bank account and emergency contact have their own routes. A new
+        `employeeId`, or reactivating a member whose employee id another ACTIVE member now holds,
+        is 409 `STAFF_EMPLOYEE_ID_TAKEN`. Returns the detail view.
+
+        BR-263: `idProofNumber` is checked against the body's `idProofType`, else the stored one;
+        `null` clears it; changing or clearing `idProofType` without a new number clears the stored
+        last 4. BR-264: `photoUploadId` sets or replaces the photo (checked as on create; 409
+        `CONFLICT` when the upload is another record's photo), `null` removes it. Documents are
+        create-only: there is no `documents` field here.
       x-permission: admin.staff.manage
-      x-business-rules: [BR-83]
+      x-business-rules: [BR-83, BR-252, BR-263, BR-264]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       requestBody:
@@ -21233,13 +21434,14 @@ paths:
             schema: { $ref: '#/components/schemas/WarehouseStaffUpdate' }
       responses:
         '200':
-          description: The staff member after the change.
+          description: The staff member after the change (detail view).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/WarehouseStaff' }
+              schema: { $ref: '#/components/schemas/WarehouseStaffDetail' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/WarehouseStaffForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/StaffConflict' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -23510,11 +23712,79 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /market/status:
+    get:
+      tags: [Catalog]
+      operationId: getCustomerMarketStatus
+      summary: Customer market open/close status (BR-252)
+      description: |
+        Whether ordering is open for the customer's market and when that next changes.
+        BR-252 amendment 2026-12-08: the customer Home no longer shows a market card (it moved to the
+        farmer dashboard, `GET /farmers/me/market-status`); this read is kept unchanged for any
+        customer-side use, and the cart/checkout MARKET_CLOSED gate is unaffected.
+        Warehouse: `warehouseId` if given; else the warehouse of the customer's ACTIVE/LOCKED cart;
+        else the customer's preferred warehouse; else all active warehouses, reported closed only
+        if every one is closed. Computed by the same function as the `POST /cart/items` and
+        `POST /orders` MARKET_CLOSED gate, so the card and the gate cannot disagree.
+      x-permission: catalog.browse
+      x-business-rules: [BR-252, BR-16]
+      parameters:
+        - name: warehouseId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Customer market status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerMarketStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /farmers/me/market-status:
+    get:
+      tags: [Farmer Profile & Certifications]
+      operationId: getMyFarmerMarketStatus
+      summary: Market open/close status for the farmer dashboard card (BR-252)
+      description: |
+        BR-252 amendment 2026-12-08 (owner request: the market card moved from the customer Home to
+        the farmer dashboard). Whether the market is open and when that next changes, computed by the
+        same function as the `POST /cart/items` / `POST /orders` MARKET_CLOSED gate.
+        Warehouse: `warehouseId` if given (404 if unknown); else the warehouse of the farmer's zone
+        (`farmers.zone_id -> zones.warehouse_id`, live and active); else all active warehouses,
+        reported closed only if every one is closed. Same allow-listed body as `GET /market/status`:
+        no reason text, warehouse id or actor. FARMER only (CUSTOMER and admin roles: 403).
+      x-permission: farmer.market_status.view_own
+      x-business-rules: [BR-252]
+      parameters:
+        - name: warehouseId
+          in: query
+          required: false
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Farmer market status.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CustomerMarketStatus' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/warehouses/{id}/market-status:
     get:
       tags: [Sales]
       operationId: getAdminWarehouseMarketStatus
       summary: Read warehouse retail market open/close status (admin, BR-237)
+      description: |
+        The warehouse's effective market state (BR-252: manual status plus due schedules), its
+        next scheduled change, the last reason and who set it.
       x-permission: market.schedule.manage
       x-business-rules: [BR-237]
       parameters:
@@ -23563,6 +23833,9 @@ paths:
       tags: [Sales]
       operationId: listAdminWarehouseMarketSchedules
       summary: List warehouse market open/close schedules (BR-237)
+      description: |
+        Every non-deleted schedule of the warehouse, active and inactive (fired one-off schedules
+        are deactivated by the schedule job), ordered by IST date and time.
       x-permission: market.schedule.manage
       x-business-rules: [BR-237]
       parameters:
@@ -23585,8 +23858,14 @@ paths:
       tags: [Sales]
       operationId: createAdminWarehouseMarketSchedule
       summary: Create a warehouse market open/close schedule (BR-237)
+      description: |
+        `scheduleDate` + `scheduleTime` are an IST (Asia/Kolkata) wall-clock date and time. A
+        `ONE_TIME` or `CUSTOM` schedule (both fire once) whose instant is not in the future is
+        422 `VALIDATION_FAILED` (BR-252); the same check applies on PATCH when the date, time,
+        repeat rule or activation changes. A schedule takes effect at its instant for checkout and
+        for `GET /market/status`, whether or not the schedule job has run yet.
       x-permission: market.schedule.manage
-      x-business-rules: [BR-237]
+      x-business-rules: [BR-237, BR-252]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       requestBody:
@@ -23611,6 +23890,9 @@ paths:
       tags: [Sales]
       operationId: updateAdminWarehouseMarketSchedule
       summary: Update a warehouse market open/close schedule (BR-237)
+      description: |
+        Partial update. Changing the date, time, repeat rule or activation re-checks that a
+        ONE_TIME/CUSTOM schedule is in the future (422 otherwise, BR-252). Writes an audit row.
       x-permission: market.schedule.manage
       x-business-rules: [BR-237]
       parameters:
@@ -23639,6 +23921,7 @@ paths:
       tags: [Sales]
       operationId: deleteAdminWarehouseMarketSchedule
       summary: Delete a warehouse market open/close schedule (BR-237)
+      description: Soft-deletes the schedule (it no longer affects the market state) and writes an audit row.
       x-permission: market.schedule.manage
       x-business-rules: [BR-237]
       parameters:
@@ -23927,6 +24210,35 @@ components:
             detail: No listing with id 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d.
             code: NOT_FOUND
             traceId: 01J9F1B2C3D4E5F6G7H8J9KE
+    StaffConflict:
+      description: |
+        Either another ACTIVE warehouse staff member already holds that employee id (409
+        `STAFF_EMPLOYEE_ID_TAKEN` on `body.employeeId`, BR-252), or an upload is already attached
+        to another staff record (409 `CONFLICT` on `body.photoUploadId` or
+        `body.documents.<i>.uploadId`, BR-264).
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            employeeIdTaken:
+              value:
+                type: https://docs.tohfa.in/problems/staff-employee-id-taken
+                title: That employee id is already in use
+                status: 409
+                code: STAFF_EMPLOYEE_ID_TAKEN
+                detail: Another active staff member already has this employee id.
+                errors:
+                  body.employeeId: [This employee id is already in use by an active staff member.]
+            uploadInUse:
+              value:
+                type: https://docs.tohfa.in/problems/conflict
+                title: Conflict
+                status: 409
+                code: CONFLICT
+                detail: This file is already attached to another staff record.
+                errors:
+                  body.documents.0.uploadId: [Already attached to another staff record.]
+
     Conflict:
       description: The resource is not in a state that allows this operation.
       content:
@@ -24486,15 +24798,45 @@ components:
     SubWarehouseAdminCreate:
       type: object
       description: |
-        No role, email, password, status, admin code or standby flag can be sent: the endpoint
+        No role, password, status, admin code, name on the ID or standby flag can be sent: the endpoint
         creates a SUB_WH_ADMIN only (BR-28) and the account sets its password through the
-        forgot-password flow.
+        forgot-password flow. The BR-253 login details are optional and nullable, as on
+        `POST /admin/accounts`.
       additionalProperties: false
       required: [fullName, mobile]
       properties:
         fullName: { type: string, minLength: 1, maxLength: 120 }
         mobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$', description: E.164; the login identifier; never returned., example: '+919876500001' }
         warehouseId: { type: string, format: uuid, nullable: true, description: 'Required in effect: missing or null is 422 WAREHOUSE_REQUIRED (BR-25).' }
+        email: { type: [string, 'null'], format: email, maxLength: 254, description: 'BR-253. The login email: trimmed and stored lower-cased on the user; unique case-insensitively among live users of any type (409 ADMIN_EMAIL_TAKEN). Not yet a sign-in or password-reset identifier (both are by mobile).', example: asha.k@example.in }
+        altMobile: { type: [string, 'null'], pattern: '^\+[1-9][0-9]{7,14}$', description: 'BR-253. E.164; must differ from `mobile` (422 on body.altMobile).', example: '+919876500002' }
+        idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: 'BR-253. The kind of ID; may be sent without a number.' }
+        idProofNumber:
+          type: [string, 'null']
+          maxLength: 40
+          description: |
+            BR-253. The FULL ID number, write-only: spaces and hyphens are removed and letters
+            upper-cased, then it must match its `idProofType` (422 on `body.idProofNumber`; without a
+            type 422 on `body.idProofType`): AADHAAR `^[2-9][0-9]{11}$`, PAN
+            `^[A-Z]{5}[0-9]{4}[A-Z]$`, DRIVING_LICENSE `^[A-Z0-9]{10,20}$`, VOTER_ID
+            `^[A-Z]{3}[0-9]{7}$`, PASSPORT `^[A-Z][0-9]{7}$`. Only the last 4 characters are stored
+            and returned (`idProofNumberLast4`); the full number is never stored, logged or returned.
+          example: ABCDE1234F
+        emergencyContactPhone: { type: [string, 'null'], pattern: '^\+[1-9][0-9]{7,14}$', description: 'BR-253. One emergency contact number, E.164. No name, relationship or address is kept for a login account.', example: '+919876500003' }
+
+    SubWarehouseAdminCreated:
+      description: The created assignment, its generated admin code and the BR-253 login details as stored.
+      allOf:
+        - $ref: '#/components/schemas/SubWarehouseAdmin'
+        - type: object
+          required: [adminCode, email, altMobile, idProofType, idProofNumberLast4, emergencyContactPhone]
+          properties:
+            adminCode: { type: string, example: SWA-001 }
+            email: { type: [string, 'null'], description: 'BR-253. Lower-cased.' }
+            altMobile: { type: [string, 'null'], description: BR-253. }
+            idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: BR-253. }
+            idProofNumberLast4: { type: [string, 'null'], pattern: '^[A-Z0-9]{4}$', description: 'BR-253. The last 4 characters of the ID number; the full number is never returned.', example: 234F }
+            emergencyContactPhone: { type: [string, 'null'], description: BR-253. }
 
     SubWarehouseAdmin:
       type: object
@@ -24521,8 +24863,8 @@ components:
 
     RoleDefinition:
       type: object
-      description: A role from the `roles` table with the grants `role_permissions` holds for it (BR-109).
-      required: [code, name, level, scopeDimension, summary, permissions]
+      description: A role from the `roles` table with the grants `role_permissions` holds for it (BR-109, BR-265).
+      required: [code, name, level, scopeDimension, summary, permissions, editable, overrides]
       properties:
         code: { type: string, example: TOHFA_ADMIN }
         name: { type: string }
@@ -24535,10 +24877,54 @@ components:
           type: array
           description: Granted permissions only (scope `none` is omitted), ordered by code.
           items: { $ref: '#/components/schemas/RolePermissionGrant' }
+        editable:
+          type: boolean
+          description: BR-265. False for the locked roles (SUPER_ADMIN, FARMER, CUSTOMER), whose grants cannot be edited in-app.
+        overrides:
+          type: array
+          description: BR-265. Every in-app override of this role, removals (`scope` none) included, ordered by permission code.
+          items: { $ref: '#/components/schemas/RoleGrantOverride' }
+
+    RoleGrantOverride:
+      type: object
+      description: BR-265. One grant a Super Admin changed in-app; it overrides `docs/rbac.json` at runtime.
+      required: [permissionCode, scope, defaultScope, updatedBy, updatedAt]
+      properties:
+        permissionCode: { type: string, example: warehouse.all.view }
+        scope: { type: string, enum: [all, own, view, conditional, none] }
+        defaultScope:
+          type: string
+          enum: [all, own, view, conditional, none]
+          description: What `docs/rbac.json` grants (what a reset restores).
+        updatedBy: { type: [string, 'null'], format: uuid }
+        updatedAt: { type: [string, 'null'], format: date-time }
+
+    UpdateRolePermissionsRequest:
+      type: object
+      description: |
+        BR-265. The grants to set (PATCH semantics: permissions not listed are unchanged). Each
+        permission at most once.
+      additionalProperties: false
+      required: [grants]
+      properties:
+        grants:
+          type: array
+          minItems: 1
+          maxItems: 1000
+          items:
+            type: object
+            additionalProperties: false
+            required: [permissionCode, scope]
+            properties:
+              permissionCode: { type: string, minLength: 1, maxLength: 128, example: warehouse.all.view }
+              scope:
+                type: string
+                enum: [all, own, view, conditional, none]
+                description: '`none` removes the grant.'
 
     RolePermissionGrant:
       type: object
-      required: [code, module, description, scope, predicate]
+      required: [code, module, description, scope, predicate, isOverride, defaultScope]
       properties:
         code: { type: string, example: farmer.profile.view_all }
         module: { type: string }
@@ -24547,6 +24933,13 @@ components:
         predicate:
           type: [string, 'null']
           description: The predicate a `conditional` grant is evaluated with; null otherwise.
+        isOverride:
+          type: boolean
+          description: BR-265. True when this scope was set in-app and differs from `docs/rbac.json`.
+        defaultScope:
+          type: string
+          enum: [all, own, view, conditional, none]
+          description: BR-265. What `docs/rbac.json` grants this role for the permission.
 
     AdminAnnouncement:
       type: object
@@ -24691,20 +25084,48 @@ components:
       additionalProperties: false
       required: [role, fullName, mobile]
       description: |
-        BR-112. No password, email, status or admin code: the account starts ACTIVE with no password
-        (set through the forgot-password flow) and the admin code is generated. `zoneId` is required
-        for FARMER_ADMIN and refused for every other role. `SUB_WH_ADMIN` is accepted by the schema
-        but refused by the endpoint (use `POST /admin/sub-warehouse-admins`).
+        BR-112. No password, status or admin code: the account starts ACTIVE with no
+        password (set through the forgot-password flow) and the admin code is generated. `zoneId` is
+        required for FARMER_ADMIN and refused for every other role. `SUB_WH_ADMIN` is accepted by the
+        schema but refused by the endpoint (use `POST /admin/sub-warehouse-admins`). The BR-253 login
+        details (`email`, `altMobile`, `idProofType`, `idProofNumber`, `emergencyContactPhone`) are
+        optional and nullable; a blank string is 422. Only the last 4 characters of the ID number are
+        kept.
       properties:
         role: { type: string, enum: [SUPER_ADMIN, TOHFA_ADMIN, FARMER_ADMIN, MAIN_WH_ADMIN, SUB_WH_ADMIN] }
         fullName: { type: string, minLength: 1, maxLength: 120 }
         mobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$', description: E.164; the login identifier; never returned., example: '+919876500001' }
         zoneId: { type: [string, 'null'], format: uuid }
+        email: { type: [string, 'null'], format: email, maxLength: 254, description: 'BR-253. The login email: trimmed and stored lower-cased on the user; unique case-insensitively among live users of any type (409 ADMIN_EMAIL_TAKEN). Not yet a sign-in or password-reset identifier (both are by mobile).', example: asha.k@example.in }
+        altMobile: { type: [string, 'null'], pattern: '^\+[1-9][0-9]{7,14}$', description: 'BR-253. E.164; must differ from `mobile` (422 on body.altMobile).', example: '+919876500002' }
+        idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: 'BR-253. The kind of ID; may be sent without a number.' }
+        idProofNumber:
+          type: [string, 'null']
+          maxLength: 40
+          description: |
+            BR-253. The FULL ID number, write-only: spaces and hyphens are removed and letters
+            upper-cased, then it must match its `idProofType` (422 on `body.idProofNumber`; without a
+            type 422 on `body.idProofType`): AADHAAR `^[2-9][0-9]{11}$`, PAN
+            `^[A-Z]{5}[0-9]{4}[A-Z]$`, DRIVING_LICENSE `^[A-Z0-9]{10,20}$`, VOTER_ID
+            `^[A-Z]{3}[0-9]{7}$`, PASSPORT `^[A-Z][0-9]{7}$`. Only the last 4 characters are stored
+            and returned (`idProofNumberLast4`); the full number is never stored, logged or returned.
+          example: ABCDE1234F
+        emergencyContactPhone: { type: [string, 'null'], pattern: '^\+[1-9][0-9]{7,14}$', description: 'BR-253. One emergency contact number, E.164. No name, relationship or address is kept for a login account.', example: '+919876500003' }
+      example:
+        role: FARMER_ADMIN
+        fullName: Asha K
+        mobile: '+919876500001'
+        zoneId: 7d2f9c1e-3b4a-4f6d-9e8a-1c2b3d4e5f60
+        email: asha.k@example.in
+        altMobile: '+919876500002'
+        idProofType: PAN
+        idProofNumber: ABCDE1234F
+        emergencyContactPhone: '+919876500003'
 
     AdminAccountCreated:
       type: object
-      description: The created admin account (BR-112). Never carries the mobile, email or any credential.
-      required: [userId, adminCode, fullName, role, status, zoneIds, assignedAt]
+      description: The created admin account (BR-112) with its BR-253 login details as stored. Never carries the login mobile or any credential.
+      required: [userId, adminCode, fullName, role, status, zoneIds, assignedAt, email, altMobile, idProofType, idProofNumberLast4, emergencyContactPhone]
       properties:
         userId: { type: string, format: uuid }
         adminCode: { type: string, example: ADM-001 }
@@ -24716,6 +25137,11 @@ components:
           description: The FARMER_ADMIN's single zone at creation; empty for every other role.
           items: { type: string, format: uuid }
         assignedAt: { type: string, format: date-time }
+        email: { type: [string, 'null'], description: 'BR-253. Lower-cased.' }
+        altMobile: { type: [string, 'null'], description: BR-253. }
+        idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: BR-253. }
+        idProofNumberLast4: { type: [string, 'null'], pattern: '^[A-Z0-9]{4}$', description: 'BR-253. The last 4 characters of the ID number; the full number is never returned.', example: 234F }
+        emergencyContactPhone: { type: [string, 'null'], description: BR-253. }
 
     FarmerAdminZonesRequest:
       type: object
@@ -24785,7 +25211,11 @@ components:
 
     AdminAccountDetail:
       type: object
-      required: [id, fullName, email, adminCode, roleCode, roles, status, zones, createdAt, disabledAt, disabledBy, disabledReason]
+      description: |
+        Never the login mobile or a credential. Carries the BR-253 login details (`email`,
+        `altMobile`, `idProofType`, `idProofNumberLast4`, `emergencyContactPhone`), which the list rows do
+        not (the list keeps only `email`, as before).
+      required: [id, fullName, email, adminCode, roleCode, roles, status, zones, createdAt, disabledAt, disabledBy, disabledReason, altMobile, idProofType, idProofNumberLast4, emergencyContactPhone]
       properties:
         id: { type: string, format: uuid }
         fullName: { type: string }
@@ -24803,6 +25233,10 @@ components:
         disabledAt: { type: [string, 'null'], format: date-time }
         disabledBy: { type: [string, 'null'], format: uuid }
         disabledReason: { type: [string, 'null'] }
+        altMobile: { type: [string, 'null'], description: BR-253. }
+        idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: BR-253. }
+        idProofNumberLast4: { type: [string, 'null'], pattern: '^[A-Z0-9]{4}$', description: 'BR-253. The last 4 characters of the ID number; the full number is never returned.', example: 234F }
+        emergencyContactPhone: { type: [string, 'null'], description: BR-253. }
 
     ApprovePromotionRequest:
       type: object
@@ -24973,6 +25407,8 @@ components:
         * `EMAIL_NOT_CONFIGURED` — no email transport is configured (BR-184).
         * `EMAIL_DELIVERY_FAILED` — the email transport failed to deliver the message (BR-184).
         * `AUDIT_QUARTER_TAKEN` — that farmer already has a non-cancelled audit in this fiscal year and quarter (BR-03).
+        * `STAFF_EMPLOYEE_ID_TAKEN` — another ACTIVE warehouse staff member already holds that employee id, case-insensitively; HTTP 409 (BR-252).
+        * `ADMIN_EMAIL_TAKEN` — another live user account already holds that email address, case-insensitively, so a new admin login cannot use it; HTTP 409 (BR-253).
         * `SCORE_OUT_OF_RANGE` — a rating or audit category score is out of range (BR-06).
         * `AUDIT_INCOMPLETE` — an audit cannot be completed because one or more of its 10 category scores is missing; a missing category is incomplete, not zero (BR-06).
         * `FIELD_LOCKED` — Aadhaar or mobile may only be changed by a Super Admin (BR-33).
@@ -25008,6 +25444,9 @@ components:
         * `ROLE_NOT_FOUND` — the requested role code is not defined in `docs/rbac.json`, so it cannot be assigned (BR-28). HTTP 422.
         * `APPLICATION_DOCUMENTS_NOT_VERIFIED` — a farmer application cannot advance to FARM_VERIFICATION or be approved: a required document (ID_PROOF, FARM_DOC) is missing or not VERIFIED, or a document is REJECTED; `meta.blockers` names each one (BR-214). HTTP 409.
         * `APPLICATION_FMB_NOT_VERIFIED` — a farmer application cannot be approved: a land location's FMB review is not VERIFIED; `meta.blockers` names each one (BR-214, BR-216). HTTP 409.
+        * `ROLE_LOCKED` — the role's grants cannot be edited in-app: SUPER_ADMIN (no lockout, `role.permission.edit` can never be removed from it), FARMER and CUSTOMER (BR-16, BR-36) (BR-265). HTTP 409.
+        * `ROLE_GRANT_NOT_ALLOWED` — a requested grant is over the BR-265 privilege ceiling (Super-Admin-only permission, `conditional` introduced or dropped, a scope no role holds for that permission, a warehouse/zone role raised to `all`); `meta.violations` names each one (BR-265). HTTP 422.
+        * `AUTHORIZATION_UNAVAILABLE` — the in-app grant overrides could not be verified, so the request is refused rather than authorised against possibly stale grants (BR-265, fail closed). HTTP 503.
         * `COMMUNITY_PLANTING_NOT_CONFIGURED` — `system_config.community_planting_min_farmers` (the community planting summary's minimum group size) is missing or not a JSON integer of at least 2; there is no fallback (BR-136). HTTP 503.
       required: [type, title, status, code]
       properties:
@@ -25102,7 +25541,10 @@ components:
       properties:
         purpose:
           type: string
-          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT]
+          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, STAFF_PHOTO, STAFF_DOCUMENT]
+          description: |
+            `STAFF_PHOTO` and `STAFF_DOCUMENT` (BR-264) are always recorded private: they are read
+            only through the 15-minute signed URLs of the warehouse staff detail.
         contentType: { type: string, examples: [image/jpeg, application/pdf] }
         sizeBytes: { type: integer, minimum: 1, maximum: 26214400 }
         fileName: { type: string, maxLength: 200 }
@@ -33579,6 +34021,97 @@ components:
         joinedOn: { type: string, format: date, description: A real calendar date. }
         status: { type: string, enum: [ACTIVE, INACTIVE], default: ACTIVE }
         warehouseId: { type: string, format: uuid, description: 'Required for a caller not assigned to a warehouse; a confined caller may only name their own.' }
+        dateOfBirth: { type: [string, 'null'], format: date, description: 'BR-252. Real calendar date, not before 1900-01-01, not after today (Asia/Kolkata). PII.' }
+        gender: { type: [string, 'null'], enum: [MALE, FEMALE, OTHER, null] }
+        maritalStatus: { type: [string, 'null'], enum: [SINGLE, MARRIED, DIVORCED, WIDOWED, null] }
+        guardianName: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        nationality: { type: [string, 'null'], minLength: 1, maxLength: 60 }
+        preferredLanguage: { type: [string, 'null'], enum: [en, ta, null], description: The app locales. }
+        bloodGroup: { type: [string, 'null'], enum: [A_POS, A_NEG, B_POS, B_NEG, AB_POS, AB_NEG, O_POS, O_NEG, null] }
+        altPhone: { type: [string, 'null'], pattern: '^\+?[0-9]{10,15}$', description: 'PII like phone; never logged or audited.' }
+        email: { type: [string, 'null'], format: email, maxLength: 254, description: 'Stored lower-cased. Not unique.' }
+        addressLine: { type: [string, 'null'], minLength: 1, maxLength: 300 }
+        state: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        district: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        city: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        pinCode: { type: [string, 'null'], pattern: '^[1-9][0-9]{5}$', description: Indian PIN code. }
+        idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: 'The kind of ID (BR-252). The number is `idProofNumber` (BR-263).' }
+        idProofName: { type: [string, 'null'], minLength: 1, maxLength: 120, description: The name as printed on the ID. }
+        idProofNumber:
+          type: [string, 'null']
+          maxLength: 40
+          writeOnly: true
+          description: |
+            BR-263. The FULL ID number as typed. Spaces and hyphens are removed and it is
+            upper-cased; it must then be 1-20 letters or digits and match `idProofType`'s shape
+            (BR-253 item 4). Needs `idProofType` (from this body, or on PATCH the stored one). Only
+            the last 4 characters are stored; the number is never answered, logged or audited.
+        employeeId: { type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$', description: 'Unique case-insensitively among ACTIVE staff across all warehouses (409 STAFF_EMPLOYEE_ID_TAKEN).' }
+        employmentType: { type: [string, 'null'], enum: [FULL_TIME, PART_TIME, CONTRACT, TEMPORARY, null] }
+        department: { type: [string, 'null'], minLength: 1, maxLength: 80, description: 'Free text: no department taxonomy is configured.' }
+        bankAccount:
+          oneOf:
+            - { $ref: '#/components/schemas/WarehouseStaffBankAccountCreate' }
+            - { type: 'null' }
+        emergencyContact:
+          oneOf:
+            - { $ref: '#/components/schemas/WarehouseStaffEmergencyContactCreate' }
+            - { type: 'null' }
+        photoUploadId:
+          type: [string, 'null']
+          format: uuid
+          description: 'BR-264. The caller''s own STAFF_PHOTO upload (an image; re-encoded without EXIF/GPS). Never answered: the detail carries `photoUrl`.'
+        documents:
+          type: array
+          maxItems: 8
+          description: 'BR-264. The caller''s own STAFF_DOCUMENT uploads (an image or a PDF), one per `docType`; an upload at most once. Create-only.'
+          items: { $ref: '#/components/schemas/WarehouseStaffDocumentAttach' }
+      description: |
+        BR-252 details are optional; omitted or null is stored NULL. Strings are trimmed and a blank
+        string is 422. A client-sent `idProofNumberLast4` is 422 (unknown key).
+
+    WarehouseStaffDocumentAttach:
+      type: object
+      additionalProperties: false
+      required: [docType, uploadId]
+      properties:
+        docType: { type: string, enum: [ID_PROOF, ADDRESS_PROOF, BANK_PROOF, APPOINTMENT_LETTER, EMPLOYMENT_AGREEMENT, EDUCATION, EXPERIENCE, OTHER] }
+        uploadId: { type: string, format: uuid }
+
+    WarehouseStaffDocument:
+      type: object
+      required: [id, docType, mimeType, fileUrl, createdAt]
+      description: BR-264. A file uploaded for a staff record. Never the storage key.
+      properties:
+        id: { type: string, format: uuid }
+        docType: { type: string, enum: [ID_PROOF, ADDRESS_PROOF, BANK_PROOF, APPOINTMENT_LETTER, EMPLOYMENT_AGREEMENT, EDUCATION, EXPERIENCE, OTHER] }
+        mimeType: { type: string, description: 'Sniffed from the bytes: image/jpeg, image/png, image/webp or application/pdf.' }
+        fileUrl: { type: string, description: A read URL signed for 15 minutes. }
+        createdAt: { type: string, format: date-time }
+
+    WarehouseStaffBankAccountCreate:
+      type: object
+      additionalProperties: false
+      required: [accountHolderName, bankName, accountNumber, ifsc, branchName, accountType]
+      description: Only the last 4 digits of `accountNumber` are stored (BR-252, as BR-53); it is never returned.
+      properties:
+        accountHolderName: { type: string, minLength: 1, maxLength: 120 }
+        bankName: { type: string, minLength: 1, maxLength: 120 }
+        accountNumber: { type: string, pattern: '^[0-9]{9,18}$', writeOnly: true }
+        ifsc: { type: string, pattern: '^[A-Za-z]{4}0[A-Za-z0-9]{6}$', description: 'Upper-cased by the server, then must match ^[A-Z]{4}0[A-Z0-9]{6}$.' }
+        branchName: { type: string, minLength: 1, maxLength: 120 }
+        accountType: { type: string, enum: [SAVINGS, CURRENT] }
+
+    WarehouseStaffEmergencyContactCreate:
+      type: object
+      additionalProperties: false
+      required: [name, relationship, phone]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        relationship: { type: string, enum: [SPOUSE, PARENT, SIBLING, CHILD, FRIEND, OTHER] }
+        phone: { type: string, pattern: '^\+?[0-9]{10,15}$' }
+        altPhone: { type: string, pattern: '^\+?[0-9]{10,15}$' }
+        address: { type: string, minLength: 1, maxLength: 300 }
 
     WarehouseStaffUpdate:
       type: object
@@ -33590,6 +34123,38 @@ components:
         phone: { type: [string, 'null'], pattern: '^\+?[0-9]{10,15}$', description: Null clears the number. }
         joinedOn: { type: string, format: date }
         status: { type: string, enum: [ACTIVE, INACTIVE] }
+        dateOfBirth: { type: [string, 'null'], format: date, description: 'BR-252. Real calendar date, not before 1900-01-01, not after today (Asia/Kolkata). PII.' }
+        gender: { type: [string, 'null'], enum: [MALE, FEMALE, OTHER, null] }
+        maritalStatus: { type: [string, 'null'], enum: [SINGLE, MARRIED, DIVORCED, WIDOWED, null] }
+        guardianName: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        nationality: { type: [string, 'null'], minLength: 1, maxLength: 60 }
+        preferredLanguage: { type: [string, 'null'], enum: [en, ta, null], description: The app locales. }
+        bloodGroup: { type: [string, 'null'], enum: [A_POS, A_NEG, B_POS, B_NEG, AB_POS, AB_NEG, O_POS, O_NEG, null] }
+        altPhone: { type: [string, 'null'], pattern: '^\+?[0-9]{10,15}$', description: 'PII like phone; never logged or audited.' }
+        email: { type: [string, 'null'], format: email, maxLength: 254, description: 'Stored lower-cased. Not unique.' }
+        addressLine: { type: [string, 'null'], minLength: 1, maxLength: 300 }
+        state: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        district: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        city: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        pinCode: { type: [string, 'null'], pattern: '^[1-9][0-9]{5}$', description: Indian PIN code. }
+        idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: 'The kind of ID (BR-252). The number is `idProofNumber` (BR-263).' }
+        idProofName: { type: [string, 'null'], minLength: 1, maxLength: 120, description: The name as printed on the ID. }
+        idProofNumber:
+          type: [string, 'null']
+          maxLength: 40
+          writeOnly: true
+          description: |
+            BR-263. The FULL ID number as typed. Spaces and hyphens are removed and it is
+            upper-cased; it must then be 1-20 letters or digits and match `idProofType`'s shape
+            (BR-253 item 4). Needs `idProofType` (from this body, or on PATCH the stored one). Only
+            the last 4 characters are stored; the number is never answered, logged or audited.
+        employeeId: { type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$', description: 'Unique case-insensitively among ACTIVE staff across all warehouses (409 STAFF_EMPLOYEE_ID_TAKEN).' }
+        employmentType: { type: [string, 'null'], enum: [FULL_TIME, PART_TIME, CONTRACT, TEMPORARY, null] }
+        department: { type: [string, 'null'], minLength: 1, maxLength: 80, description: 'Free text: no department taxonomy is configured.' }
+        photoUploadId:
+          type: [string, 'null']
+          format: uuid
+          description: 'BR-264. A new STAFF_PHOTO upload sets or replaces the photo (checked as on create); null removes it.'
 
     WarehouseStaff:
       type: object
@@ -33605,6 +34170,71 @@ components:
         status: { type: string, enum: [ACTIVE, INACTIVE] }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
+
+    WarehouseStaffDetail:
+      description: |
+        BR-252 detail view: GET by id, and the result of POST and PATCH. Every detail is present
+        (null when not set). The list rows (`WarehouseStaff`) never carry these fields.
+      allOf:
+        - { $ref: '#/components/schemas/WarehouseStaff' }
+        - type: object
+          required: [id, staffCode, warehouseId, fullName, designation, phone, joinedOn, status, createdAt, updatedAt, dateOfBirth, gender, maritalStatus, guardianName, nationality, preferredLanguage, bloodGroup, altPhone, email, addressLine, state, district, city, pinCode, idProofType, idProofName, idProofNumberLast4, employeeId, employmentType, department, photoUrl, documents, bankAccount, emergencyContact]
+          properties:
+            dateOfBirth: { type: [string, 'null'], format: date, description: 'BR-252. Real calendar date, not before 1900-01-01, not after today (Asia/Kolkata). PII.' }
+            gender: { type: [string, 'null'], enum: [MALE, FEMALE, OTHER, null] }
+            maritalStatus: { type: [string, 'null'], enum: [SINGLE, MARRIED, DIVORCED, WIDOWED, null] }
+            guardianName: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+            nationality: { type: [string, 'null'], minLength: 1, maxLength: 60 }
+            preferredLanguage: { type: [string, 'null'], enum: [en, ta, null], description: The app locales. }
+            bloodGroup: { type: [string, 'null'], enum: [A_POS, A_NEG, B_POS, B_NEG, AB_POS, AB_NEG, O_POS, O_NEG, null] }
+            altPhone: { type: [string, 'null'], pattern: '^\+?[0-9]{10,15}$', description: 'PII like phone; never logged or audited.' }
+            email: { type: [string, 'null'], format: email, maxLength: 254, description: 'Stored lower-cased. Not unique.' }
+            addressLine: { type: [string, 'null'], minLength: 1, maxLength: 300 }
+            state: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+            district: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+            city: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+            pinCode: { type: [string, 'null'], pattern: '^[1-9][0-9]{5}$', description: Indian PIN code. }
+            idProofType: { type: [string, 'null'], enum: [AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT, null], description: 'The kind of ID (BR-252).' }
+            idProofName: { type: [string, 'null'], minLength: 1, maxLength: 120, description: The name as printed on the ID. }
+            idProofNumberLast4: { type: [string, 'null'], pattern: '^[A-Z0-9]{4}$', description: 'BR-263. The last 4 characters of the ID number; the full number is never stored or answered.' }
+            photoUrl: { type: [string, 'null'], description: 'BR-264. The photo as a read URL signed for 15 minutes; never the storage key.' }
+            documents:
+              type: array
+              description: BR-264. The files uploaded at create, oldest first.
+              items: { $ref: '#/components/schemas/WarehouseStaffDocument' }
+            employeeId: { type: [string, 'null'], pattern: '^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$', description: 'Unique case-insensitively among ACTIVE staff across all warehouses (409 STAFF_EMPLOYEE_ID_TAKEN).' }
+            employmentType: { type: [string, 'null'], enum: [FULL_TIME, PART_TIME, CONTRACT, TEMPORARY, null] }
+            department: { type: [string, 'null'], minLength: 1, maxLength: 80, description: 'Free text: no department taxonomy is configured.' }
+            bankAccount:
+              oneOf:
+                - { $ref: '#/components/schemas/WarehouseStaffBankAccountMasked' }
+                - { type: 'null' }
+            emergencyContact:
+              oneOf:
+                - { $ref: '#/components/schemas/WarehouseStaffEmergencyContactDetail' }
+                - { type: 'null' }
+
+    WarehouseStaffBankAccountMasked:
+      type: object
+      required: [accountHolderName, bankName, accountNumberLast4, ifsc, branchName, accountType]
+      description: Never the full account number (BR-252).
+      properties:
+        accountHolderName: { type: string }
+        bankName: { type: string }
+        accountNumberLast4: { type: [string, 'null'], pattern: '^[0-9]{4}$', description: 'Null only for an account set through the older follow-up route whose number does not end in 4 digits.' }
+        ifsc: { type: string }
+        branchName: { type: string }
+        accountType: { type: [string, 'null'], enum: [SAVINGS, CURRENT, null], description: Null for an account set through the follow-up route. }
+
+    WarehouseStaffEmergencyContactDetail:
+      type: object
+      required: [name, relationship, phone, altPhone, address]
+      properties:
+        name: { type: string }
+        relationship: { type: string, description: 'SPOUSE, PARENT, SIBLING, CHILD, FRIEND or OTHER when written by POST; free text when written by PUT .../emergency-contact.' }
+        phone: { type: string, description: 'Stored in the `mobile` column; the follow-up route calls it `mobile`.' }
+        altPhone: { type: [string, 'null'] }
+        address: { type: [string, 'null'] }
 
     StaffAttendanceMark:
       type: object
@@ -35487,12 +36117,14 @@ components:
 
     StaffBankAccount:
       type: object
-      required: [id, staffId, accountHolderName, accountNumber, ifsc, bankName, branchName, createdAt, updatedAt]
+      required: [id, staffId, accountHolderName, accountNumber, accountNumberLast4, accountType, ifsc, bankName, branchName, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         staffId: { type: string, format: uuid }
         accountHolderName: { type: string }
-        accountNumber: { type: string }
+        accountNumber: { type: [string, 'null'], description: 'The number this follow-up route was sent (stored in full: flagged for the owner, BR-252 / Open contradictions #39). Null when the account was created by POST /admin/warehouse-staff, which keeps the last 4 digits only.' }
+        accountNumberLast4: { type: [string, 'null'] }
+        accountType: { type: [string, 'null'], enum: [SAVINGS, CURRENT, null] }
         ifsc: { type: string }
         bankName: { type: string }
         branchName: { type: string }
@@ -35920,14 +36552,41 @@ components:
 
     MarketStatus:
       type: object
-      required: [warehouseId, isMarketOpen, marketOpenTime, marketCloseTime, reason, updatedAt]
+      required: [warehouseId, isMarketOpen, marketOpenTime, marketCloseTime, reason, updatedAt, nextChangeAt, nextChangeAction]
       properties:
         warehouseId: { type: string, format: uuid }
-        isMarketOpen: { type: boolean }
+        isMarketOpen:
+          type: boolean
+          description: |
+            BR-252: the EFFECTIVE state — the last manual/job status change or the latest due
+            schedule occurrence after it, whichever is newer — computed by the same function as
+            the cart/checkout gate. Not the raw `warehouses.is_market_open` flag.
         marketOpenTime: { type: [string, 'null'], example: '08:00' }
         marketCloseTime: { type: [string, 'null'], example: '20:00' }
         reason: { type: [string, 'null'] }
         updatedAt: { type: [string, 'null'], format: date-time }
+        nextChangeAt:
+          type: [string, 'null']
+          format: date-time
+          description: BR-252. UTC instant at which `isMarketOpen` next flips per the active schedules; null if none.
+        nextChangeAction: { type: [string, 'null'], enum: [OPEN, CLOSE, null] }
+
+    CustomerMarketStatus:
+      type: object
+      additionalProperties: false
+      description: |
+        BR-252 / BR-16: allow-listed market view, returned by both `GET /market/status` (customer) and
+        `GET /farmers/me/market-status` (farmer). No warehouse id, no admin reason text, no actor,
+        no farm data.
+      required: [isOpen, nextChangeAt, nextChangeAction, messageKey]
+      properties:
+        isOpen: { type: boolean }
+        nextChangeAt: { type: [string, 'null'], format: date-time, description: UTC instant of the next flip. }
+        nextChangeAction: { type: [string, 'null'], enum: [OPEN, CLOSE, null] }
+        messageKey:
+          type: string
+          enum: [MARKET_OPEN, MARKET_CLOSED, MARKET_CLOSING_SCHEDULED, MARKET_REOPENING_SCHEDULED]
+          description: Reason-free key the app translates.
 
     AdminMarketStatus:
       allOf:

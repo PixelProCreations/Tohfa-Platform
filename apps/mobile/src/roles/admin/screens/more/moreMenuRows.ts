@@ -29,6 +29,7 @@ export type MoreRowId =
   | 'reports'
   | 'workforce'
   | 'staff'
+  | 'admin_accounts'
   | 'community'
   | 'switch_role'
   | 'notifications'
@@ -73,6 +74,9 @@ export const MORE_ROWS: readonly MoreRowDef[] = [
   { id: 'reports', labelKey: 'moreMenu.row.reports', gate: code('report.export.file') },
   { id: 'workforce', labelKey: 'moreMenu.row.workforce', gate: { kind: 'noCode' } },
   { id: 'staff', labelKey: 'moreMenu.row.staff', gate: code('admin.staff.list_view') },
+  // Admin accounts directory (dashboard/admin-accounts). role.definition.view is held by every
+  // admin role; GET /admin/accounts accepts it (any-of with admin.staff.list_view).
+  { id: 'admin_accounts', labelKey: 'moreMenu.row.admin_accounts', gate: code('role.definition.view') },
   { id: 'community', labelKey: 'moreMenu.row.community', gate: code('farmer.learning.view') },
   { id: 'switch_role', labelKey: 'moreMenu.row.switch_role', gate: { kind: 'switchRole' } },
   { id: 'notifications', labelKey: 'moreMenu.row.notifications', gate: code('notification.own.view') },

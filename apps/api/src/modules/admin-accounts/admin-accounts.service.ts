@@ -6,6 +6,9 @@
  * caller lacks it. SUB_WH_ADMIN is refused 422 (BR-112a: POST /admin/sub-warehouse-admins owns it).
  * A FARMER_ADMIN names exactly one live, active zone. The account is created exactly as BR-81a does
  * (ACTIVE, no password; the forgot-password flow sets one): no credential is generated or returned.
+ * The optional BR-253 login details (email, alternate mobile, ID proof, emergency number) are checked
+ * before any write and stored in the same transaction (admin-login-details.ts); the audit row names
+ * the details provided, never a value.
  *
  * ZONES (BR-113). The zone set of a Farmer Admin is replaced as a whole under a lock on the user and
  * its live assignments; an identical set is a no-op; access tokens are invalidated after commit.
@@ -37,6 +40,14 @@ import { loadRbac } from '../../rbac/loadRbac.js';
 import { assertPredicate, type ResolvedScope } from '../../rbac/requirePermission.js';
 import { adminAccountsRepo, type AdminAccountRow, type AdminAccountsRepo } from './admin-accounts.repo.js';
 import {
+  adminLoginDetailsRepo,
+  assertLoginDetails,
+  loginDetailsOf,
+  providedLoginDetailFields,
+  saveLoginDetails,
+  type AdminLoginDetailsRepo,
+} from './admin-login-details.js';
+import {
   CREATE_PERMISSION_BY_ROLE,
   type AdminAccountCreated,
   type AdminAccountDetail,
@@ -53,6 +64,8 @@ export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise
 
 export interface AdminAccountsServiceDeps {
   repo: AdminAccountsRepo;
+  /** BR-253 login details of a created account (users.email + admin_profiles). */
+  loginDetailsRepo: AdminLoginDetailsRepo;
   transaction: TransactionRunner;
   /** Reject access tokens issued before now for this user. Called only after commit. */
   invalidateAccessTokens: (userId: string) => Promise<void>;
@@ -122,6 +135,7 @@ function image(row: AdminAccountRow, roles: string[]): Record<string, unknown> {
 
 export function createAdminAccountsService(deps: Partial<AdminAccountsServiceDeps> = {}): AdminAccountsService {
   const repo = deps.repo ?? adminAccountsRepo;
+  const loginDetailsRepo = deps.loginDetailsRepo ?? adminLoginDetailsRepo;
   const transaction: TransactionRunner = deps.transaction ?? ((fn) => withTransaction(fn));
   const invalidateAccessTokens = deps.invalidateAccessTokens ?? ((userId: string) => markTokensInvalidBefore(userId));
   const db = deps.db ?? pool;
@@ -246,6 +260,11 @@ export function createAdminAccountsService(deps: Partial<AdminAccountsServiceDep
       if (role !== RoleCode.FARMER_ADMIN && zoneId !== null) {
         throw invalidField('body.zoneId', 'Only a Farmer Admin is bound to a zone.');
       }
+      // BR-253: cross-field checks on the login details, before any write.
+      assertLoginDetails(body.mobile, body);
+      // The full ID number stops here: only its last 4 go on (BR-253).
+      const details = loginDetailsOf(body);
+      const detailFields = providedLoginDetailFields(details);
 
       return transaction(async (tx) => {
         if (zoneId !== null) {
@@ -275,10 +294,12 @@ export function createAdminAccountsService(deps: Partial<AdminAccountsServiceDep
           }
           throw error;
         }
+        await saveLoginDetails(loginDetailsRepo, tx, userId, details);
         const assignedAt = await repo.insertRoleAssignment(tx, { userId, roleCode: role, zoneId, assignedBy: createScope.userId });
         const zoneIds = zoneId === null ? [] : [zoneId];
 
         // Masked image: role, zones and admin code only, never the name or the mobile (as BR-81e).
+        // BR-253: the login details provided are named in changedFields, never their values.
         await writeAuditLog(tx, {
           actorId: createScope.userId,
           actorRole: createScope.roleCode,
@@ -286,9 +307,19 @@ export function createAdminAccountsService(deps: Partial<AdminAccountsServiceDep
           entityType: 'user',
           entityId: userId,
           after: { role, zoneIds, adminCode },
+          ...(detailFields.length > 0 ? { changedFields: detailFields } : {}),
         });
 
-        return { userId, adminCode, fullName: body.fullName, role, status: 'ACTIVE' as const, zoneIds, assignedAt: assignedAt.toISOString() };
+        return {
+          userId,
+          adminCode,
+          fullName: body.fullName,
+          role,
+          status: 'ACTIVE' as const,
+          zoneIds,
+          assignedAt: assignedAt.toISOString(),
+          ...details,
+        };
       });
     },
 

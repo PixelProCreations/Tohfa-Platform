@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { type RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import { loadRbac } from '../../rbac/loadRbac.js';
+import { effectiveGrant } from '../../rbac/grantOverrides.js';
 import {
   roleAssignmentSchema,
   signOAuthLinkToken,
@@ -143,9 +144,19 @@ async function sessionIdentityIds(
   };
 }
 
+export interface SendOtpOptions {
+  /**
+   * When true and purpose === 'LOGIN', rejects with 404 NOT_FOUND before issuing
+   * or delivering an OTP if no user account or live farmer application exists for
+   * the mobile number. Used by the public POST /auth/otp/send login flow so users
+   * learn at login time rather than after entering an OTP.
+   */
+  requireAccountForLogin?: boolean;
+}
+
 export interface AuthService {
   registerCustomer(input: RegisterCustomerBody): Promise<unknown>;
-  sendOtp(input: SendOtpBody): Promise<unknown>;
+  sendOtp(input: SendOtpBody, options?: SendOtpOptions): Promise<unknown>;
   verifyOtp(input: VerifyOtpBody, ip?: string, userAgent?: string): Promise<unknown>;
   login(input: LoginBody, ip?: string, userAgent?: string): Promise<unknown>;
   refreshToken(refreshTokenString: string): Promise<unknown>;
@@ -196,13 +207,17 @@ async function buildMe(repo: AuthRepo, db: Executor, userId: string, actor?: Act
     }
   }
 
-  // BR-auth: flat permission codes that docs/rbac.json grants the user's role
+  // BR-auth: flat permission codes the user's roles are granted. BR-265: the EFFECTIVE grant
+  // (an in-app override when one is loaded, else docs/rbac.json), so a removed grant disappears
+  // from the client's permission list exactly when the server starts refusing it.
   const rbac = loadRbac();
-  const permissionsSet = new Set<string>(dbPermissions);
+  const knownRoles = new Set<string>(rbac.rolesByCode.keys());
+  const permissionsSet = new Set<string>(dbPermissions.filter((code) => rbac.byCode.has(code)));
   for (const roleCode of roleCodes) {
+    if (!knownRoles.has(roleCode)) continue;
     for (const perm of rbac.document.permissions) {
-      const grant = perm.grants[roleCode as RoleCode];
-      if (grant && grant !== ScopeLevel.NONE) {
+      const grant = effectiveGrant(perm.code, roleCode as RoleCode);
+      if (grant !== ScopeLevel.NONE) {
         permissionsSet.add(perm.code);
       }
     }
@@ -261,6 +276,8 @@ export function createAuthService(
   repo: AuthRepo = authRepo,
   oauthClient: OAuthProviderClient = oauthProviderClient,
   otp: OtpProvider = otpProvider,
+  findLiveApplicationByMobile: (mobile: string) => Promise<{ id: string } | null> = (mobile) =>
+    farmerApplicationsRepo.findLiveByMobile(pool, mobile),
 ): AuthService {
   return {
     async registerCustomer(input) {
@@ -314,7 +331,18 @@ export function createAuthService(
       };
     },
 
-    async sendOtp(input) {
+    async sendOtp(input, options) {
+      const user = await repo.findUserByMobile(pool, input.mobile);
+
+      if (options?.requireAccountForLogin && input.purpose === 'LOGIN' && user === null) {
+        const liveApp = await findLiveApplicationByMobile(input.mobile);
+        if (liveApp === null) {
+          throw new AppError('NOT_FOUND', {
+            detail: 'There is no TOHFA account for this mobile number.',
+          });
+        }
+      }
+
       const latest = await repo.findLatestOtp(pool, input.mobile, input.purpose);
       const now = Date.now();
 
@@ -341,8 +369,6 @@ export function createAuthService(
 
       const expiresAt = new Date(now + config.OTP_TTL_SECONDS * 1000);
       const resendAvailableAt = new Date(now + config.OTP_RESEND_SECONDS * 1000);
-
-      const user = await repo.findUserByMobile(pool, input.mobile);
 
       const challenge = await repo.createOtpVerification(pool, {
         userId: user?.id,
@@ -432,7 +458,7 @@ export function createAuthService(
 
       if (user === null) {
         if (linkedIdentity === null) {
-          const liveApp = await farmerApplicationsRepo.findLiveByMobile(pool, challenge.mobile);
+          const liveApp = await findLiveApplicationByMobile(challenge.mobile);
           return {
             verified: true,
             mobile: challenge.mobile,

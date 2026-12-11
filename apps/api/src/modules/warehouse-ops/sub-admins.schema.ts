@@ -1,13 +1,16 @@
 /**
  * BR-81: Sub Warehouse Admin staffing. Must match docs/openapi.yaml (`/admin/sub-warehouse-admins`).
  *
- * The create body deliberately has no role, email, password, status, admin code or standby flag:
+ * The create body deliberately has no role, password, status, admin code or standby flag:
  * this endpoint can only ever create a SUB_WH_ADMIN (BR-28), bound to exactly ONE warehouse (BR-25);
  * the account starts ACTIVE with NO password and sets one through the existing forgot-password flow.
  * `warehouseId` is optional in the schema on purpose: the service answers a missing one with the
  * domain error `WAREHOUSE_REQUIRED` that BR-25a names, not a generic validation failure.
+ * The BR-253 login details (email, alternate mobile, ID proof type and number (only its last 4 is
+ * kept), emergency contact number) are optional and nullable, as on POST /admin/accounts.
  */
 import { z } from 'zod';
+import { adminLoginDetailsFields, adminLoginDetailsResponseFields } from '../admin-accounts/admin-login-details.js';
 
 /** E.164, the same pattern as every other mobile field in the API. */
 const mobile = z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'Must be a valid E.164 mobile number (+91...)');
@@ -17,6 +20,7 @@ export const createSubAdminBody = z
     fullName: z.string().trim().min(1).max(120),
     mobile,
     warehouseId: z.string().uuid('warehouseId must be a UUID').nullable().optional(),
+    ...adminLoginDetailsFields,
   })
   .strict();
 export type CreateSubAdminBody = z.infer<typeof createSubAdminBody>;
@@ -43,7 +47,8 @@ export const subAdminResponse = z.object({
 });
 export type SubAdmin = z.infer<typeof subAdminResponse>;
 
-export const createdSubAdminResponse = subAdminResponse.extend({ adminCode: z.string() });
+/** The POST answer: the row, its generated admin code and the BR-253 login details as stored. */
+export const createdSubAdminResponse = subAdminResponse.extend({ adminCode: z.string(), ...adminLoginDetailsResponseFields });
 export type CreatedSubAdmin = z.infer<typeof createdSubAdminResponse>;
 
 export const listSubAdminsResponse = z.object({

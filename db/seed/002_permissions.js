@@ -5,7 +5,10 @@
 // docs/rbac.json is the single source of truth for authorization. This script
 // projects it into the database so the permission list is never written twice.
 // Nobody hand-edits these two tables; if the DB and the file disagree, the file
-// wins.
+// wins — EXCEPT for a role_permissions row marked `is_override` (BR-265,
+// migration 0229): a grant a Super Admin changed in-app. Such a row is never
+// overwritten here and is reported, not counted, by --check. An UNMARKED row
+// that disagrees with rbac.json is still drift and is still repaired.
 //
 //   node db/seed/002_permissions.js              # apply (idempotent)
 //   node db/seed/002_permissions.js --check      # CI: exit 1 on drift
@@ -109,12 +112,26 @@ function buildDesired(rbac) {
 // -----------------------------------------------------------------------------
 // Read current state
 // -----------------------------------------------------------------------------
-async function readActual(client) {
+/** BR-265: true once migration 0229 has added role_permissions.is_override. */
+async function hasOverrideColumn(client) {
+  const result = await client.query(`
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns
+       WHERE table_schema = current_schema()
+         AND table_name = 'role_permissions'
+         AND column_name = 'is_override'
+    ) AS present
+  `);
+  return result.rows[0]?.present === true;
+}
+
+async function readActual(client, withOverrides) {
   const perms = await client.query(
     'SELECT code, module, description, predicate FROM permissions',
   );
   const rps = await client.query(`
-    SELECT r.code AS role_code, p.code AS perm_code, rp.scope, rp.predicate
+    SELECT r.code AS role_code, p.code AS perm_code, rp.scope, rp.predicate,
+           ${withOverrides ? 'rp.is_override' : 'false'} AS is_override
     FROM role_permissions rp
     JOIN roles r       ON r.id = rp.role_id
     JOIN permissions p ON p.id = rp.permission_id
@@ -134,6 +151,7 @@ async function readActual(client) {
         permCode: r.perm_code,
         scope: r.scope,
         predicate: r.predicate,
+        isOverride: r.is_override === true,
       },
     ]),
   );
@@ -150,6 +168,8 @@ function diff(desired, actual) {
   const grantAdds = [];
   const grantUpdates = [];
   const grantDeletes = [];
+  /** BR-265: marked in-app overrides that differ from rbac.json. Intended; never "fixed". */
+  const grantOverrides = [];
 
   for (const [code, want] of desired.permissions) {
     const have = actual.permissions.get(code);
@@ -175,14 +195,15 @@ function diff(desired, actual) {
       have.scope !== want.scope ||
       (have.predicate ?? null) !== (want.predicate ?? null)
     ) {
-      grantUpdates.push(key);
+      if (have.isOverride) grantOverrides.push(key);
+      else grantUpdates.push(key);
     }
   }
   for (const key of actual.grants.keys()) {
     if (!desired.grants.has(key)) grantDeletes.push(key);
   }
 
-  return { permAdds, permUpdates, permDeletes, grantAdds, grantUpdates, grantDeletes };
+  return { permAdds, permUpdates, permDeletes, grantAdds, grantUpdates, grantDeletes, grantOverrides };
 }
 
 const label = (key) => key.split(SEP).reverse().join(' / ');
@@ -190,7 +211,7 @@ const label = (key) => key.split(SEP).reverse().join(' / ');
 // -----------------------------------------------------------------------------
 // Apply
 // -----------------------------------------------------------------------------
-async function apply(client, desired) {
+async function apply(client, desired, withOverrides) {
   const codes = [...desired.permissions.keys()];
   const modules = codes.map((c) => desired.permissions.get(c).module);
   const descriptions = codes.map((c) => desired.permissions.get(c).description);
@@ -232,6 +253,7 @@ async function apply(client, desired) {
       scope      = EXCLUDED.scope,
       predicate  = EXCLUDED.predicate,
       updated_at = now()
+    ${withOverrides ? 'WHERE NOT role_permissions.is_override' : ''}
     `,
     [
       gvals.map((g) => g.roleCode),
@@ -302,8 +324,16 @@ async function main() {
       process.exit(2);
     }
 
-    const actual = await readActual(client);
+    const withOverrides = await hasOverrideColumn(client);
+    const actual = await readActual(client, withOverrides);
     const d = diff(desired, actual);
+    const printOverrides = (log) => {
+      for (const k of d.grantOverrides) {
+        const have = actual.grants.get(k);
+        const want = desired.grants.get(k);
+        log(`  = override (BR-265, intended) ${label(k)}: rbac.json ${want.scope} -> db ${have.scope}`);
+      }
+    };
     const drifted =
       d.permAdds.length +
       d.permUpdates.length +
@@ -315,8 +345,10 @@ async function main() {
     if (CHECK_ONLY) {
       if (drifted === 0) {
         console.log(
-          `rbac: in sync — ${desired.permissions.size} permissions, ${desired.grants.size} grants.`,
+          `rbac: in sync — ${desired.permissions.size} permissions, ${desired.grants.size} grants` +
+            ` (${d.grantOverrides.length} in-app override(s), BR-265).`,
         );
+        printOverrides(console.log);
         process.exit(0);
       }
       console.error(`rbac DRIFT: the database does not match docs/rbac.json (${drifted} difference(s)).`);
@@ -330,6 +362,7 @@ async function main() {
         console.error(`  ~ grant             ${label(k)}: ${have.scope} -> ${want.scope}`);
       }
       for (const k of d.grantDeletes) console.error(`  - grant             ${label(k)} (not in rbac.json)`);
+      printOverrides(console.error);
       console.error('\nRun `node db/seed/002_permissions.js` to reconcile.');
       process.exit(1);
     }
@@ -344,13 +377,14 @@ async function main() {
     }
 
     await client.query('BEGIN');
-    const result = await apply(client, desired);
+    const result = await apply(client, desired, withOverrides);
     await client.query('COMMIT');
 
     console.log(
       `rbac synced from docs/rbac.json v${rbac.version ?? '?'}: ` +
         `${result.permissions} permissions, ${result.grants} grants ` +
-        `(removed ${result.deletedPermissions} permission(s), ${result.deletedGrants} stale grant(s)).`,
+        `(removed ${result.deletedPermissions} permission(s), ${result.deletedGrants} stale grant(s); ` +
+        `kept ${d.grantOverrides.length} in-app override(s), BR-265).`,
     );
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

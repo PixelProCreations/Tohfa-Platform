@@ -1,76 +1,102 @@
 /**
- * Admin warehouse market open/close control API (D13):
- * - GET /v1/admin/warehouses/:id/market-status
- * - POST /v1/admin/warehouses/:id/market-status
- * - GET /v1/admin/warehouses/:id/market-schedules
- * - POST /v1/admin/warehouses/:id/market-schedules
- * - PATCH /v1/admin/warehouses/:id/market-schedules/:scheduleId
+ * Admin warehouse market open/close control API (BR-252; docs/openapi.yaml
+ * /admin/warehouses/{id}/market-status and /market-schedules, gated by
+ * market.schedule.manage — Super Admin and TOHFA Admin only):
+ * - GET    /v1/admin/warehouses/:id/market-status
+ * - POST   /v1/admin/warehouses/:id/market-status
+ * - GET    /v1/admin/warehouses/:id/market-schedules
+ * - POST   /v1/admin/warehouses/:id/market-schedules
+ * - PATCH  /v1/admin/warehouses/:id/market-schedules/:scheduleId
  * - DELETE /v1/admin/warehouses/:id/market-schedules/:scheduleId
+ *
+ * `isMarketOpen` on the status is the EFFECTIVE state (manual flag plus any
+ * schedule that is due), the same state the customer card and checkout see.
+ * Schedule dates/times are IST wall-clock ('YYYY-MM-DD', 'HH:MM' 24h); the
+ * server compares them in UTC.
  */
 import { adminDelete, adminGet, adminPatch, adminPost } from './http';
 
 export type MarketRepeatRule = 'ONE_TIME' | 'DAILY' | 'WEEKLY' | 'MONTHLY' | 'CUSTOM';
-export type MarketAction = 'OPEN' | 'CLOSE';
+export type MarketMode = 'OPEN' | 'CLOSE';
 
 export interface MarketStatusDto {
   warehouseId: string;
   isMarketOpen: boolean;
-  updatedAt?: string;
+  marketOpenTime: string | null;
+  marketCloseTime: string | null;
+  reason: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+  /** UTC ISO instant of the next scheduled change, or null. */
+  nextChangeAt: string | null;
+  nextChangeAction: MarketMode | null;
 }
 
 export interface MarketScheduleDto {
   id: string;
   warehouseId: string;
-  action: MarketAction;
+  mode: MarketMode;
+  /** IST calendar date, 'YYYY-MM-DD'. */
   scheduleDate: string;
+  /** IST wall-clock time, 'HH:MM' 24h. */
   scheduleTime: string;
   repeatRule: MarketRepeatRule;
   isActive: boolean;
-  reason?: string | null;
+  notes: string | null;
+  createdBy: string | null;
   createdAt: string;
+  updatedAt: string;
 }
 
 export interface SetMarketStatusBody {
-  isOpen: boolean;
+  isMarketOpen: boolean;
+  /** Required (trimmed 3..500 chars) when closing; optional when opening. */
   reason?: string;
 }
 
 export interface CreateMarketScheduleBody {
-  action: MarketAction;
+  mode: MarketMode;
   scheduleDate: string;
   scheduleTime: string;
-  repeatRule: MarketRepeatRule;
-  reason?: string;
+  repeatRule?: MarketRepeatRule;
+  isActive?: boolean;
+  notes?: string;
 }
 
 export interface UpdateMarketScheduleBody {
+  mode?: MarketMode;
   scheduleDate?: string;
   scheduleTime?: string;
   repeatRule?: MarketRepeatRule;
   isActive?: boolean;
-  reason?: string;
+  notes?: string | null;
 }
 
+const base = (warehouseId: string) => `/v1/admin/warehouses/${encodeURIComponent(warehouseId)}`;
+
 export function getMarketStatus(warehouseId: string, signal?: AbortSignal) {
-  return adminGet<MarketStatusDto>(`/v1/admin/warehouses/${warehouseId}/market-status`, undefined, signal);
+  return adminGet<MarketStatusDto>(`${base(warehouseId)}/market-status`, undefined, signal);
 }
 
 export function setMarketStatus(warehouseId: string, body: SetMarketStatusBody) {
-  return adminPost<MarketStatusDto>(`/v1/admin/warehouses/${warehouseId}/market-status`, body);
+  return adminPost<MarketStatusDto>(`${base(warehouseId)}/market-status`, body);
 }
 
 export function listMarketSchedules(warehouseId: string, signal?: AbortSignal) {
-  return adminGet<{ items: MarketScheduleDto[] }>(`/v1/admin/warehouses/${warehouseId}/market-schedules`, undefined, signal);
+  return adminGet<{ items: MarketScheduleDto[] }>(`${base(warehouseId)}/market-schedules`, undefined, signal);
 }
 
 export function createMarketSchedule(warehouseId: string, body: CreateMarketScheduleBody) {
-  return adminPost<MarketScheduleDto>(`/v1/admin/warehouses/${warehouseId}/market-schedules`, body);
+  return adminPost<MarketScheduleDto>(`${base(warehouseId)}/market-schedules`, body);
 }
 
 export function updateMarketSchedule(warehouseId: string, scheduleId: string, body: UpdateMarketScheduleBody) {
-  return adminPatch<MarketScheduleDto>(`/v1/admin/warehouses/${warehouseId}/market-schedules/${scheduleId}`, body);
+  return adminPatch<MarketScheduleDto>(
+    `${base(warehouseId)}/market-schedules/${encodeURIComponent(scheduleId)}`,
+    body,
+  );
 }
 
 export function deleteMarketSchedule(warehouseId: string, scheduleId: string) {
-  return adminDelete(`/v1/admin/warehouses/${warehouseId}/market-schedules/${scheduleId}`);
+  return adminDelete(`${base(warehouseId)}/market-schedules/${encodeURIComponent(scheduleId)}`);
 }

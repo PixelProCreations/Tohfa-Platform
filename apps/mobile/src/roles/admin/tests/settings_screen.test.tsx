@@ -37,6 +37,8 @@ vi.mock('../screens/warehouse/profile-settings/SessionSecurityScreen', () => ({ 
 vi.mock('../screens/warehouse/profile-settings/HelpSupportScreen', () => ({ HelpSupportScreen: () => null }));
 vi.mock('../screens/warehouse/profile-settings/AboutScreen', () => ({ AboutScreen: () => null }));
 vi.mock('../screens/warehouse/profile-settings/NotificationSettingsScreen', () => ({ NotificationSettingsScreen: () => null }));
+// The 'profile' view's screen has its own guards (admin_profile_wiring.test.ts); stubbed like the other sub-screens.
+vi.mock('../screens/dashboard/AdminProfileScreen', () => ({ AdminProfileScreen: () => null }));
 vi.mock('../screens/warehouse/wallet-cashtopup/WalletParts', () => ({
   WalletScreen: ({ children }: { children: React.ReactNode }) => React.createElement('View', null, children),
   WalletButton: (p: { label: string; onPress?: () => void; disabled?: boolean }) =>
@@ -112,9 +114,9 @@ describe('TohfaAdminSettingsScreen hub', () => {
     expect(JSON.stringify(tree.toJSON())).toContain(en['settings.row.profile']);
   });
 
-  it('shows Profile row even when onNavigateProfile is not provided (toast on press)', async () => {
+  it('shows Profile row even when onNavigateProfile is not provided (opens the built-in profile view)', async () => {
     // The owner rule is: every design element must be visible. The Profile row is always
-    // rendered; pressing it without a callback shows a "Not available yet" alert.
+    // rendered; without a host callback it opens the shared AdminProfileScreen (GET /auth/me).
     const tree = await mount(allowAll);
     expect(JSON.stringify(tree.toJSON())).toContain(en['settings.row.profile']);
   });

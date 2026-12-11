@@ -23,7 +23,12 @@ import { rejectNulBytes } from './http/rejectNulBytes.js';
 import { logger, newTraceId, runWithContext } from './logger.js';
 import { healthRouter } from './modules/health/health.routes.js';
 import { warehousesRouter } from './modules/warehouses/warehouses.routes.js';
-import { adminWarehouseMarketRouter, warehouseMarketPublicRouter } from './modules/warehouses/market-control.js';
+import {
+  adminWarehouseMarketRouter,
+  customerMarketRouter,
+  farmerMarketRouter,
+  warehouseMarketPublicRouter,
+} from './modules/warehouses/market-control.js';
 import { subAdminsRouter, warehouseOpsRouter } from './modules/warehouse-ops/routes.js';
 import { warehouseTransfersRouter } from './modules/warehouse-transfers/warehouse-transfers.routes.js';
 import { stockAdjustmentsRouter } from './modules/stock-adjustments/stock-adjustments.routes.js';
@@ -200,6 +205,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/warehouses', router: warehousesRouter },
   { prefix: '/v1/admin/warehouses', router: warehousesRouter },
   { prefix: '/v1/admin/warehouses', router: adminWarehouseMarketRouter },
+  { prefix: '/v1/market', router: customerMarketRouter },
   { prefix: '/v1/warehouses', router: warehouseOpsRouter },
   { prefix: '/v1/admin/sub-warehouse-admins', router: subAdminsRouter },
   { prefix: '/v1/warehouse-transfers', router: warehouseTransfersRouter },
@@ -296,6 +302,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/audits', router: adminAuditsRouter },
   { prefix: '/v1/farmers/me/audits', router: farmerAuditsRouter },
   { prefix: '/v1/farmers/me/weather', router: weatherFarmerRouter },
+  { prefix: '/v1/farmers/me/market-status', router: farmerMarketRouter },
   { prefix: '/v1/admin/weather', router: weatherAdminRouter },
   { prefix: '/v1/farmers/me/diary', router: farmDiaryRouter },
   { prefix: '/v1/admin/diary', router: adminDiaryTaxonomyRouter },

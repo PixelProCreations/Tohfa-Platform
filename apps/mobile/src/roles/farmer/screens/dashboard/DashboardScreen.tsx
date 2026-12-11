@@ -44,6 +44,7 @@ import {
   counterOfferAlert,
   cropCardView,
   DASHBOARD_CROP_PREVIEW_LIMIT,
+  marketStatusCard,
   selectCropPreview,
   selectNextAudit,
   soonestPendingCounterOffers,
@@ -54,6 +55,8 @@ import {
   type CropCardView,
   type WidgetState,
 } from './dashboardWidgets';
+import { marketCardText } from './marketStatusText';
+import { useMarketStatus } from './useMarketStatus';
 
 /** Audits fetched for the mini-card: one page, soonest first (BR-03a allows one per quarter). */
 /** SPEC GAP: the dashboard search filters on-device (no API schema); a generic ceiling on the query length. */
@@ -530,6 +533,8 @@ export function DashboardScreen({
   // its widget, never the dashboard. Pull-to-refresh bumps `widgetReloadKey`
   // to re-run them; the AbortController drops a superseded or unmounted load.
   const [widgetReloadKey, setWidgetReloadKey] = useState<number>(0);
+  // BR-252: market open/closed card; its own fetch, poll and flip timer (useMarketStatus).
+  const market = useMarketStatus(widgetReloadKey);
   const [auditState, setAuditState] = useState<WidgetState<FarmerAuditSummary | null>>({ kind: 'loading' });
   const [certState, setCertState] = useState<WidgetState<Certification[]>>({ kind: 'loading' });
   const [cropsState, setCropsState] = useState<WidgetState<ActiveFarmCropsResult>>({ kind: 'loading' });
@@ -700,6 +705,10 @@ export function DashboardScreen({
   // Null when nothing is respondable: the alert card is then not rendered at all.
   const urgentCounterOffer = counterOfferAlert(counterOfferListings, nowMs);
 
+  // BR-252: null while loading, on error, or when open with nothing scheduled.
+  const marketModel = marketStatusCard(market.state.kind === 'ready' ? market.state.data : null, market.nowMs);
+  const marketText = marketModel === null ? null : marketCardText(marketModel);
+
   return (
     <SafeAreaView style={styles.screen}>
       <ScrollView
@@ -811,6 +820,34 @@ export function DashboardScreen({
         <View style={styles.mainContent}>
           {/* Animated Google-style Day/Night Weather Card */}
           <FarmerHomeWeatherCard weather={weather} onNavigateToWeather={onNavigateToWeather} />
+
+          {/* BR-252: market closed / scheduled close, set by the Super Admin's Market Control. */}
+          {marketModel !== null && marketText !== null ? (
+            <View
+              style={[styles.alertCard, marketModel.kind === 'CLOSED' ? { backgroundColor: P.palePinkBg } : null]}
+              accessible
+              accessibilityRole={marketModel.kind === 'CLOSED' ? 'alert' : 'summary'}
+              accessibilityLabel={marketText.accessibilityLabel}
+              accessibilityLiveRegion={marketModel.kind === 'CLOSED' ? 'assertive' : 'polite'}
+              testID="farmer-dashboard-market-status"
+            >
+              <Icon
+                name={marketModel.kind === 'CLOSED' ? 'storefront' : 'schedule'}
+                size={24}
+                color={marketModel.kind === 'CLOSED' ? colors.danger : P.orange900}
+              />
+              <View style={styles.alertContent}>
+                <Text style={[styles.alertTitle, marketModel.kind === 'CLOSED' ? { color: colors.danger } : null]}>
+                  {marketText.title}
+                </Text>
+                {marketText.lines.map((line) => (
+                  <Text key={line} style={styles.alertMessage}>
+                    {line}
+                  </Text>
+                ))}
+              </View>
+            </View>
+          ) : null}
 
           {/* BR-01/BR-02: certificate banner. The blocked state comes from
               evalMarketBlock, which shares summarizeCertifications with the

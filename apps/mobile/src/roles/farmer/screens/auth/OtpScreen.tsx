@@ -203,7 +203,7 @@ export const OtpScreen: React.FC<OtpScreenProps> = ({
     setErrorMsg(null);
 
     try {
-      const res = await requestOtp({ mobile, purpose });
+      const res = await requestOtp({ mobile, purpose: linkToken ? 'REGISTRATION' : purpose });
       if (res.challengeId) {
         setActiveChallengeId(res.challengeId);
       }

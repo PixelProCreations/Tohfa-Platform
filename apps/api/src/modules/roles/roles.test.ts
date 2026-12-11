@@ -28,10 +28,14 @@ const ROLES: RoleRow[] = [
   { code: 'SUB_WH_ADMIN', name: 'Sub Warehouse Admin', level: 4, scopeDimension: 'warehouse_id', summary: null },
 ];
 const GRANTS: GrantRow[] = [
-  { roleCode: 'SUPER_ADMIN', code: 'a.one', module: 'M', description: 'A one', scope: 'all', predicate: null },
-  { roleCode: 'SUPER_ADMIN', code: 'b.two', module: 'M', description: 'B two', scope: 'all', predicate: null },
-  { roleCode: 'SUB_WH_ADMIN', code: 'a.one', module: 'M', description: 'A one', scope: 'own', predicate: null },
+  { roleCode: 'SUPER_ADMIN', code: 'a.one', module: 'M', description: 'A one', scope: 'all', predicate: null, isOverride: false },
+  { roleCode: 'SUPER_ADMIN', code: 'b.two', module: 'M', description: 'B two', scope: 'all', predicate: null, isOverride: false },
+  { roleCode: 'SUB_WH_ADMIN', code: 'a.one', module: 'M', description: 'A one', scope: 'own', predicate: null, isOverride: false },
 ];
+
+const unused = (): never => {
+  throw new Error('not used by the read tests');
+};
 
 function fakeRepo(): { repo: RolesRepo; calls: Array<string | undefined> } {
   const calls: Array<string | undefined> = [];
@@ -43,6 +47,14 @@ function fakeRepo(): { repo: RolesRepo; calls: Array<string | undefined> } {
     async listGrants(_db, code) {
       return GRANTS.filter((g) => code === undefined || g.roleCode === code);
     },
+    // BR-265 write-side methods: the read tests never reach them.
+    async listOverrides() {
+      return [];
+    },
+    lockRole: unused,
+    listRoleGrantState: unused,
+    writeGrant: unused,
+    bumpOverrideVersion: unused,
   };
   return { repo, calls };
 }
@@ -66,7 +78,11 @@ describe('roles service (BR-109)', () => {
     for (const item of result.items) expect(roleDefinition.parse(item)).toEqual(item);
     expect(result.items[0]).toMatchObject({ level: 1, scopeDimension: null, summary: 'Full system.' });
     expect(result.items[0]!.permissions.map((p) => p.code)).toEqual(['a.one', 'b.two']);
-    expect(result.items[1]!.permissions).toEqual([{ code: 'a.one', module: 'M', description: 'A one', scope: 'own', predicate: null }]);
+    // a.one is not an rbac.json code, so its default is reported as `none` (BR-265 fields).
+    expect(result.items[1]!.permissions).toEqual([
+      { code: 'a.one', module: 'M', description: 'A one', scope: 'own', predicate: null, isOverride: false, defaultScope: 'none' },
+    ]);
+    expect(result.items.map((r) => r.editable)).toEqual([false, true]);
   });
 
   it('BR-109a: one role by code carries the same shape as in the list', async () => {
@@ -79,7 +95,9 @@ describe('roles service (BR-109)', () => {
       level: 4,
       scopeDimension: 'warehouse_id',
       summary: null,
-      permissions: [{ code: 'a.one', module: 'M', description: 'A one', scope: 'own', predicate: null }],
+      permissions: [{ code: 'a.one', module: 'M', description: 'A one', scope: 'own', predicate: null, isOverride: false, defaultScope: 'none' }],
+      editable: true,
+      overrides: [],
     });
   });
 
@@ -103,14 +121,16 @@ describe('roles router (BR-109c)', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it('BR-109c: the router registers GET routes only', () => {
+  it('BR-109c: the router registers the two GET routes, plus only the BR-265 grant-editing writes', () => {
     const routes = rolesRouter.stack
       .filter((layer) => layer.route !== undefined)
       .flatMap((layer) => {
         const route = layer.route as unknown as { path: string; methods: Record<string, boolean> };
         return Object.keys(route.methods).map((m) => `${m} ${route.path}`);
       });
-    expect(new Set(routes)).toEqual(new Set(['get /', 'get /:code']));
+    expect(new Set(routes)).toEqual(
+      new Set(['get /', 'get /:code', 'put /:code/permissions', 'delete /:code/permissions/overrides']),
+    );
   });
 
   it('BR-109c: both routes are 401 without a token', async () => {
@@ -158,11 +178,18 @@ describeIfDatabase('roles (PostgreSQL, rolled back)', () => {
       for (const role of result.items) {
         expect(roleDefinition.parse(role)).toEqual(role);
         expect(role.level).toBe(rbac.rolesByCode.get(role.code as RoleCode)!.level);
+        // BR-265: rbac.json overlaid by the role's marked in-app overrides (intended state).
+        const overridden = new Map(role.overrides.map((o) => [o.permissionCode, o.scope]));
         const expected = rbac.document.permissions
-          .filter((p) => (p.grants[role.code as RoleCode] ?? 'none') !== 'none')
-          .map((p) => `${p.code}:${p.grants[role.code as RoleCode]}`)
+          .map((p) => [p.code, overridden.get(p.code) ?? p.grants[role.code as RoleCode] ?? 'none'] as const)
+          .filter(([, level]) => level !== 'none')
+          .map(([code, level]) => `${code}:${level}`)
           .sort();
         expect(role.permissions.map((p) => `${p.code}:${p.scope}`).sort(), role.code).toEqual(expected);
+        for (const grant of role.permissions) {
+          expect(grant.defaultScope).toBe(rbac.grantFor(grant.code, role.code as RoleCode));
+          expect(grant.isOverride).toBe(overridden.has(grant.code));
+        }
       }
       const ta = result.items.find((r) => r.code === 'TOHFA_ADMIN')!;
       expect(ta.permissions.find((p) => p.code === 'admin.account.disable')).toMatchObject({ scope: 'conditional', predicate: 'LOWER_ROLES_ONLY' });

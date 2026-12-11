@@ -10,6 +10,7 @@ import { anActor, describeIfDatabase, IDS } from '../../test/factories.js';
 import { ensureStandardUsers, requireDatabaseTables } from '../../test/dbFixtures.js';
 import { createUploadsService } from './uploads.service.js';
 import type { CreateUploadParams, UploadsRepo } from './uploads.repo.js';
+import { signUploadBody, storageKeyPrefixFor, uploadPurposeOfStorageKey } from './uploads.schema.js';
 
 function mockUploadsRepo(): UploadsRepo {
   return {
@@ -145,6 +146,26 @@ describe('Uploads Module & BR-16 Privacy Test Contract', () => {
           sizeBytes: 1000,
         }),
       ).rejects.toThrow(expect.objectContaining({ status: 422 }));
+    });
+  });
+
+  describe('BR-264: staff photo and staff document uploads', () => {
+    it('BR-264a: STAFF_PHOTO and STAFF_DOCUMENT are signable, recorded PRIVATE against the signing admin, and their key prefix reads back as the purpose', async () => {
+      for (const [purpose, contentType] of [
+        ['STAFF_PHOTO', 'image/jpeg'],
+        ['STAFF_DOCUMENT', 'application/pdf'],
+        ['STAFF_DOCUMENT', 'image/png'],
+      ] as const) {
+        expect(signUploadBody.safeParse({ purpose, contentType, sizeBytes: 1000 }).success, purpose).toBe(true);
+        const storage = new InMemoryBlobStorage();
+        const { repo, calls } = recordingUploadsRepo();
+        const service = createUploadsService(storage, repo);
+        const target = await service.signUpload(anActor({ userId: IDS.userSuperAdmin }), { purpose, contentType, sizeBytes: 1000 });
+        expect(calls[0]!.isPublic, purpose).toBe(false);
+        expect(calls[0]!.uploadedBy, purpose).toBe(IDS.userSuperAdmin);
+        expect(target.storageKey.startsWith(storageKeyPrefixFor(purpose)), purpose).toBe(true);
+        expect(uploadPurposeOfStorageKey(target.storageKey), purpose).toBe(purpose);
+      }
     });
   });
 

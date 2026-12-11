@@ -80,7 +80,10 @@ export interface AdminAccountsRepo {
 
   /** List admin accounts with keyset pagination and filtering. */
   listAdminAccounts(db: Executor, query: ListAdminAccountsQuery): Promise<ListAdminAccountsResponse>;
-  /** Fetch a single live ADMIN user's safe detail without credentials or mobile. */
+  /**
+   * Fetch a single live ADMIN user's detail without credentials or the login mobile. Carries the
+   * BR-253 login details (email, alternate mobile, ID proof type and the last 4 of its number, emergency number).
+   */
   getAdminAccountById(db: Executor, userId: string): Promise<AdminAccountDetail | null>;
 }
 
@@ -392,12 +395,20 @@ export const adminAccountsRepo: AdminAccountsRepo = {
       disabledAt: Date | null;
       disabledBy: string | null;
       disabledReason: string | null;
+      altMobile: string | null;
+      idProofType: AdminAccountDetail['idProofType'];
+      idProofNumberLast4: string | null;
+      emergencyContactPhone: string | null;
     }>(
       `SELECT
          u.id,
          u.full_name AS "fullName",
          u.email,
          ap.admin_code AS "adminCode",
+         ap.alt_mobile AS "altMobile",
+         ap.id_proof_type AS "idProofType",
+         ap.id_proof_number_last4 AS "idProofNumberLast4",
+         ap.emergency_contact_phone AS "emergencyContactPhone",
          u.status,
          COALESCE(
            (SELECT r.code
@@ -462,6 +473,10 @@ export const adminAccountsRepo: AdminAccountsRepo = {
       disabledAt: row.disabledAt === null ? null : row.disabledAt.toISOString(),
       disabledBy: row.disabledBy,
       disabledReason: row.disabledReason,
+      altMobile: row.altMobile,
+      idProofType: row.idProofType,
+      idProofNumberLast4: row.idProofNumberLast4,
+      emergencyContactPhone: row.emergencyContactPhone,
     };
   },
 };

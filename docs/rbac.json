@@ -1606,6 +1606,21 @@
       "source": "SA-M2-S02 / SA-M2-S03 Market Control"
     },
     {
+      "code": "farmer.market_status.view_own",
+      "module": "Market & Pricing",
+      "description": "Read whether the market of the farmer's own zone warehouse is open and when that next changes (BR-252). Allow-listed fields only: isOpen, nextChangeAt, nextChangeAction, messageKey; never the admin's reason, a warehouse id or an actor.",
+      "grants": {
+        "SUPER_ADMIN": "none",
+        "TOHFA_ADMIN": "none",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "own",
+        "CUSTOMER": "none"
+      },
+      "source": "spec gap — owner request 2026-12-08 (market status card moved from the customer Home to the farmer dashboard), BR-252 amendment; awaiting owner sign-off"
+    },
+    {
       "code": "listing.create_own",
       "module": "Market & Pricing",
       "description": "Create a produce listing (grade 1/2/3/reject) at or below the ceiling.",
