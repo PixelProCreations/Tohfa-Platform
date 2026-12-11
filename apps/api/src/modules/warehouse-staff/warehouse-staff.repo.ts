@@ -23,6 +23,9 @@ import type {
   StaffDocumentType,
   StaffEmergencyContactBody,
   StaffEmergencyContactResponse,
+  StaffAttachmentDocType,
+  StaffDetailResponse,
+  StaffProfileField,
 } from './warehouse-staff.schema.js';
 
 // ---------------------------------------------------------------------------
@@ -41,21 +44,75 @@ export interface StaffRecord {
   updatedAt: string | null;
 }
 
-export interface NewStaffInput {
+/** BR-252 scalars, every one nullable. */
+export type StaffProfile = Pick<StaffDetailResponse, StaffProfileField>;
+
+/** BR-264: one uploaded file of a staff record, with its storage KEY (the service signs it; never answered). */
+export interface StaffAttachmentRecord {
+  id: string;
+  docType: StaffAttachmentDocType;
+  mimeType: string;
+  storageKey: string;
+  createdAt: string;
+}
+
+/**
+ * The detail read as stored: the photo and the documents as storage KEYS. The service turns them
+ * into short-lived signed URLs (BR-264), so a key never reaches a response.
+ */
+export type StaffDetailRecord = Omit<StaffDetailResponse, 'photoUrl' | 'documents'> & {
+  photoKey: string | null;
+  attachments: StaffAttachmentRecord[];
+};
+
+export interface NewStaffInput extends StaffProfile {
   warehouseId: string;
   fullName: string;
   designation: string;
   phone: string | null;
   joinedOn: string;
   status: StaffStatus;
+  /** BR-263: the last 4 characters only; the repo never receives the full number. */
+  idProofNumberLast4: string | null;
+  /** BR-264: the storage key of the sanitised STAFF_PHOTO upload. */
+  photoKey: string | null;
 }
 
-export interface StaffPatch {
+export interface StaffPatch extends Partial<StaffProfile> {
   fullName?: string;
   designation?: string;
   phone?: string | null;
   joinedOn?: string;
   status?: StaffStatus;
+  idProofNumberLast4?: string | null;
+  photoKey?: string | null;
+}
+
+/** BR-264: a STAFF_DOCUMENT upload attached to a staff record. */
+export interface NewStaffAttachment {
+  docType: StaffAttachmentDocType;
+  uploadId: string;
+  /** The type sniffed from the bytes (after re-encoding for an image), never the client's claim. */
+  mimeType: string;
+  uploadedBy: string;
+}
+
+/** Create-time bank account: the repo never receives the full account number (BR-252). */
+export interface NewStaffBankAccount {
+  accountHolderName: string;
+  bankName: string;
+  accountNumberLast4: string;
+  ifsc: string;
+  branchName: string;
+  accountType: 'SAVINGS' | 'CURRENT';
+}
+
+export interface NewStaffEmergencyContact {
+  name: string;
+  relationship: string;
+  mobile: string;
+  altMobile: string | null;
+  address: string | null;
 }
 
 export interface StaffFilters {
@@ -202,6 +259,44 @@ interface AttendanceRow {
 const STAFF_COLUMNS = `s.id, s.staff_code, s.warehouse_id, s.full_name, s.designation, s.phone,
        to_char(s.joined_on, 'YYYY-MM-DD') AS joined_on, s.status, s.created_at, s.updated_at`;
 
+/**
+ * BR-252 field -> column. The single map used by insert, update and the detail read, so a field
+ * cannot be written under one name and read under another. `date` columns are cast on the way in
+ * and read back as YYYY-MM-DD text (never a JS Date, which would shift with the server time zone).
+ */
+const PROFILE_COLUMNS: Record<StaffProfileField, { column: string; date?: true }> = {
+  dateOfBirth: { column: 'date_of_birth', date: true },
+  gender: { column: 'gender' },
+  maritalStatus: { column: 'marital_status' },
+  guardianName: { column: 'guardian_name' },
+  nationality: { column: 'nationality' },
+  preferredLanguage: { column: 'preferred_language' },
+  bloodGroup: { column: 'blood_group' },
+  altPhone: { column: 'alt_phone' },
+  email: { column: 'email' },
+  addressLine: { column: 'address_line' },
+  state: { column: 'state' },
+  district: { column: 'district' },
+  city: { column: 'city' },
+  pinCode: { column: 'pin_code' },
+  idProofType: { column: 'id_proof_type' },
+  idProofName: { column: 'id_proof_name' },
+  employeeId: { column: 'employee_id' },
+  employmentType: { column: 'employment_type' },
+  department: { column: 'department' },
+};
+const PROFILE_FIELDS = Object.keys(PROFILE_COLUMNS) as StaffProfileField[];
+
+/** Placeholder for one profile value: `$n::date` for a date column. */
+const profileParam = (field: StaffProfileField, placeholder: string): string =>
+  PROFILE_COLUMNS[field].date === true ? `${placeholder}::date` : placeholder;
+
+/** Selects every profile column aliased to its camelCase field name. */
+const PROFILE_SELECT = PROFILE_FIELDS.map((field) => {
+  const { column, date } = PROFILE_COLUMNS[field];
+  return date === true ? `to_char(s.${column}, 'YYYY-MM-DD') AS "${field}"` : `s.${column} AS "${field}"`;
+}).join(',\n       ');
+
 const ATTENDANCE_SELECT = `
   SELECT a.id, a.staff_id, s.staff_code, s.full_name AS staff_name, s.designation, a.warehouse_id,
          to_char(a.work_date, 'YYYY-MM-DD') AS work_date, a.status, a.check_in, a.check_out, a.note,
@@ -290,6 +385,12 @@ function attendanceWhere(scope: ResolvedScope, filters: AttendanceFilters, param
 export interface WarehouseStaffRepo {
   activeWarehouseExists(db: Executor, id: string): Promise<boolean>;
   insertStaff(db: Executor, input: NewStaffInput): Promise<StaffRecord>;
+  /** BR-252: the staff row with every detail, its bank account (last 4 only) and emergency contact. */
+  findStaffDetail(db: Executor, scope: ResolvedScope, id: string): Promise<StaffDetailRecord | null>;
+  insertStaffBankAccount(db: Executor, staffId: string, input: NewStaffBankAccount): Promise<void>;
+  insertStaffEmergencyContact(db: Executor, staffId: string, input: NewStaffEmergencyContact): Promise<void>;
+  /** BR-264. Throws the raw pg 23505 on `uq_warehouse_staff_attachments_upload` when the upload backs another record. */
+  insertStaffAttachment(db: Executor, staffId: string, input: NewStaffAttachment): Promise<void>;
   /** `lock` takes a row lock inside the caller's transaction: SHARE to mark, UPDATE to change the staff row. */
   findStaffById(db: Executor, scope: ResolvedScope, id: string, lock?: 'SHARE' | 'UPDATE'): Promise<StaffRecord | null>;
   listStaff(
@@ -338,14 +439,141 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
   },
 
   async insertStaff(db, input) {
+    const params = new Params();
+    const columns = ['warehouse_id', 'full_name', 'designation', 'phone', 'joined_on', 'status', 'id_proof_number_last4', 'photo_key'];
+    const values = [
+      params.add(input.warehouseId),
+      params.add(input.fullName),
+      params.add(input.designation),
+      params.add(input.phone),
+      `${params.add(input.joinedOn)}::date`,
+      params.add(input.status),
+      params.add(input.idProofNumberLast4),
+      params.add(input.photoKey),
+    ];
+    for (const field of PROFILE_FIELDS) {
+      columns.push(PROFILE_COLUMNS[field].column);
+      values.push(profileParam(field, params.add(input[field])));
+    }
     const result = await db.query<StaffRow>(
-      `INSERT INTO warehouse_staff (warehouse_id, full_name, designation, phone, joined_on, status)
-       VALUES ($1, $2, $3, $4, $5::date, $6)
-    RETURNING id, staff_code, warehouse_id, full_name, designation, phone,
-              to_char(joined_on, 'YYYY-MM-DD') AS joined_on, status, created_at, updated_at`,
-      [input.warehouseId, input.fullName, input.designation, input.phone, input.joinedOn, input.status],
+      `INSERT INTO warehouse_staff AS s (${columns.join(', ')})
+       VALUES (${values.join(', ')})
+    RETURNING ${STAFF_COLUMNS}`,
+      params.values,
     );
     return mapStaff(result.rows[0]!);
+  },
+
+  async findStaffDetail(db, scope, id) {
+    const params = new Params();
+    const idParam = params.add(id);
+    const where = staffWhere(scope, {}, params);
+    const result = await db.query<
+      StaffRow &
+        StaffProfile & {
+          id_proof_number_last4: string | null;
+          photo_key: string | null;
+          bank_holder: string | null;
+          bank_name: string | null;
+          bank_last4: string | null;
+          bank_ifsc: string | null;
+          bank_branch: string | null;
+          bank_type: 'SAVINGS' | 'CURRENT' | null;
+          bank_id: string | null;
+          ec_id: string | null;
+          ec_name: string | null;
+          ec_relationship: string | null;
+          ec_mobile: string | null;
+          ec_alt_mobile: string | null;
+          ec_address: string | null;
+        }
+    >(
+      // The full account number is never selected: only account_number_last4 (BR-252).
+      `SELECT ${STAFF_COLUMNS},
+              ${PROFILE_SELECT},
+              s.id_proof_number_last4, s.photo_key,
+              b.id AS bank_id, b.account_holder_name AS bank_holder, b.bank_name, b.account_number_last4 AS bank_last4,
+              b.ifsc AS bank_ifsc, b.branch_name AS bank_branch, b.account_type AS bank_type,
+              e.id AS ec_id, e.name AS ec_name, e.relationship AS ec_relationship, e.mobile AS ec_mobile,
+              e.alt_mobile AS ec_alt_mobile, e.address AS ec_address
+         FROM warehouse_staff s
+    LEFT JOIN warehouse_staff_bank_accounts b ON b.staff_id = s.id
+    LEFT JOIN warehouse_staff_emergency_contacts e ON e.staff_id = s.id
+        WHERE s.id = ${idParam}::uuid AND ${where.join(' AND ')}`,
+      params.values,
+    );
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    const profile = Object.fromEntries(PROFILE_FIELDS.map((field) => [field, row[field] ?? null])) as StaffProfile;
+    // BR-264: the storage keys come from `uploads`, the one place a key is recorded.
+    const attachments = await db.query<{ id: string; doc_type: StaffAttachmentDocType; mime_type: string; storage_key: string; created_at: Date }>(
+      `SELECT a.id, a.doc_type, a.mime_type, u.storage_key, a.created_at
+         FROM warehouse_staff_attachments a
+         JOIN uploads u ON u.id = a.upload_id
+        WHERE a.staff_id = $1
+     ORDER BY a.created_at, a.doc_type`,
+      [row.id],
+    );
+    return {
+      ...mapStaff(row),
+      ...profile,
+      idProofNumberLast4: row.id_proof_number_last4,
+      photoKey: row.photo_key,
+      attachments: attachments.rows.map((a) => ({
+        id: a.id,
+        docType: a.doc_type,
+        mimeType: a.mime_type,
+        storageKey: a.storage_key,
+        createdAt: a.created_at.toISOString(),
+      })),
+      bankAccount:
+        row.bank_id === null
+          ? null
+          : {
+              accountHolderName: row.bank_holder!,
+              bankName: row.bank_name!,
+              accountNumberLast4: row.bank_last4,
+              ifsc: row.bank_ifsc!,
+              branchName: row.bank_branch!,
+              accountType: row.bank_type,
+            },
+      emergencyContact:
+        row.ec_id === null
+          ? null
+          : {
+              name: row.ec_name!,
+              relationship: row.ec_relationship!,
+              phone: row.ec_mobile!,
+              altPhone: row.ec_alt_mobile,
+              address: row.ec_address,
+            },
+    };
+  },
+
+  async insertStaffBankAccount(db, staffId, input) {
+    // account_number is written NULL: only the last 4 digits are kept (BR-252, as BR-53).
+    await db.query(
+      `INSERT INTO warehouse_staff_bank_accounts
+              (staff_id, account_holder_name, account_number, account_number_last4, ifsc, bank_name, branch_name, account_type)
+       VALUES ($1, $2, NULL, $3, $4, $5, $6, $7)`,
+      [staffId, input.accountHolderName, input.accountNumberLast4, input.ifsc, input.bankName, input.branchName, input.accountType],
+    );
+  },
+
+  async insertStaffEmergencyContact(db, staffId, input) {
+    await db.query(
+      `INSERT INTO warehouse_staff_emergency_contacts (staff_id, name, relationship, mobile, alt_mobile, address)
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [staffId, input.name, input.relationship, input.mobile, input.altMobile, input.address],
+    );
+  },
+
+  async insertStaffAttachment(db, staffId, input) {
+    await db.query(
+      `INSERT INTO warehouse_staff_attachments (staff_id, doc_type, upload_id, mime_type, uploaded_by)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [staffId, input.docType, input.uploadId, input.mimeType, input.uploadedBy],
+    );
   },
 
   async findStaffById(db, scope, id, lock) {
@@ -391,6 +619,12 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
     if (patch.phone !== undefined) sets.push(`phone = ${params.add(patch.phone)}`);
     if (patch.joinedOn !== undefined) sets.push(`joined_on = ${params.add(patch.joinedOn)}::date`);
     if (patch.status !== undefined) sets.push(`status = ${params.add(patch.status)}`);
+    if (patch.idProofNumberLast4 !== undefined) sets.push(`id_proof_number_last4 = ${params.add(patch.idProofNumberLast4)}`);
+    if (patch.photoKey !== undefined) sets.push(`photo_key = ${params.add(patch.photoKey)}`);
+    for (const field of PROFILE_FIELDS) {
+      const value = patch[field];
+      if (value !== undefined) sets.push(`${PROFILE_COLUMNS[field].column} = ${profileParam(field, params.add(value))}`);
+    }
     if (sets.length === 0) throw new Error('updateStaff called with an empty patch');
     const result = await db.query<StaffRow>(
       `UPDATE warehouse_staff s
@@ -634,7 +868,9 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
       id: string;
       staff_id: string;
       account_holder_name: string;
-      account_number: string;
+      account_number: string | null;
+      account_number_last4: string | null;
+      account_type: 'SAVINGS' | 'CURRENT' | null;
       ifsc: string;
       bank_name: string;
       branch_name: string;
@@ -651,6 +887,8 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
       staffId: row.staff_id,
       accountHolderName: row.account_holder_name,
       accountNumber: row.account_number,
+      accountNumberLast4: row.account_number_last4,
+      accountType: row.account_type,
       ifsc: row.ifsc,
       bankName: row.bank_name,
       branchName: row.branch_name,
@@ -664,18 +902,23 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
       id: string;
       staff_id: string;
       account_holder_name: string;
-      account_number: string;
+      account_number: string | null;
+      account_number_last4: string | null;
+      account_type: 'SAVINGS' | 'CURRENT' | null;
       ifsc: string;
       bank_name: string;
       branch_name: string;
       created_at: Date;
       updated_at: Date;
     }>(
-      `INSERT INTO warehouse_staff_bank_accounts (staff_id, account_holder_name, account_number, ifsc, bank_name, branch_name)
-       VALUES ($1, $2, $3, $4, $5, $6)
+      // account_number_last4 is kept in step with the number this older route still stores, so the
+      // BR-252 detail read (last 4 only) is right whichever route wrote the account.
+      `INSERT INTO warehouse_staff_bank_accounts (staff_id, account_holder_name, account_number, ifsc, bank_name, branch_name, account_number_last4)
+       VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $3 ~ '[0-9]{4}$' THEN right($3, 4) END)
        ON CONFLICT (staff_id) DO UPDATE SET
          account_holder_name = EXCLUDED.account_holder_name,
          account_number = EXCLUDED.account_number,
+         account_number_last4 = EXCLUDED.account_number_last4,
          ifsc = EXCLUDED.ifsc,
          bank_name = EXCLUDED.bank_name,
          branch_name = EXCLUDED.branch_name,
@@ -689,6 +932,8 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
       staffId: row.staff_id,
       accountHolderName: row.account_holder_name,
       accountNumber: row.account_number,
+      accountNumberLast4: row.account_number_last4,
+      accountType: row.account_type,
       ifsc: row.ifsc,
       bankName: row.bank_name,
       branchName: row.branch_name,

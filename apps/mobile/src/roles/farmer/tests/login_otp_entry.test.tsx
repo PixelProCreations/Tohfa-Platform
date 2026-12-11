@@ -220,6 +220,24 @@ describe('LoginScreen: OTP login entry', () => {
     expect(onNavigate).not.toHaveBeenCalled();
     expect(banner(tree)).toBeDefined();
   });
+
+  it('OTP login: NOT_FOUND shows the no-account message immediately on Login without navigating to OTP', async () => {
+    authApi.requestOtp.mockRejectedValueOnce(apiError('NOT_FOUND', 404));
+    const onNavigate = vi.fn();
+    const tree = await mount(onNavigate);
+    await openOtpWith(tree, '9876543210');
+    await pressSend(tree);
+
+    expect(onNavigate).not.toHaveBeenCalled();
+    expect(banner(tree)).toBeUndefined();
+    const errors = alerts(tree);
+    expect(errors).toHaveLength(1);
+    expect(errors[0]!.props.message).toBe(t('farmer.auth.otp.noAccount'));
+    expect(errors[0]!.props.onRetry).toBeUndefined();
+
+    await typeMobile(tree, '9876543211');
+    expect(alerts(tree)).toHaveLength(0);
+  });
 });
 
 describe('LoginScreen: how errors are displayed', () => {

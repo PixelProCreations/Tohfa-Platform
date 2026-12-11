@@ -252,7 +252,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
         }
         setPendingLinkToken(null);
         const targetMobile = cleanMobile();
-        const otpRes = await requestOtp({ mobile: targetMobile, purpose: 'LOGIN' });
+        const otpRes = await requestOtp({ mobile: targetMobile, purpose: 'REGISTRATION' });
         onNavigate('Otp', {
           mobile: targetMobile,
           challengeId: otpRes.challengeId,
@@ -337,6 +337,10 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
         purpose: 'LOGIN',
       });
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.is('NOT_FOUND')) {
+        showMobileError(t('farmer.auth.otp.noAccount'));
+        return;
+      }
       showActionError(err, t('farmer.auth.login.errorOtpSendTitle'), () => void handleOtpLogin());
     } finally {
       setLoading(false);

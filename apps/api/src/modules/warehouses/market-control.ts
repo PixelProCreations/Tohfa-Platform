@@ -6,9 +6,17 @@ import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { AppError } from '../../http/problem.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { ScopeLevel } from '@tohfa/shared-types';
 import { requirePermission, requireScope, type ResolvedScope } from '../../rbac/requirePermission.js';
 import { warehouseIdParams } from './warehouses.schema.js';
+import {
+  combineMarketStates,
+  istWallClockToUtc,
+  marketMessageKey,
+  resolveMarketState,
+  type EffectiveMarketState,
+  type MarketMessageKey,
+  type MarketScheduleRule,
+} from './market-state.js';
 
 const hhmm = z.string().regex(/^([01][0-9]|2[0-3]):[0-5][0-9]$/, 'Time must be HH:MM (24-hour)');
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be YYYY-MM-DD');
@@ -64,12 +72,32 @@ export type UpdateMarketScheduleBody = z.infer<typeof updateMarketScheduleBody>;
 
 export interface MarketStatusView {
   warehouseId: string;
+  /** BR-252: the EFFECTIVE state (manual flag + due schedules), not the raw flag. */
   isMarketOpen: boolean;
   marketOpenTime: string | null;
   marketCloseTime: string | null;
   reason: string | null;
   updatedAt: string | null;
+  /** BR-252: when `isMarketOpen` next flips per the active schedules (UTC ISO), or null. */
+  nextChangeAt: string | null;
+  nextChangeAction: 'OPEN' | 'CLOSE' | null;
 }
+
+/**
+ * BR-252: what a customer is told about the market. Allow-list, not a trimmed
+ * admin view: no warehouse id, no reason text, no actor — adding a field to the
+ * admin view cannot leak it here (BR-16 style).
+ */
+export interface CustomerMarketStatusView {
+  isOpen: boolean;
+  nextChangeAt: string | null;
+  nextChangeAction: 'OPEN' | 'CLOSE' | null;
+  messageKey: MarketMessageKey;
+}
+
+export const customerMarketStatusQuery = z
+  .object({ warehouseId: z.string().uuid('warehouseId must be a UUID').optional() })
+  .strict();
 
 export interface AdminMarketStatusView extends MarketStatusView {
   updatedBy: string | null;
@@ -97,12 +125,126 @@ export function marketClosedError(warehouseId: string): AppError {
   });
 }
 
-export async function isWarehouseMarketOpen(db: Executor, warehouseId: string): Promise<boolean> {
-  const res = await db.query<{ is_market_open: boolean }>(
-    `SELECT is_market_open FROM warehouses WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
-    [warehouseId],
+/**
+ * BR-252: the cart/checkout gate. Uses the same `resolveMarketState` as the
+ * customer card and the admin read, so a due schedule closes checkout at the
+ * scheduled instant even if the schedule job has not run yet. An unknown or
+ * deleted warehouse is closed.
+ */
+export async function isWarehouseMarketOpen(db: Executor, warehouseId: string, now: Date = new Date()): Promise<boolean> {
+  return (await loadEffectiveMarketState(db, warehouseId, now))?.isOpen ?? false;
+}
+
+/** Active schedules of the given warehouses, as `resolveMarketState` input. */
+async function loadActiveScheduleRules(db: Executor, warehouseIds: readonly string[]): Promise<Map<string, MarketScheduleRule[]>> {
+  const out = new Map<string, MarketScheduleRule[]>();
+  if (warehouseIds.length === 0) return out;
+  const res = await db.query<{
+    warehouse_id: string;
+    mode: 'OPEN' | 'CLOSE';
+    schedule_date: string;
+    schedule_time: string;
+    repeat_rule: MarketScheduleRule['repeatRule'];
+    updated_at: Date;
+  }>(
+    // schedule_date is a `date`: read it as text so node-postgres does not turn
+    // it into a local-midnight Date (the server's TZ must not shift IST days).
+    `SELECT warehouse_id, mode, schedule_date::text AS schedule_date, schedule_time, repeat_rule, updated_at
+       FROM market_open_close_schedules
+      WHERE warehouse_id = ANY($1::uuid[]) AND is_active = true AND deleted_at IS NULL`,
+    [warehouseIds],
   );
-  return res.rows[0]?.is_market_open ?? false;
+  for (const r of res.rows) {
+    const list = out.get(r.warehouse_id) ?? [];
+    list.push({
+      mode: r.mode,
+      scheduleDate: r.schedule_date,
+      scheduleTime: r.schedule_time,
+      repeatRule: r.repeat_rule,
+      isActive: true,
+      savedAt: r.updated_at,
+    });
+    out.set(r.warehouse_id, list);
+  }
+  return out;
+}
+
+/** BR-252: effective state of every given (live) warehouse; missing ids are absent from the map. */
+async function loadEffectiveMarketStates(
+  db: Executor,
+  warehouseIds: readonly string[],
+  now: Date,
+): Promise<Map<string, EffectiveMarketState>> {
+  const out = new Map<string, EffectiveMarketState>();
+  if (warehouseIds.length === 0) return out;
+  const flags = await db.query<{ id: string; is_market_open: boolean; market_status_updated_at: Date | null }>(
+    `SELECT id, is_market_open, market_status_updated_at
+       FROM warehouses
+      WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+    [warehouseIds],
+  );
+  const rules = await loadActiveScheduleRules(db, warehouseIds);
+  for (const f of flags.rows) {
+    out.set(
+      f.id,
+      resolveMarketState(
+        { isMarketOpen: f.is_market_open, statusUpdatedAt: f.market_status_updated_at },
+        rules.get(f.id) ?? [],
+        now,
+      ),
+    );
+  }
+  return out;
+}
+
+export async function loadEffectiveMarketState(
+  db: Executor,
+  warehouseId: string,
+  now: Date = new Date(),
+): Promise<EffectiveMarketState | null> {
+  return (await loadEffectiveMarketStates(db, [warehouseId], now)).get(warehouseId) ?? null;
+}
+
+function toCustomerView(state: EffectiveMarketState): CustomerMarketStatusView {
+  return {
+    isOpen: state.isOpen,
+    nextChangeAt: state.nextChangeAt === null ? null : state.nextChangeAt.toISOString(),
+    nextChangeAction: state.nextChangeAction,
+    messageKey: marketMessageKey(state),
+  };
+}
+
+/**
+ * BR-252: the allow-listed view for one warehouse (404 if it is unknown or
+ * deleted), or, with no warehouse, for all active warehouses combined.
+ */
+async function marketStatusViewFor(warehouseId: string | null, now: Date): Promise<CustomerMarketStatusView> {
+  if (warehouseId !== null) {
+    const state = await loadEffectiveMarketState(pool, warehouseId, now);
+    if (state === null) throw new AppError('NOT_FOUND', { detail: `Warehouse ${warehouseId} not found.` });
+    return toCustomerView(state);
+  }
+  const all = await pool.query<{ id: string }>(`SELECT id FROM warehouses WHERE deleted_at IS NULL AND is_active = true`);
+  const states = await loadEffectiveMarketStates(
+    pool,
+    all.rows.map((r) => r.id),
+    now,
+  );
+  return toCustomerView(combineMarketStates([...states.values()]));
+}
+
+/** BR-252: a ONE_TIME (or CUSTOM, which fires once) schedule must be in the future. */
+function assertScheduleNotPast(
+  s: { repeatRule: string; scheduleDate: string; scheduleTime: string; isActive: boolean },
+  now: Date,
+): void {
+  if (!s.isActive || (s.repeatRule !== 'ONE_TIME' && s.repeatRule !== 'CUSTOM')) return;
+  if (istWallClockToUtc(s.scheduleDate, s.scheduleTime).getTime() <= now.getTime()) {
+    throw new AppError('VALIDATION_FAILED', {
+      detail: 'A one-time market schedule must be in the future (IST).',
+      errors: { scheduleDate: ['Schedule date and time are in the past.'] },
+    });
+  }
 }
 
 interface ScheduleRow {
@@ -154,15 +296,23 @@ async function loadMarketStatus(db: Executor, warehouseId: string): Promise<Admi
   );
   const r = res.rows[0];
   if (!r) return null;
+  const effective = await loadEffectiveMarketState(db, warehouseId);
   return {
     warehouseId: r.id,
-    isMarketOpen: r.is_market_open,
+    isMarketOpen: effective?.isOpen ?? r.is_market_open,
     marketOpenTime: r.market_open_time,
     marketCloseTime: r.market_close_time,
     reason: r.market_status_reason,
     updatedBy: r.market_status_updated_by,
     updatedAt: r.market_status_updated_at === null ? null : r.market_status_updated_at.toISOString(),
+    nextChangeAt: effective?.nextChangeAt?.toISOString() ?? null,
+    nextChangeAction: effective?.nextChangeAction ?? null,
   };
+}
+
+export interface MarketActor {
+  userId: string | null;
+  roleCode?: string | undefined;
 }
 
 const SCHEDULE_COLUMNS = `id, warehouse_id, mode, schedule_date::text AS schedule_date, schedule_time, repeat_rule, is_active, notes, created_by, created_at, updated_at`;
@@ -175,13 +325,79 @@ export const warehouseMarketService = {
     return pub;
   },
 
+  /**
+   * BR-252: the customer home card. Which warehouse: an explicit `warehouseId`
+   * (the app's chosen market), else the warehouse of the customer's active cart
+   * (what `POST /cart/items` and checkout gate on), else the customer's
+   * preferred warehouse; with none of these the market is reported closed only
+   * if every active warehouse is closed (`combineMarketStates`).
+   */
+  async getCustomerStatus(
+    scope: ResolvedScope,
+    query: { warehouseId?: string | undefined },
+    now: Date = new Date(),
+  ): Promise<CustomerMarketStatusView> {
+    let warehouseId = query.warehouseId ?? null;
+    if (warehouseId === null && scope.customerId !== undefined) {
+      const res = await pool.query<{ warehouse_id: string | null }>(
+        `SELECT COALESCE(
+                  (SELECT ca.warehouse_id FROM carts ca
+                     JOIN warehouses w ON w.id = ca.warehouse_id AND w.deleted_at IS NULL AND w.is_active
+                    WHERE ca.customer_id = $1 AND ca.status IN ('ACTIVE', 'LOCKED') AND ca.warehouse_id IS NOT NULL
+                    ORDER BY ca.created_at DESC LIMIT 1),
+                  (SELECT c.preferred_warehouse_id FROM customers c
+                     JOIN warehouses w ON w.id = c.preferred_warehouse_id AND w.deleted_at IS NULL AND w.is_active
+                    WHERE c.id = $1)
+                ) AS warehouse_id`,
+        [scope.customerId],
+      );
+      warehouseId = res.rows[0]?.warehouse_id ?? null;
+    }
+    return marketStatusViewFor(warehouseId, now);
+  },
+
+  /**
+   * BR-252 (amended 2026-12-08): the farmer dashboard card. Same allow-listed
+   * view as the customer read. Which warehouse: an explicit `warehouseId`, else
+   * the warehouse of the farmer's zone (`farmers.zone_id -> zones.warehouse_id`,
+   * the linkage the FARMER_ADMIN zone scope and audits already use), else all
+   * active warehouses, closed only if every one is closed. A scope without a
+   * farmer id (the grant widened without this service changing) gets the
+   * all-warehouses answer: it carries no farm or warehouse data, so failing
+   * "open to everything" leaks nothing.
+   */
+  async getFarmerStatus(
+    scope: ResolvedScope,
+    query: { warehouseId?: string | undefined },
+    now: Date = new Date(),
+  ): Promise<CustomerMarketStatusView> {
+    let warehouseId = query.warehouseId ?? null;
+    if (warehouseId === null && scope.farmerId !== undefined) {
+      const res = await pool.query<{ warehouse_id: string }>(
+        `SELECT w.id AS warehouse_id
+           FROM farmers f
+           JOIN zones z ON z.id = f.zone_id AND z.deleted_at IS NULL
+           JOIN warehouses w ON w.id = z.warehouse_id AND w.deleted_at IS NULL AND w.is_active
+          WHERE f.id = $1`,
+        [scope.farmerId],
+      );
+      warehouseId = res.rows[0]?.warehouse_id ?? null;
+    }
+    return marketStatusViewFor(warehouseId, now);
+  },
+
   async getAdminStatus(warehouseId: string): Promise<AdminMarketStatusView> {
     const status = await loadMarketStatus(pool, warehouseId);
     if (!status) throw new AppError('NOT_FOUND', { detail: `Warehouse ${warehouseId} not found.` });
     return status;
   },
 
-  async setStatus(scope: ResolvedScope, warehouseId: string, body: UpdateMarketStatusBody): Promise<AdminMarketStatusView> {
+  /**
+   * `scope` is an admin's resolved scope, or the schedule job's system actor
+   * (`userId: null`: there is no system row in `users`, and both
+   * `market_status_updated_by` and `audit_log.actor_id` reference it).
+   */
+  async setStatus(scope: MarketActor, warehouseId: string, body: UpdateMarketStatusBody): Promise<AdminMarketStatusView> {
     return withTransaction(async (tx) => {
       const before = await loadMarketStatus(tx, warehouseId);
       if (!before) throw new AppError('NOT_FOUND', { detail: `Warehouse ${warehouseId} not found.` });
@@ -221,7 +437,7 @@ export const warehouseMarketService = {
 
       await writeAuditLog(tx, {
         actorId: scope.userId,
-        actorRole: scope.roleCode,
+        ...(scope.roleCode === undefined ? {} : { actorRole: scope.roleCode }),
         actionCode: 'warehouse.market_status.update',
         entityType: 'warehouse',
         entityId: warehouseId,
@@ -250,6 +466,7 @@ export const warehouseMarketService = {
     return withTransaction(async (tx) => {
       const status = await loadMarketStatus(tx, warehouseId);
       if (!status) throw new AppError('NOT_FOUND', { detail: `Warehouse ${warehouseId} not found.` });
+      assertScheduleNotPast(body, new Date());
 
       const res = await tx.query<ScheduleRow>(
         `INSERT INTO market_open_close_schedules (warehouse_id, mode, schedule_date, schedule_time, repeat_rule, is_active, notes, created_by)
@@ -293,6 +510,17 @@ export const warehouseMarketService = {
       const beforeRow = beforeRes.rows[0];
       if (!beforeRow) throw new AppError('NOT_FOUND', { detail: `Schedule ${scheduleId} not found.` });
       const before = toScheduleView(beforeRow);
+      if (body.scheduleDate !== undefined || body.scheduleTime !== undefined || body.repeatRule !== undefined || body.isActive === true) {
+        assertScheduleNotPast(
+          {
+            repeatRule: body.repeatRule ?? before.repeatRule,
+            scheduleDate: body.scheduleDate ?? before.scheduleDate,
+            scheduleTime: body.scheduleTime ?? before.scheduleTime,
+            isActive: body.isActive ?? before.isActive,
+          },
+          new Date(),
+        );
+      }
 
       const sets: string[] = [];
       const params: unknown[] = [scheduleId, warehouseId];
@@ -369,84 +597,56 @@ export const warehouseMarketService = {
 };
 
 /**
- * BR-244 (GAP 1): Evaluates due `market_open_close_schedules` in `Asia/Kolkata`
- * and updates `warehouses.is_market_open` via `warehouseMarketService.setStatus()`
- * (writing `audit_log` per change). Marks `ONE_TIME` schedules inactive after firing.
+ * BR-244 / BR-252: persists what `resolveMarketState` already says. For every
+ * warehouse with an active schedule, if the effective state (flag + due
+ * schedules, the same function the cart gate and the customer card use)
+ * differs from the stored `is_market_open`, it is written through
+ * `warehouseMarketService.setStatus()` (one `audit_log` row per change, as the
+ * system actor). ONE_TIME / CUSTOM schedules whose instant has passed are then
+ * deactivated — whether they fired or were superseded by a later manual change.
+ *
+ * The job is a bookkeeping step, not the source of truth: if it is late or not
+ * running, customers and checkout still see the scheduled state on time.
+ * Idempotent: a second run finds nothing to change.
  */
 export async function executeDueMarketSchedules(
   asOf: Date = new Date(),
 ): Promise<{ scanned: number; executed: number }> {
-  const istParts = new Intl.DateTimeFormat('en-CA', {
-    timeZone: 'Asia/Kolkata',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  })
-    .formatToParts(asOf)
-    .reduce<Record<string, string>>((acc, p) => {
-      if (p.type !== 'literal') acc[p.type] = p.value;
-      return acc;
-    }, {});
-
-  const todayIst = `${istParts['year']}-${istParts['month']}-${istParts['day']}`;
-  const nowMinutes = Number(istParts['hour']) * 60 + Number(istParts['minute']);
-  const dow = new Date(`${todayIst}T00:00:00Z`).getUTCDay();
-  const dom = Number(istParts['day']);
-
-  const res = await pool.query<ScheduleRow>(
-    `SELECT ${SCHEDULE_COLUMNS}
+  const ids = await pool.query<{ warehouse_id: string }>(
+    `SELECT DISTINCT warehouse_id
        FROM market_open_close_schedules
-      WHERE is_active = true AND deleted_at IS NULL
-        AND schedule_date <= $1::date`,
-    [todayIst],
+      WHERE is_active = true AND deleted_at IS NULL`,
+  );
+  const warehouseIds = ids.rows.map((r) => r.warehouse_id);
+  const states = await loadEffectiveMarketStates(pool, warehouseIds, asOf);
+  const flags = await pool.query<{ id: string; is_market_open: boolean }>(
+    `SELECT id, is_market_open FROM warehouses WHERE id = ANY($1::uuid[]) AND deleted_at IS NULL`,
+    [warehouseIds],
   );
 
-  const systemScope: ResolvedScope = {
-    userId: '00000000-0000-0000-0000-000000000000',
-    roleCode: 'SUPER_ADMIN',
-    permission: 'warehouse.market.toggle',
-    level: ScopeLevel.ALL,
-    warehouseIds: [],
-    zoneIds: [],
-  };
-
   let executed = 0;
-  for (const s of res.rows) {
-    const [hhStr, mmStr] = s.schedule_time.split(':');
-    const schedMinutes = Number(hhStr) * 60 + Number(mmStr);
-    const inWindow = schedMinutes <= nowMinutes && nowMinutes - schedMinutes < 1;
-    const isOneTimeDue = s.repeat_rule === 'ONE_TIME' && (s.schedule_date < todayIst || schedMinutes <= nowMinutes);
-
-    let matches = false;
-    if (isOneTimeDue) {
-      matches = true;
-    } else if (inWindow) {
-      if (s.repeat_rule === 'DAILY') matches = true;
-      else if (s.repeat_rule === 'WEEKLY') matches = new Date(`${s.schedule_date}T00:00:00Z`).getUTCDay() === dow;
-      else if (s.repeat_rule === 'MONTHLY') matches = Number(s.schedule_date.split('-')[2]) === dom;
-      else if (s.repeat_rule === 'CUSTOM') matches = s.schedule_date === todayIst;
-    }
-
-    if (!matches) continue;
-
-    await warehouseMarketService.setStatus(systemScope, s.warehouse_id, {
-      isMarketOpen: s.mode === 'OPEN',
-      reason: `Scheduled ${s.mode} (${s.repeat_rule})`,
+  for (const f of flags.rows) {
+    const state = states.get(f.id);
+    if (state === undefined || state.source !== 'SCHEDULE' || state.isOpen === f.is_market_open) continue;
+    const mode = state.isOpen ? 'OPEN' : 'CLOSE';
+    await warehouseMarketService.setStatus({ userId: null }, f.id, {
+      isMarketOpen: state.isOpen,
+      reason: `Scheduled ${mode}`,
     });
-
-    if (s.repeat_rule === 'ONE_TIME') {
-      await pool.query(
-        `UPDATE market_open_close_schedules SET is_active = false, updated_at = now() WHERE id = $1`,
-        [s.id],
-      );
-    }
     executed += 1;
   }
 
-  return { scanned: res.rows.length, executed };
+  // A one-off whose instant has passed has done its work (or was overridden).
+  await pool.query(
+    `UPDATE market_open_close_schedules
+        SET is_active = false, updated_at = now()
+      WHERE is_active = true AND deleted_at IS NULL
+        AND repeat_rule IN ('ONE_TIME', 'CUSTOM')
+        AND (schedule_date::text || ' ' || schedule_time)::timestamp AT TIME ZONE 'Asia/Kolkata' <= $1`,
+    [asOf],
+  );
+
+  return { scanned: warehouseIds.length, executed };
 }
 
 export const warehouseMarketPublicRouter: Router = Router();
@@ -456,6 +656,44 @@ warehouseMarketPublicRouter.get(
   asyncHandler(async (req, res) => {
     const { id } = getValidated(req, 'params', warehouseIdParams);
     res.json(await warehouseMarketService.getPublicStatus(id));
+  }),
+);
+
+/**
+ * BR-252: GET /v1/market/status. Authenticated so the customer's cart /
+ * preferred warehouse can be resolved; `catalog.browse` because the card is
+ * part of browsing the shop (CUSTOMER all, staff view, FARMER none -> 403).
+ */
+export const customerMarketRouter: Router = Router();
+customerMarketRouter.get(
+  '/status',
+  requireAuth,
+  requirePermission('catalog.browse'),
+  validate({ query: customerMarketStatusQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', customerMarketStatusQuery);
+    res.json(await warehouseMarketService.getCustomerStatus(scope, query));
+  }),
+);
+
+/**
+ * BR-252 (amended 2026-12-08): GET /v1/farmers/me/market-status, the farmer
+ * dashboard card. A separate farmer-scoped route + code rather than widening
+ * `catalog.browse` (which would also let a farmer browse the customer catalog)
+ * or branching on role inside `GET /market/status`: an account holding both
+ * FARMER and CUSTOMER would otherwise get whichever role ranks higher.
+ */
+export const farmerMarketRouter: Router = Router();
+farmerMarketRouter.get(
+  '/',
+  requireAuth,
+  requirePermission('farmer.market_status.view_own'),
+  validate({ query: customerMarketStatusQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', customerMarketStatusQuery);
+    res.json(await warehouseMarketService.getFarmerStatus(scope, query));
   }),
 );
 

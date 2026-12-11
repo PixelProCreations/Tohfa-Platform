@@ -58,9 +58,12 @@ export function adminPut<T>(path: string, body: unknown, options: AdminWriteOpti
   return write<T>('PUT', path, body, options);
 }
 
-/** DELETE `path`; the server answers 204 with no body. */
-export function adminDelete(path: string, options: AdminWriteOptions = {}): Promise<void> {
-  return request<void>(path, {
+/**
+ * DELETE `path`. Most delete routes answer 204 with no body (`T` = void); a
+ * route that answers 200 with a body (e.g. BR-265 reset) names its type.
+ */
+export function adminDelete<T = void>(path: string, options: AdminWriteOptions = {}): Promise<T> {
+  return request<T>(path, {
     method: 'DELETE',
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     timeoutMs: ADMIN_REQUEST_TIMEOUT_MS,

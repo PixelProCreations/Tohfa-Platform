@@ -36,7 +36,6 @@ import {
   walletLayout,
 } from '../wallet-cashtopup/WalletParts';
 import {
-  ATTENDANCE_FILTERS,
   attendanceFilterLabel,
   attendanceStatusLabel,
   attendanceStatusTone,
@@ -56,6 +55,8 @@ import {
   staffWarehouseFilter,
   withDay,
 } from './mappers';
+import { absentTotal } from './staffAbsentTotal';
+import { DASHBOARD_FILTERS, dashboardStatusOf } from './attendanceDashboard';
 import { AttendanceStatusText, ChevronDownIcon, DateNavigator, DatePickerModal, HistoryIcon, ListCard, ListRow, RefreshIcon, StaffAvatar } from './StaffParts';
 import type { AttendanceFilter, AttendanceRecordRef, RollCallRow, WarehouseScreenBaseProps } from './types';
 import { useBulkAttendanceMutation, useRollCall, useStaffWarehouses } from './useStaffData';
@@ -180,7 +181,7 @@ export function AttendanceScreen({ scope, can, onBack, onTabChange, initialFilte
       key={row.staffId}
       title={row.name}
       subtitle={isMain ? t('staff.attendance.rowMeta', { designation: row.designation, warehouse: row.warehouseName }) : row.designation}
-      leading={<StaffAvatar tone={row.status === 'PRESENT' ? undefined : attendanceStatusTone(row.status)} />}
+      leading={<StaffAvatar tone={row.status === 'PRESENT' ? undefined : attendanceStatusTone(dashboardStatusOf(row.status))} />}
       trailing={
         <View style={styles.trailingRow}>
           <TouchableOpacity
@@ -191,8 +192,8 @@ export function AttendanceScreen({ scope, can, onBack, onTabChange, initialFilte
             accessibilityLabel={t('staff.attendance.updateA11y', { name: row.name })}
           >
             <AttendanceStatusText
-              label={attendanceStatusLabel(row.status)}
-              tone={attendanceStatusTone(row.status)}
+              label={attendanceStatusLabel(dashboardStatusOf(row.status))}
+              tone={attendanceStatusTone(dashboardStatusOf(row.status))}
               lines={[row.checkInText === null ? null : t('staff.attendance.checkedInAt', { time: row.checkInText })]}
             />
             <ChevronDownIcon size={12} color={adminColors.muted} />
@@ -213,12 +214,10 @@ export function AttendanceScreen({ scope, can, onBack, onTabChange, initialFilte
         <KpiRow
           items={[
             { value: kpi(summary?.present), label: t('staff.kpi.present'), tone: 'success' },
-            { value: kpi(summary?.absent), label: t('staff.kpi.absent'), tone: 'danger' },
-            { value: kpi(summary?.leave), label: t('staff.kpi.leave'), tone: 'warning' },
-            { value: kpi(summary?.notMarked), label: t('staff.kpi.notMarked') },
+            { value: kpi(absentTotal(summary)), label: t('staff.kpi.absent'), tone: 'danger' },
           ]}
         />
-        <ChipGroup options={ATTENDANCE_FILTERS} value={filter} onChange={setFilter} labelOf={attendanceFilterLabel} />
+        <ChipGroup options={DASHBOARD_FILTERS} value={filter} onChange={setFilter} labelOf={attendanceFilterLabel} />
         <View style={styles.gap} />
         <SearchBar value={searchQuery} onChangeText={setSearchQuery} placeholder={t('staff.attendance.searchPlaceholder')} />
 

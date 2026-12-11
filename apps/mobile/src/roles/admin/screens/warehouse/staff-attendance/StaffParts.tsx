@@ -9,11 +9,11 @@
  * the ring timeline and the date picker absorbed from Main's Attendance screen.
  */
 import React from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { Modal, Pressable, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 
 import { t } from '../../../i18n';
-import { adminColors, adminRadius, adminShadow, adminSpacing, adminType, ADMIN_BUTTON_HEIGHT, type AdminTone } from '../../../theme';
+import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType, ADMIN_BUTTON_HEIGHT, type AdminTone } from '../../../theme';
 
 interface IconProps {
   size?: number;
@@ -278,6 +278,7 @@ export function DatePickerModal({
   onSelectDay,
   onPrevMonth,
   onNextMonth,
+  yearNav,
   onApply,
   onClose,
 }: {
@@ -288,9 +289,15 @@ export function DatePickerModal({
   selectedDay: number;
   maxDay?: number | undefined;
   onSelectDay: (day: number) => void;
+  /** undefined: no earlier month. */
   onPrevMonth?: (() => void) | undefined;
   /** undefined: no later month (the current month). */
   onNextMonth?: (() => void) | undefined;
+  /**
+   * Year jumps for far-away dates (a date of birth). Omitted: no year row.
+   * A handler left undefined disables that direction.
+   */
+  yearNav?: { onPrevYear?: (() => void) | undefined; onNextYear?: (() => void) | undefined; prevLabel: string; nextLabel: string } | undefined;
   onApply: () => void;
   onClose: () => void;
 }) {
@@ -304,8 +311,43 @@ export function DatePickerModal({
               <CloseIcon />
             </TouchableOpacity>
           </View>
+          {yearNav !== undefined ? (
+            <View style={styles.monthRow}>
+              <TouchableOpacity
+                onPress={yearNav.onPrevYear}
+                disabled={yearNav.onPrevYear === undefined}
+                hitSlop={HIT_SLOP}
+                accessibilityRole="button"
+                accessibilityLabel={yearNav.prevLabel}
+                accessibilityState={{ disabled: yearNav.onPrevYear === undefined }}
+                style={[styles.yearButton, yearNav.onPrevYear === undefined && styles.disabled]}
+              >
+                <ChevronLeftIcon color={adminColors.brandDeep} />
+                <ChevronLeftIcon color={adminColors.brandDeep} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                onPress={yearNav.onNextYear}
+                disabled={yearNav.onNextYear === undefined}
+                hitSlop={HIT_SLOP}
+                accessibilityRole="button"
+                accessibilityLabel={yearNav.nextLabel}
+                accessibilityState={{ disabled: yearNav.onNextYear === undefined }}
+                style={[styles.yearButton, yearNav.onNextYear === undefined && styles.disabled]}
+              >
+                <ChevronRightIcon color={adminColors.brandDeep} />
+                <ChevronRightIcon color={adminColors.brandDeep} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
           <View style={styles.monthRow}>
-            <TouchableOpacity onPress={onPrevMonth} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel={t('staff.date.previousMonth')}>
+            <TouchableOpacity
+              onPress={onPrevMonth}
+              disabled={onPrevMonth === undefined}
+              hitSlop={HIT_SLOP}
+              accessibilityRole="button"
+              accessibilityLabel={t('staff.date.previousMonth')}
+              style={onPrevMonth === undefined ? styles.disabled : undefined}
+            >
               <ChevronLeftIcon color={adminColors.brandDeep} />
             </TouchableOpacity>
             <Text style={styles.calendarMonth}>{monthLabel}</Text>
@@ -356,6 +398,70 @@ export function DatePickerModal({
   );
 }
 
+export interface OptionSheetRow {
+  value: string;
+  label: string;
+  selected: boolean;
+  disabled: boolean;
+}
+
+/**
+ * The option list of a select, in a Modal above the form. Used instead of a
+ * menu drawn inside the scrolling form: a Modal is its own window, so no
+ * following sibling, card shadow (Android elevation) or ScrollView clipping can
+ * sit over an option and swallow the tap. The backdrop is a sibling of the
+ * sheet, not its parent, so a tap on an option never also closes the sheet
+ * through the backdrop's handler.
+ */
+export function OptionSheetModal({
+  visible,
+  title,
+  rows,
+  disabledHint,
+  onPick,
+  onClose,
+}: {
+  visible: boolean;
+  title: string;
+  rows: readonly OptionSheetRow[];
+  /** Shown under an option that cannot be picked. */
+  disabledHint?: string | undefined;
+  onPick: (value: string) => void;
+  onClose: () => void;
+}) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={styles.sheetRoot}>
+        <Pressable style={StyleSheet.absoluteFill} onPress={onClose} accessibilityRole="button" accessibilityLabel={t('staff.common.close')} />
+        <View style={styles.sheetCard}>
+          <View style={styles.modalHeader}>
+            <Text style={styles.modalTitle}>{title}</Text>
+            <TouchableOpacity onPress={onClose} hitSlop={HIT_SLOP} accessibilityRole="button" accessibilityLabel={t('staff.common.close')}>
+              <CloseIcon />
+            </TouchableOpacity>
+          </View>
+          <ScrollView style={styles.sheetList} keyboardShouldPersistTaps="handled">
+            {rows.map((row) => (
+              <TouchableOpacity
+                key={row.value}
+                style={[styles.sheetOption, row.selected && styles.sheetOptionActive, row.disabled && styles.disabled]}
+                disabled={row.disabled}
+                onPress={() => onPick(row.value)}
+                activeOpacity={0.7}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: row.selected, checked: row.selected, disabled: row.disabled }}
+              >
+                <Text style={[styles.sheetOptionText, row.selected && styles.sheetOptionTextActive]}>{row.label}</Text>
+                {row.disabled && disabledHint !== undefined ? <Text style={styles.sheetOptionHint}>{disabledHint}</Text> : null}
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
 const AVATAR = 40;
 const AVATAR_ICON = 22;
 const AVATAR_ICON_LARGE = 28;
@@ -366,8 +472,11 @@ const RING = 16;
 const RING_DOT = 6;
 const CALENDAR_CELL = `${100 / 7}%` as const;
 const CALENDAR_CELL_HEIGHT = 36;
+/** The sheet never covers the whole screen, so the backdrop stays tappable. */
+const SHEET_MAX_HEIGHT = '70%' as const;
 
 const styles = StyleSheet.create({
+  yearButton: { flexDirection: 'row', alignItems: 'center' },
   avatar: {
     width: AVATAR,
     height: AVATAR,
@@ -464,4 +573,27 @@ const styles = StyleSheet.create({
     marginTop: adminSpacing.lg,
   },
   applyButtonText: { ...adminType.sectionHead, color: adminColors.onBrand },
+
+  sheetRoot: { flex: 1, backgroundColor: adminOverlay.scrim, justifyContent: 'flex-end' },
+  sheetCard: {
+    maxHeight: SHEET_MAX_HEIGHT,
+    backgroundColor: adminColors.card,
+    borderTopLeftRadius: adminRadius.xl,
+    borderTopRightRadius: adminRadius.xl,
+    padding: adminSpacing.lg,
+    paddingBottom: adminSpacing.xl,
+    ...adminShadow.lg,
+  },
+  sheetList: { marginTop: adminSpacing.md },
+  sheetOption: {
+    paddingVertical: adminSpacing.md,
+    paddingHorizontal: adminSpacing.md,
+    borderRadius: adminRadius.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: adminColors.border,
+  },
+  sheetOptionActive: { backgroundColor: adminColors.brandTint },
+  sheetOptionText: { ...adminType.body, color: adminColors.ink },
+  sheetOptionTextActive: { ...adminType.rowTitle, color: adminColors.brand },
+  sheetOptionHint: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xs },
 });

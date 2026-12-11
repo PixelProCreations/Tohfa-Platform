@@ -105,13 +105,6 @@ VALUES
         'TOHFA_ADMIN',
         NULL
     ),
-    -- Farmer Admin
-    (
-        '00000000-0000-0000-0000-000000000003',
-        (SELECT id FROM roles WHERE code = 'FARMER_ADMIN'),
-        'FARMER_ADMIN',
-        NULL
-    ),
     -- Main Warehouse Admin (MAIN_WH_ADMIN)
     (
         '00000000-0000-0000-0000-000000000005',
@@ -126,5 +119,40 @@ VALUES
         'SUB_WH_ADMIN',
         (SELECT id FROM warehouses WHERE code = 'WH-COON')
     )
+ON CONFLICT (user_id, role_id, COALESCE(warehouse_id, '00000000-0000-0000-0000-000000000000'::uuid), COALESCE(zone_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE valid_to IS NULL
+DO NOTHING;
+
+-- Farmer Admin: zone-bound (BR-112/BR-113/BR-135). A NULL-zone FARMER_ADMIN row makes every
+-- zone-scoped route answer 403 WAREHOUSE_SCOPE_VIOLATION "no zone assigned", so it is seeded
+-- with the Ooty zone. 005_zones.sql runs after this file, so make sure the zone exists first
+-- (same upsert as 005; harmless to repeat).
+INSERT INTO zones (code, name, warehouse_id, is_active)
+SELECT 'ZONE-OOTY', 'Ooty Zone', id, true
+FROM warehouses WHERE code = 'WH-OOTY'
+ON CONFLICT (code) DO NOTHING;
+
+-- Repair an older database: give the existing live NULL-zone row its zone in place (no second
+-- live row, so uq_user_roles_active from 0073 is not violated).
+UPDATE user_roles
+   SET zone_id = (SELECT id FROM zones WHERE code = 'ZONE-OOTY')
+ WHERE user_id = '00000000-0000-0000-0000-000000000003'
+   AND role_code = 'FARMER_ADMIN'
+   AND valid_to IS NULL
+   AND zone_id IS NULL
+   AND warehouse_id IS NULL
+   AND EXISTS (SELECT 1 FROM zones WHERE code = 'ZONE-OOTY')
+   AND NOT EXISTS (
+       SELECT 1 FROM user_roles x
+        WHERE x.user_id = user_roles.user_id AND x.role_id = user_roles.role_id
+          AND x.valid_to IS NULL AND x.warehouse_id IS NULL
+          AND x.zone_id = (SELECT id FROM zones WHERE code = 'ZONE-OOTY'));
+
+INSERT INTO user_roles (user_id, role_id, role_code, warehouse_id, zone_id)
+SELECT '00000000-0000-0000-0000-000000000003',
+       (SELECT id FROM roles WHERE code = 'FARMER_ADMIN'),
+       'FARMER_ADMIN',
+       NULL,
+       z.id
+FROM zones z WHERE z.code = 'ZONE-OOTY'
 ON CONFLICT (user_id, role_id, COALESCE(warehouse_id, '00000000-0000-0000-0000-000000000000'::uuid), COALESCE(zone_id, '00000000-0000-0000-0000-000000000000'::uuid)) WHERE valid_to IS NULL
 DO NOTHING;

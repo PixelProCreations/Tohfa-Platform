@@ -11,8 +11,12 @@
  * none for Main), so this module exports no such call and the screen offers no
  * edit / deactivate / status action.
  *
- * The create body is exactly `fullName`, `mobile` (E.164) and `warehouseId`;
- * the server body is strict, so nothing else is ever sent. The account starts
+ * The create body is `fullName`, `mobile` (E.164) and `warehouseId`, plus
+ * the optional BR-253 login details (email, altMobile, idProofType,
+ * idProofNumber, emergencyContactPhone; see api/adminAccounts.ts), each sent
+ * only when it has a value. The server body is strict, so nothing else is
+ * ever sent. The server keeps only the ID number's last 4 characters. A taken email is 409
+ * ADMIN_EMAIL_TAKEN. The account starts
  * ACTIVE with no password (the admin sets one through forgot-password). A
  * missing warehouse is WAREHOUSE_REQUIRED (BR-25a); a taken mobile or a
  * warehouse at its `system_config.sub_wh_admin_max_per_warehouse` cap is 409
@@ -25,6 +29,12 @@
  */
 import type { ErrorCode, GenericProblemCode } from '@tohfa/shared-types';
 import type { OffsetPage } from '../../../shell/api/pagination';
+import {
+  ADMIN_EMAIL_TAKEN,
+  copyLoginDetails,
+  type AdminLoginDetailsBody,
+  type AdminLoginDetailsDto,
+} from './adminAccounts';
 import { adminGet, adminPost } from './http';
 
 /** docs/openapi.yaml `SubWarehouseAdmin`: one live assignment. */
@@ -38,13 +48,13 @@ export interface SubAdminDto {
   assignedAt: string;
 }
 
-/** The POST answer: the same row, with the generated admin code. */
-export interface CreatedSubAdminDto extends SubAdminDto {
+/** The POST answer: the same row, with the generated admin code and the BR-253 login details. */
+export interface CreatedSubAdminDto extends SubAdminDto, Partial<AdminLoginDetailsDto> {
   adminCode: string;
 }
 
 /** docs/openapi.yaml `SubWarehouseAdminCreate`. */
-export interface CreateSubAdminBody {
+export interface CreateSubAdminBody extends AdminLoginDetailsBody {
   /** 1-120 chars after trim. */
   fullName: string;
   /** E.164, e.g. +919876543210. */
@@ -62,12 +72,13 @@ export interface ListSubAdminsParams {
   pageSize?: number | undefined;
 }
 
-/** 401, 403, 404 (warehouse outside scope), 409 (mobile taken / warehouse full), 422, 500. */
-export const ERROR_CODES: readonly (GenericProblemCode | ErrorCode)[] = [
+/** 401, 403, 404 (warehouse outside scope), 409 (mobile taken / warehouse full / email taken), 422, 500. */
+export const ERROR_CODES: readonly (GenericProblemCode | ErrorCode | typeof ADMIN_EMAIL_TAKEN)[] = [
   'UNAUTHENTICATED',
   'FORBIDDEN',
   'NOT_FOUND',
   'CONFLICT',
+  ADMIN_EMAIL_TAKEN,
   'VALIDATION_FAILED',
   'WAREHOUSE_REQUIRED',
   'INTERNAL',
@@ -99,11 +110,12 @@ export async function listAllSubAdmins(
   }
 }
 
-/** Creates one SUB_WH_ADMIN bound to one warehouse. Only the three documented fields are sent. */
+/**
+ * Creates one SUB_WH_ADMIN bound to one warehouse. Only the documented fields
+ * are sent: the three required ones and each BR-253 login detail that has a value.
+ */
 export function createSubAdmin(body: CreateSubAdminBody, signal?: AbortSignal): Promise<CreatedSubAdminDto> {
-  return adminPost<CreatedSubAdminDto>(
-    PATH,
-    { fullName: body.fullName, mobile: body.mobile, warehouseId: body.warehouseId },
-    { signal },
-  );
+  const payload: CreateSubAdminBody = { fullName: body.fullName, mobile: body.mobile, warehouseId: body.warehouseId };
+  copyLoginDetails(body, payload);
+  return adminPost<CreatedSubAdminDto>(PATH, payload, { signal });
 }

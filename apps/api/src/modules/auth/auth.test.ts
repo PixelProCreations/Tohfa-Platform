@@ -270,6 +270,51 @@ describe('Auth Module & BR-32 Test Contract', () => {
     });
   });
 
+  describe('Login OTP account existence check', () => {
+    it('rejects LOGIN OTP send with 404 NOT_FOUND when no user or live farmer application exists', async () => {
+      const mobile = '+919000000098';
+      let createdChallenge = false;
+      const repo = mockRepo({
+        findUserByMobile: async () => null,
+        createOtpVerification: async () => {
+          createdChallenge = true;
+          throw new Error('should not issue OTP');
+        },
+      });
+      const service = createAuthService(repo, undefined, undefined, async () => null);
+
+      await expect(
+        service.sendOtp({ mobile, purpose: 'LOGIN' }, { requireAccountForLogin: true }),
+      ).rejects.toThrow(expect.objectContaining({ code: 'NOT_FOUND', status: 404 }));
+      expect(createdChallenge).toBe(false);
+    });
+
+    it('allows LOGIN OTP send when a live farmer application exists for the mobile', async () => {
+      const mobile = '+919000000097';
+      const repo = mockRepo({
+        findUserByMobile: async () => null,
+      });
+      const service = createAuthService(repo, undefined, undefined, async () => ({ id: 'app-123' }));
+
+      const result = await service.sendOtp({ mobile, purpose: 'LOGIN' }, { requireAccountForLogin: true });
+      expect(result).toHaveProperty('challengeId');
+    });
+
+    it('allows REGISTRATION OTP send without an existing account even when requireAccountForLogin is true', async () => {
+      const mobile = '+919000000096';
+      const repo = mockRepo({
+        findUserByMobile: async () => null,
+      });
+      const service = createAuthService(repo, undefined, undefined, async () => null);
+
+      const result = await service.sendOtp(
+        { mobile, purpose: 'REGISTRATION' },
+        { requireAccountForLogin: true },
+      );
+      expect(result).toHaveProperty('challengeId');
+    });
+  });
+
   describe('Refresh Token Rotation & Theft Detection', () => {
     it('reusing a rotated refresh token revokes the entire session', async () => {
       let revokedSessionId: string | null = null;

@@ -431,6 +431,7 @@ describe('More tab wiring', () => {
     pressTab(tree, 'More');
     const more = only(tree, AdminMoreMenuScreen);
     expect(Object.keys(more.handlers as object).sort()).toEqual([
+      'admin_accounts',
       'allocation',
       'audit',
       'customers',

@@ -1,20 +1,36 @@
 /**
  * Super Admin threshold + market-schedule screens (ported from
  * origin/Superadmin-main): ComplianceTierThresholdsScreen, AlertThresholdsScreen,
- * ScheduleMarketOpenCloseScreen. No backend source exists for any of them (no
- * list/read endpoint for alert thresholds, no schedule endpoint), so these tests
- * pin: every piece of design chrome renders, none of the design's fixture
- * strings do, unsourced values show the dash, and the permission / host-callback
- * gating of the actions.
+ * ScheduleMarketOpenCloseScreen. The threshold screens have no list/read
+ * endpoint, so those tests pin: every piece of design chrome renders, none of
+ * the design's fixture strings do, unsourced values show the dash, and the
+ * permission / host-callback gating of the actions. The schedule screen saves
+ * through /admin/warehouses/{id}/market-schedules for every active warehouse
+ * (BR-252); its hooks are mocked here.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
 
+const mh = vi.hoisted(() => ({
+  alert: vi.fn(),
+  createMutate: vi.fn(),
+  deleteMutateAsync: vi.fn(),
+  overview: { isSuccess: true, data: { warehouseIds: ['w1', 'w2'], statuses: [], schedules: [] } } as {
+    isSuccess: boolean;
+    data: { warehouseIds: string[]; statuses: unknown[]; schedules: unknown[] } | undefined;
+  },
+}));
+vi.mock('../api/marketControlHooks', () => ({
+  useMarketOverview: () => mh.overview,
+  useCreateScheduleForAll: () => ({ mutate: mh.createMutate, isPending: false }),
+  useDeleteScheduleGroup: () => ({ mutateAsync: mh.deleteMutateAsync, isPending: false }),
+}));
+
 vi.mock('react-native', () => ({
-  Alert: { alert: vi.fn() },
+  Alert: { alert: mh.alert },
   Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
   SafeAreaView: 'SafeAreaView',
@@ -44,7 +60,6 @@ import { AlertThresholdsScreen, type AlertThresholdItem } from '../screens/dashb
 import {
   ScheduleMarketOpenCloseScreen,
   SCHEDULE_MARKET_CODES,
-  type MarketScheduleData,
 } from '../screens/dashboard/ScheduleMarketOpenCloseScreen';
 import { makeCan } from '../permissions/can';
 import { en, t } from '../i18n';
@@ -257,6 +272,17 @@ describe('AlertThresholdsScreen', () => {
 describe('ScheduleMarketOpenCloseScreen', () => {
   const mount = (over: Partial<React.ComponentProps<typeof ScheduleMarketOpenCloseScreen>> = {}) =>
     mountTree(<ScheduleMarketOpenCloseScreen can={MARKET} onBack={() => undefined} {...over} />);
+  const submitBtn = (tree: renderer.ReactTestRenderer, label = t('saSchedule.submitOpen')) =>
+    tree.root.findAll((n) => String(n.type) === 'TouchableOpacity' && textOf(n) === label).at(-1)!;
+  /** A slot far enough ahead that it is always in the future. */
+  const FUTURE = { initialDate: '2099-01-01', initialTime: '09:00' };
+
+  beforeEach(() => {
+    mh.createMutate.mockReset();
+    mh.deleteMutateAsync.mockReset();
+    mh.alert.mockReset();
+    mh.overview = { isSuccess: true, data: { warehouseIds: ['w1', 'w2'], statuses: [], schedules: [] } };
+  });
 
   it('renders the whole form, the summary card and both buttons; date and time are the dash, not fixtures', () => {
     const tree = mount();
@@ -266,17 +292,18 @@ describe('ScheduleMarketOpenCloseScreen', () => {
       'saSchedule.openDate', 'saSchedule.openTime', 'saSchedule.repeat', 'saSchedule.optional',
       'saSchedule.summary', 'saSchedule.action', 'saSchedule.date', 'saSchedule.time', 'saSchedule.cancel',
       'saSchedule.submitOpen', 'saSchedule.selectTime', 'saSchedule.selectDate',
-      'saSchedule.repeat.oneTime',
+      'saSchedule.repeat.oneTime', 'marketControl.form.notesLabel',
     ] as const) {
       expect(text, key).toContain(t(key));
     }
+    expect(text).toContain(t('marketControl.scope', { count: 2 }));
     expect(allTexts(tree)).toContain(t('saSchedule.summaryValue', { value: ADMIN_NO_VALUE }));
     // date + time inputs and their summary lines: four dashes.
     expect(allTexts(tree).filter((x) => x === ADMIN_NO_VALUE || x === t('saSchedule.summaryValue', { value: ADMIN_NO_VALUE })).length).toBe(4);
     for (const s of ['15 Oct 2026', '14 Oct 2026']) expect(allTexts(tree).filter((x) => x.includes(s))).toEqual([]);
   });
 
-  it('offers the next seven days and hourly 06:00 to 22:00 slots', () => {
+  it('offers the next seven IST days and hourly 06:00 to 22:00 slots, shown as labels', () => {
     const tree = mount();
     const modalOptions = tree.root
       .findAll((n) => String(n.type) === 'Modal')
@@ -292,42 +319,55 @@ describe('ScheduleMarketOpenCloseScreen', () => {
     await tap(tree, t('saSchedule.scheduleClose'));
     const text = allText(tree);
     for (const key of ['saSchedule.infoClose', 'saSchedule.closeDate', 'saSchedule.closeTime', 'saSchedule.actionClose'] as const) {
-      expect(text, key).toContain(t(key).replace(/^/, ''));
+      expect(text, key).toContain(t(key));
     }
     expect(text).toContain(t('saSchedule.submitClose'));
   });
 
-  it('submit is drawn but disabled without a date and time, without the permission, and without onSave', async () => {
-    const submit = t('saSchedule.submitOpen');
-    const withDateTime = { initialDate: '16 Nov 2026', initialTime: '09:00 AM' };
-    // Both Schedule Open labels exist (tab and submit): the submit is the last one.
-    const submitBtn = (tree: renderer.ReactTestRenderer) =>
-      tree.root.findAll((n) => String(n.type) === 'TouchableOpacity' && textOf(n) === submit).at(-1)!;
-    expect(enabled(submitBtn(mount({ onSave: vi.fn() })))).toBe(false);
-    expect(enabled(submitBtn(mount({ ...withDateTime, can: NONE, onSave: vi.fn() })))).toBe(false);
-    expect(enabled(submitBtn(mount(withDateTime)))).toBe(false);
-    expect(enabled(submitBtn(mount({ ...withDateTime, onSave: vi.fn() })))).toBe(true);
+  it('BR-252: submit is disabled without a date and time, without the permission, with no warehouses, and for a past One Time slot', () => {
+    expect(enabled(submitBtn(mount()))).toBe(false);
+    expect(enabled(submitBtn(mount({ ...FUTURE, can: NONE })))).toBe(false);
+    const past = mount({ initialDate: '2000-01-01', initialTime: '09:00' });
+    expect(enabled(submitBtn(past))).toBe(false);
+    expect(allText(past)).toContain(t('marketControl.form.pastError'));
+    expect(enabled(submitBtn(mount(FUTURE)))).toBe(true);
+    mh.overview = { isSuccess: true, data: { warehouseIds: [], statuses: [], schedules: [] } };
+    const none = mount(FUTURE);
+    expect(enabled(submitBtn(none))).toBe(false);
+    expect(allText(none)).toContain(t('marketControl.form.noWarehouses'));
   });
 
-  it('choosing a date, time and repeat, then submitting, hands them to the host', async () => {
-    const onSave = vi.fn();
+  it('BR-252: Save creates the IST schedule on every active warehouse, then confirms and goes back', async () => {
     const onBack = vi.fn();
-    const tree = mount({ onSave, onBack });
+    const tree = mount({ onBack });
     const dateOption = tree.root
       .findAll((n) => String(n.type) === 'Modal')[1]!
-      .findAll((n) => String(n.type) === 'TouchableOpacity' && n.props.activeOpacity === 0.7)[0]!;
+      .findAll((n) => String(n.type) === 'TouchableOpacity' && n.props.activeOpacity === 0.7)[1]!;
     await act(async () => dateOption.props.onPress());
     await tap(tree, '08:00 AM');
     await tap(tree, t('saSchedule.repeat.oneTime'));
     await tap(tree, t('saSchedule.repeat.weekly'));
-    const submit = tree.root.findAll((n) => String(n.type) === 'TouchableOpacity' && textOf(n) === t('saSchedule.submitOpen')).at(-1)!;
-    await act(async () => submit.props.onPress());
-    const arg = onSave.mock.calls[0]![0] as MarketScheduleData;
-    expect(arg.mode).toBe('open');
-    expect(arg.time).toBe('08:00 AM');
-    expect(arg.repeat).toBe('Weekly');
-    expect(arg.date).toMatch(/^\d{1,2} [A-Z][a-z]{2} \d{4}$/);
+    await act(async () => submitBtn(tree).props.onPress());
+    const [vars, handlers] = mh.createMutate.mock.calls[0]! as [
+      { warehouseIds: string[]; body: Record<string, unknown> },
+      { onSuccess: (s: unknown) => Promise<void> },
+    ];
+    expect(vars.warehouseIds).toEqual(['w1', 'w2']);
+    expect(vars.body).toMatchObject({ mode: 'OPEN', scheduleTime: '08:00', repeatRule: 'WEEKLY' });
+    expect(String(vars.body['scheduleDate'])).toMatch(/^\d{4}-\d{2}-\d{2}$/);
+    expect(vars.body).not.toHaveProperty('notes');
+    await act(async () => handlers.onSuccess({ outcome: 'ALL', total: 2, succeeded: 2, failedWarehouseIds: [], firstError: undefined }));
+    expect(mh.alert).toHaveBeenCalledWith(t('marketControl.feedback.scheduleSaved'), t('marketControl.feedback.allWarehouses', { total: 2 }));
     expect(onBack).toHaveBeenCalled();
+  });
+
+  it('BR-252: editing a grouped row deletes the old copies after the new one is saved', async () => {
+    const members = [{ warehouseId: 'w1', scheduleId: 's1' }];
+    const tree = mount({ ...FUTURE, initialRepeat: 'DAILY', replaceMembers: members });
+    await act(async () => submitBtn(tree).props.onPress());
+    const handlers = mh.createMutate.mock.calls[0]![1] as { onSuccess: (s: unknown) => Promise<void> };
+    await act(async () => handlers.onSuccess({ outcome: 'ALL', total: 2, succeeded: 2, failedWarehouseIds: [], firstError: undefined }));
+    expect(mh.deleteMutateAsync).toHaveBeenCalledWith(members);
   });
 });
 
@@ -340,6 +380,7 @@ describe('source guards', () => {
     'AlertThresholdsScreen.tsx',
     'ScheduleMarketOpenCloseScreen.tsx',
     'scheduleMarketStyles.ts',
+    'MarketControlCard.tsx',
   ];
   for (const f of files) {
     it(`${f}: no hex/rgba, numeric fontSize, fontFamily, any, mobile-ui import or role string; <= 800 lines`, () => {

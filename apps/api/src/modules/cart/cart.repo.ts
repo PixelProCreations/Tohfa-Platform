@@ -1,6 +1,7 @@
 import type { Executor } from '../../db/pool.js';
 import { effectiveAvailableSql, shelfClaimsSql, shelfFreeSql } from '../../db/shelfAvailability.js';
 import type { ProduceGrade } from './cart.schema.js';
+import { isWarehouseMarketOpen as isEffectiveMarketOpen } from '../warehouses/market-control.js';
 
 /** BR-100: the ONLINE row's availability capped by the batch's unclaimed shelf. */
 const ONLINE_EFFECTIVE = effectiveAvailableSql('a', 'b');
@@ -273,12 +274,10 @@ export const cartRepo: CartRepo = {
     return res.rows[0] ?? null;
   },
 
+  // BR-252: the same effective state (flag + due schedules) the customer
+  // market card shows, so the card and this gate cannot disagree.
   async isWarehouseMarketOpen(db, warehouseId) {
-    const res = await db.query<{ is_market_open: boolean }>(
-      `SELECT is_market_open FROM warehouses WHERE id = $1 AND deleted_at IS NULL LIMIT 1`,
-      [warehouseId],
-    );
-    return res.rows[0]?.is_market_open ?? false;
+    return isEffectiveMarketOpen(db, warehouseId);
   },
 
   async findAndLockOnlineAllocation(db, params) {

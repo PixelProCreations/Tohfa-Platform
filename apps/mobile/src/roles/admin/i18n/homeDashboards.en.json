@@ -38,7 +38,6 @@
   "homeDashboards.sa.search.workQueue": "Work Queue",
   "homeDashboards.sa.search.approval": "Approval Inbox",
   "homeDashboards.sa.search.activity": "Recent Activity",
-  "homeDashboards.sa.market.noSource": "Market open / close status and schedules are not available yet.",
   "homeDashboards.sa.workQueue.notLoaded": "Live work items are listed in the Work Queue.",
   "homeDashboards.sa.approvalInbox.notLoaded": "Live approvals are listed in the Approval Inbox.",
   "homeDashboards.sa.activity.notLoaded": "Recent activity is not available here yet.",

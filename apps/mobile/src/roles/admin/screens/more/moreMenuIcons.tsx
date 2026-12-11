@@ -242,6 +242,8 @@ export const MORE_ROW_ICONS: Record<MoreRowId, () => React.ReactElement> = {
   // workforce row above it is permanently hidden (no rbac code), so nothing
   // renders both.
   staff: () => <WorkforceStaffIcon />,
+  // Admin accounts reuses the person badge; no dedicated design icon exists yet.
+  admin_accounts: () => <CustomersIcon />,
   community: () => <CommunityIcon />,
   switch_role: () => <SwitchArrowsIcon />,
   notifications: () => <NotificationsReportsIcon />,

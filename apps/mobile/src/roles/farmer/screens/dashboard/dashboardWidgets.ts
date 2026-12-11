@@ -1,14 +1,16 @@
 /**
  * Pure view helpers for the farmer Dashboard's live widgets: the audit and
- * certification mini-cards, the Active Crops preview, and the counter-offer
- * alert ordering. No React and no i18n import (the screen picks the keys), so
- * they unit-test in plain Node (tests/dashboard.test.ts) -- the same reason the
+ * certification mini-cards, the Active Crops preview, the counter-offer alert
+ * ordering and the BR-252 market status card. No React and no i18n import (the
+ * screen picks the keys), so they unit-test in plain Node (tests/dashboard.test.ts,
+ * tests/br-252.market_status_card.test.ts) -- the same reason the
  * audit screens' helpers live in api/audits.ts.
  */
 import { isMoney } from '@tohfa/shared-types';
 import { isUpcoming, istDateParts, type AuditStatus, type FarmerAuditSummary } from '../../api/audits';
 import type { ActiveFarmCropsResult, FarmCropStatus, PlotFarmCrop } from '../../api/crops';
 import { parseServerTime, respondableOffer, toIsoTimestamp, type CounterOffer, type Listing } from '../../api/listings';
+import type { MarketStatus } from '../../api/market';
 
 /**
  * One independently loaded dashboard widget. Each widget has its own fetch
@@ -227,4 +229,100 @@ export function counterOfferAlert(listings: readonly Listing[], nowMs: number): 
   if (urgent === undefined) return null;
   const price = urgent.activeCounterOffer.pricePerKg.trim();
   return { listing: urgent, cropName: urgent.cropName, pricePerKg: isMoney(price) ? price : null };
+}
+
+// ---------------------------------------------------------------------------
+// Market status card (api/market.ts getMyMarketStatus, BR-252)
+// ---------------------------------------------------------------------------
+//
+//   open,   no scheduled change -> no card
+//   open,   CLOSE scheduled     -> CLOSING "Market closes on <date> at <time>"
+//   closed, OPEN scheduled      -> CLOSED  "Market is closed" + "Reopens on <date> at <time>"
+//   closed, no reopen scheduled -> CLOSED  "Market is closed" (no reopen line)
+//
+// If the device clock has already passed `nextChangeAt` (the refetch has not
+// landed yet) the state is treated as flipped, so the card changes exactly on
+// time. After a flip the following change is unknown, so a flipped-to-closed
+// card has no reopen line. Only `isOpen`, `nextChangeAt` and `nextChangeAction`
+// are read: no other field can reach the card.
+
+/**
+ * Technical: refetch this long after `nextChangeAt`, giving the server a moment
+ * to have applied the scheduled change. Not a business threshold.
+ */
+export const MARKET_FLIP_REFETCH_BUFFER_MS = 5 * 1000;
+/**
+ * Technical: only arm the flip timer for changes within this horizon; anything
+ * later is picked up by the poll / foreground refetch. Keeps setTimeout far
+ * below its 32-bit limit.
+ */
+export const MARKET_FLIP_REFETCH_HORIZON_MS = 24 * 60 * 60 * 1000;
+/** Technical background poll interval for the card (not a business threshold). */
+export const MARKET_STATUS_POLL_MS = 5 * 60 * 1000;
+
+/** An instant as IST wall-clock parts, ready for the screen to translate. */
+export interface IstMoment {
+  day: number;
+  /** 0 = January; the screen maps it through shortMonthKey. */
+  monthIndex: number;
+  year: number;
+  /** 1-12 */
+  hour12: number;
+  /** Zero-padded, "05". */
+  minute: string;
+  pm: boolean;
+}
+
+export type MarketCardModel =
+  | { kind: 'CLOSED'; reopenAt: IstMoment | null }
+  | { kind: 'CLOSING'; closeAt: IstMoment };
+
+/** Asia/Kolkata is a fixed UTC+05:30 (no DST); same offset as api/audits.ts. */
+const MARKET_IST_OFFSET_MS = 330 * 60 * 1000;
+
+export function istMoment(ms: number): IstMoment {
+  const ist = new Date(ms + MARKET_IST_OFFSET_MS); // read with getUTC* = IST wall clock
+  const h24 = ist.getUTCHours();
+  return {
+    day: ist.getUTCDate(),
+    monthIndex: ist.getUTCMonth(),
+    year: ist.getUTCFullYear(),
+    hour12: h24 % 12 === 0 ? 12 : h24 % 12,
+    minute: String(ist.getUTCMinutes()).padStart(2, '0'),
+    pm: h24 >= 12,
+  };
+}
+
+function marketChangeAtMs(status: MarketStatus): number | null {
+  if (!status.nextChangeAt || !status.nextChangeAction) return null;
+  const ms = Date.parse(status.nextChangeAt);
+  return Number.isNaN(ms) ? null : ms;
+}
+
+/** BR-252: the dashboard market card, or null when there is nothing to say (or no data). */
+export function marketStatusCard(status: MarketStatus | null | undefined, nowMs: number): MarketCardModel | null {
+  if (!status) return null;
+  const at = marketChangeAtMs(status);
+  const passed = at !== null && nowMs >= at;
+
+  if (status.isOpen) {
+    if (at === null || status.nextChangeAction !== 'CLOSE') return null;
+    if (passed) return { kind: 'CLOSED', reopenAt: null };
+    return { kind: 'CLOSING', closeAt: istMoment(at) };
+  }
+
+  if (at !== null && status.nextChangeAction === 'OPEN') {
+    return passed ? null : { kind: 'CLOSED', reopenAt: istMoment(at) };
+  }
+  return { kind: 'CLOSED', reopenAt: null };
+}
+
+/** Ms from `nowMs` until `nextChangeAt`; null when none, already passed, or beyond the horizon. */
+export function msUntilMarketChange(status: MarketStatus | null | undefined, nowMs: number): number | null {
+  if (!status) return null;
+  const at = marketChangeAtMs(status);
+  if (at === null) return null;
+  const delta = at - nowMs;
+  if (delta <= 0 || delta > MARKET_FLIP_REFETCH_HORIZON_MS) return null;
+  return delta;
 }

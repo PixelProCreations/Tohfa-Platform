@@ -33,6 +33,8 @@ import type * as AuditsModule from '../api/audits';
 import type * as TasksModule from '../api/tasks';
 import type * as ApprovalsModule from '../api/approvals';
 import type * as AuditLogModule from '../api/auditLog';
+import type * as WarehouseListModule from '../api/warehouseList';
+import type * as MarketControlModule from '../api/marketControl';
 
 const h = vi.hoisted(() => {
   const stub = (name: string) => {
@@ -53,12 +55,17 @@ const h = vi.hoisted(() => {
     listTasks: vi.fn(),
     listApprovals: vi.fn(),
     listAuditLog: vi.fn(),
+    listAllWarehouses: vi.fn(),
+    getMarketStatus: vi.fn(),
+    listMarketSchedules: vi.fn(),
+    setMarketStatus: vi.fn(),
   };
 });
 
 vi.mock('react-native', () => ({
   Alert: { alert: h.alert },
   BackHandler: { addEventListener: vi.fn(() => ({ remove: () => undefined })) },
+  Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
   ScrollView: 'ScrollView',
   StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s, absoluteFill: {}, hairlineWidth: 1 },
@@ -118,6 +125,18 @@ vi.mock('../api/approvals', async (importOriginal) => ({
 vi.mock('../api/auditLog', async (importOriginal) => ({
   ...(await importOriginal<typeof AuditLogModule>()),
   listAuditLog: h.listAuditLog,
+}));
+
+// Market Control card (BR-252): the warehouse list and per-warehouse market reads/writes.
+vi.mock('../api/warehouseList', async (importOriginal) => ({
+  ...(await importOriginal<typeof WarehouseListModule>()),
+  listAllWarehouses: h.listAllWarehouses,
+}));
+vi.mock('../api/marketControl', async (importOriginal) => ({
+  ...(await importOriginal<typeof MarketControlModule>()),
+  getMarketStatus: h.getMarketStatus,
+  listMarketSchedules: h.listMarketSchedules,
+  setMarketStatus: h.setMarketStatus,
 }));
 
 // Every destination the shell can mount: stubbed. This tests the Home tab only.
@@ -627,18 +646,59 @@ describe('Super Admin home: a card with no endpoint is the dash, never a number'
     for (const value of Object.values(values)) expect(value).toBe(ADMIN_NO_VALUE);
   });
 
-  it('market status has no source: dash, not "open"; Close Market is disabled; no fixture schedules', async () => {
+  it('BR-252: without market.schedule.manage the market card fetches nothing, shows the dash and Close Market is disabled', async () => {
     const tree = await mount();
     const text = allText(tree);
-    expect(text).not.toContain(t('superAdminDashboard.market.statusOpen'));
-    expect(text).not.toContain(t('superAdminDashboard.market.statusClosed'));
-    expect(text).toContain(t('homeDashboards.sa.market.noSource'));
-    const close = tree.root.find(
+    expect(h.listAllWarehouses).not.toHaveBeenCalled();
+    expect(h.getMarketStatus).not.toHaveBeenCalled();
+    const texts = tree.root.findAll((n) => (n.type as unknown) === 'Text').map((n) => textOf(n.children));
+    for (const key of ['marketControl.status.open', 'marketControl.status.closed', 'marketControl.status.partial'] as const) {
+      expect(texts).not.toContain(t(key));
+    }
+    expect(texts).toContain(ADMIN_NO_VALUE);
+    // The card's toggle is the first "Close Market" button; the close-reason modal's confirm is the second.
+    const close = tree.root.findAll(
       (n) =>
         (n.type as unknown) === 'TouchableOpacity' &&
         n.findAll((c) => (c.type as unknown) === 'Text').some((c) => textOf(c.children) === t('superAdminDashboard.market.close')),
-    );
+    )[0]!;
     expect(close.props.disabled).toBe(true);
+  });
+
+  it('BR-252: with market.schedule.manage the badge summarizes every active warehouse and the upcoming list is real', async () => {
+    signedIn('Super Administrator', [...HOME_GRANTS, 'market.schedule.manage']);
+    h.listAllWarehouses.mockResolvedValue([
+      { id: 'w1', isActive: true },
+      { id: 'w2', isActive: true },
+    ]);
+    h.getMarketStatus.mockImplementation(async (id: string) => ({ warehouseId: id, isMarketOpen: id === 'w1' }));
+    h.listMarketSchedules.mockImplementation(async (id: string) => ({
+      items: [
+        {
+          id: `s-${id}`,
+          warehouseId: id,
+          mode: 'OPEN',
+          scheduleDate: '2099-01-01',
+          scheduleTime: '06:00',
+          repeatRule: 'ONE_TIME',
+          isActive: true,
+          notes: null,
+        },
+      ],
+    }));
+    const tree = await mount();
+    const text = allText(tree);
+    expect(text).toContain(t('marketControl.status.partial'));
+    // One grouped row for the two warehouses' identical schedule.
+    expect(text.split(t('marketControl.schedule.opens')).length - 1).toBe(1);
+    expect(text).not.toContain(t('marketControl.upcoming.empty'));
+    // The card's toggle is the first "Close Market" button; the close-reason modal's confirm is the second.
+    const close = tree.root.findAll(
+      (n) =>
+        (n.type as unknown) === 'TouchableOpacity' &&
+        n.findAll((c) => (c.type as unknown) === 'Text').some((c) => textOf(c.children) === t('superAdminDashboard.market.close')),
+    )[0]!;
+    expect(close.props.disabled).toBe(false);
   });
 
   it('no fixture rows, names or stamps render on the Home tab', async () => {
@@ -927,7 +987,8 @@ describe('Super Admin home: live preview lists show at least two recent items wh
   });
 
   it('header search finds and opens modules from Super Admin header banner', async () => {
-    signedIn('Super Administrator', HOME_GRANTS);
+    // Security Logs is GET /admin/audit-log: the module opens it only with auditlog.view.
+    signedIn('Super Administrator', [...HOME_GRANTS, 'auditlog.view']);
     const tree = await mount();
     const searchInput = tree.root.findByProps({ testID: 'superAdminDashboard.header.searchInput' });
     await act(async () => {

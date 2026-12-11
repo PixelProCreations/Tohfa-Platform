@@ -56,6 +56,7 @@ import { WarehouseSettingsScreen } from './WarehouseSettingsScreen';
 import { TohfaBankAccountManagementScreen } from './TohfaBankAccountManagementScreen';
 import { SystemSettingsFlow } from '../../dashboard/SystemSettingsFlow';
 import { AdminProfileScreen } from '../../dashboard/AdminProfileScreen';
+import { adminProfileRoleFor } from '../../dashboard/adminProfileModel';
 import { IssueSubmittedScreen, ReportIssueScreen } from '../storage-ops';
 import { AdminEmptyState } from '../shared/AsyncStates';
 import { WalletScreen } from '../wallet-cashtopup/WalletParts';
@@ -101,6 +102,10 @@ export interface ProfileFlowProps {
   can: PermissionCheck;
   role?: string | undefined;
   subtitle?: string | undefined;
+  /**
+   * Kept so existing hosts still type-check; the flow ignores it. No admin
+   * screen here offers a role switch: a staff admin holds one role (BR-135).
+   */
   onSwitchRole?: (() => void) | undefined;
   initialScreen?: ProfileRoute | undefined;
   /** Leave the module (pressed back on its first screen). */
@@ -529,7 +534,6 @@ export function ProfileFlow({
   can,
   role,
   subtitle,
-  onSwitchRole,
   initialScreen = 'Settings',
   onBack,
   onLogout,
@@ -604,7 +608,6 @@ export function ProfileFlow({
                 role="SUPER_ADMIN"
                 onBack={back}
                 onSignOut={onLogout ?? (() => {})}
-                onSwitchRole={onSwitchRole}
               />
             </View>
           ) : null}
@@ -628,18 +631,23 @@ export function ProfileFlow({
       // The Settings screen's inline change-password state; back leaves it. The
       // distinct key gives it fresh state rather than reusing the hub instance.
       return <LiveSettingsRoute key="change-password" base={common} initialView="changePassword" onLogout={onLogout} role={role} subtitle={subtitle} />;
-    case 'UserProfile':
-      if (role === 'SUPER_ADMIN') {
+    case 'UserProfile': {
+      // Admins that are not warehouse admins get the admin profile; the
+      // warehouse profile would label them from the warehouse scope. No role
+      // switch is offered: a staff admin holds one role (BR-135).
+      const adminProfileRole = adminProfileRoleFor(role);
+      if (adminProfileRole !== null) {
         return (
           <AdminProfileScreen
-            role="SUPER_ADMIN"
+            role={adminProfileRole}
             onBack={back}
             onSignOut={onLogout ?? (() => {})}
-            onSwitchRole={onSwitchRole}
+            onOpenNotificationSettings={() => navigate('NotificationSettings')}
           />
         );
       }
       return <LiveUserProfileRoute base={common} onChangePassword={() => navigate('ChangePassword')} onLogout={onLogout} />;
+    }
     case 'NotificationSettings':
       return <LiveNotificationSettingsRoute base={common} />;
     case 'Security':

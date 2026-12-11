@@ -1,21 +1,31 @@
 /**
- * Schedule Market Open / Close Screen (SA-M2-S02 / SA-M2-S03)
+ * Schedule Market Open / Close Screen (SA-M2-S02 / SA-M2-S03), BR-252.
  * Unified scheduling screen for automated market opening and closing windows.
- * Reused across Super Admin and TOHFA Admin shells with RBAC gating.
+ * Gated by market.schedule.manage (Super Admin and TOHFA Admin).
  *
- * Ported from origin/Superadmin-main. docs/openapi.yaml has no endpoint that
- * schedules a market open/close (GET /admin/sales/market-day is a read of one
- * day's sales), so nothing is saved from here: the form is fully drawn, date and
- * time start unchosen (shown as the no-value dash, also in the Summary card), and
- * Save hands the choice to the host through `onSave`; without `onSave` or the
- * permission it is disabled. The date list is the next seven days and the time
- * list is hourly 06:00 to 22:00, both in IST.
+ * The Super Admin Market Control card is ONE global control over every active
+ * warehouse, so Save creates the schedule on every active warehouse
+ * (POST /admin/warehouses/{id}/market-schedules, docs/openapi.yaml), fanned out
+ * by useCreateScheduleForAll; the warehouse list comes from the same cached
+ * overview query the card reads. Date and time are IST wall-clock values
+ * ('YYYY-MM-DD', 'HH:MM') carried as values and shown as formatted labels; the
+ * server compares them in UTC. A One Time (or Custom) schedule must be in the
+ * future: the submit is disabled with an inline error otherwise.
+ *
+ * Edit: the dashboard passes a grouped row's values plus `replaceMembers`; Save
+ * creates the edited schedule on every warehouse and then deletes the old
+ * copies (there is no group PATCH, and a row may span warehouses).
+ *
+ * The date list is the next seven IST days and the time list is hourly 06:00
+ * to 22:00 IST (api/marketControlModel.ts).
  */
 import React, { useMemo, useState } from 'react';
 import {
+  Alert,
   Modal,
   ScrollView,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
@@ -31,11 +41,26 @@ import {
   RepeatIcon,
   StoreIcon,
 } from '../../components/AdminIcons';
-import { useCreateMarketSchedule } from '../../api/marketControlHooks';
+import {
+  useCreateScheduleForAll,
+  useDeleteScheduleGroup,
+  useMarketOverview,
+} from '../../api/marketControlHooks';
 import type { MarketRepeatRule } from '../../api/marketControl';
-import { t, type TranslationKey } from '../../i18n';
+import {
+  REPEAT_LABEL_KEY,
+  fanOutFeedbackMessage,
+  istDateChoices,
+  istDateLabel,
+  istTimeChoices,
+  istTimeLabel,
+  scheduleDateTimeError,
+  type PickerChoice,
+  type ScheduleGroupMember,
+} from '../../api/marketControlModel';
+import { adminErrorKey } from '../../api/errors';
+import { t } from '../../i18n';
 import type { Can } from '../../permissions/can';
-import { formatAdminDay, formatAdminTime } from '../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { scheduleStyles as styles } from './scheduleMarketStyles';
 
@@ -64,110 +89,94 @@ function ScheduleCloseCrossIcon({ size = 18, color = adminColors.onBrand }: { si
   );
 }
 
-export type ScheduleRepeatOption = 'One Time' | 'Daily' | 'Weekly' | 'Monthly' | 'Custom';
-
-export interface MarketScheduleData {
-  mode: 'open' | 'close';
-  date: string;
-  time: string;
-  repeat: ScheduleRepeatOption;
-}
-
 export interface ScheduleMarketOpenCloseScreenProps {
-  warehouseId?: string | undefined;
   initialMode?: 'open' | 'close' | undefined;
+  /** IST 'YYYY-MM-DD'. */
   initialDate?: string | undefined;
+  /** IST 'HH:MM'. */
   initialTime?: string | undefined;
-  initialRepeat?: ScheduleRepeatOption | undefined;
+  initialRepeat?: MarketRepeatRule | undefined;
+  initialNotes?: string | undefined;
+  /** Edit: the old copies of the grouped schedule, deleted after the edited one is saved. */
+  replaceMembers?: readonly ScheduleGroupMember[] | undefined;
   can: Can;
   onBack: () => void;
-  onSave?: ((schedule: MarketScheduleData) => void) | undefined;
 }
 
-const REPEAT_TO_API: Record<ScheduleRepeatOption, MarketRepeatRule> = {
-  'One Time': 'ONE_TIME',
-  Daily: 'DAILY',
-  Weekly: 'WEEKLY',
-  Monthly: 'MONTHLY',
-  Custom: 'CUSTOM',
-};
-
-const REPEAT_OPTIONS: readonly { value: ScheduleRepeatOption; labelKey: TranslationKey }[] = [
-  { value: 'One Time', labelKey: 'saSchedule.repeat.oneTime' },
-  { value: 'Daily', labelKey: 'saSchedule.repeat.daily' },
-  { value: 'Weekly', labelKey: 'saSchedule.repeat.weekly' },
-  { value: 'Monthly', labelKey: 'saSchedule.repeat.monthly' },
-  { value: 'Custom', labelKey: 'saSchedule.repeat.custom' },
-];
-
-const DAY_MS = 24 * 60 * 60 * 1000;
+const REPEAT_OPTIONS: readonly MarketRepeatRule[] = ['ONE_TIME', 'DAILY', 'WEEKLY', 'MONTHLY', 'CUSTOM'];
 const DATE_CHOICES = 7;
-const FIRST_HOUR = 6;
-const LAST_HOUR = 22;
-
-/** The next seven IST days, today first. */
-function dateChoices(now: Date): string[] {
-  return Array.from({ length: DATE_CHOICES }, (_, i) => formatAdminDay(new Date(now.getTime() + i * DAY_MS)));
-}
-
-/** Hourly slots, 06:00 to 22:00 IST (IST = UTC+05:30, so hour h is h-6 at :30 UTC). */
-function timeChoices(): string[] {
-  return Array.from({ length: LAST_HOUR - FIRST_HOUR + 1 }, (_, i) =>
-    formatAdminTime(new Date(Date.UTC(2000, 0, 1, FIRST_HOUR + i - 6, 30))),
-  );
-}
 
 export function ScheduleMarketOpenCloseScreen({
-  warehouseId,
   initialMode = 'open',
   initialDate = '',
   initialTime = '',
-  initialRepeat = 'One Time',
+  initialRepeat = 'ONE_TIME',
+  initialNotes = '',
+  replaceMembers,
   can,
   onBack,
-  onSave,
 }: ScheduleMarketOpenCloseScreenProps) {
   const [mode, setMode] = useState<'open' | 'close'>(initialMode);
   const [date, setDate] = useState<string>(initialDate);
   const [time, setTime] = useState<string>(initialTime);
-  const [repeat, setRepeat] = useState<ScheduleRepeatOption>(initialRepeat);
+  const [repeat, setRepeat] = useState<MarketRepeatRule>(initialRepeat);
+  const [notes, setNotes] = useState<string>(initialNotes);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const [showRepeatDropdown, setShowRepeatDropdown] = useState(false);
   const [showTimePicker, setShowTimePicker] = useState(false);
   const [showDatePicker, setShowDatePicker] = useState(false);
 
-  const dates = useMemo(() => dateChoices(new Date()), []);
-  const times = useMemo(() => timeChoices(), []);
+  const dates = useMemo(() => istDateChoices(new Date(), DATE_CHOICES), []);
+  const times = useMemo(() => istTimeChoices(), []);
 
-  const createSchedule = useCreateMarketSchedule(warehouseId ?? '');
   const hasPermission = can(SCHEDULE_MARKET_CODES.manage);
-  const submitEnabled =
-    hasPermission &&
-    (onSave !== undefined || Boolean(warehouseId)) &&
-    date !== '' &&
-    time !== '' &&
-    !createSchedule.isPending;
+  const overview = useMarketOverview(hasPermission);
+  const warehouseIds = overview.data?.warehouseIds ?? [];
+  const createForAll = useCreateScheduleForAll();
+  const deleteGroup = useDeleteScheduleGroup();
+  const isSaving = createForAll.isPending || deleteGroup.isPending;
+
+  // Re-evaluated every render so a slot that passes while the form is open turns invalid.
+  const dateTimeError = scheduleDateTimeError(date, time, repeat, new Date());
+  const submitEnabled = hasPermission && warehouseIds.length > 0 && dateTimeError === null && !isSaving;
   const isModeOpen = mode === 'open';
-  const repeatLabel = t(REPEAT_OPTIONS.find((o) => o.value === repeat)?.labelKey ?? 'saSchedule.repeat.oneTime');
-  const dateText = date === '' ? ADMIN_NO_VALUE : date;
-  const timeText = time === '' ? ADMIN_NO_VALUE : time;
+  const repeatLabel = t(REPEAT_LABEL_KEY[repeat]);
+  const dateText = date === '' ? ADMIN_NO_VALUE : istDateLabel(date) || ADMIN_NO_VALUE;
+  const timeText = time === '' ? ADMIN_NO_VALUE : istTimeLabel(time) || ADMIN_NO_VALUE;
 
   const handleSave = () => {
     if (!submitEnabled) return;
-    if (onSave) {
-      onSave({ mode, date, time, repeat });
-      onBack();
-      return;
-    }
-    if (!warehouseId) return;
-    createSchedule.mutate(
+    setSaveError(null);
+    const trimmedNotes = notes.trim();
+    createForAll.mutate(
       {
-        action: mode === 'open' ? 'OPEN' : 'CLOSE',
-        scheduleDate: date,
-        scheduleTime: time,
-        repeatRule: REPEAT_TO_API[repeat],
+        warehouseIds,
+        body: {
+          mode: isModeOpen ? 'OPEN' : 'CLOSE',
+          scheduleDate: date,
+          scheduleTime: time,
+          repeatRule: repeat,
+          ...(trimmedNotes === '' ? {} : { notes: trimmedNotes }),
+        },
       },
-      { onSuccess: () => onBack() },
+      {
+        onSuccess: async (summary) => {
+          if (replaceMembers && replaceMembers.length > 0) {
+            try {
+              await deleteGroup.mutateAsync(replaceMembers);
+            } catch (err) {
+              // The edited schedule is saved; the old copies stay and can be deleted from the card.
+              Alert.alert(t('marketControl.feedback.failed'), t(adminErrorKey(err)));
+              onBack();
+              return;
+            }
+          }
+          Alert.alert(t('marketControl.feedback.scheduleSaved'), fanOutFeedbackMessage(summary));
+          onBack();
+        },
+        onError: (err) => setSaveError(t(adminErrorKey(err))),
+      },
     );
   };
 
@@ -266,23 +275,48 @@ export function ScheduleMarketOpenCloseScreen({
               <View style={styles.dropdownCard}>
                 {REPEAT_OPTIONS.map((opt, idx) => (
                   <TouchableOpacity
-                    key={opt.value}
+                    key={opt}
                     style={[styles.dropdownItem, idx < REPEAT_OPTIONS.length - 1 && styles.dropdownItemBorder]}
                     onPress={() => {
-                      setRepeat(opt.value);
+                      setRepeat(opt);
                       setShowRepeatDropdown(false);
                     }}
                     activeOpacity={0.7}
                   >
-                    <Text style={[styles.dropdownItemText, repeat === opt.value && styles.dropdownItemTextSelected]}>
-                      {t(opt.labelKey)}
+                    <Text style={[styles.dropdownItemText, repeat === opt && styles.dropdownItemTextSelected]}>
+                      {t(REPEAT_LABEL_KEY[opt])}
                     </Text>
                   </TouchableOpacity>
                 ))}
               </View>
             )}
           </View>
+
+          {date !== '' && time !== '' && dateTimeError === 'PAST' ? (
+            <Text style={styles.errorText}>{t('marketControl.form.pastError')}</Text>
+          ) : null}
+
+          <View style={styles.fieldGroup}>
+            <Text style={styles.fieldLabel}>
+              {t('marketControl.form.notesLabel')} <Text style={styles.optionalText}>{t('saSchedule.optional')}</Text>
+            </Text>
+            <TextInput
+              style={styles.notesInput}
+              value={notes}
+              onChangeText={setNotes}
+              placeholder={t('marketControl.form.notesPlaceholder')}
+              placeholderTextColor={adminColors.placeholder}
+              multiline
+            />
+          </View>
         </View>
+
+        <Text style={styles.scopeText}>
+          {overview.isSuccess && warehouseIds.length === 0
+            ? t('marketControl.form.noWarehouses')
+            : t('marketControl.scope', { count: overview.isSuccess ? warehouseIds.length : ADMIN_NO_VALUE })}
+        </Text>
+        {saveError !== null ? <Text style={styles.errorText}>{saveError}</Text> : null}
 
         <View style={styles.summaryCard}>
           <View style={styles.summaryHeader}>
@@ -331,6 +365,7 @@ export function ScheduleMarketOpenCloseScreen({
           style={[styles.submitBtn, !submitEnabled && styles.submitBtnDisabled]}
           onPress={handleSave}
           disabled={!submitEnabled}
+          accessibilityState={{ disabled: !submitEnabled, busy: isSaving }}
           activeOpacity={0.8}
         >
           <Text style={styles.submitBtnText}>
@@ -368,7 +403,7 @@ export function ScheduleMarketOpenCloseScreen({
 interface PickerModalProps {
   visible: boolean;
   title: string;
-  options: readonly string[];
+  options: readonly PickerChoice[];
   selected: string;
   onPick: (value: string) => void;
   onClose: () => void;
@@ -381,7 +416,7 @@ function PickerModal({ visible, title, options, selected, onPick, onClose }: Pic
         <View style={styles.pickerModalContent}>
           <Text style={styles.pickerModalTitle}>{title}</Text>
           <ScrollView style={styles.pickerModalScroll}>
-            {options.map((value) => (
+            {options.map(({ value, label }) => (
               <TouchableOpacity
                 key={value}
                 style={[styles.pickerModalItem, selected === value && styles.pickerModalItemSelected]}
@@ -389,7 +424,7 @@ function PickerModal({ visible, title, options, selected, onPick, onClose }: Pic
                 activeOpacity={0.7}
               >
                 <Text style={[styles.pickerModalItemText, selected === value && styles.pickerModalItemTextSelected]}>
-                  {value}
+                  {label}
                 </Text>
               </TouchableOpacity>
             ))}

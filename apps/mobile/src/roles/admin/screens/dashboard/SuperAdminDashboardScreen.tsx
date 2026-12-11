@@ -11,7 +11,6 @@ import { fetchMe, type UserMe } from '../../../farmer/api/auth';
 import { makeCan, type Can } from '../../permissions/can';
 import {
   adminColors,
-  adminOverlay,
   adminRadius,
   adminShadow,
   adminSpacing,
@@ -28,21 +27,16 @@ import { AdminHomeHeroCard } from '../../components/AdminHomeHeroCard';
 import { useAdminWeather } from '../../api/weather';
 import {
   BellIcon,
-  CalendarIcon,
   CashBillIcon,
   ChevronRightIcon,
-  EyeIcon,
   FairPriceIcon,
   FilterSlidersIcon,
   InboxTrayIcon,
-  MoreVerticalIcon,
   NavFarmersIcon,
   NavFinanceIcon,
   NavHomeIcon,
   NavMenuIcon,
   NavWarehouseIcon,
-  PauseCircleIcon,
-  PencilEditIcon,
   PieChartIcon,
   ShieldIcon,
   StoreIcon,
@@ -62,7 +56,6 @@ import { useListingQueue } from '../../api/listingsHooks';
 import { listApprovals } from '../../api/approvals';
 import { listAuditLog } from '../../api/auditLog';
 import { listTasks } from '../../api/tasks';
-import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { exactCount } from './audit-schedule/scheduleFormat';
 import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
 import {
@@ -110,12 +103,7 @@ import { AuditManagementFlow } from '../audits/AuditManagementFlow';
 import { InputsPestManagementFlow } from '../inputs';
 import { CommunityKnowledgeFlow } from '../community';
 import { AdminZoneManagementScreen } from '../zones';
-import { CreateAdminAccountScreen, type AdminAccountData } from './CreateAdminAccountScreen';
-import { ManageAdminsScreen } from './ManageAdminsScreen';
-import { AdminDetailProfileScreen } from './AdminDetailProfileScreen';
-import { AdminPermissionsMatrixScreen } from './AdminPermissionsMatrixScreen';
-import { AdminActivityLogsScreen } from './AdminActivityLogsScreen';
-import { AdminRequestsApprovalScreen } from './AdminRequestsApprovalScreen';
+import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
 import { ApprovalsInboxScreen } from './ApprovalsInboxScreen';
 import { ApprovalDetailPayoutScreen } from './ApprovalDetailPayoutScreen';
 import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
@@ -125,6 +113,8 @@ import { BulkPriceUpdateScreen } from './BulkPriceUpdateScreen';
 import { FairPriceCeilingScreen } from './FairPriceCeilingScreen';
 import { RetailPricingScreen } from './RetailPricingScreen';
 import { ScheduleMarketOpenCloseScreen } from './ScheduleMarketOpenCloseScreen';
+import { MarketControlCard } from './MarketControlCard';
+import type { UpcomingScheduleGroup } from '../../api/marketControlModel';
 import { UpdateFairPriceScreen, type FairPriceSelection } from './UpdateFairPriceScreen';
 import { EditRetailPriceScreen } from '../pricing/overview/EditRetailPriceScreen';
 import type { RetailPriceRowView } from '../../api/pricingTypes';
@@ -184,31 +174,8 @@ export function SuperAdminDashboardScreen({
   const [user, setUser] = useState<UserMe | null>(null);
   const [meStatus, setMeStatus] = useState<MeStatus>('loading');
   const [selectedPayoutId, setSelectedPayoutId] = useState<string | undefined>(undefined);
-  const [activeScheduleMenu, setActiveScheduleMenu] = useState<{
-    id: string;
-    title: string;
-    time: string;
-    repeat: string;
-    mode: 'open' | 'close';
-  } | null>(null);
-  const [detailsScheduleItem, setDetailsScheduleItem] = useState<{
-    id: string;
-    title: string;
-    time: string;
-    repeat: string;
-    mode: 'open' | 'close';
-  } | null>(null);
-
-  // Market schedules: docs/openapi.yaml has no market open/close schedule
-  // endpoint (see ScheduleMarketOpenCloseScreen), so there is nothing to list.
-  // The design's two rows were fixtures and are not shown.
-  const marketSchedules: ReadonlyArray<{
-    id: string;
-    title: string;
-    time: string;
-    repeat: string;
-    mode: 'open' | 'close';
-  }> = [];
+  // Set when the Market Control card opens the schedule screen to edit a grouped row.
+  const [scheduleEdit, setScheduleEdit] = useState<UpcomingScheduleGroup | undefined>(undefined);
 
   // Sub-screen navigation states
   const [activeSubScreen, setActiveSubScreen] = useState<
@@ -224,10 +191,7 @@ export function SuperAdminDashboardScreen({
     | 'staff'
     | 'manage_admins'
     | 'create_admin'
-    | 'admin_detail'
-    | 'admin_permissions'
     | 'admin_activity'
-    | 'admin_requests'
     | 'alert_thresholds'
     | 'schedule_market'
     | 'audit_management'
@@ -261,8 +225,6 @@ export function SuperAdminDashboardScreen({
   const [selectedFairPrice, setSelectedFairPrice] = useState<FairPriceSelection | undefined>(undefined);
   const [selectedRetailRow, setSelectedRetailRow] = useState<RetailPriceRowView | undefined>(undefined);
 
-  const [selectedAdminToEdit, setSelectedAdminToEdit] = useState<AdminAccountData | null>(null);
-  const [selectedAdminProfile, setSelectedAdminProfile] = useState<AdminAccountData | null>(null);
   const [selectedThresholdData, setSelectedThresholdData] = useState<AlertThresholdData | undefined>(undefined);
   const [activeReportsSub, setActiveReportsSub] = useState<
     | 'analytics'
@@ -596,75 +558,15 @@ export function SuperAdminDashboardScreen({
     );
   }
 
-  if (activeSubScreen === 'create_admin') {
+  // Staff & Admin Accounts module (directory, detail, create/edit, matrix, security logs, requests).
+  if (activeSubScreen === 'manage_admins' || activeSubScreen === 'create_admin' || activeSubScreen === 'admin_activity') {
     return (
-      <CreateAdminAccountScreen
-        initialData={selectedAdminToEdit ?? undefined}
-        can={adminCan}
-        onBack={() => {
-          setSelectedAdminToEdit(null);
-          setActiveSubScreen(null);
-        }}
-        onViewDirectory={() => {
-          setSelectedAdminToEdit(null);
-          setActiveSubScreen('manage_admins');
-        }}
-        onSuccess={() => {
-          setSelectedAdminToEdit(null);
-          setActiveSubScreen(null);
-        }}
-      />
-    );
-  }
-
-  if (activeSubScreen === 'manage_admins') {
-    return (
-      <ManageAdminsScreen
+      <AdminAccountsFlow
+        can={activeCan}
+        initialScreen={activeSubScreen === 'create_admin' ? 'create' : activeSubScreen === 'admin_activity' ? 'activity' : 'directory'}
         onBack={() => setActiveSubScreen(null)}
-        onCreateNew={() => {
-          setSelectedAdminToEdit(null);
-          setActiveSubScreen('create_admin');
-        }}
-        onEditAdmin={(adm) => {
-          setSelectedAdminToEdit(adm);
-          setActiveSubScreen('create_admin');
-        }}
-        onViewAdminDetail={(adm) => {
-          setSelectedAdminProfile(adm);
-          setActiveSubScreen('admin_detail');
-        }}
-        onViewPermissionsMatrix={() => setActiveSubScreen('admin_permissions')}
-        onViewActivityLogs={() => setActiveSubScreen('admin_activity')}
-        onViewRequests={() => setActiveSubScreen('admin_requests')}
       />
     );
-  }
-
-  if (activeSubScreen === 'admin_detail' && selectedAdminProfile) {
-    return (
-      <AdminDetailProfileScreen
-        admin={selectedAdminProfile}
-        onBack={() => setActiveSubScreen('manage_admins')}
-        onEdit={(adm) => {
-          setSelectedAdminToEdit(adm);
-          setActiveSubScreen('create_admin');
-        }}
-        onViewPermissionsMatrix={() => setActiveSubScreen('admin_permissions')}
-        onViewActivityLogs={() => setActiveSubScreen('admin_activity')}
-      />
-    );
-  }
-
-  if (activeSubScreen === 'admin_permissions') {
-    return <AdminPermissionsMatrixScreen onBack={() => setActiveSubScreen('manage_admins')} />;
-  }
-
-  if (activeSubScreen === 'admin_activity') {
-    return <AdminActivityLogsScreen onBack={() => setActiveSubScreen('manage_admins')} />;
-  }
-
-  if (activeSubScreen === 'admin_requests') {
-    return <AdminRequestsApprovalScreen onBack={() => setActiveSubScreen(null)} onRequestHandled={() => {}} />;
   }
 
   if (activeSubScreen === 'approval_inbox') {
@@ -801,10 +703,17 @@ export function SuperAdminDashboardScreen({
   if (activeSubScreen === 'schedule_market') {
     return (
       <ScheduleMarketOpenCloseScreen
-        can={adminCan}
-        initialMode="open"
-        onBack={() => setActiveSubScreen(null)}
-        onSave={(_item) => setActiveSubScreen(null)}
+        can={activeCan}
+        initialMode={scheduleEdit?.mode === 'CLOSE' ? 'close' : 'open'}
+        initialDate={scheduleEdit?.scheduleDate}
+        initialTime={scheduleEdit?.scheduleTime}
+        initialRepeat={scheduleEdit?.repeatRule}
+        initialNotes={scheduleEdit?.notes ?? undefined}
+        replaceMembers={scheduleEdit?.members}
+        onBack={() => {
+          setScheduleEdit(undefined);
+          setActiveSubScreen(null);
+        }}
       />
     );
   }
@@ -1040,6 +949,7 @@ export function SuperAdminDashboardScreen({
             onNavigateSalesOrders={() => setActiveSubScreen('orders')}
             onNavigateCustomers={() => setActiveSubScreen('customers')}
             onNavigateStaff={() => setActiveSubScreen('staff')}
+            onNavigateAdminAccounts={() => setActiveSubScreen('manage_admins')}
             {...(onNavigate ? { onNavigateCommunity: () => setActiveSubScreen('community') } : {})}
             {...(onNavigate ? { onNavigateZoneManagement: () => setActiveSubScreen('zone_management') } : {})}
             onNavigateNotifications={() => setActiveSubScreen('notifications')}
@@ -1182,86 +1092,14 @@ export function SuperAdminDashboardScreen({
             ))}
           </OverviewCardsGrid>
 
-          {/* ─── Market Control Card ─── */}
-          <View style={styles.marketCard}>
-            <View style={styles.marketHeaderRow}>
-              <View style={styles.marketTitleContainer}>
-                <View style={styles.marketIconBox}>
-                  <StoreIcon size={20} color={adminColors.brand} />
-                </View>
-                <View style={styles.marketTitleCol}>
-                  <Text style={styles.marketTitle}>{t('superAdminDashboard.market.title')}</Text>
-                  <Text style={styles.marketSubtitle}>{t('superAdminDashboard.market.subtitle')}</Text>
-                </View>
-              </View>
-              <View style={styles.marketStatusBadge}>
-                {/* No endpoint reports whether the market is open: the dash, never "open". */}
-                <View style={styles.marketStatusDot} />
-                <Text style={styles.marketStatusText}>{ADMIN_NO_VALUE}</Text>
-              </View>
-            </View>
-
-            {/* Action Buttons */}
-            <View style={styles.marketActionsRow}>
-              {/* No endpoint opens or closes the market: drawn as designed, disabled. */}
-              <TouchableOpacity
-                style={[styles.closeMarketButton, styles.actionUnavailable]}
-                activeOpacity={0.75}
-                disabled
-                accessibilityRole="button"
-                accessibilityState={{ disabled: true }}
-              >
-                <PauseCircleIcon size={16} color={adminColors.danger.text} />
-                <Text style={styles.closeMarketText}>{t('superAdminDashboard.market.close')}</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.scheduleMarketButton}
-                activeOpacity={0.75}
-                onPress={() => setActiveSubScreen('schedule_market')}
-              >
-                <CalendarIcon size={16} color={adminColors.onBrand} />
-                <Text style={styles.scheduleMarketText}>{t('superAdminDashboard.market.schedule')}</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Upcoming Schedule */}
-            <View style={styles.scheduleSection}>
-              <Text style={styles.scheduleSectionTitle}>{t('superAdminDashboard.market.upcoming')}</Text>
-              {marketSchedules.length === 0 ? (
-                <Text style={styles.scheduleItemTime}>{t('homeDashboards.sa.market.noSource')}</Text>
-              ) : null}
-
-              {marketSchedules.map((schedule) => (
-                <View key={schedule.id} style={styles.scheduleItem}>
-                  <View style={styles.scheduleItemLeft}>
-                    <View style={styles.scheduleCalendarBox}>
-                      <CalendarIcon
-                        size={16}
-                        color={schedule.mode === 'open' ? adminColors.brand : adminColors.muted}
-                      />
-                    </View>
-                    <View style={styles.scheduleTextCol}>
-                      <Text style={styles.scheduleItemTitle}>{schedule.title}</Text>
-                      <Text style={styles.scheduleItemTime}>{schedule.time}</Text>
-                    </View>
-                  </View>
-                  <View style={styles.scheduleItemRight}>
-                    <View style={styles.scheduledPill}>
-                      <Text style={styles.scheduledPillText}>{t('superAdminDashboard.market.scheduled')}</Text>
-                    </View>
-                    <TouchableOpacity
-                      style={styles.menuDotBtn}
-                      activeOpacity={0.7}
-                      onPress={() => setActiveScheduleMenu(schedule)}
-                    >
-                      <MoreVerticalIcon size={16} color={adminColors.muted} />
-                    </TouchableOpacity>
-                  </View>
-                </View>
-              ))}
-            </View>
-          </View>
+          {/* ─── Market Control Card (BR-252): one global control over every active warehouse ─── */}
+          <MarketControlCard
+            can={activeCan}
+            onOpenSchedule={(edit) => {
+              setScheduleEdit(edit);
+              setActiveSubScreen('schedule_market');
+            }}
+          />
 
           {/* ─── Quick Access Grid ─── */}
           <OverviewSectionHeader title={t('superAdminDashboard.section.quickAccess')} />
@@ -1426,100 +1264,6 @@ export function SuperAdminDashboardScreen({
           )}
         </View>
       </ScrollView>
-
-      {/* 3-Dots Schedule Options Popup Modal */}
-      {activeScheduleMenu ? (
-        <View style={[StyleSheet.absoluteFill, styles.popupOverlay]}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setActiveScheduleMenu(null)}
-          />
-          <View style={styles.scheduleOptionsMenu}>
-            <TouchableOpacity
-              style={styles.scheduleOptionItem}
-              onPress={() => {
-                if (activeScheduleMenu) setDetailsScheduleItem(activeScheduleMenu);
-                setActiveScheduleMenu(null);
-              }}
-              activeOpacity={0.7}
-            >
-              <EyeIcon size={18} color={adminColors.ink} />
-              <Text style={styles.scheduleOptionText}>{t('scheduleMarket.menu.viewDetails')}</Text>
-            </TouchableOpacity>
-
-            <View style={styles.scheduleOptionDivider} />
-
-            <TouchableOpacity
-              style={styles.scheduleOptionItem}
-              onPress={() => {
-                if (activeScheduleMenu) setActiveSubScreen('schedule_market');
-                setActiveScheduleMenu(null);
-              }}
-              activeOpacity={0.7}
-            >
-              <PencilEditIcon size={18} color={adminColors.ink} />
-              <Text style={styles.scheduleOptionText}>{t('scheduleMarket.menu.editSchedule')}</Text>
-            </TouchableOpacity>
-
-            <View style={styles.scheduleOptionDivider} />
-
-            {/* No endpoint cancels a schedule: disabled, never a local "cancelled". */}
-            <TouchableOpacity
-              style={[styles.scheduleOptionItem, styles.actionUnavailable]}
-              disabled
-              accessibilityState={{ disabled: true }}
-              activeOpacity={0.7}
-            >
-              <TrashIcon size={18} color={adminColors.danger.text} />
-              <Text style={[styles.scheduleOptionText, styles.scheduleOptionDanger]}>
-                {t('scheduleMarket.menu.cancelSchedule')}
-              </Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : null}
-
-      {/* Schedule Details Modal */}
-      {detailsScheduleItem ? (
-        <View style={[StyleSheet.absoluteFill, styles.popupOverlay]}>
-          <TouchableOpacity
-            style={StyleSheet.absoluteFill}
-            activeOpacity={1}
-            onPress={() => setDetailsScheduleItem(null)}
-          />
-          <View style={styles.detailsModalContent}>
-            <Text style={styles.detailsModalTitle}>{t('scheduleMarket.details.title')}</Text>
-            {detailsScheduleItem ? (
-              <View style={styles.detailsModalBody}>
-                <View style={styles.detailsRow}>
-                  <Text style={styles.detailsLabel}>{t('scheduleMarket.action')}:</Text>
-                  <Text style={styles.detailsValue}>
-                    {detailsScheduleItem.mode === 'open'
-                      ? t('scheduleMarket.actionOpen')
-                      : t('scheduleMarket.actionClose')}
-                  </Text>
-                </View>
-                <View style={styles.detailsRow}>
-                  <Text style={styles.detailsLabel}>{t('scheduleMarket.time')}:</Text>
-                  <Text style={styles.detailsValue}>{detailsScheduleItem.time}</Text>
-                </View>
-                <View style={styles.detailsRow}>
-                  <Text style={styles.detailsLabel}>{t('scheduleMarket.repeat')}:</Text>
-                  <Text style={styles.detailsValue}>{detailsScheduleItem.repeat}</Text>
-                </View>
-              </View>
-            ) : null}
-            <TouchableOpacity
-              style={styles.detailsCloseBtn}
-              onPress={() => setDetailsScheduleItem(null)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.detailsCloseText}>{t('scheduleMarket.details.close')}</Text>
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : null}
 
       {/* Bottom Navigation Bar */}
       {renderBottomTabBar(activeTab, handleSelectTab)}
@@ -1951,176 +1695,6 @@ const styles = StyleSheet.create({
   kpiGrid: {
     marginBottom: adminSpacing.md,
   },
-  marketCard: {
-    backgroundColor: adminColors.card,
-    borderRadius: 16,
-    borderWidth: 1.5,
-    borderColor: adminColors.brand,
-    padding: adminSpacing.md,
-    marginBottom: adminSpacing.md,
-    ...adminShadow.sm,
-  },
-  marketHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-  },
-  marketTitleContainer: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: adminSpacing.sm,
-    flex: 1,
-  },
-  marketIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: adminRadius.sm,
-    backgroundColor: adminColors.brandTint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  marketTitleCol: {
-    flex: 1,
-  },
-  marketTitle: {
-    ...adminType.title,
-    color: adminColors.ink,
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  marketSubtitle: {
-    ...adminType.rowMeta,
-    color: adminColors.muted,
-    fontSize: 12,
-    marginTop: 2,
-  },
-  marketStatusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: '#E8F8EE',
-    borderRadius: adminRadius.full,
-    paddingHorizontal: adminSpacing.sm,
-    paddingVertical: 4,
-    gap: 6,
-  },
-  marketStatusDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 4,
-    backgroundColor: '#00A843',
-  },
-  marketStatusText: {
-    color: '#00A843',
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  marketActionsRow: {
-    flexDirection: 'row',
-    gap: adminSpacing.sm,
-    marginTop: adminSpacing.md,
-  },
-  closeMarketButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: adminSpacing.xs,
-    height: 44,
-    borderRadius: 12,
-    borderWidth: 1.5,
-    borderColor: adminColors.danger.border,
-    backgroundColor: adminColors.card,
-  },
-  closeMarketText: {
-    color: adminColors.danger.text,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  scheduleMarketButton: {
-    flex: 1.25,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: adminSpacing.xs,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: '#00A843',
-  },
-  scheduleMarketText: {
-    color: adminColors.onBrand,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  scheduleSection: {
-    marginTop: adminSpacing.md,
-    paddingTop: adminSpacing.sm,
-    borderTopWidth: 1,
-    borderTopColor: '#F3EFE9',
-  },
-  scheduleSectionTitle: {
-    ...adminType.rowMeta,
-    color: adminColors.brandDeep,
-    fontWeight: '800',
-    fontSize: 12,
-    marginBottom: adminSpacing.xs,
-  },
-  scheduleItem: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: adminColors.card,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: '#E8E5E0',
-    paddingHorizontal: adminSpacing.sm,
-    paddingVertical: 10,
-    marginTop: adminSpacing.xs,
-  },
-  scheduleItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-  },
-  scheduleCalendarBox: {
-    width: 32,
-    height: 32,
-    borderRadius: adminRadius.xs,
-    borderWidth: 1,
-    borderColor: '#E8E5E0',
-    backgroundColor: adminColors.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  scheduleTextCol: {},
-  scheduleItemTitle: {
-    color: adminColors.ink,
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  scheduleItemTime: {
-    color: adminColors.muted,
-    fontSize: 11,
-    marginTop: 2,
-  },
-  scheduleItemRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  scheduledPill: {
-    backgroundColor: '#FEF3C7',
-    borderRadius: 8,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-  scheduledPillText: {
-    color: '#92400E',
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  menuDotBtn: {
-    padding: adminSpacing.xs,
-  },
   quickAccessGrid: {
     marginBottom: adminSpacing.md,
   },
@@ -2188,10 +1762,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '600',
   },
-  /** The designed control, kept visible, drawn as unavailable (screens/community pattern). */
-  actionUnavailable: {
-    opacity: 0.5,
-  },
   activityTime: {
     color: adminColors.muted,
     fontSize: 11,
@@ -2221,85 +1791,6 @@ const styles = StyleSheet.create({
   bottomTabLabelActive: {
     color: adminColors.brand,
     fontWeight: '800',
-  },
-  popupOverlay: {
-    flex: 1,
-    backgroundColor: adminOverlay.scrim,
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: adminSpacing.lg,
-  },
-  scheduleOptionsMenu: {
-    width: 220,
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    ...adminShadow.md,
-    overflow: 'hidden',
-  },
-  scheduleOptionItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    paddingVertical: adminSpacing.md,
-    paddingHorizontal: adminSpacing.md,
-  },
-  scheduleOptionDivider: {
-    height: 1,
-    backgroundColor: adminColors.border,
-  },
-  scheduleOptionText: {
-    ...adminType.body,
-    color: adminColors.ink,
-    fontWeight: '600',
-  },
-  scheduleOptionDanger: {
-    color: adminColors.danger.text,
-  },
-  detailsModalContent: {
-    width: '100%',
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
-    padding: adminSpacing.lg,
-    ...adminShadow.md,
-  },
-  detailsModalTitle: {
-    ...adminType.sectionHead,
-    color: adminColors.ink,
-    fontWeight: '700',
-    marginBottom: adminSpacing.md,
-  },
-  detailsModalBody: {
-    gap: adminSpacing.sm,
-    marginBottom: adminSpacing.lg,
-  },
-  detailsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  detailsLabel: {
-    ...adminType.body,
-    color: adminColors.muted,
-    width: 70,
-  },
-  detailsValue: {
-    ...adminType.body,
-    color: adminColors.ink,
-    fontWeight: '600',
-    flex: 1,
-  },
-  detailsCloseBtn: {
-    height: 44,
-    backgroundColor: adminColors.brand,
-    borderRadius: adminRadius.md,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  detailsCloseText: {
-    ...adminType.body,
-    color: adminColors.onBrand,
-    fontWeight: '700',
   },
 });
 

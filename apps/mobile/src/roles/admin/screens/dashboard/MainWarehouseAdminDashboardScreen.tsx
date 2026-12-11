@@ -38,6 +38,7 @@ import { InventoryFlow, MainInventoryDashboard, useMainInventoryOverview, type M
 import { ReturnsFlow, type ReturnsRouteParams, type ReturnsStackEntry } from '../warehouse/returns-rma';
 import { SalesFlow, type SalesRoute, type SalesRouteParams } from '../warehouse/sales-direct';
 import { StaffFlow, type StaffRouteParams } from '../warehouse/staff-attendance';
+import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
 import { StorageFlow, type ActivityModule, type StorageRouteParams } from '../warehouse/storage-ops';
 import { TransfersFlow, type TransferRoute } from '../warehouse/transfers';
 import { WarehouseAdminFlow, type WarehouseAdminRoute } from '../warehouse/warehouse-admin';
@@ -665,7 +666,7 @@ function isInventoryEntry(view: WarehouseSubView): view is InventoryEntryView {
  * MainWarehouseMoreScreen rendered these itself as local fallbacks; the shared
  * MoreScreen is role-neutral, so this shell supplies them via onNavigateTo*.
  */
-type MainMoreSubScreen = 'wallet' | 'returns' | 'finance' | 'reports' | 'staff' | 'admin' | 'settings';
+type MainMoreSubScreen = 'wallet' | 'returns' | 'finance' | 'reports' | 'staff' | 'admin' | 'settings' | 'adminAccounts';
 
 export interface MainWarehouseAdminDashboardScreenProps {
   onSignOut: () => void;
@@ -3031,6 +3032,13 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
               onLogout={onSignOut}
               onTabChange={handleMoreTabChange}
             />
+          ) : moreSubScreen === 'adminAccounts' ? (
+            // Admin accounts directory (role.definition.view); back returns to the More menu.
+            <AdminAccountsFlow
+              can={can}
+              onBack={() => setMoreSubScreen(null)}
+              initialScreen="directory"
+            />
           ) : (
             // The old Warehouse Management hub (MainWarehouseAdminScreen) was absorbed into the
             // shared Warehouse Overview (W4 warehouse-admin); its Add Warehouse action was dropped (BR-23).
@@ -3073,6 +3081,7 @@ export function MainWarehouseAdminDashboardScreen({ onSignOut }: MainWarehouseAd
             onNavigateToFinance={() => setMoreSubScreen('finance')}
             onNavigateToReports={() => setMoreSubScreen('reports')}
             onNavigateToStaff={() => setMoreSubScreen('staff')}
+            onNavigateToAdminAccounts={can('role.definition.view') ? () => setMoreSubScreen('adminAccounts') : undefined}
             onNavigateToOrders={() => navigateWh('customer_orders')}
             onNavigateToSales={() => navigateWh('sales')}
             onNavigateToCustomers={() => navigateWh('customers_list')}

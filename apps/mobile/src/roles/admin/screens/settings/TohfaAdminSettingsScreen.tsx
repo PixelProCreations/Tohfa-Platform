@@ -41,6 +41,7 @@ import { SecurityScreen } from '../warehouse/profile-settings/SecurityScreen';
 import { SessionSecurityScreen } from '../warehouse/profile-settings/SessionSecurityScreen';
 import { passwordChangeErrorKey, passwordFormErrorKey } from '../warehouse/profile-settings/mappers';
 import { useAdminHelp, useChangePassword, useMySessions, useNotificationPreferences, useSavePreferences } from '../warehouse/profile-settings/useProfileData';
+import { AdminProfileScreen } from '../dashboard/AdminProfileScreen';
 import { settingsStyles as styles } from './settingsStyles';
 
 // ─── Icons ───────────────────────────────────────────────────────────────────
@@ -118,7 +119,7 @@ export interface TohfaAdminSettingsScreenProps {
   onSignOut?: () => void;
 }
 
-type InnerView = 'hub' | 'changePassword' | 'security' | 'sessionSecurity' | 'helpSupport' | 'about' | 'notifications';
+type InnerView = 'hub' | 'profile' | 'changePassword' | 'security' | 'sessionSecurity' | 'helpSupport' | 'about' | 'notifications';
 
 
 export function TohfaAdminSettingsScreen({
@@ -185,6 +186,18 @@ export function TohfaAdminSettingsScreen({
     });
   };
 
+  // My profile: the shared admin profile on GET /auth/me (BR-67); its role is
+  // the account's own admin role from /auth/me. A host may still route the row
+  // itself through onNavigateProfile.
+  if (view === 'profile') {
+    return (
+      <AdminProfileScreen
+        onBack={() => setView('hub')}
+        onSignOut={onSignOut}
+        onOpenNotificationSettings={() => setView('notifications')}
+      />
+    );
+  }
   if (view === 'security') {
     return (
       <SecurityScreen
@@ -311,7 +324,7 @@ export function TohfaAdminSettingsScreen({
               icon={<UserIcon size={20} color={adminColors.brand} />}
               title={t('settings.row.profile')}
               subtitle={t('settings.row.profile.sub')}
-              onPress={onNavigateProfile ?? (() => Alert.alert(t('tohfaHome.notAvailable.title'), t('tohfaHome.notAvailable.body')))}
+              onPress={onNavigateProfile ?? (() => setView('profile'))}
             />
             <View style={styles.menuDivider} />
           </>

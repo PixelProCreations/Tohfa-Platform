@@ -7,9 +7,11 @@
  *   POST /admin/warehouse-staff/{id}/deactivate  admin.staff.manage     (soft, idempotent)
  *
  * Shapes mirror apps/api/src/modules/warehouse-staff/warehouse-staff.schema.ts.
- * A staff member is NOT a user (no login) and the record has exactly these
- * fields: there is no staff type (driver / warehouse), no email, no vehicle and
- * no delivery figures, so this module carries none of them.
+ * A staff member is NOT a user (no login): there is no staff type (driver /
+ * warehouse), no vehicle and no delivery figures, so this module carries none
+ * of them. The BR-252 details (personal, contact, employment, bank, emergency
+ * contact; a contact email, not a login) are optional on create and returned
+ * only by the detail read.
  *
  * The bodies are strict on the server (an unknown field is 422), so only the
  * documented fields are ever sent. No route moves money and none declares an
@@ -42,8 +44,119 @@ export interface StaffDto {
   updatedAt: string | null;
 }
 
+// ─── BR-252: personal, contact, employment, bank and emergency details ───────
+// Enum values mirror warehouse-staff.schema.ts; they are request values and
+// display lookups only. The ID proof NUMBER is sent in full and only its last 4
+// characters are stored and returned (BR-263). The server still accepts marital
+// status, guardian name, nationality and a name on the ID proof, but this app
+// no longer collects them (BR-252), so they are absent from these types.
+
+export const STAFF_GENDERS = ['MALE', 'FEMALE', 'OTHER'] as const;
+export type StaffGender = (typeof STAFF_GENDERS)[number];
+/** The app's locales. */
+export const STAFF_LANGUAGES = ['en', 'ta'] as const;
+export type StaffLanguage = (typeof STAFF_LANGUAGES)[number];
+export const STAFF_BLOOD_GROUPS = ['A_POS', 'A_NEG', 'B_POS', 'B_NEG', 'AB_POS', 'AB_NEG', 'O_POS', 'O_NEG'] as const;
+export type StaffBloodGroup = (typeof STAFF_BLOOD_GROUPS)[number];
+export const STAFF_ID_PROOF_TYPES = ['AADHAAR', 'PAN', 'DRIVING_LICENSE', 'VOTER_ID', 'PASSPORT'] as const;
+export type StaffIdProofType = (typeof STAFF_ID_PROOF_TYPES)[number];
+export const STAFF_EMPLOYMENT_TYPES = ['FULL_TIME', 'PART_TIME', 'CONTRACT', 'TEMPORARY'] as const;
+export type StaffEmploymentType = (typeof STAFF_EMPLOYMENT_TYPES)[number];
+export const STAFF_BANK_ACCOUNT_TYPES = ['SAVINGS', 'CURRENT'] as const;
+export type StaffBankAccountType = (typeof STAFF_BANK_ACCOUNT_TYPES)[number];
+export const STAFF_EMERGENCY_RELATIONSHIPS = ['SPOUSE', 'PARENT', 'SIBLING', 'CHILD', 'FRIEND', 'OTHER'] as const;
+export type StaffEmergencyRelationship = (typeof STAFF_EMERGENCY_RELATIONSHIPS)[number];
+
+/** The BR-252 scalars of a create body: each optional, never sent as ''. */
+export interface StaffProfileFields {
+  /** YYYY-MM-DD, not before 1900-01-01, not after today (IST). */
+  dateOfBirth?: string;
+  gender?: StaffGender;
+  preferredLanguage?: StaffLanguage;
+  bloodGroup?: StaffBloodGroup;
+  altPhone?: string;
+  /** Lower-cased. */
+  email?: string;
+  addressLine?: string;
+  state?: string;
+  district?: string;
+  city?: string;
+  pinCode?: string;
+  idProofType?: StaffIdProofType;
+  /**
+   * BR-263: the full number, normalised (normaliseIdProofNumber) and matching
+   * its type's pattern; needs idProofType. The server keeps the last 4 only.
+   */
+  idProofNumber?: string;
+  employeeId?: string;
+  employmentType?: StaffEmploymentType;
+  department?: string;
+}
+
+/** Create-time bank account: every field required once the object is sent. Only the last 4 digits are stored. */
+export interface CreateStaffBankAccount {
+  accountHolderName: string;
+  bankName: string;
+  /** 9-18 digits. */
+  accountNumber: string;
+  /** Upper-cased, like SBIN0001234. */
+  ifsc: string;
+  branchName: string;
+  accountType: StaffBankAccountType;
+}
+
+export interface CreateStaffEmergencyContact {
+  name: string;
+  relationship: StaffEmergencyRelationship;
+  phone: string;
+  altPhone?: string;
+  address?: string;
+}
+
+/** API validation limits (warehouse-staff.schema.ts, BR-252), not business thresholds. */
+export const STAFF_PROFILE_LIMITS = {
+  email: 254,
+  addressLine: 300,
+  state: 80,
+  district: 80,
+  city: 80,
+  department: 80,
+  bankText: 120,
+  emergencyName: 120,
+  emergencyAddress: 300,
+  /** Lengths fixed by the patterns below. */
+  employeeId: 30,
+  pinCode: 6,
+  ifsc: 11,
+} as const;
+/** Input validation floor of the date of birth (MIN_DATE_OF_BIRTH on the server). */
+export const STAFF_MIN_DATE_OF_BIRTH = '1900-01-01';
+export const STAFF_PIN_CODE_PATTERN = /^[1-9][0-9]{5}$/;
+export const STAFF_EMPLOYEE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$/;
+export const STAFF_ACCOUNT_NUMBER_PATTERN = /^[0-9]{9,18}$/;
+export const STAFF_IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+
+/** BR-264: the document types a staff record can carry, one upload each (warehouse-staff.schema.ts). */
+export const STAFF_DOCUMENT_TYPES = [
+  'ID_PROOF',
+  'ADDRESS_PROOF',
+  'BANK_PROOF',
+  'APPOINTMENT_LETTER',
+  'EMPLOYMENT_AGREEMENT',
+  'EDUCATION',
+  'EXPERIENCE',
+  'OTHER',
+] as const;
+export type StaffDocumentType = (typeof STAFF_DOCUMENT_TYPES)[number];
+
+/** BR-264: one STAFF_DOCUMENT upload (the caller's own) for one document type. */
+export interface StaffDocumentInput {
+  docType: StaffDocumentType;
+  uploadId: string;
+}
+
 /** docs/openapi.yaml `WarehouseStaffCreate`. */
-export interface CreateStaffBody {
+export interface CreateStaffBody extends StaffProfileFields {
   /** 1-120 chars after trim. */
   fullName: string;
   /** 1-80 chars after trim. */
@@ -55,16 +168,78 @@ export interface CreateStaffBody {
   /** Required for an actor not assigned to a warehouse (Main, Super Admin, Tohfa Admin). */
   warehouseId?: string;
   status?: StaffStatus;
+  bankAccount?: CreateStaffBankAccount;
+  emergencyContact?: CreateStaffEmergencyContact;
+  /** BR-264: the caller's own STAFF_PHOTO upload. */
+  photoUploadId?: string;
+  /** BR-264: at most one per document type, each upload once. Create-only. */
+  documents?: StaffDocumentInput[];
 }
 
+/** The BR-252 scalars of a PATCH: null clears one. */
+export type UpdateStaffProfileFields = { [K in keyof StaffProfileFields]?: StaffProfileFields[K] | null };
+
 /** docs/openapi.yaml `WarehouseStaffUpdate`: at least one field. */
-export interface UpdateStaffBody {
+export interface UpdateStaffBody extends UpdateStaffProfileFields {
   fullName?: string;
   designation?: string;
   /** null clears the phone. */
   phone?: string | null;
   joinedOn?: string;
   status?: StaffStatus;
+  /** BR-264: a new STAFF_PHOTO upload sets or replaces the photo; null removes it. */
+  photoUploadId?: string | null;
+}
+
+/** BR-264: a stored file of a staff record; `fileUrl` is a short-lived signed read URL. */
+export interface StaffDocumentDto {
+  id: string;
+  docType: StaffDocumentType;
+  mimeType: string;
+  fileUrl: string;
+  createdAt: string;
+}
+
+/** docs/openapi.yaml `WarehouseStaffDetail`: the detail read (GET by id, POST / PATCH result). */
+export interface StaffDetailDto extends StaffDto {
+  dateOfBirth: string | null;
+  gender: StaffGender | null;
+  preferredLanguage: StaffLanguage | null;
+  bloodGroup: StaffBloodGroup | null;
+  altPhone: string | null;
+  email: string | null;
+  addressLine: string | null;
+  state: string | null;
+  district: string | null;
+  city: string | null;
+  pinCode: string | null;
+  idProofType: StaffIdProofType | null;
+  /** BR-263: the last 4 characters only; the full number is never returned. */
+  idProofNumberLast4: string | null;
+  employeeId: string | null;
+  employmentType: StaffEmploymentType | null;
+  department: string | null;
+  /** BR-264: a short-lived signed read URL of the photo, or null. */
+  photoUrl: string | null;
+  /** BR-264: the record's files, oldest first. */
+  documents: StaffDocumentDto[];
+  bankAccount: {
+    accountHolderName: string;
+    bankName: string;
+    /** Never the full number. */
+    accountNumberLast4: string | null;
+    ifsc: string;
+    branchName: string;
+    accountType: StaffBankAccountType | null;
+  } | null;
+  emergencyContact: {
+    name: string;
+    /** An enum value when written by POST; free text from the older follow-up route. */
+    relationship: string;
+    phone: string;
+    altPhone: string | null;
+    address: string | null;
+  } | null;
 }
 
 export interface ListStaffParams {
@@ -119,16 +294,17 @@ export function listStaff(params: ListStaffParams = {}, signal?: AbortSignal): P
   );
 }
 
-export function getStaff(id: string, signal?: AbortSignal): Promise<StaffDto> {
-  return adminGet<StaffDto>(staffPath(id), undefined, signal);
+/** The detail read: the BR-252 details are on this one, never on list rows. */
+export function getStaff(id: string, signal?: AbortSignal): Promise<StaffDetailDto> {
+  return adminGet<StaffDetailDto>(staffPath(id), undefined, signal);
 }
 
-export function createStaff(body: CreateStaffBody): Promise<StaffDto> {
-  return adminPost<StaffDto>(BASE, body);
+export function createStaff(body: CreateStaffBody): Promise<StaffDetailDto> {
+  return adminPost<StaffDetailDto>(BASE, body);
 }
 
-export function updateStaff(id: string, body: UpdateStaffBody): Promise<StaffDto> {
-  return adminPatch<StaffDto>(staffPath(id), body);
+export function updateStaff(id: string, body: UpdateStaffBody): Promise<StaffDetailDto> {
+  return adminPatch<StaffDetailDto>(staffPath(id), body);
 }
 
 /** Soft deactivation; replaying it on an inactive member is a no-op. No body. */

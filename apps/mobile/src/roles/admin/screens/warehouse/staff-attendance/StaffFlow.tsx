@@ -11,6 +11,10 @@
  *   Staff -> Roles -> Assign Access (that role);  Staff -> Assign Access
  *   Staff -> Add Staff: Create account when the viewer may create an admin
  *            login (POST /admin/accounts), else the Add Staff form
+ *   Staff / Staff List -> Admin Account (an admin row of the merged list):
+ *            the Admin Accounts module mounted at that account's detail
+ *            (AdminAccountsFlow, so its edit / matrix / activity routes are
+ *            reused, not copied); back at its detail returns here
  *
  * Gate (docs/rbac.json; BR-83: a Sub Warehouse Admin holds none of these):
  *   Staff, StaffDetail                         admin.staff.list_view
@@ -19,6 +23,7 @@
  *   AttendanceCorrection                       admin.staff.attendance.mark
  *   Roles, AssignAccess                        role.definition.view
  *   CreateStaffAccount                         admin.staff.manage or any admin.<role>.create
+ *   AdminAccount                               admin.staff.list_view or role.definition.view
  * navigate() refuses a route without its code and each screen renders a
  * not-available note if opened directly; the server enforces all of it again.
  *
@@ -27,6 +32,7 @@
  */
 import React, { useEffect, useState } from 'react';
 import { useFlowBack } from '../useFlowBack';
+import { AdminAccountsFlow } from '../../dashboard/admin-accounts/AdminAccountsFlow';
 
 import { canCreateAdminLogin } from './accessMappers';
 import { AssignAccessScreen } from './AssignAccessScreen';
@@ -98,6 +104,8 @@ export function StaffFlow({
 
   // Hardware back pops this flow's stack; at its root the host's listener handles it.
   useFlowBack(() => {
+    // The mounted Admin Accounts module owns back while it is open (ownsHardwareBack).
+    if (current.screen === 'AdminAccount') return false;
     if (stack.length <= 1) return false;
     back();
     return true;
@@ -117,6 +125,7 @@ export function StaffFlow({
         <StaffScreen
           {...common}
           onSelectStaff={(staff) => navigate('StaffDetail', { staff })}
+          onSelectAdmin={(admin) => navigate('AdminAccount', { admin })}
           onAddStaff={() => navigate(canCreateAdminLogin(can) ? 'CreateStaffAccount' : 'EditStaffProfile', {})}
           onNavigateToRoles={() => navigate('Roles')}
           onNavigateToAssignAccess={() => navigate('AssignAccess')}
@@ -130,6 +139,7 @@ export function StaffFlow({
         <StaffListScreen
           {...common}
           onSelectStaff={(staff) => navigate('StaffDetail', { staff })}
+          onSelectAdmin={(admin) => navigate('AdminAccount', { admin })}
           onCreateAccount={canCreateAdminLogin(can) ? () => navigate('CreateStaffAccount') : undefined}
         />
       );
@@ -186,6 +196,10 @@ export function StaffFlow({
             else navigate('Attendance', { attendanceFilter: 'All' });
           }}
         />
+      );
+    case 'AdminAccount':
+      return (
+        <AdminAccountsFlow can={can} initialScreen="detail" initialAdmin={params.admin} onBack={back} ownsHardwareBack />
       );
     default:
       return null;

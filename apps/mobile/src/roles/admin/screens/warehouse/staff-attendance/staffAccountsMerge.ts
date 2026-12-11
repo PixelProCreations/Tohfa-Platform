@@ -1,0 +1,298 @@
+/**
+ * The Staff list as ONE list: warehouse floor staff (GET /admin/warehouse-staff)
+ * and admin accounts (GET /admin/accounts), each row tagged with its type and
+ * status. Used by StaffScreen (the roster preview) and StaffListScreen (the
+ * full directory).
+ *
+ * Which source is requested is decided only from docs/rbac.json codes:
+ *   floor staff     admin.staff.list_view                       (SA/TOHFA all, MAIN own; FA, SUB none)
+ *   admin accounts  admin.staff.list_view | role.definition.view (every admin role)
+ * A source the caller may not request is never sent, and the screen says so in
+ * a notice instead of going blank. The server enforces both again.
+ *
+ * Merge and pagination (decided here, documented once):
+ *   - Floor staff stay server-filtered and cursor paged as before (status,
+ *     warehouse, and `q` on name or staff code); "Load more floor staff" loads
+ *     the next page.
+ *   - The admin directory is small, so it is fetched unfiltered and walked to
+ *     the end automatically, up to ADMIN_DIRECTORY_MAX_PAGES pages of
+ *     ADMIN_DIRECTORY_PAGE_LIMIT (a transport cap, not a business threshold).
+ *     Past the cap a "Load more admin accounts" button stays, so nothing is
+ *     silently truncated. Search, status and type filters apply to admin rows
+ *     here on the client, which is what lets a search match a role label.
+ *   - Loaded rows of both sources are sorted together by name (then floor
+ *     staff before admin, then id), so the order does not depend on which
+ *     response arrived first. A later floor-staff page can insert rows above
+ *     admin rows already shown; that is the price of one name-ordered list.
+ *   - An admin account has no warehouse binding (the API sends role codes and
+ *     Farmer Admin zones only), so a picked warehouse drops admin rows rather
+ *     than inventing a binding.
+ *   - An admin row never carries a mobile: the API does not send one.
+ *
+ * Status: Active = ACTIVE (both kinds). Inactive = a floor staff INACTIVE, or
+ * an admin DISABLED or PENDING (a pending account cannot sign in yet).
+ *
+ * No React and no react-native import: tests/staff_accounts_merge.test.ts runs
+ * it in plain Node.
+ */
+import type { AdminAccountListItemDto } from '../../../api/adminAccounts';
+import type { TranslationKey } from '../../../i18n';
+import type { Can } from '../../../permissions/can';
+import { canOpenAdminDirectory } from '../../dashboard/admin-accounts/adminAccountsModel';
+import { statusLabelKey, toAdminAccountData } from '../../dashboard/admin-accounts/adminAccountsFlowModel';
+import type { AdminAccountData, AdminRoleType } from '../../dashboard/CreateAdminAccountScreen';
+import type { StaffMember } from './types';
+
+/** Transport page size for GET /admin/accounts (the server maximum is 100). */
+export const ADMIN_DIRECTORY_PAGE_LIMIT = 100;
+/** How many directory pages are fetched without a tap (a transport cap, not a business rule). */
+export const ADMIN_DIRECTORY_MAX_PAGES = 5;
+
+/** The floor-staff roster code (docs/rbac.json). */
+const STAFF_LIST_CODE = 'admin.staff.list_view';
+
+export type StaffAccountStatusFilter = 'All' | 'ACTIVE' | 'INACTIVE';
+/** 'FLOOR_STAFF' or one admin role badge (the highest role the server reports). */
+export type StaffAccountTypeFilter = 'ALL' | 'FLOOR_STAFF' | AdminRoleType;
+
+const ADMIN_ROLE_TYPES: readonly AdminRoleType[] = ['SA', 'TA', 'FA', 'MW', 'SW'];
+export const STAFF_ACCOUNT_TYPE_FILTERS: readonly StaffAccountTypeFilter[] = ['ALL', 'FLOOR_STAFF', ...ADMIN_ROLE_TYPES];
+
+const ADMIN_ROLE_LABEL_KEY: Record<AdminRoleType, TranslationKey> = {
+  SA: 'adminAccountCreate.role.SA',
+  TA: 'adminAccountCreate.role.TA',
+  FA: 'adminAccountCreate.role.FA',
+  MW: 'adminAccountCreate.role.MW',
+  SW: 'adminAccountCreate.role.SW',
+};
+
+export function staffAccountTypeLabelKey(filter: StaffAccountTypeFilter): TranslationKey {
+  if (filter === 'ALL') return 'staffAccounts.type.all';
+  if (filter === 'FLOOR_STAFF') return 'staffAccounts.type.floorStaff';
+  return ADMIN_ROLE_LABEL_KEY[filter];
+}
+
+export type StaffAccountTone = 'success' | 'danger' | 'warning';
+
+interface RowBase {
+  /** Unique across both sources ('staff:<id>' / 'admin:<id>'). */
+  key: string;
+  id: string;
+  name: string;
+  /** The type tag: Floor staff, or the admin's role label. */
+  typeKey: TranslationKey;
+  statusKey: TranslationKey;
+  tone: StaffAccountTone;
+  active: boolean;
+  /** A floor staff member's phone as the roster returns it; always null for an admin. */
+  phone: string | null;
+}
+
+export interface FloorStaffRow extends RowBase {
+  kind: 'staff';
+  staff: StaffMember;
+}
+
+export interface AdminAccountRow extends RowBase {
+  kind: 'admin';
+  admin: AdminAccountData;
+  /** Farmer Admin zone names, '' when none. */
+  zonesText: string;
+}
+
+export type StaffAccountRow = FloorStaffRow | AdminAccountRow;
+
+export interface StaffAccountFilters {
+  q: string;
+  status: StaffAccountStatusFilter;
+  type: StaffAccountTypeFilter;
+  /** A warehouse the viewer picked (not the locked scope). */
+  warehouseId: string | undefined;
+}
+
+/** Which source the caller may request (docs/rbac.json codes only). */
+export function staffAccountSources(can: Can): { staff: boolean; admins: boolean } {
+  return { staff: can(STAFF_LIST_CODE), admins: canOpenAdminDirectory(can) };
+}
+
+function staffRow(staff: StaffMember): FloorStaffRow {
+  const active = staff.status === 'ACTIVE';
+  return {
+    kind: 'staff',
+    key: `staff:${staff.id}`,
+    id: staff.id,
+    name: staff.name,
+    typeKey: 'staffAccounts.type.floorStaff',
+    statusKey: active ? 'staffList.statusActive' : 'staffList.statusInactive',
+    tone: active ? 'success' : 'danger',
+    active,
+    phone: staff.phone,
+    staff,
+  };
+}
+
+function adminRow(dto: AdminAccountListItemDto): AdminAccountRow | null {
+  const data = toAdminAccountData(dto);
+  if (data === null || data.id === undefined) return null;
+  const status = dto.status;
+  return {
+    kind: 'admin',
+    key: `admin:${data.id}`,
+    id: data.id,
+    name: data.fullName,
+    typeKey: ADMIN_ROLE_LABEL_KEY[data.role],
+    statusKey: statusLabelKey(status),
+    tone: status === 'ACTIVE' ? 'success' : status === 'PENDING' ? 'warning' : 'danger',
+    active: status === 'ACTIVE',
+    phone: null,
+    // AdminAccountData.mobile is the "no value" dash, never a number; the row exposes `phone: null` instead.
+    admin: data,
+    zonesText: data.warehouse ?? '',
+  };
+}
+
+function matchesSearch(row: StaffAccountRow, q: string, labelOf: (key: TranslationKey) => string): boolean {
+  if (q === '') return true;
+  const fields = [row.name, labelOf(row.typeKey)];
+  if (row.kind === 'staff') fields.push(row.staff.staffCode, row.staff.designation);
+  else for (const code of row.admin.roleCodes ?? []) fields.push(code);
+  return fields.some((f) => f.toLowerCase().includes(q));
+}
+
+function matchesType(row: StaffAccountRow, type: StaffAccountTypeFilter): boolean {
+  if (type === 'ALL') return true;
+  if (type === 'FLOOR_STAFF') return row.kind === 'staff';
+  return row.kind === 'admin' && row.admin.role === type;
+}
+
+function matchesStatus(row: StaffAccountRow, status: StaffAccountStatusFilter): boolean {
+  if (status === 'All') return true;
+  return status === 'ACTIVE' ? row.active : !row.active;
+}
+
+function compareRows(a: StaffAccountRow, b: StaffAccountRow): number {
+  const byName = a.name.localeCompare(b.name, 'en', { sensitivity: 'base' });
+  if (byName !== 0) return byName;
+  if (a.kind !== b.kind) return a.kind === 'staff' ? -1 : 1;
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+/** One name-ordered list of the loaded rows of both sources, filtered. */
+export function mergeStaffAccounts(input: {
+  staff: readonly StaffMember[];
+  admins: readonly AdminAccountListItemDto[];
+  filters: StaffAccountFilters;
+  labelOf: (key: TranslationKey) => string;
+}): StaffAccountRow[] {
+  const { filters, labelOf } = input;
+  const q = filters.q.trim().toLowerCase();
+  const rows: StaffAccountRow[] = input.staff
+    .filter((s) => filters.warehouseId === undefined || s.warehouseId === filters.warehouseId)
+    .map(staffRow);
+  if (filters.warehouseId === undefined) {
+    for (const dto of input.admins) {
+      const row = adminRow(dto);
+      if (row !== null) rows.push(row);
+    }
+  }
+  return rows
+    .filter((r) => matchesType(r, filters.type) && matchesStatus(r, filters.status) && matchesSearch(r, q, labelOf))
+    .sort(compareRows);
+}
+
+/**
+ * A count to show for one source, or undefined (drawn as a dash) when it would
+ * not be true: not requested, loading, failed, or more pages left with no total.
+ */
+export function sourceCount(input: {
+  loaded: number;
+  hasMore: boolean;
+  serverTotal: number | undefined;
+  enabled?: boolean | undefined;
+  isLoading?: boolean | undefined;
+  failed?: boolean | undefined;
+}): number | undefined {
+  if (input.enabled === false || input.isLoading === true || input.failed === true) return undefined;
+  if (input.serverTotal !== undefined) return input.serverTotal;
+  return input.hasMore ? undefined : input.loaded;
+}
+
+/**
+ * The "Active staff" tile: every ACTIVE row of the merged list, i.e. active
+ * floor staff (the roll-call headcount) plus ACTIVE admin accounts. GET
+ * /admin/accounts sends only an all-statuses total, so admins are counted from
+ * the loaded rows, and only when all of them are loaded; otherwise undefined
+ * (drawn as a dash) rather than a wrong number. A picked warehouse drops admin
+ * rows exactly as mergeStaffAccounts does. A source the caller may not request
+ * contributes nothing.
+ */
+export function activeAccountCount(input: {
+  floorActive: number | undefined;
+  admins: readonly AdminAccountListItemDto[];
+  adminsEnabled: boolean;
+  adminsLoading: boolean;
+  adminsFailed: boolean;
+  adminsHasMore: boolean;
+  warehousePicked: boolean;
+}): number | undefined {
+  if (input.floorActive === undefined) return undefined;
+  if (input.warehousePicked || !input.adminsEnabled) return input.floorActive;
+  if (input.adminsLoading || input.adminsFailed || input.adminsHasMore) return undefined;
+  let active = input.floorActive;
+  for (const dto of input.admins) {
+    if (adminRow(dto)?.active === true) active += 1;
+  }
+  return active;
+}
+
+export interface SourceState {
+  enabled: boolean;
+  failed: boolean;
+}
+
+export interface SourceNotice {
+  source: 'staff' | 'admins';
+  reason: 'forbidden' | 'failed';
+  key: TranslationKey;
+}
+
+const NOTICE_KEY: Record<SourceNotice['source'], Record<SourceNotice['reason'], TranslationKey>> = {
+  staff: { forbidden: 'staffAccounts.notice.staffForbidden', failed: 'staffAccounts.notice.staffFailed' },
+  admins: { forbidden: 'staffAccounts.notice.adminsForbidden', failed: 'staffAccounts.notice.adminsFailed' },
+};
+
+/** One notice per source the list is missing: not requested (no code) or failed. */
+export function sourceNotices(input: { staff: SourceState; admins: SourceState }): SourceNotice[] {
+  const notices: SourceNotice[] = [];
+  for (const source of ['staff', 'admins'] as const) {
+    const state = input[source];
+    const reason = !state.enabled ? 'forbidden' : state.failed ? 'failed' : null;
+    if (reason !== null) notices.push({ source, reason, key: NOTICE_KEY[source][reason] });
+  }
+  return notices;
+}
+
+export type MergedViewState = 'denied' | 'loading' | 'error' | 'empty' | 'ready';
+
+/**
+ * denied: neither source may be requested. ready: any row to show. loading:
+ * a requested source is still on its first page. error: every requested source
+ * failed. Otherwise empty (a single failed source is reported by its notice).
+ */
+export function mergedViewState(input: {
+  rowCount: number;
+  staff: SourceState & { isLoading: boolean };
+  admins: SourceState & { isLoading: boolean };
+}): MergedViewState {
+  const requested = [input.staff, input.admins].filter((s) => s.enabled);
+  if (requested.length === 0) return 'denied';
+  if (input.rowCount > 0) return 'ready';
+  if (requested.some((s) => s.isLoading)) return 'loading';
+  if (requested.every((s) => s.failed)) return 'error';
+  return 'empty';
+}
+
+/** Whether to fetch the next admin directory page without a tap. */
+export function adminAutoFetchAllowed(input: { loaded: number; hasMore: boolean }): boolean {
+  return input.hasMore && input.loaded < ADMIN_DIRECTORY_PAGE_LIMIT * ADMIN_DIRECTORY_MAX_PAGES;
+}

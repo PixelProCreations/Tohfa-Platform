@@ -21,11 +21,12 @@
 import React, { useState } from 'react';
 import { Alert, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
-import { type ChangePasswordBody } from '../../../api/profile';
+import { type ChangePasswordBody, NEW_PASSWORD_MAX_LENGTH, NEW_PASSWORD_MIN_LENGTH } from '../../../api/profile';
+import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { BankIcon } from '../../../components/AdminIcons';
-import { Card, SectionTitle, WalletButton, WalletScreen } from '../wallet-cashtopup/WalletParts';
-import { roleLabelOf, scopeLabelOf } from './fixtures';
+import { Card, InfoNote, SectionTitle, WalletButton, WalletScreen } from '../wallet-cashtopup/WalletParts';
+import { passwordChangeErrorKey, passwordFormErrorKey } from './mappers';
 import {
   AboutIcon,
   BellIcon,
@@ -36,7 +37,6 @@ import {
   LogoutIcon,
   MenuCard,
   MenuRow,
-  PASSWORD_MIN_LENGTH,
   profileLayout,
   ShieldIcon,
   SignedOutView,
@@ -72,19 +72,38 @@ export interface SettingsScreenProps extends WarehouseScreenBaseProps {
 
 type SettingsView = 'hub' | 'changePassword' | 'signedOut';
 
-export function SettingsScreen({ scope, onBack, initialView = 'hub', onOpen, onLogout, subtitle, role }: SettingsScreenProps) {
+export function SettingsScreen({
+  scope,
+  onBack,
+  initialView = 'hub',
+  onOpen,
+  onLogout,
+  subtitle,
+  role,
+  onSubmitPassword,
+  isChangingPassword = false,
+  passwordError,
+  onPasswordChanged,
+}: SettingsScreenProps) {
   const [view, setView] = useState<SettingsView>(initialView);
   const [showLogout, setShowLogout] = useState(false);
   const [currentPass, setCurrentPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
+  // The hook keeps its last error until the next call: show it only for a submit made in this form session.
+  const [submitted, setSubmitted] = useState(false);
 
-  const accountLabel = subtitle ?? `${roleLabelOf(scope)} · ${scopeLabelOf(scope)}`;
+  // No warehouseId means the Main view (every warehouse).
+  const isMain = scope.warehouseId === undefined;
+  const roleLabel = t(isMain ? 'settings.account.roleMain' : 'settings.account.roleSub');
+  const scopeLabel = isMain ? t('settings.account.scopeAll') : (scope.warehouseName ?? scope.warehouseId ?? '');
+  const accountLabel = subtitle ?? `${roleLabel} · ${scopeLabel}`;
 
   const resetPasswordForm = () => {
     setCurrentPass('');
     setNewPass('');
     setConfirmPass('');
+    setSubmitted(false);
   };
 
   // Opened from Security: leaving the form leaves the screen. Opened from the hub row: back to the hub.
@@ -95,24 +114,21 @@ export function SettingsScreen({ scope, onBack, initialView = 'hub', onOpen, onL
   };
 
   const handleUpdatePassword = () => {
-    if (!currentPass || !newPass || !confirmPass) {
-      Alert.alert('Validation Error', 'Please fill in all password fields.');
+    if (!onSubmitPassword) return;
+    const invalid = passwordFormErrorKey({ current: currentPass, next: newPass, confirm: confirmPass });
+    if (invalid !== null) {
+      Alert.alert(t('profile.password.invalidTitle'), t(invalid, { min: NEW_PASSWORD_MIN_LENGTH, max: NEW_PASSWORD_MAX_LENGTH }));
       return;
     }
-    if (newPass.length < PASSWORD_MIN_LENGTH) {
-      Alert.alert('Validation Error', `New password must be at least ${PASSWORD_MIN_LENGTH} characters.`);
-      return;
-    }
-    if (newPass !== confirmPass) {
-      Alert.alert('Password Mismatch', 'New password and confirm password do not match.');
-      return;
-    }
-    if (newPass === currentPass) {
-      Alert.alert('Validation Error', 'New password must be different from the current password.');
-      return;
-    }
-    // No change-password endpoint exists yet (SPEC_GAPS W4l-1): mock success.
-    Alert.alert('Success', 'Your password has been changed successfully.', [{ text: 'OK', onPress: closePasswordForm }]);
+    setSubmitted(true);
+    // Success is only ever reported from the server's answer (onDone).
+    onSubmitPassword({ currentPassword: currentPass, newPassword: newPass }, () => {
+      resetPasswordForm();
+      Alert.alert(t('profile.password.changedTitle'), t('profile.password.changedBody'));
+      // The server revoked every session of the account, this one included: sign out.
+      if (onPasswordChanged) onPasswordChanged();
+      else setView('signedOut');
+    });
   };
 
   const handleLogout = () => {
@@ -127,41 +143,63 @@ export function SettingsScreen({ scope, onBack, initialView = 'hub', onOpen, onL
 
   if (view === 'changePassword') {
     return (
-      <WalletScreen title="Change Password" subtitle={accountLabel} onBack={closePasswordForm}>
+      <WalletScreen title={t('settings.changePassword.title')} subtitle={accountLabel} onBack={closePasswordForm}>
         <ScrollView contentContainerStyle={profileLayout.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
-          <SectionTitle>UPDATE CREDENTIALS</SectionTitle>
+          <SectionTitle>{t('settings.changePassword.subtitle').toUpperCase()}</SectionTitle>
           <Card>
-            <Text style={styles.inputLabel}>Current Password</Text>
+            <Text style={styles.inputLabel}>{t('settings.changePassword.current')}</Text>
             <TextInput
               style={styles.input}
               value={currentPass}
               onChangeText={setCurrentPass}
-              placeholder="Enter current password"
+              placeholder={t('settings.changePassword.placeholder.current')}
               placeholderTextColor={adminColors.placeholder}
               secureTextEntry
             />
-            <Text style={styles.inputLabel}>New Password</Text>
+            <Text style={styles.inputLabel}>{t('settings.changePassword.new')}</Text>
             <TextInput
               style={styles.input}
               value={newPass}
               onChangeText={setNewPass}
-              placeholder={`Enter new password (min ${PASSWORD_MIN_LENGTH} characters)`}
+              placeholder={t('settings.changePassword.placeholder.new', { min: NEW_PASSWORD_MIN_LENGTH })}
               placeholderTextColor={adminColors.placeholder}
               secureTextEntry
             />
-            <Text style={styles.inputLabel}>Confirm New Password</Text>
+            <Text style={styles.inputLabel}>{t('settings.changePassword.confirm')}</Text>
             <TextInput
               style={styles.input}
               value={confirmPass}
               onChangeText={setConfirmPass}
-              placeholder="Re-enter new password"
+              placeholder={t('settings.changePassword.placeholder.confirm')}
               placeholderTextColor={adminColors.placeholder}
               secureTextEntry
             />
+            {onSubmitPassword && submitted && passwordError !== null && passwordError !== undefined ? (
+              <View style={styles.formNote}>
+                <InfoNote tone="danger">{t(passwordChangeErrorKey(passwordError))}</InfoNote>
+              </View>
+            ) : null}
+            {!onSubmitPassword ? (
+              <View style={styles.formNote}>
+                <InfoNote tone="danger">{t('settings.changePassword.unavailable')}</InfoNote>
+              </View>
+            ) : null}
             <View style={styles.formActions}>
-              <WalletButton label="Cancel" variant="neutral" flex onPress={closePasswordForm} />
-              <WalletButton label="Update Password" flex onPress={handleUpdatePassword} />
+              <WalletButton label={t('settings.changePassword.cancel')} variant="neutral" flex onPress={closePasswordForm} disabled={isChangingPassword} />
+              {onSubmitPassword ? (
+                <WalletButton
+                  label={isChangingPassword ? t('profile.password.updating') : t('settings.changePassword.update')}
+                  flex
+                  onPress={handleUpdatePassword}
+                  disabled={isChangingPassword}
+                />
+              ) : null}
             </View>
+            {onSubmitPassword ? (
+              <View style={styles.formNote}>
+                <InfoNote tone="info">{t('profile.password.signOutNote')}</InfoNote>
+              </View>
+            ) : null}
           </Card>
         </ScrollView>
       </WalletScreen>
@@ -248,7 +286,7 @@ export function SettingsScreen({ scope, onBack, initialView = 'hub', onOpen, onL
       <ConfirmDialog
         visible={showLogout}
         title="Logout?"
-        message={`Are you sure you want to sign out of your ${subtitle ? (subtitle.split('·')[0] ?? '').trim() : roleLabelOf(scope)} account?`}
+        message={`Are you sure you want to sign out of your ${subtitle ? (subtitle.split('·')[0] ?? '').trim() : roleLabel} account?`}
         confirmLabel="Logout"
         destructive
         icon={<LogoutIcon />}
@@ -271,5 +309,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.sm,
   },
+  formNote: { marginTop: adminSpacing.md },
   formActions: { flexDirection: 'row', gap: adminSpacing.sm, marginTop: adminSpacing.xl },
 });

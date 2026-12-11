@@ -1,10 +1,21 @@
 /**
- * Full staff directory: searchable, filterable list of all staff members.
+ * Full staff directory: searchable, filterable list of every floor staff
+ * member AND every admin account, merged into one name-ordered list by
+ * staffAccountsMerge.ts (see its docblock for the merge / pagination rules).
  * Separate from StaffScreen (the hub with KPI cards). Ported from design
  * (origin/Superadmin-main StaffListScreen).
  *
- * - Wired to GET /admin/staff via useStaffList.
- * - Role/Status/Warehouse filters are client-side chips in a bottom sheet.
+ * - Floor staff: GET /admin/warehouse-staff via useStaffList, only with
+ *   admin.staff.list_view. Admin accounts: GET /admin/accounts via
+ *   useAdminAccountsDirectory, only with admin.staff.list_view or
+ *   role.definition.view. A missing source gets an inline notice.
+ * - Each row carries its type (Floor staff / the admin role) and status;
+ *   DISABLED admins are listed and marked. A floor-staff row opens Staff
+ *   Detail, an admin row the Admin Accounts detail.
+ * - Type/Status/Warehouse filters are chips in a bottom sheet. Type replaces
+ *   the old designation-substring "role" guesses: floor staff or one admin
+ *   role. A picked warehouse lists only that warehouse's floor staff (an admin
+ *   account has no warehouse binding).
  * - "Create Account" docked button shown only when can('staff.account.create').
  * - Attendance column not yet available from the API — shown as `—` (spec gap).
  */
@@ -27,28 +38,36 @@ import {
   adminType,
 } from '../../../theme';
 import { t } from '../../../i18n';
-import { CalendarIcon, EmptyState, SearchBar, WalletScreen, walletLayout } from '../wallet-cashtopup/WalletParts';
+import { CalendarIcon, EmptyState, SearchBar, WalletButton, WalletScreen, walletLayout } from '../wallet-cashtopup/WalletParts';
+import { AdminErrorState } from '../shared/AsyncStates';
 import { CloseIcon, FilterSlidersIcon, PersonIcon } from './StaffParts';
-import { useStaffList, useStaffWarehouses } from './useStaffData';
+import { StaffAccountNotices } from './StaffAccountParts';
+import {
+  adminAutoFetchAllowed,
+  mergedViewState,
+  mergeStaffAccounts,
+  sourceCount,
+  sourceNotices,
+  STAFF_ACCOUNT_TYPE_FILTERS,
+  staffAccountSources,
+  staffAccountTypeLabelKey,
+  type AdminAccountRow,
+  type StaffAccountTone,
+  type StaffAccountTypeFilter,
+} from './staffAccountsMerge';
+import { useAdminAccountsDirectory, useStaffList, useStaffWarehouses } from './useStaffData';
+import type { AdminAccountData } from '../../dashboard/CreateAdminAccountScreen';
 import type { StaffMember, StaffStatus, WarehouseScreenBaseProps } from './types';
 
 export interface StaffListScreenProps extends WarehouseScreenBaseProps {
   onSelectStaff?: ((staff: StaffMember) => void) | undefined;
+  /** An admin account row: opens the Admin Accounts module's detail. */
+  onSelectAdmin?: ((admin: AdminAccountData) => void) | undefined;
   onCreateAccount?: (() => void) | undefined;
 }
 
-
-
-type RoleFilter = 'All' | 'Warehouse Staff' | 'Driver' | 'Sub Warehouse Admin' | 'Tohfa Admin';
 type StatusFilterOption = 'All' | 'ACTIVE' | 'INACTIVE';
 
-const ROLE_OPTIONS: readonly RoleFilter[] = [
-  'All',
-  'Warehouse Staff',
-  'Driver',
-  'Sub Warehouse Admin',
-  'Tohfa Admin',
-];
 const STATUS_OPTIONS: readonly StatusFilterOption[] = ['All', 'ACTIVE', 'INACTIVE'];
 
 export function StaffListScreen({
@@ -56,16 +75,18 @@ export function StaffListScreen({
   can,
   onBack,
   onSelectStaff,
+  onSelectAdmin,
   onCreateAccount,
 }: StaffListScreenProps) {
   const [searchInput, setSearchInput] = useState('');
   const [showFilters, setShowFilters] = useState(false);
-  const [roleFilter, setRoleFilter] = useState<RoleFilter>('All');
+  const [roleFilter, setRoleFilter] = useState<StaffAccountTypeFilter>('ALL');
   const [statusFilter, setStatusFilter] = useState<StatusFilterOption>('All');
   const [warehouseFilter, setWarehouseFilter] = useState<string>('ALL');
 
   const isSubWh = scope.warehouseId !== undefined && !can('admin.staff.list_view_all');
   const warehouses = useStaffWarehouses(scope, can);
+  const sources = staffAccountSources(can);
 
   const staffQuery = useStaffList(
     scope,
@@ -75,27 +96,41 @@ export function StaffListScreen({
       q: searchInput,
     },
     warehouses.nameOf,
-    true,
+    sources.staff,
+  );
+  const adminQuery = useAdminAccountsDirectory(sources.admins);
+
+  const pickedWarehouseId = !isSubWh && warehouseFilter !== 'ALL' ? warehouseFilter : undefined;
+  const filtered = useMemo(
+    () =>
+      mergeStaffAccounts({
+        staff: staffQuery.items,
+        admins: adminQuery.items,
+        filters: { q: searchInput, status: statusFilter, type: roleFilter, warehouseId: pickedWarehouseId },
+        labelOf: t,
+      }),
+    [staffQuery.items, adminQuery.items, searchInput, statusFilter, roleFilter, pickedWarehouseId],
   );
 
-  const allMembers = useMemo(() => staffQuery.items ?? [], [staffQuery.items]);
+  const staffState = { enabled: sources.staff, isLoading: staffQuery.isLoading, failed: sources.staff && staffQuery.error != null };
+  const adminState = { enabled: sources.admins, isLoading: adminQuery.isLoading, failed: sources.admins && adminQuery.error != null };
+  const notices = sourceNotices({ staff: staffState, admins: adminState });
+  const view = mergedViewState({ rowCount: filtered.length, staff: staffState, admins: adminState });
+  const unknown = t('staff.kpi.unknown');
+  const countOf = (n: number | undefined) => (n === undefined ? unknown : String(n));
+  const countsLine = t('staffAccounts.counts', {
+    staff: countOf(sourceCount({ loaded: staffQuery.items.length, hasMore: staffQuery.hasMore, serverTotal: undefined, ...staffState })),
+    admins: countOf(
+      sourceCount({ loaded: adminQuery.items.length, hasMore: adminQuery.hasMore, serverTotal: adminQuery.firstPage?.summary.total, ...adminState }),
+    ),
+  });
+  const showLoadMoreAdmins =
+    sources.admins && adminQuery.hasMore && !adminAutoFetchAllowed({ loaded: adminQuery.items.length, hasMore: adminQuery.hasMore });
 
-  const filtered = useMemo(() => {
-    if (roleFilter === 'All') return allMembers;
-    return allMembers.filter((s) => {
-      const d = s.designation.toLowerCase();
-      if (roleFilter === 'Warehouse Staff') return d.includes('warehouse') && !d.includes('admin');
-      if (roleFilter === 'Driver') return d.includes('driver');
-      if (roleFilter === 'Sub Warehouse Admin') return d.includes('sub');
-      if (roleFilter === 'Tohfa Admin') return d.includes('tohfa') || d.includes('admin');
-      return true;
-    });
-  }, [allMembers, roleFilter]);
-
-  const hasActiveFilters = roleFilter !== 'All' || statusFilter !== 'All' || (!isSubWh && warehouseFilter !== 'ALL');
+  const hasActiveFilters = roleFilter !== 'ALL' || statusFilter !== 'All' || (!isSubWh && warehouseFilter !== 'ALL');
 
   const clearFilters = () => {
-    setRoleFilter('All');
+    setRoleFilter('ALL');
     setStatusFilter('All');
     setWarehouseFilter('ALL');
   };
@@ -147,24 +182,47 @@ export function StaffListScreen({
           </TouchableOpacity>
         </View>
 
-        <Text style={styles.countText}>
-          {t('staffList.count', { count: filtered.length })}
-        </Text>
+        <Text style={styles.countText}>{t('staffAccounts.count', { count: filtered.length })}</Text>
+        <Text style={styles.countText}>{countsLine}</Text>
+        <StaffAccountNotices
+          notices={notices}
+          onRetry={(source) => (source === 'staff' ? staffQuery.refresh() : adminQuery.refresh())}
+        />
 
-        {staffQuery.isLoading ? (
+        {view === 'denied' ? (
+          <EmptyState title={t('staffAccounts.denied')} />
+        ) : view === 'loading' ? (
           <Text style={styles.loadingText}>{t('staffList.loading')}</Text>
-        ) : filtered.length === 0 ? (
-          <EmptyState title={t('staffList.empty')} subtitle={t('staffList.emptyHint')} />
+        ) : view === 'error' ? (
+          <AdminErrorState
+            error={staffQuery.error ?? adminQuery.error}
+            onRetry={() => {
+              staffQuery.refresh();
+              adminQuery.refresh();
+            }}
+          />
+        ) : view === 'empty' ? (
+          <EmptyState title={t('staffAccounts.empty.title')} subtitle={t('staffAccounts.empty.subtitle')} />
         ) : (
           <View style={styles.list}>
-            {filtered.map((staff) => (
-              <StaffRow
-                key={staff.id}
-                staff={staff}
-                showWarehouse={!isSubWh}
-                onPress={onSelectStaff ? () => onSelectStaff(staff) : undefined}
-              />
-            ))}
+            {filtered.map((row) =>
+              row.kind === 'staff' ? (
+                <StaffRow
+                  key={row.key}
+                  staff={row.staff}
+                  showWarehouse={!isSubWh}
+                  onPress={onSelectStaff ? () => onSelectStaff(row.staff) : undefined}
+                />
+              ) : (
+                <AdminRow key={row.key} row={row} onPress={onSelectAdmin ? () => onSelectAdmin(row.admin) : undefined} />
+              ),
+            )}
+            {sources.staff && staffQuery.hasMore ? (
+              <WalletButton label={t('staffAccounts.loadMoreStaff')} variant="outline" onPress={staffQuery.loadMore} />
+            ) : null}
+            {showLoadMoreAdmins ? (
+              <WalletButton label={t('staffAccounts.loadMoreAdmins')} variant="outline" onPress={adminQuery.loadMore} />
+            ) : null}
           </View>
         )}
       </ScrollView>
@@ -189,7 +247,12 @@ export function StaffListScreen({
 
             <ScrollView showsVerticalScrollIndicator={false} style={{ maxHeight: 400 }}>
               <Text style={styles.groupLabel}>{t('staffList.filter.role')}</Text>
-              <ChipRow options={ROLE_OPTIONS} selected={roleFilter} onSelect={setRoleFilter} />
+              <ChipRow
+                options={STAFF_ACCOUNT_TYPE_FILTERS}
+                selected={roleFilter}
+                onSelect={setRoleFilter}
+                labelFor={(o) => t(staffAccountTypeLabelKey(o))}
+              />
 
               <Text style={styles.groupLabel}>{t('staffList.filter.status')}</Text>
               <ChipRow
@@ -246,6 +309,7 @@ function StaffRow({
               ? `${staff.warehouseName} · ${staff.designation}`
               : staff.designation}
           </Text>
+          <Text style={styles.typeTag}>{t('staffAccounts.type.floorStaff')}</Text>
         </View>
         <View style={[styles.badge, isActive ? styles.badgeActive : styles.badgeInactive]}>
           <Text style={[styles.badgeText, isActive ? styles.badgeTextActive : styles.badgeTextInactive]}>
@@ -263,6 +327,42 @@ function StaffRow({
         </View>
         {/* Attendance not yet returned by GET /admin/staff (spec gap) */}
         <Text style={styles.attendanceDash}>—</Text>
+      </View>
+    </TouchableOpacity>
+  );
+}
+
+const BADGE_STYLE: Record<StaffAccountTone, { box: object; text: object }> = {
+  success: { box: { backgroundColor: adminColors.success.bg }, text: { color: adminColors.success.text } },
+  danger: { box: { backgroundColor: adminColors.danger.bg }, text: { color: adminColors.danger.text } },
+  warning: { box: { backgroundColor: adminColors.warning.bg }, text: { color: adminColors.warning.text } },
+};
+
+/** An admin account: name, role tag, zones (Farmer Admin), status. No phone: the API sends none. */
+function AdminRow({ row, onPress }: { row: AdminAccountRow; onPress?: (() => void) | undefined }) {
+  const tone = BADGE_STYLE[row.tone];
+  return (
+    <TouchableOpacity
+      style={styles.card}
+      onPress={onPress}
+      activeOpacity={0.85}
+      accessibilityRole="button"
+      accessibilityLabel={t('staffAccounts.rowA11y', { name: row.name, type: t(row.typeKey), status: t(row.statusKey) })}
+    >
+      <View style={styles.cardTop}>
+        <View style={styles.avatar}>
+          <PersonIcon size={22} color={adminColors.brand} />
+        </View>
+        <View style={styles.cardInfo}>
+          <Text style={styles.cardName}>{row.name}</Text>
+          <Text style={styles.cardSub}>
+            {row.zonesText === '' ? t('staffAccounts.adminMetaNoZone') : t('staffAccounts.adminMeta', { zones: row.zonesText })}
+          </Text>
+          <Text style={styles.typeTag}>{t(row.typeKey)}</Text>
+        </View>
+        <View style={[styles.badge, tone.box]}>
+          <Text style={[styles.badgeText, tone.text]}>{t(row.statusKey)} ›</Text>
+        </View>
       </View>
     </TouchableOpacity>
   );
@@ -380,6 +480,12 @@ const styles = StyleSheet.create({
   cardSub: {
     ...adminType.caption,
     color: adminColors.muted,
+    marginTop: 2,
+  },
+  typeTag: {
+    ...adminType.caption,
+    color: adminColors.brand,
+    fontWeight: '700',
     marginTop: 2,
   },
   badge: {

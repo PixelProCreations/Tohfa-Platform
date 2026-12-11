@@ -270,6 +270,28 @@ export const scheduleStyles = StyleSheet.create({
     color: adminColors.onBrand,
     fontWeight: '700',
   },
+  notesInput: {
+    ...adminType.body,
+    color: adminColors.ink,
+    backgroundColor: adminColors.card,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    borderRadius: adminRadius.sm,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: INPUT_HEIGHT,
+    textAlignVertical: 'top',
+  },
+  errorText: {
+    ...adminType.rowMeta,
+    color: adminColors.danger.text,
+    fontWeight: '600',
+  },
+  scopeText: {
+    ...adminType.rowMeta,
+    color: adminColors.muted,
+    marginBottom: adminSpacing.md,
+  },
   modalOverlay: {
     flex: 1,
     backgroundColor: adminOverlay.scrim,

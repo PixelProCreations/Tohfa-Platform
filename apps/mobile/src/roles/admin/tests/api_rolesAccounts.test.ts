@@ -1,5 +1,5 @@
 /**
- * roles/admin/api/roles.ts (GET /roles, BR-109) and api/adminAccounts.ts
+ * roles/admin/api/roles.ts (GET /roles, BR-109; PUT / DELETE grant overrides, BR-265) and api/adminAccounts.ts
  * (POST /admin/accounts, BR-112). Shell client is mocked (same pattern as api_subAdmins.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -12,7 +12,7 @@ vi.mock('../../../shell/api/client', async (importOriginal) => {
 
 import { request } from '../../../shell/api/client';
 import { createAdminAccount } from '../api/adminAccounts';
-import { getRole, listRoles } from '../api/roles';
+import { getRole, listRoles, resetRoleOverrides, updateRolePermissions } from '../api/roles';
 
 const requestMock = vi.mocked(request);
 
@@ -31,6 +31,26 @@ describe('roles/admin/api/roles.ts', () => {
     requestMock.mockResolvedValue({});
     await getRole('MAIN WH');
     expect(requestMock.mock.calls[0]![0]).toBe('/roles/MAIN%20WH');
+  });
+
+  it('BR-265: PUT /roles/{code}/permissions sends exactly the grants, with no Idempotency-Key', async () => {
+    requestMock.mockResolvedValue({});
+    await updateRolePermissions('MAIN_WH_ADMIN', { grants: [{ permissionCode: 'report.export', scope: 'none' }] });
+    const [p, init] = requestMock.mock.calls[0]!;
+    expect(p).toBe('/roles/MAIN_WH_ADMIN/permissions');
+    expect(init?.method).toBe('PUT');
+    expect(init?.body).toEqual({ grants: [{ permissionCode: 'report.export', scope: 'none' }] });
+    expect(init?.idempotencyKey).toBeUndefined();
+  });
+
+  it('BR-265: DELETE /roles/{code}/permissions/overrides returns the role the server answers with', async () => {
+    requestMock.mockResolvedValue({ code: 'TOHFA_ADMIN' });
+    const role = await resetRoleOverrides('TOHFA ADMIN');
+    const [p, init] = requestMock.mock.calls[0]!;
+    expect(p).toBe('/roles/TOHFA%20ADMIN/permissions/overrides');
+    expect(init?.method).toBe('DELETE');
+    expect(init?.body).toBeUndefined();
+    expect(role).toEqual({ code: 'TOHFA_ADMIN' });
   });
 });
 

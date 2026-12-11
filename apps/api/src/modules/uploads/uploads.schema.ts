@@ -22,6 +22,10 @@ export const UploadPurpose = {
   WAREHOUSE_DOCUMENT: 'WAREHOUSE_DOCUMENT',
   /** Supporting document/image attached to an approved inputs catalogue item (D11). */
   INPUT_DOCUMENT: 'INPUT_DOCUMENT',
+  /** A warehouse staff member's photo, attached at create or by PATCH (BR-264). Always private. */
+  STAFF_PHOTO: 'STAFF_PHOTO',
+  /** A file for a warehouse staff record (ID, address, bank proof ...), attached at create (BR-264). Always private. */
+  STAFF_DOCUMENT: 'STAFF_DOCUMENT',
 } as const;
 
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
@@ -68,6 +72,8 @@ export const signUploadBody = z.object({
     UploadPurpose.AUDIT_REPORT,
     UploadPurpose.WAREHOUSE_DOCUMENT,
     UploadPurpose.INPUT_DOCUMENT,
+    UploadPurpose.STAFF_PHOTO,
+    UploadPurpose.STAFF_DOCUMENT,
   ]),
   contentType: z.enum(ALLOWED_MIME_TYPES, {
     errorMap: () => ({

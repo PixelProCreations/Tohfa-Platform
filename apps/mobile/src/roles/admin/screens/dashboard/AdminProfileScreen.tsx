@@ -1,33 +1,66 @@
-import React, { useMemo, useState } from 'react';
-import {
-  Alert,
-  Modal,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+/**
+ * The admin "My profile" screen, shared by the Super Admin and Farmer Admin
+ * (ProfileFlow's 'UserProfile' route) and the Tohfa Admin (its Settings
+ * 'profile' view). Every value is the signed-in account from GET /auth/me
+ * (BR-67); nothing on it is a placeholder or a local-only setting.
+ *
+ * - Edit Profile saves fullName and preferredLocale through PATCH /auth/me
+ *   (BR-33 / BR-82: the mobile number and email are locked).
+ * - Change Password posts to /auth/me/change-password. The server answers 204
+ *   and revokes EVERY session of the account, this one included
+ *   (docs/openapi.yaml changeOwnPassword), so a success signs out at once. The
+ *   only rule the server applies to the new password is its length
+ *   (NEW_PASSWORD_MIN_LENGTH..NEW_PASSWORD_MAX_LENGTH); the form checks no other.
+ * - Notification preferences live on the existing Notification Settings
+ *   screen (GET/PATCH the admin preferences); this screen only opens it, when
+ *   the host passes `onOpenNotificationSettings`.
+ * - There is no role switch: a staff admin holds exactly one role and admin
+ *   roles are never combined (BR-135). A Farmer Admin who is also a farmer
+ *   switches from the Farmer Admin dashboard, which owns POST /auth/switch-role.
+ * - No activity timeline: the API sends no account history beyond createdAt
+ *   and lastLoginAt, which are shown as such.
+ */
+import React, { useState } from 'react';
+import { Alert, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
-import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import Svg, { Circle, Line, Path } from 'react-native-svg';
 
 import { logout } from '../../../farmer/api/auth';
-import { updateMe, type CurrentUserDto } from '../../api/profile';
+import {
+  NEW_PASSWORD_MAX_LENGTH,
+  NEW_PASSWORD_MIN_LENGTH,
+  updateMe,
+  type AdminLocale,
+  type CurrentUserDto,
+} from '../../api/profile';
+import { adminErrorKey } from '../../api/errors';
 import { useMyAdminAccount, ADMIN_PROFILE_MODULE } from '../../api/profileHooks';
 import { useAdminMutation } from '../../api/hooks';
 import { adminKeys } from '../../api/queryKeys';
 import { t } from '../../i18n';
 import { formatAdminDate, formatAdminDay } from '../../utils/datetime';
 import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { useChangePassword } from '../warehouse/profile-settings/useProfileData';
+import {
+  ADMIN_ROLE_LABEL,
+  adminPasswordChangeMessage,
+  adminPasswordFormMessage,
+  adminProfileBackTarget,
+  assignedRolesText,
+  newPasswordLengthOk,
+  resolveProfileRole,
+  type AdminProfileInitialView,
+  type AdminProfileView,
+  type AdminRoleCode,
+} from './adminProfileModel';
 import {
   adminColors,
-  adminOverlay,
   adminRadius,
-  adminShadow,
   adminSpacing,
   adminType,
 } from '../../theme';
+
+export type { AdminRoleCode } from './adminProfileModel';
 
 // ─── SVG Icons (using strictly adminColors) ──────────────────────────────────
 
@@ -63,144 +96,20 @@ function CheckmarkCircleIcon({ size = 32, color = adminColors.success.text }: { 
   );
 }
 
-function RadioCheckedIcon({ size = 18, color = adminColors.brandDeep }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth="2" />
-      <Path d="M8 12l2.5 2.5L16 9" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function RadioUncheckedIcon({ size = 18, color = adminColors.muted }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="9" stroke={color} strokeWidth="2" />
-    </Svg>
-  );
-}
-
-function CloseIcon({ size = 18, color = adminColors.ink }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M18 6L6 18M6 6l12 12" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function LockIcon({ size = 32, color = adminColors.brand }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Rect x="4" y="10" width="16" height="12" rx="2" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Path d="M7 10V7a5 5 0 0 1 10 0v3" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Circle cx="12" cy="15.5" r="1.5" fill={color} />
-      <Line x1="12" y1="17" x2="12" y2="19" stroke={color} strokeWidth="2" strokeLinecap="round" />
-    </Svg>
-  );
-}
-
-// ─── Custom Pill Switch ──────────────────────────────────────────────────────
-
-interface PillSwitchProps {
-  value: boolean;
-  onToggle: () => void;
-}
-
-function PillSwitch({ value, onToggle }: PillSwitchProps) {
-  return (
-    <TouchableOpacity
-      onPress={onToggle}
-      activeOpacity={0.8}
-      style={[
-        styles.pillSwitchBase,
-        value ? styles.pillSwitchOn : styles.pillSwitchOff,
-      ]}
-    >
-      <View
-        style={[
-          styles.pillSwitchThumb,
-          value ? styles.pillSwitchThumbOn : styles.pillSwitchThumbOff,
-        ]}
-      />
-    </TouchableOpacity>
-  );
-}
-
-// ─── RBAC Role Data Specifications ──────────────────────────────────────────
-
-export type AdminRoleCode = 'SUPER_ADMIN' | 'TOHFA_ADMIN' | 'FARMER_ADMIN' | 'MAIN_WH_ADMIN' | 'SUB_WH_ADMIN';
+// ─── Props ───────────────────────────────────────────────────────────────────
 
 export interface AdminProfileScreenProps {
+  /** The role the host opened the profile for; without it, the account's own admin role from /auth/me. */
   role?: AdminRoleCode | undefined;
   onBack?: (() => void) | undefined;
   onSignOut?: (() => void) | undefined;
-  onSwitchRole?: (() => void) | undefined;
+  /** Open the live Notification Settings screen. Without it the preferences row is not shown. */
+  onOpenNotificationSettings?: (() => void) | undefined;
   onNavigateCustomers?: (() => void) | undefined;
   onNavigateBillingInvoices?: (() => void) | undefined;
   onNavigateWarehouseOperations?: (() => void) | undefined;
-  initialView?: 'main' | 'security' | 'change_password' | undefined;
+  initialView?: AdminProfileInitialView | undefined;
 }
-
-/**
- * Presentation-only copy per role (labels and the switch-role target). Nothing
- * here is account data: the name, contact, status, dates and zone all come from
- * GET /auth/me (BR-67). The API has no staff id, farmer id or account code, so
- * none is shown.
- */
-interface RoleRbacConfig {
-  activeRole: string;
-  roleBadge: string;
-  zoneLabel: string;
-  switchRoleTarget: string;
-  switchRoleDesc: string;
-}
-
-const ROLE_RBAC_CONFIGS: Record<AdminRoleCode, RoleRbacConfig> = {
-  FARMER_ADMIN: {
-    activeRole: 'Farmer Admin',
-    roleBadge: 'Farmer Admin',
-    zoneLabel: 'Zone',
-    switchRoleTarget: 'Farmer',
-    switchRoleDesc: 'Personal farm management, produce listings, and crop harvest ledger.',
-  },
-  TOHFA_ADMIN: {
-    activeRole: 'Tohfa Admin',
-    roleBadge: 'Platform Operations Admin',
-    zoneLabel: 'Assigned zone',
-    switchRoleTarget: 'Super Admin',
-    switchRoleDesc: 'Platform governance, financial authorization, and statewide hub administration.',
-  },
-  SUPER_ADMIN: {
-    activeRole: 'Super Admin',
-    roleBadge: 'Super Administrator',
-    zoneLabel: 'Assigned zone',
-    switchRoleTarget: 'Tohfa Admin',
-    switchRoleDesc: 'Daily supply chain operations, order fulfillment, and dispatch routing.',
-  },
-  MAIN_WH_ADMIN: {
-    activeRole: 'Main warehouse admin',
-    roleBadge: 'Main Hub Logistics Controller',
-    zoneLabel: 'Zone',
-    switchRoleTarget: 'Sub Warehouse',
-    switchRoleDesc: 'Local receiving and sorting operations.',
-  },
-  SUB_WH_ADMIN: {
-    activeRole: 'Sub warehouse admin',
-    roleBadge: 'Sub Warehouse Operations Lead',
-    zoneLabel: 'Zone',
-    switchRoleTarget: 'Farmer',
-    switchRoleDesc: 'Farmer operations and produce listing.',
-  },
-};
-
-/** Display name of each role code an account can hold (docs/openapi.yaml RoleAssignment.code). */
-const ROLE_CODE_LABEL: Record<AdminRoleCode, string> = {
-  SUPER_ADMIN: 'Super Admin',
-  TOHFA_ADMIN: 'Tohfa Admin',
-  FARMER_ADMIN: 'Farmer Admin',
-  MAIN_WH_ADMIN: 'Main Warehouse Admin',
-  SUB_WH_ADMIN: 'Sub Warehouse Admin',
-};
 
 const NOT_AVAILABLE = '—';
 
@@ -208,11 +117,18 @@ const NOT_AVAILABLE = '—';
  * The zone or warehouse the account is bound to, from /auth/me. A Main
  * Warehouse admin has no single warehouse (all of them); Super and Tohfa
  * admins are not zone-bound, so they show a dash rather than a made-up zone.
+ * A Farmer Admin may hold several zones; each is listed.
  */
-function assignedZoneOf(me: CurrentUserDto | undefined, role: AdminRoleCode): string {
-  const assignment = me?.roles?.find((r) => r.code === role);
-  const named = assignment?.zoneName ?? assignment?.warehouseName ?? null;
-  if (named !== null && named.trim() !== '') return named;
+function assignedZoneOf(me: CurrentUserDto | undefined, role: AdminRoleCode | null): string {
+  const names = [
+    ...new Set(
+      (me?.roles ?? [])
+        .filter((r) => r.code === role)
+        .map((r) => (r.zoneName ?? r.warehouseName ?? '').trim())
+        .filter((name) => name !== ''),
+    ),
+  ];
+  if (names.length > 0) return names.join(', ');
   return role === 'MAIN_WH_ADMIN' ? t('profile.scope.allWarehouses') : NOT_AVAILABLE;
 }
 
@@ -221,23 +137,20 @@ function accountStatusOf(me: CurrentUserDto | undefined): string {
   return t(`profile.account.status.${me.status}`);
 }
 
+function languageLabel(locale: AdminLocale): string {
+  return t(locale === 'ta' ? 'adminProfile.language.ta' : 'adminProfile.language.en');
+}
+
 // ─── Component Implementation ───────────────────────────────────────────────
 
 export function AdminProfileScreen({
-  role = 'FARMER_ADMIN',
+  role,
   onBack,
   onSignOut,
-  onSwitchRole,
+  onOpenNotificationSettings,
   initialView = 'main',
 }: AdminProfileScreenProps): React.JSX.Element {
-  const rbac = ROLE_RBAC_CONFIGS[role] ?? ROLE_RBAC_CONFIGS.FARMER_ADMIN;
-  const isWarehouseAdmin = role === 'SUB_WH_ADMIN' || role === 'MAIN_WH_ADMIN';
-  const isSuperAdmin = role === 'SUPER_ADMIN';
-
-  // Navigation View State
-  const [currentView, setCurrentView] = useState<
-    'main' | 'edit' | 'confirm_password' | 'success' | 'security' | 'change_password'
-  >(initialView);
+  const [currentView, setCurrentView] = useState<AdminProfileView>(initialView);
   const [showSignOutConfirm, setShowSignOutConfirm] = useState(false);
 
   // The signed-in account (GET /auth/me). Nothing below is a placeholder person.
@@ -246,61 +159,45 @@ export function AdminProfileScreen({
     mutationFn: updateMe,
     invalidates: [adminKeys.module(ADMIN_PROFILE_MODULE)],
   });
+  // POST /auth/me/change-password: success revokes every session, this one too.
+  const changePassword = useChangePassword();
 
-  // Local edits layered over the server values until the save lands.
-  const [nameOverride, setNameOverride] = useState<string | null>(null);
-  const [languageOverride, setLanguageOverride] = useState<'English' | 'Tamil' | null>(null);
-
-  const fullName = nameOverride ?? me?.fullName ?? '';
+  const profileRole = resolveProfileRole(role, me);
+  const activeRole = profileRole === null ? NOT_AVAILABLE : t(ADMIN_ROLE_LABEL[profileRole]);
+  const fullName = me?.fullName ?? '';
   const accountStatus = accountStatusOf(me);
-  const activeRole = rbac.activeRole;
-  const availableRoles =
-    me?.roles !== undefined && me.roles.length > 0
-      ? me.roles.map((r) => ROLE_CODE_LABEL[r.code] ?? r.code).join(', ')
-      : activeRole;
-  const assignedZone = assignedZoneOf(me, role);
+  const assignedRoles = assignedRolesText(me, profileRole) || NOT_AVAILABLE;
+  const assignedZone = assignedZoneOf(me, profileRole);
   const accountCreated = me?.createdAt === undefined ? NOT_AVAILABLE : formatAdminDay(me.createdAt) || NOT_AVAILABLE;
   const lastLogin =
     me?.lastLoginAt === undefined || me.lastLoginAt === null
       ? NOT_AVAILABLE
       : formatAdminDate(me.lastLoginAt, new Date()) || NOT_AVAILABLE;
-  const language: 'English' | 'Tamil' = languageOverride ?? (me?.preferredLocale === 'ta' ? 'Tamil' : 'English');
-  const setLanguage = setLanguageOverride;
+  const locale: AdminLocale = me?.preferredLocale === 'ta' ? 'ta' : 'en';
 
   // Contact fields are locked identity fields (BR-33, BR-82): read-only here.
   const mobileNumber = me?.mobile ?? NOT_AVAILABLE;
   const emailAddress = me?.email ?? NOT_AVAILABLE;
 
-  // Edit Buffer Fields
+  // Edit buffer
   const [editFullName, setEditFullName] = useState(fullName);
-  const [editLanguage, setEditLanguage] = useState<'English' | 'Tamil'>('English');
-  const [confirmPasswordInput, setConfirmPasswordInput] = useState('');
+  const [editLocale, setEditLocale] = useState<AdminLocale>('en');
 
-  // Notification Preferences State
-  const [notifications, setNotifications] = useState({
-    produceListings: true,
-    disputes: false,
-    handovers: true,
-    community: true,
-    farmerRatings: true,
-    farmerSupport: true,
-  });
-
-  // Change Password Form State
+  // Change password form
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [passwordFormError, setPasswordFormError] = useState<string | null>(null);
 
-  // Feedback Toast
-  const [feedbackToast, setFeedbackToast] = useState<string | null>(null);
-
-  // Switch Role Modal
-  const [switchRoleModalVisible, setSwitchRoleModalVisible] = useState(false);
+  const goBack = () => {
+    const target = adminProfileBackTarget(currentView, initialView);
+    if (target === 'exit') onBack?.();
+    else setCurrentView(target);
+  };
 
   const handleOpenEdit = () => {
     setEditFullName(fullName);
-    setEditLanguage(language);
+    setEditLocale(locale);
     setCurrentView('edit');
   };
 
@@ -308,93 +205,38 @@ export function AdminProfileScreen({
   const handleSaveChanges = () => {
     const nextName = editFullName.trim() || fullName;
     updateProfile.mutate(
-      { fullName: nextName, preferredLocale: editLanguage === 'Tamil' ? 'ta' : 'en' },
+      { fullName: nextName, preferredLocale: editLocale },
       {
-        onSuccess: () => {
-          setNameOverride(null);
-          setLanguageOverride(null);
-          setCurrentView('success');
-        },
-        onError: () => Alert.alert('Profile not saved', 'Your changes could not be saved. Please try again.'),
+        onSuccess: () => setCurrentView('success'),
+        onError: (err) => Alert.alert(t('adminProfile.edit.failedTitle'), t(adminErrorKey(err))),
       },
     );
   };
 
-  const handleConfirmAndSave = () => {
-    setConfirmPasswordInput('');
-    setCurrentView('success');
+  const clearPasswordForm = () => {
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordFormError(null);
+    changePassword.reset();
   };
 
-  const handleToggleNotification = (key: keyof typeof notifications) => {
-    setNotifications((prev) => ({
-      ...prev,
-      [key]: !prev[key],
-    }));
+  const leavePasswordForm = () => {
+    clearPasswordForm();
+    goBack();
   };
-
-  const handleSavePreferences = () => {
-    setFeedbackToast('Preferences saved successfully');
-    setTimeout(() => setFeedbackToast(null), 2500);
-  };
-
-  const handleResetPreferences = () => {
-    setNotifications({
-      produceListings: true,
-      disputes: false,
-      handovers: true,
-      community: true,
-      farmerRatings: true,
-      farmerSupport: true,
-    });
-    setFeedbackToast('Preferences reset to defaults');
-    setTimeout(() => setFeedbackToast(null), 2500);
-  };
-
-  const passwordRequirements = useMemo(() => {
-    return {
-      length: newPassword.length >= 8 && newPassword.length <= 64,
-      upper: /[A-Z]/.test(newPassword),
-      lower: /[a-z]/.test(newPassword),
-      number: /[0-9]/.test(newPassword),
-      special: /[^A-Za-z0-9]/.test(newPassword),
-    };
-  }, [newPassword]);
 
   const handleUpdatePassword = () => {
-    setPasswordError(null);
-    if (!currentPassword) {
-      setPasswordError('Please enter your current password');
-      return;
-    }
-    const allMet = Object.values(passwordRequirements).every(Boolean);
-    if (!allMet) {
-      setPasswordError('Please meet all password requirements listed below');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordError('New password and confirm password do not match');
-      return;
-    }
-    Alert.alert('Success', 'Password updated successfully.', [
-      {
-        text: 'OK',
-        onPress: () => {
-          setCurrentPassword('');
-          setNewPassword('');
-          setConfirmPassword('');
-          setCurrentView('security');
-        },
-      },
-    ]);
-  };
-
-  const handleConfirmRoleSwitch = () => {
-    setSwitchRoleModalVisible(false);
-    if (onSwitchRole) {
-      onSwitchRole();
-    } else {
-      Alert.alert('Role Switch', `Switched to ${rbac.switchRoleTarget}.`);
-    }
+    const invalid = adminPasswordFormMessage({ current: currentPassword, next: newPassword, confirm: confirmPassword });
+    setPasswordFormError(invalid);
+    if (invalid !== null) return;
+    // Success is reported only from the server's answer (run's onDone, after the 204).
+    changePassword.run({ currentPassword, newPassword }, () => {
+      clearPasswordForm();
+      // Every session of the account is gone on the server: leave for login.
+      Alert.alert(t('adminProfile.password.changedTitle'), t('adminProfile.password.changedBody'));
+      onSignOut?.();
+    });
   };
 
   const handleSignOutAction = async () => {
@@ -402,29 +244,31 @@ export function AdminProfileScreen({
     try {
       await logout();
     } catch {
-      // Ignore logout api errors and proceed
+      // The local sign-out still proceeds; the refresh token expires on its own.
     }
-    if (onSignOut) {
-      onSignOut();
-    }
+    onSignOut?.();
   };
 
-  // Avatar initial letter (e.g. "S" for Suresh)
-  const avatarLetter = (fullName.trim()[0] || 'A').toUpperCase();
+  const avatarLetter = (fullName.trim()[0] ?? '').toUpperCase();
+
+  const header = (title: string, subtitle?: string) => (
+    <View style={styles.header}>
+      <View style={styles.headerRow}>
+        <TouchableOpacity style={styles.backBtn} onPress={goBack} activeOpacity={0.7} accessibilityLabel={t('adminProfile.back')}>
+          <BackArrowIcon size={22} color={adminColors.onBrand} />
+        </TouchableOpacity>
+        <Text style={styles.headerTitle}>{title}</Text>
+      </View>
+      {subtitle !== undefined ? <Text style={styles.headerSubtitle}>{subtitle}</Text> : null}
+    </View>
+  );
 
   // The account has not answered yet (or failed): draw the shared state, never a placeholder person.
   if (me === undefined) {
     return (
       <SafeAreaView style={styles.root}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
-        <View style={styles.header}>
-          <View style={styles.headerRow}>
-            <TouchableOpacity style={styles.backBtn} onPress={onBack} activeOpacity={0.7} accessibilityLabel="Back">
-              <BackArrowIcon size={22} color={adminColors.onBrand} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle}>My Profile</Text>
-          </View>
-        </View>
+        {header(t('adminProfile.title'))}
         {isLoading || error === null || error === undefined ? (
           <AdminLoadingState variant="detail" screenName="AdminProfile" />
         ) : (
@@ -435,392 +279,186 @@ export function AdminProfileScreen({
   }
 
   // ════════════════════════════════════════════════════════════════════════════
-  // VIEW: CHANGE PASSWORD SCREEN
+  // VIEW: CHANGE PASSWORD
   // ════════════════════════════════════════════════════════════════════════════
   if (currentView === 'change_password') {
+    const lengthMet = newPasswordLengthOk(newPassword);
+    const serverError =
+      changePassword.error !== null && changePassword.error !== undefined
+        ? adminPasswordChangeMessage(changePassword.error)
+        : null;
+    const shownError = passwordFormError ?? serverError;
     return (
       <SafeAreaView style={styles.root}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
         <View style={styles.header}>
           <View style={styles.headerRow}>
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => setCurrentView('security')}
-              activeOpacity={0.7}
-              accessibilityLabel="Back to Security & Preferences"
-            >
+            <TouchableOpacity style={styles.backBtn} onPress={leavePasswordForm} activeOpacity={0.7} accessibilityLabel={t('adminProfile.back')}>
               <BackArrowIcon size={22} color={adminColors.onBrand} />
             </TouchableOpacity>
-            <Text style={styles.headerTitle}>Security & Preferences</Text>
+            <Text style={styles.headerTitle}>{t('adminProfile.password.title')}</Text>
           </View>
-          <Text style={styles.headerSubtitle}>Manage your password, preferences, sessions and role.</Text>
+          <Text style={styles.headerSubtitle}>{t('adminProfile.security.subtitle')}</Text>
         </View>
 
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollPad} showsVerticalScrollIndicator={false}>
-          <Text style={styles.sectionHeader}>Account security</Text>
+        <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollPad} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+          <Text style={styles.sectionHeader}>{t('adminProfile.security.section')}</Text>
           <View style={styles.card}>
-            <Text style={styles.fieldLabel}>Current Password</Text>
+            <Text style={styles.fieldLabel}>{t('adminProfile.password.current')}</Text>
             <View style={styles.textInputBox}>
               <TextInput
                 style={styles.textInputField}
                 value={currentPassword}
                 onChangeText={setCurrentPassword}
                 secureTextEntry
-                placeholder=""
+                editable={!changePassword.isPending}
                 placeholderTextColor={adminColors.placeholder}
               />
             </View>
 
-            <Text style={[styles.fieldLabel, { marginTop: 14 }]}>New Password</Text>
+            <Text style={[styles.fieldLabel, styles.fieldGap]}>{t('adminProfile.password.new')}</Text>
             <View style={styles.textInputBox}>
               <TextInput
                 style={styles.textInputField}
                 value={newPassword}
                 onChangeText={setNewPassword}
                 secureTextEntry
-                placeholder=""
+                editable={!changePassword.isPending}
                 placeholderTextColor={adminColors.placeholder}
               />
             </View>
 
-            <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Confirm New Password</Text>
+            <Text style={[styles.fieldLabel, styles.fieldGap]}>{t('adminProfile.password.confirm')}</Text>
             <View style={styles.textInputBox}>
               <TextInput
                 style={styles.textInputField}
                 value={confirmPassword}
                 onChangeText={setConfirmPassword}
                 secureTextEntry
-                placeholder=""
+                editable={!changePassword.isPending}
                 placeholderTextColor={adminColors.placeholder}
               />
             </View>
 
-            <Text style={[styles.fieldLabel, { marginTop: 16 }]}>Password requirements</Text>
+            <Text style={[styles.fieldLabel, styles.fieldGap]}>{t('adminProfile.password.requirements')}</Text>
             <View style={styles.reqItemRow}>
-              <Text style={[styles.reqBullet, passwordRequirements.length && styles.reqBulletMet]}>
-                {passwordRequirements.length ? '✓' : '•'}
+              <Text style={[styles.reqBullet, lengthMet && styles.reqBulletMet]}>{lengthMet ? '✓' : '•'}</Text>
+              <Text style={[styles.reqText, lengthMet && styles.reqTextMet]}>
+                {t('adminProfile.password.rule', { min: NEW_PASSWORD_MIN_LENGTH, max: NEW_PASSWORD_MAX_LENGTH })}
               </Text>
-              <Text style={[styles.reqText, passwordRequirements.length && styles.reqTextMet]}>8–64 characters</Text>
-            </View>
-            <View style={styles.reqItemRow}>
-              <Text style={[styles.reqBullet, passwordRequirements.upper && styles.reqBulletMet]}>
-                {passwordRequirements.upper ? '✓' : '•'}
-              </Text>
-              <Text style={[styles.reqText, passwordRequirements.upper && styles.reqTextMet]}>An uppercase letter</Text>
-            </View>
-            <View style={styles.reqItemRow}>
-              <Text style={[styles.reqBullet, passwordRequirements.lower && styles.reqBulletMet]}>
-                {passwordRequirements.lower ? '✓' : '•'}
-              </Text>
-              <Text style={[styles.reqText, passwordRequirements.lower && styles.reqTextMet]}>A lowercase letter</Text>
-            </View>
-            <View style={styles.reqItemRow}>
-              <Text style={[styles.reqBullet, passwordRequirements.number && styles.reqBulletMet]}>
-                {passwordRequirements.number ? '✓' : '•'}
-              </Text>
-              <Text style={[styles.reqText, passwordRequirements.number && styles.reqTextMet]}>A number</Text>
-            </View>
-            <View style={styles.reqItemRow}>
-              <Text style={[styles.reqBullet, passwordRequirements.special && styles.reqBulletMet]}>
-                {passwordRequirements.special ? '✓' : '•'}
-              </Text>
-              <Text style={[styles.reqText, passwordRequirements.special && styles.reqTextMet]}>A special character</Text>
             </View>
 
-            {passwordError ? <Text style={styles.passwordErrorText}>{passwordError}</Text> : null}
+            {shownError !== null ? <Text style={styles.passwordErrorText}>{shownError}</Text> : null}
+          </View>
+
+          <View style={styles.noticeCard}>
+            <Text style={styles.noticeCardText}>{t('adminProfile.password.signOutNote')}</Text>
           </View>
 
           <View style={styles.editActionButtonsContainer}>
-            <TouchableOpacity style={styles.primarySaveBtn} onPress={handleUpdatePassword} activeOpacity={0.85}>
-              <Text style={styles.primarySaveBtnText}>Update Password</Text>
+            <TouchableOpacity
+              style={styles.primarySaveBtn}
+              onPress={handleUpdatePassword}
+              disabled={changePassword.isPending}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.primarySaveBtnText}>
+                {changePassword.isPending ? t('adminProfile.password.updating') : t('adminProfile.password.update')}
+              </Text>
             </TouchableOpacity>
 
-            <TouchableOpacity style={styles.cancelNeutralBtn} onPress={() => setCurrentView('security')} activeOpacity={0.8}>
-              <Text style={styles.cancelNeutralBtnText}>Cancel</Text>
+            <TouchableOpacity
+              style={styles.cancelNeutralBtn}
+              onPress={leavePasswordForm}
+              disabled={changePassword.isPending}
+              activeOpacity={0.8}
+            >
+              <Text style={styles.cancelNeutralBtnText}>{t('adminProfile.action.cancel')}</Text>
             </TouchableOpacity>
           </View>
-          <View style={{ height: 40 }} />
+          <View style={styles.bottomPad} />
         </ScrollView>
       </SafeAreaView>
     );
   }
 
   // ════════════════════════════════════════════════════════════════════════════
-  // VIEW: SECURITY & PREFERENCES SCREEN
+  // VIEW: SECURITY & PREFERENCES
   // ════════════════════════════════════════════════════════════════════════════
   if (currentView === 'security') {
     return (
       <SafeAreaView style={styles.root}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
-        <View style={styles.header}>
-          <View style={styles.headerRow}>
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => {
-                if (initialView === 'security' && onBack) {
-                  onBack();
-                } else {
-                  setCurrentView('main');
-                }
-              }}
-              activeOpacity={0.7}
-              accessibilityLabel="Back to Profile"
-            >
-              <BackArrowIcon size={22} color={adminColors.onBrand} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle}>Security & Preferences</Text>
-          </View>
-          <Text style={styles.headerSubtitle}>Manage your password, preferences, sessions and role.</Text>
-        </View>
-
-        {feedbackToast && (
-          <View style={styles.feedbackToastBanner}>
-            <Text style={styles.feedbackToastText}>{feedbackToast}</Text>
-          </View>
-        )}
+        {header(t('adminProfile.action.security'), t('adminProfile.security.subtitle'))}
 
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollPad} showsVerticalScrollIndicator={false}>
-          <Text style={styles.sectionHeader}>Account security</Text>
+          <Text style={styles.sectionHeader}>{t('adminProfile.security.section')}</Text>
           <TouchableOpacity
             style={styles.changePasswordOutlineBtn}
             onPress={() => setCurrentView('change_password')}
             activeOpacity={0.8}
           >
-            <Text style={styles.changePasswordOutlineBtnText}>Change Password</Text>
+            <Text style={styles.changePasswordOutlineBtnText}>{t('adminProfile.password.title')}</Text>
           </TouchableOpacity>
 
-          <Text style={styles.sectionHeader}>Preferred language</Text>
-          <Text style={styles.languageNoticeText}>
-            Select your preferred display language. Content that has not been translated will appear in English.
-          </Text>
+          {onOpenNotificationSettings !== undefined ? (
+            <>
+              <Text style={styles.sectionHeader}>{t('adminProfile.notifications.section')}</Text>
+              <TouchableOpacity style={styles.changePasswordOutlineBtn} onPress={onOpenNotificationSettings} activeOpacity={0.8}>
+                <Text style={styles.changePasswordOutlineBtnText}>{t('adminProfile.notifications.open')}</Text>
+              </TouchableOpacity>
+            </>
+          ) : null}
 
-          <View style={styles.card}>
-            <TouchableOpacity style={styles.langOptionRow} onPress={() => setLanguage('English')} activeOpacity={0.75}>
-              <Text style={[styles.langText, language === 'English' && styles.langTextActive]}>English</Text>
-              {language === 'English' ? <RadioCheckedIcon size={20} /> : <RadioUncheckedIcon size={20} />}
-            </TouchableOpacity>
-
-            <View style={styles.rowDivider} />
-
-            <TouchableOpacity style={styles.langOptionRow} onPress={() => setLanguage('Tamil')} activeOpacity={0.75}>
-              <Text style={[styles.langText, language === 'Tamil' && styles.langTextActive]}>Tamil (தமிழ்)</Text>
-              {language === 'Tamil' ? <RadioCheckedIcon size={20} /> : <RadioUncheckedIcon size={20} />}
-            </TouchableOpacity>
-          </View>
-
-          <Text style={styles.sectionHeader}>Notification preferences</Text>
-          <View style={styles.card}>
-            <Text style={styles.notificationCardHeader}>Choose which notifications you receive:</Text>
-
-            <TouchableOpacity
-              style={styles.toggleRow}
-              onPress={() => handleToggleNotification('produceListings')}
-              activeOpacity={0.8}
-            >
-              <PillSwitch value={notifications.produceListings} onToggle={() => handleToggleNotification('produceListings')} />
-              <Text style={styles.toggleLabel}>New produce listings</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.toggleRow} onPress={() => handleToggleNotification('disputes')} activeOpacity={0.8}>
-              <PillSwitch value={notifications.disputes} onToggle={() => handleToggleNotification('disputes')} />
-              <Text style={styles.toggleLabel}>Dispute resolution updates</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.toggleRow} onPress={() => handleToggleNotification('handovers')} activeOpacity={0.8}>
-              <PillSwitch value={notifications.handovers} onToggle={() => handleToggleNotification('handovers')} />
-              <Text style={styles.toggleLabel}>Sub warehouse handovers</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.toggleRow} onPress={() => handleToggleNotification('community')} activeOpacity={0.8}>
-              <PillSwitch value={notifications.community} onToggle={() => handleToggleNotification('community')} />
-              <Text style={styles.toggleLabel}>Community alerts</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.toggleRow}
-              onPress={() => handleToggleNotification('farmerRatings')}
-              activeOpacity={0.8}
-            >
-              <PillSwitch value={notifications.farmerRatings} onToggle={() => handleToggleNotification('farmerRatings')} />
-              <Text style={styles.toggleLabel}>Farmer rating changes</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.toggleRow}
-              onPress={() => handleToggleNotification('farmerSupport')}
-              activeOpacity={0.8}
-            >
-              <PillSwitch value={notifications.farmerSupport} onToggle={() => handleToggleNotification('farmerSupport')} />
-              <Text style={styles.toggleLabel}>Farmer support updates</Text>
-            </TouchableOpacity>
-
-            <Text style={styles.notificationFooterNotice}>
-              These control informational updates only. Notifications that need your action, and security alerts, are always delivered.
-            </Text>
-          </View>
-
-          <View style={styles.prefActionButtonsRow}>
-            <TouchableOpacity style={styles.savePreferencesBtn} onPress={handleSavePreferences} activeOpacity={0.8}>
-              <Text style={styles.savePreferencesBtnText}>Save Preferences</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.resetPreferencesBtn} onPress={handleResetPreferences} activeOpacity={0.8}>
-              <Text style={styles.resetPreferencesBtnText}>Reset to Defaults</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Role Selection Card */}
-          <View style={styles.card}>
-            <Text style={styles.roleNoticeText}>
-              Select the role you want to use. Switching refreshes your navigation, dashboard and permissions together. Your profile stays the same.
-            </Text>
-
-            <View style={styles.roleRadioRow}>
-              <RadioCheckedIcon size={20} color={adminColors.brandDeep} />
-              <Text style={styles.roleRadioTextBold}>{rbac.activeRole} — Current Role</Text>
-            </View>
-
-            <TouchableOpacity
-              style={styles.roleRadioRow}
-              onPress={() => setSwitchRoleModalVisible(true)}
-              activeOpacity={0.7}
-            >
-              <RadioUncheckedIcon size={20} color={adminColors.muted} />
-              <Text style={styles.roleRadioText}>{rbac.switchRoleTarget}</Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Sign Out Section */}
-          <Text style={styles.sectionHeader}>Sign out</Text>
+          <Text style={styles.sectionHeader}>{t('adminProfile.signOut.section')}</Text>
           <TouchableOpacity
             style={styles.solidSignOutBtn}
             onPress={() => setShowSignOutConfirm(!showSignOutConfirm)}
             activeOpacity={0.85}
           >
-            <Text style={styles.solidSignOutBtnText}>Sign Out</Text>
+            <Text style={styles.solidSignOutBtnText}>{t('adminProfile.signOut.action')}</Text>
           </TouchableOpacity>
 
           {showSignOutConfirm && (
             <View style={styles.signOutConfirmCard}>
-              <Text style={styles.signOutConfirmTitle}>Sign out of your account?</Text>
+              <Text style={styles.signOutConfirmTitle}>{t('adminProfile.signOut.confirm')}</Text>
               <TouchableOpacity style={styles.signOutConfirmActionBtn} onPress={handleSignOutAction} activeOpacity={0.85}>
-                <Text style={styles.signOutConfirmActionBtnText}>Sign Out</Text>
+                <Text style={styles.signOutConfirmActionBtnText}>{t('adminProfile.signOut.action')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.signOutConfirmCancelBtn}
                 onPress={() => setShowSignOutConfirm(false)}
                 activeOpacity={0.8}
               >
-                <Text style={styles.signOutConfirmCancelBtnText}>Cancel</Text>
+                <Text style={styles.signOutConfirmCancelBtnText}>{t('adminProfile.action.cancel')}</Text>
               </TouchableOpacity>
             </View>
           )}
 
-          <View style={{ height: 40 }} />
-        </ScrollView>
-
-
-      </SafeAreaView>
-    );
-  }
-
-  // ════════════════════════════════════════════════════════════════════════════
-  // VIEW: CONFIRM PASSWORD (FOR SENSITIVE CHANGES)
-  // ════════════════════════════════════════════════════════════════════════════
-  if (currentView === 'confirm_password') {
-    return (
-      <SafeAreaView style={styles.root}>
-        <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
-        <View style={styles.header}>
-          <View style={styles.headerRow}>
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => setCurrentView('edit')}
-              activeOpacity={0.7}
-              accessibilityLabel="Back to Edit Profile"
-            >
-              <BackArrowIcon size={22} color={adminColors.onBrand} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle}>Confirm Password</Text>
-          </View>
-          <Text style={styles.headerSubtitle}>Manage your personal information and account details.</Text>
-        </View>
-
-        <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollPad} showsVerticalScrollIndicator={false}>
-          <View style={styles.confirmPasswordCard}>
-            <View style={styles.lockIconContainer}>
-              <LockIcon size={34} color={adminColors.brand} />
-            </View>
-            <Text style={styles.confirmPasswordTitle}>Confirm your password</Text>
-            <Text style={styles.confirmPasswordSubtitle}>
-              For your account security, enter your password to confirm and save your updated information.
-            </Text>
-          </View>
-
-          <Text style={[styles.fieldLabel, { marginTop: 18 }]}>Password</Text>
-          <View style={styles.textInputBox}>
-            <TextInput
-              style={styles.textInputField}
-              value={confirmPasswordInput}
-              onChangeText={setConfirmPasswordInput}
-              secureTextEntry
-              placeholder=""
-              placeholderTextColor={adminColors.placeholder}
-            />
-          </View>
-
-          <View style={{ marginTop: 24, gap: 12 }}>
-            <TouchableOpacity style={styles.primarySaveBtn} onPress={handleConfirmAndSave} activeOpacity={0.85}>
-              <Text style={styles.primarySaveBtnText}>Confirm and Save</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity style={styles.cancelNeutralBtn} onPress={() => setCurrentView('edit')} activeOpacity={0.8}>
-              <Text style={styles.cancelNeutralBtnText}>Cancel</Text>
-            </TouchableOpacity>
-          </View>
-          <View style={{ height: 40 }} />
+          <View style={styles.bottomPad} />
         </ScrollView>
       </SafeAreaView>
     );
   }
 
   // ════════════════════════════════════════════════════════════════════════════
-  // VIEW: PROFILE UPDATED CONFIRMATION
+  // VIEW: PROFILE UPDATED (after PATCH /auth/me answered)
   // ════════════════════════════════════════════════════════════════════════════
   if (currentView === 'success') {
     return (
       <SafeAreaView style={styles.root}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
-        <View style={styles.header}>
-          <View style={styles.headerRow}>
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => {
-                if (initialView === 'security' && onBack) {
-                  onBack();
-                } else {
-                  setCurrentView('main');
-                }
-              }}
-              activeOpacity={0.7}
-              accessibilityLabel="Back to Profile"
-            >
-              <BackArrowIcon size={22} color={adminColors.onBrand} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle}>Profile Updated</Text>
-          </View>
-          <Text style={styles.headerSubtitle}>Your profile has been updated successfully.</Text>
-        </View>
+        {header(t('adminProfile.success.title'))}
 
         <View style={styles.successContainer}>
           <View style={styles.successIconCircle}>
             <CheckmarkCircleIcon size={32} color={adminColors.success.text} />
           </View>
-          <Text style={styles.successTitle}>Profile Updated</Text>
-          <Text style={styles.successSubtitle}>Your profile information has been saved successfully.</Text>
+          <Text style={styles.successTitle}>{t('adminProfile.success.title')}</Text>
+          <Text style={styles.successSubtitle}>{t('adminProfile.success.body')}</Text>
 
           <TouchableOpacity style={styles.backToProfileBtn} onPress={() => setCurrentView('main')} activeOpacity={0.85}>
-            <Text style={styles.backToProfileBtnText}>Back to Profile</Text>
+            <Text style={styles.backToProfileBtnText}>{t('adminProfile.success.back')}</Text>
           </TouchableOpacity>
         </View>
       </SafeAreaView>
@@ -828,135 +466,92 @@ export function AdminProfileScreen({
   }
 
   // ════════════════════════════════════════════════════════════════════════════
-  // VIEW: EDIT PROFILE SCREEN
+  // VIEW: EDIT PROFILE
   // ════════════════════════════════════════════════════════════════════════════
   if (currentView === 'edit') {
     return (
       <SafeAreaView style={styles.root}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
-        <View style={styles.header}>
-          <View style={styles.headerRow}>
-            <TouchableOpacity
-              style={styles.backBtn}
-              onPress={() => {
-                if (initialView === 'security' && onBack) {
-                  onBack();
-                } else {
-                  setCurrentView('main');
-                }
-              }}
-              activeOpacity={0.7}
-              accessibilityLabel="Back to Profile"
-            >
-              <BackArrowIcon size={22} color={adminColors.onBrand} />
-            </TouchableOpacity>
-            <Text style={styles.headerTitle}>Edit Profile</Text>
-          </View>
-          <Text style={styles.headerSubtitle}>Update your personal information below.</Text>
-        </View>
+        {header(t('adminProfile.action.edit'), t('adminProfile.edit.subtitle'))}
 
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollPad} showsVerticalScrollIndicator={false}>
           <View style={styles.card}>
-            {/* Full Name */}
             <Text style={styles.fieldLabel}>
-              Full Name <Text style={{ color: adminColors.danger.text }}>*</Text>
+              {t('adminProfile.field.fullName')} <Text style={styles.requiredMark}>*</Text>
             </Text>
             <View style={styles.textInputBox}>
               <TextInput
                 style={styles.textInputField}
                 value={editFullName}
                 onChangeText={setEditFullName}
-                placeholder="Enter full name"
+                placeholder={t('adminProfile.edit.namePlaceholder')}
                 placeholderTextColor={adminColors.placeholder}
               />
             </View>
 
-            {/* Mobile Number - Locked (BR-83) */}
-            <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Mobile Number</Text>
+            {/* Mobile number and email are locked (BR-83) */}
+            <Text style={[styles.fieldLabel, styles.fieldGap]}>{t('adminProfile.field.mobile')}</Text>
             <View style={styles.readOnlyInputBox}>
               <Text style={styles.readOnlyInputText}>{mobileNumber}</Text>
             </View>
 
-            {/* Email Address - Locked (BR-83) */}
-            <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Email Address</Text>
+            <Text style={[styles.fieldLabel, styles.fieldGap]}>{t('adminProfile.field.email')}</Text>
             <View style={styles.readOnlyInputBox}>
               <Text style={styles.readOnlyInputText}>{emailAddress}</Text>
             </View>
 
-            {/* Language Selection */}
-            <Text style={[styles.fieldLabel, { marginTop: 14 }]}>Language</Text>
+            <Text style={[styles.fieldLabel, styles.fieldGap]}>{t('adminProfile.field.language')}</Text>
             <View style={styles.editLanguageRow}>
-              <TouchableOpacity
-                style={[styles.langChip, editLanguage === 'English' && styles.langChipActive]}
-                onPress={() => setEditLanguage('English')}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.langChipText, editLanguage === 'English' && styles.langChipTextActive]}>English</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                style={[styles.langChip, editLanguage === 'Tamil' && styles.langChipActive]}
-                onPress={() => setEditLanguage('Tamil')}
-                activeOpacity={0.8}
-              >
-                <Text style={[styles.langChipText, editLanguage === 'Tamil' && styles.langChipTextActive]}>Tamil</Text>
-              </TouchableOpacity>
+              {(['en', 'ta'] as const).map((option) => (
+                <TouchableOpacity
+                  key={option}
+                  style={[styles.langChip, editLocale === option && styles.langChipActive]}
+                  onPress={() => setEditLocale(option)}
+                  activeOpacity={0.8}
+                >
+                  <Text style={[styles.langChipText, editLocale === option && styles.langChipTextActive]}>
+                    {languageLabel(option)}
+                  </Text>
+                </TouchableOpacity>
+              ))}
             </View>
           </View>
 
-          {/* BR-83 Locked Notice Card */}
           <View style={styles.noticeCard}>
-            <Text style={styles.noticeCardText}>
-              Your mobile number and email are locked (BR-83). To change them, contact TOHFA support.
-            </Text>
+            <Text style={styles.noticeCardText}>{t('adminProfile.lockedNotice')}</Text>
           </View>
 
-          {/* Action Buttons */}
           <View style={styles.editActionButtonsContainer}>
-            <TouchableOpacity style={styles.primarySaveBtn} onPress={handleSaveChanges} activeOpacity={0.85}>
-              <Text style={styles.primarySaveBtnText}>Save Changes</Text>
+            <TouchableOpacity
+              style={styles.primarySaveBtn}
+              onPress={handleSaveChanges}
+              disabled={updateProfile.isPending}
+              activeOpacity={0.85}
+            >
+              <Text style={styles.primarySaveBtnText}>
+                {updateProfile.isPending ? t('adminProfile.edit.saving') : t('adminProfile.edit.save')}
+              </Text>
             </TouchableOpacity>
 
             <TouchableOpacity style={styles.cancelNeutralBtn} onPress={() => setCurrentView('main')} activeOpacity={0.8}>
-              <Text style={styles.cancelNeutralBtnText}>Cancel</Text>
+              <Text style={styles.cancelNeutralBtnText}>{t('adminProfile.action.cancel')}</Text>
             </TouchableOpacity>
           </View>
-          <View style={{ height: 40 }} />
+          <View style={styles.bottomPad} />
         </ScrollView>
       </SafeAreaView>
     );
   }
 
   // ════════════════════════════════════════════════════════════════════════════
-  // VIEW: MAIN "MY PROFILE" SCREEN (Matching media_1793709515420_c492aaeb.png)
+  // VIEW: MAIN "MY PROFILE"
   // ════════════════════════════════════════════════════════════════════════════
   return (
     <SafeAreaView style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
+      {header(t('adminProfile.title'), t('adminProfile.subtitle'))}
 
-      {/* Terracotta Header */}
-      <View style={styles.header}>
-        <View style={styles.headerRow}>
-          <TouchableOpacity
-            style={styles.backBtn}
-            onPress={onBack}
-            activeOpacity={0.7}
-            accessibilityLabel="Back"
-          >
-            <BackArrowIcon size={22} color={adminColors.onBrand} />
-          </TouchableOpacity>
-          <Text style={styles.headerTitle}>My Profile</Text>
-        </View>
-        <Text style={styles.headerSubtitle}>
-          Manage your personal information and account details.
-        </Text>
-      </View>
-
-      <ScrollView
-        style={styles.scroll}
-        contentContainerStyle={styles.scrollPad}
-        showsVerticalScrollIndicator={false}
-      >
-        {/* Profile Hero Card */}
+      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollPad} showsVerticalScrollIndicator={false}>
         <View style={styles.card}>
           <View style={styles.profileHeaderTopRow}>
             <View style={styles.avatarCircleLarge}>
@@ -965,17 +560,17 @@ export function AdminProfileScreen({
 
             <View style={styles.profileNameWrap}>
               <Text style={styles.profileNameText}>{fullName}</Text>
-              <Text style={styles.profileIdText}>{rbac.roleBadge}</Text>
+              <Text style={styles.profileIdText}>{activeRole}</Text>
             </View>
           </View>
 
           <View style={styles.profileTwoColGrid}>
             <View style={styles.gridCol}>
-              <Text style={styles.gridLabel}>Mobile number</Text>
+              <Text style={styles.gridLabel}>{t('adminProfile.field.mobile')}</Text>
               <Text style={styles.gridValueBold}>{mobileNumber}</Text>
             </View>
             <View style={styles.gridCol}>
-              <Text style={styles.gridLabel}>Account status</Text>
+              <Text style={styles.gridLabel}>{t('adminProfile.field.status')}</Text>
               <View style={styles.statusDotRow}>
                 <View style={styles.statusDotGreen} />
                 <Text style={styles.gridValueBold}>{accountStatus}</Text>
@@ -985,228 +580,88 @@ export function AdminProfileScreen({
 
           <View style={styles.profileTwoColGrid}>
             <View style={styles.gridCol}>
-              <Text style={styles.gridLabel}>Active role</Text>
+              <Text style={styles.gridLabel}>{t('adminProfile.field.activeRole')}</Text>
               <Text style={styles.gridValueBold}>{activeRole}</Text>
             </View>
             <View style={styles.gridCol}>
-              <Text style={styles.gridLabel}>{rbac.zoneLabel}</Text>
+              <Text style={styles.gridLabel}>{t('adminProfile.field.assignedZone')}</Text>
               <Text style={styles.gridValueBold}>{assignedZone}</Text>
             </View>
           </View>
 
-          {/* Edit Profile Outline Button */}
-          <TouchableOpacity
-            style={styles.editProfileOutlineBtn}
-            onPress={handleOpenEdit}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.editProfileOutlineBtnText}>Edit Profile</Text>
+          <TouchableOpacity style={styles.editProfileOutlineBtn} onPress={handleOpenEdit} activeOpacity={0.8}>
+            <Text style={styles.editProfileOutlineBtnText}>{t('adminProfile.action.edit')}</Text>
           </TouchableOpacity>
         </View>
 
-        {/* Section 1: Personal information */}
-        <Text style={styles.sectionHeader}>Personal information</Text>
+        <Text style={styles.sectionHeader}>{t('adminProfile.section.personal')}</Text>
         <View style={styles.card}>
           <View style={styles.infoRow}>
-            <Text style={styles.infoRowLabel}>Full name</Text>
+            <Text style={styles.infoRowLabel}>{t('adminProfile.field.fullName')}</Text>
             <Text style={styles.infoRowValue}>{fullName}</Text>
           </View>
-
           <View style={styles.infoRow}>
-            <Text style={styles.infoRowLabel}>Mobile number</Text>
+            <Text style={styles.infoRowLabel}>{t('adminProfile.field.mobile')}</Text>
             <Text style={styles.infoRowValueLocked}>{mobileNumber}</Text>
           </View>
-
           <View style={styles.infoRow}>
-            <Text style={styles.infoRowLabel}>Email address</Text>
+            <Text style={styles.infoRowLabel}>{t('adminProfile.field.email')}</Text>
             <Text style={styles.infoRowValueLocked}>{emailAddress}</Text>
           </View>
-
           <View style={styles.infoRow}>
-            <Text style={styles.infoRowLabel}>Language</Text>
-            <Text style={styles.infoRowValue}>{language}</Text>
+            <Text style={styles.infoRowLabel}>{t('adminProfile.field.language')}</Text>
+            <Text style={styles.infoRowValue}>{languageLabel(locale)}</Text>
           </View>
-
           <View style={styles.infoRow}>
-            <Text style={styles.infoRowLabel}>Assigned zone</Text>
+            <Text style={styles.infoRowLabel}>{t('adminProfile.field.assignedZone')}</Text>
             <Text style={styles.infoRowValueLocked}>{assignedZone}</Text>
           </View>
-
-          <View style={[styles.infoRow, { borderBottomWidth: 0 }]}>
-            <Text style={styles.infoRowLabel}>Account status</Text>
+          <View style={[styles.infoRow, styles.lastRow]}>
+            <Text style={styles.infoRowLabel}>{t('adminProfile.field.status')}</Text>
             <Text style={styles.infoRowValueLocked}>{accountStatus}</Text>
           </View>
         </View>
 
-        {/* BR-83 Locked Notice Card */}
         <View style={styles.noticeCard}>
-          <Text style={styles.noticeCardText}>
-            Your mobile number and email are locked (BR-83). To change them, contact TOHFA support.
-          </Text>
+          <Text style={styles.noticeCardText}>{t('adminProfile.lockedNotice')}</Text>
         </View>
 
-        {/* Section 2: Account information */}
-        <Text style={styles.sectionHeader}>Account information</Text>
+        <Text style={styles.sectionHeader}>{t('adminProfile.section.account')}</Text>
         <View style={styles.card}>
           <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Registered mobile</Text>
-            <Text style={styles.tableValueBold}>{mobileNumber}</Text>
-          </View>
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Registered email</Text>
-            <Text style={styles.tableValueBold}>{emailAddress}</Text>
-          </View>
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Account created</Text>
+            <Text style={styles.tableLabel}>{t('adminProfile.field.created')}</Text>
             <Text style={styles.tableValueBold}>{accountCreated}</Text>
           </View>
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Current role</Text>
-            <Text style={styles.tableValueBold}>{activeRole}</Text>
-          </View>
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>Account status</Text>
-            <Text style={styles.tableValueBold}>{accountStatus}</Text>
-          </View>
-
-          <View style={[styles.tableRow, { borderBottomWidth: 0 }]}>
-            <Text style={styles.tableLabel}>Last login</Text>
+          <View style={[styles.tableRow, styles.lastRow]}>
+            <Text style={styles.tableLabel}>{t('adminProfile.field.lastLogin')}</Text>
             <Text style={styles.tableValueBold}>{lastLogin}</Text>
           </View>
         </View>
 
-        {/* Section 3: Role information or Activity (for Warehouse Admins) */}
-        {isWarehouseAdmin ? (
-          <>
-            <Text style={styles.sectionHeader}>Activity</Text>
-            <View style={styles.activityContainer}>
-              <View style={styles.activityRow}>
-                <View style={styles.activityDotCol}>
-                  <View style={styles.activityDot} />
-                  <View style={styles.activityLine} />
-                </View>
-                <View style={styles.activityContent}>
-                  <Text style={styles.activityTitle}>Profile Created</Text>
-                </View>
-              </View>
-
-              <View style={styles.activityRow}>
-                <View style={styles.activityDotCol}>
-                  <View style={styles.activityDot} />
-                  <View style={styles.activityLine} />
-                </View>
-                <View style={styles.activityContent}>
-                  <Text style={styles.activityTitle}>
-                    {role === 'MAIN_WH_ADMIN'
-                      ? 'Assigned to Main Warehouse'
-                      : `Assigned to ${assignedZone}`}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={styles.activityRow}>
-                <View style={styles.activityDotCol}>
-                  <View style={styles.activityDot} />
-                </View>
-                <View style={styles.activityContent}>
-                  <Text style={styles.activityTitle}>Attendance Recorded</Text>
-                </View>
-              </View>
-            </View>
-          </>
-        ) : isSuperAdmin ? null : (
-          <>
-            <Text style={styles.sectionHeader}>Role information</Text>
-            <View style={styles.card}>
-              <View style={styles.tableRow}>
-                <Text style={styles.tableLabel}>Current role</Text>
-                <Text style={styles.tableValueBold}>{activeRole}</Text>
-              </View>
-
-              <View style={[styles.tableRow, { borderBottomWidth: 0 }]}>
-                <Text style={styles.tableLabel}>Available roles</Text>
-                <Text style={styles.tableValueBold}>{availableRoles}</Text>
-              </View>
-            </View>
-
-            {/* Switch Role Button */}
-            <TouchableOpacity
-              style={styles.switchRoleOutlineBtn}
-              onPress={() => setSwitchRoleModalVisible(true)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.switchRoleOutlineBtnText}>Switch Role</Text>
-            </TouchableOpacity>
-
-            {/* Roles assigned by TOHFA notice card */}
-            <View style={styles.prohibitionNoticeCard}>
-              <ProhibitionIcon size={18} color={adminColors.muted} />
-              <Text style={styles.prohibitionNoticeText}>
-                Roles are assigned by TOHFA. You cannot edit your role or give yourself more permissions.
-              </Text>
-            </View>
-
-            {/* Security & Preferences Button */}
-            <TouchableOpacity
-              style={styles.securityPreferencesBtn}
-              onPress={() => setCurrentView('security')}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.securityPreferencesBtnText}>Security & Preferences</Text>
-            </TouchableOpacity>
-          </>
-        )}
-
-        <View style={{ height: 40 }} />
-      </ScrollView>
-
-      {/* Switch Role Confirmation Modal */}
-      <Modal
-        visible={switchRoleModalVisible}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setSwitchRoleModalVisible(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={styles.modalSheetBox}>
-            <View style={styles.modalHeaderRow}>
-              <Text style={styles.modalSheetTitle}>Switch Role</Text>
-              <TouchableOpacity onPress={() => setSwitchRoleModalVisible(false)} activeOpacity={0.7}>
-                <CloseIcon size={20} color={adminColors.ink} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={styles.modalSheetBodyText}>
-              Switch to <Text style={{ fontWeight: '800' }}>{rbac.switchRoleTarget}</Text>? Switching refreshes your navigation, dashboard and permissions together. Your profile stays the same.
-            </Text>
-
-            <View style={styles.roleOptionCardActive}>
-              <Text style={styles.roleOptionTitle}>{rbac.switchRoleTarget}</Text>
-              <Text style={styles.roleOptionSub}>{rbac.switchRoleDesc}</Text>
-            </View>
-
-            <TouchableOpacity
-              style={styles.primarySaveBtn}
-              onPress={handleConfirmRoleSwitch}
-              activeOpacity={0.85}
-            >
-              <Text style={styles.primarySaveBtnText}>Switch to {rbac.switchRoleTarget}</Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={styles.cancelNeutralBtn}
-              onPress={() => setSwitchRoleModalVisible(false)}
-              activeOpacity={0.8}
-            >
-              <Text style={styles.cancelNeutralBtnText}>Cancel</Text>
-            </TouchableOpacity>
+        {/* Roles come from /auth/me; there is nothing to switch (BR-135). */}
+        <Text style={styles.sectionHeader}>{t('adminProfile.section.role')}</Text>
+        <View style={styles.card}>
+          <View style={styles.tableRow}>
+            <Text style={styles.tableLabel}>{t('adminProfile.field.activeRole')}</Text>
+            <Text style={styles.tableValueBold}>{activeRole}</Text>
+          </View>
+          <View style={[styles.tableRow, styles.lastRow]}>
+            <Text style={styles.tableLabel}>{t('adminProfile.field.assignedRoles')}</Text>
+            <Text style={styles.tableValueBold}>{assignedRoles}</Text>
           </View>
         </View>
-      </Modal>
+
+        <View style={styles.prohibitionNoticeCard}>
+          <ProhibitionIcon size={18} color={adminColors.muted} />
+          <Text style={styles.prohibitionNoticeText}>{t('adminProfile.roles.assignedNotice')}</Text>
+        </View>
+
+        <TouchableOpacity style={styles.securityPreferencesBtn} onPress={() => setCurrentView('security')} activeOpacity={0.8}>
+          <Text style={styles.securityPreferencesBtnText}>{t('adminProfile.action.security')}</Text>
+        </TouchableOpacity>
+
+        <View style={styles.bottomPad} />
+      </ScrollView>
     </SafeAreaView>
   );
 }
@@ -1254,20 +709,6 @@ const styles = StyleSheet.create({
     paddingTop: adminSpacing.md,
   },
 
-  // Toast Banner
-  feedbackToastBanner: {
-    backgroundColor: adminColors.brandTint,
-    paddingVertical: 8,
-    paddingHorizontal: adminSpacing.lg,
-    borderBottomWidth: 1,
-    borderBottomColor: adminColors.border,
-  },
-  feedbackToastText: {
-    ...adminType.caption,
-    fontWeight: '700',
-    color: adminColors.brandDeep,
-    textAlign: 'center',
-  },
 
   // Cards
   card: {
@@ -1381,11 +822,6 @@ const styles = StyleSheet.create({
     color: adminColors.ink,
     flex: 1,
   },
-  infoRowRight: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
   infoRowValue: {
     ...adminType.body,
     fontWeight: '600',
@@ -1397,45 +833,6 @@ const styles = StyleSheet.create({
     fontWeight: '500',
     color: adminColors.muted,
     textAlign: 'right',
-  },
-  readOnlyPillBadge: {
-    backgroundColor: adminColors.canvas,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: adminRadius.full,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-  },
-  readOnlyPillBadgeText: {
-    ...adminType.caption,
-    color: adminColors.muted,
-    fontWeight: '600',
-  },
-  lockedPillBadge: {
-    backgroundColor: adminColors.canvas,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: adminRadius.full,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-  },
-  lockedPillBadgeText: {
-    ...adminType.caption,
-    color: adminColors.muted,
-    fontWeight: '600',
-  },
-  editablePillBadge: {
-    backgroundColor: adminColors.success.bg,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: adminRadius.full,
-    borderWidth: 1,
-    borderColor: adminColors.success.border,
-  },
-  editablePillBadgeText: {
-    ...adminType.caption,
-    color: adminColors.success.text,
-    fontWeight: '700',
   },
 
   // Controlled Notice Card
@@ -1473,22 +870,7 @@ const styles = StyleSheet.create({
     color: adminColors.ink,
   },
 
-  // Switch Role & Security Buttons
-  switchRoleOutlineBtn: {
-    height: 44,
-    borderRadius: adminRadius.full,
-    borderWidth: 1.5,
-    borderColor: adminColors.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: adminColors.card,
-    marginBottom: 10,
-  },
-  switchRoleOutlineBtnText: {
-    ...adminType.body,
-    fontWeight: '800',
-    color: adminColors.brand,
-  },
+  // Role notice & Security button
   prohibitionNoticeCard: {
     flexDirection: 'row',
     alignItems: 'flex-start',
@@ -1538,142 +920,8 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: adminColors.brand,
   },
-  languageNoticeText: {
-    ...adminType.caption,
-    color: adminColors.muted,
-    lineHeight: 18,
-    marginTop: -4,
-    marginBottom: 12,
-  },
-  langOptionRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 12,
-  },
-  langText: {
-    ...adminType.body,
-    color: adminColors.ink,
-    fontWeight: '500',
-  },
-  langTextActive: {
-    fontWeight: '700',
-    color: adminColors.brandDeep,
-  },
-  rowDivider: {
-    height: 1,
-    backgroundColor: adminColors.border,
-  },
-  notificationCardHeader: {
-    ...adminType.body,
-    fontWeight: '800',
-    color: adminColors.ink,
-    marginBottom: 12,
-  },
 
-  // Custom Pill Switch
-  pillSwitchBase: {
-    width: 38,
-    height: 20,
-    borderRadius: 10,
-    borderWidth: 1.8,
-    backgroundColor: adminColors.card,
-    paddingHorizontal: 2,
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  pillSwitchOn: {
-    borderColor: adminColors.success.text,
-    alignItems: 'flex-end',
-  },
-  pillSwitchOff: {
-    borderColor: adminColors.muted,
-    alignItems: 'flex-start',
-  },
-  pillSwitchThumb: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-  },
-  pillSwitchThumbOn: {
-    backgroundColor: adminColors.success.text,
-  },
-  pillSwitchThumbOff: {
-    backgroundColor: adminColors.muted,
-  },
 
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-  },
-  toggleLabel: {
-    ...adminType.body,
-    color: adminColors.ink,
-    flex: 1,
-  },
-  notificationFooterNotice: {
-    ...adminType.caption,
-    color: adminColors.muted,
-    lineHeight: 18,
-    marginTop: 10,
-    fontStyle: 'italic',
-  },
-  prefActionButtonsRow: {
-    flexDirection: 'row',
-    gap: 12,
-    marginBottom: adminSpacing.md,
-  },
-  savePreferencesBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: adminRadius.full,
-    backgroundColor: adminColors.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  savePreferencesBtnText: {
-    ...adminType.body,
-    fontWeight: '800',
-    color: adminColors.onBrand,
-  },
-  resetPreferencesBtn: {
-    flex: 1,
-    height: 44,
-    borderRadius: adminRadius.full,
-    borderWidth: 1.5,
-    borderColor: adminColors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: adminColors.card,
-  },
-  resetPreferencesBtnText: {
-    ...adminType.body,
-    fontWeight: '700',
-    color: adminColors.ink,
-  },
-  roleNoticeText: {
-    ...adminType.caption,
-    color: adminColors.muted,
-    lineHeight: 18,
-    marginBottom: 12,
-  },
-  roleRadioRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    gap: 10,
-  },
-  roleRadioTextBold: {
-    ...adminType.body,
-    fontWeight: '800',
-    color: adminColors.brandDeep,
-  },
-  roleRadioText: {
-    ...adminType.body,
-    fontWeight: '600',
-    color: adminColors.ink,
-  },
 
   // Solid Sign Out Button
   solidSignOutBtn: {
@@ -1856,40 +1104,6 @@ const styles = StyleSheet.create({
     marginTop: 8,
   },
 
-  // Confirm Password Screen Styles
-  confirmPasswordCard: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.lg,
-    paddingVertical: 24,
-    paddingHorizontal: 20,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: adminSpacing.sm,
-    ...adminShadow.sm,
-  },
-  lockIconContainer: {
-    marginBottom: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  confirmPasswordTitle: {
-    ...adminType.sectionHead,
-    fontSize: 18,
-    fontWeight: '800',
-    color: adminColors.ink,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  confirmPasswordSubtitle: {
-    ...adminType.body,
-    fontSize: 13,
-    color: adminColors.muted,
-    textAlign: 'center',
-    lineHeight: 19,
-    paddingHorizontal: 6,
-  },
 
   // Success View Styles
   successContainer: {
@@ -1934,87 +1148,17 @@ const styles = StyleSheet.create({
     color: adminColors.onBrand,
   },
 
-  // Switch Role Modal
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: adminOverlay.scrim,
-    justifyContent: 'flex-end',
+  // Layout helpers
+  fieldGap: {
+    marginTop: adminSpacing.mdLg,
   },
-  modalSheetBox: {
-    backgroundColor: adminColors.card,
-    borderTopLeftRadius: adminRadius.xl,
-    borderTopRightRadius: adminRadius.xl,
-    padding: adminSpacing.lg,
-    gap: 12,
-    ...adminShadow.lg,
+  requiredMark: {
+    color: adminColors.danger.text,
   },
-  modalHeaderRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+  lastRow: {
+    borderBottomWidth: 0,
   },
-  modalSheetTitle: {
-    ...adminType.sectionHead,
-    fontWeight: '800',
-    color: adminColors.ink,
-  },
-  modalSheetBodyText: {
-    ...adminType.body,
-    color: adminColors.ink,
-    lineHeight: 20,
-  },
-  roleOptionCardActive: {
-    borderWidth: 1.5,
-    borderColor: adminColors.brand,
-    backgroundColor: adminColors.brandTint,
-    borderRadius: adminRadius.md,
-    padding: adminSpacing.md,
-  },
-  roleOptionTitle: {
-    ...adminType.body,
-    fontWeight: '800',
-    color: adminColors.ink,
-  },
-  roleOptionSub: {
-    ...adminType.caption,
-    color: adminColors.muted,
-    marginTop: 2,
-  },
-
-  // Activity Timeline (Warehouse Admins)
-  activityContainer: {
-    marginTop: 8,
-    paddingHorizontal: 4,
-  },
-  activityRow: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-  },
-  activityDotCol: {
-    alignItems: 'center',
-    width: 20,
-    marginRight: 12,
-  },
-  activityDot: {
-    width: 14,
-    height: 14,
-    borderRadius: 7,
-    backgroundColor: adminColors.success.text,
-  },
-  activityLine: {
-    width: 2,
-    height: 24,
-    backgroundColor: adminColors.success.text,
-    marginVertical: 3,
-  },
-  activityContent: {
-    flex: 1,
-    paddingTop: 0,
-  },
-  activityTitle: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: adminColors.ink,
-    lineHeight: 18,
+  bottomPad: {
+    height: adminSpacing.largeSection,
   },
 });

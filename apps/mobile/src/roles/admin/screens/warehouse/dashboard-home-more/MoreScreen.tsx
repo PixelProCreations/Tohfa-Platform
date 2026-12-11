@@ -409,6 +409,8 @@ export interface MoreScreenProps extends WarehouseScreenBaseProps {
   onNavigateToFinance?: (() => void) | undefined;
   onNavigateToReports?: (() => void) | undefined;
   onNavigateToStaff?: (() => void) | undefined;
+  /** Admin accounts directory (role.definition.view); the row is drawn only when set. */
+  onNavigateToAdminAccounts?: (() => void) | undefined;
   onNavigateToAttendance?: (() => void) | undefined;
   onNavigateToSettings?: (() => void) | undefined;
   onNavigateToHelpSupport?: (() => void) | undefined;
@@ -443,6 +445,7 @@ export function MoreScreen({
   onNavigateToFinance,
   onNavigateToReports,
   onNavigateToStaff,
+  onNavigateToAdminAccounts,
   onNavigateToAttendance,
   onNavigateToSettings,
   onNavigateToHelpSupport,
@@ -468,6 +471,7 @@ export function MoreScreen({
     return_history: onNavigateToReturnHistory,
     notifications: onNavigateToNotifications,
     staff: onNavigateToStaff,
+    admin_accounts: onNavigateToAdminAccounts,
     attendance: onNavigateToAttendance,
     today_attendance: onNavigateToAttendance,
     warehouse_management: onNavigateToWarehouseManagement,
@@ -569,6 +573,9 @@ export function MoreScreen({
         break;
       case 'staff':
         onNavigateToStaff?.();
+        break;
+      case 'admin_accounts':
+        onNavigateToAdminAccounts?.();
         break;
       case 'attendance':
       case 'today_attendance':

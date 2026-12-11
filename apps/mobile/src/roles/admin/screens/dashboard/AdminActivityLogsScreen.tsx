@@ -13,10 +13,13 @@ import {
   AdminBackChevronIcon,
 } from './CreateAdminAccountScreen';
 import { t } from '../../i18n';
+import { adminColors, adminSpacing, adminType } from '../../theme';
 import { AdminEmptyState, AdminErrorState } from '../warehouse/shared/AsyncStates';
 import { useAdminQuery } from '../../api/hooks';
 import { adminKeys } from '../../api/queryKeys';
 import { listAuditLog, type AuditLogEntryDto } from '../../api/auditLog';
+import type { Can } from '../../permissions/can';
+import { activityGate, auditLogParams } from './admin-accounts/adminAccountsFlowModel';
 
 export interface AdminActivityEntry {
   id: string;
@@ -30,8 +33,6 @@ export interface AdminActivityEntry {
   details: string;
 }
 
-/** Fixed page size for the audit feed; the category pills filter client-side over it. */
-const AUDIT_PAGE_SIZE = 100;
 const ACTIVITY_MODULE = 'auditLog';
 
 type ActivityCategory = AdminActivityEntry['category'];
@@ -88,18 +89,24 @@ function toActivityEntry(entry: AuditLogEntryDto): AdminActivityEntry {
 }
 
 export interface AdminActivityLogsScreenProps {
+  /** GET /admin/audit-log needs auditlog.view (BR-35); without it nothing is requested. */
+  can: Can;
+  /** When set, the feed is the server's `actorId` filter for this admin, not every row. */
   adminId?: string | undefined;
   onBack?: (() => void) | undefined;
 }
 
-export function AdminActivityLogsScreen({ onBack }: AdminActivityLogsScreenProps) {
+export function AdminActivityLogsScreen({ can, adminId, onBack }: AdminActivityLogsScreenProps) {
+  const gate = activityGate(can);
+  const params = auditLogParams(adminId);
   const [selectedCat, setSelectedCat] = useState<string>('ALL');
 
   const categories = ['ALL', 'SALES', 'LISTING', 'CUSTOMER', 'PRODUCE', 'PAYOUT', 'KYC', 'CONFIG', 'WAREHOUSE', 'AUTH'];
 
   const query = useAdminQuery(
-    adminKeys.scoped(ACTIVITY_MODULE, undefined, { limit: AUDIT_PAGE_SIZE }),
-    (signal) => listAuditLog({ limit: AUDIT_PAGE_SIZE }, signal),
+    adminKeys.scoped(ACTIVITY_MODULE, undefined, { limit: params.limit, actorId: params.actorId ?? null }),
+    (signal) => listAuditLog(params, signal),
+    { enabled: gate.available },
   );
 
   const logs = useMemo(() => (query.data?.items ?? []).map(toActivityEntry), [query.data]);
@@ -157,6 +164,10 @@ export function AdminActivityLogsScreen({ onBack }: AdminActivityLogsScreenProps
         </Text>
       </View>
 
+      {adminId !== undefined ? (
+        <Text style={styles.filteredTo}>{t('adminAccounts.activity.filteredTo', { id: adminId.slice(0, 8) })}</Text>
+      ) : null}
+
       {/* Category Pills */}
       <View style={styles.catWrapper}>
         <FlatList
@@ -183,7 +194,13 @@ export function AdminActivityLogsScreen({ onBack }: AdminActivityLogsScreenProps
       </View>
 
       {/* Logs Feed */}
-      {query.isLoading ? (
+      {!gate.available ? (
+        <AdminEmptyState
+          variant="screen"
+          title={t('adminAccounts.activity.unavailable.title')}
+          subtitle={t('adminAccounts.activity.unavailable.message')}
+        />
+      ) : query.isLoading ? (
         <View style={styles.stateWrap}>
           <ActivityIndicator size="large" color={ADMIN_PALETTE.primaryOrange} />
         </View>
@@ -234,6 +251,12 @@ export function AdminActivityLogsScreen({ onBack }: AdminActivityLogsScreenProps
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
+  filteredTo: {
+    ...adminType.rowMeta,
+    color: adminColors.muted,
+    paddingHorizontal: adminSpacing.lg,
+    marginBottom: adminSpacing.sm,
+  },
   safeArea: {
     flex: 1,
     backgroundColor: ADMIN_PALETTE.pageBg,

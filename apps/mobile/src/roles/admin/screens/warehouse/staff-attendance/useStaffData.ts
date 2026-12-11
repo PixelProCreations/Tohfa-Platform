@@ -9,8 +9,8 @@
  * A staff write invalidates staff and attendance (the roll call lists active
  * staff); an attendance write invalidates attendance.
  */
-import { useCallback, useMemo } from 'react';
-import type { QueryKey } from '@tanstack/react-query';
+import { useCallback, useEffect, useMemo } from 'react';
+import { useMutation, useQueryClient, type QueryKey } from '@tanstack/react-query';
 import {
   getAttendanceHistory,
   getAttendanceSummary,
@@ -24,7 +24,7 @@ import {
   type MarkAttendanceBody,
 } from '../../../api/attendance';
 import { useAdminMutation, useAdminQuery, useCursorList } from '../../../api/hooks';
-import { adminKeys } from '../../../api/queryKeys';
+import { ADMIN_ACCOUNTS_MODULE, adminAccountKeys, adminKeys } from '../../../api/queryKeys';
 import {
   createStaff,
   deactivateStaff,
@@ -36,10 +36,23 @@ import {
   type StaffStatus,
   type UpdateStaffBody,
 } from '../../../api/staff';
-import { createAdminAccount } from '../../../api/adminAccounts';
-import { listRoles } from '../../../api/roles';
+import {
+  createAdminAccount,
+  listAdminAccounts,
+  type AdminAccountListItemDto,
+  type AdminAccountListPage,
+} from '../../../api/adminAccounts';
+import {
+  listRoles,
+  resetRoleOverrides,
+  updateRolePermissions,
+  type RoleDefinitionDto,
+  type RoleListDto,
+  type UpdateRolePermissionsBody,
+} from '../../../api/roles';
 import { createSubAdmin } from '../../../api/subAdmins';
 import { useWarehouseOptions } from '../shared/useWarehouseOptions';
+import { withRole } from './accessGrantEditor';
 import type { AccountRequest } from './accessMappers';
 import {
   makeWarehouseNameOf,
@@ -51,6 +64,7 @@ import {
   toSummaryRows,
   type WarehouseNameOf,
 } from './mappers';
+import { ADMIN_DIRECTORY_PAGE_LIMIT, adminAutoFetchAllowed } from './staffAccountsMerge';
 import type { PermissionCheck, WarehouseScope } from './types';
 
 export const STAFF_MODULE = 'warehouseStaff';
@@ -59,6 +73,8 @@ const PAGE_LIMIT = 20;
 
 const STAFF_WRITE_INVALIDATES: readonly QueryKey[] = [adminKeys.module(STAFF_MODULE), adminKeys.module(ATTENDANCE_MODULE)];
 const ATTENDANCE_WRITE_INVALIDATES: readonly QueryKey[] = [adminKeys.module(ATTENDANCE_MODULE)];
+/** Create account can add an admin login, which the merged Staff list shows from the admin directory. */
+const ACCOUNT_CREATE_INVALIDATES: readonly QueryKey[] = [...STAFF_WRITE_INVALIDATES, adminKeys.module(ADMIN_ACCOUNTS_MODULE)];
 
 /** Warehouse options and names. Only a holder of warehouse.all.view asks GET /warehouses. */
 export function useStaffWarehouses(scope: WarehouseScope, can: PermissionCheck) {
@@ -82,6 +98,31 @@ export function useStaffList(
   );
 }
 
+const identityAdmin = (dto: AdminAccountListItemDto) => dto;
+
+/**
+ * The admin directory (GET /admin/accounts) for the merged Staff list: unfiltered,
+ * walked to the end automatically up to the cap in staffAccountsMerge.ts, after
+ * which `hasMore` stays true and the screen offers "Load more admin accounts".
+ * Keyed under adminAccountKeys.list(), so a disable / zone edit / create in the
+ * Admin Accounts module (which invalidates that module) refreshes it too.
+ */
+export function useAdminAccountsDirectory(enabled: boolean) {
+  const list = useCursorList<AdminAccountListItemDto, AdminAccountListItemDto, AdminAccountListPage>(
+    [...adminAccountKeys.list(), { role: null, q: '', limit: ADMIN_DIRECTORY_PAGE_LIMIT }],
+    (cursor, signal) => listAdminAccounts({ cursor, limit: ADMIN_DIRECTORY_PAGE_LIMIT }, signal),
+    identityAdmin,
+    { enabled },
+  );
+  const { loadMore, hasMore } = list;
+  const loaded = list.items.length;
+  useEffect(() => {
+    if (enabled && adminAutoFetchAllowed({ loaded, hasMore })) loadMore();
+    // loadMore is a new closure each render; the page count and hasMore drive this.
+  }, [enabled, loaded, hasMore]);
+  return list;
+}
+
 export function useStaffDetail(scope: WarehouseScope, staffId: string | undefined, nameOf: WarehouseNameOf, enabled: boolean) {
   const on = enabled && staffId !== undefined;
   const query = useAdminQuery(
@@ -92,6 +133,8 @@ export function useStaffDetail(scope: WarehouseScope, staffId: string | undefine
   const member = useMemo(() => (query.data === undefined ? undefined : toStaffMember(query.data, nameOf)), [query.data, nameOf]);
   return {
     member,
+    /** The detail read itself: carries the BR-252 details the list rows do not. */
+    detailDto: query.data,
     isLoading: on && query.isPending,
     error: query.error,
     refresh: () => {
@@ -223,8 +266,10 @@ export function useMarkAttendanceMutation() {
 export const ROLES_MODULE = 'roleDefinitions';
 
 /** GET /roles (role.definition.view). Role definitions are not warehouse rows, so the key is unscoped. */
+const ROLES_LIST_KEY = adminKeys.scoped(ROLES_MODULE, undefined, { resource: 'list' });
+
 export function useRoleDefinitions(enabled: boolean) {
-  const query = useAdminQuery(adminKeys.scoped(ROLES_MODULE, undefined, { resource: 'list' }), (signal) => listRoles(signal), { enabled });
+  const query = useAdminQuery(ROLES_LIST_KEY, (signal) => listRoles(signal), { enabled });
   return {
     roles: query.data?.items ?? [],
     isLoading: enabled && query.isPending,
@@ -233,6 +278,40 @@ export function useRoleDefinitions(enabled: boolean) {
       void query.refetch();
     },
   };
+}
+
+/**
+ * BR-265: save a role's grant draft (PUT /roles/{code}/permissions) or reset
+ * it to its defaults (DELETE /roles/{code}/permissions/overrides).
+ *
+ * On success the role the server answers with replaces the cached one at once
+ * (withRole), then every role query is refetched BEFORE the mutation settles
+ * (onSuccess returns the invalidation). The screen leaves its saving state
+ * showing the server's stored grants, never an optimistic copy of the draft,
+ * and still does when that refetch fails.
+ *
+ * On failure the roles are refetched too (not awaited): a 409 ROLE_LOCKED or a
+ * 404 means the cached `editable` flag or the role itself is out of date, so
+ * the screen falls back to its read-only state from the server's answer.
+ */
+export function useRoleGrantMutations() {
+  const queryClient = useQueryClient();
+  const refetchRoles = () => queryClient.invalidateQueries({ queryKey: adminKeys.module(ROLES_MODULE) });
+  const applySaved = (role: RoleDefinitionDto) => {
+    queryClient.setQueryData<RoleListDto>(ROLES_LIST_KEY, (list) => withRole(list, role));
+    return refetchRoles();
+  };
+  const save = useMutation({
+    mutationFn: ({ code, body }: { code: string; body: UpdateRolePermissionsBody }) => updateRolePermissions(code, body),
+    onSuccess: applySaved,
+    onError: () => void refetchRoles(),
+  });
+  const reset = useMutation({
+    mutationFn: (code: string) => resetRoleOverrides(code),
+    onSuccess: applySaved,
+    onError: () => void refetchRoles(),
+  });
+  return { save, reset };
 }
 
 /**
@@ -247,7 +326,7 @@ export function useCreateAccountMutation() {
       if (request.kind === 'subAdmin') return (await createSubAdmin(request.body)).adminCode;
       return (await createStaff(request.body)).staffCode;
     },
-    invalidates: STAFF_WRITE_INVALIDATES,
+    invalidates: ACCOUNT_CREATE_INVALIDATES,
   });
 }
 

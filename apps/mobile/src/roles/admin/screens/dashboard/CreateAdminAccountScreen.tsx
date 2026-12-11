@@ -23,18 +23,32 @@ import {
 } from '../../theme';
 import { ApiError } from '../../../../shell/api/client';
 import {
-  ADMIN_MOBILE_PATTERN,
   createAdminAccount,
   disableAdminAccount,
-  type AdminAccountRole,
+  setFarmerAdminZones,
   type AdminAccountStatusDto,
+  type FarmerAdminZonesDto,
 } from '../../api/adminAccounts';
 import { adminErrorKey } from '../../api/errors';
 import { useAdminMutation } from '../../api/hooks';
+import { ADMIN_ACCOUNTS_MODULE, adminKeys } from '../../api/queryKeys';
 import { createSubAdmin } from '../../api/subAdmins';
+import { useAdminZones } from '../../api/zonesHooks';
 import { t, type TranslationKey } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { useWarehouseOptions } from '../warehouse/shared/useWarehouseOptions';
+import { ADMIN_ACCOUNT_CODES, editZonesAllowed } from './admin-accounts/adminAccountsModel';
+import {
+  buildCreateRequest,
+  defaultRoleKey,
+  disableOffer,
+  nationalDigits,
+  roleLabelKey,
+  roleOptions as buildRoleOptions,
+  zoneEditPlan,
+  zonePickerRows,
+  type CreateRequest,
+} from './admin-accounts/createAdminModel';
 
 // ─── Design Tokens ────────────────────────────────────────────────────────────
 export const ADMIN_PALETTE = {
@@ -167,49 +181,49 @@ export interface AdminAccountData {
   role: AdminRoleType;
   warehouse?: string | undefined;
   status?: ('ACTIVE' | 'PENDING' | 'DISABLED') | undefined;
+  /** Every role code the account holds (GET /admin/accounts `roles`). */
+  roleCodes?: string[] | undefined;
+  /** A Farmer Admin's bound zone ids (GET /admin/accounts `zones`), for the BR-113 zone editor. */
+  zoneIds?: string[] | undefined;
 }
 
 export interface CreateAdminAccountScreenProps {
   initialData?: AdminAccountData | null | undefined;
   /**
    * The signed-in admin's permission check (/auth/me codes). Fail closed: with
-   * none, every role and the disable action are unavailable. Which roles may be
+   * none, every role and every write is unavailable. Which roles may be
    * created is decided by the `admin.*.create` codes, never by a role name here.
    */
   can?: Can | undefined;
+  /**
+   * BR-110: whether the signed-in admin may disable THIS account, computed by
+   * the caller with adminAccountsModel.disableDecision (it needs the actor's id,
+   * roles and GET /roles, which this screen does not load). Undefined hides the
+   * action (fail closed).
+   */
+  canDisableTarget?: boolean | undefined;
   onBack?: (() => void) | undefined;
-  /** Fires only after the server accepted a create (201). Never on a failed or unsent call. */
+  /**
+   * Fires only after the server accepted the write: a create (201) or a Farmer
+   * Admin zone change (200). Never on a failed or unsent call.
+   */
   onSuccess?: ((account: AdminAccountData) => void) | undefined;
   onViewDirectory?: (() => void) | undefined;
 }
 
-/** The create permission for each role button (docs/rbac.json; the server checks the same code). */
-const ROLE_CREATE_CODE: Record<'SA' | 'TA' | 'FA' | 'SW', string> = {
-  SA: 'admin.super_admin.create',
-  TA: 'admin.tohfa_admin.create',
-  FA: 'admin.farmer_admin.create',
-  SW: 'admin.sub_wh_admin.create',
-};
-const DISABLE_CODE = 'admin.account.disable';
-const WAREHOUSE_LIST_CODE = 'warehouse.all.view';
-
-/** The role value POST /admin/accounts takes; SW goes through POST /admin/sub-warehouse-admins instead. */
-const ACCOUNT_API_ROLE: Record<'SA' | 'TA' | 'FA', AdminAccountRole> = {
-  SA: 'SUPER_ADMIN',
-  TA: 'TOHFA_ADMIN',
-  FA: 'FARMER_ADMIN',
-};
-
 const DENY_ALL: Can = () => false;
+const WAREHOUSE_LIST_CODE = 'warehouse.all.view';
+/** The dialling prefix drawn beside the mobile field; the number is always sent as +91 E.164. */
 const MOBILE_COUNTRY_CODE = '+91';
-const MOBILE_DIGITS = 10;
 
-interface CreateInput {
-  role: 'SA' | 'TA' | 'SW';
-  fullName: string;
-  mobileE164: string;
-  warehouseId: string | undefined;
-}
+type SendableCreate = Exclude<CreateRequest, { kind: 'invalid' }>;
+
+const INVALID_MESSAGE: Record<Extract<CreateRequest, { kind: 'invalid' }>['reason'], TranslationKey> = {
+  name: 'adminAccount.validation.name',
+  mobile: 'adminAccount.validation.mobile',
+  zone: 'adminAccountCreate.validation.zone',
+  warehouse: 'adminAccount.validation.warehouse',
+};
 
 interface CreatedAccount {
   userId: string;
@@ -218,12 +232,6 @@ interface CreatedAccount {
   role: AdminRoleType;
   mobile: string;
   warehouse: string | undefined;
-}
-
-/** The national number from what was typed or pasted ("+91 98765 43210" and "98765 43210" both work). */
-function nationalDigits(raw: string): string {
-  const digits = raw.replace(/\D/g, '');
-  return digits.length === MOBILE_DIGITS + 2 && digits.startsWith('91') ? digits.slice(2) : digits;
 }
 
 /** A taken mobile / full warehouse (create) and the last Super Admin (disable) are both 409; say which. */
@@ -235,6 +243,7 @@ function conflictAwareErrorKey(error: unknown, conflictKey: TranslationKey): Tra
 export function CreateAdminAccountScreen({
   initialData,
   can = DENY_ALL,
+  canDisableTarget,
   onBack,
   onSuccess,
   onViewDirectory,
@@ -245,27 +254,30 @@ export function CreateAdminAccountScreen({
   const [mobile, setMobile] = useState(initialData?.mobile ?? '');
   const [pickedRole, setPickedRole] = useState<AdminRoleType | null>(null);
   const [warehouseId, setWarehouseId] = useState<string | undefined>(undefined);
+  const [zoneId, setZoneId] = useState<string | undefined>(undefined);
+  const [selectedZoneIds, setSelectedZoneIds] = useState<string[]>(initialData?.zoneIds ?? []);
   const [status, setStatus] = useState<'ACTIVE' | 'PENDING' | 'DISABLED'>(initialData?.status ?? 'ACTIVE');
 
   const [showWarehouseModal, setShowWarehouseModal] = useState(false);
   const [created, setCreated] = useState<CreatedAccount | null>(null);
 
-  // Role availability comes from the caller's permission codes, not from a role name.
-  const roleOptions: { key: AdminRoleType; label: string; allowed: boolean; name: string }[] = [
-    { key: 'SA', label: 'SA', allowed: can(ROLE_CREATE_CODE.SA), name: 'Super Admin' },
-    { key: 'TA', label: 'TA', allowed: can(ROLE_CREATE_CODE.TA), name: 'TOHFA Admin' },
-    { key: 'FA', label: 'FA', allowed: can(ROLE_CREATE_CODE.FA), name: 'Field / Finance Admin' },
-    { key: 'SW', label: 'SW', allowed: can(ROLE_CREATE_CODE.SW), name: 'Sub Warehouse Admin' },
-  ];
+  // Role availability comes from the caller's permission codes, not from a role name (BR-28).
+  const roleOptions = buildRoleOptions(can);
   const allRolesGrantable = roleOptions.every((r) => r.allowed);
-  // Least privilege first: the default is the lowest role this caller may create that the app can send.
-  const defaultRole: AdminRoleType =
-    (['SW', 'TA', 'SA', 'FA'] as const).find((k) => roleOptions.some((r) => r.key === k && r.allowed)) ?? 'SW';
-  const selectedRole: AdminRoleType = isEditing ? (initialData?.role ?? defaultRole) : (pickedRole ?? defaultRole);
-  const roleGrantable = selectedRole === 'MW' ? false : can(ROLE_CREATE_CODE[selectedRole]);
-  // POST /admin/accounts needs exactly one zoneId for a Farmer Admin and no zone list is served, so the
-  // call cannot be built; it is not sent rather than sent to a certain 422.
-  const zoneBlocked = !isEditing && selectedRole === 'FA';
+  const selectedRole: AdminRoleType = isEditing
+    ? (initialData?.role ?? 'SW')
+    : (pickedRole ?? defaultRoleKey(roleOptions) ?? 'SW');
+  const selectedOption = roleOptions.find((o) => o.key === selectedRole)!;
+  const zoneView = can(ADMIN_ACCOUNT_CODES.zoneView);
+  // BR-112 rule 3: a Farmer Admin needs exactly one zone, read from GET /admin/zones (zone.view).
+  const createSendable = !isEditing && selectedOption.allowed && selectedOption.blocked === null;
+
+  // BR-113: the only edit route is PUT /admin/accounts/{id}/zones, for a Farmer Admin target.
+  const zoneEditAllowed = isEditing && editZonesAllowed(can, { roles: initialData?.roleCodes ?? [] });
+  const zonePickerWanted = isEditing ? zoneEditAllowed : selectedRole === 'FA' && selectedOption.allowed;
+  const zones = useAdminZones({ enabled: zonePickerWanted && zoneView });
+  const zoneRows = zonePickerRows(zones.zones ?? [], isEditing ? selectedZoneIds : []);
+  const zoneSaveReady = zoneEditAllowed && zoneView;
 
   // Live sub-warehouses for the SW picker (GET /warehouses, warehouse.all.view). Only fetched when it can be used.
   const warehouses = useWarehouseOptions({
@@ -277,41 +289,29 @@ export function CreateAdminAccountScreen({
     ? initialData?.warehouse
     : subWarehouses.find((o) => o.warehouseId === warehouseId)?.warehouseName;
 
-  const createMutation = useAdminMutation<CreateInput, CreatedAccount>({
-    mutationFn: async (input) => {
-      if (input.role === 'SW') {
-        const res = await createSubAdmin({
-          fullName: input.fullName,
-          mobile: input.mobileE164,
-          warehouseId: input.warehouseId ?? '',
-        });
-        return {
-          userId: res.userId,
-          adminCode: res.adminCode,
-          fullName: res.fullName,
-          role: 'SW',
-          mobile: input.mobileE164,
-          warehouse: undefined,
-        };
+  // Every write refreshes the Staff & Admin Accounts module (directory, detail).
+  const invalidates = [adminKeys.module(ADMIN_ACCOUNTS_MODULE)];
+
+  const createMutation = useAdminMutation<SendableCreate, CreatedAccount>({
+    invalidates,
+    mutationFn: async (req) => {
+      if (req.kind === 'subAdmin') {
+        const res = await createSubAdmin(req.body);
+        return { userId: res.userId, adminCode: res.adminCode, fullName: res.fullName, role: 'SW', mobile: req.body.mobile, warehouse: undefined };
       }
-      const res = await createAdminAccount({
-        role: ACCOUNT_API_ROLE[input.role],
-        fullName: input.fullName,
-        mobile: input.mobileE164,
-      });
-      return {
-        userId: res.userId,
-        adminCode: res.adminCode,
-        fullName: res.fullName,
-        role: input.role,
-        mobile: input.mobileE164,
-        warehouse: undefined,
-      };
+      const res = await createAdminAccount(req.body);
+      return { userId: res.userId, adminCode: res.adminCode, fullName: res.fullName, role: selectedRole, mobile: req.body.mobile, warehouse: undefined };
     },
   });
 
   const disableMutation = useAdminMutation<string, AdminAccountStatusDto>({
+    invalidates,
     mutationFn: (id) => disableAdminAccount(id),
+  });
+
+  const zonesMutation = useAdminMutation<{ id: string; zoneIds: string[] }, FarmerAdminZonesDto>({
+    invalidates,
+    mutationFn: ({ id, zoneIds }) => setFarmerAdminZones(id, zoneIds),
   });
 
   const handleRoleSelect = (roleKey: AdminRoleType, allowed: boolean) => {
@@ -323,33 +323,62 @@ export function CreateAdminAccountScreen({
     createMutation.reset();
     setPickedRole(roleKey);
     if (roleKey !== 'SW') setWarehouseId(undefined);
+    if (roleKey !== 'FA') setZoneId(undefined);
+  };
+
+  const toggleZone = (id: string) => {
+    if (isEditing) {
+      zonesMutation.reset();
+      setSelectedZoneIds((prev) => (prev.includes(id) ? prev.filter((z) => z !== id) : [...prev, id]));
+    } else {
+      setZoneId(id);
+    }
+  };
+
+  const handleSaveZones = () => {
+    const id = initialData?.id;
+    if (!zoneSaveReady || zonesMutation.isPending || id === undefined) return;
+    const plan = zoneEditPlan(initialData?.zoneIds ?? [], selectedZoneIds);
+    if (plan === 'empty') {
+      Alert.alert(t('adminAccount.validation.title'), t('adminAccountCreate.validation.zonesEmpty'));
+      return;
+    }
+    if (plan === 'unchanged') {
+      Alert.alert(t('adminAccountCreate.zones.unchangedTitle'), t('adminAccountCreate.zones.unchangedBody'));
+      return;
+    }
+    zonesMutation.mutate(
+      { id, zoneIds: plan.zoneIds },
+      {
+        // Only a real 200: the zones reported are the server's.
+        onSuccess: (res) => {
+          Alert.alert(
+            t('adminAccountCreate.zones.doneTitle'),
+            t('adminAccountCreate.zones.doneBody', { name: fullName, count: String(res.zoneIds.length) }),
+          );
+          if (initialData) onSuccess?.({ ...initialData, zoneIds: res.zoneIds });
+          onBack?.();
+        },
+      },
+    );
   };
 
   const handleSave = () => {
-    // Editing has no server route (no update endpoint exists), so there is nothing to save: the
-    // button is disabled and this is never reached; it must never report an update that was not sent.
-    if (isEditing || zoneBlocked || !roleGrantable || createMutation.isPending) return;
-    if (!fullName.trim()) {
-      Alert.alert(t('adminAccount.validation.title'), t('adminAccount.validation.name'));
+    if (isEditing) {
+      handleSaveZones();
       return;
     }
-    const digits = nationalDigits(mobile);
-    const mobileE164 = `${MOBILE_COUNTRY_CODE}${digits}`;
-    if (digits.length !== MOBILE_DIGITS || !ADMIN_MOBILE_PATTERN.test(mobileE164)) {
-      Alert.alert(t('adminAccount.validation.title'), t('adminAccount.validation.mobile'));
+    if (!createSendable || createMutation.isPending) return;
+    const req = buildCreateRequest({ role: selectedRole, fullName, mobile, zoneId, warehouseId });
+    if (req.kind === 'invalid') {
+      Alert.alert(t('adminAccount.validation.title'), t(INVALID_MESSAGE[req.reason]));
       return;
     }
-    if (selectedRole === 'SW' && warehouseId === undefined) {
-      Alert.alert(t('adminAccount.validation.title'), t('adminAccount.validation.warehouse'));
-      return;
-    }
-    if (selectedRole !== 'SA' && selectedRole !== 'TA' && selectedRole !== 'SW') return;
     const sentWarehouse = warehouseName;
-    createMutation.mutate(
-      { role: selectedRole, fullName: fullName.trim(), mobileE164, warehouseId },
+    createMutation.mutate(req, {
       // Only a real 201 gets here: the credentials modal is the success state.
-      { onSuccess: (res) => setCreated({ ...res, warehouse: sentWarehouse }) },
-    );
+      onSuccess: (res) => setCreated({ ...res, warehouse: sentWarehouse }),
+    });
   };
 
   const handleFinishCreate = () => {
@@ -367,10 +396,10 @@ export function CreateAdminAccountScreen({
     onBack?.();
   };
 
-  const canDisable = can(DISABLE_CODE);
-  const handleToggleDisable = () => {
-    // Only DISABLE exists on the server; there is no re-enable route.
-    if (status === 'DISABLED' || !canDisable || disableMutation.isPending) return;
+  const disable = disableOffer({ can, canDisableTarget, status });
+  const handleDisable = () => {
+    // Only DISABLE exists on the server; there is no re-enable route (BR-110).
+    if (disable !== 'offer' || disableMutation.isPending) return;
     const id = initialData?.id;
     if (id === undefined) return;
     Alert.alert(
@@ -395,9 +424,59 @@ export function CreateAdminAccountScreen({
     );
   };
 
-  const isDisabledAccount = status === 'DISABLED';
-  const primaryDisabled = isEditing || zoneBlocked || !roleGrantable || createMutation.isPending;
-  const disableUnavailable = isDisabledAccount || !canDisable || disableMutation.isPending;
+  const savePending = isEditing ? zonesMutation.isPending : createMutation.isPending;
+  const primaryDisabled = isEditing ? !zoneSaveReady || savePending : !createSendable || savePending;
+  const saveError = isEditing ? zonesMutation.error : createMutation.error;
+
+  const zoneSection = (() => {
+    if (!zonePickerWanted) return null;
+    if (!zoneView) {
+      return (
+        <Text style={styles.noteText}>
+          {t(isEditing ? 'adminAccountCreate.zones.editNoPermission' : 'adminAccountCreate.zones.noPermission')}
+        </Text>
+      );
+    }
+    const isSelected = (id: string) => (isEditing ? selectedZoneIds.includes(id) : zoneId === id);
+    return (
+      <View style={styles.fieldGroup}>
+        <Text style={styles.fieldLabel}>
+          {t(isEditing ? 'adminAccountCreate.field.zonesEdit' : 'adminAccountCreate.field.zone')}
+        </Text>
+        <Text style={styles.roleHelperCaption}>
+          {t(isEditing ? 'adminAccountCreate.zones.editHint' : 'adminAccountCreate.zones.hint')}
+        </Text>
+        {zones.isLoading ? (
+          <Text style={styles.noteText}>{t('adminAccountCreate.zones.loading')}</Text>
+        ) : zones.error !== null && zones.error !== undefined ? (
+          <Text style={styles.errorText}>{t(adminErrorKey(zones.error))}</Text>
+        ) : zoneRows.length === 0 ? (
+          <Text style={styles.noteText}>{t('adminAccountCreate.zones.empty')}</Text>
+        ) : (
+          <View style={styles.zoneList}>
+            {zoneRows.map((z) => {
+              const selected = isSelected(z.id);
+              return (
+                <TouchableOpacity
+                  key={z.id}
+                  style={[styles.zoneRow, selected && styles.zoneRowSelected]}
+                  onPress={() => toggleZone(z.id)}
+                  activeOpacity={0.7}
+                  accessibilityRole={isEditing ? 'checkbox' : 'radio'}
+                  accessibilityState={{ checked: selected }}
+                >
+                  <Text style={[styles.zoneRowText, selected && styles.zoneRowTextSelected]}>
+                    {z.isActive ? z.name : t('adminAccountCreate.zones.inactive', { name: z.name })}
+                  </Text>
+                  <Text style={styles.zoneRowCode}>{z.code}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
+      </View>
+    );
+  })();
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -411,17 +490,17 @@ export function CreateAdminAccountScreen({
           activeOpacity={0.75}
           hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
           accessibilityRole="button"
-          accessibilityLabel="Back"
+          accessibilityLabel={t('adminAccountCreate.back')}
         >
           <AdminBackChevronIcon color={adminColors.onBrand} size={20} />
         </TouchableOpacity>
 
         <View style={styles.headerTitleCol}>
           <Text style={styles.screenTitle} numberOfLines={1}>
-            {isEditing ? 'Manage Admin Account' : 'Create Admin Account'}
+            {t(isEditing ? 'adminAccountCreate.title.edit' : 'adminAccountCreate.title.create')}
           </Text>
           <Text style={styles.screenSubtitle} numberOfLines={1}>
-            Role-based provisioning & hierarchy
+            {t('adminAccountCreate.subtitle')}
           </Text>
         </View>
 
@@ -432,7 +511,7 @@ export function CreateAdminAccountScreen({
             activeOpacity={0.8}
             accessibilityRole="button"
           >
-            <Text style={styles.directoryBtnText}>All Admins</Text>
+            <Text style={styles.directoryBtnText}>{t('adminAccountCreate.directory')}</Text>
           </TouchableOpacity>
         ) : null}
       </View>
@@ -443,34 +522,28 @@ export function CreateAdminAccountScreen({
         showsVerticalScrollIndicator={false}
         keyboardShouldPersistTaps="handled"
       >
-        {/* Hierarchy Rule Card */}
-        <View style={styles.ruleCard}>
-          <Text style={styles.ruleCardTitle}>Who can create whom</Text>
-
-          <View style={styles.ruleItemRow}>
-            <View style={styles.ruleBadge}>
-              <Text style={styles.ruleBadgeText}>1</Text>
-            </View>
-            <Text style={styles.ruleItemText}>
-              <Text style={styles.ruleItemBold}>Super Admin</Text> creates SA, TA, FA, and SW
-            </Text>
+        {/* Hierarchy Rule Card (BR-28) */}
+        {!isEditing ? (
+          <View style={styles.ruleCard}>
+            <Text style={styles.ruleCardTitle}>{t('adminAccountCreate.rules.title')}</Text>
+            {(['adminAccountCreate.rules.super', 'adminAccountCreate.rules.tohfa', 'adminAccountCreate.rules.main'] as const).map(
+              (key, index) => (
+                <View key={key} style={styles.ruleItemRow}>
+                  <View style={styles.ruleBadge}>
+                    <Text style={styles.ruleBadgeText}>{String(index + 1)}</Text>
+                  </View>
+                  <Text style={styles.ruleItemText}>{t(key)}</Text>
+                </View>
+              ),
+            )}
           </View>
-
-          <View style={styles.ruleItemRow}>
-            <View style={styles.ruleBadge}>
-              <Text style={styles.ruleBadgeText}>2</Text>
-            </View>
-            <Text style={styles.ruleItemText}>
-              <Text style={styles.ruleItemBold}>TOHFA Admin</Text> creates FA and SW
-            </Text>
-          </View>
-        </View>
+        ) : null}
 
         {/* Form Card */}
         <View style={styles.formCard}>
           {/* Full name */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Full name</Text>
+            <Text style={styles.fieldLabel}>{t('adminAccountCreate.field.name')}</Text>
             <View style={styles.inputContainer}>
               <View style={styles.inputIcon}>
                 <UserIcon />
@@ -479,7 +552,7 @@ export function CreateAdminAccountScreen({
                 style={styles.input}
                 value={fullName}
                 onChangeText={setFullName}
-                placeholder="e.g. Anitha Raghavan"
+                placeholder={t('adminAccountCreate.field.namePlaceholder')}
                 placeholderTextColor={adminColors.placeholder}
                 autoCapitalize="words"
                 editable={!isEditing}
@@ -489,17 +562,17 @@ export function CreateAdminAccountScreen({
 
           {/* Mobile number */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Mobile number</Text>
+            <Text style={styles.fieldLabel}>{t('adminAccountCreate.field.mobile')}</Text>
             <View style={styles.inputContainer}>
               <View style={styles.inputIcon}>
                 <PhoneIcon />
               </View>
-              <Text style={styles.countryCodePrefix}>+91</Text>
+              <Text style={styles.countryCodePrefix}>{MOBILE_COUNTRY_CODE}</Text>
               <TextInput
                 style={[styles.input, { paddingLeft: 4 }]}
                 value={mobile}
                 onChangeText={setMobile}
-                placeholder="98765 43210"
+                placeholder={t(isEditing ? 'adminAccountCreate.field.mobileHidden' : 'adminAccountCreate.field.mobilePlaceholder')}
                 placeholderTextColor={adminColors.placeholder}
                 keyboardType="phone-pad"
                 maxLength={14}
@@ -510,11 +583,11 @@ export function CreateAdminAccountScreen({
 
           {/* Assign role */}
           <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Assign role</Text>
+            <Text style={styles.fieldLabel}>{t('adminAccountCreate.field.role')}</Text>
             <View style={styles.roleSegmentRow}>
-              {roleOptions.map((role) => {
+              {(isEditing ? roleOptions.filter((r) => r.key === selectedRole) : roleOptions).map((role) => {
                 const isSelected = selectedRole === role.key;
-                const isAllowed = role.allowed;
+                const isAllowed = !isEditing && role.allowed;
 
                 return (
                   <TouchableOpacity
@@ -522,7 +595,7 @@ export function CreateAdminAccountScreen({
                     style={[
                       styles.roleSegmentBtn,
                       isSelected && styles.roleSegmentBtnActive,
-                      !isAllowed && styles.roleSegmentBtnDisabled,
+                      !isAllowed && !isSelected && styles.roleSegmentBtnDisabled,
                     ]}
                     onPress={() => handleRoleSelect(role.key, isAllowed)}
                     activeOpacity={0.8}
@@ -533,60 +606,56 @@ export function CreateAdminAccountScreen({
                       style={[
                         styles.roleSegmentText,
                         isSelected && styles.roleSegmentTextActive,
-                        !isAllowed && styles.roleSegmentTextDisabled,
+                        !isAllowed && !isSelected && styles.roleSegmentTextDisabled,
                       ]}
                     >
-                      {role.label}
+                      {t(role.labelKey)}
                     </Text>
                   </TouchableOpacity>
                 );
               })}
             </View>
 
-            {/* Helper Caption */}
-            <Text style={styles.roleHelperCaption}>
-              {!allRolesGrantable
-                ? t('adminAccount.roleHelper.restricted')
-                : 'As Super Admin, you can provision Super Admin (SA), Tohfa Admin (TA), Field Admin (FA), and Sub Warehouse (SW).'}
-            </Text>
+            {!isEditing ? (
+              <Text style={styles.roleHelperCaption}>
+                {t(allRolesGrantable ? 'adminAccountCreate.roleHelper.all' : 'adminAccount.roleHelper.restricted')}
+              </Text>
+            ) : null}
+            {!isEditing && selectedRole === 'MW' ? (
+              <Text style={styles.noteText}>{t('adminAccountCreate.mw.note')}</Text>
+            ) : null}
           </View>
 
-          {/* Assigned warehouse (if SW) */}
-          <View style={styles.fieldGroup}>
-            <Text style={styles.fieldLabel}>Assigned warehouse (if SW)</Text>
-            <TouchableOpacity
-              style={[
-                styles.selectInputContainer,
-                (selectedRole !== 'SW' || isEditing) && styles.selectInputDisabled,
-              ]}
-              onPress={() => {
-                if (selectedRole === 'SW' && !isEditing) {
-                  setShowWarehouseModal(true);
-                }
-              }}
-              activeOpacity={selectedRole === 'SW' && !isEditing ? 0.7 : 1}
-            >
-              <Text
-                style={[
-                  styles.selectInputText,
-                  (selectedRole !== 'SW' || isEditing) && styles.selectInputTextDisabled,
-                ]}
-                numberOfLines={1}
+          {/* Assigned sub-warehouse (SW only; BR-81) */}
+          {selectedRole === 'SW' && (!isEditing || warehouseName !== undefined) ? (
+            <View style={styles.fieldGroup}>
+              <Text style={styles.fieldLabel}>{t('adminAccountCreate.field.warehouse')}</Text>
+              <TouchableOpacity
+                style={[styles.selectInputContainer, isEditing && styles.selectInputDisabled]}
+                onPress={() => {
+                  if (!isEditing) setShowWarehouseModal(true);
+                }}
+                activeOpacity={isEditing ? 1 : 0.7}
               >
-                {selectedRole === 'SW'
-                  ? (warehouseName ?? t('adminAccount.warehouse.placeholder'))
-                  : 'Not applicable for ' + selectedRole}
-              </Text>
-              <ChevronDownIcon color={selectedRole === 'SW' ? adminColors.muted : adminColors.placeholder} />
-            </TouchableOpacity>
-          </View>
+                <Text style={[styles.selectInputText, isEditing && styles.selectInputTextDisabled]} numberOfLines={1}>
+                  {warehouseName ?? t('adminAccount.warehouse.placeholder')}
+                </Text>
+                <ChevronDownIcon color={isEditing ? adminColors.placeholder : adminColors.muted} />
+              </TouchableOpacity>
+            </View>
+          ) : null}
+
+          {/* Zone(s): one at create for a Farmer Admin (BR-112), the whole set when editing one (BR-113) */}
+          {zoneSection}
 
           {/* Info Notice Box */}
           <View style={styles.infoNoticeBox}>
             <View style={styles.infoNoticeIcon}>
               <LockIcon />
             </View>
-            <Text style={styles.infoNoticeText}>{t('adminAccount.create.infoNotice')}</Text>
+            <Text style={styles.infoNoticeText}>
+              {t(isEditing ? 'adminAccountCreate.edit.readOnlyNote' : 'adminAccount.create.infoNotice')}
+            </Text>
           </View>
         </View>
 
@@ -598,50 +667,43 @@ export function CreateAdminAccountScreen({
               disabled={primaryDisabled}
               activeOpacity={0.85}
               accessibilityRole="button"
-              accessibilityState={{ disabled: primaryDisabled, busy: createMutation.isPending }}
+              accessibilityState={{ disabled: primaryDisabled, busy: savePending }}
             >
               <CheckCircleIcon size={19} />
               <Text style={styles.primaryButtonText}>
-                {createMutation.isPending ? t('adminAccount.create.saving') : isEditing ? 'Save Changes' : 'Create Account'}
+                {isEditing
+                  ? t(savePending ? 'adminAccountCreate.action.saving' : 'adminAccountCreate.action.save')
+                  : t(savePending ? 'adminAccount.create.saving' : 'adminAccountCreate.action.create')}
               </Text>
             </TouchableOpacity>
-            {isEditing ? <Text style={styles.noteText}>{t('adminAccount.edit.unavailable')}</Text> : null}
-            {zoneBlocked ? <Text style={styles.noteText}>{t('adminAccount.create.zoneUnavailable')}</Text> : null}
-            {createMutation.error !== null ? (
-              <Text style={styles.errorText}>{t(conflictAwareErrorKey(createMutation.error, 'adminAccount.error.conflict'))}</Text>
+            {isEditing && zoneEditAllowed ? (
+              <Text style={styles.noteText}>{t('adminAccountCreate.edit.zonesOnlyNote')}</Text>
+            ) : null}
+            {saveError !== null ? (
+              <Text style={styles.errorText}>{t(conflictAwareErrorKey(saveError, 'adminAccount.error.conflict'))}</Text>
             ) : null}
 
-            {isEditing && (
+            {isEditing && disable === 'offer' ? (
               <TouchableOpacity
-                style={[
-                  styles.disableButton,
-                  isDisabledAccount && styles.enableButton,
-                  disableUnavailable && styles.actionUnavailable,
-                ]}
-                onPress={handleToggleDisable}
-                disabled={disableUnavailable}
+                style={[styles.disableButton, disableMutation.isPending && styles.actionUnavailable]}
+                onPress={handleDisable}
+                disabled={disableMutation.isPending}
                 activeOpacity={0.85}
                 accessibilityRole="button"
-                accessibilityState={{ disabled: disableUnavailable, busy: disableMutation.isPending }}
+                accessibilityState={{ disabled: disableMutation.isPending, busy: disableMutation.isPending }}
               >
-                <BanIcon color={isDisabledAccount ? ADMIN_PALETTE.successText : ADMIN_PALETTE.dangerText} />
-                <Text
-                  style={[
-                    styles.disableButtonText,
-                    isDisabledAccount && styles.enableButtonText,
-                  ]}
-                >
-                  {disableMutation.isPending
-                    ? t('adminAccount.disable.saving')
-                    : isDisabledAccount
-                      ? 'Reactivate This Account'
-                      : 'Disable This Account'}
+                <BanIcon color={ADMIN_PALETTE.dangerText} />
+                <Text style={styles.disableButtonText}>
+                  {t(disableMutation.isPending ? 'adminAccount.disable.saving' : 'adminAccountCreate.action.disable')}
                 </Text>
               </TouchableOpacity>
-            )}
-            {isEditing && isDisabledAccount ? <Text style={styles.noteText}>{t('adminAccount.reactivate.unavailable')}</Text> : null}
-            {isEditing && !isDisabledAccount && !canDisable ? (
-              <Text style={styles.noteText}>{t('adminAccount.disable.noPermission')}</Text>
+            ) : null}
+            {/* BR-110: there is no re-enable route, so a disabled account gets a note, never an action. */}
+            {isEditing && disable === 'alreadyDisabled' ? (
+              <Text style={styles.noteText}>{t('adminAccount.reactivate.unavailable')}</Text>
+            ) : null}
+            {isEditing && disable === 'notAllowed' ? (
+              <Text style={styles.noteText}>{t('adminAccountCreate.disable.notAllowed')}</Text>
             ) : null}
             {disableMutation.error !== null ? (
               <Text style={styles.errorText}>{t(conflictAwareErrorKey(disableMutation.error, 'adminAccount.error.lastSuperAdmin'))}</Text>
@@ -659,8 +721,8 @@ export function CreateAdminAccountScreen({
       >
         <View style={styles.modalBackdrop}>
           <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Select Assigned Warehouse</Text>
-            <Text style={styles.modalSubtitle}>Choose the regional hub or sub-warehouse for this admin</Text>
+            <Text style={styles.modalTitle}>{t('adminAccountCreate.warehouseModal.title')}</Text>
+            <Text style={styles.modalSubtitle}>{t('adminAccountCreate.warehouseModal.subtitle')}</Text>
 
             <View style={styles.modalList}>
               {warehouses.isLoading ? (
@@ -701,13 +763,13 @@ export function CreateAdminAccountScreen({
               onPress={() => setShowWarehouseModal(false)}
               activeOpacity={0.7}
             >
-              <Text style={styles.modalCancelBtnText}>Cancel</Text>
+              <Text style={styles.modalCancelBtnText}>{t('adminAccountCreate.warehouseModal.cancel')}</Text>
             </TouchableOpacity>
           </View>
         </View>
       </Modal>
 
-      {/* Created Credentials Modal: opens only from a real 201 */}
+      {/* Created Modal: opens only from a real 201. BR-112: no credential exists, so none is shown. */}
       <Modal
         visible={created !== null}
         transparent
@@ -719,14 +781,17 @@ export function CreateAdminAccountScreen({
             <View style={styles.successIconCircle}>
               <CheckCircleIcon color={adminColors.success.text} size={32} />
             </View>
-            <Text style={styles.modalTitle}>Admin Account Created</Text>
+            <Text style={styles.modalTitle}>{t('adminAccountCreate.created.title')}</Text>
             <Text style={styles.modalSubtitle}>
-              {t('adminAccount.created.subtitle', { name: created?.fullName ?? '', role: created?.role ?? '' })}
+              {t('adminAccount.created.subtitle', {
+                name: created?.fullName ?? '',
+                role: created !== null ? t(roleLabelKey(created.role)) : '',
+              })}
             </Text>
 
             <View style={styles.credsCard}>
               <View style={styles.credRow}>
-                <Text style={styles.credLabel}>Mobile / User ID</Text>
+                <Text style={styles.credLabel}>{t('adminAccountCreate.created.mobile')}</Text>
                 <Text style={styles.credValue}>
                   {MOBILE_COUNTRY_CODE} {nationalDigits(created?.mobile ?? '')}
                 </Text>
@@ -734,21 +799,20 @@ export function CreateAdminAccountScreen({
               <View style={styles.credDivider} />
               <View style={styles.credRow}>
                 <Text style={styles.credLabel}>{t('adminAccount.created.adminCode')}</Text>
-                <Text style={[styles.credValue, { color: ADMIN_PALETTE.primaryOrange, fontWeight: '800' }]}>
-                  {created?.adminCode ?? ''}
-                </Text>
+                <Text style={[styles.credValue, styles.credValueCode]}>{created?.adminCode ?? ''}</Text>
               </View>
             </View>
 
             <Text style={styles.credsNotice}>{t('adminAccount.created.notice')}</Text>
-            <Text style={styles.credsNotice}>{t('adminAccount.created.directoryNote')}</Text>
+            <Text style={styles.credsNotice}>{t('adminAccountCreate.created.activeNote')}</Text>
 
             <TouchableOpacity
               style={styles.modalPrimaryBtn}
               onPress={handleFinishCreate}
               activeOpacity={0.85}
+              accessibilityRole="button"
             >
-              <Text style={styles.modalPrimaryBtnText}>Done & Return</Text>
+              <Text style={styles.modalPrimaryBtnText}>{t('adminAccountCreate.created.done')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -756,6 +820,7 @@ export function CreateAdminAccountScreen({
     </SafeAreaView>
   );
 }
+
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
@@ -907,13 +972,15 @@ const styles = StyleSheet.create({
   },
 
   // Role Segment Row
+  // Wraps: five translated role names do not fit one row.
   roleSegmentRow: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: adminSpacing.xs + 2,
     marginTop: 2,
   },
   roleSegmentBtn: {
-    flex: 1,
+    paddingHorizontal: adminSpacing.sm + 4,
     height: 44,
     borderRadius: adminRadius.md,
     backgroundColor: adminColors.canvas,
@@ -1042,12 +1109,40 @@ const styles = StyleSheet.create({
     ...adminType.rowTitle,
     color: adminColors.danger.text,
   },
-  enableButton: {
-    backgroundColor: adminColors.success.bg,
-    borderColor: adminColors.success.border,
+
+  // Zone picker (BR-112 create: one; BR-113 edit: the whole set)
+  zoneList: {
+    gap: adminSpacing.xs + 2,
   },
-  enableButtonText: {
-    color: adminColors.success.text,
+  zoneRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.sm + 4,
+    borderRadius: adminRadius.md,
+    backgroundColor: adminColors.canvas,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+  },
+  zoneRowSelected: {
+    backgroundColor: adminColors.brandTint,
+    borderColor: adminColors.brand,
+  },
+  zoneRowText: {
+    ...adminType.body,
+    fontWeight: '600',
+    color: adminColors.ink,
+    flex: 1,
+  },
+  zoneRowTextSelected: {
+    color: adminColors.brand,
+    fontWeight: '700',
+  },
+  zoneRowCode: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    marginLeft: adminSpacing.sm,
   },
 
   // Modals
@@ -1150,6 +1245,10 @@ const styles = StyleSheet.create({
     fontSize: 13.5,
     fontWeight: '700',
     color: adminColors.ink,
+  },
+  credValueCode: {
+    color: adminColors.brand,
+    fontWeight: '800',
   },
   credDivider: {
     height: 1,

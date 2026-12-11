@@ -20,6 +20,7 @@
  */
 import type { AttendanceStatusCode } from '../../../api/attendance';
 import type { StaffStatus } from '../../../api/staff';
+import type { AdminAccountData } from '../../dashboard/CreateAdminAccountScreen';
 
 export type {
   PermissionCheck,
@@ -124,7 +125,9 @@ export type StaffRoute =
   | 'AttendanceCorrection'
   | 'Roles'
   | 'AssignAccess'
-  | 'CreateStaffAccount';
+  | 'CreateStaffAccount'
+  /** An admin account row of the merged Staff list: the Admin Accounts module's detail, mounted here. */
+  | 'AdminAccount';
 
 export interface StaffRouteParams {
   /** Staff Detail / Edit: the member tapped (Edit without one is "Add staff"). */
@@ -138,4 +141,6 @@ export interface StaffRouteParams {
   historyStaffName?: string | undefined;
   /** Assign Access opened on a role (a role code from GET /roles). */
   roleCode?: string | undefined;
+  /** Admin Account: the admin row tapped in the merged Staff list. */
+  admin?: AdminAccountData | undefined;
 }

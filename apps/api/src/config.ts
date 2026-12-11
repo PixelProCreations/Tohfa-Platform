@@ -33,6 +33,10 @@ const envSchema = z.object({
   PORT: intFromEnv(1, 65535).default(3000),
 
   DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  // BR-265: how long (ms) an API instance trusts its in-process cache of in-app role grant
+  // overrides before re-checking rbac_override_version. A save on THIS instance applies at once;
+  // other instances follow within this window. 0 checks on every request.
+  RBAC_OVERRIDE_TTL_MS: intFromEnv(0, 60_000).default(5_000),
   // TLS for the Postgres connection: false (default) | true | no-verify.
   // Semantics and the pg `sslmode=require` caveat live in db/poolConfig.ts.
   DATABASE_SSL: z
