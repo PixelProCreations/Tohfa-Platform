@@ -236,6 +236,7 @@ export function EditAnimalScreen({
               promptDate(af('field.purchaseDateTitle'), af('edit.purchaseDatePromptMessage'), 'purchaseDate')
             }
             statusExplainer={af('edit.statusExplainer')}
+            pickerVariant="edit"
           />
         </ScrollView>
 

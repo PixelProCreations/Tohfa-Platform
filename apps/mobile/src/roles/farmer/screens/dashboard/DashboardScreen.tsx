@@ -13,94 +13,65 @@ import {
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
 import {
-  deriveFarmRatingView,
   evalMarketBlock,
   getMyFarmerProfile,
-  getMyFarmRating,
   getSystemConfig,
   listAllMyCertifications,
   type Certification,
   type FarmerProfile,
-  type FarmRating,
 } from '../../api/farmer';
 import { getFarmWeather, type FarmWeather } from '../../api/weather';
-import { getMyListings, type Listing } from '../../api/listings';
+import { getFairPriceCeilings, getMyListings, type Listing } from '../../api/listings';
 import { listNotifications } from '../../api/notifications';
-import { listMyAudits, shortMonthKey, type FarmerAuditSummary } from '../../api/audits';
-import { listAllActiveFarmCrops, type ActiveFarmCropsResult } from '../../api/crops';
+import { formatMoneyAmount, getMyWallet, type Wallet } from '../../api/wallet';
+import type { Money } from '@tohfa/shared-types';
+import { listAllActiveFarmCrops, type ActiveFarmCropsResult, type PlotFarmCrop } from '../../api/crops';
 import { listArticles, listGroups, listTrainings, listVideos } from '../../api/learning';
-import { EmptyState, ErrorState, Icon, ModalSafeArea, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
+import { EmptyState, ErrorState, Icon, ModalSafeArea, ScreenStatusBar, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { getLocale, t, type TranslationKey } from '../../../../i18n/farmer';
 
-import { authPalette as P, colors, spacing, typography } from '../../theme';
+import { authPalette as P, colors, radius, spacing, typography } from '../../theme';
 import { FarmerInitialsAvatar } from '../profile/profileSections/FarmerInitialsAvatar';
 import { getGreetingKey } from '../../utils/greeting';
 import { cropPhotoFor } from '../listings/cropImages';
 import type { CropItem } from '../farm/crops/ProduceCalendarScreen';
 import { toActiveCropData } from './ActiveCropsScreen';
+import { CropThumb } from '../farm/crops/CropThumb';
+import { FlagMilestoneIcon } from '../farm/crops/cropDetail/icons';
 import { FarmerHomeWeatherCard } from './FarmerHomeWeatherCard';
+import { CropMilestonesPickerModal, type CropMilestonesPickerRow } from './CropMilestonesPickerModal';
 import { pricePerKgLabel } from '../listings/listingFormat';
 import {
-  auditCountdown,
   counterOfferAlert,
   cropCardView,
   DASHBOARD_CROP_PREVIEW_LIMIT,
   marketStatusCard,
   selectCropPreview,
-  selectNextAudit,
-  soonestPendingCounterOffers,
+  selectNextHarvest,
+  selectTileCeiling,
   summarizeCertifications,
-  UPCOMING_AUDIT_STATUSES,
-  type AuditCountdown,
+  walletBalance,
   type CertSummary,
   type CropCardView,
+  type NextHarvest,
   type WidgetState,
 } from './dashboardWidgets';
 import { marketCardText } from './marketStatusText';
+import { formatDayMonth, plantingStatusLabel } from './tohfaCalendarText';
 import { useMarketStatus } from './useMarketStatus';
 
-/** Audits fetched for the mini-card: one page, soonest first (BR-03a allows one per quarter). */
 /** SPEC GAP: the dashboard search filters on-device (no API schema); a generic ceiling on the query length. */
 const SEARCH_MAX_LENGTH = 100;
-const UPCOMING_AUDITS_PAGE_SIZE = 100; // LimitParam maximum in docs/openapi.yaml
 
-function auditMiniValue(countdown: AuditCountdown): string {
-  switch (countdown.kind) {
-    case 'none':
-      return t('farmer.dashboard.header.auditNone');
-    case 'inProgress':
-      return t('farmer.audits.status.inProgress');
-    case 'today':
-      return t('farmer.dashboard.header.auditToday');
-    case 'tomorrow':
-      return t('farmer.dashboard.header.auditTomorrow');
-    case 'inDays':
-      return t('farmer.dashboard.header.auditDue', { days: countdown.days });
-    case 'past':
-      return t('farmer.dashboard.header.auditDate', {
-        day: countdown.day,
-        month: t(shortMonthKey(countdown.monthIndex) as TranslationKey),
-      });
-    case 'unknown':
-      return '—';
-  }
-}
-
-function certMiniValue(summary: CertSummary): string {
-  switch (summary.kind) {
-    case 'none':
-      return t('farmer.dashboard.header.certNone');
-    case 'valid':
-      return t('farmer.dashboard.header.certValid');
-    case 'expiring':
-      return t('farmer.dashboard.header.certExpiring');
-    case 'pending':
-      return t('farmer.dashboard.header.certPending');
-    case 'expired':
-      return t('farmer.dashboard.header.certExpired');
-    case 'rejected':
-      return t('farmer.certifications.status.REJECTED');
-  }
+/** Header "Next harvest" tile value: crop name plus a short IST day countdown. */
+function nextHarvestValue(next: NextHarvest | null): string {
+  if (next === null) return '—';
+  const crop = next.entry.crop.cropName;
+  const days = next.daysToHarvest;
+  if (days < 0) return t('farmer.dashboard.header.nextHarvestOverdue', { crop, days: Math.abs(days) });
+  if (days === 0) return t('farmer.dashboard.header.nextHarvestToday', { crop });
+  if (days === 1) return t('farmer.dashboard.header.nextHarvestTomorrow', { crop });
+  return t('farmer.dashboard.header.nextHarvestInDays', { crop, days });
 }
 
 function certGridSubtitle(summary: CertSummary): string {
@@ -128,6 +99,12 @@ function cropCountSubtitle(total: number, totalIsExact: boolean): string {
   return t('farmer.dashboard.menu.cropCount', { count: total });
 }
 
+function milestonesSubtitle(total: number): string {
+  if (total === 0) return t('farmer.dashboard.menu.milestonesSubtitleNone');
+  if (total === 1) return t('farmer.dashboard.menu.milestonesSubtitleOne');
+  return t('farmer.dashboard.menu.milestonesSubtitle', { count: total });
+}
+
 /** Same wording ActiveCropsScreen uses for a crop's harvest status. */
 function cropHarvestText(view: CropCardView): string {
   if (view.daysToHarvest === null) {
@@ -141,6 +118,23 @@ function cropHarvestText(view: CropCardView): string {
     return t('farmer.crops.activeCrops.statusOverdue', { days: Math.abs(view.daysToHarvest) });
   }
   return t('farmer.crops.activeCrops.statusHarvestIn', { days: view.daysToHarvest });
+}
+
+/**
+ * The Crop Milestones picker's plot line. Owner 2026-12-14: a PLANNED crop has not started growing, so
+ * days since planted_on ("6 days") meant nothing there; it shows its planting date instead ("Upper
+ * terrace · Planting 20 Dec"), or the plot alone when none is set. A crop in the ground keeps
+ * "plot · N days", the same text as the home crop card.
+ */
+function pickerPlotLine(view: CropCardView, plantedOn: string | null): string {
+  if (view.status === 'PLANNED') {
+    return plantedOn === null
+      ? view.plotName
+      : t('farmer.dashboard.crops.plotLinePlanting', { plot: view.plotName, date: formatDayMonth(plantedOn) });
+  }
+  return view.daysOld === null
+    ? view.plotName
+    : t('farmer.dashboard.crops.plotLine', { plot: view.plotName, days: view.daysOld });
 }
 
 // Splits a trailing "(...)" suffix off a display name, e.g. seed/demo accounts
@@ -201,17 +195,20 @@ interface DashboardScreenProps {
   onNavigateToProduceCalendar?: () => void;
   /** Same payload ActiveCropsScreen hands CropDetailScreen, which re-fetches the crop by its real id. */
   onNavigateToCropDetail?: (crop: CropItem) => void;
+  /** Crop Milestones tile (owner 2026-12-14): opens this crop's milestones, same payload as onNavigateToCropDetail. */
+  onNavigateToCropMilestones?: (crop: CropItem) => void;
   /** Opens the New Crop form; drives the Active Crops empty state's 'Add crop' action. */
   onNavigateToNewCrop?: () => void;
   onNavigateToCounterOffer?: (listing?: Listing) => void;
   onNavigateToInventory?: () => void;
+  /** Accepted for App.tsx's existing wiring; Home no longer has an audit tile (the Profile audits card does). */
   onNavigateToAudits?: () => void;
 }
 
 export function DashboardScreen({
   onNavigateToListings,
   onNavigateToCreateListing,
-  onNavigateToWallet: _onNavigateToWallet,
+  onNavigateToWallet,
   onNavigateToProfile,
   onNavigateToCertifications,
   onNavigateToNotifications,
@@ -227,12 +224,11 @@ export function DashboardScreen({
   onNavigateToLearningHub,
   onNavigateToProduceCalendar,
   onNavigateToCropDetail,
+  onNavigateToCropMilestones,
   onNavigateToNewCrop,
   onNavigateToInventory,
-  onNavigateToAudits,
 }: DashboardScreenProps): React.JSX.Element {
   const [profile, setProfile] = useState<FarmerProfile | null>(null);
-  const [farmRating, setFarmRating] = useState<FarmRating | null>(null);
   // Listings the server has already marked COUNTER_OFFERED. The list response
   // carries the listing's `activeCounterOffer` inline, so the dashboard alert
   // needs no second round-trip -- same call ListingsScreen makes.
@@ -244,6 +240,8 @@ export function DashboardScreen({
   const [error, setError] = useState<string | null>(null);
   const [showSearch, setShowSearch] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
+  // Crop Milestones tile with several active crops (owner 2026-12-14): the 'Choose a crop' sheet.
+  const [showMilestonesPicker, setShowMilestonesPicker] = useState<boolean>(false);
 
   const searchItems = useMemo(() => [
     {
@@ -415,7 +413,7 @@ export function DashboardScreen({
       keywords: ['wallet', 'payouts', 'money', 'earnings', 'bank', 'balance', 'rupees', 'settlement'],
       action: () => {
         setShowSearch(false);
-        (_onNavigateToWallet ?? onNavigateToProfile)?.();
+        (onNavigateToWallet ?? onNavigateToProfile)?.();
       },
     },
     {
@@ -491,7 +489,7 @@ export function DashboardScreen({
     // getLocale() is listed below as a dependency (even though it's a read, not a prop/state
     // value) so a locale switch invalidates this memo and the t()-derived title/subtitle/
     // category strings above are recomputed in the new language.
-  ], [onNavigateToFarmManagement, onNavigateToCertifications, onNavigateToWeather, onNavigateToListings, onNavigateToCreateListing, onNavigateToNotifications, onNavigateToProfile, onNavigateToLearningHub, _onNavigateToWallet, getLocale()]);
+  ], [onNavigateToFarmManagement, onNavigateToCertifications, onNavigateToWeather, onNavigateToListings, onNavigateToCreateListing, onNavigateToNotifications, onNavigateToProfile, onNavigateToLearningHub, onNavigateToWallet, getLocale()]);
 
   const filteredSearchItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -529,14 +527,14 @@ export function DashboardScreen({
     }
   }, []);
 
-  // The audit card, certification card and Active Crops each load on their
+  // The wallet tile, certification card and Active Crops each load on their
   // own (same reason as weather above): a failing or slow call degrades only
   // its widget, never the dashboard. Pull-to-refresh bumps `widgetReloadKey`
   // to re-run them; the AbortController drops a superseded or unmounted load.
   const [widgetReloadKey, setWidgetReloadKey] = useState<number>(0);
   // BR-296: market open/closed card; its own fetch, poll and flip timer (useMarketStatus).
   const market = useMarketStatus(widgetReloadKey);
-  const [auditState, setAuditState] = useState<WidgetState<FarmerAuditSummary | null>>({ kind: 'loading' });
+  const [walletState, setWalletState] = useState<WidgetState<Wallet>>({ kind: 'loading' });
   const [certState, setCertState] = useState<WidgetState<Certification[]>>({ kind: 'loading' });
   const [cropsState, setCropsState] = useState<WidgetState<ActiveFarmCropsResult>>({ kind: 'loading' });
   const [communityState, setCommunityState] = useState<
@@ -569,17 +567,16 @@ export function DashboardScreen({
     return () => controller.abort();
   }, [widgetReloadKey]);
 
+  // Header "Wallet" tile: GET /wallets/me (BR-36, own wallet only). getMyWallet
+  // takes no signal, so the controller only drops a superseded or unmounted result.
   useEffect(() => {
     const controller = new AbortController();
-    listMyAudits(
-      { status: [...UPCOMING_AUDIT_STATUSES], sort: 'scheduledFor', limit: UPCOMING_AUDITS_PAGE_SIZE },
-      controller.signal,
-    )
+    getMyWallet()
       .then((res) => {
-        if (!controller.signal.aborted) setAuditState({ kind: 'ready', data: selectNextAudit(res.items) });
+        if (!controller.signal.aborted) setWalletState({ kind: 'ready', data: res });
       })
       .catch((err: unknown) => {
-        if (!controller.signal.aborted) setAuditState({ kind: 'error', error: err });
+        if (!controller.signal.aborted) setWalletState({ kind: 'error', error: err });
       });
     return () => controller.abort();
   }, [widgetReloadKey]);
@@ -608,14 +605,38 @@ export function DashboardScreen({
     return () => controller.abort();
   }, [widgetReloadKey]);
 
+  // Header "Next harvest" + "Today's max price" tiles: the GROWING crop harvested
+  // soonest (same crop load as Active Crops), and its BR-07 fair-price ceiling
+  // (GET /fair-prices?cropId=, keyed by crop_master id). Fetched once per crop;
+  // the tile shows "—" until it answers, and a failure stays "—" silently.
+  const nextHarvest = cropsState.kind === 'ready' ? selectNextHarvest(cropsState.data, new Date()) : null;
+  const nextHarvestCropMasterId = nextHarvest?.entry.crop.cropMasterId ?? null;
+  const [ceilingState, setCeilingState] = useState<{ cropMasterId: string; price: Money | null } | null>(null);
+
+  useEffect(() => {
+    if (nextHarvestCropMasterId === null) return;
+    const controller = new AbortController();
+    getFairPriceCeilings(nextHarvestCropMasterId, undefined, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setCeilingState({
+          cropMasterId: nextHarvestCropMasterId,
+          price: selectTileCeiling(res.items, nextHarvestCropMasterId),
+        });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCeilingState({ cropMasterId: nextHarvestCropMasterId, price: null });
+      });
+    return () => controller.abort();
+  }, [nextHarvestCropMasterId, widgetReloadKey]);
+
   const loadData = useCallback(async () => {
     try {
       setError(null);
-      const [profileRes, configRes, counterOfferRes, ratingRes, notifRes] = await Promise.allSettled([
+      const [profileRes, configRes, counterOfferRes, notifRes] = await Promise.allSettled([
         getMyFarmerProfile(),
         getSystemConfig(),
         getMyListings('COUNTER_OFFERED'),
-        getMyFarmRating(),
         listNotifications({ limit: 1 }),
       ]);
 
@@ -642,10 +663,6 @@ export function DashboardScreen({
         setCounterOfferListings(counterOfferRes.value.items);
       } else {
         setCounterOfferListings([]);
-      }
-
-      if (ratingRes.status === 'fulfilled') {
-        setFarmRating(ratingRes.value);
       }
 
       if (notifRes.status === 'fulfilled' && notifRes.value && typeof notifRes.value.unreadCount === 'number') {
@@ -686,6 +703,7 @@ export function DashboardScreen({
   if (loading) {
     return (
       <SafeAreaView style={styles.screen}>
+        <ScreenStatusBar barStyle="light-content" backgroundColor={P.deepGreen} />
         <View style={styles.skeletonContainer}>
           <Skeleton height={28} width="60%" style={styles.skeletonItem} />
           <Skeleton height={18} width="35%" style={styles.skeletonItem} />
@@ -699,6 +717,7 @@ export function DashboardScreen({
   if (error && !profile) {
     return (
       <SafeAreaView style={styles.screen}>
+        <ScreenStatusBar barStyle="light-content" backgroundColor={P.deepGreen} />
         <ErrorState
           error={error}
           onRetry={() => {
@@ -710,7 +729,6 @@ export function DashboardScreen({
     );
   }
 
-  const ratingView = deriveFarmRatingView(farmRating);
   const now = new Date();
 
   // Certification: real list or nothing -- never demo certificates. The card
@@ -722,7 +740,12 @@ export function DashboardScreen({
   const certSummary = certs !== undefined ? summarizeCertifications(certs, warningThreshold) : null;
   const marketBlockState = evalMarketBlock(profile ?? {}, certs);
 
-  const auditValue = auditState.kind === 'ready' ? auditMiniValue(auditCountdown(auditState.data, now)) : '—';
+  const harvestTileValue = nextHarvestValue(nextHarvest);
+  const tileCeiling =
+    ceilingState !== null && ceilingState.cropMasterId === nextHarvestCropMasterId ? ceilingState.price : null;
+  const priceTileValue = tileCeiling !== null ? pricePerKgLabel(tileCeiling) : '—';
+  const balance = walletState.kind === 'ready' ? walletBalance(walletState.data) : null;
+  const walletTileValue = balance !== null ? formatMoneyAmount(balance) : '—';
 
   const cropPreview =
     cropsState.kind === 'ready' ? selectCropPreview(cropsState.data, DASHBOARD_CROP_PREVIEW_LIMIT) : null;
@@ -731,9 +754,50 @@ export function DashboardScreen({
   // actionable; the soonest-expiring one is surfaced. Expiries go through
   // parseServerTime (Postgres text timestamps are NaN to `new Date` on Hermes).
   const nowMs = Date.now();
-  const pendingCounterOffers = soonestPendingCounterOffers(counterOfferListings, nowMs);
   // Null when nothing is respondable: the alert card is then not rendered at all.
   const urgentCounterOffer = counterOfferAlert(counterOfferListings, nowMs);
+
+  // Crop Milestones tile (owner 2026-12-14), built from the same crop load as Active Crops -- no request of
+  // its own. No crop (or not loaded) -> Crop Management; one -> its milestones; several -> the farmer
+  // chooses in a picker listing every active crop in the home crop-card order (in the ground first,
+  // nearest harvest first). Several crops never auto-open one: "it takes me to cabbage directly".
+  const milestonesEntries =
+    cropsState.kind === 'ready' ? selectCropPreview(cropsState.data, cropsState.data.items.length).shown : [];
+  const openMilestonesOf = (entry: PlotFarmCrop): void => {
+    onNavigateToCropMilestones?.(toActiveCropData(entry.crop, entry.plot));
+  };
+  const openCropMilestones = (): void => {
+    const [firstCrop] = milestonesEntries;
+    if (firstCrop === undefined || !onNavigateToCropMilestones) {
+      (onNavigateToCropManagement ?? onNavigateToFarmManagement)?.();
+    } else if (milestonesEntries.length === 1) {
+      openMilestonesOf(firstCrop);
+    } else {
+      setShowMilestonesPicker(true);
+    }
+  };
+  const milestonesPickerRows: CropMilestonesPickerRow[] = milestonesEntries.map((entry) => {
+    const view = cropCardView(entry, now);
+    return {
+      id: view.id,
+      name: view.name,
+      plotLine: pickerPlotLine(view, entry.crop.plantedOn),
+      // Owner 2026-12-14: a planned crop is marked with the farmer app's crop-status wording ("Planned").
+      statusLabel: view.status === 'PLANNED' ? plantingStatusLabel(view.status) : null,
+      // Owner 2026-12-14 follow-up (BR-254: completing the first milestone is what starts a crop GROWING): a
+      // planned crop has no running harvest clock (its expected date is only a default guess), so the picker
+      // says it has not started instead of counting down. Growing crops keep the home card's harvest text.
+      statusText: view.status === 'PLANNED' ? t('farmer.dashboard.crops.plannedNotStarted') : cropHarvestText(view),
+      statusColor: view.status === 'GROWING' ? colors.brandGreen : P.blue700,
+      imageUrl: entry.crop.cropImageUrl,
+      photo: cropPhotoFor(entry.crop.cropIconKey, entry.crop.cropName),
+    };
+  });
+  const pickMilestonesCrop = (cropId: string): void => {
+    setShowMilestonesPicker(false);
+    const picked = milestonesEntries.find((entry) => entry.crop.id === cropId);
+    if (picked !== undefined) openMilestonesOf(picked);
+  };
 
   // BR-296: null while loading, on error, or when open with nothing scheduled.
   const marketModel = marketStatusCard(market.state.kind === 'ready' ? market.state.data : null, market.nowMs);
@@ -741,6 +805,9 @@ export function DashboardScreen({
 
   return (
     <SafeAreaView style={styles.screen}>
+      {/* The status bar strip takes the header's own green, so the top of the screen is one colour (without this the
+          app's default status-bar green showed as a lighter band above the header). */}
+      <ScreenStatusBar barStyle="light-content" backgroundColor={P.deepGreen} />
       <ScrollView
         contentContainerStyle={styles.scrollContent}
         refreshControl={
@@ -801,48 +868,68 @@ export function DashboardScreen({
             </View>
           </View>
 
-          {/* Header Mini Cards */}
+          {/* Header Mini Cards: what matters today -- the next harvest, its BR-07 max price, the wallet. */}
           <View style={styles.headerCardsRow}>
-            <TouchableOpacity
-              style={styles.headerMiniCard}
-              onPress={onNavigateToCertifications}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={t('farmer.dashboard.header.certLabel')}
-            >
-              {/* Real data: GET /v1/farmers/me/certifications, summarized by summarizeCertifications(). */}
-              <View style={styles.miniCardTitleRow}>
-                <Icon name="shield" size={12} color={P.green200} />
-                <Text style={styles.miniCardTitle}> {t('farmer.dashboard.header.certLabel')}</Text>
-              </View>
-              <Text style={styles.miniCardValue}>{certSummary ? certMiniValue(certSummary) : '—'}</Text>
-            </TouchableOpacity>
-            {/* Real data: GET /v1/farmers/me/audits?status=SCHEDULED,IN_PROGRESS -- the next audit's IST countdown. */}
-            <TouchableOpacity
-              style={styles.headerMiniCard}
-              onPress={onNavigateToAudits}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={t('farmer.dashboard.header.auditLabel')}
-            >
-              <View style={styles.miniCardTitleRow}>
-                <Icon name="calendar_today" size={12} color={P.green200} />
-                <Text style={styles.miniCardTitle}> {t('farmer.dashboard.header.auditLabel')}</Text>
-              </View>
-              <Text style={styles.miniCardValue}>{auditValue}</Text>
-            </TouchableOpacity>
-            {/* Real data: GET /v1/farmers/me/rating (BR-06) via getMyFarmRating(). */}
-            <View style={styles.headerMiniCard}>
-              <View style={styles.miniCardTitleRow}>
-                <Icon name="star" size={12} color={P.green200} />
-                <Text style={styles.miniCardTitle}> {t('farmer.dashboard.header.ratingLabel')}</Text>
-              </View>
-              <Text style={styles.miniCardValue}>
-                {ratingView.isRated
-                  ? t('farmer.dashboard.header.ratingValue', { score: ratingView.overallRating as number })
-                  : t('farmer.profile.rating.notRatedShort')}
-              </Text>
-            </View>
+            {[
+              {
+                key: 'harvest',
+                icon: 'eco',
+                label: t('farmer.dashboard.header.nextHarvestLabel'),
+                value: harvestTileValue,
+                onPress: () =>
+                  nextHarvest !== null && onNavigateToCropDetail
+                    ? onNavigateToCropDetail(toActiveCropData(nextHarvest.entry.crop, nextHarvest.entry.plot))
+                    : (onNavigateToActiveCrops ?? onNavigateToProduceCalendar)?.(),
+              },
+              {
+                key: 'price',
+                icon: 'shopping_cart',
+                label: t('farmer.dashboard.header.maxPriceLabel'),
+                value: priceTileValue,
+                onPress: onNavigateToCreateListing,
+              },
+              {
+                key: 'wallet',
+                icon: 'account_balance_wallet',
+                label: t('farmer.dashboard.header.walletLabel'),
+                value: walletTileValue,
+                onPress: onNavigateToWallet,
+              },
+            ].map((tile) => (
+              <TouchableOpacity
+                key={tile.key}
+                style={styles.headerMiniCard}
+                onPress={tile.onPress}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.dashboard.header.tileA11y', {
+                  label: tile.label,
+                  value: tile.value,
+                })}
+              >
+                <View style={styles.miniCardIconWrap}>
+                  <Icon name={tile.icon} size={15} color={P.green100} />
+                </View>
+                <Text
+                  style={styles.miniCardTitle}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.78}
+                >
+                  {tile.label}
+                </Text>
+                <View style={styles.miniCardValueWrap}>
+                  <Text
+                    style={styles.miniCardValue}
+                    numberOfLines={2}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.85}
+                  >
+                    {tile.value}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            ))}
           </View>
         </View>
 
@@ -881,7 +968,7 @@ export function DashboardScreen({
 
           {/* BR-01/BR-02: certificate banner. The blocked state comes from
               evalMarketBlock, which shares summarizeCertifications with the
-              Cert mini-card: a farmer with any verified, unexpired certificate
+              Certifications grid card: a farmer with any verified, unexpired certificate
               is never shown as blocked by other expired/pending ones. */}
           {marketBlockState.isBlocked && marketBlockState.titleKey && marketBlockState.messageKey ? (
             <View style={[styles.alertCard, { backgroundColor: P.palePinkBg }]}>
@@ -973,25 +1060,21 @@ export function DashboardScreen({
               <Text style={styles.gridTitle}>{t('farmer.dashboard.menu.certifications')}</Text>
               <Text style={styles.gridSubtitle}>{certSummary ? certGridSubtitle(certSummary) : '—'}</Text>
             </TouchableOpacity>
-            {/* Badge and subtitle count come from the same real pending-counter-offer
-                list as the alert card above. */}
-            <TouchableOpacity style={styles.gridCard} onPress={onNavigateToListings}>
+            {/* Owner 2026-12-14: replaces the Marketing tile, which opened the same screen as the bottom-bar
+                Market tab. Count is the Active Crops load above. */}
+            <TouchableOpacity
+              style={styles.gridCard}
+              onPress={openCropMilestones}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.dashboard.menu.milestones')}
+              testID="dashboard.cropMilestonesCard"
+            >
               <View style={[styles.gridIconCircle, { backgroundColor: P.palePeachBg }]}>
-                <Icon name="shopping_cart" size={20} color={P.deepOrange600} />
+                <FlagMilestoneIcon size={20} color={P.deepOrange600} />
               </View>
-              {pendingCounterOffers.length > 0 ? (
-                <View style={styles.badgeContainer}>
-                  <Text style={styles.badgeText}>{pendingCounterOffers.length}</Text>
-                </View>
-              ) : null}
-              <Text style={styles.gridTitle}>{t('farmer.dashboard.menu.marketing')}</Text>
-              <Text style={styles.gridSubtitle}>
-                {pendingCounterOffers.length > 0
-                  ? t('farmer.dashboard.menu.marketingSubtitle', {
-                      count: pendingCounterOffers.length,
-                    })
-                  : t('farmer.dashboard.menu.marketingSubtitleNone')}
-              </Text>
+              <Text style={styles.gridTitle}>{t('farmer.dashboard.menu.milestones')}</Text>
+              <Text style={styles.gridSubtitle}>{cropPreview ? milestonesSubtitle(cropPreview.total) : '—'}</Text>
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -1049,7 +1132,14 @@ export function DashboardScreen({
           {/* Active Crops: real GROWING/PLANNED crops across every plot (listAllActiveFarmCrops); the first few here, the rest via "View all". */}
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>{t('farmer.dashboard.crops.title')}</Text>
-            <TouchableOpacity onPress={onNavigateToActiveCrops ?? onNavigateToProduceCalendar} activeOpacity={0.75}>
+            <TouchableOpacity
+              style={styles.viewAllButton}
+              onPress={onNavigateToActiveCrops ?? onNavigateToProduceCalendar}
+              activeOpacity={0.75}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.dashboard.crops.viewAll')}
+            >
               <Text style={styles.viewAllText}>{t('farmer.dashboard.crops.viewAll')} {'>'}</Text>
             </TouchableOpacity>
           </View>
@@ -1108,19 +1198,46 @@ export function DashboardScreen({
                         : (onNavigateToActiveCrops ?? onNavigateToProduceCalendar)?.()
                     }
                   >
-                    {photo !== null ? (
-                      <Image source={photo} style={styles.cropImagePlaceholder} resizeMode="cover" />
-                    ) : (
-                      <View style={styles.cropImagePlaceholder} />
-                    )}
+                    {/* The crop type's own picture (BR-263) sits whole on the neutral tile; a crop without one, or whose
+                        picture failed to load, keeps the stock photo (or the empty tile) it had before. */}
+                    <View style={styles.cropImagePlaceholder}>
+                      <CropThumb
+                        uri={entry.crop.cropImageUrl}
+                        label={view.name}
+                        style={styles.cropPictureContain}
+                        fallback={
+                          photo !== null ? (
+                            <Image source={photo} style={styles.cropImagePlaceholder} resizeMode="cover" />
+                          ) : null
+                        }
+                      />
+                    </View>
+                    {/* Owner 2026-12-14 (BR-254: the first milestone starts a crop Growing): a PLANNED crop has not
+                        started, so it gets the picker's "Planned" pill, its planting date instead of an age, and
+                        the not-started line instead of a harvest countdown. Growing cards are unchanged. */}
                     <View style={styles.cropInfo}>
-                      <Text style={styles.cropName}>{view.name}</Text>
+                      {view.status === 'PLANNED' ? (
+                        <View style={styles.cropNameLine}>
+                          <Text style={[styles.cropName, styles.cropNameBesidePill]}>{view.name}</Text>
+                          <View style={styles.cropStatusPill}>
+                            <Text style={styles.cropStatusPillText} numberOfLines={1}>
+                              {plantingStatusLabel(view.status)}
+                            </Text>
+                          </View>
+                        </View>
+                      ) : (
+                        <Text style={styles.cropName}>{view.name}</Text>
+                      )}
                       <Text style={styles.cropDetail}>
-                        {view.daysOld === null
-                          ? view.plotName
-                          : t('farmer.dashboard.crops.plotLine', { plot: view.plotName, days: view.daysOld })}
+                        {view.status === 'PLANNED'
+                          ? pickerPlotLine(view, entry.crop.plantedOn)
+                          : view.daysOld === null
+                            ? view.plotName
+                            : t('farmer.dashboard.crops.plotLine', { plot: view.plotName, days: view.daysOld })}
                       </Text>
-                      <Text style={[styles.cropHarvest, { color: accent }]}>{cropHarvestText(view)}</Text>
+                      <Text style={[styles.cropHarvest, { color: accent }]}>
+                        {view.status === 'PLANNED' ? t('farmer.dashboard.crops.plannedNotStarted') : cropHarvestText(view)}
+                      </Text>
                       <View style={styles.progressBarBg}>
                         <View
                           style={[styles.progressBarFill, { width: `${view.progressPercent ?? 0}%`, backgroundColor: accent }]}
@@ -1265,9 +1382,20 @@ export function DashboardScreen({
           />
         </ModalSafeArea>
       </Modal>
+
+      <CropMilestonesPickerModal
+        visible={showMilestonesPicker}
+        rows={milestonesPickerRows}
+        onSelect={pickMilestonesCrop}
+        onClose={() => setShowMilestonesPicker(false)}
+      />
     </SafeAreaView>
   );
 }
+
+/** Height of the picture area on a home Active Crops card, and the room kept above and below the cut-out. */
+const CROP_CARD_IMAGE_HEIGHT = 104;
+const CROP_PICTURE_INSET = 8;
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: P.lightSurfaceAlt },
@@ -1366,28 +1494,49 @@ const styles = StyleSheet.create({
   },
   headerCardsRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
+    alignItems: 'stretch',
     gap: 8,
   },
   headerMiniCard: {
     flex: 1,
-    backgroundColor: 'rgba(255,255,255,0.15)',
-    padding: 10,
-    borderRadius: 12,
-  },
-  miniCardTitleRow: {
-    flexDirection: 'row',
+    minHeight: 96,
+    backgroundColor: 'rgba(255,255,255,0.14)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    paddingVertical: 10,
+    paddingHorizontal: 8,
+    borderRadius: 16,
     alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  miniCardIconWrap: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    backgroundColor: 'rgba(255,255,255,0.16)',
+    alignItems: 'center',
+    justifyContent: 'center',
     marginBottom: 4,
   },
   miniCardTitle: {
-    color: P.green200,
-    fontSize: typography.bodySmall,
+    width: '100%',
+    color: P.green100,
+    fontSize: typography.caption,
+    fontWeight: '600',
+    textAlign: 'center',
+  },
+  miniCardValueWrap: {
+    width: '100%',
+    minHeight: 32,
+    justifyContent: 'center',
+    alignItems: 'center',
+    marginTop: 2,
   },
   miniCardValue: {
-    color: 'white',
+    color: colors.white,
     fontSize: typography.body,
-    fontWeight: 'bold',
+    fontWeight: '800',
+    textAlign: 'center',
   },
 
   mainContent: {
@@ -1490,8 +1639,19 @@ const styles = StyleSheet.create({
     fontWeight: 'bold',
     color: P.grey900,
   },
+  viewAllButton: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.pill,
+    borderWidth: 1,
+    borderColor: colors.brandGreen,
+    backgroundColor: P.white,
+  },
   viewAllText: {
-    fontSize: typography.body,
+    fontSize: typography.bodySmall,
     color: colors.brandGreen,
     fontWeight: 'bold',
   },
@@ -1520,9 +1680,14 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   cropImagePlaceholder: {
-    height: 104,
+    height: CROP_CARD_IMAGE_HEIGHT,
     width: '100%',
     backgroundColor: P.twGray100,
+  },
+  // The crop picture is a transparent cut-out: shown whole (contain) with a little room above and below it.
+  cropPictureContain: {
+    height: CROP_CARD_IMAGE_HEIGHT - CROP_PICTURE_INSET * 2,
+    marginVertical: CROP_PICTURE_INSET,
   },
   cropSkeleton: {
     marginRight: 14,
@@ -1541,6 +1706,28 @@ const styles = StyleSheet.create({
     color: P.twGray900,
     marginBottom: 2,
     letterSpacing: -0.2,
+  },
+  // Owner 2026-12-14: a planned card's name line carries the Crop Milestones picker's "Planned" pill.
+  cropNameLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  // flexShrink: a long crop name wraps before it pushes the pill out of the card.
+  cropNameBesidePill: {
+    flexShrink: 1,
+  },
+  // Same pill as CropMilestonesPickerModal's statusPill (planned blue, token spacing and radius).
+  cropStatusPill: {
+    marginLeft: spacing.sm,
+    paddingHorizontal: spacing.sm,
+    paddingVertical: spacing.xs,
+    borderRadius: radius.pill,
+    backgroundColor: P.blue50,
+  },
+  cropStatusPillText: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: P.blue700,
   },
   cropDetail: {
     fontSize: typography.bodySmall,

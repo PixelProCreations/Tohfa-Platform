@@ -1,6 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Modal, ScrollView, Text, TouchableOpacity, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { CropThumb } from '../CropThumb';
+import { CropCategoryChips } from '../CropCategoryChips';
+import { cropCategoryLabel, deriveCropCategories, filterByCropCategory, keepCategorySelection } from '../cropCategories';
 import { PICKER_LIST_MAX_HEIGHT_RATIO, SEED_QUANTITY_UNITS } from './constants';
 import { nt } from './i18n';
 import { styles } from './styles';
@@ -30,6 +33,12 @@ export function PickerModals({ form }: { form: NewCropFormApi }): React.JSX.Elem
   const { height: windowHeight } = useWindowDimensions();
   const listMaxHeight = Math.round(windowHeight * PICKER_LIST_MAX_HEIGHT_RATIO);
   const { state, set } = form;
+  // BR-263 item 10: the category chip row over the crop list. Local to the picker (it is a view
+  // filter, not form data); a category that is no longer in the list falls back to "All".
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
+  const cropCategories = deriveCropCategories(state.cropMasterList);
+  const selectedCategory = keepCategorySelection(cropCategories, categoryFilter);
+  const visibleCrops = filterByCropCategory(state.cropMasterList, selectedCategory);
   return (
     <>
       {/* ── Crop Picker Modal ── */}
@@ -41,26 +50,44 @@ export function PickerModals({ form }: { form: NewCropFormApi }): React.JSX.Elem
         >
           <View style={styles.pickerModalContent}>
             <Text style={styles.pickerTitle}>{nt('picker.selectCrop')}</Text>
+            <CropCategoryChips
+              categories={cropCategories}
+              selected={selectedCategory}
+              onChange={setCategoryFilter}
+              testID="newCrop"
+            />
             <PickerList maxHeight={listMaxHeight}>
-              {state.cropMasterList.map((crop) => (
-                <TouchableOpacity
-                  key={crop.id}
-                  style={[
-                    styles.pickerOption,
-                    state.selectedCropMasterId === crop.id && styles.pickerOptionSelected,
-                  ]}
-                  onPress={() => form.selectCrop(crop)}
-                >
-                  <Text
+              {visibleCrops.map((crop) => {
+                const categoryLabel = cropCategoryLabel(crop);
+                return (
+                  <TouchableOpacity
+                    key={crop.id}
                     style={[
-                      styles.pickerOptionText,
-                      state.selectedCropMasterId === crop.id && styles.pickerOptionTextSelected,
+                      styles.pickerOption,
+                      styles.pickerOptionRow,
+                      state.selectedCropMasterId === crop.id && styles.pickerOptionSelected,
                     ]}
+                    onPress={() => form.selectCrop(crop)}
                   >
-                    {crop.name}
-                  </Text>
-                </TouchableOpacity>
-              ))}
+                    {/* BR-263: the crop type's picture; nothing (today's row) when it has none or it fails to load. */}
+                    <CropThumb uri={crop.imageUrl} label={crop.name} style={styles.pickerThumb} fallback={null} />
+                    <View style={styles.pickerOptionRowText}>
+                      <Text
+                        style={[
+                          styles.pickerOptionText,
+                          state.selectedCropMasterId === crop.id && styles.pickerOptionTextSelected,
+                        ]}
+                      >
+                        {crop.name}
+                      </Text>
+                      {/* BR-263 item 10: the crop's category, a muted second line. */}
+                      {categoryLabel !== null ? (
+                        <Text style={styles.pickerOptionCategory}>{categoryLabel}</Text>
+                      ) : null}
+                    </View>
+                  </TouchableOpacity>
+                );
+              })}
             </PickerList>
           </View>
         </TouchableOpacity>

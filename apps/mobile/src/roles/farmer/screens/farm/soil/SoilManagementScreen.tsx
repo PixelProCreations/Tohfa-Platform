@@ -11,10 +11,12 @@ import {
 } from 'react-native';
 import { ErrorState, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect, Polygon } from 'react-native-svg';
-import { authPalette as P, typography } from '../../../theme';
-import { getFarms, getPlots } from '../../../api/farms';
+import { authPalette as P, spacing, typography } from '../../../theme';
+import { getFarms, getPlots, type Farm } from '../../../api/farms';
 import { listSoilTests, type SoilTestRecord } from '../../../api/soil';
 import { t } from '../../../../../i18n/farmer';
+import { SoilFarmPickerModal } from './SoilFarmPickerModal';
+import { defaultSoilFarmId } from './soilFarmChoice';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -232,6 +234,17 @@ function PlusIcon({ size = 18, color = P.white }: { size?: number; color?: strin
 export interface SoilManagementScreenProps {
   onBack?: (() => void) | undefined;
   /**
+   * The farm to open on, when the route already carries one (e.g. returning
+   * here with Back after the farmer chose a farm). Absent: the primary farm.
+   */
+  farmId?: string | undefined;
+  /**
+   * Told whenever the farmer picks another farm, so the route can keep the
+   * choice in this screen's params and Back from a sub-screen returns to the
+   * same farm instead of the primary one.
+   */
+  onFarmChange?: ((farmId: string) => void) | undefined;
+  /**
    * Every onNavigateToX below is handed the farmer's farmId so the child screen
    * never has to guess it. This screen is the hub of the soil diary and is the
    * one place in the nav graph that resolves a real farmId (via `getFarms()` on
@@ -346,6 +359,8 @@ function formatSinceLastTest(dateStr: string): string {
 
 export function SoilManagementScreen({
   onBack,
+  farmId: initialFarmId,
+  onFarmChange,
   onNavigateToSoilTestRecords,
   onNavigateToSoilHealthTracker,
   onNavigateToSoilTypeClassification,
@@ -368,30 +383,56 @@ export function SoilManagementScreen({
     return () => sub.remove();
   }, [onBack]);
 
+  const [farms, setFarms] = useState<Farm[]>([]);
   const [farmId, setFarmId] = useState('');
+  const [farmPickerVisible, setFarmPickerVisible] = useState(false);
   const [latestTest, setLatestTest] = useState<SoilTestRecord | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  /** Bumped by Retry to re-run the load effect. */
+  /** Bumped by Retry to re-run the load effects. */
   const [reloadKey, setReloadKey] = useState(0);
 
+  // 1. The farmer's farms, and which one the hub shows: the farm already chosen
+  // (this session, or carried in the route params), else the primary farm, else
+  // the first -- never a blind farms[0]; see soilFarmChoice.ts.
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setLoadError(false);
     void (async () => {
       try {
-        const farms = await getFarms();
-        const primaryFarmId = farms[0]?.id ?? '';
+        const list = await getFarms();
         if (cancelled) return;
-        setFarmId(primaryFarmId);
-
-        if (!primaryFarmId) {
+        setFarms(list);
+        setFarmId((current) => defaultSoilFarmId(list, current || initialFarmId));
+        // No farm: nothing more to load. Otherwise effect 2 takes over.
+        if (list.length === 0) setLoading(false);
+      } catch {
+        // Shown as an error with Retry -- distinct from the honest "—" empty state.
+        if (!cancelled) {
+          setLoadError(true);
           setLoading(false);
-          return;
         }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+    // initialFarmId is only the opening preference; the route echoing a choice
+    // back into it must not refetch the farms.
+  }, [reloadKey]);
 
-        const farmPlots = await getPlots(primaryFarmId);
+  // 2. The latest soil test of the chosen farm. Re-runs when the farmer switches
+  // farm; the cleanup drops a slow response for the previous farm.
+  useEffect(() => {
+    if (!farmId) return undefined;
+    let cancelled = false;
+    setLoading(true);
+    setLoadError(false);
+    setLatestTest(null);
+    void (async () => {
+      try {
+        const farmPlots = await getPlots(farmId);
         if (cancelled) return;
 
         if (farmPlots.length > 0) {
@@ -399,7 +440,7 @@ export function SoilManagementScreen({
           // No per-plot catch: a failed fetch must surface as an error, not as
           // the "—" stat cards that read as "never tested".
           const perPlotTests = await Promise.all(
-            farmPlots.map((plot) => listSoilTests(primaryFarmId, plot.id)),
+            farmPlots.map((plot) => listSoilTests(farmId, plot.id)),
           );
           const allTests = perPlotTests.flat().sort((a, b) => (a.testDate < b.testDate ? 1 : -1));
           if (!cancelled && allTests.length > 0) {
@@ -416,7 +457,18 @@ export function SoilManagementScreen({
     return () => {
       cancelled = true;
     };
-  }, [reloadKey]);
+  }, [farmId, reloadKey]);
+
+  const currentFarm = farms.find((f) => f.id === farmId);
+  /** Only a farmer with 2+ farms sees the farm line; with one there is nothing to choose. */
+  const canChooseFarm = farms.length > 1 && !!currentFarm;
+
+  const handleSelectFarm = (nextFarmId: string) => {
+    setFarmPickerVisible(false);
+    if (nextFarmId === farmId) return;
+    setFarmId(nextFarmId);
+    onFarmChange?.(nextFarmId);
+  };
 
   const moduleNavigation: Record<SoilModuleId, (farmId: string) => void> = {
     records: onNavigateToSoilTestRecords,
@@ -465,7 +517,6 @@ export function SoilManagementScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Soil Management</Text>
             <Text style={styles.headerSubtitle}>Tests, health tracking & conservation</Text>
           </View>
@@ -477,6 +528,26 @@ export function SoilManagementScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* ── Current farm (farmers with 2+ farms only) ── Shown even when the
+            soil data failed to load, so the farmer can still switch farm. */}
+        {canChooseFarm ? (
+          <TouchableOpacity
+            testID="soil-farm-change"
+            style={[styles.moduleCard, styles.farmCard]}
+            onPress={() => setFarmPickerVisible(true)}
+            activeOpacity={0.78}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.soil.farm.changeA11y', { name: currentFarm.name })}
+          >
+            <View style={styles.moduleTextGroup}>
+              <Text style={styles.moduleSubtitle}>{t('farmer.soil.farm.label')}</Text>
+              <Text style={styles.moduleTitle}>{currentFarm.name}</Text>
+            </View>
+            <Text style={styles.farmChangeText}>{t('farmer.soil.farm.change')}</Text>
+            <ChevronRightIcon size={18} color={P.twGreen700} />
+          </TouchableOpacity>
+        ) : null}
+
         {loadError ? (
           <ErrorState
             title={t('farmer.soil.loadErrorTitle')}
@@ -555,6 +626,16 @@ export function SoilManagementScreen({
 
         <View style={styles.bottomSpacer} />
       </ScrollView>
+
+      {canChooseFarm ? (
+        <SoilFarmPickerModal
+          visible={farmPickerVisible}
+          farms={farms}
+          selectedId={farmId}
+          onSelect={handleSelectFarm}
+          onClose={() => setFarmPickerVisible(false)}
+        />
+      ) : null}
     </SafeAreaView>
   );
 }
@@ -712,6 +793,16 @@ const styles = StyleSheet.create({
   },
   bottomSpacer: {
     height: 16,
+  },
+  /** The current-farm card reuses moduleCard's look; only the gap below differs. */
+  farmCard: {
+    marginBottom: spacing.lg,
+  },
+  farmChangeText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGreen700,
+    marginRight: spacing.xs,
   },
   uploadBtn: {
     backgroundColor: P.forestGreen,

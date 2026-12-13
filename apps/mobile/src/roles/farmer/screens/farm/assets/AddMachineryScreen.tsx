@@ -21,6 +21,7 @@ import { MACHINERY_RULES, ASSET_NAME_MAX_LENGTH, ASSET_MAKE_MODEL_MAX_LENGTH, AS
 import { ApiError, extractFieldErrors, formatErrorMessage } from '../../../../../shell/api/client';
 import { getFarms } from '../../../api/farms';
 import { createFarmAsset } from '../../../api/farmAssets';
+import { CatalogDropdown } from '../catalogOptions/CatalogDropdown';
 import {
   dateFromCalendarDay,
   toCalendarDateString,
@@ -226,17 +227,29 @@ export function AddMachineryScreen({ onNavigateBack, onSave }: AddMachineryScree
         <Text style={styles.fieldLabel}>
           Name <Text style={styles.required}>*</Text>
         </Text>
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.textInput}
-            value={name}
-            onChangeText={setName}
-            placeholder="e.g. Mini Tractor — Mahindra Jivo"
-            placeholderTextColor={P.twGray400}
-            maxLength={ASSET_NAME_MAX_LENGTH}
-            onBlur={() => validation.onBlur('name')}
-          />
-        </View>
+        <CatalogDropdown
+          kind="MACHINERY"
+          value={name}
+          onChange={setName}
+          title={t('farmer.catalog.choose.machinery')}
+          renderInput={({ value, onChangeText }) => (
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.textInput}
+                value={value}
+                onChangeText={onChangeText}
+                placeholder="e.g. Mini Tractor — Mahindra Jivo"
+                placeholderTextColor={P.twGray400}
+                maxLength={ASSET_NAME_MAX_LENGTH}
+                onBlur={() => validation.onBlur('name')}
+              />
+            </View>
+          )}
+          boxStyle={styles.inputContainer}
+          valueTextStyle={styles.inputText}
+          placeholderTextStyle={styles.placeholderText}
+          testID="machinery-name"
+        />
         {validation.messageFor('name') ?? fieldErrors.name ? (
           <Text style={styles.fieldErrorText}>{validation.messageFor('name') ?? fieldErrors.name}</Text>
         ) : null}
@@ -279,17 +292,29 @@ export function AddMachineryScreen({ onNavigateBack, onSave }: AddMachineryScree
 
         {/* Fuel Type Field */}
         <Text style={styles.fieldLabel}>Fuel type</Text>
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.textInput}
-            value={fuelType}
-            onChangeText={setFuelType}
-            placeholder="e.g. Diesel"
-            placeholderTextColor={P.twGray400}
-            maxLength={ASSET_FUEL_TYPE_MAX_LENGTH}
-            onBlur={() => validation.onBlur('fuelType')}
-          />
-        </View>
+        <CatalogDropdown
+          kind="FUEL_TYPE"
+          value={fuelType}
+          onChange={setFuelType}
+          title={t('farmer.catalog.choose.fuelType')}
+          renderInput={({ value, onChangeText }) => (
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.textInput}
+                value={value}
+                onChangeText={onChangeText}
+                placeholder="e.g. Diesel"
+                placeholderTextColor={P.twGray400}
+                maxLength={ASSET_FUEL_TYPE_MAX_LENGTH}
+                onBlur={() => validation.onBlur('fuelType')}
+              />
+            </View>
+          )}
+          boxStyle={styles.inputContainer}
+          valueTextStyle={styles.inputText}
+          placeholderTextStyle={styles.placeholderText}
+          testID="machinery-fuel-type"
+        />
         {validation.messageFor('fuelType') ?? fieldErrors.fuelType ? (
           <Text style={styles.fieldErrorText}>{validation.messageFor('fuelType') ?? fieldErrors.fuelType}</Text>
         ) : null}

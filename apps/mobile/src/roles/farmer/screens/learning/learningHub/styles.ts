@@ -91,9 +91,13 @@ export const styles = StyleSheet.create({
     padding: SP.xs,
     marginBottom: SP.s18,
   },
+  tabBarRow: {
+    flexGrow: 1,
+  },
   tabItem: {
-    flex: 1,
+    flexGrow: 1,
     paddingVertical: SP.lg,
+    paddingHorizontal: SP.lg,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: RAD.r19,
@@ -533,5 +537,69 @@ export const styles = StyleSheet.create({
     color: P.twGray700,
     lineHeight: LINE.l22,
     marginBottom: SP.s14,
+  },
+
+  // The detail fetch's loading spinner and retry button sit left-aligned under the snippet.
+  blogReaderLoader: {
+    alignSelf: 'flex-start',
+    marginBottom: SP.s14,
+  },
+  blogReaderRetry: {
+    alignSelf: 'flex-start',
+    marginBottom: SP.s14,
+  },
+
+  // BR-269: article photos. The placeholder behind an image while it loads is
+  // the reader's own divider grey, so no new colour is introduced.
+  blogCoverImage: {
+    width: '100%',
+    aspectRatio: 16 / 9,
+    borderRadius: RAD.r12,
+    backgroundColor: P.twGray100,
+    marginBottom: SP.s14,
+  },
+  blogGallery: {
+    marginBottom: SP.s14,
+  },
+  blogGalleryContent: {
+    gap: SP.lg,
+  },
+  blogGalleryPhoto: {
+    width: DIM.galleryPhoto,
+    height: DIM.galleryPhoto,
+    borderRadius: RAD.r10,
+    backgroundColor: P.twGray100,
+  },
+  // The full-size photo viewer: the modal scrim behind it, the reader's own close circle.
+  photoViewerOverlay: {
+    flex: 1,
+    backgroundColor: OVERLAY.scrim,
+    paddingHorizontal: SP.s16,
+    justifyContent: 'center',
+  },
+  photoViewerClose: {
+    alignSelf: 'flex-end',
+    marginBottom: SP.lg,
+  },
+  photoViewerImage: {
+    flex: 1,
+    width: '100%',
+  },
+
+  // BR-270: Communities. Built from the group and article cards' existing tokens;
+  // no new colour or size.
+  communityDescription: {
+    fontSize: typography.bodySmall,
+    color: P.twGray600,
+    lineHeight: LINE.l18,
+    marginBottom: SP.xxs,
+  },
+  groupPartOfLink: {
+    alignSelf: 'flex-start',
+    marginTop: SP.xxs,
+  },
+  communityStateBox: {
+    paddingVertical: SP.s24,
+    alignItems: 'center',
   },
 });

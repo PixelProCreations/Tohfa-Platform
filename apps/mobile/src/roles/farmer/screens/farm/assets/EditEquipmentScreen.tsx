@@ -20,6 +20,7 @@ import { useFieldValidation } from '../../../utils/validation';
 import { EQUIPMENT_RULES, ASSET_NAME_MAX_LENGTH, ASSET_AREA_MAX_CHARS, ASSET_INTERVAL_MAX_DIGITS } from './assetFormRules';
 import { extractFieldErrors, formatErrorMessage } from '../../../../../shell/api/client';
 import { getFarmAsset, updateFarmAsset } from '../../../api/farmAssets';
+import { CatalogDropdown } from '../catalogOptions/CatalogDropdown';
 import {
   dateFromCalendarDay,
   toCalendarDateString,
@@ -314,17 +315,29 @@ export function EditEquipmentScreen({
         <Text style={styles.fieldLabel}>
           Name <Text style={styles.required}>*</Text>
         </Text>
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.textInput}
-            value={name}
-            onChangeText={setName}
-            placeholder="e.g. Drip Irrigation Kit"
-            placeholderTextColor={P.twGray400}
-            maxLength={ASSET_NAME_MAX_LENGTH}
-            onBlur={() => validation.onBlur('name')}
-          />
-        </View>
+        <CatalogDropdown
+          kind="EQUIPMENT"
+          value={name}
+          onChange={setName}
+          title={t('farmer.catalog.choose.equipment')}
+          renderInput={({ value, onChangeText }) => (
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.textInput}
+                value={value}
+                onChangeText={onChangeText}
+                placeholder="e.g. Drip Irrigation Kit"
+                placeholderTextColor={P.twGray400}
+                maxLength={ASSET_NAME_MAX_LENGTH}
+                onBlur={() => validation.onBlur('name')}
+              />
+            </View>
+          )}
+          boxStyle={styles.inputContainer}
+          valueTextStyle={styles.inputText}
+          placeholderTextStyle={styles.placeholderText}
+          testID="equipment-name"
+        />
         {validation.messageFor('name') ?? fieldErrors.name ? (
           <Text style={styles.fieldErrorText}>{validation.messageFor('name') ?? fieldErrors.name}</Text>
         ) : null}

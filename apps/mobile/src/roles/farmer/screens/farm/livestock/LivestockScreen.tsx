@@ -10,13 +10,12 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Circle, Path } from 'react-native-svg';
 import { authPalette as P, colors, typography } from '../../../theme';
-import { t } from '../../../../../i18n/farmer';
+import { getLocale, t } from '../../../../../i18n/farmer';
 import { EmptyState, ErrorState, Skeleton, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
-import {
-  listAnimals,
-  type AnimalResponse,
-  type AnimalSpecies,
-} from '../../../api/livestock';
+import { listAnimals, type AnimalResponse } from '../../../api/livestock';
+import { titleCaseCode } from '../catalogOptions/catalogDropdownModel';
+import { useCatalogOptions } from '../catalogOptions/useCatalogOptions';
+import { ALL_SPECIES, buildSpeciesFilterOptions, speciesFilterLabel } from './speciesFilterModel';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -126,26 +125,6 @@ interface AnimalItem {
   iconType: 'paw' | 'egg';
 }
 
-const SPECIES_OPTIONS = ['All species', 'Cattle', 'Buffalo', 'Goat', 'Poultry', 'Sheep'];
-
-/** `SPECIES_OPTIONS` labels map 1:1 (case aside) onto the real `AnimalSpecies` enum. */
-function speciesLabelToApi(label: string): AnimalSpecies | undefined {
-  switch (label) {
-    case 'Cattle':
-      return 'CATTLE';
-    case 'Buffalo':
-      return 'BUFFALO';
-    case 'Goat':
-      return 'GOAT';
-    case 'Poultry':
-      return 'POULTRY';
-    case 'Sheep':
-      return 'SHEEP';
-    default:
-      return undefined;
-  }
-}
-
 function speciesLabel(species: AnimalResponse['species']): string {
   switch (species) {
     case 'CATTLE':
@@ -158,6 +137,9 @@ function speciesLabel(species: AnimalResponse['species']): string {
       return 'Poultry';
     case 'SHEEP':
       return 'Sheep';
+    default:
+      // An admin-added species (catalog options): its code in Title Case.
+      return titleCaseCode(species);
   }
 }
 
@@ -245,10 +227,20 @@ export function LivestockScreen({
   onNavigateToAnimalDetail,
 }: LivestockScreenProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
-  const [selectedSpecies, setSelectedSpecies] = useState<string>('All species');
+  // The selected filter row's key: ALL_SPECIES or a species code (see speciesFilterModel.ts).
+  const [selectedSpecies, setSelectedSpecies] = useState<string>(ALL_SPECIES);
   const [speciesModalVisible, setSpeciesModalVisible] = useState(false);
 
   const [animals, setAnimals] = useState<AnimalResponse[]>([]);
+  // Every species code any loaded animal has had. Filtering loads only that species' animals, so
+  // without this a species an admin retired would drop out of the list the moment it is picked.
+  const [seenCodes, setSeenCodes] = useState<string[]>([]);
+  const speciesList = useCatalogOptions('LIVESTOCK_SPECIES');
+  const speciesOptions = buildSpeciesFilterOptions({
+    master: speciesList.state === 'ready' ? speciesList.options : null,
+    seenCodes,
+    locale: getLocale(),
+  });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown | null>(null);
 
@@ -256,9 +248,12 @@ export function LivestockScreen({
     setLoading(true);
     setError(null);
     try {
-      const species = speciesLabelToApi(selectedSpecies);
-      const result = await listAnimals(species ? { species } : {});
+      const result = await listAnimals(selectedSpecies === ALL_SPECIES ? {} : { species: selectedSpecies });
       setAnimals(result.items);
+      setSeenCodes((prev) => {
+        const next = result.items.map((a) => a.species).filter((code) => !prev.includes(code));
+        return next.length === 0 ? prev : [...prev, ...new Set(next)];
+      });
     } catch (err: unknown) {
       setError(err);
     } finally {
@@ -355,10 +350,11 @@ export function LivestockScreen({
           <View style={styles.filterSection}>
             <TouchableOpacity
               style={styles.filterPill}
+              testID="livestock-species-filter"
               onPress={() => setSpeciesModalVisible(true)}
               activeOpacity={0.75}
             >
-              <Text style={styles.filterPillText}>{selectedSpecies}</Text>
+              <Text style={styles.filterPillText}>{speciesFilterLabel(speciesOptions, selectedSpecies)}</Text>
               <ChevronDownIcon size={16} color={P.twGray500} />
             </TouchableOpacity>
           </View>
@@ -371,9 +367,9 @@ export function LivestockScreen({
             {filteredAnimals.length === 0 ? (
               <EmptyState
                 variant="compact"
-                iconName={selectedSpecies === 'All species' ? 'inbox' : 'search'}
+                iconName={selectedSpecies === ALL_SPECIES ? 'inbox' : 'search'}
                 title={
-                  selectedSpecies === 'All species'
+                  selectedSpecies === ALL_SPECIES
                     ? t('farmer.livestock.empty.herd')
                     : t('farmer.livestock.empty.noMatch')
                 }
@@ -482,22 +478,23 @@ export function LivestockScreen({
         >
           <View style={[styles.modalContent, { marginTop: insets.top, marginBottom: insets.bottom }]}>
             <Text style={styles.modalTitle}>Select Species</Text>
-            {SPECIES_OPTIONS.map((opt) => (
+            {speciesOptions.map((opt) => (
               <TouchableOpacity
-                key={opt}
+                key={opt.key}
+                testID={`livestock-species-option-${opt.key}`}
                 style={styles.modalOption}
                 onPress={() => {
-                  setSelectedSpecies(opt);
+                  setSelectedSpecies(opt.key);
                   setSpeciesModalVisible(false);
                 }}
               >
                 <Text
                   style={[
                     styles.modalOptionText,
-                    selectedSpecies === opt && styles.modalOptionTextActive,
+                    selectedSpecies === opt.key && styles.modalOptionTextActive,
                   ]}
                 >
-                  {opt}
+                  {opt.label}
                 </Text>
               </TouchableOpacity>
             ))}

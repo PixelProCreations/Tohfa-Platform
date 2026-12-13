@@ -34,6 +34,14 @@ export interface DiarySubActivity {
   cropIds?: string[];
 }
 
+/**
+ * What a diary entry is about. CROP work (land prep, sowing, irrigation, ...)
+ * belongs to one growing crop on one field; FARM work (livestock, farm
+ * maintenance) has no crop and may name a field or cover the whole farm. The
+ * server derives an entry's kind from its category.
+ */
+export type DiaryAppliesTo = 'CROP' | 'FARM';
+
 export interface DiaryCategory {
   key: string;
   name: string;
@@ -41,6 +49,8 @@ export interface DiaryCategory {
   iconKey: string | null;
   sortOrder: number;
   isActive: boolean;
+  /** Missing on an older server: every category was crop work then, so treat it as CROP. */
+  appliesTo?: DiaryAppliesTo;
   subActivities: DiarySubActivity[];
 }
 
@@ -53,6 +63,12 @@ export interface DiaryTaxonomy {
 // ---------------------------------------------------------------------------
 
 export interface DiaryWorkerInput {
+  /**
+   * The registered worker (Workforce roster of this farm) this row is for.
+   * Sent only for a row picked from the roster; a typed row omits the key.
+   * A linked row's hours x wage counts in that worker's payroll (BR-273).
+   */
+  workerId?: string;
   name: string;
   role?: string;
   hoursWorked: number;
@@ -62,6 +78,8 @@ export interface DiaryWorkerInput {
 
 export interface DiaryWorker {
   id: string;
+  /** The linked registered worker, or null for a typed row (BR-273). */
+  workerId: string | null;
   name: string;
   role: string | null;
   hoursWorked: number;
@@ -97,9 +115,14 @@ export interface AttachDiaryPhotoInput {
  * There is deliberately no `farmerId` field: the owner is always the
  * authenticated farmer (BR-40). `plotId`/`farmCropId` are only settable at
  * creation — see UpdateDiaryEntryInput.
+ *
+ * CROP category: `plotId` and `farmCropId` are both sent, as always.
+ * FARM category (livestock, maintenance): `farmCropId` is never sent, and
+ * `plotId` is omitted for whole-farm work. The server derives the scope from
+ * the category.
  */
 export interface CreateDiaryEntryInput {
-  plotId: string;
+  plotId?: string;
   farmCropId?: string;
   categoryKey: string;
   subActivityKey: string;
@@ -107,8 +130,9 @@ export interface CreateDiaryEntryInput {
   activityFields?: Record<string, unknown>;
   notes?: string;
   activityOn?: string;
-  voiceNoteKey?: string;
-  voiceNoteDurationS?: number;
+  activityTime?: string;
+  /** BR-272: upload ID returned by POST /uploads/sign (`DIARY_VOICE_NOTE`). */
+  voiceNoteUploadId?: string;
   workers?: DiaryWorkerInput[];
 }
 
@@ -127,21 +151,30 @@ export interface UpdateDiaryEntryInput {
   activityFields?: Record<string, unknown>;
   notes?: string | null;
   activityOn?: string;
-  voiceNoteKey?: string | null;
-  voiceNoteDurationS?: number | null;
+  activityTime?: string | null;
+  /** BR-272: upload ID to attach/replace, or `null` to clear. */
+  voiceNoteUploadId?: string | null;
   workers?: DiaryWorkerInput[];
 }
 
 /** Fields shared by the list summary and the full entry. */
 export interface DiaryEntrySummary {
   id: string;
-  plotId: string;
-  farmCropId: string;
+  /** Null for a whole-farm FARM entry. */
+  plotId: string | null;
+  /** Null for every FARM entry (livestock, maintenance): it has no crop. */
+  farmCropId: string | null;
+  /** Server-resolved display names; null when the entry has no plot / no crop. */
+  plotName?: string | null;
+  cropName?: string | null;
+  /** Missing on an older server, where every entry was a CROP entry. */
+  appliesTo?: DiaryAppliesTo;
   categoryKey: string;
   subActivityKey: string;
   minutes: number;
   notes: string | null;
   activityOn: string;
+  activityTime?: string | null;
   loggedAt: string;
   /**
    * Integer paise, computed at read time as ROUND(SUM(hours_worked *
@@ -150,13 +183,14 @@ export interface DiaryEntrySummary {
   totalLabourCostPaise: number;
   createdAt: string;
   updatedAt: string | null;
+  voiceNoteDurationS?: number | null;
   workerCount: number;
   photoCount: number;
 }
 
 export interface DiaryEntry extends DiaryEntrySummary {
   activityFields: Record<string, unknown>;
-  voiceNoteKey: string | null;
+  voiceNoteUrl: string | null;
   voiceNoteDurationS: number | null;
   workers: DiaryWorker[];
   photos: DiaryPhoto[];

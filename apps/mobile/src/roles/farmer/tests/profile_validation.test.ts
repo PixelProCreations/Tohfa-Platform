@@ -6,7 +6,10 @@ import {
   PERSONAL_RULES,
   ZONE_EDIT_RULES,
   ZONE_RULES,
+  formatIndianMobile,
+  limitAltMobileInput,
   parseDobInput,
+  personalDetailsRules,
   passwordRules,
   positiveDecimal,
 } from '../screens/profile/profileValidation';
@@ -46,12 +49,65 @@ describe('profile validation: personal details', () => {
     expect(validateFields({ ...ok, dob: 'yesterday' }, PERSONAL_RULES).dob).toBeDefined();
   });
 
-  it('caps address at 300 and gender to the API enum shorthand', () => {
-    const base = { fullName: 'Ravi', dob: '', gender: 'Male', address: 'x'.repeat(300), yearsInOrganic: '' };
+  it('caps address at 300 and validates gender, altMobile, and email', () => {
+    const base = {
+      fullName: 'Ravi',
+      dob: '',
+      gender: 'Male',
+      altMobile: '',
+      email: '',
+      address: 'x'.repeat(300),
+      yearsInOrganic: '',
+      farmingType: '',
+    };
     expect(validateFields(base, PERSONAL_DETAILS_RULES)).toEqual({});
     expect(validateFields({ ...base, address: 'x'.repeat(301) }, PERSONAL_DETAILS_RULES).address).toBeDefined();
     expect(validateFields({ ...base, gender: 'robot' }, PERSONAL_DETAILS_RULES).gender).toBeDefined();
     expect(validateFields({ ...base, gender: 'f' }, PERSONAL_DETAILS_RULES).gender).toBeUndefined();
+    expect(validateFields({ ...base, altMobile: '9876543210' }, PERSONAL_DETAILS_RULES).altMobile).toBeUndefined();
+    expect(validateFields({ ...base, altMobile: '12345' }, PERSONAL_DETAILS_RULES).altMobile).toBeDefined();
+    expect(validateFields({ ...base, email: 'farmer@tohfa.in' }, PERSONAL_DETAILS_RULES).email).toBeUndefined();
+    expect(validateFields({ ...base, email: 'bad-email' }, PERSONAL_DETAILS_RULES).email).toBeDefined();
+  });
+
+  it('owner 2026-12-14: the alternate mobile box keeps every digit of +91 / spaced / leading-0 input, up to 10 local digits', () => {
+    expect(limitAltMobileInput('+91 98765 43210')).toBe('+91 98765 43210');
+    expect(limitAltMobileInput('98765 43210')).toBe('98765 43210');
+    expect(limitAltMobileInput('09876543210')).toBe('09876543210');
+    expect(limitAltMobileInput('+91-98765-43210')).toBe('+91-98765-43210');
+    // Digits past a full number are dropped, never the ones before them.
+    expect(limitAltMobileInput('98765432109')).toBe('9876543210');
+    expect(limitAltMobileInput('+91 98765 43210 77')).toBe('+91 98765 43210 ');
+    // Letters and other symbols are not part of a phone number.
+    expect(limitAltMobileInput('98a76.5')).toBe('98765');
+  });
+
+  it('owner 2026-12-14: alternate mobiles display as +91 XXXXX XXXXX, matching the placeholder', () => {
+    expect(formatIndianMobile('+919876543210')).toBe('+91 98765 43210');
+    expect(formatIndianMobile('09876543210')).toBe('+91 98765 43210');
+    expect(formatIndianMobile('98765 43210')).toBe('+91 98765 43210');
+    expect(formatIndianMobile('')).toBe('');
+    expect(formatIndianMobile(null)).toBe('');
+    // Something that is not an Indian mobile is shown as stored, never rewritten.
+    expect(formatIndianMobile('12345')).toBe('12345');
+  });
+
+  it('owner 2026-12-14: the alternate mobile must differ from the primary, matching the server 422', () => {
+    const rules = personalDetailsRules('+919812345678');
+    const base = { fullName: 'Ravi', dob: '', gender: '', altMobile: '', email: '', address: '', yearsInOrganic: '', farmingType: '' };
+    expect(keyOf(validateFields({ ...base, altMobile: '98123 45678' }, rules).altMobile)).toBe(
+      'farmer.profile.personal.altMobileSameAsPrimary',
+    );
+    expect(keyOf(validateFields({ ...base, altMobile: '+91 98123 45678' }, rules).altMobile)).toBe(
+      'farmer.profile.personal.altMobileSameAsPrimary',
+    );
+    expect(validateFields({ ...base, altMobile: '9876543210' }, rules).altMobile).toBeUndefined();
+    expect(validateFields(base, rules).altMobile).toBeUndefined();
+    // Without a known primary the format rule still applies.
+    expect(validateFields({ ...base, altMobile: '98123 45678' }, personalDetailsRules(null)).altMobile).toBeUndefined();
+    expect(keyOf(validateFields({ ...base, altMobile: '12345' }, personalDetailsRules(null)).altMobile)).toBe(
+      'farmer.validation.mobileInvalid',
+    );
   });
 });
 

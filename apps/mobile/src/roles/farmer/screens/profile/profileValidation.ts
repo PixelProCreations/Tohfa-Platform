@@ -11,10 +11,14 @@ import type { TranslationKey } from '../../../../i18n/farmer';
 import {
   compareDecimal,
   decimal,
+  email,
+  indianMobile,
   integer,
+  localIndianMobile,
   maxLength,
   name,
   required,
+  toE164IndianMobile,
   todayInKolkata,
   type FieldRules,
   type FieldError,
@@ -140,16 +144,101 @@ export const PERSONAL_RULES: FieldRules<PersonalField> = {
   location: [maxLength(ADDRESS_MAX_LENGTH)],
 };
 
-/** PersonalDetailsScreen has `address` where the modal has `location`. */
-export type PersonalDetailsField = 'fullName' | 'dob' | 'gender' | 'address' | 'yearsInOrganic';
+/** PersonalDetailsScreen has `address`, `gender`, `altMobile`, `email`, and `farmingType`. */
+export type PersonalDetailsField =
+  | 'fullName'
+  | 'dob'
+  | 'gender'
+  | 'altMobile'
+  | 'email'
+  | 'address'
+  | 'yearsInOrganic'
+  | 'farmingType';
 
 export const PERSONAL_DETAILS_RULES: FieldRules<PersonalDetailsField> = {
   fullName: PERSONAL_RULES.fullName!,
   dob: PERSONAL_RULES.dob!,
   gender: [genderText()],
+  altMobile: [indianMobile()],
+  email: [email()],
   address: [maxLength(ADDRESS_MAX_LENGTH)],
   yearsInOrganic: PERSONAL_RULES.yearsInOrganic!,
+  farmingType: [maxLength(FARM_NAME_MAX_LENGTH)],
 };
+
+// ── Alternate mobile ────────────────────────────────────────────────────────
+
+/** Local digits in an Indian mobile; the API's `Mobile` is `+91` plus these. */
+const LOCAL_MOBILE_DIGITS = 10;
+/** A leading 0 (trunk prefix) or a 91 country code adds this many digits in front. */
+const TRUNK_PREFIX_DIGITS = 1;
+const COUNTRY_CODE_DIGITS = 2;
+
+/**
+ * Cleans what the farmer types or pastes into the alternate-mobile box. It replaces a fixed
+ * `maxLength`, which used to cut the last digit off `+91 98765 43210` (15 characters against a
+ * 14-character limit) and then reported a valid number as invalid. Instead the limit is counted in
+ * digits: 10 local digits, plus a leading 0 or a `+91` / `91` country code when the farmer uses one.
+ * Digits after a complete number are dropped -- never the ones before them -- and anything that is
+ * not a digit, `+`, space or hyphen is ignored. Whether the result is a real mobile is still the
+ * validator's job (`indianMobile`), so the farmer sees the problem instead of a silently changed number.
+ */
+export function limitAltMobileInput(text: string): string {
+  const cleaned = text.replace(/[^\d+\s-]/g, '');
+  const digits = cleaned.replace(/\D/g, '');
+  const hasCountryCode =
+    cleaned.trimStart().startsWith('+') || (digits.length > LOCAL_MOBILE_DIGITS && digits.startsWith('91'));
+  const maxDigits = hasCountryCode
+    ? LOCAL_MOBILE_DIGITS + COUNTRY_CODE_DIGITS
+    : digits.startsWith('0')
+      ? LOCAL_MOBILE_DIGITS + TRUNK_PREFIX_DIGITS
+      : LOCAL_MOBILE_DIGITS;
+  let kept = 0;
+  let out = '';
+  for (const ch of cleaned) {
+    if (/\d/.test(ch)) {
+      if (kept >= maxDigits) continue;
+      kept += 1;
+    }
+    out += ch;
+  }
+  return out;
+}
+
+/**
+ * An Indian mobile in the same `+91 XXXXX XXXXX` shape as the alternate-mobile placeholder, so the
+ * view row, the edit box and the hint all read alike. A value that is not an Indian mobile is shown
+ * as stored (trimmed) rather than rewritten into something the farmer never entered.
+ */
+export function formatIndianMobile(raw: string | null | undefined): string {
+  if (!raw) return '';
+  const local = localIndianMobile(raw);
+  if (local === null) return raw.trim();
+  return `+91 ${local.slice(0, 5)} ${local.slice(5)}`;
+}
+
+const KEY_ALT_MOBILE_SAME_AS_PRIMARY: TranslationKey = 'farmer.profile.personal.altMobileSameAsPrimary';
+
+/**
+ * The server rejects an alternate mobile equal to the primary with a 422; checking it here as
+ * well lets the farmer see it under the field before a round trip. Compared as E.164 so
+ * `98123 45678` and `+919812345678` count as the same number.
+ */
+export function altMobileDiffersFrom(primaryMobile: string | null | undefined): Validator {
+  const primary = primaryMobile ? toE164IndianMobile(primaryMobile) : null;
+  return (value) => {
+    if (primary === null || value.trim().length === 0) return null;
+    return toE164IndianMobile(value) === primary ? { key: KEY_ALT_MOBILE_SAME_AS_PRIMARY } : null;
+  };
+}
+
+/** PERSONAL_DETAILS_RULES plus the rule that needs the farmer's own primary mobile. */
+export function personalDetailsRules(primaryMobile: string | null | undefined): FieldRules<PersonalDetailsField> {
+  return {
+    ...PERSONAL_DETAILS_RULES,
+    altMobile: [...(PERSONAL_DETAILS_RULES.altMobile ?? []), altMobileDiffersFrom(primaryMobile)],
+  };
+}
 
 /** ProfileScreen's "edit farm" modal. */
 export type FarmField = 'acres' | 'zones' | 'waterSource';

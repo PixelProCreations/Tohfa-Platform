@@ -7,11 +7,14 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { Skeleton, DatePicker, SafeAreaView } from '@tohfa/mobile-ui';
+import { Skeleton, DatePicker, ErrorState, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../../theme';
+import { t } from '../../../../../i18n/farmer';
+import { SoilChoicePickerModal, SoilFarmPickerModal } from './SoilFarmPickerModal';
 import { BottomBar } from './uploadSoilTest/BottomBar';
 import { DIM, ICON } from './uploadSoilTest/constants';
 import { DateRow } from './uploadSoilTest/DateRow';
+import { FarmField, ZoneField } from './uploadSoilTest/FarmField';
 import { LabReportField } from './uploadSoilTest/LabReportField';
 import { LimePickerModal } from './uploadSoilTest/LimePickerModal';
 import { LimeStatusField } from './uploadSoilTest/LimeStatusField';
@@ -26,7 +29,11 @@ import { styles } from './uploadSoilTest/styles';
 import { useSoilTestForm } from './uploadSoilTest/useSoilTestForm';
 
 export interface UploadNewSoilTestScreenProps {
-  /** The farm this test belongs to, threaded from SoilManagementScreen. */
+  /**
+   * The farm to preselect, threaded from SoilManagementScreen (the hub's current
+   * farm). The farmer can still choose another of their farms in the Farm field;
+   * '' (a caller that does not know the farm) preselects the primary farm.
+   */
   farmId: string;
   onBack?: (() => void) | undefined;
   onSave?: (() => void) | undefined;
@@ -55,7 +62,14 @@ export function UploadNewSoilTestScreen({
     return () => sub.remove();
   }, [onBack]);
 
-  const saveDisabled = state.saving || state.plotLoading || !!state.plotLoadError;
+  const saveDisabled =
+    state.saving ||
+    state.farmsLoading ||
+    !!state.farmsLoadError ||
+    state.plotLoading ||
+    !!state.plotLoadError;
+  const canChooseFarm = state.farms.length > 1;
+  const canChooseZone = state.plots.length > 1;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -77,14 +91,19 @@ export function UploadNewSoilTestScreen({
         </View>
       </View>
 
-      {state.plotLoading ? (
+      {state.farmsLoading ? (
         <View style={styles.scrollContent}>
           <Skeleton height={DIM.skeletonInputHeight} width="100%" style={styles.skeletonSpacer} />
           <Skeleton height={DIM.skeletonCardHeight} width="100%" />
         </View>
-      ) : state.plotLoadError ? (
+      ) : state.farmsLoadError ? (
         <View style={styles.scrollContent}>
-          <Text style={styles.loadErrorText}>{state.plotLoadError}</Text>
+          <ErrorState
+            title={t('farmer.soil.farm.loadErrorTitle')}
+            message={state.farmsLoadError}
+            retryTitle={t('farmer.soil.retry')}
+            onRetry={form.retryFarms}
+          />
         </View>
       ) : (
         <ScrollView
@@ -93,68 +112,102 @@ export function UploadNewSoilTestScreen({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          <DateRow
-            testDate={state.testDate}
-            nextDue={state.nextDue}
-            onChangeTestDate={(v) => setField('testDate', v)}
-            onChangeNextDue={(v) => setField('nextDue', v)}
-            onOpenTestDate={() => patch({ testDatePickerVisible: true })}
-            onOpenNextDue={() => patch({ nextDuePickerVisible: true })}
-            testDateError={form.validation.messageFor('testDate')}
-            nextDueError={form.validation.messageFor('nextDue')}
-            onBlurTestDate={() => form.validation.onBlur('testDate')}
-            onBlurNextDue={() => form.validation.onBlur('nextDue')}
+          {/* Above everything else and outside the zone states below, so a farm
+              with no zones (or whose zones failed) can still be switched away from. */}
+          <FarmField
+            farms={state.farms}
+            selectedFarmId={state.selectedFarmId}
+            disabled={state.saving}
+            onOpen={() => patch({ farmPickerVisible: true })}
           />
 
-          <MeasuredValuesSection
-            organicCarbon={state.organicCarbon}
-            ph={state.ph}
-            ec={state.ec}
-            tds={state.tds}
-            onChangeOrganicCarbon={(v) => setField('organicCarbon', v)}
-            onChangePh={(v) => setField('ph', v)}
-            onChangeEc={(v) => setField('ec', v)}
-            onChangeTds={(v) => setField('tds', v)}
-            errors={{
-              organicCarbon: form.validation.messageFor('organicCarbon'),
-              ph: form.validation.messageFor('ph'),
-              ec: form.validation.messageFor('ec'),
-              tds: form.validation.messageFor('tds'),
-            }}
-            onBlurField={form.validation.onBlur}
-          />
+          {state.plotLoading ? (
+            <View>
+              <Skeleton height={DIM.skeletonInputHeight} width="100%" style={styles.skeletonSpacer} />
+              <Skeleton height={DIM.skeletonCardHeight} width="100%" />
+            </View>
+          ) : state.plotLoadFailed ? (
+            <ErrorState
+              title={t('farmer.soil.zone.loadErrorTitle')}
+              message={state.plotLoadError ?? ''}
+              retryTitle={t('farmer.soil.retry')}
+              onRetry={form.retryZones}
+            />
+          ) : state.plotLoadError ? (
+            <Text style={styles.loadErrorText}>{state.plotLoadError}</Text>
+          ) : (
+            <>
+              <ZoneField
+                plots={state.plots}
+                selectedPlotId={state.plotId}
+                disabled={state.saving}
+                onOpen={() => patch({ zonePickerVisible: true })}
+              />
 
-          <NutrientsSection
-            nitrogen={state.nitrogen}
-            phosphorus={state.phosphorus}
-            potassium={state.potassium}
-            onChangeNitrogen={(v) => setField('nitrogen', v)}
-            onChangePhosphorus={(v) => setField('phosphorus', v)}
-            onChangePotassium={(v) => setField('potassium', v)}
-            errors={{
-              nitrogen: form.validation.messageFor('nitrogen'),
-              phosphorus: form.validation.messageFor('phosphorus'),
-              potassium: form.validation.messageFor('potassium'),
-            }}
-            onBlurField={form.validation.onBlur}
-          />
+              <DateRow
+                testDate={state.testDate}
+                nextDue={state.nextDue}
+                onChangeTestDate={(v) => setField('testDate', v)}
+                onChangeNextDue={(v) => setField('nextDue', v)}
+                onOpenTestDate={() => patch({ testDatePickerVisible: true })}
+                onOpenNextDue={() => patch({ nextDuePickerVisible: true })}
+                testDateError={form.validation.messageFor('testDate')}
+                nextDueError={form.validation.messageFor('nextDue')}
+                onBlurTestDate={() => form.validation.onBlur('testDate')}
+                onBlurNextDue={() => form.validation.onBlur('nextDue')}
+              />
 
-          <LimeStatusField
-            limeStatus={state.limeStatus}
-            onOpen={() => patch({ limePickerVisible: true })}
-          />
+              <MeasuredValuesSection
+                organicCarbon={state.organicCarbon}
+                ph={state.ph}
+                ec={state.ec}
+                tds={state.tds}
+                onChangeOrganicCarbon={(v) => setField('organicCarbon', v)}
+                onChangePh={(v) => setField('ph', v)}
+                onChangeEc={(v) => setField('ec', v)}
+                onChangeTds={(v) => setField('tds', v)}
+                errors={{
+                  organicCarbon: form.validation.messageFor('organicCarbon'),
+                  ph: form.validation.messageFor('ph'),
+                  ec: form.validation.messageFor('ec'),
+                  tds: form.validation.messageFor('tds'),
+                }}
+                onBlurField={form.validation.onBlur}
+              />
 
-          <WaterContextBox
-            waterSourcesText={state.waterSourcesText}
-            onEdit={onNavigateToFieldContext}
-          />
+              <NutrientsSection
+                nitrogen={state.nitrogen}
+                phosphorus={state.phosphorus}
+                potassium={state.potassium}
+                onChangeNitrogen={(v) => setField('nitrogen', v)}
+                onChangePhosphorus={(v) => setField('phosphorus', v)}
+                onChangePotassium={(v) => setField('potassium', v)}
+                errors={{
+                  nitrogen: form.validation.messageFor('nitrogen'),
+                  phosphorus: form.validation.messageFor('phosphorus'),
+                  potassium: form.validation.messageFor('potassium'),
+                }}
+                onBlurField={form.validation.onBlur}
+              />
 
-          <LabReportField
-            attachedDoc={state.attachedDoc}
-            docPickError={state.docPickError}
-            onPick={form.handlePickDocument}
-            onRemove={() => patch({ attachedDoc: null })}
-          />
+              <LimeStatusField
+                limeStatus={state.limeStatus}
+                onOpen={() => patch({ limePickerVisible: true })}
+              />
+
+              <WaterContextBox
+                waterSourcesText={state.waterSourcesText}
+                onEdit={onNavigateToFieldContext}
+              />
+
+              <LabReportField
+                attachedDoc={state.attachedDoc}
+                docPickError={state.docPickError}
+                onPick={form.handlePickDocument}
+                onRemove={() => patch({ attachedDoc: null })}
+              />
+            </>
+          )}
         </ScrollView>
       )}
 
@@ -165,6 +218,33 @@ export function UploadNewSoilTestScreen({
         onCancel={onBack}
         onSave={() => void form.handleSave()}
       />
+
+      {canChooseFarm ? (
+        <SoilFarmPickerModal
+          visible={state.farmPickerVisible}
+          farms={state.farms}
+          selectedId={state.selectedFarmId}
+          onSelect={form.selectFarm}
+          onClose={() => patch({ farmPickerVisible: false })}
+        />
+      ) : null}
+
+      {canChooseZone ? (
+        <SoilChoicePickerModal
+          testID="soil-zone-picker"
+          optionTestIdPrefix="soil-zone-option-"
+          title={t('farmer.soil.zone.pickerTitle')}
+          visible={state.zonePickerVisible}
+          options={state.plots.map((plot) => ({
+            id: plot.id,
+            label: plot.name,
+            detail: plot.areaAcres != null ? t('farmer.zones.acres', { value: String(plot.areaAcres) }) : '',
+          }))}
+          selectedId={state.plotId}
+          onSelect={form.selectZone}
+          onClose={() => patch({ zonePickerVisible: false })}
+        />
+      ) : null}
 
       <LimePickerModal
         visible={state.limePickerVisible}

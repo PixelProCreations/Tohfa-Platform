@@ -43,6 +43,8 @@ function ctx(screen: ScreenName, navigate = vi.fn()): FarmerRouteContext {
     params: {},
     navigate,
     goBack: vi.fn(),
+    exitFlow: vi.fn(),
+    history: [],
     nav: {} as FarmerRouteContext['nav'],
     selections: {} as FarmerRouteContext['selections'],
   };

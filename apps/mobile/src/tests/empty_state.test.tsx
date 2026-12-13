@@ -175,6 +175,11 @@ describe('EmptyState: variants and testID', () => {
     expect(flatStyle(title.props.style).textAlign).toBe('left');
   });
 
+  it('compact vertically centers a title-only row alongside the badge', async () => {
+    const tree = await render(<EmptyState title="No staff added yet." iconName="groups" variant="compact" testID="c" />);
+    expect(flatStyle(rootView(tree, 'c').props.style).alignItems).toBe('center');
+  });
+
   it('compact top-aligns the badge and uses a small action button', async () => {
     const tree = await render(
       <EmptyState title="Nothing yet" message="Add one" variant="compact" testID="c" action={{ label: 'Add', onPress: () => {} }} />,

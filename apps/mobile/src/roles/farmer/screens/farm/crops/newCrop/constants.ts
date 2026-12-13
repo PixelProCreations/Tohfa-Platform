@@ -3,15 +3,9 @@ import type { ExpectedGrade, SeedQuantityUnit } from '../../../../api/crops';
 /** Backend enum values accepted by CreateFarmCropBody.seedQuantityUnit. */
 export const SEED_QUANTITY_UNITS: SeedQuantityUnit[] = ['grams', 'kg', 'packets', 'units'];
 
-/**
- * crop_master has no "days to maturity" field (only shelfLifeDays, which is
- * POST-harvest shelf life, a different concept). There is no real per-crop
- * source for the harvest-date auto-suggestion the mock version faked with
- * `CROP_CATALOG[cropName].defaultDays`, so every crop now falls back to the
- * same constant. SPECIFICATION GAP — flagged for the team, not invented as
- * a per-crop table here.
- */
-export const DEFAULT_MATURITY_DAYS = 75;
+// BR-301: there is deliberately no fixed "days to maturity" default here. The
+// expected-harvest suggestion comes from each crop's own crop-master
+// `durationDays` (see harvestSuggestion.ts), or is left empty.
 
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
@@ -63,8 +57,12 @@ export function toIsoDate(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-export function addMaturityDays(date: Date): Date {
-  return new Date(date.getTime() + DEFAULT_MATURITY_DAYS * MS_PER_DAY);
+/**
+ * BR-301: the expected harvest date for the request, or undefined when the
+ * farmer left it empty (optional in createFarmCropBody / FarmCropCreateRequest).
+ */
+export function optionalIsoDate(display: string): string | undefined {
+  return display.trim() ? toIsoDate(parseDisplayDate(display)) : undefined;
 }
 
 /** Picker option list cap, as a share of the window height (leaves backdrop above and below the panel). */

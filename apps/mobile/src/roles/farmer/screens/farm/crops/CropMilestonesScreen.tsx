@@ -5,13 +5,14 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { EmptyState, ErrorState, SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { t, type TranslationKey } from '../../../../../i18n/farmer';
-import { authPalette as P, spacing, typography } from '../../../theme';
+import { authPalette as P, MIN_TOUCH_TARGET, radius, spacing, typography } from '../../../theme';
 import type { CropItem } from './ProduceCalendarScreen';
 import {
   ApiError,
@@ -25,6 +26,7 @@ import {
   type CropMilestoneTemplateResponse,
 } from '../../../api/crops';
 import { formatAppliedDate } from './inputApplications';
+import { cropDisplayTitle } from './cropItems';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -193,6 +195,29 @@ function stageCategory(milestone: Pick<CropMilestoneResponse, 'stageCode' | 'sta
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/**
+ * The farmer's Field Observation note limit. It mirrors the server's
+ * `updateMilestoneBody.notes` (`z.string().trim().max(2000)` in
+ * apps/api/src/modules/crop-milestones/crop-milestones.schema.ts), which the
+ * mobile app cannot import; keep the two in step.
+ */
+const MILESTONE_NOTES_MAX_LENGTH = 2000;
+
+/**
+ * The "Target: …" line under the stage name. Owner 2026-12-14: never a "—"
+ * stand-in. A stage with no day count shows only its date, one with no date
+ * only its day, and one with neither shows no line at all (null).
+ */
+function targetLine(day: number | null | undefined, targetDate: string | null): string | null {
+  const hasDay = typeof day === 'number';
+  if (hasDay && targetDate) {
+    return t('farmer.cropMilestones.targetDay', { day, date: formatDate(targetDate) });
+  }
+  if (targetDate) return t('farmer.cropMilestones.targetDateOnly', { date: formatDate(targetDate) });
+  if (hasDay) return t('farmer.cropMilestones.targetDayOnly', { day });
+  return null;
+}
+
 function recordedOutcome(m: CropMilestoneResponse): string {
   if (m.status === 'COMPLETED') {
     return m.completedOn
@@ -287,7 +312,8 @@ export function CropMilestonesScreen({
   const templatesById = useMemo(() => new Map(templates.map((tpl) => [tpl.id, tpl])), [templates]);
   const milestones = data?.items ?? [];
 
-  const title = crop ? `${crop.name} — ${crop.variety}` : NO_VALUE;
+  // Owner 2026-12-14: no seed variety of the farmer's own shows the name once, never "Avocado — Avocado".
+  const title = crop ? cropDisplayTitle(crop.name, crop.variety) : NO_VALUE;
   const subtitle = crop
     ? t('farmer.cropMilestones.subtitleExpected', { zone: crop.zone, date: formatDate(expectedHarvestOn) })
     : NO_VALUE;
@@ -309,6 +335,83 @@ export function CropMilestonesScreen({
   const selectedTemplate =
     selectedMilestone?.templateId ? templatesById.get(selectedMilestone.templateId) : undefined;
   const selectedAchieved = selectedMilestone?.status === 'COMPLETED';
+  // Owner 2026-12-14: the box is hidden, not filled with "—", when the stage has no description.
+  const selectedDescription = selectedTemplate?.description?.trim() ?? '';
+  const selectedTargetLine = selectedMilestone
+    ? targetLine(selectedTemplate?.expectedDaysAfterPlanting, selectedMilestone.targetDate)
+    : null;
+
+  // ── Field Observation note (owner 2026-12-14) ──
+  // The farmer writes, changes or clears it through the same milestone PATCH
+  // as Mark Done (`notes`). A HARVESTED crop is a closed season and stays a
+  // read-only history, the same rule Crop Detail and the Inputs history apply.
+  // Mark Done itself stays usable there on purpose: reverting the last
+  // milestone is how a harvest is undone (BR-254).
+  const noteEditable = cropStatus !== 'HARVESTED';
+  const [editingNote, setEditingNote] = useState(false);
+  const [noteDraft, setNoteDraft] = useState('');
+  const [savingNote, setSavingNote] = useState(false);
+  const [noteSaveFailed, setNoteSaveFailed] = useState(false);
+  const selectedMilestoneKey = selectedMilestone?.id;
+
+  // An open note belongs to the milestone it was opened on: leaving that
+  // milestone (tabs, Prev/Next) drops the unsaved draft.
+  useEffect(() => {
+    setEditingNote(false);
+    setNoteSaveFailed(false);
+  }, [selectedMilestoneKey]);
+
+  const startEditingNote = () => {
+    if (!selectedMilestone || !noteEditable || togglingId !== null) return;
+    setNoteDraft(selectedMilestone.notes ?? '');
+    setNoteSaveFailed(false);
+    setEditingNote(true);
+  };
+
+  const cancelEditingNote = () => {
+    if (savingNote) return;
+    setEditingNote(false);
+    setNoteSaveFailed(false);
+  };
+
+  // TextInput's maxLength is not enforced for pasted text on every platform, so cap here too.
+  const changeNoteDraft = (text: string) => setNoteDraft(text.slice(0, MILESTONE_NOTES_MAX_LENGTH));
+
+  // Trimmed like the server does; an empty box clears the note (null). The
+  // saved value is merged into the loaded list so it shows at once, without a
+  // refetch: a note changes no count, progress or crop status.
+  const handleSaveNote = async () => {
+    if (!cropId || !selectedMilestone || savingNote) return;
+    const milestoneId = selectedMilestone.id;
+    const trimmed = noteDraft.trim();
+    const notes = trimmed === '' ? null : trimmed;
+    if (notes === (selectedMilestone.notes ?? null)) {
+      setEditingNote(false);
+      setNoteSaveFailed(false);
+      return;
+    }
+    setSavingNote(true);
+    setNoteSaveFailed(false);
+    try {
+      const updated = await updateCropMilestone(cropId, milestoneId, { notes });
+      setData((prev) =>
+        prev === null
+          ? prev
+          : {
+              ...prev,
+              items: prev.items.map((item) =>
+                item.id === milestoneId ? { ...item, notes: updated.notes, updatedAt: updated.updatedAt } : item,
+              ),
+            },
+      );
+      setEditingNote(false);
+    } catch {
+      // The typed text stays in the box so nothing is lost; Retry sends it again.
+      setNoteSaveFailed(true);
+    } finally {
+      setSavingNote(false);
+    }
+  };
 
   // Toggle Completed action: PATCH the status, then re-read the list so the
   // counts and progress shown are the server's, not a client recomputation.
@@ -397,6 +500,8 @@ export function CropMilestonesScreen({
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        // Save / Cancel under the note box answer the first tap while the keyboard is up.
+        keyboardShouldPersistTaps="handled"
       >
         {loadState === 'idle' ? (
           <EmptyState title={t('farmer.cropMilestones.noCrop')} />
@@ -542,15 +647,12 @@ export function CropMilestonesScreen({
 
                 <Text style={styles.selectedMilestoneTitle}>{selectedMilestone.stageName}</Text>
 
-                <View style={styles.milestoneDateRow}>
-                  <CalendarIcon size={13} color={P.twGray400} />
-                  <Text style={styles.selectedMilestoneDate}>
-                    {t('farmer.cropMilestones.targetDay', {
-                      day: selectedTemplate?.expectedDaysAfterPlanting ?? NO_VALUE,
-                      date: formatDate(selectedMilestone.targetDate),
-                    })}
-                  </Text>
-                </View>
+                {selectedTargetLine !== null ? (
+                  <View style={styles.milestoneDateRow}>
+                    <CalendarIcon size={13} color={P.twGray400} />
+                    <Text style={styles.selectedMilestoneDate}>{selectedTargetLine}</Text>
+                  </View>
+                ) : null}
               </View>
 
               {/* Interactive Completed Action Button */}
@@ -560,7 +662,8 @@ export function CropMilestonesScreen({
                   selectedAchieved && styles.completeActionButtonAchieved,
                 ]}
                 onPress={() => void handleToggleComplete(selectedMilestone)}
-                disabled={togglingId !== null}
+                // Not while a note is saving: the toggle's re-read would race the note's PATCH.
+                disabled={togglingId !== null || savingNote}
                 activeOpacity={0.7}
                 hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                 accessibilityRole="button"
@@ -610,18 +713,18 @@ export function CropMilestonesScreen({
 
             {/* Target vs Actual Deliverables Grid */}
             <View style={styles.milestoneDeliverablesGrid}>
-              {/* Target Card */}
-              <View style={styles.milestoneDeliverableCard}>
-                <View style={styles.deliverableCardHeader}>
-                  <TargetMetricIcon size={13} color={P.twGray500} />
-                  <Text style={styles.deliverableCardLabel}>
-                    {t('farmer.cropMilestones.targetDeliverable')}
-                  </Text>
+              {/* "What to achieve" Card: only when the stage has a description */}
+              {selectedDescription !== '' ? (
+                <View style={styles.milestoneDeliverableCard}>
+                  <View style={styles.deliverableCardHeader}>
+                    <TargetMetricIcon size={13} color={P.twGray500} />
+                    <Text style={styles.deliverableCardLabel}>
+                      {t('farmer.cropMilestones.targetDeliverable')}
+                    </Text>
+                  </View>
+                  <Text style={styles.deliverableCardValue}>{selectedDescription}</Text>
                 </View>
-                <Text style={styles.deliverableCardValue}>
-                  {selectedTemplate?.description ?? NO_VALUE}
-                </Text>
-              </View>
+              ) : null}
 
               {/* Recorded Outcome Card */}
               <View
@@ -663,11 +766,123 @@ export function CropMilestonesScreen({
                   {t('farmer.cropMilestones.fieldObservation')}
                 </Text>
               </View>
-              <Text style={styles.observationCardText}>
-                {selectedMilestone.notes
-                  ? `“${selectedMilestone.notes}”`
-                  : t('farmer.cropMilestones.noNote')}
-              </Text>
+              {editingNote ? (
+                <View>
+                  <TextInput
+                    style={styles.noteInput}
+                    value={noteDraft}
+                    onChangeText={changeNoteDraft}
+                    placeholder={t('farmer.cropMilestones.notePlaceholder')}
+                    placeholderTextColor={P.twGray400}
+                    multiline
+                    textAlignVertical="top"
+                    maxLength={MILESTONE_NOTES_MAX_LENGTH}
+                    editable={!savingNote}
+                    autoFocus
+                    accessibilityLabel={t('farmer.cropMilestones.noteInputA11y')}
+                  />
+                  <Text style={styles.noteCounterText}>
+                    {t('farmer.cropMilestones.noteCounter', {
+                      count: noteDraft.length,
+                      max: MILESTONE_NOTES_MAX_LENGTH,
+                    })}
+                  </Text>
+
+                  {noteSaveFailed ? (
+                    <View style={styles.noteErrorRow}>
+                      <Text style={styles.noteErrorText} accessibilityRole="alert">
+                        {t('farmer.cropMilestones.noteSaveError')}
+                      </Text>
+                      <TouchableOpacity
+                        style={styles.noteRetryButton}
+                        onPress={() => void handleSaveNote()}
+                        disabled={savingNote}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('farmer.cropMilestones.retry')}
+                      >
+                        <Text style={styles.noteRetryButtonText}>{t('farmer.cropMilestones.retry')}</Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+
+                  <View style={styles.noteActionsRow}>
+                    <TouchableOpacity
+                      style={[styles.noteCancelButton, savingNote && styles.noteButtonDisabled]}
+                      onPress={cancelEditingNote}
+                      disabled={savingNote}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: savingNote }}
+                      accessibilityLabel={t('farmer.common.cancel')}
+                    >
+                      <Text style={styles.noteCancelButtonText}>{t('farmer.common.cancel')}</Text>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={[styles.noteSaveButton, savingNote && styles.noteButtonDisabled]}
+                      onPress={() => void handleSaveNote()}
+                      disabled={savingNote}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ busy: savingNote, disabled: savingNote }}
+                      accessibilityLabel={t('farmer.common.save')}
+                    >
+                      {savingNote ? (
+                        <ActivityIndicator
+                          color={P.white}
+                          accessibilityLabel={t('farmer.cropMilestones.noteSaving')}
+                        />
+                      ) : (
+                        <Text style={styles.noteSaveButtonText}>{t('farmer.common.save')}</Text>
+                      )}
+                    </TouchableOpacity>
+                  </View>
+                </View>
+              ) : (
+                <>
+                  {selectedMilestone.notes && noteEditable ? (
+                    <TouchableOpacity
+                      testID="cropMilestones.noteText"
+                      onPress={startEditingNote}
+                      disabled={togglingId !== null}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityHint={t('farmer.cropMilestones.noteTapToEditHint')}
+                    >
+                      <Text style={styles.observationCardText}>{`“${selectedMilestone.notes}”`}</Text>
+                    </TouchableOpacity>
+                  ) : (
+                    <Text style={styles.observationCardText}>
+                      {selectedMilestone.notes
+                        ? `“${selectedMilestone.notes}”`
+                        : t('farmer.cropMilestones.noNote')}
+                    </Text>
+                  )}
+
+                  {noteEditable ? (
+                    <View style={styles.noteEditRow}>
+                      <TouchableOpacity
+                        style={styles.noteEditButton}
+                        onPress={startEditingNote}
+                        disabled={togglingId !== null}
+                        activeOpacity={0.7}
+                        accessibilityRole="button"
+                        accessibilityLabel={
+                          selectedMilestone.notes
+                            ? t('farmer.cropMilestones.noteEdit')
+                            : t('farmer.cropMilestones.noteAdd')
+                        }
+                      >
+                        <Text style={styles.noteEditButtonText}>
+                          {selectedMilestone.notes
+                            ? t('farmer.cropMilestones.noteEdit')
+                            : t('farmer.cropMilestones.noteAdd')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+                  ) : null}
+                </>
+              )}
             </View>
 
             {/* Stepper Navigation Buttons (Prev / Next) */}
@@ -1199,5 +1414,97 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: P.twGreen700,
     marginBottom: spacing.md,
+  },
+  // Field Observation note editor (owner 2026-12-14): the card's own greys and
+  // greens, theme tokens only; every control is at least MIN_TOUCH_TARGET tall.
+  noteEditRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+  },
+  noteEditButton: {
+    minHeight: MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+  },
+  noteEditButtonText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGreen700,
+  },
+  noteInput: {
+    minHeight: MIN_TOUCH_TARGET * 2,
+    backgroundColor: P.white,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
+    fontSize: typography.bodySmall,
+    color: P.ink,
+  },
+  noteCounterText: {
+    alignSelf: 'flex-end',
+    fontSize: typography.caption,
+    color: P.twGray400,
+    marginTop: spacing.xs,
+  },
+  noteErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: spacing.sm,
+  },
+  noteErrorText: {
+    flex: 1,
+    fontSize: typography.bodySmall,
+    color: P.twRed600,
+  },
+  noteRetryButton: {
+    minHeight: MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+  },
+  noteRetryButtonText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGreen700,
+  },
+  noteActionsRow: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  noteCancelButton: {
+    minHeight: MIN_TOUCH_TARGET,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    backgroundColor: P.white,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+  },
+  noteCancelButtonText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGray700,
+  },
+  noteSaveButton: {
+    minHeight: MIN_TOUCH_TARGET,
+    minWidth: MIN_TOUCH_TARGET * 2,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: spacing.lg,
+    backgroundColor: P.brandGreen,
+    borderRadius: radius.md,
+  },
+  noteSaveButtonText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.white,
+  },
+  noteButtonDisabled: {
+    opacity: 0.6,
   },
 });

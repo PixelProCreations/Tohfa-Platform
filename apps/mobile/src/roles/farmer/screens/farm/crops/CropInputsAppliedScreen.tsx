@@ -14,6 +14,7 @@ import { t } from '../../../../../i18n/farmer';
 import { deleteCropInput } from '../../../api/crops';
 import { authPalette as P, spacing, typography } from '../../../theme';
 import type { CropItem } from './ProduceCalendarScreen';
+import { displayVariety } from './cropItems';
 import { confirmDeleteCropInput, purposeLabel, targetPestLabel } from './inputDetails';
 import {
   formatApplicationQuantity,
@@ -164,10 +165,12 @@ export function CropInputsAppliedScreen({
 
   const isFarmWide = scopedCrop === null;
   const zone = crop?.zoneShort || crop?.zone || '';
+  // Owner 2026-12-14: a variety that only repeats the crop name is not shown.
+  const variety = crop ? displayVariety(crop.name, crop.variety) : '';
   const subtitle = isFarmWide
     ? t('farmer.inputHistory.allCrops')
-    : crop?.variety
-      ? t('farmer.inputHistory.cropSubtitle', { crop: crop.name, variety: crop.variety, zone })
+    : variety
+      ? t('farmer.inputHistory.cropSubtitle', { crop: crop?.name ?? '', variety, zone })
       : t('farmer.inputHistory.cropSubtitleNoVariety', { crop: crop?.name ?? '', zone });
 
   const applications = data?.applications ?? [];

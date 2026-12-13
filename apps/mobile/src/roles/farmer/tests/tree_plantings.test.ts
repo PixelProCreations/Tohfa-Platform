@@ -167,6 +167,19 @@ function inputWithPlaceholder(tree: renderer.ReactTestRenderer, placeholder: str
   return tree.root.find((node) => isType(node, 'TextInput') && node.props.placeholder === placeholder);
 }
 
+/**
+ * The Add / Edit planting forms also load the admin-managed plant-type list
+ * (GET /farmers/me/catalog-options?kind=PLANT_TYPE) for their dropdown. Tests
+ * about what the forms SEND look only at the tree-planting requests.
+ */
+function isCatalogRequest(url: string): boolean {
+  return url.includes('/farmers/me/catalog-options');
+}
+
+function plantingCalls(calls: Captured[]): Captured[] {
+  return calls.filter((c) => !isCatalogRequest(c.url));
+}
+
 /** The sample values the Trees screens used to render instead of real data. */
 const FAKE_SAMPLE_STRINGS = [
   'Silver Oak',
@@ -506,7 +519,7 @@ describe('AddPlantingScreen wired to POST /farmers/me/tree-plantings (BR-55)', (
       expect(renderedText(tree.toJSON())).toContain(t('farmer.trees.countInvalid'));
     }
 
-    expect(calls).toHaveLength(0);
+    expect(plantingCalls(calls)).toHaveLength(0);
     expect(onNavigateBack).not.toHaveBeenCalled();
   });
 
@@ -536,6 +549,7 @@ describe('AddPlantingScreen wired to POST /farmers/me/tree-plantings (BR-55)', (
     const keys: Array<string | null> = [];
     let attempt = 0;
     global.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (isCatalogRequest(String(_input))) return jsonResponse({ items: [] });
       const headers = (init?.headers ?? {}) as Record<string, string>;
       const entry = Object.entries(headers).find(([k]) => k.toLowerCase() === 'idempotency-key');
       keys.push(entry ? entry[1] : null);
@@ -572,6 +586,7 @@ describe('AddPlantingScreen wired to POST /farmers/me/tree-plantings (BR-55)', (
   it('BR-55h: a changed body after a failed save gets a new Idempotency-Key (never 409 IDEMPOTENCY_KEY_REUSED)', async () => {
     const keys: Array<string | null> = [];
     global.fetch = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      if (isCatalogRequest(String(_input))) return jsonResponse({ items: [] });
       const headers = (init?.headers ?? {}) as Record<string, string>;
       const entry = Object.entries(headers).find(([k]) => k.toLowerCase() === 'idempotency-key');
       keys.push(entry ? entry[1] : null);
@@ -737,7 +752,7 @@ describe('EditPlantingScreen wired to GET/PATCH /farmers/me/tree-plantings/:id (
     });
     await settle();
 
-    expect(calls).toHaveLength(0);
+    expect(plantingCalls(calls)).toHaveLength(0);
     expect(onNavigateBack).not.toHaveBeenCalled();
   });
 });

@@ -254,7 +254,6 @@ export function SoilTypeClassificationScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Soil Type Classification</Text>
             <Text style={styles.headerSubtitle}>Record your soil type per zone</Text>
           </View>

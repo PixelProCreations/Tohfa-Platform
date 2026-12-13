@@ -3,6 +3,7 @@ import { WeatherScreen } from '../screens/dashboard/WeatherScreen';
 import { ActiveCropsScreen } from '../screens/dashboard/ActiveCropsScreen';
 import { HarvestedCropsScreen } from '../screens/dashboard/HarvestedCropsScreen';
 import { TohfaCalendarScreen } from '../screens/dashboard/TohfaCalendarScreen';
+import { TohfaCalendarCropDetailScreen } from '../screens/dashboard/TohfaCalendarCropDetailScreen';
 import { CropPlanningInsightScreen } from '../screens/dashboard/CropPlanningInsightScreen';
 import { FarmManagementScreen } from '../screens/farm/FarmManagementScreen';
 import { DairyProduceScreen } from '../screens/farm/livestock/DairyProduceScreen';
@@ -24,10 +25,12 @@ import { TreatmentScheduleScreen } from '../screens/farm/pest/TreatmentScheduleS
 import { WeatherRiskAnalyticsScreen } from '../screens/farm/pest/WeatherRiskAnalyticsScreen';
 import { CropWorkforceHoursScreen } from '../screens/farm/crops/CropWorkforceHoursScreen';
 import { CropNPKContributionScreen } from '../screens/farm/crops/CropNPKContributionScreen';
+import { readRouteParams } from './routeParams';
+import { withNewestEntryParams } from '../utils/navigationSession';
 import type { FarmerRouteRenderer } from './types';
 
 /** The Farm hub, crops and their records, crop inputs, pest management and the dashboard's detail screens. */
-export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate, goBack, selections }) => {
+export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate, goBack, nav, selections }) => {
   const { selectedCrop, setSelectedCrop } = selections;
   switch (screen) {
     case 'FarmManagement':
@@ -279,7 +282,25 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
       return (
         <TohfaCalendarScreen
           onNavigateBack={goBack}
-          onNavigateToCropInsight={() => navigate('CropPlanningInsight')}
+          // Leaving for anything but a crop: forget the return state, so a later Back does not restore an old place.
+          onNavigateToCropInsight={() => {
+            navigate('CropPlanningInsight');
+            nav.setHistory((prev) => withNewestEntryParams(prev, 'TohfaCalendar', {}));
+          }}
+          restore={readRouteParams('TohfaCalendar', params).restore}
+          onNavigateToCalendarCrop={(cropParams, returnState) => {
+            navigate('TohfaCalendarCrop', cropParams);
+            // BR-294 item 1: navigate() just pushed this screen's history entry; give
+            // it the calendar's place and lists so Back (button or Android) restores them.
+            nav.setHistory((prev) => withNewestEntryParams(prev, 'TohfaCalendar', { restore: returnState }));
+          }}
+        />
+      );
+    case 'TohfaCalendarCrop':
+      return (
+        <TohfaCalendarCropDetailScreen
+          params={readRouteParams('TohfaCalendarCrop', params)}
+          onNavigateBack={goBack}
         />
       );
     case 'CropPlanningInsight':

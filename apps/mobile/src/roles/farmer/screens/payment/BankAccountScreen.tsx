@@ -1,5 +1,7 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   BackHandler,
   KeyboardAvoidingView,
   Platform,
@@ -10,8 +12,17 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { t } from '../../../../i18n/farmer';
+import { formatErrorMessage } from '../../../../shell/api/client';
+import {
+  createMyBankAccount,
+  listMyBankAccounts,
+  updateMyBankAccount,
+  type FarmerBankAccount,
+  type UpdateFarmerBankAccountInput,
+} from '../../api/payoutDestinations';
 import { authPalette as P, colors, typography } from '../../theme';
 import { useFieldValidation } from '../../utils/validation';
 import {
@@ -97,32 +108,65 @@ export function BankAccountScreen({
   onBack,
   onSaveSuccess,
 }: BankAccountScreenProps): React.JSX.Element {
-  // Stored / saved state
-  const [accountHolder, setAccountHolder] = useState('Murugan R.');
-  const [bankName, setBankName] = useState('HDFC Bank');
-  const [accountNumber, setAccountNumber] = useState('• • • • • • • • 4821');
-  const [ifscCode, setIfscCode] = useState('HDFC0001234');
-  const [branch, setBranch] = useState('Ooty Main Branch');
-  const [verificationStatus, setVerificationStatus] = useState<'Verified' | 'Pending Verification'>('Verified');
+  // Server-backed bank account: undefined = loading, null = none registered, object = loaded
+  const [account, setAccount] = useState<FarmerBankAccount | null | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const loadAccount = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    setAccount(undefined);
+    try {
+      const list = await listMyBankAccounts();
+      const banks = list.filter((a) => a.bankName !== null);
+      setAccount(banks.find((a) => a.isDefault) ?? banks[0] ?? null);
+    } catch (err) {
+      setLoadError(formatErrorMessage(err, t('farmer.payment.loadFailed')));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadAccount();
+  }, [loadAccount]);
+
+  const accountHolder = account?.accountHolderName ?? '';
+  const bankName = account?.bankName ?? '';
+  const accountNumber = account?.accountNumberLast4
+    ? `• • • • • • • • ${account.accountNumberLast4}`
+    : '';
+  const ifscCode = account?.ifsc ?? '';
+  const branch = account?.branchName ?? '';
 
   // Edit mode toggle
   const [isEditing, setIsEditing] = useState(false);
 
   // Form draft state during editing
-  const [draftHolder, setDraftHolder] = useState(accountHolder);
-  const [draftBank, setDraftBank] = useState(bankName);
-  const [draftNumber, setDraftNumber] = useState(accountNumber);
-  const [draftIfsc, setDraftIfsc] = useState(ifscCode);
-  const [draftBranch, setDraftBranch] = useState(branch);
+  const [draftHolder, setDraftHolder] = useState('');
+  const [draftBank, setDraftBank] = useState('');
+  const [draftNumber, setDraftNumber] = useState('');
+  const [draftIfsc, setDraftIfsc] = useState('');
+  const [draftBranch, setDraftBranch] = useState('');
 
   // Active focused input for border highlight
   const [focusedField, setFocusedField] = useState<string | null>(null);
 
-  // Only the last 4 digits of an account number ever come back from the server (BR-53a), so a
-  // number the farmer has not retyped is not re-validated -- only a new one is.
-  const rules = useMemo(() => bankRules(draftNumber === accountNumber), [draftNumber, accountNumber]);
+  // Only the last 4 digits of an account number ever come back from the server (BR-53a), so
+  // leaving the field empty on an existing account keeps the current number without re-validating.
+  const accountUnchanged = account !== null && account !== undefined && draftNumber.trim().length === 0;
+  const rules = useMemo(() => bankRules(accountUnchanged), [accountUnchanged]);
   const validation = useFieldValidation<BankField>({
-    values: { holder: draftHolder, bank: draftBank, account: draftNumber, ifsc: draftIfsc, branch: draftBranch },
+    values: {
+      holder: draftHolder,
+      bank: draftBank,
+      account: accountUnchanged ? accountNumber : draftNumber,
+      ifsc: draftIfsc,
+      branch: draftBranch,
+    },
     rules,
     order: BANK_FIELD_ORDER,
   });
@@ -131,6 +175,17 @@ export function BankAccountScreen({
   const accountError = validation.messageFor('account');
   const ifscError = validation.messageFor('ifsc');
   const branchError = validation.messageFor('branch');
+
+  const handleCancel = useCallback(() => {
+    setDraftHolder(account?.accountHolderName ?? '');
+    setDraftBank(account?.bankName ?? '');
+    setDraftNumber('');
+    setDraftIfsc(account?.ifsc ?? '');
+    setDraftBranch(account?.branchName ?? '');
+    setSaveError(null);
+    validation.reset();
+    setIsEditing(false);
+  }, [account, validation]);
 
   // Hardware back press handling
   useEffect(() => {
@@ -146,27 +201,17 @@ export function BankAccountScreen({
       return false;
     });
     return () => sub.remove();
-  }, [isEditing, onBack]);
+  }, [isEditing, onBack, handleCancel]);
 
   const handleStartEditing = () => {
-    setDraftHolder(accountHolder);
-    setDraftBank(bankName);
-    setDraftNumber(accountNumber);
-    setDraftIfsc(ifscCode);
-    setDraftBranch(branch);
+    setDraftHolder(account?.accountHolderName ?? '');
+    setDraftBank(account?.bankName ?? '');
+    setDraftNumber('');
+    setDraftIfsc(account?.ifsc ?? '');
+    setDraftBranch(account?.branchName ?? '');
+    setSaveError(null);
     validation.reset();
     setIsEditing(true);
-  };
-
-  const handleCancel = () => {
-    // Revert draft values
-    setDraftHolder(accountHolder);
-    setDraftBank(bankName);
-    setDraftNumber(accountNumber);
-    setDraftIfsc(ifscCode);
-    setDraftBranch(branch);
-    validation.reset();
-    setIsEditing(false);
   };
 
   const handleHeaderBack = () => {
@@ -177,32 +222,95 @@ export function BankAccountScreen({
     }
   };
 
-  const handleSave = () => {
-    if (!validation.validateAll().valid) return;
+  const handleSave = async () => {
+    setSaveError(null);
+    const trimmedHolder = draftHolder.trim();
+    const trimmedBank = draftBank.trim();
+    const trimmedNumber = draftNumber.trim();
+    const trimmedIfsc = draftIfsc.trim().toUpperCase();
+    const trimmedBranch = draftBranch.trim();
 
-    // Save changes
-    setAccountHolder(draftHolder.trim());
-    setBankName(draftBank.trim());
-    setAccountNumber(draftNumber.trim());
-    setIfscCode(draftIfsc.trim().toUpperCase());
-    setBranch(draftBranch.trim());
-    setVerificationStatus('Pending Verification');
-    setIsEditing(false);
+    if (
+      !trimmedHolder ||
+      !trimmedBank ||
+      (!account && !trimmedNumber) ||
+      !trimmedIfsc
+    ) {
+      validation.validateAll();
+      return;
+    }
 
-    appAlert(
-      'Account Updated',
-      'Your bank account details have been updated and submitted to TOHFA Admin for re-verification.',
-      [
-        {
-          text: 'OK',
-          onPress: () => {
-            if (onSaveSuccess) onSaveSuccess();
-          },
-        },
-      ],
-      { tone: 'success' },
-    );
+    setSaving(true);
+    try {
+      if (account) {
+        const patch: UpdateFarmerBankAccountInput = {};
+        if (trimmedHolder !== account.accountHolderName) patch.accountHolderName = trimmedHolder;
+        if (trimmedBank !== (account.bankName ?? '')) patch.bankName = trimmedBank;
+        if (trimmedNumber.length > 0) patch.accountNumber = trimmedNumber;
+        if (trimmedIfsc !== (account.ifsc ?? '').toUpperCase()) patch.ifsc = trimmedIfsc;
+        if (trimmedBranch !== (account.branchName ?? '')) {
+          patch.branchName = trimmedBranch.length > 0 ? trimmedBranch : null;
+        }
+
+        if (Object.keys(patch).length === 0) {
+          setIsEditing(false);
+          setSaving(false);
+          return;
+        }
+
+        const updated = await updateMyBankAccount(account.id, patch);
+        setAccount(updated);
+        setIsEditing(false);
+        setSaving(false);
+        Alert.alert(
+          'Account Updated',
+          'Your bank account details have been updated and submitted to TOHFA Admin for re-verification.',
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                if (onSaveSuccess) onSaveSuccess();
+              },
+            },
+          ],
+        );
+      } else {
+        const created = await createMyBankAccount({
+          accountHolderName: trimmedHolder,
+          accountNumber: trimmedNumber,
+          ifsc: trimmedIfsc,
+          bankName: trimmedBank,
+          ...(trimmedBranch.length > 0 ? { branchName: trimmedBranch } : {}),
+        });
+        setAccount(created);
+        setIsEditing(false);
+        setSaving(false);
+        Alert.alert(
+          t('farmer.payment.bank.addedTitle'),
+          t('farmer.payment.bank.addedBody'),
+          [
+            {
+              text: 'OK',
+              onPress: () => {
+                if (onSaveSuccess) onSaveSuccess();
+              },
+            },
+          ],
+        );
+      }
+    } catch (err) {
+      setSaving(false);
+      setSaveError(formatErrorMessage(err, t('farmer.payment.bank.saveFailed')));
+    }
   };
+
+  const editDisabled = loading || loadError !== null;
+  const verificationLabel =
+    account === null
+      ? t('farmer.payment.status.notAdded')
+      : account?.isVerified
+      ? t('farmer.payment.status.verified')
+      : t('farmer.payment.status.pending');
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -227,14 +335,16 @@ export function BankAccountScreen({
           {/* Right Action: Pencil button in View Mode; hidden in Edit Mode */}
           {!isEditing ? (
             <TouchableOpacity
-              style={styles.circleBtn}
+              style={[styles.circleBtn, editDisabled && styles.circleBtnDisabled]}
               onPress={handleStartEditing}
+              disabled={editDisabled}
               activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel="Edit bank account details"
+              accessibilityState={{ disabled: editDisabled }}
               hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
             >
-              <PencilEditIcon size={18} color={P.forestGreen} />
+              <PencilEditIcon size={18} color={editDisabled ? P.twGray400 : P.forestGreen} />
             </TouchableOpacity>
           ) : (
             <View style={styles.headerPlaceholder} />
@@ -252,220 +362,262 @@ export function BankAccountScreen({
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {/* Verification Status Badge */}
-          <View style={styles.statusRow}>
-            <View
-              style={[
-                styles.statusBadge,
-                verificationStatus === 'Verified'
-                  ? styles.verifiedBadge
-                  : styles.pendingBadge,
-              ]}
-            >
-              <Text
-                style={[
-                  styles.statusBadgeText,
-                  verificationStatus === 'Verified'
-                    ? styles.verifiedBadgeText
-                    : styles.pendingBadgeText,
-                ]}
+          {loading ? (
+            <View style={styles.stateCard}>
+              <ActivityIndicator size="small" color={P.forestGreen} />
+              <Text style={styles.stateText}>{t('farmer.payment.loading')}</Text>
+            </View>
+          ) : loadError ? (
+            <View style={styles.errorCard} accessibilityRole="alert">
+              <Text style={styles.errorTitle}>{loadError}</Text>
+              <TouchableOpacity
+                style={styles.retryBtn}
+                onPress={() => {
+                  void loadAccount();
+                }}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.payment.retry')}
               >
-                {verificationStatus}
-              </Text>
+                <Text style={styles.retryBtnText}>{t('farmer.payment.retry')}</Text>
+              </TouchableOpacity>
             </View>
-          </View>
-
-          {/* Form Fields */}
-          <View style={styles.formContainer}>
-            {/* Field 1: Account Holder Name */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>
-                Account Holder Name <Text style={styles.requiredStar}>*</Text>
-              </Text>
-              {isEditing ? (
-                <TextInput
+          ) : (
+            <>
+              {/* Verification Status Badge */}
+              <View style={styles.statusRow}>
+                <View
                   style={[
-                    styles.input,
-                    focusedField === 'holder' && styles.inputFocused,
+                    styles.statusBadge,
+                    account?.isVerified
+                      ? styles.verifiedBadge
+                      : styles.pendingBadge,
                   ]}
-                  value={draftHolder}
-                  onChangeText={setDraftHolder}
-                  maxLength={ACCOUNT_HOLDER_MAX}
-                  placeholder="Full name as on passbook"
-                  placeholderTextColor={P.twGray400}
-                  onFocus={() => setFocusedField('holder')}
-                  onBlur={() => {
-                    setFocusedField(null);
-                    validation.onBlur('holder');
-                  }}
-                />
-              ) : (
-                <View style={styles.viewBox}>
-                  <Text style={styles.viewBoxText}>{accountHolder}</Text>
+                >
+                  <Text
+                    style={[
+                      styles.statusBadgeText,
+                      account?.isVerified
+                        ? styles.verifiedBadgeText
+                        : styles.pendingBadgeText,
+                    ]}
+                  >
+                    {verificationLabel}
+                  </Text>
                 </View>
-              )}
-              {holderError ? (
-                <Text accessibilityRole="alert" style={styles.fieldError}>
-                  {holderError}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Field 2: Bank Name */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>
-                Bank Name <Text style={styles.requiredStar}>*</Text>
-              </Text>
-              {isEditing ? (
-                <TextInput
-                  style={[
-                    styles.input,
-                    focusedField === 'bank' && styles.inputFocused,
-                  ]}
-                  value={draftBank}
-                  onChangeText={setDraftBank}
-                  maxLength={BANK_NAME_MAX}
-                  placeholder="Bank name"
-                  placeholderTextColor={P.twGray400}
-                  onFocus={() => setFocusedField('bank')}
-                  onBlur={() => {
-                    setFocusedField(null);
-                    validation.onBlur('bank');
-                  }}
-                />
-              ) : (
-                <View style={styles.viewBox}>
-                  <Text style={styles.viewBoxText}>{bankName}</Text>
-                </View>
-              )}
-              {bankError ? (
-                <Text accessibilityRole="alert" style={styles.fieldError}>
-                  {bankError}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Field 3: Account Number */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>
-                Account Number <Text style={styles.requiredStar}>*</Text>
-              </Text>
-              {isEditing ? (
-                <TextInput
-                  style={[
-                    styles.input,
-                    focusedField === 'account' && styles.inputFocused,
-                  ]}
-                  value={draftNumber}
-                  onChangeText={(text) => setDraftNumber(text.replace(/\s/g, ''))}
-                  maxLength={ACCOUNT_NUMBER_MAX}
-                  keyboardType="number-pad"
-                  placeholder="Account number"
-                  placeholderTextColor={P.twGray400}
-                  onFocus={() => setFocusedField('account')}
-                  onBlur={() => {
-                    setFocusedField(null);
-                    validation.onBlur('account');
-                  }}
-                />
-              ) : (
-                <View style={styles.viewBox}>
-                  <Text style={styles.viewBoxText}>{accountNumber}</Text>
-                </View>
-              )}
-              {accountError ? (
-                <Text accessibilityRole="alert" style={styles.fieldError}>
-                  {accountError}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Field 4: IFSC Code */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>
-                IFSC Code <Text style={styles.requiredStar}>*</Text>
-              </Text>
-              {isEditing ? (
-                <TextInput
-                  style={[
-                    styles.input,
-                    focusedField === 'ifsc' && styles.inputFocused,
-                  ]}
-                  value={draftIfsc}
-                  onChangeText={(text) => setDraftIfsc(text.replace(/\s/g, '').toUpperCase())}
-                  maxLength={IFSC_LENGTH}
-                  autoCorrect={false}
-                  placeholder="IFSC code"
-                  placeholderTextColor={P.twGray400}
-                  autoCapitalize="characters"
-                  onFocus={() => setFocusedField('ifsc')}
-                  onBlur={() => {
-                    setFocusedField(null);
-                    validation.onBlur('ifsc');
-                  }}
-                />
-              ) : (
-                <View style={styles.viewBox}>
-                  <Text style={styles.viewBoxText}>{ifscCode}</Text>
-                </View>
-              )}
-              {ifscError ? (
-                <Text accessibilityRole="alert" style={styles.fieldError}>
-                  {ifscError}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Field 5: Branch (Optional, no star) */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>Branch</Text>
-              {isEditing ? (
-                <TextInput
-                  style={[
-                    styles.input,
-                    focusedField === 'branch' && styles.inputFocused,
-                  ]}
-                  value={draftBranch}
-                  onChangeText={setDraftBranch}
-                  maxLength={BRANCH_NAME_MAX}
-                  placeholder="Branch name"
-                  placeholderTextColor={P.twGray400}
-                  onFocus={() => setFocusedField('branch')}
-                  onBlur={() => {
-                    setFocusedField(null);
-                    validation.onBlur('branch');
-                  }}
-                />
-              ) : (
-                <View style={styles.viewBox}>
-                  <Text style={styles.viewBoxText}>{branch}</Text>
-                </View>
-              )}
-              {branchError ? (
-                <Text accessibilityRole="alert" style={styles.fieldError}>
-                  {branchError}
-                </Text>
-              ) : null}
-            </View>
-
-            {/* Warning / Helper Note */}
-            <View style={styles.warningNote}>
-              <View style={styles.warningIconBox}>
-                <InfoCircleIcon size={16} color={P.twGray400} />
               </View>
-              <Text style={styles.warningText}>
-                Editing any field sets this account back to Pending Verification until TOHFA Admin manually re-checks it.
-              </Text>
-            </View>
-          </View>
+
+              {saveError ? (
+                <View style={styles.saveErrorBanner} accessibilityRole="alert">
+                  <Text style={styles.saveErrorText}>{saveError}</Text>
+                </View>
+              ) : null}
+
+              {/* Form Fields */}
+              <View style={styles.formContainer}>
+                {/* Field 1: Account Holder Name */}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    Account Holder Name <Text style={styles.requiredStar}>*</Text>
+                  </Text>
+                  {isEditing ? (
+                    <TextInput
+                      style={[
+                        styles.input,
+                        focusedField === 'holder' && styles.inputFocused,
+                      ]}
+                      value={draftHolder}
+                      onChangeText={setDraftHolder}
+                      maxLength={ACCOUNT_HOLDER_MAX}
+                      placeholder="Full name as on passbook"
+                      placeholderTextColor={P.twGray400}
+                      onFocus={() => setFocusedField('holder')}
+                      onBlur={() => {
+                        setFocusedField(null);
+                        validation.onBlur('holder');
+                      }}
+                    />
+                  ) : (
+                    <View style={styles.viewBox}>
+                      <Text style={styles.viewBoxText}>{accountHolder || '—'}</Text>
+                    </View>
+                  )}
+                  {holderError ? (
+                    <Text accessibilityRole="alert" style={styles.fieldError}>
+                      {holderError}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {/* Field 2: Bank Name */}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    Bank Name <Text style={styles.requiredStar}>*</Text>
+                  </Text>
+                  {isEditing ? (
+                    <TextInput
+                      style={[
+                        styles.input,
+                        focusedField === 'bank' && styles.inputFocused,
+                      ]}
+                      value={draftBank}
+                      onChangeText={setDraftBank}
+                      maxLength={BANK_NAME_MAX}
+                      placeholder="Bank name"
+                      placeholderTextColor={P.twGray400}
+                      onFocus={() => setFocusedField('bank')}
+                      onBlur={() => {
+                        setFocusedField(null);
+                        validation.onBlur('bank');
+                      }}
+                    />
+                  ) : (
+                    <View style={styles.viewBox}>
+                      <Text style={styles.viewBoxText}>{bankName || '—'}</Text>
+                    </View>
+                  )}
+                  {bankError ? (
+                    <Text accessibilityRole="alert" style={styles.fieldError}>
+                      {bankError}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {/* Field 3: Account Number */}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    Account Number <Text style={styles.requiredStar}>*</Text>
+                  </Text>
+                  {isEditing ? (
+                    <>
+                      <TextInput
+                        style={[
+                          styles.input,
+                          focusedField === 'account' && styles.inputFocused,
+                        ]}
+                        value={draftNumber}
+                        onChangeText={(text) => setDraftNumber(text.replace(/\s/g, ''))}
+                        maxLength={ACCOUNT_NUMBER_MAX}
+                        keyboardType="number-pad"
+                        placeholder={
+                          account
+                            ? t('farmer.payment.bank.accountNumberChangePlaceholder')
+                            : 'Account number'
+                        }
+                        placeholderTextColor={P.twGray400}
+                        onFocus={() => setFocusedField('account')}
+                        onBlur={() => {
+                          setFocusedField(null);
+                          validation.onBlur('account');
+                        }}
+                      />
+                      {account ? (
+                        <Text style={styles.fieldHint}>
+                          {t('farmer.payment.bank.accountNumberHint')}
+                        </Text>
+                      ) : null}
+                    </>
+                  ) : (
+                    <View style={styles.viewBox}>
+                      <Text style={styles.viewBoxText}>{accountNumber || '—'}</Text>
+                    </View>
+                  )}
+                  {accountError ? (
+                    <Text accessibilityRole="alert" style={styles.fieldError}>
+                      {accountError}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {/* Field 4: IFSC Code */}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>
+                    IFSC Code <Text style={styles.requiredStar}>*</Text>
+                  </Text>
+                  {isEditing ? (
+                    <TextInput
+                      style={[
+                        styles.input,
+                        focusedField === 'ifsc' && styles.inputFocused,
+                      ]}
+                      value={draftIfsc}
+                      onChangeText={(text) => setDraftIfsc(text.replace(/\s/g, '').toUpperCase())}
+                      maxLength={IFSC_LENGTH}
+                      autoCorrect={false}
+                      placeholder="IFSC code"
+                      placeholderTextColor={P.twGray400}
+                      autoCapitalize="characters"
+                      onFocus={() => setFocusedField('ifsc')}
+                      onBlur={() => {
+                        setFocusedField(null);
+                        validation.onBlur('ifsc');
+                      }}
+                    />
+                  ) : (
+                    <View style={styles.viewBox}>
+                      <Text style={styles.viewBoxText}>{ifscCode || '—'}</Text>
+                    </View>
+                  )}
+                  {ifscError ? (
+                    <Text accessibilityRole="alert" style={styles.fieldError}>
+                      {ifscError}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {/* Field 5: Branch (Optional, no star) */}
+                <View style={styles.fieldGroup}>
+                  <Text style={styles.fieldLabel}>Branch</Text>
+                  {isEditing ? (
+                    <TextInput
+                      style={[
+                        styles.input,
+                        focusedField === 'branch' && styles.inputFocused,
+                      ]}
+                      value={draftBranch}
+                      onChangeText={setDraftBranch}
+                      maxLength={BRANCH_NAME_MAX}
+                      placeholder="Branch name"
+                      placeholderTextColor={P.twGray400}
+                      onFocus={() => setFocusedField('branch')}
+                      onBlur={() => {
+                        setFocusedField(null);
+                        validation.onBlur('branch');
+                      }}
+                    />
+                  ) : (
+                    <View style={styles.viewBox}>
+                      <Text style={styles.viewBoxText}>{branch || '—'}</Text>
+                    </View>
+                  )}
+                  {branchError ? (
+                    <Text accessibilityRole="alert" style={styles.fieldError}>
+                      {branchError}
+                    </Text>
+                  ) : null}
+                </View>
+
+                {/* Warning / Helper Note */}
+                <View style={styles.warningNote}>
+                  <View style={styles.warningIconBox}>
+                    <InfoCircleIcon size={16} color={P.twGray400} />
+                  </View>
+                  <Text style={styles.warningText}>
+                    Editing any field sets this account back to Pending Verification until TOHFA Admin manually re-checks it.
+                  </Text>
+                </View>
+              </View>
+            </>
+          )}
         </ScrollView>
 
-        {/* Bottom Action Bar: ONLY visible in Edit Mode (Image 2) */}
-        {isEditing && (
+        {/* Bottom Action Bar: ONLY visible in Edit Mode */}
+        {isEditing && !loading && !loadError && (
           <View style={styles.bottomBar}>
             <TouchableOpacity
               style={styles.cancelBtn}
               onPress={handleCancel}
+              disabled={saving}
               activeOpacity={0.7}
               accessibilityRole="button"
               accessibilityLabel="Cancel editing"
@@ -474,11 +626,15 @@ export function BankAccountScreen({
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.saveBtn}
-              onPress={handleSave}
+              style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
+              onPress={() => {
+                void handleSave();
+              }}
+              disabled={saving}
               activeOpacity={0.88}
               accessibilityRole="button"
               accessibilityLabel="Save Changes"
+              accessibilityState={{ disabled: saving }}
             >
               <CheckmarkIcon size={16} color={P.white} />
               <Text style={styles.saveBtnText}>Save Changes</Text>
@@ -679,6 +835,67 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 2,
+  },
+  saveBtnDisabled: {
+    opacity: 0.6,
+  },
+  circleBtnDisabled: {
+    opacity: 0.45,
+  },
+  stateCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 32,
+    gap: 10,
+  },
+  stateText: {
+    fontSize: typography.body,
+    color: P.twGray500,
+    fontWeight: '500',
+  },
+  errorCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    backgroundColor: P.twRed50,
+    padding: 16,
+    gap: 12,
+  },
+  errorTitle: {
+    fontSize: typography.body,
+    color: P.red700,
+    fontWeight: '600',
+  },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: P.forestGreen,
+  },
+  retryBtnText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.white,
+  },
+  saveErrorBanner: {
+    marginBottom: 14,
+    borderRadius: 12,
+    backgroundColor: P.twRed50,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  saveErrorText: {
+    fontSize: typography.bodySmall,
+    color: P.red700,
+    fontWeight: '600',
+  },
+  fieldHint: {
+    fontSize: typography.caption,
+    color: P.twGray500,
+    marginTop: 2,
   },
   saveBtnText: {
     fontSize: typography.bodyLarge,

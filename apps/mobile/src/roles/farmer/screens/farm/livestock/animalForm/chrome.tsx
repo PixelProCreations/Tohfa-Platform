@@ -1,18 +1,11 @@
 import React from 'react';
-import { ActivityIndicator, Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authPalette as P } from '../../../../theme';
 import { t } from '../../../../../../i18n/farmer';
 import { af } from './i18n';
 import { ArrowBackIcon, CameraIcon, CheckIcon, CloseIcon, PawPrintIcon } from './icons';
-import {
-  GENDER_OPTIONS,
-  genderLabel,
-  organicStatusLabel,
-  SPECIES_OPTIONS,
-  speciesLabel,
-  STATUS_OPTIONS,
-} from './model';
+import { GENDER_OPTIONS, genderLabel, organicStatusLabel, STATUS_OPTIONS } from './model';
 import { editPickerStyles, HIT_SLOP_CLOSE, HIT_SLOP_HEADER, registerPickerStyles, styles } from './styles';
 import type { AnimalForm, AnimalFormValues } from './useAnimalForm';
 import { appAlert } from '@tohfa/mobile-ui';
@@ -141,7 +134,7 @@ export function SubmitBar({
 /** 'register': header row + close button + check mark. 'edit': plain list, tap anywhere to close. */
 export type PickerVariant = 'register' | 'edit';
 
-interface OptionPickerProps<V extends string> {
+export interface OptionPickerProps<V extends string> {
   variant: PickerVariant;
   visible: boolean;
   title: string;
@@ -152,7 +145,12 @@ interface OptionPickerProps<V extends string> {
   onClose: () => void;
 }
 
-function OptionPickerModal<V extends string>(props: OptionPickerProps<V>): React.JSX.Element {
+/**
+ * The farmer form option picker. Also used by the admin-managed dropdowns
+ * (screens/farm/catalogOptions/CatalogDropdown.tsx), so every list-backed field
+ * opens the same picker. Long lists scroll inside the card.
+ */
+export function OptionPickerModal<V extends string>(props: OptionPickerProps<V>): React.JSX.Element {
   const { visible, onClose } = props;
   return (
     <Modal
@@ -188,20 +186,22 @@ function RegisterPicker<V extends string>({
             <CloseIcon size={18} color={P.twGray400} />
           </TouchableOpacity>
         </View>
-        {options.map((opt) => {
-          const isSelected = selected === opt;
-          return (
-            <TouchableOpacity
-              key={opt}
-              style={[s.modalOption, isSelected && s.modalOptionSelected]}
-              onPress={() => onSelect(opt)}
-              activeOpacity={0.7}
-            >
-              <Text style={[s.modalOptionText, isSelected && s.modalOptionTextSelected]}>{labelFor(opt)}</Text>
-              {isSelected && <CheckIcon size={18} color={P.twGreen700} />}
-            </TouchableOpacity>
-          );
-        })}
+        <ScrollView keyboardShouldPersistTaps="handled">
+          {options.map((opt) => {
+            const isSelected = selected === opt;
+            return (
+              <TouchableOpacity
+                key={opt}
+                style={[s.modalOption, isSelected && s.modalOptionSelected]}
+                onPress={() => onSelect(opt)}
+                activeOpacity={0.7}
+              >
+                <Text style={[s.modalOptionText, isSelected && s.modalOptionTextSelected]}>{labelFor(opt)}</Text>
+                {isSelected && <CheckIcon size={18} color={P.twGreen700} />}
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
       </View>
     </View>
   );
@@ -214,21 +214,27 @@ function EditPicker<V extends string>({ title, options, selected, labelFor, onSe
     <TouchableOpacity style={s.modalOverlay} activeOpacity={1} onPress={onClose}>
       <View style={[s.modalCard, { marginTop: insets.top, marginBottom: insets.bottom }]}>
         <Text style={s.modalTitle}>{title}</Text>
-        {options.map((opt) => (
-          <TouchableOpacity
-            key={opt}
-            style={[s.modalOption, selected === opt && s.modalOptionSelected]}
-            onPress={() => onSelect(opt)}
-          >
-            <Text style={[s.modalOptionText, selected === opt && s.modalOptionTextSelected]}>{labelFor(opt)}</Text>
-          </TouchableOpacity>
-        ))}
+        <ScrollView keyboardShouldPersistTaps="handled">
+          {options.map((opt) => (
+            <TouchableOpacity
+              key={opt}
+              style={[s.modalOption, selected === opt && s.modalOptionSelected]}
+              onPress={() => onSelect(opt)}
+            >
+              <Text style={[s.modalOptionText, selected === opt && s.modalOptionTextSelected]}>{labelFor(opt)}</Text>
+            </TouchableOpacity>
+          ))}
+        </ScrollView>
       </View>
     </TouchableOpacity>
   );
 }
 
-/** The species / gender / organic-status pickers, driven by `form.state.openPicker`. */
+/**
+ * The gender / organic-status pickers, driven by `form.state.openPicker`. The
+ * species picker now lives with its field (AnimalFormFields), because its
+ * options come from the admin-managed list.
+ */
 export function AnimalOptionPickers({ form, variant }: { form: AnimalForm; variant: PickerVariant }): React.JSX.Element {
   const { state, patch } = form;
   const close = () => patch({ openPicker: null });
@@ -236,16 +242,6 @@ export function AnimalOptionPickers({ form, variant }: { form: AnimalForm; varia
 
   return (
     <>
-      <OptionPickerModal
-        variant={variant}
-        visible={state.openPicker === 'species'}
-        title={af('picker.species')}
-        options={SPECIES_OPTIONS}
-        selected={state.species}
-        labelFor={speciesLabel}
-        onSelect={(species) => choose({ species })}
-        onClose={close}
-      />
       <OptionPickerModal
         variant={variant}
         visible={state.openPicker === 'gender'}

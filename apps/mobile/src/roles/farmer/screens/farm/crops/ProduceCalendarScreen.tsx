@@ -18,6 +18,7 @@ import type { DiaryPlot } from '../../../api/farmDiary';
 import { listAllHarvestedFarmCrops } from '../../../api/crops';
 import {
   ACTIVE_CROP_STATUSES,
+  cropDisplayTitle,
   loadFarmCropEntries,
   sortHarvestedNewestFirst,
   toHarvestedCropData,
@@ -247,9 +248,7 @@ function harvestedStatusText(crop: HarvestedCropData): string {
 }
 
 function cropTitle(crop: CropItem): string {
-  return crop.variety && crop.variety !== crop.name
-    ? t('farmer.crops.calendar.cropTitle', { name: crop.name, variety: crop.variety })
-    : crop.name;
+  return cropDisplayTitle(crop.name, crop.variety);
 }
 
 function cropZoneLine(crop: CropItem): string {

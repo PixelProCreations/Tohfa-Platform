@@ -296,7 +296,6 @@ export function SoilHealthTrackerScreen({ farmId, onBack }: SoilHealthTrackerScr
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Soil Health Tracker</Text>
             <Text style={styles.headerSubtitle}>pH, OC, TDS & NPK over time</Text>
           </View>

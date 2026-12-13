@@ -1,7 +1,8 @@
 import { useMemo, useReducer } from 'react';
 import type { CropMasterResponse, SeedQuantityUnit } from '../../../../api/crops';
 import type { DiaryPlot } from '../../../../api/farmDiary';
-import { addMaturityDays, formatDisplayDate, parseDisplayDate, type UiGrade } from './constants';
+import { formatDisplayDate, parseDisplayDate, type UiGrade } from './constants';
+import { suggestHarvestDate } from './harvestSuggestion';
 
 export type DateField = 'plantation' | 'harvest';
 
@@ -28,7 +29,14 @@ export interface NewCropFormState {
   selectedPlotId: string | null;
   areaAcres: string;
   plantationDate: string;
+  /** Display date ("22 Feb 2027"), or '' when not set (it is optional when saving). */
   expectedHarvestDate: string;
+  /**
+   * BR-301: the farmer picked the expected harvest date by hand. From then on a
+   * change of crop or planting date never overwrites it; until then it follows
+   * the crop's own suggestion (or stays empty when there is none).
+   */
+  harvestDateEdited: boolean;
   expectedQtyKg: string;
   expectedGrade: UiGrade;
 
@@ -53,7 +61,7 @@ export interface NewCropFormState {
 /** Fields a caller may set directly with `set`. */
 export type NewCropFormPatch = Partial<NewCropFormState>;
 
-type Action =
+export type NewCropAction =
   | { type: 'set'; patch: NewCropFormPatch }
   | { type: 'optionsLoaded'; plots: DiaryPlot[]; crops: CropMasterResponse[] }
   | { type: 'selectCrop'; crop: CropMasterResponse }
@@ -67,7 +75,26 @@ function areaText(plot: DiaryPlot): string {
   return plot.areaAcres !== null ? String(plot.areaAcres) : '';
 }
 
-function initialState(): NewCropFormState {
+/** The selected crop's master row, if it is in the loaded list. */
+function selectedCrop(state: NewCropFormState): CropMasterResponse | undefined {
+  return state.cropMasterList.find((c) => c.id === state.selectedCropMasterId);
+}
+
+/**
+ * BR-301: re-derive the expected harvest date from the selected crop and the
+ * planting date, unless the farmer picked it by hand. No suggestion (perennial
+ * crop, or days to harvest not set) leaves it empty; there is no fixed default.
+ */
+function withSuggestedHarvest(state: NewCropFormState): NewCropFormState {
+  if (state.harvestDateEdited) return state;
+  const suggestion = suggestHarvestDate(selectedCrop(state), parseDisplayDate(state.plantationDate));
+  return {
+    ...state,
+    expectedHarvestDate: suggestion.kind === 'date' ? formatDisplayDate(suggestion.date) : '',
+  };
+}
+
+export function initialNewCropState(): NewCropFormState {
   const now = new Date();
   return {
     step: 1,
@@ -86,7 +113,8 @@ function initialState(): NewCropFormState {
     selectedPlotId: null,
     areaAcres: '',
     plantationDate: formatDisplayDate(now),
-    expectedHarvestDate: formatDisplayDate(addMaturityDays(new Date(Date.now()))),
+    expectedHarvestDate: '',
+    harvestDateEdited: false,
     expectedQtyKg: '',
     expectedGrade: 'Grade A',
     isSubmitting: false,
@@ -103,7 +131,7 @@ function initialState(): NewCropFormState {
   };
 }
 
-function reducer(state: NewCropFormState, action: Action): NewCropFormState {
+export function newCropReducer(state: NewCropFormState, action: NewCropAction): NewCropFormState {
   switch (action.type) {
     case 'set':
       return { ...state, ...action.patch };
@@ -124,15 +152,15 @@ function reducer(state: NewCropFormState, action: Action): NewCropFormState {
         next.cropName = firstCrop.name;
         next.selectedCropMasterId = firstCrop.id;
       }
-      return next;
+      return withSuggestedHarvest(next);
     }
     case 'selectCrop':
-      return {
+      return withSuggestedHarvest({
         ...state,
         cropName: action.crop.name,
         selectedCropMasterId: action.crop.id,
         showCropPicker: false,
-      };
+      });
     // When the plot changes, auto-fill Area from the plot's own recorded size
     // (informational display only — CreateFarmCropBody has no area field).
     case 'selectZone':
@@ -144,8 +172,9 @@ function reducer(state: NewCropFormState, action: Action): NewCropFormState {
         showZonePicker: false,
       };
     case 'openCalendar': {
+      // An empty expected harvest date opens the calendar at the planting date.
       const initialDate = parseDisplayDate(
-        action.field === 'plantation' ? state.plantationDate : state.expectedHarvestDate,
+        action.field === 'harvest' && state.expectedHarvestDate ? state.expectedHarvestDate : state.plantationDate,
       );
       return {
         ...state,
@@ -167,16 +196,10 @@ function reducer(state: NewCropFormState, action: Action): NewCropFormState {
     case 'confirmDate': {
       const formatted = formatDisplayDate(state.selectedCalendarDate);
       if (state.activeDateField === 'plantation') {
-        // Auto-suggest harvest date. See DEFAULT_MATURITY_DAYS's docblock for
-        // why this can't be looked up per-crop today.
-        return {
-          ...state,
-          plantationDate: formatted,
-          expectedHarvestDate: formatDisplayDate(addMaturityDays(state.selectedCalendarDate)),
-          showDatePicker: false,
-        };
+        // BR-301: re-suggest the harvest date from the crop's own days to harvest.
+        return withSuggestedHarvest({ ...state, plantationDate: formatted, showDatePicker: false });
       }
-      return { ...state, expectedHarvestDate: formatted, showDatePicker: false };
+      return { ...state, expectedHarvestDate: formatted, harvestDateEdited: true, showDatePicker: false };
     }
   }
 }
@@ -194,7 +217,7 @@ export interface NewCropFormApi {
 }
 
 export function useNewCropForm(): NewCropFormApi {
-  const [state, dispatch] = useReducer(reducer, undefined, initialState);
+  const [state, dispatch] = useReducer(newCropReducer, undefined, initialNewCropState);
   // dispatch is referentially stable, so the action creators are too; callers
   // can safely close over them in a mount-only effect / useCallback([]).
   const actions = useMemo(

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Modal,
@@ -9,18 +9,28 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { EmptyState, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { DatePicker, EmptyState, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Line, Path, Rect } from 'react-native-svg';
 import { t } from '../../../../../i18n/farmer';
 import { formatErrorMessage } from '../../../../../shell/api/client';
-import { authPalette as P, typography } from '../../../theme';
+import {
+  authPalette as P,
+  MIN_TOUCH_TARGET,
+  radius,
+  spacing,
+  typography,
+  weights,
+} from '../../../theme';
 import {
   listActiveCrops,
   listDiaryPlots,
   type DiaryActiveCrop,
+  type DiaryAppliesTo,
   type DiaryPlot,
 } from '../../../api/farmDiary';
 import type { CropItem } from '../crops/ProduceCalendarScreen';
+import { formatSafeDate } from '../../../polyfills';
+import { formatIsoLocalDate, formatWallClockHHMM } from './activityFieldsLogic';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons
@@ -126,25 +136,45 @@ function CalendarBoxIcon({ size = 22, color = P.twGray500 }: { size?: number; co
 // Props & Component
 // ─────────────────────────────────────────────
 
-/** Cosmetic placeholder — the entry's real `activityOn` defaults server-side. */
-const DATE_LABEL_FALLBACK = '16 Jul 2026';
-
-export interface NewFarmDiaryEntryStep1Data {
-  plotId: string;
-  plotName: string;
+/** Fields every entry carries, whatever it is for. */
+interface NewFarmDiaryEntryStep1Common {
   /**
-   * Only set when the plot had more than one active crop and the farmer picked
-   * one. With a single active crop the server resolves it from `plotId`.
+   * Local ISO date YYYY-MM-DD picked on the date card: today by default,
+   * never later than today (BR-268).
    */
-  farmCropId?: string;
-  /**
-   * The picked farm crop, always set (even with a single crop) so Step 2 can
-   * offer only the activities allowed for that crop.
-   */
-  activeFarmCropId: string;
-  cropName: string;
+  activityOn: string;
+  /** Local wall-clock HH:MM recorded when Step 1 opened (BR-268, D5); not editable. */
+  activityTime: string;
+  /** The date card's display label ("Today · <date>", or just the date for an earlier day). */
   date: string;
 }
+
+/** CROP entry: one field and one GROWING crop on it, exactly as before FARM entries existed. */
+export interface NewFarmDiaryEntryStep1CropData extends NewFarmDiaryEntryStep1Common {
+  appliesTo: 'CROP';
+  plotId: string;
+  plotName: string;
+  /** Always set: the picked GROWING crop on the plot (T5), even when it is the only one. */
+  farmCropId: string;
+  /** Same id forwarded to Step 2 for BR-258 activity-crop filtering. */
+  activeFarmCropId: string;
+  cropName: string;
+}
+
+/**
+ * FARM entry (livestock, farm maintenance): no crop, and the field is
+ * optional — null means the work was on the whole farm.
+ */
+export interface NewFarmDiaryEntryStep1FarmData extends NewFarmDiaryEntryStep1Common {
+  appliesTo: 'FARM';
+  plotId: string | null;
+  plotName: string | null;
+  farmCropId: null;
+  activeFarmCropId: null;
+  cropName: null;
+}
+
+export type NewFarmDiaryEntryStep1Data = NewFarmDiaryEntryStep1CropData | NewFarmDiaryEntryStep1FarmData;
 
 export interface NewFarmDiaryEntryScreenProps {
   crop?: CropItem | null;
@@ -155,6 +185,12 @@ export interface NewFarmDiaryEntryScreenProps {
 
 type LoadState = 'loading' | 'error' | 'ready';
 
+/** The two kinds of entry, in display order; Crop is the default. */
+const ENTRY_KINDS = [
+  { kind: 'CROP', labelKey: 'farmer.farmDiary.newEntry.step1.entryKindCrop' },
+  { kind: 'FARM', labelKey: 'farmer.farmDiary.newEntry.step1.entryKindFarm' },
+] as const satisfies readonly { kind: DiaryAppliesTo; labelKey: string }[];
+
 export function NewFarmDiaryEntryScreen({
   crop,
   onBack,
@@ -162,6 +198,18 @@ export function NewFarmDiaryEntryScreen({
   onNext,
 }: NewFarmDiaryEntryScreenProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
+  // The entry's time is captured once, when Step 1 opens (BR-268). The date
+  // starts as that same day and the farmer may move it back, never forward.
+  const openedAtRef = useRef<Date>(new Date());
+  const [selectedDate, setSelectedDate] = useState<Date>(() => openedAtRef.current);
+  const [isDatePickerOpen, setIsDatePickerOpen] = useState<boolean>(false);
+  // Last selectable moment: the end of the day Step 1 opened. The picker greys
+  // out later days, and handleDateSelect clamps again in case it ever doesn't.
+  const maxDate = useMemo(() => {
+    const end = new Date(openedAtRef.current.getTime());
+    end.setHours(23, 59, 59, 999);
+    return end;
+  }, []);
   // Plots
   const [plots, setPlots] = useState<DiaryPlot[]>([]);
   const [plotsState, setPlotsState] = useState<LoadState>('loading');
@@ -178,6 +226,14 @@ export function NewFarmDiaryEntryScreen({
 
   const [isFieldModalOpen, setIsFieldModalOpen] = useState<boolean>(false);
   const [isCropModalOpen, setIsCropModalOpen] = useState<boolean>(false);
+
+  // CROP (default) or FARM. A FARM entry keeps its own optional field pick
+  // (null = whole farm) so switching kinds never disturbs the crop-mode
+  // field/crop choice, and the crop-mode auto-picked field never leaks into a
+  // farm entry.
+  const [entryKind, setEntryKind] = useState<DiaryAppliesTo>('CROP');
+  const [farmPlotId, setFarmPlotId] = useState<string | null>(null);
+  const isFarm = entryKind === 'FARM';
 
   useEffect(() => {
     const controller = new AbortController();
@@ -230,13 +286,48 @@ export function NewFarmDiaryEntryScreen({
   const selectedPlot = plots.find((p) => p.id === selectedPlotId) ?? null;
   const selectedCrop = crops.find((c) => c.id === selectedCropId) ?? null;
   const hasNoActiveCrop = cropsState === 'ready' && crops.length === 0;
-  const canProceed = plotsState === 'ready' && selectedPlot !== null && selectedCrop !== null;
+  const farmPlot = plots.find((p) => p.id === farmPlotId) ?? null;
+  // A farm entry needs nothing picked: no field means the whole farm.
+  const canProceed = isFarm
+    ? true
+    : plotsState === 'ready' && selectedPlot !== null && selectedCrop !== null;
 
-  const dateLabel = t('farmer.farmDiary.newEntry.step1.dateValue', { date: DATE_LABEL_FALLBACK });
+  const openedAt = openedAtRef.current;
+  const activityOn = formatIsoLocalDate(selectedDate);
+  const activityTime = formatWallClockHHMM(openedAt);
+  const isToday = activityOn === formatIsoLocalDate(openedAt);
+  const dateLabel = isToday
+    ? t('farmer.farmDiary.newEntry.step1.dateValue', { date: formatSafeDate(selectedDate) })
+    : formatSafeDate(selectedDate);
+
+  const handleDateSelect = (date: Date) => {
+    setIsDatePickerOpen(false);
+    if (Number.isNaN(date.getTime())) return;
+    // BR-268: an entry is never dated in the future — a later day falls back to today.
+    setSelectedDate(date.getTime() > maxDate.getTime() ? openedAt : date);
+  };
 
   const handleFieldChange = (plotId: string) => {
-    setSelectedPlotId(plotId);
+    if (isFarm) {
+      setFarmPlotId(plotId);
+    } else {
+      setSelectedPlotId(plotId);
+    }
     setIsFieldModalOpen(false);
+  };
+
+  const handleClearFarmField = () => {
+    setFarmPlotId(null);
+    setIsFieldModalOpen(false);
+  };
+
+  const handleEntryKindChange = (kind: DiaryAppliesTo) => {
+    if (kind === entryKind) return;
+    setEntryKind(kind);
+    setIsFieldModalOpen(false);
+    setIsCropModalOpen(false);
+    // Entering Farm always starts from the whole farm, never a stale pick.
+    if (kind === 'FARM') setFarmPlotId(null);
   };
 
   const handleCropChange = (cropId: string) => {
@@ -245,15 +336,31 @@ export function NewFarmDiaryEntryScreen({
   };
 
   const handleProceed = () => {
-    if (!onNext || !selectedPlot || !selectedCrop) return;
+    if (!onNext) return;
+    if (isFarm) {
+      onNext({
+        appliesTo: 'FARM',
+        plotId: farmPlot?.id ?? null,
+        plotName: farmPlot?.name ?? null,
+        farmCropId: null,
+        activeFarmCropId: null,
+        cropName: null,
+        activityOn,
+        activityTime,
+        date: dateLabel,
+      });
+      return;
+    }
+    if (!selectedPlot || !selectedCrop) return;
     onNext({
+      appliesTo: 'CROP',
       plotId: selectedPlot.id,
       plotName: selectedPlot.name,
-      // Only an explicit choice among several crops is sent; with one crop the
-      // server derives it from the plot.
-      ...(crops.length > 1 ? { farmCropId: selectedCrop.id } : {}),
+      farmCropId: selectedCrop.id,
       activeFarmCropId: selectedCrop.id,
       cropName: selectedCrop.cropName,
+      activityOn,
+      activityTime,
       date: dateLabel,
     });
   };
@@ -268,6 +375,64 @@ export function NewFarmDiaryEntryScreen({
         : hasNoActiveCrop
           ? t('farmer.farmDiary.newEntry.step1.noActiveCrop')
           : (selectedCrop?.cropName ?? t('farmer.farmDiary.newEntry.step1.selectCropPlaceholder'));
+
+  /**
+   * FARM entry's optional field. Loading and load errors show as in crop
+   * mode but never block Next (the entry can always be for the whole farm),
+   * and a farmer with no fields simply sees no field picker.
+   */
+  const renderFarmField = (): React.JSX.Element | null => {
+    if (plotsState === 'loading') {
+      return (
+        <View style={styles.statusBox}>
+          <ActivityIndicator color={P.twGreen700} />
+          <Text style={styles.statusText}>{t('farmer.farmDiary.newEntry.step1.loadingFields')}</Text>
+        </View>
+      );
+    }
+    if (plotsState === 'error') {
+      return (
+        <View style={[styles.statusBox, styles.errorBox]}>
+          <Text style={styles.errorText}>{plotsError}</Text>
+          <TouchableOpacity
+            style={styles.retryButton}
+            onPress={() => setPlotsReloadKey((k) => k + 1)}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.farmDiary.newEntry.step1.retryFieldsLabel')}
+          >
+            <Text style={styles.retryButtonText}>{t('farmer.common.retry')}</Text>
+          </TouchableOpacity>
+        </View>
+      );
+    }
+    if (plots.length === 0) return null;
+    return (
+      <View style={styles.fieldGroup}>
+        <View style={styles.labelRow}>
+          <FieldSquareIcon size={15} color={P.twGreen800} />
+          <Text style={styles.labelTitle}> {t('farmer.farmDiary.newEntry.step1.fieldLabel')} </Text>
+        </View>
+
+        <TouchableOpacity
+          style={[styles.dropdownBox, farmPlot !== null && styles.dropdownBoxActive]}
+          activeOpacity={0.8}
+          onPress={() => setIsFieldModalOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={t('farmer.farmDiary.common.selectFieldModalTitle')}
+        >
+          <Text style={styles.dropdownSelectedText}>
+            {farmPlot?.name ?? t('farmer.farmDiary.newEntry.step1.wholeFarmPlaceholder')}
+          </Text>
+          <ChevronDownIcon size={18} color={farmPlot !== null ? P.twGreen700 : P.twGray500} />
+        </TouchableOpacity>
+
+        <Text style={styles.helperNote}>{t('farmer.farmDiary.newEntry.step1.farmFieldHelperNote')}</Text>
+      </View>
+    );
+  };
+
+  const modalPlotId = isFarm ? farmPlotId : selectedPlotId;
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -315,12 +480,47 @@ export function NewFarmDiaryEntryScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {/* ── 0. Entry kind: Crop (default) | Farm ── */}
+        <View style={styles.fieldGroup}>
+          <View style={styles.labelRow}>
+            <Text style={styles.labelTitle}>{t('farmer.farmDiary.newEntry.step1.entryKindLabel')}</Text>
+          </View>
+          <View style={styles.segmentedRow} accessibilityRole="radiogroup">
+            {ENTRY_KINDS.map(({ kind, labelKey }) => {
+              const isSelected = entryKind === kind;
+              const label = t(labelKey);
+              return (
+                <TouchableOpacity
+                  key={kind}
+                  style={[styles.segmentedOption, isSelected && styles.segmentedOptionSelected]}
+                  activeOpacity={0.8}
+                  onPress={() => handleEntryKindChange(kind)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: isSelected }}
+                  accessibilityLabel={`${t('farmer.farmDiary.newEntry.step1.entryKindLabel')}: ${label}`}
+                  testID={`diary-step1-kind-${kind}`}
+                >
+                  <Text
+                    style={[styles.segmentedOptionText, isSelected && styles.segmentedOptionTextSelected]}
+                  >
+                    {label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </View>
+
         {/* ── Subtitle Instruction ── */}
         <Text style={styles.introInstruction}>
-          {t('farmer.farmDiary.newEntry.step1.introInstruction')}
+          {isFarm
+            ? t('farmer.farmDiary.newEntry.step1.farmIntroInstruction')
+            : t('farmer.farmDiary.newEntry.step1.introInstruction')}
         </Text>
 
-        {plotsState === 'loading' ? (
+        {isFarm ? (
+          renderFarmField()
+        ) : plotsState === 'loading' ? (
           <View style={styles.statusBox}>
             <ActivityIndicator color={P.twGreen700} />
             <Text style={styles.statusText}>{t('farmer.farmDiary.newEntry.step1.loadingFields')}</Text>
@@ -441,8 +641,15 @@ export function NewFarmDiaryEntryScreen({
           </>
         )}
 
-        {/* ── 4. Date Card ── */}
-        <View style={styles.infoCard}>
+        {/* ── 4. Date Card (tap to pick today or an earlier day, BR-268) ── */}
+        <TouchableOpacity
+          style={styles.infoCard}
+          activeOpacity={0.8}
+          onPress={() => setIsDatePickerOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel={t('farmer.farmDiary.newEntry.step1.selectDateTitle')}
+          testID="diary-step1-date-select"
+        >
           <View style={styles.infoIconBox}>
             <CalendarBoxIcon size={22} color={P.twGray500} />
           </View>
@@ -450,10 +657,8 @@ export function NewFarmDiaryEntryScreen({
             <Text style={styles.infoCardLabel}>{t('farmer.farmDiary.newEntry.step1.dateCardLabel')}</Text>
             <Text style={styles.infoCardValue}>{dateLabel}</Text>
           </View>
-          <View style={styles.autoBadge}>
-            <Text style={styles.autoBadgeText}>{t('farmer.farmDiary.newEntry.step1.autoBadge')}</Text>
-          </View>
-        </View>
+          <CalendarBoxIcon size={18} color={P.muted} />
+        </TouchableOpacity>
       </ScrollView>
 
       {/* ── Bottom Sticky Action Button ── */}
@@ -486,19 +691,39 @@ export function NewFarmDiaryEntryScreen({
         >
           <View style={styles.modalContent}>
             <Text style={styles.modalHeading}>{t('farmer.farmDiary.newEntry.step1.selectFieldZoneModalTitle')}</Text>
+            {isFarm && (
+              <TouchableOpacity
+                style={[
+                  styles.modalOption,
+                  farmPlotId === null ? styles.modalOptionSelected : undefined,
+                ]}
+                onPress={handleClearFarmField}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.farmDiary.newEntry.step1.clearFieldLabel')}
+              >
+                <Text
+                  style={[
+                    styles.modalOptionText,
+                    farmPlotId === null ? styles.modalOptionTextSelected : undefined,
+                  ]}
+                >
+                  {t('farmer.farmDiary.wholeFarm')}
+                </Text>
+              </TouchableOpacity>
+            )}
             {plots.map((plot) => (
               <TouchableOpacity
                 key={plot.id}
                 style={[
                   styles.modalOption,
-                  selectedPlotId === plot.id ? styles.modalOptionSelected : undefined,
+                  modalPlotId === plot.id ? styles.modalOptionSelected : undefined,
                 ]}
                 onPress={() => handleFieldChange(plot.id)}
               >
                 <Text
                   style={[
                     styles.modalOptionText,
-                    selectedPlotId === plot.id ? styles.modalOptionTextSelected : undefined,
+                    modalPlotId === plot.id ? styles.modalOptionTextSelected : undefined,
                   ]}
                 >
                   {plot.name}
@@ -548,6 +773,16 @@ export function NewFarmDiaryEntryScreen({
           </View>
         </TouchableOpacity>
       </Modal>
+
+      {/* ── Date Picker (today or earlier, BR-268) ── */}
+      <DatePicker
+        visible={isDatePickerOpen}
+        onClose={() => setIsDatePickerOpen(false)}
+        value={selectedDate}
+        maxDate={maxDate}
+        title={t('farmer.farmDiary.newEntry.step1.selectDateTitle')}
+        onSelect={handleDateSelect}
+      />
     </SafeAreaView>
   );
 }
@@ -685,6 +920,36 @@ const styles = StyleSheet.create({
     marginTop: 6,
   },
 
+  /* Entry kind (Crop | Farm): same segmented look as the diary's Step 3 choices (ActivityFieldsForm). */
+  segmentedRow: {
+    flexDirection: 'row',
+    backgroundColor: P.lightGreen,
+    borderRadius: radius.lg,
+    padding: spacing.xs,
+    gap: spacing.xs,
+  },
+  segmentedOption: {
+    flex: 1,
+    minHeight: MIN_TOUCH_TARGET - spacing.xs,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.xs,
+    borderRadius: radius.md,
+  },
+  segmentedOptionSelected: {
+    backgroundColor: P.primary,
+  },
+  segmentedOptionText: {
+    fontSize: typography.bodySmall,
+    fontWeight: weights.bold,
+    color: P.deepGreen,
+    textAlign: 'center',
+  },
+  segmentedOptionTextSelected: {
+    color: P.white,
+  },
+
   /* Info Cards */
   infoCard: {
     flexDirection: 'row',
@@ -721,18 +986,6 @@ const styles = StyleSheet.create({
     fontSize: typography.bodySmall,
     color: P.slate500,
     marginTop: 2,
-  },
-  autoBadge: {
-    backgroundColor: P.slate200,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 6,
-  },
-  autoBadgeText: {
-    fontSize: typography.caption,
-    fontWeight: '700',
-    color: P.slate600,
-    letterSpacing: 0.4,
   },
 
   /* Bottom Sticky Bar */

@@ -11,7 +11,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { formatErrorMessage } from '../../../../../shell/api/client';
-import { getLocale } from '../../../../../i18n/farmer';
+import { getLocale, t } from '../../../../../i18n/farmer';
 import { authPalette as P } from '../../../theme';
 import {
   getDiaryCalendar,
@@ -222,6 +222,11 @@ export function iconForCategory(iconKey: string | null | undefined): IconCompone
 
 function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
+}
+
+/** `value` when it has visible text, else undefined — so `??` falls through blanks too. */
+function nonBlank(value: string | null | undefined): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 /** `YYYY-MM` for a 0-indexed month. */
@@ -447,7 +452,17 @@ export function useDiaryDayEntries(date: string): DiaryDayEntries {
 
     const load = async (): Promise<void> => {
       const items = await fetchAllEntriesForDate(date, signal);
-      const plotIds = Array.from(new Set(items.map((e) => e.plotId)));
+      // Only CROP entries need a crop name, and only when the server did not
+      // already send one. A FARM entry has no crop (and may have no plot), so
+      // it never triggers a lookup — `listActiveCrops(null)` would be a bad URL.
+      const plotIds = Array.from(
+        new Set(
+          items
+            .filter((e) => e.farmCropId !== null && nonBlank(e.cropName) === undefined)
+            .map((e) => e.plotId)
+            .filter((id): id is string => id !== null),
+        ),
+      );
       const missing = plotIds.filter((id) => !cropsByPlot.current.has(id));
       const results = await Promise.allSettled(missing.map((id) => listActiveCrops(id, signal)));
       if (signal.aborted) return;
@@ -543,6 +558,12 @@ export interface ResolvedDiaryEntry {
  * Display fallbacks are deliberate, not errors: an unknown key (taxonomy row
  * removed, crop no longer active) renders a generic label instead of blank
  * text or a crash.
+ *
+ * A FARM entry (livestock, farm maintenance) has no crop — `farmCropId` is
+ * null — so it reads "Farm" where a crop name would be, and its field is the
+ * attached plot's name or "Whole farm" when `plotId` is null. The server's
+ * `cropName`/`plotName` win when present; older servers send neither, so the
+ * client-side lookups remain the fallback.
  */
 export function resolveDiaryEntry(
   entry: DiaryEntrySummary,
@@ -550,12 +571,24 @@ export function resolveDiaryEntry(
   cropNameById: Map<string, string>,
 ): ResolvedDiaryEntry {
   const category = ref.categoryByKey.get(entry.categoryKey);
+  const cropName =
+    entry.farmCropId === null
+      ? t('farmer.farmDiary.farmEntry')
+      : nonBlank(entry.cropName) ??
+        nonBlank(cropNameById.get(entry.farmCropId)) ??
+        t('farmer.farmDiary.common.unknownCrop');
+  const plotName =
+    entry.plotId === null
+      ? nonBlank(entry.plotName) ?? t('farmer.farmDiary.wholeFarm')
+      : nonBlank(entry.plotName) ??
+        nonBlank(ref.plotNameById.get(entry.plotId)) ??
+        t('farmer.farmDiary.common.unknownField');
   return {
     entry,
-    categoryName: category?.name ?? 'Activity',
+    categoryName: nonBlank(category?.name) ?? t('farmer.farmDiary.common.unknownActivity'),
     subActivityName: ref.subActivityByKey.get(entry.subActivityKey)?.name ?? null,
-    cropName: cropNameById.get(entry.farmCropId) ?? 'Crop',
-    plotName: ref.plotNameById.get(entry.plotId) ?? 'Field',
+    cropName,
+    plotName,
     time: formatTimeOfDay(entry.loggedAt),
     duration: formatMinutes(entry.minutes),
     Icon: iconForCategory(category?.iconKey),

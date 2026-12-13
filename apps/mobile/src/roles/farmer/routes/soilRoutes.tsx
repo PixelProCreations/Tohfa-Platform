@@ -15,7 +15,7 @@ import { SoilTestScreen } from '../screens/profile/SoilTestScreen';
 import type { FarmerRouteRenderer } from './types';
 
 /** Soil management: tests, health, type, amendments, rotation, moisture, erosion and reports. */
-export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate, goBack }) => {
+export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate, goBack, nav }) => {
   // Every soil screen is scoped to one farm; an empty id is the screen's own "no farm" state.
   const farmId = typeof params['farmId'] === 'string' ? params['farmId'] : '';
   switch (screen) {
@@ -23,6 +23,11 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
       return (
         <SoilManagementScreen
           onBack={goBack}
+          // A farmer with several farms picks one on the hub. Keeping the choice in
+          // the hub's own params means the history entry pushed when a sub-screen
+          // opens carries it, so Back returns to the same farm (not the primary).
+          farmId={farmId || undefined}
+          onFarmChange={(id) => nav.setParams({ ...params, farmId: id })}
           onNavigateToSoilTestRecords={(id) => navigate('SoilTestRecords', { farmId: id })}
           onNavigateToSoilHealthTracker={(id) => navigate('SoilHealthTracker', { farmId: id })}
           onNavigateToSoilTypeClassification={(id) => navigate('SoilTypeClassification', { farmId: id })}

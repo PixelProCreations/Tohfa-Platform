@@ -125,9 +125,9 @@ describe('toHarvestedCropData (pure card mapper)', () => {
     expect(card.statusText).toBe(t('farmer.crops.status.harvested'));
   });
 
-  it('falls back to the crop name as the variety, and an empty area when the plot has none', () => {
+  it('owner 2026-12-14: no seed variety leaves the variety empty (never the crop name), and an empty area when the plot has none', () => {
     const card = toHarvestedCropData(crop({ seedVariety: null }), plot({ areaAcres: null }));
-    expect(card.variety).toBe('Beans');
+    expect(card.variety).toBe('');
     expect(card.area).toBe('');
   });
 

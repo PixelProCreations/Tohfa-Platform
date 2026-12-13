@@ -80,10 +80,10 @@ export interface CashTopUpScreenProps {
 }
 
 export function CashTopUpScreen({
-  amount = '2,000',
-  referenceCode = 'CASH-TU-7734',
-  generatedOn = '17 Sep 2026, 09:25 AM',
-  validFor = '7 days',
+  amount = '—',
+  referenceCode = '—',
+  generatedOn = '—',
+  validFor = '—',
   onBack,
   onDone,
 }: CashTopUpScreenProps): React.JSX.Element {
@@ -106,7 +106,12 @@ export function CashTopUpScreen({
     }
   };
 
-  const formattedAmount = amount.startsWith('₹') ? amount : `₹${amount}`;
+  const formattedAmount =
+    amount === '—' || amount.trim().length === 0
+      ? '—'
+      : amount.startsWith('₹')
+      ? amount
+      : `₹${amount}`;
 
   return (
     <SafeAreaView style={styles.safeArea}>

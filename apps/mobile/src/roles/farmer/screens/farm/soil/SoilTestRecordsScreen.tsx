@@ -190,7 +190,6 @@ export function SoilTestRecordsScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Soil Test Records</Text>
             <Text style={styles.headerSubtitle}>Upload, track reminders, view history</Text>
           </View>

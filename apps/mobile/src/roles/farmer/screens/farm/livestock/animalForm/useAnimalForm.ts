@@ -2,7 +2,7 @@ import { useCallback, useReducer } from 'react';
 import type { FormGender, FormOrganicStatus, FormSource } from './model';
 
 /** The option-list modals; at most one is open at a time. */
-export type OptionPicker = 'species' | 'gender' | 'status';
+export type OptionPicker = 'gender' | 'status';
 
 export interface AnimalFormValues {
   tag: string;

@@ -61,6 +61,20 @@ describe('soil routes forward the ids the screen resolved', () => {
     expect(navigate).toHaveBeenCalledWith('SoilTest', { farmId: 'farm-1', recordId: 'rec-42' });
   });
 
+  it('SoilManagement keeps the farm the farmer chose in its own params, so Back from a sub-screen returns to it', () => {
+    const setParams = vi.fn();
+    const element = renderSoilRoute({
+      screen: 'SoilManagement',
+      params: { farmId: 'farm-2' },
+      navigate: vi.fn(),
+      goBack: vi.fn(),
+      nav: { setParams },
+    } as unknown as FarmerRouteContext) as React.ReactElement<Record<string, unknown>>;
+    expect(element.props['farmId']).toBe('farm-2');
+    (element.props['onFarmChange'] as (farmId: string) => void)('farm-3');
+    expect(setParams).toHaveBeenCalledWith({ farmId: 'farm-3' });
+  });
+
   it('SoilTest hands the recordId param to the screen, and none when absent', () => {
     expect(route('SoilTest', { farmId: 'farm-1', recordId: 'rec-42' }).element.props['recordId']).toBe('rec-42');
     expect(route('SoilTest', { farmId: 'farm-1' }).element.props['recordId']).toBeUndefined();

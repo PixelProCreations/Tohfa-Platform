@@ -73,8 +73,9 @@ export interface ListFarmCropsQuery {
 
 /**
  * A farm_crops row plus the crop_master fields the mobile crop screens render
- * for display (cropName/cropNameTa/cropIconKey) — never crop_master's
- * hsnCode or its internal categoryId (allow-list, same doctrine as BR-16).
+ * for display (cropName/cropNameTa/cropIconKey/cropImageUrl) — never
+ * crop_master's hsnCode or its internal categoryId (allow-list, same doctrine
+ * as BR-16).
  */
 export interface FarmCropResponse {
   id: string;
@@ -83,6 +84,20 @@ export interface FarmCropResponse {
   cropName: string;
   cropNameTa: string | null;
   cropIconKey: string | null;
+  /**
+   * BR-263: the crop type's picture, a 15-minute signed URL, or null when it has
+   * none. Optional so an older server (or a fixture) without it reads as "no
+   * picture". It can expire on an open screen: render it through CropThumb,
+   * which falls back to the screen's icon when it fails to load.
+   */
+  cropImageUrl?: string | null;
+  /**
+   * BR-263 item 10: the crop type's category (`categories.slug` / `.name`, e.g.
+   * `vegetables` / `Vegetables`). Optional so an older server (or a fixture)
+   * without it reads as "no category". Label it with cropCategoryLabel().
+   */
+  categorySlug?: string | null;
+  categoryName?: string | null;
   status: FarmCropStatus;
   plantedOn: string | null;
   expectedHarvestOn: string | null;
@@ -118,6 +133,22 @@ export interface CropMasterResponse {
   shelfLifeDays: number | null;
   iconKey: string | null;
   isActive: boolean;
+  /** BR-263: the crop type's picture (15-minute signed URL), or null. Optional as for FarmCropResponse. */
+  imageUrl?: string | null;
+  /** BR-263 item 10: the crop type's category. Optional as for FarmCropResponse. */
+  categorySlug?: string | null;
+  categoryName?: string | null;
+  /**
+   * BR-290: days to harvest as the admin typed it (free text, e.g. "70 days" or
+   * "90 - 120 days"). Read it with parseDurationDays (screens/dashboard/
+   * tohfaCalendarLogic.ts), never with parseInt. Optional: older fixtures omit it.
+   */
+  durationDays?: string | null;
+  /**
+   * BR-290 item 1: the crop is a perennial (tree) crop, so its seasonMonths are
+   * its harvest season. Optional until the server ships it; missing reads as false.
+   */
+  isPerennial?: boolean;
 }
 
 /**
@@ -594,6 +625,8 @@ export interface CropMilestoneTemplateResponse {
   cropMasterId: string | null;
   stageCode: string;
   stageName: string;
+  /** The Tamil stage name (BR-264), when the template has one. Optional: an older server omits it. */
+  stageNameTa?: string | null;
   description: string | null;
   sequenceOrder: number;
   expectedDaysAfterPlanting: number | null;

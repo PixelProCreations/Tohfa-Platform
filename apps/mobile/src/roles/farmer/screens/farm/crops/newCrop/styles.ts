@@ -47,6 +47,8 @@ const FLEX_WIDE = 1.2;
 const FLEX_SAVE = 1.5;
 const FLEX_APPLY = 1.4;
 const UNIT_SELECTOR_HEIGHT = 48;
+/** BR-263: the crop picture beside a crop picker row's name. */
+const PICKER_THUMB_SIZE = 32;
 
 export const SKELETON_HEIGHT = 56;
 export const SKELETON_RADIUS = 12;
@@ -442,6 +444,35 @@ export const styles = StyleSheet.create({
   },
   pickerOptionSelected: {
     backgroundColor: P.twGreen100,
+  },
+  // BR-263: a crop row lays its picture (when there is one) beside the name.
+  pickerOptionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  pickerOptionRowText: {
+    flexShrink: 1,
+  },
+  // BR-263 item 10: the crop's category under its name (muted, like helpText).
+  pickerOptionCategory: {
+    fontSize: typography.bodySmall,
+    color: P.twGray500,
+    marginTop: sp.s2,
+  },
+  // The chosen crop's category beside its name in the Crop field (muted).
+  selectorInputCategory: {
+    fontSize: typography.body,
+    fontWeight: '400',
+    color: P.twGray500,
+  },
+  // Sized and tinted on the image itself, so a crop with no picture (or one that
+  // fails to load) leaves no empty box behind.
+  pickerThumb: {
+    width: PICKER_THUMB_SIZE,
+    height: PICKER_THUMB_SIZE,
+    borderRadius: sz.s8,
+    backgroundColor: P.twGray100,
+    marginRight: sp.s12,
   },
   pickerOptionText: {
     fontSize: typography.bodyLarge,

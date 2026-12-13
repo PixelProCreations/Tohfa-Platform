@@ -138,6 +138,7 @@ export function useProfileData() {
             yearsInOrganic: res.farmingExperienceYears
               ? String(res.farmingExperienceYears)
               : prev.yearsInOrganic,
+            farmingType: res.farmingType || prev.farmingType,
             location: res.address || prev.location,
             photoUrl: res.photoUrl ?? null,
           }));

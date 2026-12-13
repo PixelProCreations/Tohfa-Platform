@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
@@ -12,23 +12,31 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { launchCamera } from 'react-native-image-picker';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
 import DocumentPicker, { type DocumentPickerResponse } from '../../../native/documentPicker';
-import { t } from '../../../../../i18n/farmer';
-import { errorMessage, useFieldValidation } from '../../../utils/validation';
+import { t, type TranslationKey } from '../../../../../i18n/farmer';
+import { errorMessage } from '../../../utils/validation';
 import {
-  DIARY_FIELD_ORDER,
-  DIARY_MINUTES_MAX_CHARS,
   DIARY_NOTES_MAX_LENGTH,
   DIARY_WORKER_NAME_MAX_LENGTH,
-  diaryEntryRules,
   workerFieldError,
-  type DiaryEntryField,
   type DiaryWorkerField,
 } from './diaryRules';
 import { extractFieldErrors, formatErrorMessage } from '../../../../../shell/api/client';
-import { authPalette as P, typography } from '../../../theme';
+import { authPalette as P, MIN_TOUCH_TARGET, radius, spacing, typography } from '../../../theme';
+import { ActivityFieldsForm } from './ActivityFieldsForm';
+import { iconForCategory } from './diaryLookups';
+import {
+  buildDiaryActivityFieldsPayload,
+  createInitialActivityFieldValues,
+  parseMinutesValue,
+  stripActivityBracket,
+  validateActivityFieldsForm,
+  type ActivityFieldValidationError,
+  type ActivityFormValues,
+} from './activityFieldsLogic';
 import {
   fromPaise,
   toPaise,
@@ -40,14 +48,21 @@ import {
 } from '@tohfa/shared-types';
 import {
   createDiaryEntry,
+  updateDiaryEntry,
   attachDiaryPhoto,
   type CreateDiaryEntryInput,
+  type DiaryAppliesTo,
   type DiaryWorkerInput,
   type AttachDiaryPhotoInput,
 } from '../../../api/farmDiary';
+import { VoiceNoteBlock } from './VoiceNoteBlock';
+import { useVoiceNote } from './useVoiceNote';
 import { signUpload } from '../../../api/registration';
 import { uploadWithResume } from '../../../api/uploader';
+import { getFarms } from '../../../api/farms';
+import { listMyWorkers, type Worker } from '../../../api/workforce';
 import type { CropItem } from '../crops/ProduceCalendarScreen';
+import { isRegisteredWorkerAlreadyAdded, registeredWorkerPrefill } from './diaryWorkerPicker';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons
@@ -60,20 +75,6 @@ function ArrowBackIcon({ size = 18, color = P.twGreen700 }: { size?: number; col
         d="M15 18L9 12L15 6"
         stroke={color}
         strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function WaterDropletOutlineIcon({ size = 20, color = P.sky600 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M12 2.69l5.66 5.66a8 8 0 11-11.31 0z"
-        stroke={color}
-        strokeWidth="2"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -207,17 +208,6 @@ function MicrophoneIcon({ size = 16, color = P.slate600 }: { size?: number; colo
   );
 }
 
-function PlayIcon({ size = 14, color = P.twGreen800 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M5 3l14 9-14 9V3z"
-        fill={color}
-      />
-    </Svg>
-  );
-}
-
 function NotesIcon({ size = 16, color = P.slate600 }: { size?: number; color?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -261,8 +251,18 @@ interface WorkerEntry {
    * total used for `totalCost` below (root CLAUDE.md §2.2).
    */
   wageRateInput: string;
-  task: string;
+  /**
+   * Set only on a row picked from the farmer's registered workers. Sent as
+   * `workerId` by `toWorkerInputs` so the server can count this row's hours x
+   * wage in that worker's payroll (BR-273); a typed row has none and never
+   * reaches payroll. Also used to show that worker as already added in the
+   * picker, even after the farmer edits the row's name.
+   */
+  registeredWorkerId?: string | undefined;
 }
+
+/** Where the registered-worker picker's roster fetch is. */
+type WorkerPickerStatus = 'loading' | 'ready' | 'error';
 
 /** Initials for the avatar circle, derived live from the editable name rather
  * than stored — a stored value would go stale the moment the farmer edits
@@ -275,34 +275,14 @@ function getInitials(name: string): string {
   return (first + last).toUpperCase();
 }
 
-const IRRIGATION_METHODS = [
-  'Drip',
-  'Sprinkler',
-  'Flood',
-  'Furrow',
-  'Basin',
-  'Sub-surface Drip',
-] as const;
-
-type IrrigationMethod = (typeof IRRIGATION_METHODS)[number];
-
-/** Display labels are translated; the canonical English value above is only used as a key. */
-const IRRIGATION_METHOD_LABEL_KEYS = {
-  Drip: 'farmer.farmDiary.newEntry.step3.irrigationMethod.drip',
-  Sprinkler: 'farmer.farmDiary.newEntry.step3.irrigationMethod.sprinkler',
-  Flood: 'farmer.farmDiary.newEntry.step3.irrigationMethod.flood',
-  Furrow: 'farmer.farmDiary.newEntry.step3.irrigationMethod.furrow',
-  Basin: 'farmer.farmDiary.newEntry.step3.irrigationMethod.basin',
-  'Sub-surface Drip': 'farmer.farmDiary.newEntry.step3.irrigationMethod.subSurfaceDrip',
-} as const;
-
-function irrigationMethodLabel(method: string): string {
-  return t(IRRIGATION_METHOD_LABEL_KEYS[method as IrrigationMethod] ?? IRRIGATION_METHOD_LABEL_KEYS.Drip);
-}
-
 // No fake seed data: the workforce section starts empty and only ever holds
 // what the farmer actually adds via "Add Worker" (see handleAddWorker below).
 const INITIAL_WORKERS: WorkerEntry[] = [];
+
+/** Owner pending design default (D11): offer camera capture alongside gallery. */
+export const DIARY_STEP3_DEFAULTS = {
+  diaryPhotoCamera: true,
+} as const;
 
 /** The only mime types `AttachDiaryPhotoInput.mimeType` (farmDiary.ts) accepts.
  * A narrower set than the backend's `ALLOWED_MIME_TYPES` (which also allows
@@ -326,32 +306,46 @@ interface DiaryPhotoDraft {
   storageKey: string | null;
   mimeType: AllowedPhotoMimeType | null;
   sizeBytes: number | null;
+  attached?: boolean;
 }
 
-const WAVEFORM_BARS = [10, 16, 22, 12, 18, 14, 20];
+export interface NewFarmDiaryEntryStep3SaveResult {
+  failedAttachCount?: number;
+  voiceAttachFailed?: boolean;
+}
 
 export interface NewFarmDiaryEntryStep3ScreenProps {
   crop?: CropItem | null;
-  /** Required for the create call. Missing means the Step 1 → 3 navigation lost it. */
+  /**
+   * Kind of entry picked in Step 1 (default CROP). A FARM entry never sends
+   * `farmCropId`, and sends `plotId` only when a field was picked.
+   */
+  appliesTo?: DiaryAppliesTo;
+  /**
+   * CROP: required for the create call; missing means the Step 1 → 3
+   * navigation lost it. FARM: optional — absent means the whole farm.
+   */
   plotId?: string | undefined;
-  /** Only present when Step 1 had several active crops and the farmer picked one. */
+  /** Only present when Step 1 had several active crops and the farmer picked one (T5 always sets it). */
   farmCropId?: string | undefined;
   categoryKey?: string | undefined;
+  categoryIconKey?: string | null | undefined;
   subActivityKey?: string | undefined;
   /** Display-only labels for the summary banner, carried forward from Steps 1 and 2. */
   entryCategory?: string | undefined;
   entrySubActivity?: string | undefined;
   fieldZone?: string | undefined;
   cropName?: string | undefined;
+  activityOn?: string | undefined;
+  activityTime?: string | undefined;
   onBack?: () => void;
   onCancel?: () => void;
-  onDone?: () => void;
-  onSave?: () => void;
+  onDone?: (result?: NewFarmDiaryEntryStep3SaveResult) => void;
+  onSave?: (result?: NewFarmDiaryEntryStep3SaveResult) => void;
 }
 
 /** Mirrors the server's zod bound on `minutes` (farm-diary.schema.ts). */
 const MAX_MINUTES = 1440;
-const ENTRY_RULES = diaryEntryRules(MAX_MINUTES);
 
 /** Inline message for one worker-row field (null when valid or blank). */
 function workerFieldMessage(field: DiaryWorkerField, value: string): string | null {
@@ -363,8 +357,12 @@ function toWorkerInputs(
   paymentStatus: 'Pending' | 'Paid',
 ): DiaryWorkerInput[] {
   return workers.map((w) => ({
+    // BR-273: link a roster-picked row to its registered worker. A typed row
+    // gets no `workerId` key at all (not `undefined`), so the body stays exact.
+    ...(w.registeredWorkerId ? { workerId: w.registeredWorkerId } : {}),
     name: w.name,
-    role: w.role,
+    // The server requires a role (min 1 character); a registered worker with no role title, or a typed row, gets "Worker".
+    role: w.role.trim() !== '' ? w.role.trim() : t('farmer.farmDiary.newEntry.step3.defaultWorkerRole'),
     hoursWorked: parseFloat(w.hoursWorked) || 0,
     // The UI already holds integer paise (root CLAUDE.md §2.2); pass through as-is.
     wageRatePaise: w.wageRatePaise,
@@ -374,26 +372,34 @@ function toWorkerInputs(
 
 export function NewFarmDiaryEntryStep3Screen({
   crop,
+  appliesTo = 'CROP',
   plotId,
   farmCropId,
   categoryKey,
+  categoryIconKey,
   subActivityKey,
   entryCategory = '',
   entrySubActivity = '',
   fieldZone = '',
   cropName: cropNameProp,
+  activityOn,
+  activityTime,
   onBack,
   onCancel,
   onDone,
   onSave,
 }: NewFarmDiaryEntryStep3ScreenProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
-  const cropName = cropNameProp ?? crop?.name ?? '';
+  const isFarm = appliesTo === 'FARM';
+  // A farm entry has no crop, even when the flow was opened from a crop's screen.
+  const cropName = isFarm ? '' : (cropNameProp ?? crop?.name ?? '');
+  // A farm entry without a field is for the whole farm, so a field is only required for crop work.
+  const isPlotMissing = !isFarm && !plotId;
 
   // A missing id here is a navigation bug, not something to mock around: surface
   // it and refuse to save rather than posting a half-formed entry.
   const missingIds = [
-    !plotId ? t('farmer.farmDiary.newEntry.step3.missingField') : null,
+    isPlotMissing ? t('farmer.farmDiary.newEntry.step3.missingField') : null,
     !categoryKey ? t('farmer.farmDiary.newEntry.step3.missingCategory') : null,
     !subActivityKey ? t('farmer.farmDiary.newEntry.step3.missingSubActivity') : null,
   ].filter((x): x is string => x !== null);
@@ -401,7 +407,7 @@ export function NewFarmDiaryEntryStep3Screen({
   // Dev-facing identifiers, kept separate from the translated `missingIdsLabel` above so this
   // diagnostic log stays in English regardless of the active locale.
   const missingIdsDevLabel = [
-    !plotId ? 'field' : null,
+    isPlotMissing ? 'field' : null,
     !categoryKey ? 'category' : null,
     !subActivityKey ? 'sub-activity' : null,
   ]
@@ -416,15 +422,24 @@ export function NewFarmDiaryEntryStep3Screen({
     }
   }, [missingIdsDevLabel]);
 
-  // Details State
-  const [irrigationMethod, setIrrigationMethod] = useState<string>('Drip');
-  const [isMethodModalOpen, setIsMethodModalOpen] = useState<boolean>(false);
-  const [timeSpent, setTimeSpent] = useState<string>('45');
+  // Details State (per-activity fields + minutes initialized per D1/D4)
+  const [fieldValues, setFieldValues] = useState<ActivityFormValues>(() =>
+    createInitialActivityFieldValues(subActivityKey ?? ''),
+  );
+  useEffect(() => {
+    setFieldValues(createInitialActivityFieldValues(subActivityKey ?? ''));
+  }, [subActivityKey]);
 
   // Submit State
   const [isSubmitting, setIsSubmitting] = useState<boolean>(false);
   const [submitError, setSubmitError] = useState<string>('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  // T7: remember createdEntryId across photo-attach retries so Save never creates a duplicate row
+  const createdEntryIdRef = useRef<string | null>(null);
+  const [createdEntryId, setCreatedEntryId] = useState<string | null>(null);
+  const [partialAttachFailures, setPartialAttachFailures] = useState<number>(0);
+  const [voiceAttachFailed, setVoiceAttachFailed] = useState<boolean>(false);
+  const voice = useVoiceNote();
 
   // Workforce State
   // Off by default: the worker list below is still placeholder data with no
@@ -434,15 +449,31 @@ export function NewFarmDiaryEntryStep3Screen({
   const [workers, setWorkers] = useState<WorkerEntry[]>(INITIAL_WORKERS);
   const [paymentStatus, setPaymentStatus] = useState<'Pending' | 'Paid'>('Pending');
 
+  // Registered-worker picker ("Add Worker"). The roster is fetched each time
+  // the picker opens -- not on mount -- so an entry with no workers never
+  // calls the workforce API, and a worker registered a minute ago shows up.
+  const [isWorkerPickerOpen, setIsWorkerPickerOpen] = useState<boolean>(false);
+  const [workerPickerStatus, setWorkerPickerStatus] = useState<WorkerPickerStatus>('loading');
+  const [registeredWorkers, setRegisteredWorkers] = useState<Worker[]>([]);
+  const [pickedWorkerIds, setPickedWorkerIds] = useState<string[]>([]);
+  // Bumped on every load and on close, so a slow response for a picker that
+  // was closed (or retried) never overwrites the newer state.
+  const workerPickerRequestRef = useRef<number>(0);
+
   // Attachments State
   const [photos, setPhotos] = useState<DiaryPhotoDraft[]>([]);
+  const [isPhotoSourceModalOpen, setIsPhotoSourceModalOpen] = useState<boolean>(false);
   const [notes, setNotes] = useState<string>('');
 
-  const entryValidation = useFieldValidation<DiaryEntryField>({
-    values: { minutes: timeSpent, notes },
-    rules: ENTRY_RULES,
-    order: DIARY_FIELD_ORDER,
-  });
+  const handleFieldValueChange = (fieldKey: string, nextValue: unknown) => {
+    setFieldValues((prev) => ({ ...prev, [fieldKey]: nextValue }));
+    setFieldErrors((prev) => {
+      if (!(fieldKey in prev)) return prev;
+      const copy = { ...prev };
+      delete copy[fieldKey];
+      return copy;
+    });
+  };
 
   const handleRemoveWorker = (workerId: string) => {
     setWorkers((prev) => prev.filter((w) => w.id !== workerId));
@@ -472,7 +503,8 @@ export function NewFarmDiaryEntryStep3Screen({
     );
   };
 
-  const handleAddWorker = () => {
+  /** "Add someone else": a day worker who is not registered. */
+  const handleAddManualWorker = () => {
     const newId = `w_${Date.now()}`;
     // A genuinely blank row -- no fabricated name/role/task. The farmer fills
     // this in with the real editable fields below.
@@ -486,9 +518,80 @@ export function NewFarmDiaryEntryStep3Screen({
         hoursWorked: '',
         wageRatePaise: 0,
         wageRateInput: '',
-        task: '',
       },
     ]);
+  };
+
+  const loadRegisteredWorkers = async () => {
+    workerPickerRequestRef.current += 1;
+    const requestId = workerPickerRequestRef.current;
+    setWorkerPickerStatus('loading');
+    try {
+      // Same farm resolution as the Workforce screens: a farmer is one
+      // operation, and the diary flow carries no farmId of its own.
+      const farms = await getFarms();
+      const farmId = farms[0]?.id;
+      const roster = farmId ? await listMyWorkers(farmId) : [];
+      if (requestId !== workerPickerRequestRef.current) return;
+      setRegisteredWorkers(roster);
+      setWorkerPickerStatus('ready');
+    } catch {
+      if (requestId !== workerPickerRequestRef.current) return;
+      setWorkerPickerStatus('error');
+    }
+  };
+
+  const handleOpenWorkerPicker = () => {
+    setPickedWorkerIds([]);
+    setIsWorkerPickerOpen(true);
+    void loadRegisteredWorkers();
+  };
+
+  const handleCloseWorkerPicker = () => {
+    workerPickerRequestRef.current += 1;
+    setIsWorkerPickerOpen(false);
+    setPickedWorkerIds([]);
+  };
+
+  const handleTogglePickedWorker = (workerId: string) => {
+    setPickedWorkerIds((prev) =>
+      prev.includes(workerId) ? prev.filter((id) => id !== workerId) : [...prev, workerId],
+    );
+  };
+
+  /** Each picked worker becomes a row pre-filled with name and role (and the
+   * wage only when it is per hour -- see diaryWorkerPicker.ts). Hours are
+   * left for the farmer; everything stays editable. */
+  const handleAddPickedWorkers = () => {
+    const stamp = Date.now();
+    setWorkers((prev) => {
+      const toAdd = registeredWorkers.filter(
+        (w) => pickedWorkerIds.includes(w.id) && !isRegisteredWorkerAlreadyAdded(prev, w),
+      );
+      return [
+        ...prev,
+        ...toAdd.map((w): WorkerEntry => {
+          const prefill = registeredWorkerPrefill(w);
+          return {
+            id: `w_${stamp}_${w.id}`,
+            initials: '',
+            name: prefill.name,
+            role: prefill.role,
+            hoursWorked: '',
+            wageRatePaise: prefill.wageRatePaise,
+            wageRateInput: prefill.wageRateInput,
+                registeredWorkerId: prefill.registeredWorkerId,
+          };
+        }),
+      ];
+    });
+    handleCloseWorkerPicker();
+  };
+
+  /** The manual option from inside the picker (e.g. an empty roster). */
+  const handleAddManualWorkerFromPicker = () => {
+    handleCloseWorkerPicker();
+    handleAddManualWorker();
   };
 
   /** A worker row missing a required field, or whose wage doesn't currently
@@ -518,28 +621,12 @@ export function NewFarmDiaryEntryStep3Screen({
     setPhotos((prev) => prev.filter((p) => p.id !== photoId));
   };
 
-  const handleAddPhoto = async () => {
-    let picked: DocumentPickerResponse;
-    try {
-      picked = await DocumentPicker.pickSingle({
-        type: [DocumentPicker.types.images],
-        // Android hands back a `content://` URI, which `fetch()` cannot read on-device --
-        // its native networking layer only speaks http(s), so attempting to fetch it fails
-        // outright with "Failed to construct 'Response': status 0" (no HTTP semantics ever
-        // apply). `copyTo` makes the picker copy the file into the app's own cache dir and
-        // expose a real `file://` path via `fileCopyUri`, which `fetch()` can read normally.
-        copyTo: 'cachesDirectory',
-      });
-    } catch (err) {
-      if (!DocumentPicker.isCancel(err)) {
-        setSubmitError(t('farmer.farmDiary.newEntry.step3.photoPickError'));
-      }
-      return;
-    }
-
+  const startPhotoUpload = async (
+    localUri: string,
+    fileName: string,
+    rawContentType: string,
+  ) => {
     const photoId = `photo_${Date.now()}_${Math.round(Math.random() * 1e6)}`;
-    const localUri = picked.fileCopyUri ?? picked.uri;
-    const rawContentType = picked.type ?? '';
 
     setPhotos((prev) => [
       ...prev,
@@ -552,6 +639,7 @@ export function NewFarmDiaryEntryStep3Screen({
         storageKey: null,
         mimeType: null,
         sizeBytes: null,
+        attached: false,
       },
     ]);
 
@@ -567,18 +655,13 @@ export function NewFarmDiaryEntryStep3Screen({
     }
 
     try {
-      // Read file bytes first -- needed for the upload either way, and the server's
-      // signUploadBody schema requires an exact sizeBytes (max 25 MiB), which
-      // `picked.size` can't be trusted for (react-native-document-picker types it as
-      // `number | null`). Using the real byte length is both simpler than a null
-      // fallback and strictly more accurate than picker-reported metadata.
-      const fileResp = await fetch(picked.fileCopyUri ?? picked.uri);
+      const fileResp = await fetch(localUri);
       const buffer = await fileResp.arrayBuffer();
       const bytes = new Uint8Array(buffer);
 
       const signed = await signUpload({
         purpose: 'DIARY_PHOTO',
-        fileName: picked.name ?? 'diary_photo.jpg',
+        fileName,
         contentType: rawContentType,
         sizeBytes: bytes.length,
       });
@@ -623,6 +706,58 @@ export function NewFarmDiaryEntryStep3Screen({
     }
   };
 
+  const handlePickGalleryPhoto = async () => {
+    setIsPhotoSourceModalOpen(false);
+    let picked: DocumentPickerResponse;
+    try {
+      picked = await DocumentPicker.pickSingle({
+        type: [DocumentPicker.types.images],
+        copyTo: 'cachesDirectory',
+      });
+    } catch (err) {
+      if (!DocumentPicker.isCancel(err)) {
+        setSubmitError(t('farmer.farmDiary.newEntry.step3.photoPickError'));
+      }
+      return;
+    }
+    await startPhotoUpload(
+      picked.fileCopyUri ?? picked.uri,
+      picked.name ?? 'diary_photo.jpg',
+      picked.type ?? '',
+    );
+  };
+
+  const handleTakeCameraPhoto = async () => {
+    setIsPhotoSourceModalOpen(false);
+    try {
+      const result = await launchCamera({
+        mediaType: 'photo',
+        quality: 0.85,
+      });
+      if (result.didCancel) return;
+      if (result.errorCode || !result.assets?.[0]?.uri) {
+        setSubmitError(t('farmer.farmDiary.newEntry.step3.photoPickError'));
+        return;
+      }
+      const asset = result.assets[0];
+      await startPhotoUpload(
+        asset.uri!,
+        asset.fileName ?? 'diary_camera.jpg',
+        asset.type ?? 'image/jpeg',
+      );
+    } catch {
+      setSubmitError(t('farmer.farmDiary.newEntry.step3.photoPickError'));
+    }
+  };
+
+  const handleAddPhoto = () => {
+    if (DIARY_STEP3_DEFAULTS.diaryPhotoCamera) {
+      setIsPhotoSourceModalOpen(true);
+    } else {
+      void handlePickGalleryPhoto();
+    }
+  };
+
   // Calculations
   const totalCombinedHours = workers.reduce(
     (acc, w) => acc + (parseFloat(w.hoursWorked) || 0),
@@ -637,30 +772,46 @@ export function NewFarmDiaryEntryStep3Screen({
   const totalCost: Money = sum(perWorkerCosts);
   const displayTotalCost = formatMoney(totalCost, { symbol: false });
 
+  /** Picked workers that "Add selected" would actually add (never one already in the entry). */
+  const pickedAddableCount = registeredWorkers.filter(
+    (w) => pickedWorkerIds.includes(w.id) && !isRegisteredWorkerAlreadyAdded(workers, w),
+  ).length;
+
+  const formatFormValidationError = (
+    err: ActivityFieldValidationError,
+  ): string => {
+    if (err.key === 'farmer.farmDiary.newEntry.step3.fieldRequired') {
+      const fk = String(err.params?.['fieldKey'] ?? '');
+      const fieldName = t(`farmer.farmDiary.activityField.${fk}.label` as TranslationKey);
+      return t('farmer.farmDiary.newEntry.step3.fieldRequired', { field: fieldName });
+    }
+    return t(err.key, err.params);
+  };
+
   const handleSave = async () => {
     if (isSubmitting) return;
     setSubmitError('');
     setFieldErrors({});
 
-    if (!plotId || !categoryKey || !subActivityKey) {
+    if (isPlotMissing || !categoryKey || !subActivityKey) {
       setSubmitError(
         t('farmer.farmDiary.newEntry.step3.missingIdsError', { missing: missingIdsLabel }),
       );
       return;
     }
 
-    const { valid: entryFieldsValid } = entryValidation.validateAll();
-    if (!entryFieldsValid) {
-      if (entryValidation.allErrors.minutes) {
-        setFieldErrors({
-          minutes: t('farmer.farmDiary.newEntry.step3.minutesValidationError', { max: MAX_MINUTES }),
-        });
+    const validation = validateActivityFieldsForm(subActivityKey, fieldValues, MAX_MINUTES);
+    if (!validation.valid) {
+      const nextErrors: Record<string, string> = {};
+      for (const [k, err] of Object.entries(validation.errors)) {
+        nextErrors[k] = formatFormValidationError(err);
       }
+      setFieldErrors(nextErrors);
       return;
     }
 
-    const minutes = Number(timeSpent.trim());
-    if (!Number.isInteger(minutes) || minutes <= 0 || minutes > MAX_MINUTES) {
+    const minutes = parseMinutesValue(fieldValues);
+    if (minutes === null || minutes <= 0 || minutes > MAX_MINUTES) {
       setFieldErrors({
         minutes: t('farmer.farmDiary.newEntry.step3.minutesValidationError', { max: MAX_MINUTES }),
       });
@@ -675,87 +826,139 @@ export function NewFarmDiaryEntryStep3Screen({
     }
 
     const trimmedNotes = notes.trim();
+    const activityFields = buildDiaryActivityFieldsPayload(subActivityKey, fieldValues);
+    // CROP: plotId + farmCropId, as always. FARM: never farmCropId, and
+    // plotId only when a field was picked (none = whole farm). The server
+    // derives the entry's kind from its category.
+    const scope: Pick<CreateDiaryEntryInput, 'plotId' | 'farmCropId'> = {
+      ...(plotId ? { plotId } : {}),
+      ...(!isFarm && farmCropId ? { farmCropId } : {}),
+    };
     const input: CreateDiaryEntryInput = {
-      plotId,
-      ...(farmCropId ? { farmCropId } : {}),
+      ...scope,
       categoryKey,
       subActivityKey,
       minutes,
+      activityFields,
+      ...(activityOn ? { activityOn } : {}),
+      ...(activityTime ? { activityTime } : {}),
       ...(trimmedNotes ? { notes: trimmedNotes } : {}),
-      // SPECIFICATION GAP: no BR-xx rule or openapi schema defines this key yet —
-      // activityFields is free-form by design (farm-diary.schema.ts), so this is
-      // safe to send, but "irrigationMethod" as a key name isn't documented
-      // anywhere else. Flagged for the team. The irrigation-method field itself is
-      // shown unconditionally above (not gated on category), so it's sent the
-      // same way here.
-      activityFields: { irrigationMethod },
       // Omitted entirely (not []) when the toggle is off or nobody was added.
       ...(isWorkforceEnabled && workers.length > 0
         ? { workers: toWorkerInputs(workers, paymentStatus) }
         : {}),
-      // Voice notes are mock UI only -- no audio-recording library has been chosen
-      // for this project yet (a separate dependency decision), so voiceNoteKey/
-      // voiceNoteDurationS are deliberately left out rather than fabricated.
     };
 
     setIsSubmitting(true);
-    let createdEntryId: string;
-    try {
-      const createdEntry = await createDiaryEntry(input);
-      createdEntryId = createdEntry.id;
-    } catch (err: unknown) {
-      setSubmitError(formatErrorMessage(err, t('farmer.farmDiary.newEntry.step3.saveError')));
-      setFieldErrors(extractFieldErrors(err));
-      setIsSubmitting(false);
-      return;
+    setVoiceAttachFailed(false);
+    let entryId = createdEntryIdRef.current;
+    if (entryId === null) {
+      try {
+        const createdEntry = await createDiaryEntry(input);
+        entryId = createdEntry.id;
+        createdEntryIdRef.current = entryId;
+        setCreatedEntryId(entryId);
+      } catch (err: unknown) {
+        setSubmitError(formatErrorMessage(err, t('farmer.farmDiary.newEntry.step3.saveError')));
+        const apiFieldErrors = extractFieldErrors(err);
+        const stripped: Record<string, string> = {};
+        for (const [k, msg] of Object.entries(apiFieldErrors)) {
+          const cleanKey = k.replace(/^activityFields\./, '');
+          stripped[cleanKey] = msg;
+        }
+        setFieldErrors(stripped);
+        setIsSubmitting(false);
+        return;
+      }
     }
 
-    // The entry now exists. Attach every photo that finished uploading (photos
-    // still in flight or errored already block Save via isSaveDisabled, so this
-    // only ever excludes a photo the farmer removed mid-upload).
-    const readyPhotos = photos.filter(
+    // Attach every uploaded photo not yet attached (T7: retry never duplicates entry or re-attaches succeeded photos).
+    const pendingPhotos = photos.filter(
       (p): p is DiaryPhotoDraft & { storageKey: string; mimeType: AllowedPhotoMimeType; sizeBytes: number } =>
-        p.storageKey !== null && p.mimeType !== null && p.sizeBytes !== null,
+        !p.attached && p.storageKey !== null && p.mimeType !== null && p.sizeBytes !== null,
     );
     let failedAttachCount = 0;
-    await Promise.all(
-      readyPhotos.map(async (p) => {
+    const succeededIds = new Set<string>();
+    let voiceFailed = false;
+    let voiceValidationMsg: string | null = null;
+    const pendingVoiceUploadId =
+      voice.state.upload.status === 'uploaded' && !voice.state.attached
+        ? voice.state.upload.uploadId
+        : null;
+
+    await Promise.all([
+      ...pendingPhotos.map(async (p) => {
         const attachInput: AttachDiaryPhotoInput = {
           storageKey: p.storageKey,
           mimeType: p.mimeType,
           sizeBytes: p.sizeBytes,
         };
         try {
-          await attachDiaryPhoto(createdEntryId, attachInput);
+          await attachDiaryPhoto(entryId!, attachInput);
+          succeededIds.add(p.id);
         } catch {
           failedAttachCount += 1;
         }
       }),
-    );
+      pendingVoiceUploadId
+        ? updateDiaryEntry(entryId!, { voiceNoteUploadId: pendingVoiceUploadId })
+            .then(() => {
+              voice.markAttached();
+            })
+            .catch((err: unknown) => {
+              const errs = extractFieldErrors(err);
+              const voiceMsg = errs['voiceNoteUploadId'] ?? errs['body.voiceNoteUploadId'];
+              if (voiceMsg) {
+                voiceValidationMsg = voiceMsg;
+                voice.setServerValidationError(voiceMsg);
+              }
+              voiceFailed = true;
+            })
+        : Promise.resolve(),
+    ]);
+
+    if (succeededIds.size > 0) {
+      setPhotos((prev) =>
+        prev.map((p) => (succeededIds.has(p.id) ? { ...p, attached: true } : p)),
+      );
+    }
 
     setIsSubmitting(false);
+    setPartialAttachFailures(failedAttachCount);
+    setVoiceAttachFailed(voiceFailed && voiceValidationMsg === null);
 
-    if (failedAttachCount > 0) {
-      // The diary entry itself was created successfully -- don't pretend the
-      // whole save failed, but don't silently drop the photo failure either.
-      setSubmitError(
-        t('farmer.farmDiary.newEntry.step3.photoAttachPartialFailure', { count: failedAttachCount }),
-      );
+    if (failedAttachCount > 0 || voiceFailed) {
+      const messages: string[] = [];
+      if (failedAttachCount > 0) {
+        messages.push(
+          t('farmer.farmDiary.newEntry.step3.photoAttachPartialFailure', { count: failedAttachCount }),
+        );
+      }
+      if (voiceFailed && voiceValidationMsg === null) {
+        messages.push(t('farmer.farmDiary.newEntry.step3.voice.attachFailure'));
+      } else if (voiceValidationMsg !== null && failedAttachCount === 0) {
+        messages.push(voiceValidationMsg);
+      }
+      setSubmitError(messages.join(' '));
       return;
     }
 
+    const saveResult: NewFarmDiaryEntryStep3SaveResult = { failedAttachCount: 0 };
     if (onSave) {
-      onSave();
+      onSave(saveResult);
     } else if (onDone) {
-      onDone();
+      onDone(saveResult);
     }
   };
 
   const handleExit = onCancel ?? onBack;
+  const SummaryCategoryIcon = iconForCategory(categoryIconKey);
+  const displaySubActivityTitle = stripActivityBracket(entrySubActivity);
   const isSaveDisabled =
     isSubmitting ||
     missingIds.length > 0 ||
     photos.some((p) => p.uploading) ||
+    voice.state.upload.status === 'uploading' ||
     (isWorkforceEnabled && workers.length > 0 && workers.some(isWorkerRowInvalid));
 
   return (
@@ -807,14 +1010,24 @@ export function NewFarmDiaryEntryStep3Screen({
         {/* ── 1. Top Summary Banner Card ── */}
         <View style={styles.summaryCard}>
           <View style={styles.summaryIconBox}>
-            <WaterDropletOutlineIcon size={20} color={P.twGreen700} />
+            <SummaryCategoryIcon size={20} color={P.twGreen700} />
           </View>
           <View style={styles.summaryContent}>
             <Text style={styles.summaryTitle}>
-              {[entrySubActivity, cropName].filter(Boolean).join(' · ')}
+              {(isFarm
+                ? [displaySubActivityTitle, fieldZone || t('farmer.farmDiary.wholeFarm')]
+                : [displaySubActivityTitle, cropName]
+              )
+                .filter(Boolean)
+                .join(' · ')}
             </Text>
             <Text style={styles.summarySubtitle}>
-              {[entryCategory, fieldZone].filter(Boolean).join(' · ')}
+              {(isFarm
+                ? [entryCategory, t('farmer.farmDiary.farmEntry')]
+                : [entryCategory, fieldZone]
+              )
+                .filter(Boolean)
+                .join(' · ')}
             </Text>
           </View>
         </View>
@@ -827,50 +1040,15 @@ export function NewFarmDiaryEntryStep3Screen({
           </View>
         )}
 
-        {/* ── 2. Irrigation Details Section ── */}
-        <Text style={styles.sectionHeading}>{t('farmer.farmDiary.newEntry.step3.irrigationDetailsHeading')}</Text>
+        {/* ── 2. Per-Activity Details Section ── */}
+        {/* No heading here: the banner above already names the activity (owner: nothing above the fields). */}
 
-        {/* Irrigation method Dropdown */}
-        <View style={styles.fieldBlock}>
-          <Text style={styles.fieldLabel}>
-            {t('farmer.farmDiary.newEntry.step3.irrigationMethodLabel')} <Text style={styles.requiredAsterisk}>*</Text>
-          </Text>
-          <TouchableOpacity
-            style={styles.dropdownBox}
-            activeOpacity={0.8}
-            onPress={() => setIsMethodModalOpen(true)}
-            accessibilityRole="button"
-            accessibilityLabel={t('farmer.farmDiary.newEntry.step3.selectIrrigationMethodLabel')}
-          >
-            <Text style={styles.dropdownSelectedText}>{irrigationMethodLabel(irrigationMethod)}</Text>
-            <ChevronDownIcon size={18} color={P.slate500} />
-          </TouchableOpacity>
-        </View>
-
-        {/* Time spent */}
-        <View style={styles.fieldBlock}>
-          <Text style={styles.fieldLabel}>
-            {t('farmer.farmDiary.newEntry.step3.timeSpentLabel')} <Text style={styles.requiredAsterisk}>*</Text>
-          </Text>
-          <View style={styles.timeSpentBox}>
-            <TextInput
-              style={styles.timeSpentInput}
-              value={timeSpent}
-              onChangeText={setTimeSpent}
-              keyboardType="numeric"
-              maxLength={DIARY_MINUTES_MAX_CHARS}
-              onBlur={() => entryValidation.onBlur('minutes')}
-            />
-            <Text style={styles.timeSpentUnit}>{t('farmer.farmDiary.newEntry.step3.minutesUnit')}</Text>
-          </View>
-          {entryValidation.errors.minutes ? (
-            <Text style={styles.fieldErrorText}>
-              {t('farmer.farmDiary.newEntry.step3.minutesValidationError', { max: MAX_MINUTES })}
-            </Text>
-          ) : fieldErrors['minutes'] ? (
-            <Text style={styles.fieldErrorText}>{fieldErrors['minutes']}</Text>
-          ) : null}
-        </View>
+        <ActivityFieldsForm
+          subActivityKey={subActivityKey ?? ''}
+          values={fieldValues}
+          errors={fieldErrors}
+          onChangeValue={handleFieldValueChange}
+        />
 
         {/* ── 3. WORKFORCE Card ── */}
         <View style={styles.workforceCard}>
@@ -912,7 +1090,7 @@ export function NewFarmDiaryEntryStep3Screen({
                       {workerFieldMessage('name', worker.name) ? (
                         <Text style={styles.fieldErrorText}>{workerFieldMessage('name', worker.name)}</Text>
                       ) : null}
-                      <Text style={styles.workerRole}>{worker.role}</Text>
+                      {worker.role.trim() !== '' ? <Text style={styles.workerRole}>{worker.role}</Text> : null}
                     </View>
                     <TouchableOpacity
                       onPress={() => handleRemoveWorker(worker.id)}
@@ -929,7 +1107,7 @@ export function NewFarmDiaryEntryStep3Screen({
                   <View style={styles.statsRow}>
                     <View style={styles.statBox}>
                       <Text style={styles.statLabel}>{t('farmer.farmDiary.newEntry.step3.hoursWorkedLabel')}</Text>
-                      <View style={styles.statInputRow}>
+                      <View style={[styles.statInputRow, workerFieldMessage('hours', worker.hoursWorked) ? styles.statInputRowError : null]}>
                         <TextInput
                           style={styles.statValueInput}
                           value={worker.hoursWorked}
@@ -946,52 +1124,52 @@ export function NewFarmDiaryEntryStep3Screen({
                       ) : null}
                     </View>
 
-                    <View style={[styles.statBox, styles.wageStatBox]}>
-                      <Text style={styles.wageStatLabel}>{t('farmer.farmDiary.newEntry.step3.wageRateLabel')}</Text>
-                      <View style={styles.statInputRow}>
-                        <Text style={styles.wageStatUnit}>₹</Text>
+                    <View style={styles.statBox}>
+                      <Text style={styles.statLabel}>{t('farmer.farmDiary.newEntry.step3.wageRateLabel')}</Text>
+                      <View style={[styles.statInputRow, workerFieldMessage('wage', worker.wageRateInput) ? styles.statInputRowError : null]}>
+                        <Text style={styles.statUnit}>₹</Text>
                         <TextInput
-                          style={styles.wageValueInput}
+                          style={styles.statValueInput}
                           value={worker.wageRateInput}
                           onChangeText={(text) => handleWageInputChange(worker.id, text.replace(/[^0-9.]/g, ''))}
                           keyboardType="decimal-pad"
                           maxLength={8}
                           placeholder="0.00"
-                          placeholderTextColor={P.twGreen700}
+                          placeholderTextColor={P.slate400}
                         />
-                        <Text style={styles.wageStatUnit}>{t('farmer.farmDiary.newEntry.step3.perHrUnit')}</Text>
+                        <Text style={styles.statUnit}>{t('farmer.farmDiary.newEntry.step3.perHrUnit')}</Text>
                       </View>
                       {workerFieldMessage('wage', worker.wageRateInput) ? (
                         <Text style={styles.fieldErrorText}>{workerFieldMessage('wage', worker.wageRateInput)}</Text>
                       ) : null}
                     </View>
                   </View>
-
-                  {/* Task Dropdown */}
-                  <TouchableOpacity
-                    style={styles.taskDropdown}
-                    activeOpacity={0.8}
-                    accessibilityRole="button"
-                    accessibilityLabel={worker.task}
-                  >
-                    <Text style={styles.taskDropdownText} numberOfLines={1}>
-                      {worker.task}
-                    </Text>
-                    <ChevronDownIcon size={16} color={P.slate500} />
-                  </TouchableOpacity>
                 </View>
               ))}
 
-              {/* Add Worker Dashed Button */}
+              {/* Add Worker Dashed Button -- picks from the registered workers */}
               <TouchableOpacity
                 style={styles.addWorkerButton}
-                onPress={handleAddWorker}
+                onPress={handleOpenWorkerPicker}
                 activeOpacity={0.8}
                 accessibilityRole="button"
                 accessibilityLabel={t('farmer.farmDiary.newEntry.step3.addWorkerButton')}
               >
                 <PlusCircleIcon size={18} color={P.twGreen800} />
                 <Text style={styles.addWorkerButtonText}>{t('farmer.farmDiary.newEntry.step3.addWorkerButton')}</Text>
+              </TouchableOpacity>
+
+              {/* Manual row for a day worker who is not registered */}
+              <TouchableOpacity
+                style={styles.addManualWorkerBtn}
+                onPress={handleAddManualWorker}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.farmDiary.newEntry.step3.addManualWorkerButton')}
+              >
+                <Text style={styles.continueAnywayText}>
+                  {t('farmer.farmDiary.newEntry.step3.addManualWorkerButton')}
+                </Text>
               </TouchableOpacity>
 
               {workers.some(isWorkerRowInvalid) ? (
@@ -1005,10 +1183,15 @@ export function NewFarmDiaryEntryStep3Screen({
                 <View style={styles.totalCostLeft}>
                   <Text style={styles.totalCostTitle}>{t('farmer.farmDiary.newEntry.step3.totalLabourCostLabel')}</Text>
                   <Text style={styles.totalCostSubtitle}>
-                    {t('farmer.farmDiary.newEntry.step3.totalLabourCostSubtitle', {
-                      count: workers.length,
-                      hours: totalCombinedHours.toFixed(1),
-                    })}
+                    {t(
+                      workers.length === 1
+                        ? 'farmer.farmDiary.newEntry.step3.totalLabourCostSubtitleOne'
+                        : 'farmer.farmDiary.newEntry.step3.totalLabourCostSubtitle',
+                      {
+                        count: workers.length,
+                        hours: totalCombinedHours.toFixed(1),
+                      },
+                    )}
                   </Text>
                 </View>
                 <Text style={styles.totalCostAmount}>₹ {displayTotalCost}</Text>
@@ -1096,9 +1279,7 @@ export function NewFarmDiaryEntryStep3Screen({
 
             <TouchableOpacity
               style={styles.addPhotoCard}
-              onPress={() => {
-                void handleAddPhoto();
-              }}
+              onPress={handleAddPhoto}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel={t('farmer.farmDiary.newEntry.step3.addPhotoLabel')}
@@ -1121,27 +1302,17 @@ export function NewFarmDiaryEntryStep3Screen({
             <Text style={styles.attachmentHeaderTitle}>{t('farmer.farmDiary.newEntry.step3.voiceNoteTitle')}</Text>
           </View>
 
-          <View style={styles.voiceNoteCard}>
-            <TouchableOpacity
-              style={styles.voicePlayBtn}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityLabel={t('farmer.farmDiary.newEntry.step3.playVoiceNoteLabel')}
-            >
-              <PlayIcon size={13} color={P.twGreen800} />
-            </TouchableOpacity>
-
-            <View style={styles.waveformContainer}>
-              {WAVEFORM_BARS.map((height, i) => (
-                <View
-                  key={`bar_${i}`}
-                  style={[styles.waveformBar, { height }]}
-                />
-              ))}
-            </View>
-
-            <Text style={styles.voiceDurationText}>0:14</Text>
-          </View>
+          <VoiceNoteBlock
+            state={voice.state}
+            maxSeconds={voice.maxSeconds}
+            onStartRecord={() => { void voice.startRecord(); }}
+            onStopRecord={() => { void voice.stopRecord(); }}
+            onTogglePlayback={() => { void voice.togglePlayback(); }}
+            onDelete={() => { void voice.deleteNote(); }}
+            onReplace={() => { void voice.replaceNote(); }}
+            onRetryUpload={() => { void voice.retryUpload(); }}
+            onOpenSettings={() => { void voice.openMicSettings(); }}
+          />
         </View>
 
         {/* ── 6. Notes Section ── */}
@@ -1160,16 +1331,34 @@ export function NewFarmDiaryEntryStep3Screen({
             multiline
             textAlignVertical="top"
             maxLength={DIARY_NOTES_MAX_LENGTH}
-            onBlur={() => entryValidation.onBlur('notes')}
           />
-          {entryValidation.messageFor('notes') ? (
-            <Text style={styles.fieldErrorText}>{entryValidation.messageFor('notes')}</Text>
+          {notes.length > DIARY_NOTES_MAX_LENGTH ? (
+            <Text style={styles.fieldErrorText}>
+              {t('farmer.farmDiary.newEntry.step3.fieldInvalidText', { max: DIARY_NOTES_MAX_LENGTH })}
+            </Text>
           ) : null}
         </View>
 
         {submitError ? (
           <View style={styles.errorBanner} accessibilityLiveRegion="polite">
             <Text style={styles.errorBannerText}>{submitError}</Text>
+            {createdEntryId && (partialAttachFailures > 0 || voiceAttachFailed) ? (
+              <TouchableOpacity
+                style={styles.continueAnywayBtn}
+                onPress={() =>
+                  (onSave ?? onDone)?.({
+                    failedAttachCount: partialAttachFailures,
+                    voiceAttachFailed,
+                  })
+                }
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.farmDiary.newEntry.step3.continueToSaved')}
+              >
+                <Text style={styles.continueAnywayText}>
+                  {t('farmer.farmDiary.newEntry.step3.continueToSaved')}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
@@ -1210,49 +1399,191 @@ export function NewFarmDiaryEntryStep3Screen({
         </TouchableOpacity>
       </View>
 
-      {/* ── Irrigation Method Selection Modal ── */}
-      <Modal statusBarTranslucent navigationBarTranslucent
-        visible={isMethodModalOpen}
+      {/* ── Photo Source Chooser Modal (D11) ── */}
+      <Modal
+        statusBarTranslucent
+        navigationBarTranslucent
+        visible={isPhotoSourceModalOpen}
         transparent
         animationType="fade"
-        onRequestClose={() => setIsMethodModalOpen(false)}
+        onRequestClose={() => setIsPhotoSourceModalOpen(false)}
       >
         <TouchableOpacity
           style={[styles.modalOverlay, { paddingBottom: insets.bottom }]}
           activeOpacity={1}
-          onPress={() => setIsMethodModalOpen(false)}
+          onPress={() => setIsPhotoSourceModalOpen(false)}
         >
           <View style={styles.modalContent}>
-            <Text style={styles.modalHeading}>{t('farmer.farmDiary.newEntry.step3.selectIrrigationMethodModalTitle')}</Text>
-            {IRRIGATION_METHODS.map((method) => {
-              const isSelected = irrigationMethod === method;
-              return (
-                <TouchableOpacity
-                  key={method}
-                  style={[
-                    styles.modalOption,
-                    isSelected && styles.modalOptionSelected,
-                  ]}
-                  onPress={() => {
-                    setIrrigationMethod(method);
-                    setIsMethodModalOpen(false);
-                  }}
-                  accessibilityRole="button"
-                  accessibilityLabel={irrigationMethodLabel(method)}
-                >
-                  <Text
-                    style={[
-                      styles.modalOptionText,
-                      isSelected && styles.modalOptionTextSelected,
-                    ]}
-                  >
-                    {irrigationMethodLabel(method)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
+            <Text style={styles.modalHeading}>{t('farmer.farmDiary.newEntry.step3.photoSourceTitle')}</Text>
+            <TouchableOpacity
+              style={styles.modalOption}
+              onPress={() => {
+                void handleTakeCameraPhoto();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.farmDiary.newEntry.step3.photoSourceCamera')}
+            >
+              <Text style={styles.modalOptionText}>{t('farmer.farmDiary.newEntry.step3.photoSourceCamera')}</Text>
+            </TouchableOpacity>
+            <TouchableOpacity
+              style={styles.modalOption}
+              onPress={() => {
+                void handlePickGalleryPhoto();
+              }}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.farmDiary.newEntry.step3.photoSourceGallery')}
+            >
+              <Text style={styles.modalOptionText}>{t('farmer.farmDiary.newEntry.step3.photoSourceGallery')}</Text>
+            </TouchableOpacity>
           </View>
         </TouchableOpacity>
+      </Modal>
+
+      {/* ── Registered Worker Picker Modal ("Add Worker") ── */}
+      {/* Same overlay pattern as FarmDiaryScreen's filter modals: a full-size
+          backdrop button behind the card, so taps inside the card never close it. */}
+      <Modal
+        statusBarTranslucent
+        navigationBarTranslucent
+        testID="worker-picker-modal"
+        visible={isWorkerPickerOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={handleCloseWorkerPicker}
+      >
+        <View style={[styles.modalOverlay, { paddingBottom: insets.bottom }]}>
+          <TouchableOpacity
+            style={StyleSheet.absoluteFill}
+            activeOpacity={1}
+            onPress={handleCloseWorkerPicker}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.common.cancel')}
+          />
+          <View style={[styles.modalContent, styles.workerPickerContent]}>
+            <Text style={styles.modalHeading}>{t('farmer.farmDiary.newEntry.step3.workerPickerTitle')}</Text>
+
+            {workerPickerStatus === 'loading' ? (
+              <View style={styles.workerPickerState}>
+                <ActivityIndicator size="small" color={P.twGreen800} />
+                <Text style={styles.workerRole}>{t('farmer.common.loading')}</Text>
+              </View>
+            ) : null}
+
+            {workerPickerStatus === 'error' ? (
+              <View style={styles.workerPickerState}>
+                <Text style={styles.errorBannerText}>{t('farmer.farmDiary.newEntry.step3.workerPickerError')}</Text>
+                <TouchableOpacity
+                  testID="worker-picker-retry"
+                  style={styles.workerPickerLinkBtn}
+                  onPress={() => {
+                    void loadRegisteredWorkers();
+                  }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.common.retry')}
+                >
+                  <Text style={styles.continueAnywayText}>{t('farmer.common.retry')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
+            {workerPickerStatus === 'ready' && registeredWorkers.length === 0 ? (
+              <View style={styles.workerPickerState}>
+                <Text style={styles.modalOptionText}>{t('farmer.farmDiary.newEntry.step3.workerPickerEmpty')}</Text>
+              </View>
+            ) : null}
+
+            {/* The manual option stays reachable when there is nobody to pick. */}
+            {workerPickerStatus === 'error' || (workerPickerStatus === 'ready' && registeredWorkers.length === 0) ? (
+              <TouchableOpacity
+                testID="worker-picker-add-manual"
+                style={styles.workerPickerLinkBtn}
+                onPress={handleAddManualWorkerFromPicker}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.farmDiary.newEntry.step3.addManualWorkerButton')}
+              >
+                <Text style={styles.continueAnywayText}>
+                  {t('farmer.farmDiary.newEntry.step3.addManualWorkerButton')}
+                </Text>
+              </TouchableOpacity>
+            ) : null}
+
+            {workerPickerStatus === 'ready' && registeredWorkers.length > 0 ? (
+              <ScrollView style={styles.workerPickerList} keyboardShouldPersistTaps="handled">
+                {registeredWorkers.map((w) => {
+                  const alreadyAdded = isRegisteredWorkerAlreadyAdded(workers, w);
+                  const picked = !alreadyAdded && pickedWorkerIds.includes(w.id);
+                  const role = w.roleTitle?.trim() ?? '';
+                  return (
+                    <TouchableOpacity
+                      key={w.id}
+                      testID={`worker-picker-option-${w.id}`}
+                      style={[
+                        styles.modalOption,
+                        styles.workerPickerOption,
+                        picked && styles.modalOptionSelected,
+                        alreadyAdded && styles.saveButtonDisabled,
+                      ]}
+                      onPress={() => {
+                        if (!alreadyAdded) handleTogglePickedWorker(w.id);
+                      }}
+                      disabled={alreadyAdded}
+                      activeOpacity={0.8}
+                      accessibilityRole="checkbox"
+                      accessibilityLabel={w.name}
+                      accessibilityState={{ checked: picked, disabled: alreadyAdded }}
+                    >
+                      <View style={styles.workerPickerOptionInfo}>
+                        <Text style={[styles.modalOptionText, picked && styles.modalOptionTextSelected]}>
+                          {w.name}
+                        </Text>
+                        {role ? <Text style={styles.workerRole}>{role}</Text> : null}
+                        {alreadyAdded ? (
+                          <Text style={styles.workerRole}>
+                            {t('farmer.farmDiary.newEntry.step3.workerPickerAlreadyAdded')}
+                          </Text>
+                        ) : null}
+                      </View>
+                      {picked ? (
+                        <View testID={`worker-picker-tick-${w.id}`}>
+                          <CheckmarkIcon size={16} color={P.twGreen800} />
+                        </View>
+                      ) : null}
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
+
+            <View style={styles.workerPickerFooter}>
+              <TouchableOpacity
+                testID="worker-picker-cancel"
+                style={styles.backButton}
+                onPress={handleCloseWorkerPicker}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.common.cancel')}
+              >
+                <Text style={styles.backButtonText}>{t('farmer.common.cancel')}</Text>
+              </TouchableOpacity>
+              {workerPickerStatus === 'ready' && registeredWorkers.length > 0 ? (
+                <TouchableOpacity
+                  testID="worker-picker-add-selected"
+                  style={[styles.saveButton, pickedAddableCount === 0 && styles.saveButtonDisabled]}
+                  onPress={handleAddPickedWorkers}
+                  disabled={pickedAddableCount === 0}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.farmDiary.newEntry.step3.workerPickerAddSelected')}
+                  accessibilityState={{ disabled: pickedAddableCount === 0 }}
+                >
+                  <Text style={styles.saveButtonText}>
+                    {t('farmer.farmDiary.newEntry.step3.workerPickerAddSelected')}
+                  </Text>
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          </View>
+        </View>
       </Modal>
     </SafeAreaView>
   );
@@ -1522,83 +1853,44 @@ const styles = StyleSheet.create({
     gap: 10,
     marginBottom: 10,
   },
+  // Hours and wage are real input fields: a label above and a bordered, white box below (the same look as the
+  // activity detail fields), so they read as editable. The wage uses the same style (no tinted card).
   statBox: {
     flex: 1,
-    borderWidth: 1,
-    borderColor: P.slate200,
-    borderRadius: 12,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    backgroundColor: P.white,
   },
   statLabel: {
-    fontSize: typography.caption,
+    fontSize: typography.bodySmall,
     fontWeight: '700',
-    color: P.slate400,
-    letterSpacing: 0.4,
-    marginBottom: 2,
+    color: P.slate900,
+    marginBottom: spacing.sm,
   },
   statUnit: {
-    fontSize: typography.caption,
-    fontWeight: '500',
+    fontSize: typography.bodySmall,
+    fontWeight: '600',
     color: P.slate500,
   },
   statInputRow: {
     flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 4,
+    alignItems: 'center',
+    gap: spacing.sm,
+    borderWidth: 1.5,
+    borderColor: P.twGray200,
+    borderRadius: radius.lg,
+    paddingHorizontal: spacing.md,
+    height: 46,
+    backgroundColor: P.white,
+  },
+  statInputRowError: {
+    borderColor: P.twRed500,
   },
   statValueInput: {
+    flex: 1,
     fontSize: typography.body,
-    fontWeight: '800',
+    fontWeight: '700',
     color: P.slate900,
     padding: 0,
     margin: 0,
     minWidth: 32,
-  },
-
-  wageStatBox: {
-    backgroundColor: P.mintTintBg,
-    borderColor: P.mintTintBg,
-  },
-  wageStatLabel: {
-    fontSize: typography.caption,
-    fontWeight: '700',
-    color: P.twGreen800,
-    letterSpacing: 0.4,
-    marginBottom: 2,
-  },
-  wageValueInput: {
-    fontSize: typography.body,
-    fontWeight: '800',
-    color: P.twGreen900,
-    padding: 0,
-    margin: 0,
-    minWidth: 44,
-  },
-  wageStatUnit: {
-    fontSize: typography.caption,
-    fontWeight: '500',
-    color: P.twGreen800,
-  },
-
-  /* Task Dropdown */
-  taskDropdown: {
-    borderWidth: 1,
-    borderColor: P.slate200,
-    borderRadius: 12,
-    height: 42,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingHorizontal: 12,
-    backgroundColor: P.white,
-  },
-  taskDropdownText: {
-    fontSize: typography.bodySmall,
-    fontWeight: '600',
-    color: P.slate800,
-    flex: 1,
   },
 
   /* Add Worker Button */
@@ -1767,44 +2059,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
 
-  /* Voice Note Player */
-  voiceNoteCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: P.slate200,
-    borderRadius: 16,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    backgroundColor: P.white,
-  },
-  voicePlayBtn: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    backgroundColor: P.mintTintBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  waveformContainer: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    marginLeft: 14,
-  },
-  waveformBar: {
-    width: 14,
-    borderRadius: 3,
-    backgroundColor: P.waveformBarBg,
-  },
-  voiceDurationText: {
-    fontSize: typography.bodySmall,
-    fontWeight: '500',
-    color: P.slate500,
-    marginLeft: 10,
-  },
-
   /* Notes Text Input */
   notesTextInput: {
     borderWidth: 1,
@@ -1834,28 +2088,39 @@ const styles = StyleSheet.create({
   },
   backButton: {
     flex: 1,
-    height: 48,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: P.slate200,
+    minHeight: MIN_TOUCH_TARGET,
+    borderRadius: radius.pill,
+    borderWidth: 1.5,
+    borderColor: P.twGray200,
     alignItems: 'center',
     justifyContent: 'center',
     backgroundColor: P.white,
+    padding: spacing.md,
   },
   backButtonText: {
-    color: P.slate800,
+    color: P.ink,
     fontSize: typography.body,
     fontWeight: '700',
   },
   saveButton: {
     flex: 1.5,
-    height: 48,
-    borderRadius: 12,
-    backgroundColor: P.twGreen800,
+    minHeight: MIN_TOUCH_TARGET,
+    borderRadius: radius.pill,
+    backgroundColor: P.primary,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 8,
+    padding: spacing.md,
+    gap: spacing.sm,
+  },
+  continueAnywayBtn: {
+    marginTop: spacing.sm,
+    alignSelf: 'flex-start',
+  },
+  continueAnywayText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.primary,
   },
   saveButtonDisabled: {
     opacity: 0.6,
@@ -1925,5 +2190,44 @@ const styles = StyleSheet.create({
   modalOptionTextSelected: {
     color: P.twGreen800,
     fontWeight: '700',
+  },
+
+  /* Registered Worker Picker (reuses the modal/button styles above; layout only, no new colours) */
+  addManualWorkerBtn: {
+    alignSelf: 'center',
+    justifyContent: 'center',
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: spacing.md,
+    marginBottom: spacing.sm,
+  },
+  workerPickerContent: {
+    maxHeight: '80%',
+  },
+  workerPickerState: {
+    alignItems: 'center',
+    gap: spacing.sm,
+    paddingVertical: spacing.lg,
+  },
+  workerPickerLinkBtn: {
+    alignSelf: 'center',
+    justifyContent: 'center',
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: spacing.md,
+  },
+  workerPickerList: {
+    flexShrink: 1,
+  },
+  workerPickerOption: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+  },
+  workerPickerOptionInfo: {
+    flex: 1,
+  },
+  workerPickerFooter: {
+    flexDirection: 'row',
+    gap: spacing.md,
+    marginTop: spacing.md,
   },
 });

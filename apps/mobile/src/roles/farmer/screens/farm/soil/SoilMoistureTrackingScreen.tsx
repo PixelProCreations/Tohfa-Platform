@@ -202,7 +202,6 @@ export function SoilMoistureTrackingScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Soil Moisture Tracking</Text>
             <Text style={styles.headerSubtitle}>Manual visual observations per zone</Text>
           </View>

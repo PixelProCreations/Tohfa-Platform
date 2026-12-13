@@ -16,6 +16,7 @@ import {
   sortHarvestedNewestFirst,
   summarizeHarvestedCrops,
   toHarvestedCropData,
+  zoneAndVariety,
   type CropItem,
   type HarvestedCropData,
 } from '../farm/crops/cropItems';
@@ -237,7 +238,7 @@ export function HarvestedCropsScreen({
                 <View style={styles.cropMeta}>
                   <Text style={styles.cropName}>{crop.name}</Text>
                   <Text style={styles.cropSub}>
-                    {crop.zoneShort} · {crop.variety}
+                    {zoneAndVariety(crop.zoneShort, crop.name, crop.variety)}
                   </Text>
                   {crop.area ? <Text style={styles.cropFootnote}>{crop.area}</Text> : null}
                 </View>

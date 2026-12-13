@@ -31,6 +31,7 @@ import { AnimalRecordFormModal } from './AnimalRecordFormModal';
 import { AddRecordButton } from './animalDetailSectionParts';
 import { PRODUCTION_FORM_TYPES, productTypeLabel, type ProductionFormType } from './animalRecordForms';
 import { todayInKolkata } from '../../certifications/certificationForm';
+import { titleCaseCode } from '../catalogOptions/catalogDropdownModel';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -176,6 +177,9 @@ function speciesLabel(v: AnimalSpecies): string {
       return 'Poultry';
     case 'SHEEP':
       return 'Sheep';
+    default:
+      // An admin-added species (catalog options): its code in Title Case.
+      return titleCaseCode(v);
   }
 }
 

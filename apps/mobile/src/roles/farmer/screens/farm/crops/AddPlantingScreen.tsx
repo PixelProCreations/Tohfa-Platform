@@ -26,6 +26,7 @@ import { createIdempotencyKeyCache } from '../../../../../shell/api/idempotency'
 import { createTreePlanting } from '../../../api/treePlantings';
 import { useFieldValidation } from '../../../utils/validation';
 import { FieldErrorText } from '../FieldErrorText';
+import { CatalogDropdown } from '../catalogOptions/CatalogDropdown';
 import { PLANTING_FIELD_ORDER, PLANTING_RULES } from './plantingValidation';
 
 const CALENDAR_THEME = {
@@ -206,17 +207,29 @@ export function AddPlantingScreen({ onNavigateBack, onSave }: AddPlantingScreenP
         <Text style={styles.fieldLabel}>
           Species / Tree Name <Text style={styles.required}>*</Text>
         </Text>
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.textInput}
-            value={speciesName}
-            onChangeText={setSpeciesName}
-            onBlur={() => validation.onBlur('species')}
-            maxLength={200}
-            placeholder="e.g. Silver Oak / Guava"
-            placeholderTextColor={P.twGray400}
-          />
-        </View>
+        <CatalogDropdown
+          kind="PLANT_TYPE"
+          value={speciesName}
+          onChange={setSpeciesName}
+          title={t('farmer.catalog.choose.plantType')}
+          renderInput={({ value, onChangeText }) => (
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.textInput}
+                value={value}
+                onChangeText={onChangeText}
+                onBlur={() => validation.onBlur('species')}
+                maxLength={200}
+                placeholder="e.g. Silver Oak / Guava"
+                placeholderTextColor={P.twGray400}
+              />
+            </View>
+          )}
+          boxStyle={styles.inputContainer}
+          valueTextStyle={styles.inputText}
+          placeholderTextStyle={styles.placeholderText}
+          testID="add-planting-species"
+        />
         <FieldErrorText message={validation.messageFor('species')} testID="add-planting-species-error" />
 
         {/* Tree Count */}

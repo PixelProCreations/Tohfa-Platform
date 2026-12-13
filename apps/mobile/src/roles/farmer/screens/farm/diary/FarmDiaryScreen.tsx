@@ -1,5 +1,6 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   ScrollView,
   StyleSheet,
   Text,
@@ -12,7 +13,16 @@ import { Button, EmptyState, ScreenStatusBar, SafeAreaView, SkeletonScreen } fro
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { format, fromPaise } from '@tohfa/shared-types';
 import { t } from '../../../../../i18n/farmer';
-import { authPalette as P, colors, spacing, typography } from '../../../theme';
+import { authPalette as P, colors, radius, spacing, typography } from '../../../theme';
+import { getDiaryEntry } from '../../../api/farmDiary';
+import {
+  deleteFile,
+  downloadToCache,
+  pausePlayback,
+  startPlayback,
+  stopPlayback,
+} from '../../../native/voiceRecorder';
+import { formatVoiceDuration } from './voiceNoteLogic';
 import { diaryAddActions } from './diaryAddActions';
 import {
   formatMinutes,
@@ -40,6 +50,10 @@ function ArrowBackIcon({ size = 20, color = P.white }: { size?: number; color?: 
     </Svg>
   );
 }
+
+/** Filter values that are not a field id / crop name (farm entries have neither, BR-271). */
+const WHOLE_FARM_FILTER = '__whole_farm__';
+const FARM_ACTIVITIES_FILTER = '__farm_activities__';
 
 function CalendarIcon({ size = 20, color = P.white }: { size?: number; color?: string }) {
   return (
@@ -119,6 +133,23 @@ function UsersIcon({ size = 14, color = P.twGray700 }: { size?: number; color?: 
   );
 }
 
+function VoicePlayIcon({ size = 12, color = P.twGreen800 }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path d="M5 3l14 9-14 9V3z" fill={color} />
+    </Svg>
+  );
+}
+
+function VoicePauseIcon({ size = 12, color = P.twGreen800 }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Rect x="6" y="4" width="4" height="16" rx="1" fill={color} />
+      <Rect x="14" y="4" width="4" height="16" rx="1" fill={color} />
+    </Svg>
+  );
+}
+
 // ── Date Helpers ─────────────────────────────────────────────────────────────
 
 const MONTH_KEYS = [
@@ -159,6 +190,83 @@ export function FarmDiaryScreen({
   /** Resolved crop name, or null for "All crops". */
   const [selectedCrop, setSelectedCrop] = useState<string | null>(null);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+
+  // V12 (BR-272): inline voice-note playback in expanded card (singleton).
+  const [playingEntryId, setPlayingEntryId] = useState<string | null>(null);
+  const [loadingAudioEntryId, setLoadingAudioEntryId] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<{ entryId: string; message: string } | null>(null);
+  const cachedAudioPathRef = useRef<string | null>(null);
+  const playbackSessionRef = useRef<number>(0);
+
+  const cleanupAudioFile = () => {
+    const p = cachedAudioPathRef.current;
+    cachedAudioPathRef.current = null;
+    if (p) void deleteFile(p);
+  };
+
+  useEffect(() => {
+    return () => {
+      playbackSessionRef.current += 1;
+      void stopPlayback();
+      cleanupAudioFile();
+    };
+  }, []);
+
+  const handleVoicePillPress = async (entryId: string) => {
+    if (playingEntryId === entryId) {
+      playbackSessionRef.current += 1;
+      setPlayingEntryId(null);
+      try {
+        await pausePlayback();
+      } catch {
+        // ignore pause failure
+      }
+      return;
+    }
+
+    const session = ++playbackSessionRef.current;
+    setAudioError(null);
+    setPlayingEntryId(null);
+    setLoadingAudioEntryId(entryId);
+    await stopPlayback();
+    cleanupAudioFile();
+
+    try {
+      const detail = await getDiaryEntry(entryId);
+      if (playbackSessionRef.current !== session) return;
+      if (!detail.voiceNoteUrl) {
+        throw new Error(t('farmer.farmDiary.list.voiceNotePlayError'));
+      }
+      const localPath = await downloadToCache(detail.voiceNoteUrl);
+      if (playbackSessionRef.current !== session) {
+        void deleteFile(localPath);
+        return;
+      }
+      cachedAudioPathRef.current = localPath;
+      setLoadingAudioEntryId(null);
+      setPlayingEntryId(entryId);
+      await startPlayback(
+        localPath,
+        () => undefined,
+        () => {
+          if (playbackSessionRef.current === session) {
+            setPlayingEntryId(null);
+          }
+          cleanupAudioFile();
+        },
+      );
+    } catch {
+      if (playbackSessionRef.current === session) {
+        setLoadingAudioEntryId(null);
+        setPlayingEntryId(null);
+        setAudioError({
+          entryId,
+          message: t('farmer.farmDiary.list.voiceNotePlayError'),
+        });
+      }
+      cleanupAudioFile();
+    }
+  };
 
   // Filter Modals
   const [isFieldPickerOpen, setIsFieldPickerOpen] = useState<boolean>(false);
@@ -201,9 +309,13 @@ export function FarmDiaryScreen({
 
   const allFieldsLabel = t('farmer.farmDiary.common.allFields');
   const allCropsLabel = t('farmer.farmDiary.list.allCrops');
+  const wholeFarmLabel = t('farmer.farmDiary.wholeFarm');
+  const farmActivitiesLabel = t('farmer.farmDiary.list.farmActivities');
 
   const fieldOptions: { id: string | null; label: string }[] = [
     { id: null, label: allFieldsLabel },
+    // Farm entries (BR-271) can have no field: this filter shows exactly those.
+    { id: WHOLE_FARM_FILTER, label: wholeFarmLabel },
     ...ref.plots.map((p) => ({ id: p.id, label: p.name })),
   ];
 
@@ -211,7 +323,9 @@ export function FarmDiaryScreen({
   // crops present in the currently loaded day — a known, accepted limitation.
   const cropOptions: { value: string | null; label: string }[] = [
     { value: null, label: allCropsLabel },
-    ...Array.from(new Set(resolvedEntries.map((r) => r.cropName)))
+    // Always offered, so farm entries (no crop, BR-271) are one tap away even on a day that has none.
+    { value: FARM_ACTIVITIES_FILTER, label: farmActivitiesLabel },
+    ...Array.from(new Set(resolvedEntries.filter((r) => r.entry.farmCropId !== null).map((r) => r.cropName)))
       .sort()
       .map((name) => ({ value: name, label: name })),
   ];
@@ -219,8 +333,11 @@ export function FarmDiaryScreen({
   const selectedFieldLabel =
     selectedPlotId === null
       ? allFieldsLabel
-      : ref.plotNameById.get(selectedPlotId) ?? allFieldsLabel;
-  const selectedCropLabel = selectedCrop ?? allCropsLabel;
+      : selectedPlotId === WHOLE_FARM_FILTER
+        ? wholeFarmLabel
+        : ref.plotNameById.get(selectedPlotId) ?? allFieldsLabel;
+  const selectedCropLabel =
+    selectedCrop === null ? allCropsLabel : selectedCrop === FARM_ACTIVITIES_FILTER ? farmActivitiesLabel : selectedCrop;
 
   const openDatePicker = () => {
     setCalendarDate(new Date(selectedDate));
@@ -263,8 +380,12 @@ export function FarmDiaryScreen({
 
   const filteredEntries = resolvedEntries.filter(
     (r) =>
-      (selectedPlotId === null || r.entry.plotId === selectedPlotId) &&
-      (selectedCrop === null || r.cropName === selectedCrop),
+      (selectedPlotId === null ||
+        (selectedPlotId === WHOLE_FARM_FILTER ? r.entry.plotId === null : r.entry.plotId === selectedPlotId)) &&
+      (selectedCrop === null ||
+        (selectedCrop === FARM_ACTIVITIES_FILTER
+          ? r.entry.farmCropId === null
+          : r.entry.farmCropId !== null && r.cropName === selectedCrop)),
   );
 
   // Header stats describe the whole day, independent of the list filters.
@@ -273,7 +394,11 @@ export function FarmDiaryScreen({
   const timeLogged = statsReady
     ? formatMinutes(day.entries.reduce((sum, e) => sum + e.minutes, 0))
     : '–';
-  const fieldsCovered = statsReady ? String(new Set(day.entries.map((e) => e.plotId)).size) : '–';
+  // A whole-farm FARM entry (plotId null) covers no particular field, so it is
+  // not counted as one.
+  const fieldsCovered = statsReady
+    ? String(new Set(day.entries.flatMap((e) => (e.plotId === null ? [] : [e.plotId]))).size)
+    : '–';
   const formattedFullDate = `${t(DAY_KEYS[selectedDate.getDay()] ?? DAY_KEYS[0])}, ${selectedDate.getDate()} ${t(MONTH_KEYS[selectedDate.getMonth()] ?? MONTH_KEYS[0])} ${selectedDate.getFullYear()}`;
   const hasActiveFilter = selectedPlotId !== null || selectedCrop !== null;
   const { showFab, showBottomAddButton } = diaryAddActions({
@@ -326,7 +451,7 @@ export function FarmDiaryScreen({
             accessibilityRole="button"
             accessibilityLabel={t('farmer.farmDiary.list.openCalendarLabel')}
           >
-            <CalendarIcon size={22} color={P.white} />
+            <CalendarIcon size={22} color={P.deepGreen} />
           </TouchableOpacity>
         </View>
 
@@ -436,6 +561,9 @@ export function FarmDiaryScreen({
                 entry.workerCount > 0 ||
                 entry.totalLabourCostPaise > 0 ||
                 entry.photoCount > 0 ||
+                (entry.voiceNoteDurationS !== null &&
+                  entry.voiceNoteDurationS !== undefined &&
+                  entry.voiceNoteDurationS > 0) ||
                 (entry.notes !== null && entry.notes.trim() !== '');
               return (
                 <TouchableOpacity
@@ -508,7 +636,41 @@ export function FarmDiaryScreen({
                                 </Text>
                               </View>
                             )}
+                            {entry.voiceNoteDurationS !== null &&
+                            entry.voiceNoteDurationS !== undefined &&
+                            entry.voiceNoteDurationS > 0 && (
+                              <TouchableOpacity
+                                style={[
+                                  styles.detailPill,
+                                  playingEntryId === entry.id && styles.voiceNotePillActive,
+                                ]}
+                                activeOpacity={0.8}
+                                onPress={() => {
+                                  void handleVoicePillPress(entry.id);
+                                }}
+                                accessibilityRole="button"
+                                accessibilityLabel={t('farmer.farmDiary.list.voiceNotePillLabel', {
+                                  duration: formatVoiceDuration(entry.voiceNoteDurationS),
+                                })}
+                              >
+                                {loadingAudioEntryId === entry.id ? (
+                                  <ActivityIndicator size="small" color={P.twGreen800} />
+                                ) : playingEntryId === entry.id ? (
+                                  <VoicePauseIcon size={12} color={P.twGreen800} />
+                                ) : (
+                                  <VoicePlayIcon size={12} color={P.twGreen800} />
+                                )}
+                                <Text style={styles.detailPillText}>
+                                  {t('farmer.farmDiary.list.voiceNotePill', {
+                                    duration: formatVoiceDuration(entry.voiceNoteDurationS),
+                                  })}
+                                </Text>
+                              </TouchableOpacity>
+                            )}
                           </View>
+                          {audioError?.entryId === entry.id && (
+                            <Text style={styles.voiceNoteErrorText}>{audioError.message}</Text>
+                          )}
                           {entry.notes !== null && entry.notes.trim() !== '' && (
                             <Text style={styles.entryDesc}>{entry.notes}</Text>
                           )}
@@ -878,13 +1040,12 @@ const styles = StyleSheet.create({
     color: 'rgba(255,255,255,0.85)',
     fontWeight: '500',
   },
+  // A filled button (not an outline ghost) so the calendar entry point is clearly visible on the green header.
   calendarBtn: {
-    width: 42,
-    height: 42,
-    borderRadius: 21,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.4)',
-    backgroundColor: 'transparent',
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: P.white,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -1057,6 +1218,15 @@ const styles = StyleSheet.create({
     fontSize: typography.bodySmall,
     fontWeight: '600',
     color: P.twGray700,
+  },
+  voiceNotePillActive: {
+    backgroundColor: P.mintTintBg,
+    borderRadius: radius.pill,
+  },
+  voiceNoteErrorText: {
+    fontSize: typography.caption,
+    color: colors.danger,
+    marginBottom: spacing.xs,
   },
   entryDesc: {
     fontSize: typography.body,

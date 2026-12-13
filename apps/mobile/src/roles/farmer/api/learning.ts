@@ -16,8 +16,22 @@ export interface LearningArticleDto {
   language: string;
   isPublished: boolean;
   crops: string[];
+  /**
+   * BR-269: the cover photo's short-lived signed URL, null when there is none.
+   * Optional because a server from before BR-269 omits it: absent = no cover.
+   */
+  coverImageUrl?: string | null;
+  /** BR-269: the extra photos (cover excluded), ordered by sortOrder. Absent = none. */
+  images?: LearningArticleImageDto[];
   createdAt: string;
   updatedAt: string;
+}
+
+/** BR-269: one extra photo of an article. Duplicated from the admin types (cross-role rule). */
+export interface LearningArticleImageDto {
+  id: string;
+  url: string;
+  sortOrder: number;
 }
 
 export interface LearningVideoDto {
@@ -63,8 +77,38 @@ export interface LearningGroupDto {
   isJoined: boolean;
   isArchived: boolean;
   communityId: string | null;
+  /**
+   * BR-270: non-null only while the community is active. communityId can still
+   * be set on a group whose community is archived, and opening that id would
+   * 404, so the app links a community only when this is non-null.
+   */
+  communityName: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** BR-270: a community — a read-only container of learning groups. */
+export interface LearningCommunityDto {
+  id: string;
+  name: string;
+  description: string | null;
+  groupCount: number;
+  /** Distinct farmers across its groups (a count only). */
+  memberCount: number;
+  /** The caller belongs to at least one of its groups. */
+  isMember: boolean;
+}
+
+/** BR-270: a community with its groups, each in the farmer group list's shape. */
+export interface LearningCommunityDetailDto extends LearningCommunityDto {
+  groups: LearningGroupDto[];
+}
+
+export interface PaginatedLearningCommunitiesResponse {
+  items: LearningCommunityDto[];
+  total: number;
+  page: number;
+  limit: number;
 }
 
 interface ListResponse<T> {
@@ -118,6 +162,26 @@ export async function joinGroup(id: string): Promise<void> {
 
 export async function leaveGroup(id: string): Promise<void> {
   return api.delete<void>(`/farmers/me/learning/groups/${id}/leave`);
+}
+
+// ── Communities (BR-270) ────────────────────────────────────────────────────
+
+/** Active communities with at least one group. Server defaults: page 1, limit 20 (max 100). */
+export async function listCommunities(
+  params: { page?: number; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<PaginatedLearningCommunitiesResponse> {
+  const qs = new URLSearchParams();
+  if (params.page !== undefined) qs.set('page', String(params.page));
+  if (params.limit !== undefined) qs.set('limit', String(params.limit));
+  const suffix = qs.toString();
+  const path = `/farmers/me/learning/communities${suffix ? `?${suffix}` : ''}`;
+  return api.get<PaginatedLearningCommunitiesResponse>(path, signal);
+}
+
+/** One community and its groups. 404 when it is missing or archived. */
+export async function getCommunity(id: string, signal?: AbortSignal): Promise<LearningCommunityDetailDto> {
+  return api.get<LearningCommunityDetailDto>(`/farmers/me/learning/communities/${id}`, signal);
 }
 
 // ── Group Feed Posts & Comments ──────────────────────────────────────────────

@@ -4,11 +4,23 @@ import { authPalette as P } from '../../../../theme';
 import { t } from '../../../../../../i18n/farmer';
 import { af } from './i18n';
 import { CalendarIcon, ChevronDownIcon } from './icons';
-import { computeAgeLabel, genderLabel, organicStatusLabel, speciesLabel } from './model';
+import {
+  computeAgeLabel,
+  genderLabel,
+  organicStatusLabel,
+  SPECIES_OPTIONS,
+  speciesFromApi,
+  speciesLabel,
+  speciesToApi,
+} from './model';
 import { styles } from './styles';
 import type { AnimalForm } from './useAnimalForm';
 import type { FormSource } from './model';
+import type { PickerVariant } from './chrome';
 import { ANIMAL_BREED_MAX, ANIMAL_SOURCE_FARM_MAX, ANIMAL_TAG_MAX } from './validation';
+import type { CatalogOption } from '../../../../api/catalogOptions';
+import { CatalogDropdown } from '../../catalogOptions/CatalogDropdown';
+import { useCatalogOptions } from '../../catalogOptions/useCatalogOptions';
 
 export interface AnimalFormFieldsProps {
   form: AnimalForm;
@@ -17,6 +29,20 @@ export interface AnimalFormFieldsProps {
   onPressPurchaseDate: () => void;
   /** The screen-specific note under the organic-status picker. */
   statusExplainer: React.ReactNode;
+  /** Which option-picker look the species / breed lists open in (register vs edit screen). */
+  pickerVariant?: PickerVariant | undefined;
+}
+
+/**
+ * The shipped five species, used as the species list when the admin-managed
+ * list cannot be loaded (the form's old fixed list). Built per render so the
+ * labels follow the app language.
+ */
+function fallbackSpeciesOptions(): CatalogOption[] {
+  return SPECIES_OPTIONS.map((identifier) => {
+    const code = speciesToApi(identifier);
+    return { id: `fallback-${code}`, kind: 'LIVESTOCK_SPECIES', parentId: null, code, name: speciesLabel(identifier), nameTa: null };
+  });
 }
 
 /** Shown in a date box that has no value yet (only reachable on the edit screen). */
@@ -34,8 +60,22 @@ export function AnimalFormFields({
   onPressDob,
   onPressPurchaseDate,
   statusExplainer,
+  pickerVariant = 'register',
 }: AnimalFormFieldsProps): React.JSX.Element {
   const { state, setField, patch } = form;
+
+  // The species list also gives the breed list its parent: breeds belong to
+  // the species option. Shared request with the species dropdown (cached).
+  const speciesCatalog = useCatalogOptions('LIVESTOCK_SPECIES');
+  const speciesCode = speciesToApi(state.species);
+  const speciesOption = speciesCatalog.options.find((o) => o.code === speciesCode);
+
+  // Breeds belong to one species: picking another species clears the breed.
+  const chooseSpecies = (code: string) => {
+    const next = speciesFromApi(code);
+    if (next === state.species) return;
+    patch({ species: next, breed: '' });
+  };
 
   return (
     <View style={styles.formContainer}>
@@ -62,7 +102,20 @@ export function AnimalFormFields({
           <Text style={styles.fieldLabel}>
             {af('field.species')} <Text style={styles.requiredAsterisk}>*</Text>
           </Text>
-          <PickerBox value={speciesLabel(state.species)} onPress={() => patch({ openPicker: 'species' })} />
+          <CatalogDropdown
+            kind="LIVESTOCK_SPECIES"
+            value={speciesCode}
+            onChange={chooseSpecies}
+            title={af('picker.species')}
+            allowOther={false}
+            valueField="code"
+            fallbackOptions={fallbackSpeciesOptions()}
+            unlistedLabel={speciesLabel}
+            boxStyle={styles.pickerInputBox}
+            valueTextStyle={styles.pickerValueText}
+            pickerVariant={pickerVariant}
+            testID="animal-species"
+          />
         </View>
 
         <View style={styles.columnField}>
@@ -74,13 +127,31 @@ export function AnimalFormFields({
       {/* Breed */}
       <View style={styles.fieldGroup}>
         <Text style={styles.fieldLabel}>{af('field.breed')}</Text>
-        <TextInput
-          style={styles.textInput}
+        {/* Keyed by species: a new species starts its breed field fresh (no stale "Other"). */}
+        <CatalogDropdown
+          key={speciesOption?.id ?? 'no-species-option'}
+          kind="LIVESTOCK_BREED"
+          parentId={speciesOption?.id}
+          enabled={speciesOption !== undefined}
           value={state.breed}
-          onChangeText={(v) => setField('breed', v)}
-          placeholder={af('field.breedPlaceholder')}
-          placeholderTextColor={P.twGray400}
-          maxLength={ANIMAL_BREED_MAX}
+          onChange={(v) => setField('breed', v)}
+          title={t('farmer.catalog.choose.breed')}
+          renderInput={({ value, onChangeText }) => (
+            <TextInput
+              style={styles.textInput}
+              value={value}
+              onChangeText={onChangeText}
+              placeholder={af('field.breedPlaceholder')}
+              placeholderTextColor={P.twGray400}
+              maxLength={ANIMAL_BREED_MAX}
+            />
+          )}
+          boxStyle={styles.pickerInputBox}
+          valueTextStyle={styles.pickerValueText}
+          placeholderTextStyle={styles.pickerPlaceholderText}
+          otherInputStyle={styles.catalogOtherInput}
+          pickerVariant={pickerVariant}
+          testID="animal-breed"
         />
         {state.fieldErrors['breed'] ? <Text style={styles.fieldErrorText}>{state.fieldErrors['breed']}</Text> : null}
       </View>

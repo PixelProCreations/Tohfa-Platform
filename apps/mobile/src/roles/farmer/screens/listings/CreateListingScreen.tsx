@@ -6,6 +6,13 @@ import { getLocale, t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import { listGrowableCrops, type GrowableCrop, type ListingCropChoice } from '../../api/listings';
 import { cropPhotoFor } from './cropImages';
+import { CropCategoryChips } from '../farm/crops/CropCategoryChips';
+import {
+  cropCategoryLabel,
+  deriveCropCategories,
+  filterByCropCategory,
+  keepCategorySelection,
+} from '../farm/crops/cropCategories';
 
 // Custom Icons
 const ChevronLeft = () => (
@@ -71,6 +78,8 @@ export function CreateListingScreen({
   onNext,
 }: CreateListingScreenProps): React.JSX.Element {
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  /** BR-263 item 10: the crop category chip (null = All). */
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [state, setState] = useState<LoadState>({ kind: 'loading' });
   const controllerRef = useRef<AbortController | null>(null);
 
@@ -94,8 +103,13 @@ export function CreateListingScreen({
     return () => controllerRef.current?.abort();
   }, [load]);
 
-  const selectedCrop =
-    state.kind === 'ready' ? (state.crops.find((c) => c.id === selectedId) ?? null) : null;
+  const allCrops = state.kind === 'ready' ? state.crops : [];
+  const cropCategories = deriveCropCategories(allCrops);
+  const selectedCategory = keepCategorySelection(cropCategories, categoryFilter);
+  const visibleCrops = filterByCropCategory(allCrops, selectedCategory);
+  // Only a crop the farmer can see counts as chosen: hiding it behind another category un-chooses
+  // it, so Next never submits a crop that is not on screen.
+  const selectedCrop = visibleCrops.find((c) => c.id === selectedId) ?? null;
 
   const handleNext = () => {
     if (selectedCrop === null) return;
@@ -154,6 +168,14 @@ export function CreateListingScreen({
         {/* List Header */}
         <Text style={styles.sectionTitle}>{t('farmer.listings.create.step1.sectionTitle')}</Text>
 
+        {/* BR-263 item 10: crop category chips (hidden with fewer than two categories) */}
+        <CropCategoryChips
+          categories={cropCategories}
+          selected={selectedCategory}
+          onChange={setCategoryFilter}
+          testID="createListing"
+        />
+
         {/* Crop Selection Cards */}
         {state.kind === 'loading' ? (
           <>
@@ -174,9 +196,10 @@ export function CreateListingScreen({
         ) : state.crops.length === 0 ? (
           <EmptyState variant="compact" iconName="eco" title={t('farmer.listings.create.step1.noGrownCrops')} />
         ) : (
-          state.crops.map((crop) => {
-            const isSelected = crop.id === selectedId;
+          visibleCrops.map((crop) => {
+            const isSelected = crop.id === selectedCrop?.id;
             const photo = cropPhotoFor(crop.slug, crop.name);
+            const categoryLabel = cropCategoryLabel(crop);
             return (
               <TouchableOpacity
                 key={crop.id}
@@ -193,6 +216,7 @@ export function CreateListingScreen({
                   <View style={styles.cropTitleRow}>
                     <Text style={styles.cropTitle}>{displayNameOf(crop)}</Text>
                   </View>
+                  {categoryLabel !== null ? <Text style={styles.cropSub}>{categoryLabel}</Text> : null}
                 </View>
                 <View style={styles.radioBox}>
                   {isSelected ? <CheckCircle /> : <EmptyCircle />}

@@ -73,7 +73,6 @@ export function PestLibraryScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleCol}>
-            <Text style={styles.headerCodeBadge}>FR-F07</Text>
             <Text style={styles.headerMainTitle}>{pl('farmer.pestManagement.hub.libraryTitle')}</Text>
             <Text style={styles.headerSubtitle}>{pl('farmer.pestLibrary.subtitle')}</Text>
           </View>

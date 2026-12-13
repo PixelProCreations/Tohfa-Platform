@@ -84,3 +84,49 @@ export function createGeolocationMock() {
   };
   return { default: Geolocation, ...Geolocation, __esModule: true };
 }
+
+export function createNitroSoundMock() {
+  const Sound = {
+    startRecorder: vi.fn(async () => 'file:///tmp/mock.m4a'),
+    stopRecorder: vi.fn(async () => 'file:///tmp/mock.m4a'),
+    pauseRecorder: vi.fn(async () => ''),
+    resumeRecorder: vi.fn(async () => ''),
+    startPlayer: vi.fn(async () => ''),
+    stopPlayer: vi.fn(async () => ''),
+    pausePlayer: vi.fn(async () => ''),
+    resumePlayer: vi.fn(async () => ''),
+    seekToPlayer: vi.fn(async () => ''),
+    setVolume: vi.fn(async () => ''),
+    setPlaybackSpeed: vi.fn(async () => ''),
+    setSubscriptionDuration: vi.fn(),
+    addRecordBackListener: vi.fn(),
+    removeRecordBackListener: vi.fn(),
+    addPlayBackListener: vi.fn(),
+    removePlayBackListener: vi.fn(),
+    addPlaybackEndListener: vi.fn(),
+    removePlaybackEndListener: vi.fn(),
+  };
+  return {
+    default: Sound,
+    Sound,
+    AudioSourceAndroidType: { MIC: 1 },
+    OutputFormatAndroidType: { MPEG_4: 2 },
+    AudioEncoderAndroidType: { AAC: 3 },
+    AVEncoderAudioQualityIOSType: { medium: 64 },
+    __esModule: true,
+  };
+}
+
+export function createBlobUtilMock() {
+  const BlobUtil = {
+    fs: {
+      dirs: { CacheDir: '/tmp', DocumentDir: '/tmp' },
+      unlink: vi.fn(async () => undefined),
+      exists: vi.fn(async () => false),
+    },
+    config: vi.fn(() => ({
+      fetch: vi.fn(async () => ({ path: () => '/tmp/mock-download.m4a' })),
+    })),
+  };
+  return { default: BlobUtil, ...BlobUtil, __esModule: true };
+}

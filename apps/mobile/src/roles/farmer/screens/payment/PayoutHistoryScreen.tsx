@@ -1,5 +1,6 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
   BackHandler,
   Platform,
   ScrollView,
@@ -10,6 +11,14 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { t } from '../../../../i18n/farmer';
+import { formatErrorMessage } from '../../../../shell/api/client';
+import { getMyUpiPreference, listMyBankAccounts } from '../../api/payoutDestinations';
+import {
+  formatMoneyAmount,
+  getMyWalletTransactions,
+  type WalletTransaction,
+} from '../../api/wallet';
 import { authPalette as P, typography } from '../../theme';
 
 function ArrowBackIcon({ size = 20, color = P.twGray800 }: { size?: number; color?: string }) {
@@ -67,43 +76,45 @@ export interface PayoutRecord {
   source: string;
 }
 
-export const PAYOUT_DATA: PayoutRecord[] = [
-  {
-    id: 'pay-1',
-    title: 'Payout to Bank • • • • 4821',
-    method: 'Bank — HDFC Bank • • • • 4821',
-    date: '14 Jul 2026',
-    refId: 'TXN-88213',
-    status: 'Paid',
-    amount: '₹12,400',
-    requestedOn: '14 Jul 2026, 11:15 AM',
-    source: 'Wallet Withdrawal',
-  },
-  {
-    id: 'pay-2',
-    title: 'Payout to UPI',
-    method: 'UPI — murugan.r@okhdfcbank',
-    date: '17 Sep 2026',
-    refId: 'TXN-91027',
-    status: 'Processing',
-    amount: '₹4,400',
-    requestedOn: '17 Sep 2026, 09:20 AM',
-    source: 'Wallet Withdrawal',
-  },
-  {
-    id: 'pay-3',
-    title: 'Payout to Bank • • • • 4821',
-    method: 'Bank — HDFC Bank • • • • 4821',
-    date: '2 Jun 2026',
-    refId: 'TXN-79004',
-    status: 'Failed',
-    amount: '₹6,000',
-    requestedOn: '02 Jun 2026, 04:45 PM',
-    source: 'Wallet Withdrawal',
-  },
-];
-
 type FilterTab = 'All' | 'Paid' | 'Processing' | 'Failed';
+
+function formatDateShort(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+}
+
+function formatDateTime(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '—';
+  const time = date.toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit', hour12: true });
+  return `${formatDateShort(iso)}, ${time}`;
+}
+
+function toPayoutRecord(
+  tx: WalletTransaction,
+  bankLabel: string | null,
+  upiLabel: string | null,
+): PayoutRecord {
+  const unsignedAmount = tx.amount.startsWith('-') ? tx.amount.slice(1) : tx.amount;
+  const amount = formatMoneyAmount(unsignedAmount);
+  const remarks = tx.remarks?.trim() ?? '';
+  const fallbackTitle = bankLabel
+    ? `Payout to ${bankLabel}`
+    : t('farmer.payment.payoutHistory.titlePaid');
+
+  return {
+    id: tx.id,
+    title: remarks || fallbackTitle,
+    method: remarks || bankLabel || upiLabel || t('farmer.wallet.type.PAYOUT_DEBIT'),
+    date: formatDateShort(tx.performedAt),
+    refId: tx.refId ?? tx.id.slice(0, 8),
+    status: 'Paid',
+    amount,
+    requestedOn: formatDateTime(tx.performedAt),
+    source: t('farmer.payment.payoutHistory.sourceWallet'),
+  };
+}
 
 export interface PayoutHistoryScreenProps {
   onBack?: () => void;
@@ -115,6 +126,39 @@ export function PayoutHistoryScreen({
   onNavigateToDetail,
 }: PayoutHistoryScreenProps): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<FilterTab>('All');
+  const [payouts, setPayouts] = useState<PayoutRecord[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  const loadPayouts = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    try {
+      const [txnRes, bankList, upiPref] = await Promise.all([
+        getMyWalletTransactions({ type: 'PAYOUT_DEBIT' }),
+        listMyBankAccounts().catch(() => []),
+        getMyUpiPreference().catch(() => null),
+      ]);
+      const banks = bankList.filter((a) => a.bankName !== null);
+      const primaryBank = banks.find((a) => a.isDefault) ?? banks[0] ?? null;
+      const bankLabel = primaryBank
+        ? primaryBank.accountNumberLast4
+          ? `${primaryBank.bankName ?? 'Bank'} • • • • ${primaryBank.accountNumberLast4}`
+          : primaryBank.bankName
+        : null;
+      const upiLabel = upiPref ? `UPI — ${upiPref.upiVpa}` : null;
+      setPayouts(txnRes.items.map((tx) => toPayoutRecord(tx, bankLabel, upiLabel)));
+    } catch (err) {
+      setLoadError(formatErrorMessage(err, t('farmer.payment.loadFailed')));
+      setPayouts([]);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadPayouts();
+  }, [loadPayouts]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -127,7 +171,7 @@ export function PayoutHistoryScreen({
     return () => sub.remove();
   }, [onBack]);
 
-  const filteredPayouts = PAYOUT_DATA.filter((p) => {
+  const filteredPayouts = payouts.filter((p) => {
     if (activeTab === 'All') return true;
     return p.status === activeTab;
   });
@@ -181,70 +225,103 @@ export function PayoutHistoryScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.listContainer}>
-          {filteredPayouts.map((item) => {
-            const isUpi = item.title.includes('UPI');
-            const isFailed = item.status === 'Failed';
-            const isProcessing = item.status === 'Processing';
+        {loading ? (
+          <View style={styles.stateCard}>
+            <ActivityIndicator size="small" color={P.forestGreen} />
+            <Text style={styles.stateText}>{t('farmer.payment.loading')}</Text>
+          </View>
+        ) : loadError ? (
+          <View style={styles.errorCard} accessibilityRole="alert">
+            <Text style={styles.errorText}>{loadError}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => {
+                void loadPayouts();
+              }}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.payment.retry')}
+            >
+              <Text style={styles.retryBtnText}>{t('farmer.payment.retry')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : filteredPayouts.length === 0 ? (
+          <View style={styles.stateCard}>
+            <Text style={styles.emptyTitle}>
+              {activeTab === 'All'
+                ? t('farmer.payment.payoutHistory.emptyTitle')
+                : t('farmer.payment.payoutHistory.emptyFiltered', { status: activeTab })}
+            </Text>
+            <Text style={styles.stateText}>
+              {t('farmer.payment.payoutHistory.emptyBody')}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.listContainer}>
+            {filteredPayouts.map((item) => {
+              const isUpi = item.title.toUpperCase().includes('UPI');
+              const isFailed = item.status === 'Failed';
+              const isProcessing = item.status === 'Processing';
 
-            const iconBg = isFailed
-              ? P.twRed50
-              : isProcessing
-              ? P.twAmber50
-              : P.twGreen50;
+              const iconBg = isFailed
+                ? P.twRed50
+                : isProcessing
+                ? P.twAmber50
+                : P.twGreen50;
 
-            const iconColor = isFailed
-              ? P.twRed600
-              : isProcessing
-              ? P.twAmber800
-              : P.twGreen700;
+              const iconColor = isFailed
+                ? P.twRed600
+                : isProcessing
+                ? P.twAmber800
+                : P.twGreen700;
 
-            const badgeBg = isFailed
-              ? P.twRed100
-              : isProcessing
-              ? P.twAmber100
-              : P.twGreen100;
+              const badgeBg = isFailed
+                ? P.twRed100
+                : isProcessing
+                ? P.twAmber100
+                : P.twGreen100;
 
-            const badgeText = isFailed
-              ? P.twRed600
-              : isProcessing
-              ? P.twAmber900
-              : P.twGreen800;
+              const badgeText = isFailed
+                ? P.twRed600
+                : isProcessing
+                ? P.twAmber900
+                : P.twGreen800;
 
-            return (
-              <TouchableOpacity
-                key={item.id}
-                style={styles.payoutCard}
-                onPress={() => onNavigateToDetail && onNavigateToDetail(item)}
-                activeOpacity={0.78}
-                accessibilityRole="button"
-                accessibilityLabel={`${item.title}, ${item.amount}, ${item.status}`}
-              >
-                <View style={[styles.iconBox, { backgroundColor: iconBg }]}>
-                  {isUpi ? (
-                    <QrCodeIcon size={20} color={iconColor} />
-                  ) : (
-                    <BankColumnsIcon size={20} color={iconColor} />
-                  )}
-                </View>
-
-                <View style={styles.cardDetails}>
-                  <Text style={styles.cardTitle}>{item.title}</Text>
-                  <Text style={styles.cardSubtitle}>
-                    {item.date} · Ref {item.refId}
-                  </Text>
-                  <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
-                    <Text style={[styles.statusBadgeText, { color: badgeText }]}>
-                      {item.status}
-                    </Text>
+              return (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.payoutCard}
+                  onPress={() => onNavigateToDetail && onNavigateToDetail(item)}
+                  activeOpacity={0.78}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${item.title}, ${item.amount}, ${item.status}`}
+                >
+                  <View style={[styles.iconBox, { backgroundColor: iconBg }]}>
+                    {isUpi ? (
+                      <QrCodeIcon size={20} color={iconColor} />
+                    ) : (
+                      <BankColumnsIcon size={20} color={iconColor} />
+                    )}
                   </View>
-                </View>
 
-                <Text style={styles.amountText}>{item.amount}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </View>
+                  <View style={styles.cardDetails}>
+                    <Text style={styles.cardTitle}>{item.title}</Text>
+                    <Text style={styles.cardSubtitle}>
+                      {item.date} · Ref {item.refId}
+                    </Text>
+                    <View style={[styles.statusBadge, { backgroundColor: badgeBg }]}>
+                      <Text style={[styles.statusBadgeText, { color: badgeText }]}>
+                        {item.status}
+                      </Text>
+                    </View>
+                  </View>
+
+                  <Text style={styles.amountText}>{item.amount}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        )}
       </ScrollView>
     </SafeAreaView>
   );
@@ -376,6 +453,52 @@ const styles = StyleSheet.create({
   statusBadgeText: {
     fontSize: typography.caption,
     fontWeight: '700',
+  },
+  stateCard: {
+    backgroundColor: P.white,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    padding: 24,
+    alignItems: 'center',
+    gap: 8,
+  },
+  emptyTitle: {
+    fontSize: typography.bodyLarge,
+    fontWeight: '700',
+    color: P.twGray900,
+    textAlign: 'center',
+  },
+  stateText: {
+    fontSize: typography.bodySmall,
+    color: P.twGray500,
+    textAlign: 'center',
+    lineHeight: 18,
+  },
+  errorCard: {
+    backgroundColor: P.twRed50,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    padding: 16,
+    gap: 10,
+  },
+  errorText: {
+    fontSize: typography.bodySmall,
+    color: P.red700,
+    fontWeight: '600',
+  },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: P.forestGreen,
+  },
+  retryBtnText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.white,
   },
   amountText: {
     fontSize: typography.bodyLarge,

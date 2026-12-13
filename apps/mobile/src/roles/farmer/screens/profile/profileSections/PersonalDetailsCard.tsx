@@ -1,33 +1,36 @@
 import React from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { Icon } from '@tohfa/mobile-ui';
 import { t } from '../../../../../i18n/farmer';
 import { colors, authPalette as P } from '../../../theme';
-import { CARD_ACTION_HIT_SLOP, farmingTypeLabel, type PersonalDetailsData } from './profileHelpers';
+import { ProfileSectionCard, type ProfileExpandProps } from './ProfileSectionCard';
+import { farmingTypeLabel, type PersonalDetailsData } from './profileHelpers';
 import { styles } from './profileStyles';
 
 export function PersonalDetailsCard({
   personalDetails,
   onEdit,
-}: {
+  expanded,
+  onToggleExpand,
+}: ProfileExpandProps & {
   personalDetails: PersonalDetailsData;
   onEdit: () => void;
 }): React.JSX.Element {
   return (
-    <View style={styles.cardContainer}>
-      <View style={styles.cardHeaderRow}>
-        <View style={[styles.cardIconBox, styles.iconBoxViolet]}>
-          <Icon name="person" size={18} color={P.violetAccent} />
-        </View>
-        <View style={styles.cardHeaderTitleBox}>
-          <Text style={styles.cardTitle}>{t('farmer.profile.personal.title')}</Text>
-          <Text style={styles.cardSubtitle}>{t('farmer.profile.personal.subtitle')}</Text>
-        </View>
-        <TouchableOpacity onPress={onEdit} hitSlop={CARD_ACTION_HIT_SLOP}>
-          <Text style={styles.cardActionLink}>{t('farmer.common.edit')}</Text>
-        </TouchableOpacity>
-      </View>
-
+    <ProfileSectionCard
+      sectionId="personal"
+      iconName="person"
+      iconColor={P.violetAccent}
+      iconBoxStyle={styles.iconBoxViolet}
+      title={t('farmer.profile.personal.title')}
+      subtitle={t('farmer.profile.personal.subtitle')}
+      actionLabel={t('farmer.common.edit')}
+      onAction={onEdit}
+      actionTestID="personalDetailsCard.editBtn"
+      actionAsPill
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+    >
       <View style={styles.detailRow}>
         <Text style={styles.detailLabel}>{t('farmer.profile.fullName')}</Text>
         <Text style={styles.detailValue}>{personalDetails.fullName}</Text>
@@ -59,22 +62,13 @@ export function PersonalDetailsCard({
 
       <View style={[styles.detailRow, styles.noBottomBorder]}>
         <Text style={styles.detailLabel}>{t('farmer.profile.farmingType')}</Text>
-        <View style={styles.alignEnd}>
-          <View style={styles.iconTextRow}>
-            <Icon name="eco" size={13} color={colors.brandGreen} />
-            <Text style={[styles.detailValue, styles.greenValue]}>
-              {farmingTypeLabel(personalDetails.farmingType)}
-            </Text>
-          </View>
-          {/* No backend field persists this yet (see handleSavePersonalDetails) --
-                  say so rather than letting it look saved like the rest of the card. */}
-          {personalDetails.farmingType ? (
-            <Text style={styles.farmingTypeNote}>
-              {t('farmer.profile.farmingType.notSavedNote')}
-            </Text>
-          ) : null}
+        <View style={styles.iconTextRow}>
+          <Icon name="eco" size={13} color={colors.brandGreen} />
+          <Text style={[styles.detailValue, styles.greenValue]}>
+            {farmingTypeLabel(personalDetails.farmingType) || t('farmer.profile.personal.notProvided')}
+          </Text>
         </View>
       </View>
-    </View>
+    </ProfileSectionCard>
   );
 }

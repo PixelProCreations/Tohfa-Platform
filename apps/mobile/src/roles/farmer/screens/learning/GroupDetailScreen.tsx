@@ -18,6 +18,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { appAlert, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import type { GroupItem } from './GroupsScreen';
+import { linkableCommunity, type CommunityRef } from './learningHub/GroupCard';
+import { styles as hubStyles } from './learningHub/styles';
 import { t } from '../../../../i18n/farmer';
 import { colors, authPalette as P, typography } from '../../theme';
 import {
@@ -211,12 +213,15 @@ interface GroupDetailScreenProps {
   group?: GroupItem | undefined;
   onBack: () => void;
   onMembershipChange?: ((updated: GroupItem) => void) | undefined;
+  /** BR-270: opens the group's community from the "Part of <community>" line. */
+  onOpenCommunity?: ((community: CommunityRef) => void) | undefined;
 }
 
 export function GroupDetailScreen({
   group = PLACEHOLDER_GROUP,
   onBack,
   onMembershipChange,
+  onOpenCommunity,
 }: GroupDetailScreenProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const currentGroup = group;
@@ -294,6 +299,8 @@ export function GroupDetailScreen({
 
   const groupName = detail?.name ?? currentGroup.name;
   const groupDescription = detail?.description ? detail.description : '—';
+  // BR-270: the server detail wins over the list snapshot; link only an active community.
+  const community = linkableCommunity(detail ?? currentGroup);
 
   const performMembershipAction = async (action: 'join' | 'leave') => {
     if (groupId === '' || joinBusy) return;
@@ -559,6 +566,21 @@ export function GroupDetailScreen({
                 <Text style={styles.groupMembers}>
                   {t('farmer.learning.group.membersCount', { count: membersCount })}
                 </Text>
+                {community !== null ? (
+                  <TouchableOpacity
+                    style={hubStyles.groupPartOfLink}
+                    onPress={() => onOpenCommunity?.(community)}
+                    disabled={!onOpenCommunity}
+                    activeOpacity={0.7}
+                    accessibilityRole={onOpenCommunity ? 'link' : 'text'}
+                    accessibilityLabel={t('farmer.learningHub.groups.partOfA11y', { name: community.name })}
+                    testID="groupDetail.partOf"
+                  >
+                    <Text style={styles.groupMembers} numberOfLines={1}>
+                      {t('farmer.learningHub.groups.partOf', { name: community.name })}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             </View>
 

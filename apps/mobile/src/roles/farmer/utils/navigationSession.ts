@@ -100,6 +100,18 @@ export function resetsHistoryOn(screen: string): boolean {
 export const FARM_SETUP_FLOW: readonly string[] = ['FMBSketch', 'FieldContext', 'Zones'];
 
 /**
+ * The farmer diary's "New Entry" flow. After saving, "Back to Diary Entries" leaves the whole flow (see
+ * popPastFlow) and returns to the diary list the flow started from. Pushing the list again instead left the
+ * "Entry Saved" screen in the history, so Back from the diary landed on it again.
+ */
+export const DIARY_ENTRY_FLOW: readonly string[] = [
+  'NewFarmDiaryEntry',
+  'NewFarmDiaryEntryStep2',
+  'NewFarmDiaryEntryStep3',
+  'NewFarmDiaryEntrySaved',
+];
+
+/**
  * Leaving a multi-screen flow: the newest history entry that is not one of
  * `flow`'s screens (where the user was before entering the flow) and the stack
  * below it. `target` is undefined when every entry belongs to the flow (or the
@@ -143,4 +155,20 @@ export function emptyHistoryBackTarget(screen: string): string | null {
   if (screen.startsWith('MainWarehouse')) return 'MainWarehouseAdminDashboard';
   if (isWarehouseAdminScreen(screen)) return 'SubWarehouseAdminDashboard';
   return 'MainTabs';
+}
+
+/**
+ * The history with its newest entry's params replaced, when that entry is
+ * `screen` (otherwise unchanged). A screen that opens another uses it right
+ * after navigate() to leave state for its own return (BR-294: the TOHFA
+ * Calendar's month, chip and loaded lists), without changing navigate().
+ */
+export function withNewestEntryParams<T extends { screen: string; params?: Record<string, unknown> }>(
+  history: readonly T[],
+  screen: string,
+  params: Record<string, unknown>,
+): T[] {
+  const last = history[history.length - 1];
+  if (last === undefined || last.screen !== screen) return [...history];
+  return [...history.slice(0, -1), { ...last, params }];
 }

@@ -1,4 +1,4 @@
-export type TabType = 'Videos' | 'Blog' | 'Groups' | 'Trainings';
+export type TabType = 'Videos' | 'Blog' | 'Communities' | 'Groups' | 'Trainings';
 
 export interface VideoItem {
   id: string;
@@ -19,6 +19,15 @@ export interface BlogArticle {
   date: string;
   snippet: string;
   tag: string;
+  /** BR-269: the cover's signed URL, or null. */
+  coverImageUrl: string | null;
+  /** BR-269: the extra photos, already in display order. */
+  images: BlogArticleImage[];
+}
+
+export interface BlogArticleImage {
+  id: string;
+  url: string;
 }
 
 export interface TrainingWorkshop {

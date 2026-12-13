@@ -139,17 +139,19 @@ describe('Farmer certifications API: failures propagate, nothing is fabricated',
         certExpiryWarningDays: 45,
         certExpiryMaxPastDays: 365,
         certExpiryMaxFutureDays: 730,
+        diaryVoiceNoteMaxSeconds: 60,
       });
       expect(url).toContain('/v1/config/farmer');
     });
 
-    it('falls back to the documented windows (30 / 365 / 730) and logs a warning when the lookup fails', async () => {
+    it('falls back to the documented windows (30 / 365 / 730 / 60) and logs a warning when the lookup fails', async () => {
       const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
       global.fetch = respond(500, problem500);
       await expect(getSystemConfig()).resolves.toEqual({
         certExpiryWarningDays: 30,
         certExpiryMaxPastDays: 365,
         certExpiryMaxFutureDays: 730,
+        diaryVoiceNoteMaxSeconds: 60,
       });
       expect(warn).toHaveBeenCalled();
     });

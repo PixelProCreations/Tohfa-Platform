@@ -318,6 +318,12 @@ export interface PayrollSummaryItem {
   netPayablePaise: number;
   /** 'pending' | 'paid' -- loose string on the response, same convention as elsewhere. */
   paidStatus: string;
+  /**
+   * Integer paise of diary labour (diary worker rows linked to this worker)
+   * ALREADY INCLUDED in `grossPaise` / `netPayablePaise` (BR-273). Optional
+   * because an older server does not send it -- read it as 0 then.
+   */
+  diaryLabourPaise?: number;
 }
 
 export async function getMyWorkforcePayrollSummary(

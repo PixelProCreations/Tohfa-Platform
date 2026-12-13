@@ -184,7 +184,6 @@ export function SoilAmendmentsLogScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Soil Amendments Log</Text>
             <Text style={styles.headerSubtitle}>FYM, compost & recommendations</Text>
           </View>

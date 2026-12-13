@@ -1,10 +1,10 @@
 import React from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
+import { Text, TouchableOpacity } from 'react-native';
 import { Icon, Skeleton } from '@tohfa/mobile-ui';
 import type { SoilTestRecord } from '../../../api/soil';
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, colors } from '../../../theme';
-import { CARD_ACTION_HIT_SLOP } from './profileHelpers';
+import { ProfileSectionCard, type ProfileExpandProps } from './ProfileSectionCard';
 import { SoilSummaryBody } from './SoilSummaryBody';
 import { styles } from './profileStyles';
 
@@ -14,7 +14,9 @@ export function SoilTestCard({
   onHistory,
   onUploadSoilTest,
   uploadDisabled = false,
-}: {
+  expanded,
+  onToggleExpand,
+}: ProfileExpandProps & {
   soilLoading: boolean;
   latestSoilTest: SoilTestRecord | null;
   onHistory: () => void;
@@ -24,19 +26,18 @@ export function SoilTestCard({
   uploadDisabled?: boolean;
 }): React.JSX.Element {
   return (
-    <View style={styles.cardContainer}>
-      <View style={styles.cardHeaderRow}>
-        <View style={[styles.cardIconBox, styles.iconBoxAmber]}>
-          <Icon name="science" size={18} color={P.yellow900} />
-        </View>
-        <View style={styles.cardHeaderTitleBox}>
-          <Text style={styles.cardTitle}>{t('farmer.profile.soil.title')}</Text>
-          <Text style={styles.cardSubtitle}>{t('farmer.profile.soil.subtitle')}</Text>
-        </View>
-        <TouchableOpacity onPress={onHistory} hitSlop={CARD_ACTION_HIT_SLOP}>
-          <Text style={styles.cardActionLink}>{t('farmer.common.history')}</Text>
-        </TouchableOpacity>
-      </View>
+    <ProfileSectionCard
+      sectionId="soil"
+      iconName="science"
+      iconColor={P.yellow900}
+      iconBoxStyle={styles.iconBoxAmber}
+      title={t('farmer.profile.soil.title')}
+      subtitle={t('farmer.profile.soil.subtitle')}
+      actionLabel={t('farmer.common.history')}
+      onAction={onHistory}
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+    >
 
       {/* Real latest test, or the same honest "no test yet" state
               SoilTestScreen/SoilManagementScreen use -- never a sample
@@ -57,6 +58,6 @@ export function SoilTestCard({
           <Text style={styles.soilUploadButtonText}>{t('farmer.profile.soil.uploadSoilTest')}</Text>
         </TouchableOpacity>
       ) : null}
-    </View>
+    </ProfileSectionCard>
   );
 }

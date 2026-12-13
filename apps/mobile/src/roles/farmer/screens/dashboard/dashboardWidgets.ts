@@ -1,15 +1,25 @@
 /**
- * Pure view helpers for the farmer Dashboard's live widgets: the audit and
- * certification mini-cards, the Active Crops preview, the counter-offer alert
- * ordering and the BR-296 market status card. No React and no i18n import (the
- * screen picks the keys), so they unit-test in plain Node (tests/dashboard.test.ts,
- * tests/br-296.market_status_card.test.ts) -- the same reason the
+ * Pure view helpers for the farmer Dashboard's live widgets: the header tiles
+ * (next harvest, today's max price, wallet), the audit countdown the Profile
+ * audits card shares, the certification summary, the Active Crops preview,
+ * the counter-offer alert ordering and the BR-296 market status card. No React
+ * and no i18n import (the screen picks the keys), so they unit-test in plain
+ * Node (tests/dashboard.test.ts, tests/br-296.market_status_card.test.ts) -- the same reason the
  * audit screens' helpers live in api/audits.ts.
  */
-import { isMoney } from '@tohfa/shared-types';
+import { isMoney, parseMoney, type Money } from '@tohfa/shared-types';
 import { isUpcoming, istDateParts, type AuditStatus, type FarmerAuditSummary } from '../../api/audits';
 import type { ActiveFarmCropsResult, FarmCropStatus, PlotFarmCrop } from '../../api/crops';
-import { parseServerTime, respondableOffer, toIsoTimestamp, type CounterOffer, type Listing } from '../../api/listings';
+import {
+  parseServerTime,
+  respondableOffer,
+  SELLABLE_GRADES,
+  toIsoTimestamp,
+  type CounterOffer,
+  type FairPriceCeiling,
+  type Listing,
+} from '../../api/listings';
+import type { Wallet } from '../../api/wallet';
 import type { MarketStatus } from '../../api/market';
 
 /**
@@ -325,4 +335,58 @@ export function msUntilMarketChange(status: MarketStatus | null | undefined, now
   const delta = at - nowMs;
   if (delta <= 0 || delta > MARKET_FLIP_REFETCH_HORIZON_MS) return null;
   return delta;
+}
+
+// ---------------------------------------------------------------------------
+// Header tiles: next harvest, today's max price, wallet
+// ---------------------------------------------------------------------------
+
+export interface NextHarvest {
+  entry: PlotFarmCrop;
+  /** IST calendar days to the expected harvest: 0 = today, negative = overdue. */
+  daysToHarvest: number;
+}
+
+/**
+ * The crop in the ground whose expected harvest comes first. Only GROWING
+ * crops with a parseable `expectedHarvestOn` count: a PLANNED crop is not in
+ * the ground yet, and an undated one has nothing to count down to. An overdue
+ * crop (negative days) sorts first -- it is the most pressing.
+ */
+export function selectNextHarvest(result: ActiveFarmCropsResult, now: Date): NextHarvest | null {
+  let best: NextHarvest | null = null;
+  for (const entry of result.items) {
+    if (entry.crop.status !== 'GROWING' || entry.crop.expectedHarvestOn === null) continue;
+    const days = istDayDiff(entry.crop.expectedHarvestOn, now);
+    if (days === null) continue;
+    if (
+      best === null ||
+      days < best.daysToHarvest ||
+      (days === best.daysToHarvest && entry.crop.cropName.localeCompare(best.entry.crop.cropName) < 0)
+    ) {
+      best = { entry, daysToHarvest: days };
+    }
+  }
+  return best;
+}
+
+/**
+ * BR-07: the fair-price ceiling the header shows for a crop -- the highest
+ * sellable grade that has one in effect (GRADE_1, then GRADE_2, then GRADE_3;
+ * REJECT is never listed). The server's decimal string is normalised through
+ * `parseMoney` (string -> integer paise -> Money), never through a float.
+ * Null when the crop has no ceiling in effect or the value is malformed.
+ */
+export function selectTileCeiling(items: readonly FairPriceCeiling[], cropMasterId: string): Money | null {
+  for (const grade of SELLABLE_GRADES) {
+    const row = items.find((i) => i.cropId === cropMasterId && i.grade === grade && isMoney(i.ceilingPrice));
+    if (row !== undefined) return parseMoney(row.ceilingPrice);
+  }
+  return null;
+}
+
+/** The wallet balance as Money, or null when there is no wallet or the server sent a malformed value. */
+export function walletBalance(wallet: Wallet | null): Money | null {
+  if (wallet === null || !isMoney(wallet.balance)) return null;
+  return parseMoney(wallet.balance);
 }

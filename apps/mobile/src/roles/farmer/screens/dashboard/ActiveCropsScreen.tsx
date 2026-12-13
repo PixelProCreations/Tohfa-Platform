@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
-  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,10 +9,19 @@ import {
 import Svg, { Circle, Path } from 'react-native-svg';
 import { EmptyState, ErrorState, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { t } from '../../../../i18n/farmer';
-import { authPalette as P, colors, typography } from '../../theme';
+import { authPalette as P, colors, spacing, typography } from '../../theme';
 import type { DiaryPlot } from '../../api/farmDiary';
 import { listAllActiveFarmCrops, listAllHarvestedFarmCrops, type FarmCropResponse } from '../../api/crops';
 import type { CropItem } from '../farm/crops/ProduceCalendarScreen';
+import { displayVariety, zoneAndVariety } from '../farm/crops/cropItems';
+import { CropThumb } from '../farm/crops/CropThumb';
+import { CropCategoryChips } from '../farm/crops/CropCategoryChips';
+import {
+  cropCategoryLabel,
+  deriveCropCategories,
+  filterByCropCategory,
+  keepCategorySelection,
+} from '../farm/crops/cropCategories';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emoji, no raw hex)
@@ -123,6 +131,11 @@ export interface ActiveCropData extends CropItem {
   badgeText: string;
   /** Days to expected harvest, clamped to a large sentinel when unknown — used only for filtering. */
   filterDays: number;
+  /**
+   * Owner 2026-12-14 (BR-254: completing the first milestone moves a crop to GROWING): a PLANNED crop has
+   * not started, so its card shows "Planned" and the not-started line instead of a countdown and an age.
+   */
+  isPlanned: boolean;
 }
 
 /** Whole-day difference, `b - a`, ignoring time-of-day. */
@@ -157,19 +170,19 @@ export function toActiveCropData(crop: FarmCropResponse, plot: DiaryPlot): Activ
     progressPercent = 50;
   }
 
+  const isPlanned = crop.status === 'PLANNED';
   const isHarvestSoon = daysToHarvest !== null && daysToHarvest <= 15;
   const accentColor = isHarvestSoon ? P.twOrange500 : crop.status === 'GROWING' ? colors.brandGreen : P.twBlue600;
-  const badgeBg = isHarvestSoon ? P.twAmber50 : P.twGreen50;
-  const badgeBorder = isHarvestSoon ? P.twAmber200 : P.twGreen100;
-  const badgeText = isHarvestSoon ? P.twAmber800 : P.twGreen800;
+  // Owner 2026-12-14: a planned crop's badge is the planned blue the home card and the Crop Milestones
+  // picker use, never the amber "harvest soon" (its expected date is only a default guess until it starts).
+  const badgeBg = isPlanned ? P.blue50 : isHarvestSoon ? P.twAmber50 : P.twGreen50;
+  const badgeBorder = isPlanned ? P.blue100 : isHarvestSoon ? P.twAmber200 : P.twGreen100;
+  const badgeText = isPlanned ? P.blue700 : isHarvestSoon ? P.twAmber800 : P.twGreen800;
 
-  const statusText =
-    daysToHarvest === null
-      ? t(
-          crop.status === 'PLANNED'
-            ? 'farmer.crops.activeCrops.statusPlanned'
-            : 'farmer.crops.activeCrops.statusGrowingNoDate',
-        )
+  const statusText = isPlanned
+    ? t('farmer.crops.status.planned')
+    : daysToHarvest === null
+      ? t('farmer.crops.activeCrops.statusGrowingNoDate')
       : daysToHarvest < 0
         ? t('farmer.crops.activeCrops.statusOverdue', { days: Math.abs(daysToHarvest) })
         : t('farmer.crops.activeCrops.statusHarvestIn', { days: daysToHarvest });
@@ -181,7 +194,7 @@ export function toActiveCropData(crop: FarmCropResponse, plot: DiaryPlot): Activ
   return {
     id: crop.id,
     name: crop.cropName,
-    variety: crop.seedVariety ?? crop.cropName,
+    variety: displayVariety(crop.cropName, crop.seedVariety),
     cropType: 'custom',
     zone: plot.name,
     zoneShort: plot.name,
@@ -191,6 +204,9 @@ export function toActiveCropData(crop: FarmCropResponse, plot: DiaryPlot): Activ
     statusDays: daysToHarvest !== null && daysToHarvest > 0 ? daysToHarvest : 0,
     statusText,
     accentColor,
+    imageUrl: crop.cropImageUrl ?? null,
+    categorySlug: crop.categorySlug ?? null,
+    categoryName: crop.categoryName ?? null,
     progressPercent,
     stageName,
     estYield:
@@ -201,6 +217,7 @@ export function toActiveCropData(crop: FarmCropResponse, plot: DiaryPlot): Activ
     badgeBorder,
     badgeText,
     filterDays: daysToHarvest === null ? Number.MAX_SAFE_INTEGER : Math.max(daysToHarvest, 0),
+    isPlanned,
   };
 }
 
@@ -221,7 +238,8 @@ export function ActiveCropsScreen({
   onNavigateToHarvestedCrops,
 }: ActiveCropsScreenProps): React.JSX.Element {
   const [activeFilter, setActiveFilter] = useState<FilterTab>('all');
-  const [imageErrors, setImageErrors] = useState<Record<string, boolean>>({});
+  /** BR-263 item 10: the crop category chip (null = All), combined with the status tab. */
+  const [categoryFilter, setCategoryFilter] = useState<string | null>(null);
   const [crops, setCrops] = useState<ActiveCropData[] | null>(null);
   const [plots, setPlots] = useState<DiaryPlot[]>([]);
   const [loading, setLoading] = useState(true);
@@ -263,11 +281,17 @@ export function ActiveCropsScreen({
   const harvestSoonCount = allCrops.filter((c) => c.filterDays <= 15).length;
   const growingCount = allCrops.length - harvestSoonCount;
 
-  const filteredCrops = allCrops.filter((crop) => {
+  const cropCategories = deriveCropCategories(allCrops);
+  const selectedCategory = keepCategorySelection(cropCategories, categoryFilter);
+  const filteredCrops = filterByCropCategory(allCrops, selectedCategory).filter((crop) => {
     if (activeFilter === 'harvest_soon') return crop.filterDays <= 15;
     if (activeFilter === 'growing') return crop.filterDays > 15;
     return true;
   });
+  const showAllCrops = () => {
+    setActiveFilter('all');
+    setCategoryFilter(null);
+  };
 
   // Distinct plots backing at least one active crop, for the "Total Area" stat.
   const plotsWithActiveCrops = new Set(
@@ -283,10 +307,6 @@ export function ActiveCropsScreen({
     if (c.filterDays === Number.MAX_SAFE_INTEGER) return min;
     return min === null ? c.filterDays : Math.min(min, c.filterDays);
   }, null);
-
-  const handleImageError = (id: string) => {
-    setImageErrors((prev) => ({ ...prev, [id]: true }));
-  };
 
   if (loading) {
     return (
@@ -418,6 +438,16 @@ export function ActiveCropsScreen({
         </TouchableOpacity>
       </View>
 
+      {/* BR-263 item 10: crop category chips (hidden with fewer than two categories) */}
+      <View style={styles.categoryRow}>
+        <CropCategoryChips
+          categories={cropCategories}
+          selected={selectedCategory}
+          onChange={setCategoryFilter}
+          testID="activeCrops"
+        />
+      </View>
+
       {/* Entry to the Harvested Crops list (secondary link, between the chips and the cards) */}
       {onNavigateToHarvestedCrops && (
         <TouchableOpacity
@@ -443,7 +473,6 @@ export function ActiveCropsScreen({
         showsVerticalScrollIndicator={false}
       >
         {filteredCrops.map((crop) => {
-          const hasImgError = imageErrors[crop.id];
           return (
             <TouchableOpacity
               key={crop.id}
@@ -454,27 +483,37 @@ export function ActiveCropsScreen({
               {/* Card Top Row: Thumbnail + Identity + Status */}
               <View style={styles.cardHeader}>
                 <View style={styles.imageWrapper}>
-                  {!hasImgError && crop.imageUri ? (
-                    <Image
-                      source={{ uri: crop.imageUri }}
-                      style={styles.cropImage}
-                      resizeMode="cover"
-                      onError={() => handleImageError(crop.id)}
-                    />
-                  ) : (
-                    <View style={styles.imageFallback}>
-                      <LeafIcon size={24} color={crop.accentColor} />
-                    </View>
-                  )}
+                  {/* BR-263: the crop type's picture; the leaf tile when it has none or it fails to load. */}
+                  <CropThumb
+                    uri={crop.imageUrl ?? crop.imageUri}
+                    label={crop.name}
+                    style={styles.cropImage}
+                    fallback={
+                      <View style={styles.imageFallback}>
+                        <LeafIcon size={24} color={crop.accentColor} />
+                      </View>
+                    }
+                  />
                 </View>
 
                 <View style={styles.cropMeta}>
                   <Text style={styles.cropName}>{crop.name}</Text>
+                  {cropCategoryLabel(crop) !== null ? (
+                    <Text style={styles.cropCategory}>{cropCategoryLabel(crop)}</Text>
+                  ) : null}
                   <Text style={styles.cropSub}>
-                    {crop.zoneShort} · {crop.variety}
+                    {zoneAndVariety(crop.zoneShort, crop.name, crop.variety)}
                   </Text>
+                  {/* Owner 2026-12-14: a planned crop has no age yet. Its line is the not-started line alone; the
+                      area is left off because the line would otherwise wrap to three lines in this column. */}
                   <Text style={styles.cropFootnote}>
-                    Planted {crop.daysOld}d ago · {crop.area}
+                    {crop.isPlanned ? (
+                      t('farmer.dashboard.crops.plannedNotStarted')
+                    ) : (
+                      <>
+                        Planted {crop.daysOld}d ago · {crop.area}
+                      </>
+                    )}
                   </Text>
                 </View>
 
@@ -539,7 +578,7 @@ export function ActiveCropsScreen({
             <EmptyState
               action={{
                 label: t('farmer.crops.activeCrops.showAll'),
-                onPress: () => setActiveFilter('all'),
+                onPress: showAllCrops,
                 testID: 'activeCrops.resetFilter',
               }}
               iconName="search"
@@ -693,6 +732,10 @@ const styles = StyleSheet.create({
     color: P.white,
     fontWeight: '600',
   },
+  // BR-263 item 10: the category chips, aligned with the status tabs above.
+  categoryRow: {
+    paddingHorizontal: spacing.lg,
+  },
 
   // Harvested Crops entry row
   harvestedLinkRow: {
@@ -759,6 +802,12 @@ const styles = StyleSheet.create({
     fontSize: typography.bodyLarge,
     fontWeight: '700',
     color: P.twGray900,
+  },
+  // BR-263 item 10: the crop's category, a muted caption under the name.
+  cropCategory: {
+    fontSize: typography.caption,
+    fontWeight: '600',
+    color: P.twGray500,
   },
   cropSub: {
     fontSize: typography.body,

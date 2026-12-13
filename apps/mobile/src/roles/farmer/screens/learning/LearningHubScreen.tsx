@@ -1,12 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { ActivityIndicator, SafeAreaView, ScrollView, View } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../theme';
 import { ContentDetailScreen, type ContentDetailItem } from './ContentDetailScreen';
 import { type GroupItem } from './GroupsScreen';
 import { GroupDetailScreen } from './GroupDetailScreen';
+import { CommunityDetailScreen } from './CommunityDetailScreen';
 import { BlogReaderModal } from './learningHub/BlogReaderModal';
 import { BlogTab } from './learningHub/BlogTab';
+import { CommunitiesTab } from './learningHub/CommunitiesTab';
+import type { TabType } from './learningHub/data';
+import type { CommunityRef } from './learningHub/GroupCard';
 import { GroupsTab } from './learningHub/GroupsTab';
 import { LearningHubHeader } from './learningHub/LearningHubHeader';
 import { SearchBar } from './learningHub/SearchBar';
@@ -21,14 +25,33 @@ interface LearningHubScreenProps {
   onNavigateToContentDetail?: (content: ContentDetailItem) => void;
   onNavigateToGroups?: () => void;
   onNavigateToGroupDetail?: (group: GroupItem) => void;
+  /** BR-270: opens a community (from its card or a group's "Part of" line). */
+  onNavigateToCommunityDetail?: (community: CommunityRef) => void;
+  /** The tab to open on; the route restores it so Back returns to the same tab. */
+  initialTab?: TabType | undefined;
+  onTabChange?: ((tab: TabType) => void) | undefined;
 }
 
 export function LearningHubScreen({
   onBack,
   onNavigateToContentDetail,
   onNavigateToGroupDetail,
+  onNavigateToCommunityDetail,
+  initialTab,
+  onTabChange,
 }: LearningHubScreenProps): React.JSX.Element {
-  const hub = useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDetail });
+  const hub = useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDetail, initialTab, onTabChange });
+  // Used only when no route callback is given, like the hub's own group detail fallback.
+  const [activeCommunity, setActiveCommunity] = useState<CommunityRef | null>(null);
+
+  const openCommunity = (community: CommunityRef) => {
+    if (onNavigateToCommunityDetail) {
+      onNavigateToCommunityDetail(community);
+    } else {
+      hub.setActiveGroupDetail(null);
+      setActiveCommunity(community);
+    }
+  };
 
   if (hub.activeGroupDetail) {
     return (
@@ -39,6 +62,18 @@ export function LearningHubScreen({
           hub.setActiveGroupDetail(updated);
           hub.updateGroupSnapshot(updated);
         }}
+        onOpenCommunity={openCommunity}
+      />
+    );
+  }
+
+  if (activeCommunity) {
+    return (
+      <CommunityDetailScreen
+        communityId={activeCommunity.id}
+        communityName={activeCommunity.name}
+        onBack={() => setActiveCommunity(null)}
+        onOpenGroup={hub.handleOpenGroupDetail}
       />
     );
   }
@@ -90,11 +125,18 @@ export function LearningHubScreen({
           />
         )}
         {hub.activeTab === 'Blog' && <BlogTab articles={hub.articles} onOpen={hub.setSelectedBlog} />}
+        {hub.activeTab === 'Communities' && (
+          <CommunitiesTab
+            query={hub.searchQuery}
+            onOpen={(community) => openCommunity({ id: community.id, name: community.name })}
+          />
+        )}
         {hub.activeTab === 'Groups' && (
           <GroupsTab
             groups={hub.groups}
             onOpen={hub.handleOpenGroupDetail}
             onToggleJoin={hub.toggleGroupJoin}
+            onOpenCommunity={openCommunity}
           />
         )}
         {hub.activeTab === 'Trainings' && (

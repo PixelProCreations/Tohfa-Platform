@@ -15,6 +15,8 @@ import type * as FarmerApi from '../api/farmer';
 
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
+  // Dev's farmer market card (useMarketStatus) listens to AppState; the mock must provide it.
+  AppState: { currentState: 'active', addEventListener: () => ({ remove: () => undefined }) },
   FlatList: 'FlatList',
   Image: 'Image',
   KeyboardAvoidingView: 'KeyboardAvoidingView',
@@ -175,6 +177,7 @@ describe('GroupDetailScreen real Join/Leave, persistent Feed, Media & Comments',
       isJoined: false,
       isArchived: false,
       communityId: null,
+      communityName: null,
       createdAt: '2026-12-01T00:00:00Z',
       updatedAt: '2026-12-01T00:00:00Z',
     });
@@ -209,6 +212,7 @@ describe('GroupDetailScreen real Join/Leave, persistent Feed, Media & Comments',
       isJoined: true,
       isArchived: false,
       communityId: null,
+      communityName: null,
       createdAt: '2026-12-01T00:00:00Z',
       updatedAt: '2026-12-01T00:00:00Z',
     });
@@ -342,6 +346,7 @@ describe('GroupDetailScreen real Join/Leave, persistent Feed, Media & Comments',
       isJoined: false,
       isArchived: false,
       communityId: null,
+      communityName: null,
       createdAt: '2026-12-01T00:00:00Z',
       updatedAt: '2026-12-01T00:00:00Z',
     });

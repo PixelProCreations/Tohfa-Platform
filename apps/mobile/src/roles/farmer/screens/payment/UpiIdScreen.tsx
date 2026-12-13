@@ -1,5 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   BackHandler,
   Platform,
   ScrollView,
@@ -10,9 +12,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
-import { authPalette as P, typography } from '../../theme';
+import { t } from '../../../../i18n/farmer';
+import { ApiError, formatErrorMessage } from '../../../../shell/api/client';
+import {
+  getMyUpiPreference,
+  setMyUpiPreference,
+  type FarmerUpiPreference,
+} from '../../api/payoutDestinations';
+import { authPalette as P, colors, typography } from '../../theme';
 import { useFieldValidation } from '../../utils/validation';
 import { UPI_MAX, upiRules, type UpiField } from './paymentValidation';
 
@@ -63,10 +72,47 @@ export function UpiIdScreen({
   onBack,
   onSaveSuccess,
 }: UpiIdScreenProps): React.JSX.Element {
-  const [upiId, setUpiId] = useState('murugan.r@okhdfcbank');
-  const [isDefault, setIsDefault] = useState(true);
+  const [upi, setUpi] = useState<FarmerUpiPreference | null | undefined>(undefined);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  const [upiId, setUpiId] = useState('');
+  const [isDefault, setIsDefault] = useState(false);
+  const [switchTouched, setSwitchTouched] = useState(false);
+  const [requiredError, setRequiredError] = useState<string | null>(null);
+
   const validation = useFieldValidation<UpiField>({ values: { upi: upiId }, rules: upiRules });
-  const upiError = validation.messageFor('upi');
+  const upiError = requiredError ?? validation.messageFor('upi');
+
+  const loadUpi = useCallback(async () => {
+    setLoading(true);
+    setLoadError(null);
+    setUpi(undefined);
+    try {
+      const pref = await getMyUpiPreference();
+      setUpi(pref);
+      setUpiId(pref.upiVpa);
+      setIsDefault(pref.isDefault);
+      setSwitchTouched(false);
+    } catch (err) {
+      if (err instanceof ApiError && err.problem.status === 404) {
+        setUpi(null);
+        setUpiId('');
+        setIsDefault(false);
+        setSwitchTouched(false);
+      } else {
+        setLoadError(formatErrorMessage(err, t('farmer.payment.loadFailed')));
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadUpi();
+  }, [loadUpi]);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -79,23 +125,52 @@ export function UpiIdScreen({
     return () => sub.remove();
   }, [onBack]);
 
-  const handleSave = () => {
-    if (!validation.validateAll().valid) return;
-    appAlert(
-      'UPI ID Saved',
-      'Your UPI ID has been submitted for manual admin verification.',
-      [
-        {
-          text: 'OK',
-          onPress: () => {
-            if (onSaveSuccess) onSaveSuccess();
-            else if (onBack) onBack();
+  const handleSave = async () => {
+    setSaveError(null);
+    const trimmed = upiId.trim();
+    if (trimmed.length === 0) {
+      setRequiredError(t('farmer.payment.upi.required'));
+      return;
+    }
+    setRequiredError(null);
+
+    setSaving(true);
+    try {
+      const saved = await setMyUpiPreference({
+        upiVpa: trimmed,
+        ...(switchTouched ? { isDefault } : {}),
+      });
+      setUpi(saved);
+      setUpiId(saved.upiVpa);
+      setIsDefault(saved.isDefault);
+      setSwitchTouched(false);
+      setSaving(false);
+      Alert.alert(
+        'UPI ID Saved',
+        'Your UPI ID has been submitted for manual admin verification.',
+        [
+          {
+            text: 'OK',
+            onPress: () => {
+              if (onSaveSuccess) onSaveSuccess();
+              else if (onBack) onBack();
+            },
           },
-        },
-      ],
-      { tone: 'success' },
-    );
+        ],
+      );
+    } catch (err) {
+      setSaving(false);
+      setSaveError(formatErrorMessage(err, t('farmer.payment.upi.saveFailed')));
+    }
   };
+
+  const saveDisabled = loading || loadError !== null || saving;
+  const statusLabel =
+    upi === null
+      ? t('farmer.payment.status.notAdded')
+      : upi?.isVerified
+      ? t('farmer.payment.status.verified')
+      : t('farmer.payment.status.pending');
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -125,12 +200,42 @@ export function UpiIdScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {loading ? (
+          <View style={styles.stateCard}>
+            <ActivityIndicator size="small" color={P.forestGreen} />
+            <Text style={styles.stateText}>{t('farmer.payment.loading')}</Text>
+          </View>
+        ) : loadError ? (
+          <View style={styles.errorCard} accessibilityRole="alert">
+            <Text style={styles.errorTitle}>{loadError}</Text>
+            <TouchableOpacity
+              style={styles.retryBtn}
+              onPress={() => {
+                void loadUpi();
+              }}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel={t('farmer.payment.retry')}
+            >
+              <Text style={styles.retryBtnText}>{t('farmer.payment.retry')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
         {/* Status Pill */}
         <View style={styles.statusRow}>
-          <View style={styles.pendingPill}>
-            <Text style={styles.pendingPillText}>Pending Verification</Text>
+          <View style={[styles.pendingPill, upi?.isVerified && styles.verifiedPill]}>
+            <Text style={[styles.pendingPillText, upi?.isVerified && styles.verifiedPillText]}>
+              {statusLabel}
+            </Text>
           </View>
         </View>
+
+        {saveError ? (
+          <View style={styles.errorCard} accessibilityRole="alert">
+            <Text style={styles.errorTitle}>{saveError}</Text>
+          </View>
+        ) : null}
 
         {/* Input */}
         <View style={styles.formContainer}>
@@ -141,7 +246,11 @@ export function UpiIdScreen({
             <TextInput
               style={styles.input}
               value={upiId}
-              onChangeText={(text) => setUpiId(text.replace(/\s/g, ''))}
+              editable={!loading && loadError === null}
+              onChangeText={(text) => {
+                setRequiredError(null);
+                setUpiId(text.replace(/\s/g, ''));
+              }}
               onBlur={() => validation.onBlur('upi')}
               maxLength={UPI_MAX}
               autoCorrect={false}
@@ -172,7 +281,11 @@ export function UpiIdScreen({
             <Text style={styles.toggleLabel}>Set as default payout method</Text>
             <Switch
               value={isDefault}
-              onValueChange={setIsDefault}
+              disabled={loading || loadError !== null}
+              onValueChange={(next) => {
+                setSwitchTouched(true);
+                setIsDefault(next);
+              }}
               trackColor={{ false: P.twGray300, true: P.forestGreen }}
               thumbColor={P.white}
             />
@@ -193,11 +306,15 @@ export function UpiIdScreen({
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.saveBtn}
-          onPress={handleSave}
+          style={[styles.saveBtn, saveDisabled && styles.saveBtnDisabled]}
+          onPress={() => {
+            void handleSave();
+          }}
+          disabled={saveDisabled}
           activeOpacity={0.88}
           accessibilityRole="button"
           accessibilityLabel="Save Changes"
+          accessibilityState={{ disabled: saveDisabled }}
         >
           <CheckmarkIcon size={16} color={P.white} />
           <Text style={styles.saveBtnText}>Save Changes</Text>
@@ -377,6 +494,51 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 2,
+  },
+  verifiedPill: {
+    backgroundColor: colors.brandGreenLight,
+  },
+  verifiedPillText: {
+    color: P.deepGreen,
+  },
+  stateCard: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 16,
+    gap: 8,
+  },
+  stateText: {
+    fontSize: typography.bodySmall,
+    color: P.twGray500,
+  },
+  errorCard: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: P.twGray200,
+    backgroundColor: P.twRed50,
+    padding: 12,
+    marginBottom: 14,
+    gap: 8,
+  },
+  errorTitle: {
+    fontSize: typography.bodySmall,
+    color: P.red700,
+    fontWeight: '600',
+  },
+  retryBtn: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: 8,
+    backgroundColor: P.forestGreen,
+  },
+  retryBtnText: {
+    fontSize: typography.caption,
+    fontWeight: '700',
+    color: P.white,
+  },
+  saveBtnDisabled: {
+    opacity: 0.55,
   },
   saveBtnText: {
     fontSize: typography.bodyLarge,

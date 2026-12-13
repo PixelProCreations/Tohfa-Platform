@@ -13,7 +13,14 @@ import type { deriveFarmRatingView } from '../../../api/farmer';
 import { maskAadhaar } from '../../../api/farmer';
 import type { FarmerAuditSummary } from '../../../api/audits';
 import { getMyDocuments } from '../../../api/farmerDocuments';
+import {
+  getMyUpiPreference,
+  listMyBankAccounts,
+  type FarmerBankAccount,
+  type FarmerUpiPreference,
+} from '../../../api/payoutDestinations';
 import type { SoilTestRecord } from '../../../api/soil';
+import { formatMoneyAmount, getMyWalletTransactions } from '../../../api/wallet';
 import { LOCALES, setLocale, t, type Locale } from '../../../../../i18n/farmer';
 import { colors, authPalette as P } from '../../../theme';
 import {
@@ -159,7 +166,6 @@ export function DocumentsModal({
   );
 }
 
-/* MOCK: farmer_bank_accounts (db/migrations/0007) has no route, service or repo anywhere in apps/api, no path in docs/openapi.yaml, and FARMER holds "none" on payout.dues.view / payout.farmer.initiate / payout.approve_above_10k in docs/rbac.json. */
 export function BankModal({
   visible,
   onClose,
@@ -167,6 +173,61 @@ export function BankModal({
   visible: boolean;
   onClose: () => void;
 }): React.JSX.Element {
+  const [bank, setBank] = React.useState<FarmerBankAccount | null>(null);
+  const [upi, setUpi] = React.useState<FarmerUpiPreference | null>(null);
+  const [lastPayoutText, setLastPayoutText] = React.useState<string>('—');
+
+  React.useEffect(() => {
+    if (!visible) return;
+    let cancelled = false;
+    void listMyBankAccounts()
+      .then((list) => {
+        if (cancelled) return;
+        const banks = list.filter((a) => a.bankName !== null);
+        setBank(banks.find((a) => a.isDefault) ?? banks[0] ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setBank(null);
+      });
+    void getMyUpiPreference()
+      .then((pref) => {
+        if (!cancelled) setUpi(pref);
+      })
+      .catch(() => {
+        if (!cancelled) setUpi(null);
+      });
+    void getMyWalletTransactions({ type: 'PAYOUT_DEBIT', limit: 1 })
+      .then((res) => {
+        if (cancelled) return;
+        const latest = res.items[0];
+        if (!latest) {
+          setLastPayoutText('—');
+          return;
+        }
+        const unsigned = latest.amount.startsWith('-') ? latest.amount.slice(1) : latest.amount;
+        const dateObj = new Date(latest.performedAt);
+        const dateStr = Number.isNaN(dateObj.getTime())
+          ? '—'
+          : dateObj.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        setLastPayoutText(
+          t('farmer.profile.bank.lastPayoutValue', {
+            amount: formatMoneyAmount(unsigned),
+            date: dateStr,
+          }),
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setLastPayoutText('—');
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [visible]);
+
+  const maskedAccount = bank?.accountNumberLast4
+    ? `•••• •••• •••• ${bank.accountNumberLast4}`
+    : '—';
+
   return (
     <ProfileModalShell
       visible={visible}
@@ -176,20 +237,20 @@ export function BankModal({
       footer={<ModalFullWidthButton label={t('farmer.common.close')} onPress={onClose} />}
     >
       <View style={styles.bankCardPreview}>
-        <Text style={styles.bankName}>—</Text>
-        <Text style={styles.bankBranch}>—</Text>
-        <Text style={styles.bankAccountNum}>•••• •••• •••• 5821</Text>
+        <Text style={styles.bankName}>{bank?.bankName ?? '—'}</Text>
+        <Text style={styles.bankBranch}>{bank?.branchName ?? '—'}</Text>
+        <Text style={styles.bankAccountNum}>{maskedAccount}</Text>
         <View style={styles.bankFooterRow}>
           <Text style={styles.bankIfsc}>
-            {t('farmer.profile.bank.ifsc', { code: '—' })}
+            {t('farmer.profile.bank.ifsc', { code: bank?.ifsc ?? '—' })}
           </Text>
-          <Text style={styles.bankHolder}>—</Text>
+          <Text style={styles.bankHolder}>{bank?.accountHolderName ?? '—'}</Text>
         </View>
       </View>
 
       <View style={[styles.detailRow, styles.detailRowGapMd]}>
         <Text style={styles.detailLabel}>{t('farmer.profile.bank.upi')}</Text>
-        <Text style={styles.detailValue}>—</Text>
+        <Text style={styles.detailValue}>{upi?.upiVpa ?? '—'}</Text>
       </View>
       <View style={styles.detailRow}>
         <Text style={styles.detailLabel}>{t('farmer.profile.bank.schedule')}</Text>
@@ -199,9 +260,7 @@ export function BankModal({
       </View>
       <View style={[styles.detailRow, styles.noBottomBorder]}>
         <Text style={styles.detailLabel}>{t('farmer.profile.bank.lastPayout')}</Text>
-        <Text style={styles.detailValue}>
-          {t('farmer.profile.bank.lastPayoutValue', { amount: '₹18,400', date: '02 Sep 2026' })}
-        </Text>
+        <Text style={styles.detailValue}>{lastPayoutText}</Text>
       </View>
     </ProfileModalShell>
   );

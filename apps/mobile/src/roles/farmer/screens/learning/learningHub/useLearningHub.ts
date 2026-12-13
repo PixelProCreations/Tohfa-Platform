@@ -10,6 +10,7 @@ import {
 import { lh } from './i18n';
 import {
   listArticles,
+  getArticle,
   listVideos,
   listTrainings,
   listGroups,
@@ -26,6 +27,10 @@ import {
 interface Options {
   onNavigateToContentDetail?: ((content: ContentDetailItem) => void) | undefined;
   onNavigateToGroupDetail?: ((group: GroupItem) => void) | undefined;
+  /** The tab to open on (restored from the route when coming back). Default Videos. */
+  initialTab?: TabType | undefined;
+  /** Told about every tab change, so the route can remember it for Back. */
+  onTabChange?: ((tab: TabType) => void) | undefined;
 }
 
 // ── DTO → UI mappers ────────────────────────────────────────────────────────
@@ -41,7 +46,8 @@ const DEFAULT_GROUP_ICON = { iconType: 'users' as const, iconBg: '#E8F5E9', icon
 
 const VIDEO_COLORS = ['#1B5E20', '#2E7D32', '#388E3C', '#4E342E', '#1565C0'];
 
-function mapGroup(dto: LearningGroupDto): GroupItem {
+/** A group DTO as a group card item. Also used by the community detail (BR-270). */
+export function mapGroup(dto: LearningGroupDto): GroupItem {
   const icons = GROUP_ICON_MAP[dto.category] ?? DEFAULT_GROUP_ICON;
   return {
     id: dto.id,
@@ -51,6 +57,8 @@ function mapGroup(dto: LearningGroupDto): GroupItem {
     iconBg: icons.iconBg,
     iconColor: icons.iconColor,
     isJoined: dto.isJoined,
+    communityId: dto.communityId,
+    communityName: dto.communityName,
   };
 }
 
@@ -110,7 +118,55 @@ export function mapArticle(dto: LearningArticleDto): BlogArticle {
     date: new Date(dto.createdAt).toLocaleDateString('en-IN', { day: '2-digit', month: 'short', year: 'numeric' }),
     snippet: dto.snippet,
     tag: dto.tag,
+    // BR-269: an older server sends neither field; that is "no photos", not an error.
+    coverImageUrl: typeof dto.coverImageUrl === 'string' && dto.coverImageUrl !== '' ? dto.coverImageUrl : null,
+    images: [...(dto.images ?? [])].sort((a, b) => a.sortOrder - b.sortOrder).map((img) => ({ id: img.id, url: img.url })),
   };
+}
+
+/**
+ * The article body as paragraphs: split on blank lines, trimmed, empties dropped.
+ * Single newlines stay inside their paragraph.
+ */
+export function splitArticleParagraphs(content: string | null | undefined): string[] {
+  if (typeof content !== 'string') return [];
+  return content
+    .replace(/\r\n?/g, '\n')
+    .split(/\n[ \t]*\n/)
+    .map((p) => p.trim())
+    .filter((p) => p !== '');
+}
+
+export type ArticleDetailState =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'ready'; article: BlogArticle; paragraphs: string[] };
+
+/**
+ * The list endpoint returns summaries without `content`; the reader fetches the
+ * detail for the article it opens. Aborted when the reader closes or switches article.
+ */
+export function useArticleDetail(articleId: string | null): { state: ArticleDetailState; retry: () => void } {
+  const [state, setState] = useState<ArticleDetailState>({ status: 'loading' });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    if (articleId === null) return undefined;
+    const controller = new AbortController();
+    setState({ status: 'loading' });
+    getArticle(articleId, controller.signal)
+      .then((dto) => {
+        if (controller.signal.aborted) return;
+        setState({ status: 'ready', article: mapArticle(dto), paragraphs: splitArticleParagraphs(dto.content) });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setState({ status: 'error' });
+      });
+    return () => controller.abort();
+  }, [articleId, attempt]);
+
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { state, retry };
 }
 
 function mapTraining(dto: LearningTrainingDto): TrainingWorkshop {
@@ -130,8 +186,20 @@ function mapTraining(dto: LearningTrainingDto): TrainingWorkshop {
 }
 
 /** All state and handlers for the Learning Hub screen. */
-export function useLearningHub({ onNavigateToContentDetail, onNavigateToGroupDetail }: Options) {
-  const [activeTab, setActiveTab] = useState<TabType>('Videos');
+export function useLearningHub({
+  onNavigateToContentDetail,
+  onNavigateToGroupDetail,
+  initialTab,
+  onTabChange,
+}: Options) {
+  const [activeTab, setActiveTabState] = useState<TabType>(initialTab ?? 'Videos');
+  const setActiveTab = useCallback(
+    (tab: TabType) => {
+      setActiveTabState(tab);
+      onTabChange?.(tab);
+    },
+    [onTabChange],
+  );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [activeContentDetail, setActiveContentDetail] = useState<ContentDetailItem | null>(null);
   const [activeGroupDetail, setActiveGroupDetail] = useState<GroupItem | null>(null);

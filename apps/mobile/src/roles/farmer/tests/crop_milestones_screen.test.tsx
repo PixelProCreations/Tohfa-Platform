@@ -221,7 +221,7 @@ describe('CropMilestonesScreen (BR-57)', () => {
     expectNoSampleData(text);
   });
 
-  it('BR-57b: shows a dash, not an invented day or deliverable, when the milestone has no template', async () => {
+  it('BR-57b: shows no invented day or deliverable when the milestone has no template (owner 2026-12-14: hidden, not a dash)', async () => {
     cropsApi.listCropMilestones.mockResolvedValue(
       list([milestone({ templateId: null, status: 'PENDING', completedOn: null, targetDate: null })], 0, 0),
     );
@@ -229,7 +229,10 @@ describe('CropMilestonesScreen (BR-57)', () => {
     const tree = await mount(<CropMilestonesScreen crop={makeCrop({ daysOld: null })} />);
     const text = textOf(tree);
 
-    expect(text).toContain(t('farmer.cropMilestones.targetDay', { day: '—', date: '—' }));
+    // Owner 2026-12-14: with no day count and no date the target line is hidden,
+    // and with no description the "What to achieve" box is hidden; neither shows "—".
+    expect(text).not.toContain('Target:');
+    expect(text).not.toContain(t('farmer.cropMilestones.targetDeliverable'));
     expect(text).toContain(t('farmer.cropMilestones.lifecycleDay', { day: '—' }));
     expect(text).not.toMatch(/Day 15\b/);
     expect(text).not.toContain('stage criteria met');

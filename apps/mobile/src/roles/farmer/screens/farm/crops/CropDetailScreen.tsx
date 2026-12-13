@@ -25,6 +25,8 @@ import {
 } from './cropDetail/linkedRecords';
 import { useCropDetail } from './cropDetail/useCropDetail';
 import { cropPhotoFor } from '../../listings/cropImages';
+import { cropCategoryLabel } from './cropCategories';
+import { displayVariety } from './cropItems';
 
 // Preset-mode fallbacks shown when no real farm_crops row backs the screen.
 const FALLBACK_DAYS_OLD = 88;
@@ -589,25 +591,30 @@ export function CropDetailScreen({
   const plantedOnDate = farmCrop?.plantedOn ? new Date(farmCrop.plantedOn) : null;
   const expectedHarvestOnDate = farmCrop?.expectedHarvestOn ? new Date(farmCrop.expectedHarvestOn) : null;
 
-  const title = farmCrop
-    ? t('farmer.cropDetail.title', { crop: farmCrop.cropName, variety: farmCrop.seedVariety ?? farmCrop.cropName })
-    : crop
-      ? t('farmer.cropDetail.title', { crop: crop.name, variety: crop.variety })
-      : t('farmer.cropDetail.title', {
-        crop: t('farmer.cropDetail.fallback.cropName'),
-        variety: preset.defaultVariety,
-      });
-  const subtitle = farmCrop
-    ? t('farmer.cropDetail.subtitle', {
-      zone: cropPlot?.name ?? crop?.zone ?? '',
-      variety: farmCrop.seedVariety ?? farmCrop.cropName,
-    })
-    : crop
-      ? t('farmer.cropDetail.subtitle', { zone: crop.zone, variety: crop.variety })
-      : t('farmer.cropDetail.subtitle', {
-        zone: t('farmer.cropDetail.fallback.zone'),
-        variety: preset.defaultVariety,
-      });
+  // Owner 2026-12-14: only the farmer's own seed variety, and the crop name once
+  // when there is none ("Avocado", never "Avocado — Avocado"). Never the Crop
+  // Master's variety (BR-257 hides it from farmers).
+  const heroName = farmCrop ? farmCrop.cropName : crop?.name;
+  const heroVariety = farmCrop
+    ? displayVariety(farmCrop.cropName, farmCrop.seedVariety)
+    : displayVariety(crop?.name ?? '', crop?.variety);
+  const heroZone = farmCrop ? (cropPlot?.name ?? crop?.zone ?? '') : (crop?.zone ?? '');
+  const title = heroName !== undefined
+    ? heroVariety
+      ? t('farmer.cropDetail.title', { crop: heroName, variety: heroVariety })
+      : heroName
+    : t('farmer.cropDetail.title', {
+      crop: t('farmer.cropDetail.fallback.cropName'),
+      variety: preset.defaultVariety,
+    });
+  const subtitle = heroName !== undefined
+    ? heroVariety
+      ? t('farmer.cropDetail.subtitle', { zone: heroZone, variety: heroVariety })
+      : heroZone
+    : t('farmer.cropDetail.subtitle', {
+      zone: t('farmer.cropDetail.fallback.zone'),
+      variety: preset.defaultVariety,
+    });
   const daysOld = farmCrop
     ? plantedOnDate
       ? Math.max(0, daysBetween(plantedOnDate, new Date()))
@@ -630,7 +637,7 @@ export function CropDetailScreen({
   const varietyCompany = farmCrop
     ? `${farmCrop.seedVariety ?? '—'} · ${farmCrop.seedCompany ?? '—'}`
     : crop
-      ? `${crop.variety} · ${preset.company}`
+      ? `${crop.variety || '—'} · ${preset.company}`
       : `${preset.defaultVariety} · ${preset.company}`;
   const seedUsedCost = farmCrop
     ? `${farmCrop.seedQuantity ?? '—'}${farmCrop.seedQuantityUnit ? ` ${farmCrop.seedQuantityUnit}` : ''} · ${farmCrop.seedCostPaise !== null ? formatMoney(fromPaise(farmCrop.seedCostPaise)) : '—'
@@ -663,6 +670,12 @@ export function CropDetailScreen({
   const heroPhoto: ImageSourcePropType | null = crop?.imageUri
     ? { uri: crop.imageUri }
     : cropPhotoFor(farmCrop?.cropIconKey, farmCrop?.cropName, crop?.name);
+  // BR-263: the crop type's picture for the hero thumbnail. The re-read server
+  // row wins (its signed URL is the freshest); until it is back, the URL the
+  // list screen was opened with.
+  const cropImageUrl = farmCrop ? (farmCrop.cropImageUrl ?? null) : (crop?.imageUrl ?? null);
+  // BR-263 item 10: the crop type's category under the name; the re-read row wins, as above.
+  const categoryLabel = cropCategoryLabel(farmCrop ?? crop ?? {});
   // Closed season: "Harvested on" / "Season (days)" replace the growing counts.
   const harvested = isHarvested ? harvestedStats(farmCrop) : null;
 
@@ -717,6 +730,9 @@ export function CropDetailScreen({
       >
         <CropHeroCard
           photo={heroPhoto}
+          imageUrl={cropImageUrl}
+          cropName={farmCrop?.cropName ?? crop?.name}
+          categoryLabel={categoryLabel}
           title={title}
           subtitle={subtitle}
           daysOld={daysOld}

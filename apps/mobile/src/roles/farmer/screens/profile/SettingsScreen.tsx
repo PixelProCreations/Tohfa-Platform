@@ -10,8 +10,9 @@ import {
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { Skeleton, ScreenStatusBar, SafeAreaView, ModalSafeArea, appAlert } from '@tohfa/mobile-ui';
+import { hex } from '@tohfa/design-tokens';
 import { setLocale, t, type Locale } from '../../../../i18n/farmer';
-import { authPalette as P, colors, typography } from '../../theme';
+import { MIN_TOUCH_TARGET, authPalette as P, colors, typography } from '../../theme';
 import { logout } from '../../api/auth';
 import { useFieldValidation } from '../../utils/validation';
 import { PASSWORD_MAX_LENGTH, passwordRules, type PasswordField } from './profileValidation';
@@ -52,6 +53,20 @@ function ChevronRightIcon({ size = 18, color = P.twGray400 }: { size?: number; c
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path
         d="M9 18L15 12L9 6"
+        stroke={color}
+        strokeWidth="2.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function ChevronAccordionIcon({ expanded, color = P.greyMid1 }: { expanded: boolean; color?: string }) {
+  return (
+    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
+      <Path
+        d={expanded ? 'M18 15L12 9L6 15' : 'M6 9L12 15L18 9'}
         stroke={color}
         strokeWidth="2.2"
         strokeLinecap="round"
@@ -383,6 +398,7 @@ export function SettingsScreen({
 }: SettingsScreenProps): React.JSX.Element {
   const [selectedLocale, setSelectedLocale] = useState<Locale>('en');
   const [switching, setSwitching] = useState(false);
+  const [profileExpanded, setProfileExpanded] = useState(false);
 
   const handleSwitchAccount = () => {
     if (onSwitchAccount === undefined || switching) return;
@@ -636,44 +652,119 @@ export function SettingsScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* ── Farmer Profile Banner Card ──
+        {/* ── Farmer Profile Accordion Card ──
             Real identity, farm name/location (from the farmer's primary farm,
             same rule ProfileScreen.tsx uses) and masked mobile from GET
             /farmers/me + GET /farms -- not the one fake identity every
             farmer used to see here regardless of who was signed in. */}
-        <TouchableOpacity
-          style={styles.profileCard}
-          activeOpacity={0.88}
-          onPress={onNavigateToProfile}
-          accessibilityRole="button"
-          accessibilityLabel={t('farmer.profile.settings.viewProfileA11y')}
-          disabled={profileCardLoading}
-        >
-          {profileCardLoading ? (
-            <>
-              <Skeleton width={46} height={46} borderRadius={23} style={styles.profileSkeletonAvatar} />
-              <View style={styles.profileInfo}>
-                <Skeleton width="55%" height={16} borderRadius={4} style={styles.profileSkeletonLine} />
-                <Skeleton width="75%" height={13} borderRadius={4} style={styles.profileSkeletonLine} />
-                <Skeleton width="45%" height={13} borderRadius={4} />
-              </View>
-            </>
-          ) : (
-            <>
-              <View style={styles.avatarCircle}>
-                <Text style={styles.avatarText}>{initialsOf(profileDisplayName)}</Text>
-              </View>
+        <View style={styles.profileCard}>
+          <TouchableOpacity
+            testID="farmerSettings.profile.header"
+            style={styles.profileCardHeader}
+            activeOpacity={0.88}
+            onPress={() => setProfileExpanded((prev) => !prev)}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: profileExpanded }}
+            // Tapping toggles the card (it no longer opens the profile), so the label says what a
+            // tap will do next, followed by the current state.
+            accessibilityLabel={
+              profileExpanded
+                ? `${t('farmer.profile.settings.collapseProfileA11y')}, ${t('farmer.profile.settings.sectionExpanded')}`
+                : `${t('farmer.profile.settings.expandProfileA11y')}, ${t('farmer.profile.settings.sectionCollapsed')}`
+            }
+            disabled={profileCardLoading}
+          >
+            {profileCardLoading ? (
+              <>
+                <Skeleton width={46} height={46} borderRadius={23} style={styles.profileSkeletonAvatar} />
+                <View style={styles.profileInfo}>
+                  <Skeleton width="55%" height={16} borderRadius={4} style={styles.profileSkeletonLine} />
+                  <Skeleton width="75%" height={13} borderRadius={4} style={styles.profileSkeletonLine} />
+                  <Skeleton width="45%" height={13} borderRadius={4} />
+                </View>
+              </>
+            ) : (
+              <>
+                <View style={styles.avatarCircle}>
+                  <Text style={styles.avatarText}>{initialsOf(profileDisplayName)}</Text>
+                </View>
 
-              <View style={styles.profileInfo}>
-                <Text style={styles.profileName}>{profileDisplayName}</Text>
-                <Text style={styles.profileFarm}>{profileFarmLine}</Text>
-                <Text style={styles.profileMeta}>{profileMetaLine}</Text>
-              </View>
+                <View style={styles.profileInfo}>
+                  <Text style={styles.profileName}>{profileDisplayName}</Text>
+                  <Text style={styles.profileFarm}>{profileFarmLine}</Text>
+                  <Text style={styles.profileMeta}>{profileMetaLine}</Text>
+                </View>
 
-              <ChevronRightIcon size={18} color={P.twGray400} />
-            </>
-          )}
-        </TouchableOpacity>
+                <ChevronAccordionIcon
+                  expanded={profileExpanded}
+                  color={profileExpanded ? colors.brandGreen : P.twGray400}
+                />
+              </>
+            )}
+          </TouchableOpacity>
+
+          {!profileCardLoading && profileExpanded ? (
+            <View testID="farmerSettings.profile.body" style={styles.profileAccordionBody}>
+              <View style={styles.profileDetailRow}>
+                <Text style={styles.profileDetailLabel}>{t('farmer.profile.farmerId')}</Text>
+                <Text style={styles.profileDetailValue}>
+                  {farmerProfile?.tohfaFarmerId || notProvidedText}
+                </Text>
+              </View>
+              <View style={styles.profileDetailRow}>
+                <Text style={styles.profileDetailLabel}>{t('farmer.profile.farmName')}</Text>
+                <Text style={styles.profileDetailValue}>{profileFarmLine}</Text>
+              </View>
+              <View style={styles.profileDetailRow}>
+                <Text style={styles.profileDetailLabel}>{t('farmer.profile.mobile')}</Text>
+                <Text style={styles.profileDetailValue}>
+                  {maskMobile(farmerProfile?.mobile)}
+                </Text>
+              </View>
+              <View style={styles.profileDetailRow}>
+                <Text style={styles.profileDetailLabel}>{t('farmer.profile.aadhaar')}</Text>
+                <Text style={styles.profileDetailValue}>
+                  {farmerProfile?.aadhaarLast4
+                    ? `XXXX-XXXX-${farmerProfile.aadhaarLast4}`
+                    : notProvidedText}
+                </Text>
+              </View>
+              <View style={styles.profileDetailRow}>
+                <Text style={styles.profileDetailLabel}>{t('farmer.profile.yearsInOrganic')}</Text>
+                <Text style={styles.profileDetailValue}>
+                  {farmerProfile?.farmingExperienceYears != null
+                    ? t('farmer.profile.yearsValue', {
+                        years: String(farmerProfile.farmingExperienceYears),
+                      })
+                    : notProvidedText}
+                </Text>
+              </View>
+              <View style={[styles.profileDetailRow, styles.profileDetailRowLast]}>
+                <Text style={styles.profileDetailLabel}>
+                  {t('farmer.profile.personal.addressLabel')}
+                </Text>
+                <Text style={styles.profileDetailValue}>
+                  {farmerProfile?.address || notProvidedText}
+                </Text>
+              </View>
+              {onNavigateToProfile ? (
+                <TouchableOpacity
+                  testID="farmerSettings.profile.viewFullBtn"
+                  style={styles.profileFullBtn}
+                  activeOpacity={0.85}
+                  onPress={onNavigateToProfile}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.profile.settings.viewFullProfile')}
+                >
+                  <Text style={styles.profileFullBtnText}>
+                    {t('farmer.profile.settings.viewFullProfile')}
+                  </Text>
+                  <ChevronRightIcon size={16} color={colors.brandGreen} />
+                </TouchableOpacity>
+              ) : null}
+            </View>
+          ) : null}
+        </View>
 
         {/* Profile Helper Caption / Load Error */}
         {profileCardError ? (
@@ -903,8 +994,6 @@ export function SettingsScreen({
             <Text style={styles.settingSubtitle}>{t('farmer.profile.settings.signOutSubtitle')}</Text>
           </View>
         </TouchableOpacity>
-
-        <View style={{ height: 40 }} />
       </ScrollView>
 
       {/* ── NOTIFICATIONS BOTTOM SHEET ── */}
@@ -1279,25 +1368,77 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   scrollContent: {
-    paddingHorizontal: 16,
-    paddingTop: 14,
-    paddingBottom: 30,
+    paddingHorizontal: 12,
+    paddingTop: 12,
+    paddingBottom: 16,
   },
 
-  // Farmer Profile Banner Card
+  // Farmer Profile Accordion Card
   profileCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
     backgroundColor: P.weatherCloudWhite,
     borderRadius: 18,
     borderWidth: 1,
     borderColor: P.tanTint2,
-    padding: 16,
+    overflow: 'hidden',
     shadowColor: P.nearBlackDark1,
     shadowOffset: { width: 0, height: 2 },
     shadowOpacity: 0.04,
     shadowRadius: 6,
     elevation: 2,
+  },
+  profileCardHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: MIN_TOUCH_TARGET,
+    padding: 14,
+  },
+  profileAccordionBody: {
+    borderTopWidth: 1,
+    borderTopColor: P.tanTint3,
+    paddingHorizontal: 14,
+    paddingTop: 6,
+    paddingBottom: 12,
+  },
+  profileDetailRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    justifyContent: 'space-between',
+    paddingVertical: 6,
+    borderBottomWidth: 1,
+    borderBottomColor: P.tanTint3,
+    gap: 12,
+  },
+  profileDetailRowLast: {
+    borderBottomWidth: 0,
+  },
+  profileDetailLabel: {
+    fontSize: typography.bodySmall,
+    color: P.greyMid2,
+    fontWeight: '600',
+    flexShrink: 0,
+  },
+  profileDetailValue: {
+    fontSize: typography.bodySmall,
+    color: colors.textDark,
+    fontWeight: '700',
+    flex: 1,
+    textAlign: 'right',
+  },
+  profileFullBtn: {
+    marginTop: 10,
+    minHeight: MIN_TOUCH_TARGET,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    backgroundColor: P.lightGreen,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  profileFullBtnText: {
+    fontSize: typography.bodySmall,
+    fontWeight: '800',
+    color: colors.brandGreen,
   },
   avatarCircle: {
     width: 46,
@@ -1335,8 +1476,8 @@ const styles = StyleSheet.create({
   profileCaption: {
     fontSize: typography.bodySmall,
     color: P.greyMid2,
-    marginTop: 8,
-    marginBottom: 16,
+    marginTop: 6,
+    marginBottom: 10,
     paddingHorizontal: 4,
   },
   profileSkeletonAvatar: {
@@ -1356,7 +1497,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: P.greenDeep1,
     marginTop: 4,
-    marginBottom: 16,
+    marginBottom: 10,
     paddingHorizontal: 4,
   },
 
@@ -1366,8 +1507,8 @@ const styles = StyleSheet.create({
     fontWeight: '800',
     color: P.greyMid1,
     letterSpacing: 0.8,
-    marginTop: 6,
-    marginBottom: 10,
+    marginTop: 4,
+    marginBottom: 8,
   },
 
   // Setting Card Item
@@ -1378,8 +1519,8 @@ const styles = StyleSheet.create({
     borderRadius: 16,
     borderWidth: 1,
     borderColor: P.tanTint2,
-    padding: 14,
-    marginBottom: 10,
+    padding: 12,
+    marginBottom: 8,
     shadowColor: P.nearBlackDark1,
     shadowOffset: { width: 0, height: 1 },
     shadowOpacity: 0.03,
@@ -1453,7 +1594,8 @@ const styles = StyleSheet.create({
   // Modal Styles
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    // Same 50% black as the shared in-app dialog (dialogScrim), the exact value this replaced.
+    backgroundColor: hex('dialogScrim'),
     justifyContent: 'flex-end',
   },
   modalCard: {

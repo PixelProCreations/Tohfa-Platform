@@ -16,6 +16,9 @@ import { t, type TranslationKey } from '../../../../i18n/farmer';
 import { authPalette as P, colors, radius, spacing, typography } from '../../theme';
 import { formatCommunityKg, type CommunityPlantingQuery } from '../../api/community';
 import { useCommunityPlanting } from './useCommunityPlanting';
+import { TohfaCalendarCropsSection } from './TohfaCalendarCropsSection';
+import { useTohfaCalendarCrops } from './useTohfaCalendarCrops';
+import type { TohfaCalendarCropParams, TohfaCalendarReturnState } from './tohfaCalendarLogic';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -142,12 +145,22 @@ interface BarRow {
 interface TohfaCalendarScreenProps {
   onNavigateBack: () => void;
   onNavigateToCropInsight?: () => void;
+  /**
+   * BR-290: opens a crop's calendar detail. The crop calendar section (and its
+   * loads) is shown only when the host can open that detail; the app always
+   * passes it (routes/farmRoutes.tsx).
+   */
+  onNavigateToCalendarCrop?: (params: TohfaCalendarCropParams, returnState: TohfaCalendarReturnState) => void;
+  /** BR-294 item 1: the place (and fresh lists) to come back to after the crop detail; see routes/farmRoutes.tsx. */
+  restore?: TohfaCalendarReturnState | undefined;
 }
 
-export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight }: TohfaCalendarScreenProps): React.JSX.Element {
+export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight, onNavigateToCalendarCrop, restore }: TohfaCalendarScreenProps): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<Metric>('Farmers');
   const [openFilter, setOpenFilter] = useState<FilterKind | null>(null);
   const community = useCommunityPlanting();
+  const showCropCalendar = onNavigateToCalendarCrop !== undefined;
+  const calendar = useTohfaCalendarCrops(showCropCalendar, restore);
   const { query, summary, filterOptions } = community;
 
   // ── Filter chips ──
@@ -368,7 +381,7 @@ export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight }:
         </TouchableOpacity>
         <View style={styles.headerTextWrap}>
           <Text style={styles.headerTitle}>{t('farmer.tohfaCalendar.title')}</Text>
-          <Text style={styles.headerSubtitle}>{t('farmer.tohfaCalendar.subtitle')}</Text>
+          <Text style={styles.headerSubtitle}>{t('farmer.tohfaCalendar.subtitleCrops')}</Text>
         </View>
       </View>
 
@@ -378,8 +391,11 @@ export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight }:
         showsVerticalScrollIndicator={false}
         refreshControl={
           <RefreshControl
-            refreshing={community.refreshing}
-            onRefresh={community.refresh}
+            refreshing={community.refreshing || calendar.refreshing}
+            onRefresh={() => {
+              community.refresh();
+              calendar.refresh();
+            }}
             colors={[colors.brandGreen]}
             tintColor={colors.brandGreen}
           />
@@ -396,6 +412,27 @@ export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight }:
             {t('farmer.tohfaCalendar.banner.body')}
           </Text>
         </View>
+
+        {/* BR-290: crop-by-crop calendar (D8: between the banner and the community chips) */}
+        {onNavigateToCalendarCrop !== undefined ? (
+          <>
+            <TohfaCalendarCropsSection
+              calendar={calendar}
+              onOpenCrop={(crop) =>
+                onNavigateToCalendarCrop(
+                  {
+                    crop,
+                    ym: calendar.ym,
+                    plantings: calendar.plantings,
+                    plantingsState: calendar.plantingsState,
+                  },
+                  calendar.returnState(),
+                )
+              }
+            />
+            <Text style={[styles.sectionLabel, styles.communityHeading]}>{t('farmer.tohfaCalendar.crops.communityTitle')}</Text>
+          </>
+        ) : null}
 
         {/* Filter Chips Row — hidden while the view is switched off (403/503):
             there is nothing to filter, and the sheet would only report a
@@ -600,7 +637,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: P.weatherCloudWhite,
-    borderRadius: 20,
+    // Same corner as the stat cards right below (owner: pills were too round).
+    borderRadius: radius.lg,
     paddingHorizontal: 14,
     paddingVertical: 8,
     borderWidth: 1,
@@ -676,13 +714,14 @@ const styles = StyleSheet.create({
   tabPills: {
     flexDirection: 'row',
     backgroundColor: P.twGray100,
-    borderRadius: 20,
+    // Toggle follows the same corner as the filter pills and cards; the inner pill is one step smaller so the corners stay concentric.
+    borderRadius: radius.lg,
     padding: 2,
   },
   tabPill: {
     paddingHorizontal: 14,
     paddingVertical: 6,
-    borderRadius: 18,
+    borderRadius: radius.md,
   },
   tabPillActive: {
     backgroundColor: colors.brandGreen,
@@ -942,5 +981,11 @@ const styles = StyleSheet.create({
   sheetOptionTextSelected: {
     fontWeight: '700',
     color: colors.brandGreen,
+  },
+
+  // BR-290: the community block's heading under the crop calendar (D8).
+  communityHeading: {
+    marginTop: spacing.sm,
+    marginBottom: spacing.md,
   },
 });

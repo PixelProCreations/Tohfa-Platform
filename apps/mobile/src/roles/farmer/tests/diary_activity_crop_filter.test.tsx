@@ -47,6 +47,7 @@ vi.mock('react-native-svg', () => ({
 }));
 
 vi.mock('@tohfa/mobile-ui', () => ({
+  DatePicker: 'DatePicker',
   EmptyState: 'EmptyState',
   SafeAreaView: 'SafeAreaView',
   ScreenStatusBar: 'ScreenStatusBar',
@@ -54,10 +55,14 @@ vi.mock('@tohfa/mobile-ui', () => ({
 }));
 
 vi.mock('../native/documentPicker', () => ({ default: { pickSingle: vi.fn(), isCancel: vi.fn(), types: {} } }));
+vi.mock('react-native-image-picker', () => ({ launchCamera: vi.fn() }));
 vi.mock('../api/registration', () => ({ signUpload: vi.fn() }));
 vi.mock('../api/uploader', () => ({ uploadWithResume: vi.fn() }));
 
-const cropsApi = vi.hoisted(() => ({ getFarmCrop: vi.fn() }));
+const cropsApi = vi.hoisted(() => ({
+  getFarmCrop: vi.fn(),
+  listAllActiveFarmCrops: vi.fn(),
+}));
 vi.mock('../api/crops', () => cropsApi);
 
 const diaryApi = vi.hoisted(() => ({
@@ -343,8 +348,9 @@ describe('the chosen crop reaches Step 2', () => {
     expect(onNext).toHaveBeenCalledTimes(1);
     const data = onNext.mock.calls[0]![0] as Record<string, unknown>;
     expect(data['activeFarmCropId']).toBe(FC_CARROT);
-    // Unchanged: with a single crop the server still derives farmCropId itself.
-    expect(data['farmCropId']).toBeUndefined();
+    // T5: Step 1 always sends farmCropId forward as well, even for a single crop.
+    expect(data['farmCropId']).toBe(FC_CARROT);
+    expect(diaryApi.listActiveCrops).toHaveBeenCalledWith('plot-1', expect.anything());
   });
 
   it('the route passes it from Step 1 to Step 2', () => {
@@ -404,6 +410,11 @@ describe('Step 3: the server rejects an activity the crop does not allow', () =>
         onDone={onDone}
       />,
     );
+
+    const minutesInput = tree.root.find((n) => n.props['testID'] === 'diary-field-minutes');
+    await act(async () => {
+      (minutesInput.props.onChangeText as (v: string) => void)('30');
+    });
 
     await press(tree, t('farmer.farmDiary.newEntry.step3.saveEntryButton'));
 

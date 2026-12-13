@@ -30,7 +30,7 @@ import { authPalette as P, typography } from '../../../theme';
 import { useFieldValidation } from '../../../utils/validation';
 import { FieldErrorText } from '../FieldErrorText';
 import type { CropItem } from './ProduceCalendarScreen';
-import { useActiveCropItems } from './cropItems';
+import { displayVariety, useActiveCropItems } from './cropItems';
 import { parseQuantity } from './fertigationQuantity';
 import { parseAppliedOn } from './inputApplications';
 import { INPUT_APPLIED_FIELD_ORDER, INPUT_APPLIED_RULES } from './inputAppliedValidation';
@@ -257,8 +257,12 @@ export function AddInputAppliedScreen({
         : t('farmer.inputHistory.cropSubtitleNoVariety', { crop: editCropName, zone: editZone })
     : !targetCrop?.id
       ? t('farmer.inputHistory.placeholder')
-      : targetCrop.variety
-        ? t('farmer.inputHistory.cropSubtitle', { crop: targetCrop.name, variety: targetCrop.variety, zone: cropZone })
+      : displayVariety(targetCrop.name, targetCrop.variety)
+        ? t('farmer.inputHistory.cropSubtitle', {
+          crop: targetCrop.name,
+          variety: displayVariety(targetCrop.name, targetCrop.variety),
+          zone: cropZone,
+        })
         : t('farmer.inputHistory.cropSubtitleNoVariety', { crop: targetCrop.name, zone: cropZone });
 
   // Form states. Adding, quantity and date start empty: the farmer types them (Dev's

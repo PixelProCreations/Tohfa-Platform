@@ -1,7 +1,8 @@
 import React from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { authPalette as P } from '../../../../theme';
-import { DEFAULT_MATURITY_DAYS, UI_GRADES } from './constants';
+import { parseDisplayDate, UI_GRADES } from './constants';
+import { suggestHarvestDate } from './harvestSuggestion';
 import { CalendarIcon, ChevronDownIcon, SparkleIcon, ZoneFieldIcon } from './icons';
 import { nt } from './i18n';
 import { ICON_SIZE, styles } from './styles';
@@ -33,7 +34,9 @@ function DateBox({ form, field, value, a11yKey }: DateBoxProps): React.JSX.Eleme
       accessibilityRole="button"
       accessibilityLabel={nt(a11yKey)}
     >
-      <Text style={[styles.dateBoxText, active && styles.dateBoxTextActive]}>{value}</Text>
+      <Text style={[styles.dateBoxText, active && styles.dateBoxTextActive]}>
+        {value || nt('dates.harvestPlaceholder')}
+      </Text>
       <CalendarIcon size={ICON_SIZE.calendar} color={active ? P.twGreen700 : P.twGray400} />
     </TouchableOpacity>
   );
@@ -48,6 +51,12 @@ export function DatesGradeStep({
   validation: FieldValidation<NewCropField>;
 }): React.JSX.Element {
   const { state, set } = form;
+  // BR-301: what the note under the dates says. It describes the crop's own
+  // suggestion only while the farmer has not picked the harvest date by hand.
+  const suggestion = suggestHarvestDate(
+    state.cropMasterList.find((c) => c.id === state.selectedCropMasterId),
+    parseDisplayDate(state.plantationDate),
+  );
   return (
     <>
       {/* Field: Zone * */}
@@ -118,13 +127,21 @@ export function DatesGradeStep({
           </View>
         </View>
 
-        {/* Auto-suggested note */}
-        <View style={styles.suggestionRow}>
-          <SparkleIcon size={ICON_SIZE.suggestion} color={P.twGreen700} />
-          <Text style={styles.suggestionText}>
-            {nt('dates.autoSuggested', { days: DEFAULT_MATURITY_DAYS, crop: state.cropName })}
+        {/* Auto-suggested note (BR-301: the crop's own days to harvest), or why there is none */}
+        {state.harvestDateEdited ? null : suggestion.kind === 'date' ? (
+          <View style={styles.suggestionRow}>
+            <SparkleIcon size={ICON_SIZE.suggestion} color={P.twGreen700} />
+            <Text style={styles.suggestionText}>
+              {nt('dates.autoSuggested', { days: suggestion.days, crop: state.cropName })}
+            </Text>
+          </View>
+        ) : (
+          <Text style={styles.helpText}>
+            {suggestion.kind === 'perennial'
+              ? nt('dates.perennialHint')
+              : nt('dates.noDurationHint', { crop: state.cropName })}
           </Text>
-        </View>
+        )}
       </View>
 
       {/* Field: Expected total quantity (kg) */}

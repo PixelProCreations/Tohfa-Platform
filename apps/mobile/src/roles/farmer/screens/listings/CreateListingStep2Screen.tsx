@@ -16,6 +16,7 @@ import {
   getFairPriceCeilings,
   lineTotal,
   listingErrorMessageKey,
+  readCeilingFromPriceError,
   SELLABLE_GRADES,
   type CeilingLookup,
   type CreateListingFormError,
@@ -158,15 +159,27 @@ export function CreateListingStep2Screen({
   }, []);
 
   const cropId = crop?.id ?? null;
+  const targetCeilingKey = cropId !== null && grade !== null ? `${cropId}:${grade}` : '';
+  const [ceilingRefresh, setCeilingRefresh] = useState<{ key: string; seq: number }>({ key: '', seq: 0 });
+  // The crop+grade key the `ceiling` state currently belongs to. A refresh may keep the shown ceiling
+  // only if it is this key's own; after a grade switch it is another grade's and must not be shown.
+  const ceilingOwnerKeyRef = useRef<string>('');
 
-  // BR-07: the ceiling in effect today for this crop + grade.
+  // BR-07: the ceiling in effect today for this crop + grade (and refetch after PRICE_ABOVE_CEILING).
   useEffect(() => {
     if (cropId === null || grade === null) {
       setCeiling({ status: 'idle' });
       return;
     }
     const controller = new AbortController();
-    setCeiling({ status: 'loading' });
+    const isSameKeyRefresh =
+      ceilingRefresh.key === targetCeilingKey &&
+      ceilingRefresh.seq > 0 &&
+      ceilingOwnerKeyRef.current === targetCeilingKey;
+    if (!isSameKeyRefresh) {
+      ceilingOwnerKeyRef.current = targetCeilingKey;
+      setCeiling({ status: 'loading' });
+    }
     getFairPriceCeilings(cropId, grade, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
@@ -175,10 +188,10 @@ export function CreateListingStep2Screen({
       })
       .catch(() => {
         if (controller.signal.aborted) return;
-        setCeiling({ status: 'error' });
+        setCeiling((prev) => (prev.status === 'found' && isSameKeyRefresh ? prev : { status: 'error' }));
       });
     return () => controller.abort();
-  }, [cropId, grade]);
+  }, [cropId, grade, targetCeilingKey, ceilingRefresh]);
 
   const ceilingPrice = ceiling.status === 'found' ? ceiling.price : null;
   const quantityCheck = checkQuantity(quantityInput);
@@ -237,6 +250,15 @@ export function CreateListingStep2Screen({
       inFlightRef.current = false;
       if (!mountedRef.current) return;
       setSubmitting(false);
+      const serverCeiling = readCeilingFromPriceError(error);
+      if (serverCeiling !== null) {
+        ceilingOwnerKeyRef.current = targetCeilingKey;
+        setCeiling({ status: 'found', price: serverCeiling });
+        setCeilingRefresh((prev) => ({
+          key: targetCeilingKey,
+          seq: prev.key === targetCeilingKey ? prev.seq + 1 : 1,
+        }));
+      }
       appAlert(
         t('farmer.listings.create.step2.submitErrorTitle'),
         t(tk(listingErrorMessageKey(error, 'farmer.listings.error.generic'))),

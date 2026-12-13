@@ -5,7 +5,19 @@ import { api } from '../../../shell/api/client';
 // ---------------------------------------------------------------------------
 
 export const animalSpecies = ['CATTLE', 'BUFFALO', 'GOAT', 'POULTRY', 'SHEEP'] as const;
-export type AnimalSpecies = (typeof animalSpecies)[number];
+/** The five species the app ships labels for. */
+export type KnownAnimalSpecies = (typeof animalSpecies)[number];
+/**
+ * A species option's `code` (admin-managed list, kind LIVESTOCK_SPECIES). The
+ * server validates it against the ACTIVE species options, so an admin can add
+ * species beyond the five: the type stays open, and every label lookup has a
+ * fallback for a code the app has no translation for.
+ */
+export type AnimalSpecies = KnownAnimalSpecies | (string & {});
+
+export function isKnownAnimalSpecies(value: string): value is KnownAnimalSpecies {
+  return (animalSpecies as readonly string[]).includes(value);
+}
 
 export const animalGenders = ['FEMALE', 'MALE'] as const;
 export type AnimalGender = (typeof animalGenders)[number];

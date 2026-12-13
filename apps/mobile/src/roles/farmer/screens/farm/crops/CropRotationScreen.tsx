@@ -176,7 +176,6 @@ export function CropRotationScreen({ farmId, onBack }: CropRotationScreenProps):
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Crop Rotation & Cover Cropping</Text>
             <Text style={styles.headerSubtitle}>Plan rotation cycles and cover windows</Text>
           </View>

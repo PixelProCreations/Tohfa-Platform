@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { t } from '../../../../i18n/farmer';
 import { authPalette as P, typography } from '../../theme';
 import type { PayoutRecord } from './PayoutHistoryScreen';
 
@@ -60,18 +61,6 @@ export function PayoutDetailScreen({
   payout,
   onBack,
 }: PayoutDetailScreenProps): React.JSX.Element {
-  const current = payout ?? {
-    id: 'pay-2',
-    title: 'Payout to UPI',
-    method: 'UPI — murugan.r@okhdfcbank',
-    date: '17 Sep 2026',
-    refId: 'TXN-91027',
-    status: 'Processing',
-    amount: '₹4,400',
-    requestedOn: '17 Sep 2026, 09:20 AM',
-    source: 'Wallet Withdrawal',
-  };
-
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (onBack) {
@@ -111,49 +100,66 @@ export function PayoutDetailScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Status & Amount Card */}
-        <View style={styles.amountCard}>
-          <View style={styles.statusIconBox}>
-            <HourglassIcon size={28} color={P.twAmber800} />
+        {!payout ? (
+          <View style={styles.detailsCard}>
+            <Text style={styles.detailValue}>{t('farmer.payment.payoutDetail.notFound')}</Text>
           </View>
-          <Text style={styles.amountText}>{current.amount}</Text>
-          <Text style={styles.statusSubtitle}>
-            {current.status} · Requested {current.date}
-          </Text>
-        </View>
+        ) : (
+          <>
+            {/* Top Status & Amount Card */}
+            <View style={styles.amountCard}>
+              <View style={styles.statusIconBox}>
+                <HourglassIcon
+                  size={28}
+                  color={
+                    payout.status === 'Failed'
+                      ? P.twRed600
+                      : payout.status === 'Paid'
+                      ? P.twGreen700
+                      : P.twAmber800
+                  }
+                />
+              </View>
+              <Text style={styles.amountText}>{payout.amount}</Text>
+              <Text style={styles.statusSubtitle}>
+                {payout.status} · {payout.date}
+              </Text>
+            </View>
 
-        {/* Metadata Details Table */}
-        <View style={styles.detailsCard}>
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Method</Text>
-            <Text style={styles.detailValue}>{current.method}</Text>
-          </View>
+            {/* Metadata Details Table */}
+            <View style={styles.detailsCard}>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Method</Text>
+                <Text style={styles.detailValue}>{payout.method}</Text>
+              </View>
 
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Reference ID</Text>
-            <Text style={styles.detailValueMono}>{current.refId}</Text>
-          </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Reference ID</Text>
+                <Text style={styles.detailValueMono}>{payout.refId}</Text>
+              </View>
 
-          <View style={styles.detailRow}>
-            <Text style={styles.detailLabel}>Requested On</Text>
-            <Text style={styles.detailValue}>{current.requestedOn}</Text>
-          </View>
+              <View style={styles.detailRow}>
+                <Text style={styles.detailLabel}>Requested On</Text>
+                <Text style={styles.detailValue}>{payout.requestedOn}</Text>
+              </View>
 
-          <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
-            <Text style={styles.detailLabel}>Source</Text>
-            <Text style={styles.detailValue}>{current.source}</Text>
-          </View>
-        </View>
+              <View style={[styles.detailRow, { borderBottomWidth: 0 }]}>
+                <Text style={styles.detailLabel}>Source</Text>
+                <Text style={styles.detailValue}>{payout.source}</Text>
+              </View>
+            </View>
 
-        {/* High-value approval policy banner */}
-        <View style={styles.policyBanner}>
-          <View style={styles.policyIconCol}>
-            <InfoCircleIcon size={18} color={P.twBlue700} />
-          </View>
-          <Text style={styles.policyText}>
-            Payouts above ₹10,000 need an additional TOHFA approval step before processing — this can add a short delay for larger amounts.
-          </Text>
-        </View>
+            {/* High-value approval policy banner */}
+            <View style={styles.policyBanner}>
+              <View style={styles.policyIconCol}>
+                <InfoCircleIcon size={18} color={P.twBlue700} />
+              </View>
+              <Text style={styles.policyText}>
+                Payouts above ₹10,000 need an additional TOHFA approval step before processing — this can add a short delay for larger amounts.
+              </Text>
+            </View>
+          </>
+        )}
       </ScrollView>
     </SafeAreaView>
   );

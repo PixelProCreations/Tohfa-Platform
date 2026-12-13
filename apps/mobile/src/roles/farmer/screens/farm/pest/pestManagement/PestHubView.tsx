@@ -100,7 +100,6 @@ export function PestHubView({
               <PestBugIcon size={22} color={P.white} />
             </View>
             <View style={styles.featureContent}>
-              <Text style={styles.featureCode}>FR-F07-B</Text>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.detectionLogTitle')}</Text>
               <Text style={styles.featureDesc}>{t('farmer.pestManagement.hub.detectionLogDesc')}</Text>
             </View>
@@ -113,7 +112,6 @@ export function PestHubView({
               <BookLibraryIcon size={22} color={P.white} />
             </View>
             <View style={styles.featureContent}>
-              <Text style={styles.featureCode}>FR-F07-C</Text>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.libraryTitle')}</Text>
               <Text style={styles.featureDesc}>{t('farmer.pestManagement.hub.libraryDesc')}</Text>
             </View>
@@ -126,7 +124,6 @@ export function PestHubView({
               <CalendarScheduleIcon size={22} color={P.white} />
             </View>
             <View style={styles.featureContent}>
-              <Text style={styles.featureCode}>FR-F07-D</Text>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.scheduleTitle')}</Text>
               <Text style={styles.featureDesc}>{t('farmer.pestManagement.hub.scheduleDesc')}</Text>
             </View>
@@ -139,7 +136,6 @@ export function PestHubView({
               <WeatherAnalyticsIcon size={22} color={P.white} />
             </View>
             <View style={styles.featureContent}>
-              <Text style={styles.featureCode}>FR-F07-E</Text>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.weatherTitle')}</Text>
               <Text style={styles.featureDesc}>{t('farmer.pestManagement.hub.weatherDesc')}</Text>
             </View>

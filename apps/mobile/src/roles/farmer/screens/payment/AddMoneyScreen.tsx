@@ -9,11 +9,15 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
+import { t } from '../../../../i18n/farmer';
+import { formatMoneyAmount, getMyWallet } from '../../api/wallet';
 import { authPalette as P, typography } from '../../theme';
 import { useFieldValidation } from '../../utils/validation';
 import { amountRules, boundFromText, type AmountField } from './paymentValidation';
+
+const ADD_MONEY_UNAVAILABLE = true;
 
 /** "10,000,000,000.00": Money's 10 integer digits + 2 decimals, plus grouping commas and the point. */
 const AMOUNT_INPUT_MAX_LENGTH = 17;
@@ -88,15 +92,34 @@ export interface AddMoneyScreenProps {
 }
 
 export function AddMoneyScreen({
-  currentBalance = '₹4,250',
+  currentBalance,
   minAmount,
   maxAmount,
   onClose,
-  onSuccess,
-  onNavigateToCashTopUp,
+  onSuccess: _onSuccess,
+  onNavigateToCashTopUp: _onNavigateToCashTopUp,
 }: AddMoneyScreenProps): React.JSX.Element {
-  const [amount, setAmount] = useState('2,000');
+  const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<'Razorpay' | 'Cash'>('Cash');
+  const [loadedBalance, setLoadedBalance] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (currentBalance !== undefined) return;
+    let cancelled = false;
+    void getMyWallet()
+      .then((wallet) => {
+        if (!cancelled) setLoadedBalance(formatMoneyAmount(wallet.balance));
+      })
+      .catch(() => {
+        if (!cancelled) setLoadedBalance(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentBalance]);
+
+  const effectiveBalance = currentBalance ?? loadedBalance ?? '—';
+
   const rules = useMemo(
     () => amountRules({ min: boundFromText(minAmount), max: boundFromText(maxAmount) }),
     [minAmount, maxAmount],
@@ -116,45 +139,7 @@ export function AddMoneyScreen({
   }, [onClose]);
 
   const handleAction = () => {
-    if (!validation.validateAll().valid) return;
-    if (method === 'Cash') {
-      if (onNavigateToCashTopUp) {
-        onNavigateToCashTopUp({
-          amount: amount || '2,000',
-          referenceCode: 'CASH-TU-7734',
-        });
-      } else {
-        appAlert(
-          'Reference Code Generated',
-          `Reference Code CASH-TU-7734 generated for ₹${amount}. Please deposit cash at any TOHFA warehouse.`,
-          [
-            {
-              text: 'OK',
-              onPress: () => {
-                if (onSuccess) onSuccess();
-                else if (onClose) onClose();
-              },
-            },
-          ],
-          { tone: 'success' },
-        );
-      }
-    } else {
-      appAlert(
-        'Razorpay Checkout',
-        `Simulating secure payment of ₹${amount} via Razorpay (UPI / Cards / NetBanking). Amount will be credited to wallet immediately upon success.`,
-        [
-          {
-            text: 'Complete Payment',
-            onPress: () => {
-              if (onSuccess) onSuccess();
-              else if (onClose) onClose();
-            },
-          },
-        ],
-        { tone: 'info' },
-      );
-    }
+    // Wallet top-up endpoint is not connected for farmer accounts yet.
   };
 
   return (
@@ -176,7 +161,7 @@ export function AddMoneyScreen({
 
           <View style={styles.headerTitleGroup}>
             <Text style={styles.headerTitle}>Add Money</Text>
-            <Text style={styles.headerSubtitle}>Current balance: {currentBalance}</Text>
+            <Text style={styles.headerSubtitle}>Current balance: {effectiveBalance}</Text>
           </View>
         </View>
       </View>
@@ -273,6 +258,16 @@ export function AddMoneyScreen({
               </Text>
             </View>
           </View>
+          {ADD_MONEY_UNAVAILABLE ? (
+            <View style={styles.unavailableBanner}>
+              <Text style={styles.unavailableTitle}>
+                {t('farmer.wallet.addMoney.unavailableTitle')}
+              </Text>
+              <Text style={styles.unavailableBody}>
+                {t('farmer.wallet.addMoney.unavailableBody')}
+              </Text>
+            </View>
+          ) : null}
         </View>
       </ScrollView>
 
@@ -289,11 +284,13 @@ export function AddMoneyScreen({
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.payBtn}
+          style={[styles.payBtn, ADD_MONEY_UNAVAILABLE && styles.payBtnDisabled]}
           onPress={handleAction}
+          disabled={ADD_MONEY_UNAVAILABLE}
           activeOpacity={0.88}
           accessibilityRole="button"
           accessibilityLabel={method === 'Cash' ? 'Generate Reference Code' : 'Pay via Razorpay'}
+          accessibilityState={{ disabled: ADD_MONEY_UNAVAILABLE }}
         >
           {method === 'Cash' ? (
             <QrCodeIcon size={18} color={P.white} />
@@ -495,6 +492,27 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 2,
+  },
+  unavailableBanner: {
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: P.twAmber200,
+    backgroundColor: P.twAmber50,
+    padding: 12,
+    gap: 4,
+  },
+  unavailableTitle: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twAmber900,
+  },
+  unavailableBody: {
+    fontSize: typography.bodySmall,
+    color: P.twAmber800,
+    lineHeight: 17,
+  },
+  payBtnDisabled: {
+    opacity: 0.45,
   },
   payBtnText: {
     fontSize: typography.body,

@@ -107,8 +107,6 @@ export const SKELETON = {
   gap: 16,
 } as const;
 
-/** Requirement reference shown in the header tag. Not translated. */
-export const HEADER_TAG = 'FR-F06';
 
 /** Display / entry format for dates on both forms. Also the DatePicker format. */
 export const DATE_FORMAT = 'DD/MM/YY';
