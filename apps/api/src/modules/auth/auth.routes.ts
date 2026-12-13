@@ -45,7 +45,7 @@ authRouter.post(
   authRateLimit(),
   asyncHandler(async (req, res) => {
     const body = getValidated(req, 'body', sendOtpBody);
-    const result = await authService.sendOtp(body);
+    const result = await authService.sendOtp(body, { requireAccountForLogin: true });
     res.status(202).json(result);
   }),
 );

@@ -213,14 +213,19 @@ describe('more menu: source guard', () => {
     }
   });
 
-  it('every t() key is a moreMenu.* key present in moreMenu.en.json; ta is {}', () => {
+  it('every t() key is a moreMenu.* key present in moreMenu.en.json; ta only translates en keys', () => {
     const used = new Set<string>();
     for (const f of FILES) for (const m of code(read(f)).matchAll(/'(moreMenu\.[A-Za-z0-9_.]+)'/g)) used.add(m[1]!);
     expect(used.size).toBeGreaterThan(15);
     for (const key of used) expect(CATALOGUE[key], key).toBeTruthy();
     for (const key of Object.keys(CATALOGUE)) expect(key).toMatch(/^moreMenu\./);
     expect((en as Record<string, string>)['moreMenu.title']).toBe(CATALOGUE['moreMenu.title']);
-    expect(JSON.parse(read(path.join(ADMIN, 'i18n/moreMenu.ta.json')))).toEqual({});
+    // ta holds only keys en defines (the rest fall back to English), each a real translation.
+    const ta = JSON.parse(read(path.join(ADMIN, 'i18n/moreMenu.ta.json'))) as Record<string, string>;
+    for (const [key, value] of Object.entries(ta)) {
+      expect(CATALOGUE[key], key).toBeTruthy();
+      expect(value, key).not.toBe(CATALOGUE[key]);
+    }
   });
 
   it("uses mobile-ui's SafeAreaView and ScreenStatusBar, never the react-native ones", () => {

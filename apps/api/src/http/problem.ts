@@ -85,6 +85,8 @@ const DEFAULT_STATUS: Record<ProblemCode, number> = {
   EMAIL_NOT_CONFIGURED: 503,
   EMAIL_DELIVERY_FAILED: 502,
   AUDIT_QUARTER_TAKEN: 409,
+  STAFF_EMPLOYEE_ID_TAKEN: 409,
+  ADMIN_EMAIL_TAKEN: 409,
   SCORE_OUT_OF_RANGE: 422,
   AUDIT_INCOMPLETE: 422,
   FIELD_LOCKED: 403,
@@ -120,6 +122,9 @@ const DEFAULT_STATUS: Record<ProblemCode, number> = {
   WALLET_TRANSFER_SELF: 422,
   APPLICATION_DOCUMENTS_NOT_VERIFIED: 409,
   APPLICATION_FMB_NOT_VERIFIED: 409,
+  ROLE_LOCKED: 409,
+  ROLE_GRANT_NOT_ALLOWED: 422,
+  AUTHORIZATION_UNAVAILABLE: 503,
 };
 
 /** Short, stable, human-readable titles. Localisation happens client-side. */
@@ -168,6 +173,8 @@ const DEFAULT_TITLE: Record<ProblemCode, string> = {
   EMAIL_NOT_CONFIGURED: 'Email delivery is not configured',
   EMAIL_DELIVERY_FAILED: 'Could not send email',
   AUDIT_QUARTER_TAKEN: 'That quarter already has an audit',
+  STAFF_EMPLOYEE_ID_TAKEN: 'That employee id is already in use',
+  ADMIN_EMAIL_TAKEN: 'That email address is already in use',
   SCORE_OUT_OF_RANGE: 'Score is outside the allowed range',
   AUDIT_INCOMPLETE: 'Audit is missing category scores',
   FIELD_LOCKED: 'That field is locked',
@@ -203,6 +210,9 @@ const DEFAULT_TITLE: Record<ProblemCode, string> = {
   WALLET_TRANSFER_SELF: 'Cannot send money to your own wallet',
   APPLICATION_DOCUMENTS_NOT_VERIFIED: 'Application documents are not all verified',
   APPLICATION_FMB_NOT_VERIFIED: 'Application land boundaries are not all verified',
+  ROLE_LOCKED: "This role's access cannot be edited",
+  ROLE_GRANT_NOT_ALLOWED: 'That access cannot be granted to this role',
+  AUTHORIZATION_UNAVAILABLE: 'Access rights could not be verified',
 };
 
 /**

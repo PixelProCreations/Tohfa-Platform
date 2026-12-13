@@ -64,6 +64,7 @@ import { ProduceControlFlow } from '../produce';
 import { AuditManagementFlow } from '../audits/AuditManagementFlow';
 import { PricingFlow } from '../pricing/PricingFlow';
 import { InputsPestManagementFlow } from '../inputs';
+import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
 import {
   OverviewDashboardCard,
   OverviewCardsGrid,
@@ -71,6 +72,7 @@ import {
 import { AdminHomeBanner } from '../../components/AdminHomeBanner';
 import { AdminHomeHeroCard } from '../../components/AdminHomeHeroCard';
 import { tohfaDateStamp } from '../tohfa-home/tohfaHomeLogic';
+import { farmerAdminScope, farmerAdminSubtitle } from './adminProfileModel';
 
 // ─── Tab type (matches design: 5 tabs) ────────────────────────────────────────
 export type FarmerAdminTab = 'Home' | 'Farmers' | 'Produce' | 'Audits' | 'More';
@@ -316,7 +318,7 @@ export function FarmerAdminDashboardScreen({
   initialTab = 'Home',
 }: FarmerAdminDashboardScreenProps) {
   const [activeTab, setActiveTab] = useState<FarmerAdminTab>(initialTab);
-  const [subView, setSubView] = useState<'none' | 'notifications' | 'settings' | 'pricing' | 'inputs'>('none');
+  const [subView, setSubView] = useState<'none' | 'notifications' | 'settings' | 'pricing' | 'inputs' | 'adminAccounts'>('none');
   const [user, setUser] = useState<UserMe | null>(null);
   const [meStatus, setMeStatus] = useState<MeStatus>('loading');
   const [expandedFarmer, setExpandedFarmer] = useState<string | null>(null);
@@ -341,6 +343,9 @@ export function FarmerAdminDashboardScreen({
   const weatherView = adminWeatherDisplay(weatherQuery.weather);
   // The signed-in admin's /auth/me permissions; empty (deny) until they arrive.
   const adminCan = useMemo(() => makeCan(user?.permissions), [user]);
+  // A Farmer Admin is bound to zones, never to a warehouse: no warehouse id
+  // (no warehouse filter is sent), named by the account's /auth/me zones.
+  const accountScope = useMemo(() => farmerAdminScope(user), [user]);
 
   // GET /admin/listings?status=PENDING_APPROVAL (listing.queue.view_pending).
   // The list has no total: counts are exact only when the whole queue is
@@ -369,7 +374,7 @@ export function FarmerAdminDashboardScreen({
   if (subView === 'notifications') {
     return (
       <NotificationsFlow
-        scope={{ warehouseId: 'farmer-admin', warehouseName: 'Farmer Admin' }}
+        scope={accountScope}
         can={adminCan}
         onBack={() => setSubView('none')}
       />
@@ -380,8 +385,10 @@ export function FarmerAdminDashboardScreen({
   if (subView === 'settings') {
     return (
       <ProfileFlow
-        scope={{ warehouseId: 'farmer-admin', warehouseName: 'Farmer Admin Zone' }}
+        scope={accountScope}
         can={adminCan}
+        role="FARMER_ADMIN"
+        subtitle={farmerAdminSubtitle(accountScope)}
         initialScreen="Settings"
         onBack={() => setSubView('none')}
         onLogout={onSignOut}
@@ -405,6 +412,17 @@ export function FarmerAdminDashboardScreen({
       <InputsPestManagementFlow
         can={adminCan}
         onBack={() => setSubView('none')}
+      />
+    );
+  }
+
+  // ─── Sub-view: Admin accounts (More row gated by role.definition.view) ─────
+  if (subView === 'adminAccounts') {
+    return (
+      <AdminAccountsFlow
+        can={adminCan}
+        onBack={() => setSubView('none')}
+        initialScreen="directory"
       />
     );
   }
@@ -735,6 +753,7 @@ export function FarmerAdminDashboardScreen({
               pricing: () => setSubView('pricing'),
               notifications: () => setSubView('notifications'),
               settings: () => setSubView('settings'),
+              admin_accounts: () => setSubView('adminAccounts'),
               ...(onSwitchRole !== undefined ? { switch_role: onSwitchRole } : {}),
             }}
           />

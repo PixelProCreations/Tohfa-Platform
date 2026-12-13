@@ -63,7 +63,9 @@ export type TohfaSubFlow =
   /** Audit Management (screens/audits/AuditManagementFlow); the More menu's Audit row opens this. */
   | { kind: 'audits' }
   /** Inputs & Pest Management (screens/inputs/InputsPestManagementFlow); the More menu's Inputs row opens this. */
-  | { kind: 'inputs' };
+  | { kind: 'inputs' }
+  /** Admin accounts directory (dashboard/admin-accounts/AdminAccountsFlow); the More menu's Admin accounts row opens this. */
+  | { kind: 'adminAccounts' };
 
 export interface TohfaShellState {
   tab: TohfaShellTab;

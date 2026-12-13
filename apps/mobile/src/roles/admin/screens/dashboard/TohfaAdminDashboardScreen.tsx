@@ -57,6 +57,7 @@ import { PurchaseSalesOrdersScreen } from '../sales/PurchaseSalesOrdersScreen';
 import { ProduceControlFlow } from '../produce';
 import { AuditManagementFlow } from '../audits/AuditManagementFlow';
 import { InputsPestManagementFlow } from '../inputs';
+import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
 import { WorkQueueScreen } from '../work-queue/WorkQueueScreen';
 import type { WarehouseScope } from '../warehouse/finance-expenses/types';
 import { TohfaTabBar } from '../tohfa-shell/TohfaTabBar';
@@ -225,6 +226,8 @@ export function TohfaAdminDashboardScreen({
         return <AuditManagementFlow can={adminCan} onBack={closeFlow} />;
       case 'inputs':
         return <InputsPestManagementFlow can={adminCan} onBack={closeFlow} />;
+      case 'adminAccounts':
+        return <AdminAccountsFlow can={adminCan} onBack={closeFlow} initialScreen="directory" />;
       default:
         return null;
     }
@@ -277,6 +280,7 @@ export function TohfaAdminDashboardScreen({
               allocation: () => open({ kind: 'inventory', screen: 'M3S07' }),
               sales_orders: () => open({ kind: 'orders' }),
               staff: () => open({ kind: 'staff', screen: 'Staff' }),
+              admin_accounts: () => open({ kind: 'adminAccounts' }),
               reports: () => open({ kind: 'reports' }),
               notifications: () => open({ kind: 'notifications' }),
               settings: () => open({ kind: 'settings' }),

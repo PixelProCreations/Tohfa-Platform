@@ -43,6 +43,7 @@ import {
 } from '../warehouse/customers';
 import { BillingFlow } from '../warehouse/billing-invoices';
 import { StaffFlow, type AttendanceFilter, type StaffRoute } from '../warehouse/staff-attendance';
+import { AdminAccountsFlow } from './admin-accounts/AdminAccountsFlow';
 import {
   StorageFlow,
   type ActivityModule,
@@ -1099,6 +1100,8 @@ export function SubWarehouseAdminDashboardScreen({
   // The open staff & attendance module: StaffFlow owns the stack from here on.
   const [staffEntry, setStaffEntry] = useState<{ screen: StaffRoute; filter?: AttendanceFilter } | null>(null);
   const [showReportsScreen, setShowReportsScreen] = useState(false);
+  // Admin accounts directory, opened from the More menu (role.definition.view).
+  const [showAdminAccounts, setShowAdminAccounts] = useState(false);
   const [showFinanceScreen, setShowFinanceScreen] = useState(false);
   const [showSettingsScreen, setShowSettingsScreen] = useState(false);
   const [inventoryInitialScreen, setInventoryInitialScreen] = useState<string | undefined>(initialInventoryScreen || 'M3S01');
@@ -1650,6 +1653,19 @@ export function SubWarehouseAdminDashboardScreen({
           setShowProfile(false);
           setSelectedStorageLocationId(id);
         }}
+      />
+    );
+  }
+
+  if (showAdminAccounts) {
+    return (
+      <AdminAccountsFlow
+        can={can}
+        onBack={() => {
+          setShowAdminAccounts(false);
+          setActiveTab('More');
+        }}
+        initialScreen="directory"
       />
     );
   }
@@ -2705,6 +2721,7 @@ export function SubWarehouseAdminDashboardScreen({
               if (onNavigate) onNavigate('SubWarehouseStaff');
               else setStaffEntry({ screen: 'Staff' });
             } : undefined}
+            onNavigateToAdminAccounts={can('role.definition.view') ? () => setShowAdminAccounts(true) : undefined}
             onNavigateToAttendance={isAreaAvailable('staff', can) ? () => {
               if (onNavigate) onNavigate('SubWarehouseTodayAttendance');
               else setStaffEntry({ screen: 'Attendance', filter: 'All' });

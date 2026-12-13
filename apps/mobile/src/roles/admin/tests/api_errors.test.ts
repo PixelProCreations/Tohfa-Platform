@@ -9,6 +9,7 @@ import { errorCodeValues, GenericProblemCode, type Problem } from '@tohfa/shared
 import { ApiError, NetworkError } from '../../../shell/api/client';
 import { adminErrorKey } from '../api/errors';
 import en from '../i18n/en.json';
+import ta from '../i18n/ta.json';
 
 const catalogue = en as Record<string, string>;
 
@@ -55,6 +56,25 @@ describe('adminErrorKey', () => {
   it('maps anything else to admin.error.generic', () => {
     for (const other of [new Error('boom'), 'oops', null, undefined, { code: 'STOCK_UNAVAILABLE' }]) {
       expect(adminErrorKey(other)).toBe('admin.error.generic');
+    }
+  });
+
+  it('BR-300: the grant-editing codes map to their own keys, with a Tamil string that differs', () => {
+    const tamil = ta as Record<string, string>;
+    for (const code of ['ROLE_LOCKED', 'ROLE_GRANT_NOT_ALLOWED', 'AUTHORIZATION_UNAVAILABLE']) {
+      const key = `admin.error.${code}`;
+      expect(adminErrorKey(problem(code))).toBe(key);
+      expect(tamil[key], key).toBeTypeOf('string');
+      expect(tamil[key], key).not.toBe(catalogue[key]);
+    }
+  });
+
+  it('BR-295 / BR-297: the staff and admin-account conflict codes have a Tamil string that differs', () => {
+    const tamil = ta as Record<string, string>;
+    for (const key of ['admin.error.STAFF_EMPLOYEE_ID_TAKEN', 'admin.error.ADMIN_EMAIL_TAKEN']) {
+      expect(catalogue[key], key).toBeTruthy();
+      expect(tamil[key], key).toBeTypeOf('string');
+      expect(tamil[key], key).not.toBe(catalogue[key]);
     }
   });
 

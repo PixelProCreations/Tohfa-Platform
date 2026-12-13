@@ -14,7 +14,7 @@ import React, { useEffect, useState } from 'react';
 import { Alert, Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 
-import { ATTENDANCE_STATUSES, type AttendanceStatusCode } from '../../../api/attendance';
+import { type AttendanceStatusCode } from '../../../api/attendance';
 import { adminErrorKey } from '../../../api/errors';
 import { t } from '../../../i18n';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
@@ -36,6 +36,7 @@ import {
   staffStatusLabel,
   withDay,
 } from './mappers';
+import { SELECTABLE_ATTENDANCE_STATUSES, dashboardStatusOf } from './attendanceDashboard';
 import { ChevronDownIcon, CloseIcon, DatePickerModal, PersonIcon } from './StaffParts';
 import type { AttendanceRecordRef, StaffMember, WarehouseScreenBaseProps } from './types';
 import { useAttendanceDay, useMarkAttendanceMutation } from './useStaffData';
@@ -118,7 +119,7 @@ export function AttendanceCorrectionScreen({ scope, can, onBack, record, staff, 
   const name = row?.staffName ?? record?.name ?? staff?.name ?? dash;
   const staffCode = row?.staffCode ?? staff?.staffCode ?? dash;
   const staffStatus = staff === undefined ? dash : staffStatusLabel(staff.status);
-  const currentStatus: AttendanceStatusCode | null = row?.status ?? null;
+  const currentStatus: AttendanceStatusCode | null = dashboardStatusOf(row?.status ?? null);
   const present = form.status === 'PRESENT';
   const set = (patch: Partial<CorrectionForm>) => setForm((prev) => ({ ...prev, ...patch }));
 
@@ -319,7 +320,7 @@ export function AttendanceCorrectionScreen({ scope, can, onBack, record, staff, 
         <TouchableOpacity style={styles.overlay} activeOpacity={1} onPress={() => setShowStatusPicker(false)}>
           <View style={styles.pickerModal}>
             <Text style={styles.pickerTitle}>{t('staffAccess.correction.selectStatus')}</Text>
-            {ATTENDANCE_STATUSES.map((s) => (
+            {SELECTABLE_ATTENDANCE_STATUSES.map((s) => (
               <TouchableOpacity
                 key={s}
                 style={[styles.pickerOption, form.status === s && styles.pickerOptionActive]}

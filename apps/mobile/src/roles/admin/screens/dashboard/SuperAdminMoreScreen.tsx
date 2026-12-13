@@ -27,6 +27,7 @@ import {
   adminRadius,
 } from '../../theme';
 import { type Can } from '../../permissions/can';
+import { t } from '../../i18n';
 
 export interface SuperAdminMoreScreenProps {
   can?: Can | undefined;
@@ -40,6 +41,8 @@ export interface SuperAdminMoreScreenProps {
   onNavigateSalesOrders?: () => void;
   onNavigateCustomers?: () => void;
   onNavigateStaff?: () => void;
+  /** Staff & Admin Accounts module (admin logins: GET /admin/accounts, role.definition.view). */
+  onNavigateAdminAccounts?: () => void;
   onNavigateCommunity?: () => void;
   onNavigateNotifications?: () => void;
   onNavigateReports?: () => void;
@@ -251,6 +254,7 @@ export function SuperAdminMoreScreen({
   onNavigateSalesOrders,
   onNavigateCustomers,
   onNavigateStaff,
+  onNavigateAdminAccounts,
   onNavigateCommunity,
   onNavigateNotifications,
   onNavigateReports,
@@ -344,6 +348,14 @@ export function SuperAdminMoreScreen({
           gateCode: 'admin.staff.list_view',
         },
         {
+          id: 'admin_accounts',
+          label: t('moreMenu.row.admin_accounts'),
+          icon: <StaffBadgeIcon />,
+          actionKey: 'admin_accounts',
+          // GET /admin/accounts is any-of admin.staff.list_view | role.definition.view; every admin role holds the latter.
+          gateCode: 'role.definition.view',
+        },
+        {
           id: 'community_learning',
           label: 'Community & Knowledge',
           icon: <CommunityTeamIcon />,
@@ -420,6 +432,8 @@ export function SuperAdminMoreScreen({
       onNavigateCustomers();
     } else if (actionKey === 'staff' && onNavigateStaff) {
       onNavigateStaff();
+    } else if (actionKey === 'admin_accounts' && onNavigateAdminAccounts) {
+      onNavigateAdminAccounts();
     } else if (actionKey === 'community' && onNavigateCommunity) {
       onNavigateCommunity();
     } else if (actionKey === 'notifications' && onNavigateNotifications) {
