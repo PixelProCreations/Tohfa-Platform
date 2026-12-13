@@ -1867,6 +1867,11 @@ const GRANT_CASES: readonly GrantCase[] = [
   { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-258: Sub Warehouse Admin cannot create diary activities (403).' },
   { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-258: A farmer only reads the links through GET /farmers/me/diary/taxonomy, never writes them (403).' },
   { permission: 'admin.diary_taxonomy.manage', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-258: A customer has no diary access at all (403).' },
+  // --- BR-296 (amended 2026-12-08): the farmer dashboard market card reads its own market's state. ---
+  { permission: 'farmer.market_status.view_own', role: RoleCode.FARMER, expected: ScopeLevel.OWN, because: "BR-296: a farmer sees whether its own zone warehouse's market is open." },
+  { permission: 'farmer.market_status.view_own', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-296: customers use GET /market/status (catalog.browse), not the farmer read.' },
+  { permission: 'farmer.market_status.view_own', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-296: admins read GET /admin/warehouses/{id}/market-status (market.schedule.manage).' },
+  { permission: 'farmer.market_status.view_own', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-296: not a warehouse-admin read.' },
 ];
 
 describe('docs/rbac.json grants', () => {

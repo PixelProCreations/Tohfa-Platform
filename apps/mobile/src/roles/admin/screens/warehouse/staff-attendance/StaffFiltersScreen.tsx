@@ -5,7 +5,7 @@
  * + status + warehouse). Sections are shown conditionally via props:
  *
  *   showRoleFilter       — All / Warehouse Staff / Driver chips
- *   showAttendanceFilter — All / Present / Absent / On Leave chips
+ *   showAttendanceFilter — All / Present / Absent chips
  *   showDateRangeFilter  — Today / 7 Days / 30 Days / This Month / Custom
  *   showWarehouseSelector — warehouse chip list (Main scope only)
  *
@@ -48,7 +48,7 @@ export interface StaffFiltersScreenProps {
   initialFilters: StaffFilterValues;
   /** Show Role chips (All / Warehouse Staff / Driver). Default false. */
   showRoleFilter?: boolean | undefined;
-  /** Show Attendance chips (All / Present / Absent / On Leave). Default false. */
+  /** Show Attendance chips (All / Present / Absent). Default false. */
   showAttendanceFilter?: boolean | undefined;
   /** Show Date Range chips for the history screen. Default false. */
   showDateRangeFilter?: boolean | undefined;
@@ -65,7 +65,7 @@ export interface StaffFiltersScreenProps {
 // ─── Option lists ─────────────────────────────────────────────────────────────
 
 const ROLE_OPTIONS: readonly StaffRoleFilter[] = ['All', 'Warehouse Staff', 'Driver'];
-const ATTENDANCE_OPTIONS: readonly StaffAttendanceFilter[] = ['All', 'Present', 'Absent', 'On Leave'];
+const ATTENDANCE_OPTIONS: readonly StaffAttendanceFilter[] = ['All', 'Present', 'Absent'];
 const STATUS_OPTIONS: readonly StaffStatusFilter[] = ['All', 'ACTIVE', 'INACTIVE'];
 const DATE_RANGE_OPTIONS: readonly HistoryDateRange[] = ['Today', '7 Days', '30 Days', 'This Month', 'Custom'];
 

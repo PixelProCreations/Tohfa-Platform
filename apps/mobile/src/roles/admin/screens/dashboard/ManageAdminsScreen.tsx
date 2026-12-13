@@ -1,36 +1,53 @@
-import React, { useMemo, useState } from 'react';
-import {
-  Alert,
-  FlatList,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+/**
+ * Staff & Admin Accounts: the directory (GET /admin/accounts, cursor paged).
+ *
+ * Everything shown is what the server sent: names, role names (GET /roles),
+ * statuses and zones. The list never carries a mobile, so none is shown or
+ * searched; the search box is the server's `q`, and the role chips are the
+ * server's `role` filter built from GET /roles.
+ *
+ * Every control is gated by the docs/rbac.json code of the route it calls
+ * (adminAccountsFlowModel), never by a role name:
+ *   Create                  any admin.<role>.create (BR-28)
+ *   Role permissions link   role.definition.view (BR-109)
+ *   Security logs link      auditlog.view (BR-35)
+ *   Requests banner         admin.promotion.view (BR-114), with the real pending count
+ *   Row: Edit zones         admin.farmer_admin.assign_zones on a Farmer Admin (BR-113)
+ *   Row: Disable            disableDecision (BR-110), confirmed, sent, then refetched
+ * There is no password action: admins set their own through Forgot password
+ * (BR-112), and no re-enable action: the route does not exist (BR-110).
+ */
+import React, { useEffect, useMemo, useState } from 'react';
+import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View, type AlertButton } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Path } from 'react-native-svg';
-import {
-  ADMIN_PALETTE,
-  type AdminAccountData,
-  AdminBackChevronIcon,
-  type AdminRoleType,
-} from './CreateAdminAccountScreen';
-import {
-  disableAdminAccount,
-  listAdminAccounts,
-  type AdminAccountListItemDto,
-  type AdminAccountListPage,
-} from '../../api/adminAccounts';
-import { adminErrorKey } from '../../api/errors';
-import { useAdminMutation, useCursorList } from '../../api/hooks';
-import { ADMIN_ACCOUNTS_MODULE, adminAccountKeys, adminKeys } from '../../api/queryKeys';
+
+import { listAdminAccounts, type AdminAccountListItemDto, type AdminAccountListPage } from '../../api/adminAccounts';
+import { useCursorList } from '../../api/hooks';
+import { listPromotionRequests } from '../../api/promotions';
+import { adminAccountKeys, adminKeys, ADMIN_ACCOUNTS_MODULE } from '../../api/queryKeys';
 import { t } from '../../i18n';
-import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import type { Can } from '../../permissions/can';
+import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { ADMIN_ACCOUNT_CODES, canCreateAnyAdmin, canOpenAdminDirectory, promotionActions } from './admin-accounts/adminAccountsModel';
+import {
+  accountActions,
+  pendingRequestsBadge,
+  roleFilterOptions,
+  roleNamesOf,
+  statusLabelKey,
+  toAdminAccountData,
+} from './admin-accounts/adminAccountsFlowModel';
+import { DisableAccountModal, type DisableTarget } from './admin-accounts/DisableAccountModal';
+import { useAccountActor } from './admin-accounts/useAccountActor';
+import { ADMIN_PALETTE, type AdminAccountData, AdminBackChevronIcon } from './CreateAdminAccountScreen';
+
+// Kept exported: other modules import the directory mapping from here.
+export { toAdminAccountData };
 
 // ─── SVG Icons ────────────────────────────────────────────────────────────────
-function SearchIcon({ color = ADMIN_PALETTE.textSecondary, size = 16 }: { color?: string; size?: number }) {
+function SearchIcon({ color = adminColors.muted, size = 16 }: { color?: string; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx="11" cy="11" r="8" stroke={color} strokeWidth="2" />
@@ -39,7 +56,7 @@ function SearchIcon({ color = ADMIN_PALETTE.textSecondary, size = 16 }: { color?
   );
 }
 
-function PlusIcon({ color = '#FFFFFF', size = 16 }: { color?: string; size?: number }) {
+function PlusIcon({ color = adminColors.onBrand, size = 16 }: { color?: string; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Path d="M12 5v14M5 12h14" stroke={color} strokeWidth="2.2" strokeLinecap="round" />
@@ -47,7 +64,7 @@ function PlusIcon({ color = '#FFFFFF', size = 16 }: { color?: string; size?: num
   );
 }
 
-function MoreDotsIcon({ color = ADMIN_PALETTE.textSecondary, size = 18 }: { color?: string; size?: number }) {
+function MoreDotsIcon({ color = adminColors.muted, size = 18 }: { color?: string; size?: number }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Circle cx="12" cy="5" r="1.5" fill={color} />
@@ -57,48 +74,26 @@ function MoreDotsIcon({ color = ADMIN_PALETTE.textSecondary, size = 18 }: { colo
   );
 }
 
-// ─── Live directory (GET /admin/accounts) ─────────────────────────────────────
 /** Transport page size (the server maximum), not a business threshold; more pages load on scroll. */
 const DIRECTORY_PAGE_SIZE = 100;
+/** UI debounce before the search is sent as the server's `q`. */
+const SEARCH_DEBOUNCE_MS = 300;
 
-/** docs/rbac.json role code -> the short code this screen and CreateAdminAccountScreen use. */
-const ROLE_TYPE_BY_CODE: Record<string, AdminRoleType> = {
-  SUPER_ADMIN: 'SA',
-  TOHFA_ADMIN: 'TA',
-  FARMER_ADMIN: 'FA',
-  SUB_WH_ADMIN: 'SW',
-  MAIN_WH_ADMIN: 'MW',
-};
-
-/**
- * One directory row for the screen. The list endpoint never sends a mobile or a
- * warehouse binding, so `mobile` is ADMIN_NO_VALUE and `warehouse` is only set
- * from a Farmer Admin's zone bindings; the card shows ADMIN_NO_VALUE for both.
- * A role code this screen has no badge for is skipped rather than mislabelled.
- */
-export function toAdminAccountData(dto: AdminAccountListItemDto): AdminAccountData | null {
-  const role = ROLE_TYPE_BY_CODE[dto.roleCode];
-  if (role === undefined) return null;
-  const zoneNames = dto.zones.map((zone) => zone.name).join(', ');
-  return {
-    id: dto.id,
-    fullName: dto.fullName,
-    mobile: ADMIN_NO_VALUE,
-    role,
-    warehouse: zoneNames === '' ? undefined : zoneNames,
-    status: dto.status,
-  };
+function useDebounced(value: string, ms: number): string {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return debounced;
 }
 
-function identity(dto: AdminAccountListItemDto): AdminAccountListItemDto {
-  return dto;
-}
-
-function fetchDirectoryPage(cursor: string | undefined, signal: AbortSignal): Promise<AdminAccountListPage> {
-  return listAdminAccounts({ cursor, limit: DIRECTORY_PAGE_SIZE }, signal);
+function identity<T>(item: T): T {
+  return item;
 }
 
 export interface ManageAdminsScreenProps {
+  can: Can;
   onBack?: (() => void) | undefined;
   onCreateNew?: (() => void) | undefined;
   onEditAdmin?: ((admin: AdminAccountData) => void) | undefined;
@@ -109,6 +104,7 @@ export interface ManageAdminsScreenProps {
 }
 
 export function ManageAdminsScreen({
+  can,
   onBack,
   onCreateNew,
   onEditAdmin,
@@ -117,218 +113,177 @@ export function ManageAdminsScreen({
   onViewActivityLogs,
   onViewRequests,
 }: ManageAdminsScreenProps) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedFilter, setSelectedFilter] = useState<'ALL' | AdminRoleType>('ALL');
-  const directory = useCursorList(adminAccountKeys.list(), fetchDirectoryPage, identity);
-  const adminList = useMemo(
-    () => directory.items.flatMap((dto) => toAdminAccountData(dto) ?? []),
-    [directory.items],
+  const directoryAllowed = canOpenAdminDirectory(can);
+  const [search, setSearch] = useState('');
+  const q = useDebounced(search.trim(), SEARCH_DEBOUNCE_MS);
+  const [roleFilter, setRoleFilter] = useState<string | undefined>(undefined);
+  const [disableTarget, setDisableTarget] = useState<DisableTarget | null>(null);
+
+  const { me, roles } = useAccountActor(can);
+
+  const directory = useCursorList<AdminAccountListItemDto, AdminAccountListItemDto, AdminAccountListPage>(
+    [...adminAccountKeys.list(), { role: roleFilter ?? null, q }],
+    (cursor, signal) => listAdminAccounts({ cursor, limit: DIRECTORY_PAGE_SIZE, role: roleFilter, q }, signal),
+    identity,
+    { enabled: directoryAllowed },
   );
-  const disableMutation = useAdminMutation({
-    mutationFn: (admin: AdminAccountData) => disableAdminAccount(admin.id ?? ''),
-    invalidates: [adminKeys.module(ADMIN_ACCOUNTS_MODULE)],
-  });
+  const admins = useMemo(() => directory.items.flatMap((dto) => toAdminAccountData(dto) ?? []), [directory.items]);
 
-  const filters: { key: 'ALL' | AdminRoleType; label: string }[] = [
-    { key: 'ALL', label: `All (${directory.firstPage?.summary.total ?? adminList.length})` },
-    { key: 'SA', label: 'Super Admin' },
-    { key: 'TA', label: 'Tohfa Admin' },
-    { key: 'SW', label: 'Sub Warehouse' },
-    { key: 'FA', label: 'Field / Finance' },
-  ];
+  // BR-114: the real pending count. The page has no total, so a number is drawn only for a complete list.
+  const requestsAllowed = promotionActions(can).view && onViewRequests !== undefined;
+  const pending = useCursorList(
+    [...adminKeys.module(ADMIN_ACCOUNTS_MODULE), 'promotions', 'pending', 'badge'],
+    (cursor, signal) => listPromotionRequests({ status: 'PENDING', cursor }, signal),
+    identity,
+    { enabled: requestsAllowed },
+  );
+  const pendingBadge = pending.isLoading || pending.error ? null : pendingRequestsBadge(pending.items.length, pending.hasMore);
 
-  const filteredAdmins = adminList.filter((item) => {
-    const matchesFilter = selectedFilter === 'ALL' || item.role === selectedFilter;
-    const matchesQuery =
-      item.fullName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      item.mobile.includes(searchQuery) ||
-      (item.warehouse && item.warehouse.toLowerCase().includes(searchQuery.toLowerCase()));
-    return matchesFilter && matchesQuery;
-  });
+  const chips = roleFilterOptions(roles);
+  const total = directory.firstPage?.summary.total;
 
-  const getRoleBadgeStyle = (role: AdminRoleType) => {
-    switch (role) {
-      case 'SA':
-        return { bg: '#FDEEE9', text: '#943818', label: 'Super Admin' };
-      case 'TA':
-        return { bg: '#FFF1EB', text: '#F0562A', label: 'TOHFA Admin' };
-      case 'SW':
-        return { bg: '#FEF3C7', text: '#B45309', label: 'Sub Warehouse' };
-      case 'FA':
-        return { bg: '#EBF3FA', text: '#1D6399', label: 'Field Admin' };
-      case 'MW':
-        return { bg: '#DCFCE7', text: '#15803D', label: 'Main Warehouse' };
+  const showCreate = canCreateAnyAdmin(can) && onCreateNew !== undefined;
+  const showMatrix = can(ADMIN_ACCOUNT_CODES.roleView) && onViewPermissionsMatrix !== undefined;
+  const showLogs = can(ADMIN_ACCOUNT_CODES.auditView) && onViewActivityLogs !== undefined;
+
+  const openRowMenu = (admin: AdminAccountData) => {
+    const actions = accountActions({ can, me, roles, target: admin });
+    const buttons: AlertButton[] = [];
+    if (actions.view && onViewAdminDetail) buttons.push({ text: t('adminAccounts.action.viewProfile'), onPress: () => onViewAdminDetail(admin) });
+    if (actions.edit && onEditAdmin) buttons.push({ text: t('adminAccounts.action.editZones'), onPress: () => onEditAdmin(admin) });
+    if (actions.disable && admin.id !== undefined) {
+      const id = admin.id;
+      buttons.push({
+        text: t('adminAccounts.action.disable'),
+        style: 'destructive',
+        onPress: () => setDisableTarget({ id, fullName: admin.fullName }),
+      });
     }
-  };
-
-  const handleAdminAction = (admin: AdminAccountData) => {
+    buttons.push({ text: t('adminAccounts.action.cancel'), style: 'cancel' });
     Alert.alert(
       admin.fullName,
-      `Role: ${admin.role} · ${admin.warehouse ?? ADMIN_NO_VALUE}\nStatus: ${admin.status}`,
-      [
-        {
-          text: 'View Profile',
-          onPress: () => onViewAdminDetail?.(admin),
-        },
-        {
-          text: 'Edit Account',
-          onPress: () => onEditAdmin?.(admin),
-        },
-        {
-          text: 'Reset Password',
-          onPress: () => {
-            const tempPass = 'Tohfa@' + Math.floor(1000 + Math.random() * 9000);
-            Alert.alert(
-              'Temporary Password Generated',
-              `New temporary password for ${admin.fullName}:\n\n${tempPass}\n\nSMS notification dispatched to +91 ${admin.mobile}.`
-            );
-          },
-        },
-        // There is no route to re-enable an admin account (BR-110), so a disabled one offers no action.
-        ...(admin.status === 'DISABLED' || admin.id === undefined
-          ? []
-          : [
-              {
-                text: 'Deactivate Account',
-                style: 'destructive' as const,
-                onPress: () => {
-                  disableMutation.mutate(admin, {
-                    onSuccess: () => Alert.alert('Status Updated', `${admin.fullName}'s account is now DISABLED.`),
-                    onError: (error) => Alert.alert(t('async.error.title'), t(adminErrorKey(error))),
-                  });
-                },
-              },
-            ]),
-        { text: 'Cancel', style: 'cancel' },
-      ]
+      t('adminAccounts.row.actions.message', {
+        role: roleNamesOf(admin.roleCodes ?? [], roles),
+        status: t(statusLabelKey(admin.status ?? 'ACTIVE')),
+      }),
+      buttons,
     );
   };
+
+  if (!directoryAllowed) {
+    return (
+      <SafeAreaView style={styles.safeArea}>
+        <ScreenStatusBar barStyle="dark-content" backgroundColor={ADMIN_PALETTE.pageBg} />
+        <View style={styles.header}>
+          <BackButton onBack={onBack} />
+        </View>
+        <AdminEmptyState
+          variant="screen"
+          title={t('adminAccounts.directory.unavailable.title')}
+          subtitle={t('adminAccounts.directory.unavailable.message')}
+        />
+      </SafeAreaView>
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScreenStatusBar barStyle="dark-content" backgroundColor={ADMIN_PALETTE.pageBg} />
 
-      {/* Header */}
       <View style={styles.header}>
-        <TouchableOpacity
-          style={styles.backButton}
-          onPress={onBack}
-          activeOpacity={0.7}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
-        >
-          <AdminBackChevronIcon />
-        </TouchableOpacity>
-
-        <TouchableOpacity
-          style={styles.createBtn}
-          onPress={onCreateNew}
-          activeOpacity={0.85}
-        >
-          <PlusIcon />
-          <Text style={styles.createBtnText}>Create Admin</Text>
-        </TouchableOpacity>
+        <BackButton onBack={onBack} />
+        {showCreate ? (
+          <TouchableOpacity style={styles.createBtn} onPress={onCreateNew} activeOpacity={0.85} accessibilityRole="button">
+            <PlusIcon />
+            <Text style={styles.createBtnText}>{t('adminAccounts.directory.create')}</Text>
+          </TouchableOpacity>
+        ) : null}
       </View>
 
-      {/* Title Block */}
       <View style={styles.titleBlock}>
-        <Text style={styles.screenTitle}>Manage Admin Accounts</Text>
-        <Text style={styles.screenSubtitle}>
-          Directory of all platform administrators, regional warehouse staff & field agents
+        <Text style={styles.screenTitle} accessibilityRole="header">
+          {t('adminAccounts.directory.title')}
         </Text>
+        <Text style={styles.screenSubtitle}>{t('adminAccounts.directory.subtitle')}</Text>
       </View>
 
-      {/* Quick Governance Links */}
-      <View style={styles.govRow}>
-        {onViewPermissionsMatrix && (
-          <TouchableOpacity
-            style={styles.govCard}
-            onPress={onViewPermissionsMatrix}
-            activeOpacity={0.75}
-          >
-            <Text style={styles.govCardTitle}>Role Permissions</Text>
-            <Text style={styles.govCardSub}>Compare matrix →</Text>
-          </TouchableOpacity>
-        )}
+      {showMatrix || showLogs ? (
+        <View style={styles.govRow}>
+          {showMatrix ? (
+            <TouchableOpacity style={styles.govCard} onPress={onViewPermissionsMatrix} activeOpacity={0.75} accessibilityRole="button">
+              <Text style={styles.govCardTitle}>{t('adminAccounts.directory.gov.matrix.title')}</Text>
+              <Text style={styles.govCardSub}>{t('adminAccounts.directory.gov.matrix.subtitle')}</Text>
+            </TouchableOpacity>
+          ) : null}
+          {showLogs ? (
+            <TouchableOpacity style={styles.govCard} onPress={onViewActivityLogs} activeOpacity={0.75} accessibilityRole="button">
+              <Text style={styles.govCardTitle}>{t('adminAccounts.directory.gov.logs.title')}</Text>
+              <Text style={styles.govCardSub}>{t('adminAccounts.directory.gov.logs.subtitle')}</Text>
+            </TouchableOpacity>
+          ) : null}
+        </View>
+      ) : null}
 
-        {onViewActivityLogs && (
-          <TouchableOpacity
-            style={styles.govCard}
-            onPress={onViewActivityLogs}
-            activeOpacity={0.75}
-          >
-            <Text style={styles.govCardTitle}>Security Logs</Text>
-            <Text style={styles.govCardSub}>Audit trail →</Text>
-          </TouchableOpacity>
-        )}
-      </View>
-
-      {/* Requests Banner (if applicable) */}
-      {onViewRequests && (
-        <TouchableOpacity
-          style={styles.requestsBanner}
-          onPress={onViewRequests}
-          activeOpacity={0.8}
-        >
-          <View style={styles.requestsBadge}>
-            <Text style={styles.requestsBadgeText}>2</Text>
+      {requestsAllowed ? (
+        <TouchableOpacity style={styles.requestsBanner} onPress={onViewRequests} activeOpacity={0.8} accessibilityRole="button">
+          {pendingBadge !== null ? (
+            <View style={styles.requestsBadge}>
+              <Text style={styles.requestsBadgeText}>{pendingBadge}</Text>
+            </View>
+          ) : null}
+          <View style={styles.flex}>
+            <Text style={styles.requestsTitle}>{t('adminAccounts.directory.requests.title')}</Text>
+            <Text style={styles.requestsSubtitle}>{t('adminAccounts.directory.requests.subtitle')}</Text>
           </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.requestsTitle}>Pending Admin Account Requests</Text>
-            <Text style={styles.requestsSubtitle}>2 Sub Warehouse Admin creations awaiting review</Text>
-          </View>
-          <Text style={styles.requestsArrow}>→</Text>
         </TouchableOpacity>
-      )}
+      ) : null}
 
-      {/* Search Bar */}
       <View style={styles.searchBar}>
         <SearchIcon />
         <TextInput
           style={styles.searchInput}
-          value={searchQuery}
-          onChangeText={setSearchQuery}
-          placeholder="Search by admin name, phone, or warehouse..."
-          placeholderTextColor={ADMIN_PALETTE.textMuted}
+          value={search}
+          onChangeText={setSearch}
+          placeholder={t('adminAccounts.directory.search.placeholder')}
+          placeholderTextColor={adminColors.placeholder}
         />
       </View>
 
-      {/* Filter Tabs */}
-      <View style={styles.filtersWrapper}>
-        <FlatList
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          data={filters}
-          keyExtractor={(item) => item.key}
-          contentContainerStyle={styles.filtersList}
-          renderItem={({ item }) => {
-            const isSelected = selectedFilter === item.key;
-            return (
-              <TouchableOpacity
-                style={[
-                  styles.filterPill,
-                  isSelected && styles.filterPillActive,
-                ]}
-                onPress={() => setSelectedFilter(item.key)}
-                activeOpacity={0.7}
-              >
-                <Text
-                  style={[
-                    styles.filterPillText,
-                    isSelected && styles.filterPillTextActive,
-                  ]}
+      {chips.length > 0 ? (
+        <View style={styles.filtersWrapper}>
+          <FlatList
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            data={[{ code: undefined as string | undefined, label: '' }, ...chips]}
+            keyExtractor={(item) => item.code ?? 'ALL'}
+            contentContainerStyle={styles.filtersList}
+            renderItem={({ item }) => {
+              const selected = roleFilter === item.code;
+              const label =
+                item.code === undefined
+                  ? total === undefined || roleFilter !== undefined || q !== ''
+                    ? t('adminAccounts.directory.filter.all')
+                    : t('adminAccounts.directory.filter.allCount', { count: total })
+                  : item.label;
+              return (
+                <TouchableOpacity
+                  style={[styles.filterPill, selected && styles.filterPillActive]}
+                  onPress={() => setRoleFilter(item.code)}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
                 >
-                  {item.label}
-                </Text>
-              </TouchableOpacity>
-            );
-          }}
-        />
-      </View>
+                  <Text style={[styles.filterPillText, selected && styles.filterPillTextActive]}>{label}</Text>
+                </TouchableOpacity>
+              );
+            }}
+          />
+        </View>
+      ) : null}
 
-      {/* Admin List */}
       <FlatList
-        data={filteredAdmins}
-        keyExtractor={(item) => item.id ?? item.mobile}
+        data={admins}
+        keyExtractor={(item) => item.id ?? item.fullName}
         contentContainerStyle={styles.adminListContent}
         showsVerticalScrollIndicator={false}
         onEndReached={directory.loadMore}
@@ -336,81 +291,37 @@ export function ManageAdminsScreen({
         refreshing={directory.isRefreshing}
         onRefresh={directory.refresh}
         renderItem={({ item }) => {
-          const roleMeta = getRoleBadgeStyle(item.role);
-
+          const status = item.status ?? 'ACTIVE';
           return (
-            <TouchableOpacity
-              style={styles.adminCard}
-              onPress={() => onViewAdminDetail?.(item)}
-              activeOpacity={0.8}
-            >
+            <TouchableOpacity style={styles.adminCard} onPress={() => onViewAdminDetail?.(item)} activeOpacity={0.8}>
               <View style={styles.adminCardHeader}>
-                <View style={{ flex: 1 }}>
-                  <View style={styles.nameRow}>
-                    <Text style={styles.adminName}>{item.fullName}</Text>
-                    <View style={[styles.roleBadge, { backgroundColor: roleMeta.bg }]}>
-                      <Text style={[styles.roleBadgeText, { color: roleMeta.text }]}>
-                        {item.role} · {roleMeta.label}
-                      </Text>
-                    </View>
+                <View style={styles.flex}>
+                  <Text style={styles.adminName}>{item.fullName}</Text>
+                  <View style={styles.roleBadge}>
+                    <Text style={styles.roleBadgeText}>{roleNamesOf(item.roleCodes ?? [], roles)}</Text>
                   </View>
-
-                  <Text style={styles.adminWarehouse}>
-                    {item.warehouse ?? ADMIN_NO_VALUE}
-                  </Text>
+                  {item.warehouse !== undefined ? (
+                    <Text style={styles.adminMeta}>{t('adminAccounts.directory.zones', { zones: item.warehouse })}</Text>
+                  ) : null}
                 </View>
-
                 <TouchableOpacity
                   style={styles.moreBtn}
-                  onPress={() => handleAdminAction(item)}
+                  onPress={() => openRowMenu(item)}
                   activeOpacity={0.6}
+                  accessibilityRole="button"
+                  accessibilityLabel={item.fullName}
                 >
                   <MoreDotsIcon />
                 </TouchableOpacity>
               </View>
 
               <View style={styles.adminCardFooter}>
-                <Text style={styles.adminPhone}>
-                  {item.mobile === ADMIN_NO_VALUE ? ADMIN_NO_VALUE : `+91 ${item.mobile}`}
-                </Text>
-
-                <View style={styles.statusRow}>
-                  <View
-                    style={[
-                      styles.statusPill,
-                      item.status === 'ACTIVE'
-                        ? styles.statusActive
-                        : item.status === 'PENDING'
-                        ? styles.statusPending
-                        : styles.statusDisabled,
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.statusText,
-                        item.status === 'ACTIVE'
-                          ? styles.statusTextActive
-                          : item.status === 'PENDING'
-                          ? styles.statusTextPending
-                          : styles.statusTextDisabled,
-                      ]}
-                    >
-                      {item.status === 'ACTIVE'
-                        ? 'Active'
-                        : item.status === 'PENDING'
-                        ? 'Pending Setup'
-                        : 'Suspended'}
-                    </Text>
-                  </View>
-
-                  <TouchableOpacity
-                    style={styles.editCardBtn}
-                    onPress={() => onViewAdminDetail?.(item)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.editCardBtnText}>View</Text>
-                  </TouchableOpacity>
+                <View style={[styles.statusPill, statusStyles[status].pill]}>
+                  <Text style={[styles.statusText, statusStyles[status].text]}>{t(statusLabelKey(status))}</Text>
                 </View>
+                <TouchableOpacity style={styles.viewBtn} onPress={() => onViewAdminDetail?.(item)} activeOpacity={0.7}>
+                  <Text style={styles.viewBtnText}>{t('adminAccounts.directory.view')}</Text>
+                </TouchableOpacity>
               </View>
             </TouchableOpacity>
           );
@@ -421,314 +332,178 @@ export function ManageAdminsScreen({
           ) : directory.error !== null && directory.error !== undefined ? (
             <AdminErrorState error={directory.error} onRetry={directory.refresh} />
           ) : (
-            <AdminEmptyState variant="screen" title={t('manageAdmins.empty.title')} subtitle={t('manageAdmins.empty.message')} />
+            <AdminEmptyState
+              variant="screen"
+              title={t('adminAccounts.directory.empty.title')}
+              subtitle={t('adminAccounts.directory.empty.message')}
+            />
           )
         }
       />
+
+      <DisableAccountModal target={disableTarget} onClose={() => setDisableTarget(null)} />
     </SafeAreaView>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
-const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: ADMIN_PALETTE.pageBg,
-  },
+function BackButton({ onBack }: { onBack?: (() => void) | undefined }) {
+  return (
+    <TouchableOpacity
+      style={styles.backButton}
+      onPress={onBack}
+      activeOpacity={0.7}
+      accessibilityRole="button"
+      accessibilityLabel={t('adminAccounts.back')}
+      hitSlop={{ top: adminSpacing.sm, bottom: adminSpacing.sm, left: adminSpacing.sm, right: adminSpacing.sm }}
+    >
+      <AdminBackChevronIcon />
+    </TouchableOpacity>
+  );
+}
 
-  // Header
+// ─── Styles ───────────────────────────────────────────────────────────────────
+const ICON_BUTTON = adminSpacing.xl + adminSpacing.md;
+
+const styles = StyleSheet.create({
+  safeArea: { flex: 1, backgroundColor: adminColors.canvas },
+  flex: { flex: 1 },
   header: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    marginBottom: 12,
+    paddingHorizontal: adminSpacing.md,
+    paddingTop: adminSpacing.md,
+    marginBottom: adminSpacing.md,
   },
   backButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
-    backgroundColor: ADMIN_PALETTE.cardBg,
+    width: ICON_BUTTON,
+    height: ICON_BUTTON,
+    borderRadius: adminRadius.sm,
+    backgroundColor: adminColors.card,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
+    borderColor: adminColors.border,
   },
   createBtn: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: ADMIN_PALETTE.primaryOrange,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 12,
-    gap: 6,
-    shadowColor: ADMIN_PALETTE.primaryOrange,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 2,
+    backgroundColor: adminColors.brand,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    borderRadius: adminRadius.md,
+    gap: adminSpacing.xs,
+    ...adminShadow.sm,
   },
-  createBtnText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-
-  // Title Block
-  titleBlock: {
-    paddingHorizontal: 16,
-    marginBottom: 14,
-  },
-  screenTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: ADMIN_PALETTE.textHeading,
-    letterSpacing: -0.3,
-    marginBottom: 4,
-  },
-  screenSubtitle: {
-    fontSize: 13,
-    color: ADMIN_PALETTE.textSecondary,
-    lineHeight: 18,
-  },
-
-  // Quick Governance
-  govRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 16,
-    gap: 10,
-    marginBottom: 12,
-  },
+  createBtnText: { ...adminType.rowTitle, color: adminColors.onBrand },
+  titleBlock: { paddingHorizontal: adminSpacing.md, marginBottom: adminSpacing.md },
+  screenTitle: { ...adminType.title, color: adminColors.brandDeep, marginBottom: adminSpacing.xs },
+  screenSubtitle: { ...adminType.body, color: adminColors.muted },
+  govRow: { flexDirection: 'row', paddingHorizontal: adminSpacing.md, gap: adminSpacing.sm, marginBottom: adminSpacing.md },
   govCard: {
     flex: 1,
-    backgroundColor: ADMIN_PALETTE.cardBg,
-    borderRadius: 14,
-    padding: 12,
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.lg,
+    padding: adminSpacing.md,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.03,
-    shadowRadius: 2,
-    elevation: 1,
+    borderColor: adminColors.border,
   },
-  govCardTitle: {
-    fontSize: 12.5,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.textPrimary,
-    marginBottom: 2,
-  },
-  govCardSub: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.primaryOrange,
-  },
-
-  // Requests Banner
+  govCardTitle: { ...adminType.rowTitle, color: adminColors.ink },
+  govCardSub: { ...adminType.caption, color: adminColors.brand },
   requestsBanner: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: ADMIN_PALETTE.primaryOrangeLight,
+    backgroundColor: adminColors.brandTint,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.primaryOrangeBorder,
-    borderRadius: 14,
-    marginHorizontal: 16,
-    padding: 12,
-    marginBottom: 14,
+    borderColor: adminColors.brandSoft.border,
+    borderRadius: adminRadius.lg,
+    marginHorizontal: adminSpacing.md,
+    padding: adminSpacing.md,
+    marginBottom: adminSpacing.md,
+    gap: adminSpacing.sm,
   },
   requestsBadge: {
-    width: 22,
-    height: 22,
-    borderRadius: 11,
-    backgroundColor: ADMIN_PALETTE.primaryOrange,
+    minWidth: adminSpacing.lg,
+    height: adminSpacing.lg,
+    paddingHorizontal: adminSpacing.xs,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminColors.brand,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 10,
   },
-  requestsBadgeText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  requestsTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.textHeading,
-    marginBottom: 2,
-  },
-  requestsSubtitle: {
-    fontSize: 11.5,
-    color: ADMIN_PALETTE.textSecondary,
-  },
-  requestsArrow: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.primaryOrange,
-    marginLeft: 6,
-  },
-
-  // Search Bar
+  requestsBadgeText: { ...adminType.caption, color: adminColors.onBrand },
+  requestsTitle: { ...adminType.rowTitle, color: adminColors.brandDeep },
+  requestsSubtitle: { ...adminType.rowMeta, color: adminColors.muted },
   searchBar: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: ADMIN_PALETTE.cardBg,
-    borderRadius: 14,
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
-    marginHorizontal: 16,
-    paddingHorizontal: 12,
-    height: 44,
-    marginBottom: 12,
+    borderColor: adminColors.border,
+    marginHorizontal: adminSpacing.md,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    marginBottom: adminSpacing.md,
+    gap: adminSpacing.sm,
   },
-  searchInput: {
-    flex: 1,
-    fontSize: 13,
-    color: ADMIN_PALETTE.textPrimary,
-    marginLeft: 8,
-    paddingVertical: 0,
-  },
-
-  // Filters
-  filtersWrapper: {
-    marginBottom: 12,
-  },
-  filtersList: {
-    paddingHorizontal: 16,
-    gap: 8,
-  },
+  searchInput: { ...adminType.body, flex: 1, color: adminColors.ink, paddingVertical: 0 },
+  filtersWrapper: { marginBottom: adminSpacing.md },
+  filtersList: { paddingHorizontal: adminSpacing.md, gap: adminSpacing.sm },
   filterPill: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 10,
-    backgroundColor: ADMIN_PALETTE.cardBg,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminColors.card,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
+    borderColor: adminColors.border,
   },
-  filterPillActive: {
-    backgroundColor: ADMIN_PALETTE.primaryOrange,
-    borderColor: ADMIN_PALETTE.primaryOrange,
-  },
-  filterPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: ADMIN_PALETTE.textSecondary,
-  },
-  filterPillTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-
-  // Admin List
-  adminListContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 110,
-    gap: 12,
-  },
+  filterPillActive: { backgroundColor: adminColors.brand, borderColor: adminColors.brand },
+  filterPillText: { ...adminType.caption, color: adminColors.muted },
+  filterPillTextActive: { color: adminColors.onBrand },
+  adminListContent: { paddingHorizontal: adminSpacing.md, paddingBottom: adminSpacing.xxxl, gap: adminSpacing.md },
   adminCard: {
-    backgroundColor: ADMIN_PALETTE.cardBg,
-    borderRadius: 16,
-    padding: 14,
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.lg,
+    padding: adminSpacing.md,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 3,
-    elevation: 1,
+    borderColor: adminColors.border,
   },
-  adminCardHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  nameRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    flexWrap: 'wrap',
-    gap: 8,
-    marginBottom: 4,
-  },
-  adminName: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.textPrimary,
-  },
+  adminCardHeader: { flexDirection: 'row', alignItems: 'flex-start', marginBottom: adminSpacing.sm, gap: adminSpacing.sm },
+  adminName: { ...adminType.rowTitle, color: adminColors.ink, marginBottom: adminSpacing.xs },
   roleBadge: {
-    paddingHorizontal: 8,
-    paddingVertical: 2.5,
-    borderRadius: 8,
+    alignSelf: 'flex-start',
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs / 2,
+    borderRadius: adminRadius.full,
+    backgroundColor: adminColors.brandTint,
   },
-  roleBadgeText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  adminWarehouse: {
-    fontSize: 12,
-    color: ADMIN_PALETTE.textSecondary,
-  },
-  moreBtn: {
-    padding: 4,
-  },
+  roleBadgeText: { ...adminType.caption, color: adminColors.brandDeep },
+  adminMeta: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xs },
+  moreBtn: { padding: adminSpacing.xs },
   adminCardFooter: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingTop: 8,
+    paddingTop: adminSpacing.sm,
     borderTopWidth: 1,
-    borderTopColor: ADMIN_PALETTE.pageBg,
+    borderTopColor: adminColors.canvas,
   },
-  adminPhone: {
-    fontSize: 12.5,
-    fontWeight: '600',
-    color: ADMIN_PALETTE.textMuted,
-  },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  statusPill: {
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
-  },
-  statusActive: {
-    backgroundColor: ADMIN_PALETTE.successBg,
-  },
-  statusPending: {
-    backgroundColor: '#FEF3C7',
-  },
-  statusDisabled: {
-    backgroundColor: ADMIN_PALETTE.dangerBg,
-  },
-  statusText: {
-    fontSize: 10.5,
-    fontWeight: '700',
-  },
-  statusTextActive: {
-    color: ADMIN_PALETTE.successText,
-  },
-  statusTextPending: {
-    color: '#B45309',
-  },
-  statusTextDisabled: {
-    color: ADMIN_PALETTE.dangerText,
-  },
-  editCardBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 8,
-    backgroundColor: ADMIN_PALETTE.pageBg,
+  statusPill: { paddingHorizontal: adminSpacing.sm, paddingVertical: adminSpacing.xs / 2, borderRadius: adminRadius.full },
+  statusText: { ...adminType.caption },
+  viewBtn: {
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.sm,
+    backgroundColor: adminColors.canvas,
     borderWidth: 1,
-    borderColor: ADMIN_PALETTE.borderSoft,
+    borderColor: adminColors.border,
   },
-  editCardBtnText: {
-    fontSize: 11.5,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.textPrimary,
-  },
-
-  // Empty
+  viewBtnText: { ...adminType.caption, color: adminColors.ink },
 });
+
+const statusStyles = {
+  ACTIVE: StyleSheet.create({ pill: { backgroundColor: adminColors.success.bg }, text: { color: adminColors.success.text } }),
+  PENDING: StyleSheet.create({ pill: { backgroundColor: adminColors.warning.bg }, text: { color: adminColors.warning.text } }),
+  DISABLED: StyleSheet.create({ pill: { backgroundColor: adminColors.danger.bg }, text: { color: adminColors.danger.text } }),
+} as const;

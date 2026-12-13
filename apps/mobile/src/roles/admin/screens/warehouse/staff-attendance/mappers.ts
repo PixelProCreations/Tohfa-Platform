@@ -35,6 +35,7 @@ import {
 import { t, type TranslationKey } from '../../../i18n';
 import type { AdminTone } from '../../../theme';
 import { formatAdminDate, formatAdminDay } from '../../../utils/datetime';
+import { canOpenAdminDirectory } from '../../dashboard/admin-accounts/adminAccountsModel';
 import type {
   AttendanceChange,
   AttendanceFilter,
@@ -47,6 +48,7 @@ import type {
   StaffRoute,
   WarehouseScope,
 } from './types';
+import { matchesDashboardFilter } from './attendanceDashboard';
 
 /** docs/rbac.json codes the staff & attendance screens check. */
 export const STAFF_CODES = {
@@ -78,7 +80,7 @@ export const STAFF_NONE_KEY: TranslationKey = 'staff.common.none';
 
 // ─── Permission gating (display only; the server enforces every action) ──────
 
-type SingleCodeRoute = Exclude<StaffRoute, 'CreateStaffAccount'>;
+type SingleCodeRoute = Exclude<StaffRoute, 'CreateStaffAccount' | 'AdminAccount'>;
 
 const ROUTE_CODE: Record<SingleCodeRoute, string> = {
   Staff: STAFF_CODES.listView,
@@ -105,6 +107,8 @@ export function canOpenCreateStaffAccount(can: PermissionCheck): boolean {
 
 export function canOpenStaffRoute(route: StaffRoute, can: PermissionCheck): boolean {
   if (route === 'CreateStaffAccount') return canOpenCreateStaffAccount(can);
+  // GET /admin/accounts/{id}: admin.staff.list_view | role.definition.view.
+  if (route === 'AdminAccount') return canOpenAdminDirectory(can);
   return can(ROUTE_CODE[route]);
 }
 
@@ -351,13 +355,6 @@ export function attendanceFilterLabel(filter: AttendanceFilter): string {
   return t(FILTER_LABEL[filter]);
 }
 
-const FILTER_STATUS: Record<Exclude<AttendanceFilter, 'All'>, AttendanceStatusCode | null> = {
-  Present: 'PRESENT',
-  Absent: 'ABSENT',
-  'On Leave': 'LEAVE',
-  'Not Marked': null,
-};
-
 // ─── Mapping ─────────────────────────────────────────────────────────────────
 
 export type WarehouseNameOf = (warehouseId: string) => string;
@@ -423,7 +420,7 @@ export function toRollCallRows(dto: RollCallDto, nameOf: WarehouseNameOf, now: D
 export function filterRollCall(rows: readonly RollCallRow[], filter: AttendanceFilter, query: string): RollCallRow[] {
   const q = query.trim().toLowerCase();
   return rows.filter((row) => {
-    if (filter !== 'All' && row.status !== FILTER_STATUS[filter]) return false;
+    if (!matchesDashboardFilter(filter, row.status)) return false;
     if (q === '') return true;
     return (
       row.name.toLowerCase().includes(q) || row.staffCode.toLowerCase().includes(q) || row.designation.toLowerCase().includes(q)

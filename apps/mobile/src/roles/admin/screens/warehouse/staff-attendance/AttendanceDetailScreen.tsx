@@ -16,7 +16,7 @@
 import React, { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { ATTENDANCE_STATUSES, type AttendanceStatusCode, type MarkAttendanceBody } from '../../../api/attendance';
+import { type AttendanceStatusCode, type MarkAttendanceBody } from '../../../api/attendance';
 import { adminErrorKey } from '../../../api/errors';
 import { t } from '../../../i18n';
 import { adminColors, adminSpacing, adminType } from '../../../theme';
@@ -34,6 +34,7 @@ import {
   istToday,
   markStatusBody,
 } from './mappers';
+import { SELECTABLE_ATTENDANCE_STATUSES, dashboardStatusOf } from './attendanceDashboard';
 import { RingTimeline } from './StaffParts';
 import type { AttendanceRecordRef, WarehouseScreenBaseProps } from './types';
 import { useAttendanceChanges, useAttendanceDay, useMarkAttendanceMutation } from './useStaffData';
@@ -74,6 +75,8 @@ export function AttendanceDetailScreen({ scope, can, onBack, record, onOpenCorre
   const name = row?.staffName ?? record.name ?? '';
   const designation = row?.designation ?? record.designation ?? '';
   const status: AttendanceStatusCode | null = row?.status ?? null;
+  // A stored LEAVE reads as Absent (owner decision), so it is re-markable as Present or Absent.
+  const shownStatus = dashboardStatusOf(status);
   const timeOf = (iso: string | null) => (iso === null ? t('staff.common.none') : formatAdminDate(iso, now));
   const isToday = date === istToday(new Date());
   const markable = canMarkAttendance(can);
@@ -102,7 +105,7 @@ export function AttendanceDetailScreen({ scope, can, onBack, record, onOpenCorre
                 ],
                 [
                   { label: t('staff.field.designation'), value: designation },
-                  { label: t('staff.field.status'), value: attendanceStatusLabel(status) },
+                  { label: t('staff.field.status'), value: attendanceStatusLabel(shownStatus) },
                 ],
               ]}
             />
@@ -123,13 +126,13 @@ export function AttendanceDetailScreen({ scope, can, onBack, record, onOpenCorre
                 <SectionTitle>{status === null ? t('staff.attendanceDetail.mark') : t('staff.attendanceDetail.correct')}</SectionTitle>
                 {mark.error ? <Text style={styles.errorText}>{t(adminErrorKey(mark.error))}</Text> : null}
                 <View style={styles.actions}>
-                  {ATTENDANCE_STATUSES.map((code) => (
+                  {SELECTABLE_ATTENDANCE_STATUSES.map((code) => (
                     <WalletButton
                       key={code}
                       flex
                       label={attendanceStatusLabel(code)}
-                      variant={code === status ? 'primary' : 'outline'}
-                      disabled={mark.isPending || code === status}
+                      variant={code === shownStatus ? 'primary' : 'outline'}
+                      disabled={mark.isPending || code === shownStatus}
                       onPress={() => send(markStatusBody(code, rowRef))}
                     />
                   ))}

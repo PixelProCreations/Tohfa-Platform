@@ -20,6 +20,8 @@ const ITEM_PERMISSION: Readonly<Record<string, string>> = {
   reports: 'report.export.file',
   // Warehouse Management (design M15) lists every warehouse: MAIN all, SUB none.
   warehouse_management: 'warehouse.all.view',
+  // Admin accounts directory: every admin role holds role.definition.view (MAIN and SUB 'view').
+  admin_accounts: 'role.definition.view',
 };
 
 /**
@@ -60,6 +62,7 @@ export const MORE_OPTION_GROUPS: readonly OptionGroup[] = [
       item('reports', 'reports', 'more.item.reports.title', 'more.item.reports.subtitle'),
       item('notifications', 'notifications', 'more.item.notifications.title', 'more.item.notifications.subtitle'),
       item('staff', 'staff', 'more.item.staff.title', 'more.item.staff.subtitle'),
+      item('admin_accounts', 'profile', 'more.item.adminAccounts.title', 'more.item.adminAccounts.subtitle'),
       item('warehouse_management', 'warehouse_management', 'more.item.warehouseManagement.title', 'more.item.warehouseManagement.subtitle'),
       item('warehouse_operations', 'warehouse_operations', 'more.item.warehouseOperations.title', 'more.item.warehouseOperations.subtitle'),
       item('profile', 'profile', 'more.item.profile.title', 'more.item.profile.subtitle'),

@@ -30,7 +30,10 @@ export type UploadPurpose =
   | 'WAREHOUSE_DOCUMENT'
   | 'INPUT_DOCUMENT'
   | 'GROUP_POST_MEDIA'
-  | 'CROP_IMAGE';
+  | 'CROP_IMAGE'
+  /** BR-299: a staff record's photo / documents (admin Create account, no login). */
+  | 'STAFF_PHOTO'
+  | 'STAFF_DOCUMENT';
 
 export interface SignUploadRequest {
   purpose: UploadPurpose;

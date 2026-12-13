@@ -27,6 +27,10 @@ export const UploadPurpose = {
   GROUP_POST_MEDIA: 'GROUP_POST_MEDIA',
   /** BR-263: the one image of a crop type (crop_master.image_key), uploaded by an admin. */
   CROP_IMAGE: 'CROP_IMAGE',
+  /** A warehouse staff member's photo, attached at create or by PATCH (BR-299). Always private. */
+  STAFF_PHOTO: 'STAFF_PHOTO',
+  /** A file for a warehouse staff record (ID, address, bank proof ...), attached at create (BR-299). Always private. */
+  STAFF_DOCUMENT: 'STAFF_DOCUMENT',
 } as const;
 
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
@@ -91,6 +95,8 @@ export const signUploadBody = z.object({
     UploadPurpose.INPUT_DOCUMENT,
     UploadPurpose.GROUP_POST_MEDIA,
     UploadPurpose.CROP_IMAGE,
+    UploadPurpose.STAFF_PHOTO,
+    UploadPurpose.STAFF_DOCUMENT,
   ]),
   contentType: z.enum(ALLOWED_MIME_TYPES, {
     errorMap: () => ({

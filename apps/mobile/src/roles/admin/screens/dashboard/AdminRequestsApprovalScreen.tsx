@@ -1,380 +1,380 @@
+/**
+ * Admin Promotion Requests (BR-114 / BR-117): the PENDING requests to move an
+ * admin to a higher role, from GET /admin/promotions.
+ *
+ * Three separate codes: admin.promotion.view lists (SA, TA), .approve and
+ * .reject decide (SA only). Each button is drawn only for its holder and the
+ * server checks again. Approval changes a role binding; it never creates an
+ * account or a credential, so nothing here shows or generates a password. The
+ * server revokes the target's sessions on approval (BR-114 rule 5), and the
+ * success message says so.
+ */
 import React, { useState } from 'react';
-import {
-  Alert,
-  FlatList,
-  StyleSheet,
-  Text,
-  TouchableOpacity,
-  View,
-} from 'react-native';
+import { Alert, FlatList, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
-import Svg, { Path } from 'react-native-svg';
-import {
-  ADMIN_PALETTE,
-  AdminBackChevronIcon,
-} from './CreateAdminAccountScreen';
+import { ADMIN_PALETTE, AdminBackChevronIcon } from './CreateAdminAccountScreen';
 import { t } from '../../i18n';
-import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
-
-// ─── SVG Icons ────────────────────────────────────────────────────────────────
-function CheckIcon({ color = '#FFFFFF', size = 16 }: { color?: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M20 6L9 17l-5-5" stroke={color} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function CrossIcon({ color = ADMIN_PALETTE.dangerText, size = 16 }: { color?: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M18 6L6 18M6 6l12 12" stroke={color} strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function WarehouseIcon({ color = ADMIN_PALETTE.textSecondary, size = 16 }: { color?: string; size?: number }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path
-        d="M3 21h18M3 10h18M5 10v11M9 10v11M15 10v11M19 10v11M12 3l9 7H3l9-7z"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-export interface AdminAccountRequest {
-  id: string;
-  candidateName: string;
-  mobile: string;
-  requestedRole: 'SW' | 'FA';
-  requestedWarehouse: string;
-  submittedBy: string;
-  submittedAt: string;
-  reason: string;
-}
-
-const MOCK_REQUESTS: AdminAccountRequest[] = [
-  {
-    id: 'req-101',
-    candidateName: 'Dhanalakshmi V',
-    mobile: '9443219088',
-    requestedRole: 'SW',
-    requestedWarehouse: 'Kotagiri Sub-Warehouse (SW)',
-    submittedBy: 'Anitha Raghavan (TOHFA Admin)',
-    submittedAt: 'Today, 09:30 AM',
-    reason: 'New warehouse opening for high-volume cabbage and carrot harvest cycle in Kotagiri zone.',
-  },
-  {
-    id: 'req-102',
-    candidateName: 'Ravi Chandran',
-    mobile: '9842109844',
-    requestedRole: 'SW',
-    requestedWarehouse: 'Coonoor Sub-Warehouse (SW)',
-    submittedBy: 'Suresh Mani (TOHFA Admin)',
-    submittedAt: 'Yesterday, 04:15 PM',
-    reason: 'Backfill replacement for warehouse dispatch assistant supervisor.',
-  },
-];
+import type { Can } from '../../permissions/can';
+import { adminColors, adminRadius, adminSpacing, adminType, ADMIN_BUTTON_HEIGHT } from '../../theme';
+import { formatAdminDate } from '../../utils/datetime';
+import { useAdminMutation, useAdminQuery, useCursorList } from '../../api/hooks';
+import { adminKeys, ADMIN_ACCOUNTS_MODULE } from '../../api/queryKeys';
+import { getAdminAccount } from '../../api/adminAccounts';
+import {
+  approvePromotionRequest,
+  listPromotionRequests,
+  rejectPromotionRequest,
+  type PromotionRequestDto,
+} from '../../api/promotions';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState, AdminStateButton } from '../warehouse/shared/AsyncStates';
+import { useRoleDefinitions } from '../warehouse/staff-attendance/useStaffData';
+import type { RoleDefinitionLike } from './admin-accounts/adminAccountsModel';
+import {
+  DECISION_NOTE_MAX,
+  decisionErrorKey,
+  matrixGate,
+  normalizeDecisionNote,
+  promotionCardModel,
+  requestDecisionButtons,
+  requestsGate,
+  targetLookupEnabled,
+} from './admin-accounts/governanceModel';
 
 export interface AdminRequestsApprovalScreenProps {
+  can: Can;
   onBack?: (() => void) | undefined;
   onRequestHandled?: (() => void) | undefined;
 }
 
-export function AdminRequestsApprovalScreen({
-  onBack,
-  onRequestHandled,
-}: AdminRequestsApprovalScreenProps) {
-  const [requests, setRequests] = useState<AdminAccountRequest[]>(MOCK_REQUESTS);
+/** The pending list. Under the admin-accounts module so an account write refetches it too. */
+const PENDING_KEY = adminKeys.scoped(ADMIN_ACCOUNTS_MODULE, undefined, { resource: 'promotions', status: 'PENDING' });
+const PAGE_LIMIT = 100;
+/** The Super Admin approvals inbox lists PENDING promotions too (ApprovalsInboxScreen). */
+const SA_APPROVALS_MODULE = 'saApprovals';
+const DECISION_INVALIDATES = [PENDING_KEY, adminKeys.module(ADMIN_ACCOUNTS_MODULE), adminKeys.module(SA_APPROVALS_MODULE)] as const;
 
-  const handleApprove = (req: AdminAccountRequest) => {
-    const tempPass = 'Tohfa@' + Math.floor(1000 + Math.random() * 9000);
-    Alert.alert(
-      'Account Request Approved',
-      `Admin account for ${req.candidateName} (${req.requestedWarehouse}) has been created.\n\nTemporary Password: ${tempPass}\n\nSMS credentials sent to +91 ${req.mobile}.`,
-      [
-        {
-          text: 'OK',
-          onPress: () => {
-            setRequests((prev) => prev.filter((r) => r.id !== req.id));
-            onRequestHandled?.();
-          },
-        },
-      ]
-    );
+const identity = (dto: PromotionRequestDto) => dto;
+
+type Decision = 'approve' | 'reject';
+
+interface DecisionVars {
+  id: string;
+  decision: Decision;
+  note: string | undefined;
+}
+
+export function AdminRequestsApprovalScreen({ can, onBack, onRequestHandled }: AdminRequestsApprovalScreenProps) {
+  const gate = requestsGate(can);
+  const buttons = requestDecisionButtons(can);
+  const lookupTargets = targetLookupEnabled(can);
+  // Role names are a nicety: without role.definition.view the codes are shown.
+  const { roles } = useRoleDefinitions(gate.available && matrixGate(can).available);
+  const list = useCursorList(
+    PENDING_KEY,
+    (cursor, signal) => listPromotionRequests({ status: 'PENDING', cursor, limit: PAGE_LIMIT }, signal),
+    identity,
+    { enabled: gate.available },
+  );
+  const decide = useAdminMutation<DecisionVars, PromotionRequestDto>({
+    mutationFn: ({ id, decision, note }) =>
+      decision === 'approve' ? approvePromotionRequest(id, { note }) : rejectPromotionRequest(id, { note }),
+    invalidates: DECISION_INVALIDATES,
+  });
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  const run = async (vars: DecisionVars, name: string, toRole: string) => {
+      setBusyId(vars.id);
+      try {
+        await decide.mutateAsync(vars);
+        if (vars.decision === 'approve') {
+          Alert.alert(t('adminGovernance.requests.approved.title'), t('adminGovernance.requests.approved.message', { name, to: toRole }), [
+            { text: t('adminGovernance.requests.ok') },
+          ]);
+        } else {
+          Alert.alert(t('adminGovernance.requests.rejected.title'), t('adminGovernance.requests.rejected.message'), [
+            { text: t('adminGovernance.requests.ok') },
+          ]);
+        }
+        onRequestHandled?.();
+      } catch (err) {
+        Alert.alert(t('adminGovernance.requests.failed.title'), t(decisionErrorKey(err)), [{ text: t('adminGovernance.requests.ok') }]);
+        // A 409 means the row changed under us; refetch so the card goes away or updates.
+        list.refresh();
+      } finally {
+        setBusyId(null);
+      }
   };
 
-  const handleReject = (req: AdminAccountRequest) => {
-    Alert.alert(
-      'Reject Request',
-      `Are you sure you want to reject the admin creation request for ${req.candidateName}?`,
-      [
-        { text: 'Cancel', style: 'cancel' },
-        {
-          text: 'Reject Request',
-          style: 'destructive',
-          onPress: () => {
-            setRequests((prev) => prev.filter((r) => r.id !== req.id));
-            onRequestHandled?.();
-          },
-        },
-      ]
+  let body: React.ReactNode;
+  if (!gate.available) {
+    body = (
+      <AdminEmptyState
+        variant="screen"
+        iconName="lock"
+        title={t('adminGovernance.requests.unavailable.title')}
+        subtitle={t('adminGovernance.requests.unavailable.message')}
+      />
     );
-  };
+  } else if (list.isLoading) {
+    body = <AdminLoadingState label={t('adminGovernance.requests.loading')} variant="cards" />;
+  } else if (list.error && list.items.length === 0) {
+    body = <AdminErrorState error={list.error} onRetry={list.refresh} title={t('adminGovernance.requests.loadError.title')} />;
+  } else {
+    body = (
+      <FlatList
+        data={list.items}
+        keyExtractor={(item) => item.id}
+        contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
+        refreshing={list.isRefreshing}
+        onRefresh={list.refresh}
+        renderItem={({ item }) => (
+          <PromotionCard
+            dto={item}
+            roles={roles}
+            lookupTarget={lookupTargets}
+            canApprove={buttons.approve}
+            canReject={buttons.reject}
+            busy={busyId !== null}
+            onDecide={run}
+          />
+        )}
+        ListFooterComponent={
+          list.hasMore ? (
+            <View style={styles.footer}>
+              <AdminStateButton label={t('adminGovernance.requests.loadMore')} onPress={list.loadMore} variant="secondary" />
+            </View>
+          ) : undefined
+        }
+        ListEmptyComponent={
+          <AdminEmptyState
+            variant="screen"
+            iconName="inbox"
+            title={t('adminGovernance.requests.empty.title')}
+            subtitle={t('adminGovernance.requests.empty.message')}
+          />
+        }
+      />
+    );
+  }
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <ScreenStatusBar barStyle="dark-content" backgroundColor={ADMIN_PALETTE.pageBg} />
-
-      {/* Header */}
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backButton}
           onPress={onBack}
           activeOpacity={0.7}
-          hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+          accessibilityRole="button"
+          accessibilityLabel={t('adminGovernance.back')}
         >
           <AdminBackChevronIcon />
         </TouchableOpacity>
       </View>
-
-      {/* Title Block */}
       <View style={styles.titleBlock}>
-        <Text style={styles.screenTitle}>Admin Account Requests</Text>
-        <Text style={styles.screenSubtitle}>
-          Sign-off required by Super Admin before regional staff accounts are provisioned
-        </Text>
+        <Text style={styles.screenTitle}>{t('adminGovernance.requests.title')}</Text>
+        <Text style={styles.screenSubtitle}>{t('adminGovernance.requests.subtitle')}</Text>
       </View>
-
-      <FlatList
-        data={requests}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        showsVerticalScrollIndicator={false}
-        renderItem={({ item }) => (
-          <View style={styles.requestCard}>
-            <View style={styles.cardHeader}>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.candidateName}>{item.candidateName}</Text>
-                <Text style={styles.candidateMobile}>+91 {item.mobile}</Text>
-              </View>
-              <View style={styles.roleBadge}>
-                <Text style={styles.roleBadgeText}>
-                  {item.requestedRole === 'SW' ? 'Sub Warehouse Admin' : 'Field Admin'}
-                </Text>
-              </View>
-            </View>
-
-            <View style={styles.metaRow}>
-              <WarehouseIcon />
-              <Text style={styles.metaText}>{item.requestedWarehouse}</Text>
-            </View>
-
-            <View style={styles.reasonCard}>
-              <Text style={styles.reasonLabel}>Request Rationale</Text>
-              <Text style={styles.reasonText}>{item.reason}</Text>
-            </View>
-
-            <View style={styles.submittedByRow}>
-              <Text style={styles.submittedByText}>
-                Requested by <Text style={{ fontWeight: '700', color: ADMIN_PALETTE.textPrimary }}>{item.submittedBy}</Text> · {item.submittedAt}
-              </Text>
-            </View>
-
-            {/* Actions */}
-            <View style={styles.actionRow}>
-              <TouchableOpacity
-                style={styles.rejectBtn}
-                onPress={() => handleReject(item)}
-                activeOpacity={0.8}
-              >
-                <CrossIcon />
-                <Text style={styles.rejectBtnText}>Reject</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.approveBtn}
-                onPress={() => handleApprove(item)}
-                activeOpacity={0.85}
-              >
-                <CheckIcon />
-                <Text style={styles.approveBtnText}>Approve & Create</Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-        ListEmptyComponent={
-          <AdminEmptyState variant="screen" iconName="inbox" title={t('adminRequests.empty.title')} subtitle={t('adminRequests.empty.message')} />
-        }
-      />
+      <View style={styles.body}>{body}</View>
     </SafeAreaView>
   );
 }
 
-// ─── Styles ───────────────────────────────────────────────────────────────────
+interface PromotionCardProps {
+  dto: PromotionRequestDto;
+  roles: readonly RoleDefinitionLike[];
+  lookupTarget: boolean;
+  canApprove: boolean;
+  canReject: boolean;
+  busy: boolean;
+  onDecide: (vars: DecisionVars, name: string, toRole: string) => Promise<void>;
+}
+
+function PromotionCard({ dto, roles, lookupTarget, canApprove, canReject, busy, onDecide }: PromotionCardProps) {
+  const target = useAdminQuery(
+    adminKeys.scoped(ADMIN_ACCOUNTS_MODULE, undefined, { resource: 'detail', id: dto.targetUserId }),
+    (signal) => getAdminAccount(dto.targetUserId, signal),
+    { enabled: lookupTarget },
+  );
+  const card = promotionCardModel(dto, roles, target.data?.fullName);
+  const [note, setNote] = useState('');
+  const [noteError, setNoteError] = useState(false);
+
+  const ask = (decision: Decision) => {
+    const parsed = normalizeDecisionNote(note);
+    if (!parsed.ok) {
+      setNoteError(true);
+      return;
+    }
+    setNoteError(false);
+    const approve = decision === 'approve';
+    Alert.alert(
+      t(approve ? 'adminGovernance.requests.confirmApprove.title' : 'adminGovernance.requests.confirmReject.title'),
+      approve
+        ? t('adminGovernance.requests.confirmApprove.message', { name: card.targetName, from: card.fromRoleLabel, to: card.toRoleLabel })
+        : t('adminGovernance.requests.confirmReject.message', { name: card.targetName, from: card.fromRoleLabel }),
+      [
+        { text: t('adminGovernance.requests.cancel'), style: 'cancel' },
+        {
+          text: t(approve ? 'adminGovernance.requests.approve' : 'adminGovernance.requests.reject'),
+          style: approve ? 'default' : 'destructive',
+          onPress: () => {
+            void onDecide({ id: dto.id, decision, note: parsed.note }, card.targetName, card.toRoleLabel);
+          },
+        },
+      ],
+    );
+  };
+
+  const showActions = canApprove || canReject;
+
+  return (
+    <View style={styles.requestCard}>
+      <Text style={styles.candidateName}>{card.targetName}</Text>
+      <View style={styles.roleBadge}>
+        <Text style={styles.roleBadgeText}>
+          {t('adminGovernance.requests.card.roleChange', { from: card.fromRoleLabel, to: card.toRoleLabel })}
+        </Text>
+      </View>
+
+      <View style={styles.reasonCard}>
+        <Text style={styles.reasonLabel}>{t('adminGovernance.requests.card.reasonLabel')}</Text>
+        <Text style={styles.reasonText}>{card.reason ?? t('adminGovernance.requests.card.noReason')}</Text>
+      </View>
+
+      <Text style={styles.submittedByText}>
+        {t('adminGovernance.requests.card.requested', {
+          who: card.requestedByShort,
+          when: formatAdminDate(card.requestedAt, new Date()),
+        })}
+      </Text>
+
+      {showActions ? (
+        <>
+          <TextInput
+            style={[styles.noteInput, noteError ? styles.noteInputError : null]}
+            value={note}
+            onChangeText={(v) => {
+              setNote(v);
+              if (noteError) setNoteError(false);
+            }}
+            placeholder={t('adminGovernance.requests.note.placeholder', { max: DECISION_NOTE_MAX })}
+            placeholderTextColor={adminColors.placeholder}
+            multiline
+            editable={!busy}
+            accessibilityLabel={t('adminGovernance.requests.note.placeholder', { max: DECISION_NOTE_MAX })}
+          />
+          {noteError ? <Text style={styles.noteErrorText}>{t('adminGovernance.requests.note.tooLong', { max: DECISION_NOTE_MAX })}</Text> : null}
+          <View style={styles.actionRow}>
+            {canReject ? (
+              <TouchableOpacity
+                style={[styles.rejectBtn, busy ? styles.disabled : null]}
+                onPress={() => ask('reject')}
+                disabled={busy}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+              >
+                <Text style={styles.rejectBtnText}>{t('adminGovernance.requests.reject')}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {canApprove ? (
+              <TouchableOpacity
+                style={[styles.approveBtn, busy ? styles.disabled : null]}
+                onPress={() => ask('approve')}
+                disabled={busy}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+              >
+                <Text style={styles.approveBtnText}>{t('adminGovernance.requests.approve')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: ADMIN_PALETTE.pageBg,
-  },
-  header: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    marginBottom: 12,
-  },
+  safeArea: { flex: 1, backgroundColor: ADMIN_PALETTE.pageBg },
+  body: { flex: 1 },
+  header: { paddingHorizontal: adminSpacing.lg, paddingTop: adminSpacing.sm, marginBottom: adminSpacing.sm },
   backButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 10,
+    width: adminSpacing.xxl + adminSpacing.xs,
+    height: adminSpacing.xxl + adminSpacing.xs,
+    borderRadius: adminRadius.sm,
     backgroundColor: ADMIN_PALETTE.cardBg,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
     borderColor: ADMIN_PALETTE.borderSoft,
   },
-  titleBlock: {
-    paddingHorizontal: 16,
-    marginBottom: 16,
-  },
-  screenTitle: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: ADMIN_PALETTE.textHeading,
-    letterSpacing: -0.3,
-    marginBottom: 4,
-  },
-  screenSubtitle: {
-    fontSize: 13,
-    color: ADMIN_PALETTE.textSecondary,
-    lineHeight: 18,
-  },
-  listContent: {
-    paddingHorizontal: 16,
-    paddingBottom: 40,
-    gap: 14,
-  },
+  titleBlock: { paddingHorizontal: adminSpacing.lg, marginBottom: adminSpacing.md },
+  screenTitle: { ...adminType.title, color: ADMIN_PALETTE.textHeading, marginBottom: adminSpacing.xs },
+  screenSubtitle: { ...adminType.body, color: ADMIN_PALETTE.textSecondary },
+  listContent: { paddingHorizontal: adminSpacing.lg, paddingBottom: adminSpacing.xxl, gap: adminSpacing.md },
+  footer: { paddingVertical: adminSpacing.md },
   requestCard: {
     backgroundColor: ADMIN_PALETTE.cardBg,
-    borderRadius: 18,
-    padding: 16,
+    borderRadius: adminRadius.xl,
+    padding: adminSpacing.lg,
     borderWidth: 1,
     borderColor: ADMIN_PALETTE.borderSoft,
-    shadowColor: '#000000',
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
   },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'flex-start',
-    justifyContent: 'space-between',
-    marginBottom: 10,
-  },
-  candidateName: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: ADMIN_PALETTE.textPrimary,
-  },
-  candidateMobile: {
-    fontSize: 12.5,
-    color: ADMIN_PALETTE.textSecondary,
-    marginTop: 1,
-  },
+  candidateName: { ...adminType.rowTitle, color: ADMIN_PALETTE.textPrimary, marginBottom: adminSpacing.xs },
   roleBadge: {
-    backgroundColor: '#FEF3C7',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-    borderRadius: 8,
+    alignSelf: 'flex-start',
+    backgroundColor: adminColors.warning.bg,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.xs,
+    marginBottom: adminSpacing.sm,
   },
-  roleBadgeText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: '#B45309',
-  },
-  metaRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 10,
-  },
-  metaText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: ADMIN_PALETTE.textPrimary,
-  },
+  roleBadgeText: { ...adminType.caption, color: adminColors.warning.text },
   reasonCard: {
     backgroundColor: ADMIN_PALETTE.pageBg,
-    borderRadius: 12,
-    padding: 12,
+    borderRadius: adminRadius.md,
+    padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: ADMIN_PALETTE.borderSoft,
-    marginBottom: 10,
+    marginBottom: adminSpacing.sm,
   },
-  reasonLabel: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.textSecondary,
-    marginBottom: 3,
-    textTransform: 'uppercase',
-    letterSpacing: 0.3,
-  },
-  reasonText: {
-    fontSize: 12.5,
+  reasonLabel: { ...adminType.caption, color: ADMIN_PALETTE.textSecondary, textTransform: 'uppercase', marginBottom: adminSpacing.xs },
+  reasonText: { ...adminType.body, color: ADMIN_PALETTE.textPrimary },
+  submittedByText: { ...adminType.rowMeta, color: ADMIN_PALETTE.textSecondary, marginBottom: adminSpacing.md },
+  noteInput: {
+    ...adminType.body,
     color: ADMIN_PALETTE.textPrimary,
-    lineHeight: 17,
+    borderWidth: 1,
+    borderColor: ADMIN_PALETTE.borderSoft,
+    borderRadius: adminRadius.md,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.sm,
+    marginBottom: adminSpacing.sm,
   },
-  submittedByRow: {
-    marginBottom: 14,
-  },
-  submittedByText: {
-    fontSize: 11.5,
-    color: ADMIN_PALETTE.textSecondary,
-  },
-  actionRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
+  noteInputError: { borderColor: ADMIN_PALETTE.dangerBorder },
+  noteErrorText: { ...adminType.rowMeta, color: ADMIN_PALETTE.dangerText, marginBottom: adminSpacing.sm },
+  actionRow: { flexDirection: 'row', gap: adminSpacing.sm },
   rejectBtn: {
     flex: 1,
-    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    height: 44,
-    borderRadius: 12,
+    height: ADMIN_BUTTON_HEIGHT,
+    borderRadius: adminRadius.md,
     backgroundColor: ADMIN_PALETTE.dangerBg,
     borderWidth: 1,
     borderColor: ADMIN_PALETTE.dangerBorder,
-    gap: 6,
   },
-  rejectBtnText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: ADMIN_PALETTE.dangerText,
-  },
+  rejectBtnText: { ...adminType.rowTitle, color: ADMIN_PALETTE.dangerText },
   approveBtn: {
-    flex: 2,
-    flexDirection: 'row',
+    flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    height: 44,
-    borderRadius: 12,
+    height: ADMIN_BUTTON_HEIGHT,
+    borderRadius: adminRadius.md,
     backgroundColor: ADMIN_PALETTE.primaryOrange,
-    gap: 6,
-    shadowColor: ADMIN_PALETTE.primaryOrange,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 2,
   },
-  approveBtnText: {
-    fontSize: 13.5,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
+  approveBtnText: { ...adminType.rowTitle, color: adminColors.onBrand },
+  disabled: { opacity: 0.5 },
 });
