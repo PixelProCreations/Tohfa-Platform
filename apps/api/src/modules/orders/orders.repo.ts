@@ -452,7 +452,7 @@ export const ordersRepo: OrdersRepo = {
     return { orders, nextCursor, hasMore };
   },
 
-  // BR-252: the same effective state (flag + due schedules) the customer
+  // BR-296: the same effective state (flag + due schedules) the customer
   // market card shows, so the card and this gate cannot disagree.
   async isWarehouseMarketOpen(db, warehouseId) {
     return isEffectiveMarketOpen(db, warehouseId);

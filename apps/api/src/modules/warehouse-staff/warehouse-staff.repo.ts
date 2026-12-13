@@ -44,10 +44,10 @@ export interface StaffRecord {
   updatedAt: string | null;
 }
 
-/** BR-252 scalars, every one nullable. */
+/** BR-295 scalars, every one nullable. */
 export type StaffProfile = Pick<StaffDetailResponse, StaffProfileField>;
 
-/** BR-264: one uploaded file of a staff record, with its storage KEY (the service signs it; never answered). */
+/** BR-299: one uploaded file of a staff record, with its storage KEY (the service signs it; never answered). */
 export interface StaffAttachmentRecord {
   id: string;
   docType: StaffAttachmentDocType;
@@ -58,7 +58,7 @@ export interface StaffAttachmentRecord {
 
 /**
  * The detail read as stored: the photo and the documents as storage KEYS. The service turns them
- * into short-lived signed URLs (BR-264), so a key never reaches a response.
+ * into short-lived signed URLs (BR-299), so a key never reaches a response.
  */
 export type StaffDetailRecord = Omit<StaffDetailResponse, 'photoUrl' | 'documents'> & {
   photoKey: string | null;
@@ -72,9 +72,9 @@ export interface NewStaffInput extends StaffProfile {
   phone: string | null;
   joinedOn: string;
   status: StaffStatus;
-  /** BR-263: the last 4 characters only; the repo never receives the full number. */
+  /** BR-298: the last 4 characters only; the repo never receives the full number. */
   idProofNumberLast4: string | null;
-  /** BR-264: the storage key of the sanitised STAFF_PHOTO upload. */
+  /** BR-299: the storage key of the sanitised STAFF_PHOTO upload. */
   photoKey: string | null;
 }
 
@@ -88,7 +88,7 @@ export interface StaffPatch extends Partial<StaffProfile> {
   photoKey?: string | null;
 }
 
-/** BR-264: a STAFF_DOCUMENT upload attached to a staff record. */
+/** BR-299: a STAFF_DOCUMENT upload attached to a staff record. */
 export interface NewStaffAttachment {
   docType: StaffAttachmentDocType;
   uploadId: string;
@@ -97,7 +97,7 @@ export interface NewStaffAttachment {
   uploadedBy: string;
 }
 
-/** Create-time bank account: the repo never receives the full account number (BR-252). */
+/** Create-time bank account: the repo never receives the full account number (BR-295). */
 export interface NewStaffBankAccount {
   accountHolderName: string;
   bankName: string;
@@ -260,7 +260,7 @@ const STAFF_COLUMNS = `s.id, s.staff_code, s.warehouse_id, s.full_name, s.design
        to_char(s.joined_on, 'YYYY-MM-DD') AS joined_on, s.status, s.created_at, s.updated_at`;
 
 /**
- * BR-252 field -> column. The single map used by insert, update and the detail read, so a field
+ * BR-295 field -> column. The single map used by insert, update and the detail read, so a field
  * cannot be written under one name and read under another. `date` columns are cast on the way in
  * and read back as YYYY-MM-DD text (never a JS Date, which would shift with the server time zone).
  */
@@ -385,11 +385,11 @@ function attendanceWhere(scope: ResolvedScope, filters: AttendanceFilters, param
 export interface WarehouseStaffRepo {
   activeWarehouseExists(db: Executor, id: string): Promise<boolean>;
   insertStaff(db: Executor, input: NewStaffInput): Promise<StaffRecord>;
-  /** BR-252: the staff row with every detail, its bank account (last 4 only) and emergency contact. */
+  /** BR-295: the staff row with every detail, its bank account (last 4 only) and emergency contact. */
   findStaffDetail(db: Executor, scope: ResolvedScope, id: string): Promise<StaffDetailRecord | null>;
   insertStaffBankAccount(db: Executor, staffId: string, input: NewStaffBankAccount): Promise<void>;
   insertStaffEmergencyContact(db: Executor, staffId: string, input: NewStaffEmergencyContact): Promise<void>;
-  /** BR-264. Throws the raw pg 23505 on `uq_warehouse_staff_attachments_upload` when the upload backs another record. */
+  /** BR-299. Throws the raw pg 23505 on `uq_warehouse_staff_attachments_upload` when the upload backs another record. */
   insertStaffAttachment(db: Executor, staffId: string, input: NewStaffAttachment): Promise<void>;
   /** `lock` takes a row lock inside the caller's transaction: SHARE to mark, UPDATE to change the staff row. */
   findStaffById(db: Executor, scope: ResolvedScope, id: string, lock?: 'SHARE' | 'UPDATE'): Promise<StaffRecord | null>;
@@ -488,7 +488,7 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
           ec_address: string | null;
         }
     >(
-      // The full account number is never selected: only account_number_last4 (BR-252).
+      // The full account number is never selected: only account_number_last4 (BR-295).
       `SELECT ${STAFF_COLUMNS},
               ${PROFILE_SELECT},
               s.id_proof_number_last4, s.photo_key,
@@ -505,7 +505,7 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
     const row = result.rows[0];
     if (row === undefined) return null;
     const profile = Object.fromEntries(PROFILE_FIELDS.map((field) => [field, row[field] ?? null])) as StaffProfile;
-    // BR-264: the storage keys come from `uploads`, the one place a key is recorded.
+    // BR-299: the storage keys come from `uploads`, the one place a key is recorded.
     const attachments = await db.query<{ id: string; doc_type: StaffAttachmentDocType; mime_type: string; storage_key: string; created_at: Date }>(
       `SELECT a.id, a.doc_type, a.mime_type, u.storage_key, a.created_at
          FROM warehouse_staff_attachments a
@@ -551,7 +551,7 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
   },
 
   async insertStaffBankAccount(db, staffId, input) {
-    // account_number is written NULL: only the last 4 digits are kept (BR-252, as BR-53).
+    // account_number is written NULL: only the last 4 digits are kept (BR-295, as BR-53).
     await db.query(
       `INSERT INTO warehouse_staff_bank_accounts
               (staff_id, account_holder_name, account_number, account_number_last4, ifsc, bank_name, branch_name, account_type)
@@ -912,7 +912,7 @@ export const warehouseStaffRepo: WarehouseStaffRepo = {
       updated_at: Date;
     }>(
       // account_number_last4 is kept in step with the number this older route still stores, so the
-      // BR-252 detail read (last 4 only) is right whichever route wrote the account.
+      // BR-295 detail read (last 4 only) is right whichever route wrote the account.
       `INSERT INTO warehouse_staff_bank_accounts (staff_id, account_holder_name, account_number, ifsc, bank_name, branch_name, account_number_last4)
        VALUES ($1, $2, $3, $4, $5, $6, CASE WHEN $3 ~ '[0-9]{4}$' THEN right($3, 4) END)
        ON CONFLICT (staff_id) DO UPDATE SET

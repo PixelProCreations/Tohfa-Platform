@@ -1,5 +1,5 @@
 /**
- * BR-252: the single answer to "is this warehouse's retail market open right now,
+ * BR-296: the single answer to "is this warehouse's retail market open right now,
  * and when does that next change?".
  *
  * Why this exists: the market used to be "open" iff `warehouses.is_market_open`

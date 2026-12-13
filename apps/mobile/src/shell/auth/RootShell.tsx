@@ -69,7 +69,7 @@ function errorKeyFor(error: unknown): ShellStringKey {
     return 'shell.error.noAccount';
   }
   if (error instanceof ApiError && error.is('NOT_FOUND')) {
-    return 'shell.error.noAccount';
+    return 'shell.error.checkNumber';
   }
   // ApiError and NetworkError are the two the shared client throws; anything
   // else is an unexpected bug and gets the same generic treatment.

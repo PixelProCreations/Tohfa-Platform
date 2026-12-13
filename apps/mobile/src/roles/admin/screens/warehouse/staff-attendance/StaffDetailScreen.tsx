@@ -6,11 +6,11 @@
  * BR-83h) and asks for confirmation. The attendance summary is this month's
  * GET /admin/staff-attendance/summary for this member (admin.staff.attendance.view).
  *
- * The BR-252 details (personal, contact, employment, bank account with its
+ * The BR-295 details (personal, contact, employment, bank account with its
  * last 4 digits only, emergency contact) come from the same detail read and
  * are shown read-only; editing them is not offered here yet. The ID proof
- * number shows its last 4 characters only, masked (BR-263). The photo and the
- * documents (BR-264) come as short-lived signed URLs: the photo replaces the
+ * number shows its last 4 characters only, masked (BR-298). The photo and the
+ * documents (BR-299) come as short-lived signed URLs: the photo replaces the
  * avatar, and each document opens in the shared in-app viewer (images and PDFs
  * in-app). Each tap re-reads the detail for a fresh signed URL: handing the
  * screen's URL to the OS (Linking) left the app for a browser that, on Android,
@@ -74,7 +74,7 @@ export function StaffDetailScreen({ scope, can, onBack, staff, onEditProfile, on
   const allowed = can(STAFF_CODES.listView);
   const [now] = useState(() => new Date());
   const [confirmDeactivate, setConfirmDeactivate] = useState(false);
-  // BR-264: the message under the document whose last Preview failed; tapping Preview again retries.
+  // BR-299: the message under the document whose last Preview failed; tapping Preview again retries.
   const [openError, setOpenError] = useState<{ id: string; key: TranslationKey } | null>(null);
   const openingDocId = useRef<string | null>(null);
   const warehouses = useStaffWarehouses(scope, can);
@@ -132,10 +132,10 @@ export function StaffDetailScreen({ scope, can, onBack, staff, onEditProfile, on
     { id: 'joined', title: t('staff.detail.activity.joined', { warehouse: member.warehouseName }), subtitle: member.joinedOnText },
     ...(member.updatedAtText === null ? [] : [{ id: 'updated', title: t('staff.detail.activity.updated'), subtitle: member.updatedAtText }]),
   ];
-  // BR-252: the details come only with the detail read, never on a list row.
+  // BR-295: the details come only with the detail read, never on a list row.
   const profileDto = detail.detailDto !== undefined && hasProfileDetails(detail.detailDto) ? detail.detailDto : null;
   const profileRows = profileDto === null ? null : staffProfileRows(profileDto);
-  // BR-264: signed read URLs, valid for 15 minutes; each Preview tap mints a fresh one (freshStaffDocumentUrl).
+  // BR-299: signed read URLs, valid for 15 minutes; each Preview tap mints a fresh one (freshStaffDocumentUrl).
   const photoUri = staffFileUri(profileDto?.photoUrl);
   const documentRows = staffDocumentRows(profileDto?.documents);
   const staffId = member.id;

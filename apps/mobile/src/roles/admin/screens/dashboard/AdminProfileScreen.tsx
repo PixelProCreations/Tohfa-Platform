@@ -43,6 +43,7 @@ import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncSta
 import { useChangePassword } from '../warehouse/profile-settings/useProfileData';
 import {
   ADMIN_ROLE_LABEL,
+  accountStatusDotTone,
   adminPasswordChangeMessage,
   adminPasswordFormMessage,
   adminProfileBackTarget,
@@ -50,6 +51,7 @@ import {
   newPasswordLengthOk,
   resolveProfileRole,
   type AdminProfileInitialView,
+  type AccountStatusDotTone,
   type AdminProfileView,
   type AdminRoleCode,
 } from './adminProfileModel';
@@ -112,6 +114,13 @@ export interface AdminProfileScreenProps {
 }
 
 const NOT_AVAILABLE = '—';
+
+const STATUS_DOT_COLOR: Readonly<Record<AccountStatusDotTone, string>> = {
+  success: adminColors.success.text,
+  warning: adminColors.warning.text,
+  danger: adminColors.danger.text,
+  neutral: adminColors.muted,
+};
 
 /**
  * The zone or warehouse the account is bound to, from /auth/me. A Main
@@ -572,7 +581,7 @@ export function AdminProfileScreen({
             <View style={styles.gridCol}>
               <Text style={styles.gridLabel}>{t('adminProfile.field.status')}</Text>
               <View style={styles.statusDotRow}>
-                <View style={styles.statusDotGreen} />
+                <View style={[styles.statusDot, { backgroundColor: STATUS_DOT_COLOR[accountStatusDotTone(me?.status)] }]} />
                 <Text style={styles.gridValueBold}>{accountStatus}</Text>
               </View>
             </View>
@@ -776,11 +785,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 6,
   },
-  statusDotGreen: {
+  statusDot: {
     width: 8,
     height: 8,
     borderRadius: 4,
-    backgroundColor: adminColors.success.text,
   },
   editProfileOutlineBtn: {
     height: 44,

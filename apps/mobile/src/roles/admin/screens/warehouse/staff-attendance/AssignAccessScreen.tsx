@@ -8,7 +8,7 @@
  *   Module Permissions      one row per module; Access is on where the role
  *                           holds a grant, the Permissions sheet lists them
  *
- * BR-265: a viewer holding role.permission.edit (Super Admin) edits the grants
+ * BR-300: a viewer holding role.permission.edit (Super Admin) edits the grants
  * of a role the server marks `editable`. Edits are a local draft (Access
  * switches per module and per permission, scope chips where more than one
  * scope is allowed), saved with PUT /roles/{code}/permissions after a
@@ -73,7 +73,7 @@ const SCOPE_LABEL: Readonly<Record<GrantScope, TranslationKey>> = {
   none: 'staffAccounts.assign.scope.none',
 };
 
-/** Why the table is read-only (BR-265), worded for the viewer; null when they can edit. */
+/** Why the table is read-only (BR-300), worded for the viewer; null when they can edit. */
 function readOnlyNote(mode: EditorMode, roleName: string): string | null {
   switch (mode) {
     case 'none':

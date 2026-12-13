@@ -262,7 +262,7 @@ describe('admin account create: the write (BR-112c, BR-35)', () => {
       status: 'ACTIVE',
       zoneIds: [],
       assignedAt: '2026-10-23T10:00:00.000Z',
-      // BR-253: the login details are echoed as stored; none was sent, so all are null.
+      // BR-297: the login details are echoed as stored; none was sent, so all are null.
       email: null,
       altMobile: null,
       idProofType: null,
@@ -315,7 +315,7 @@ describe('admin account create: a role missing from docs/rbac.json (BR-28)', () 
 // 2. Request schema
 // ---------------------------------------------------------------------------
 describe('admin account create: request schema (BR-112)', () => {
-  // BR-253 (2026-12-09) made `email` and the ID proof number accepted login details; the body stays
+  // BR-297 (2026-12-09) made `email` and the ID proof number accepted login details; the body stays
   // strict for everything else (a name on the ID or a client-sent last 4 is an unknown key).
   it('BR-112c: the body is strict: no password, status, admin code, name on the ID or last 4; the mobile is E.164', () => {
     const good = { role: 'TOHFA_ADMIN', fullName: '  Asha  ', mobile: '+919876500011' };

@@ -60,7 +60,7 @@ export function adminPut<T>(path: string, body: unknown, options: AdminWriteOpti
 
 /**
  * DELETE `path`. Most delete routes answer 204 with no body (`T` = void); a
- * route that answers 200 with a body (e.g. BR-265 reset) names its type.
+ * route that answers 200 with a body (e.g. BR-300 reset) names its type.
  */
 export function adminDelete<T = void>(path: string, options: AdminWriteOptions = {}): Promise<T> {
   return request<T>(path, {

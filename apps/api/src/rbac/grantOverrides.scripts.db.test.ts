@@ -1,5 +1,5 @@
 /**
- * BR-265: the rbac.json projector (db/seed/002_permissions.js) and the independent drift check
+ * BR-300: the rbac.json projector (db/seed/002_permissions.js) and the independent drift check
  * (`pnpm rbac:check`, scripts/check-rbac-drift.ts) against marked overrides.
  *
  * Both scripts open their own connection and commit, so they cannot run inside a rolled-back test
@@ -24,12 +24,12 @@ const GRANTABLE = rbac.document.permissions.find(
 )!.code;
 const TA_HELD = rbac.document.permissions.find((p) => p.grants.TOHFA_ADMIN === ScopeLevel.ALL && p.predicate === undefined)!.code;
 
-describeIfDatabase('BR-265 seed and rbac:check honour marked overrides (isolated schema)', () => {
+describeIfDatabase('BR-300 seed and rbac:check honour marked overrides (isolated schema)', () => {
   let pool: pg.Pool;
   let schema: string | null = null;
 
   beforeAll(async () => {
-    expect(await databaseReady('rbac_override_version'), 'the database is reachable and migrated (0229)').toBe(true);
+    expect(await databaseReady('rbac_override_version'), 'the database is reachable and migrated (0251)').toBe(true);
     ({ pool } = await import('../db/pool.js'));
   });
 
@@ -86,7 +86,7 @@ describeIfDatabase('BR-265 seed and rbac:check honour marked overrides (isolated
     return r.rows[0];
   }
 
-  it('BR-265q: re-running the seed does not clobber a marked override, but still repairs unmarked drift', async () => {
+  it('BR-300q: re-running the seed does not clobber a marked override, but still repairs unmarked drift', async () => {
     const target = await isolatedCopy();
     await setGrant(target, 'MAIN_WH_ADMIN', GRANTABLE, 'all', true);
     await setGrant(target, 'TOHFA_ADMIN', TA_HELD, 'view', false); // accidental drift
@@ -105,7 +105,7 @@ describeIfDatabase('BR-265 seed and rbac:check honour marked overrides (isolated
     expect(after.status, after.out).toBe(0);
   });
 
-  it('BR-265r: rbac:check reports a marked override as intended (exit 0) and fails an unmarked mismatch (exit 1)', async () => {
+  it('BR-300r: rbac:check reports a marked override as intended (exit 0) and fails an unmarked mismatch (exit 1)', async () => {
     const target = await isolatedCopy();
     await setGrant(target, 'MAIN_WH_ADMIN', GRANTABLE, 'all', true);
     const ok = driftCheck(target);
@@ -119,7 +119,7 @@ describeIfDatabase('BR-265 seed and rbac:check honour marked overrides (isolated
     expect(drift.out).toContain(TA_HELD);
   });
 
-  it('BR-265r: rbac:check fails an override that the policy forbids (locked role, over the ceiling)', async () => {
+  it('BR-300r: rbac:check fails an override that the policy forbids (locked role, over the ceiling)', async () => {
     const target = await isolatedCopy();
     await setGrant(target, 'SUPER_ADMIN', 'role.permission.edit', 'none', true);
     const locked = driftCheck(target);

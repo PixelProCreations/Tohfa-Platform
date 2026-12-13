@@ -82,7 +82,7 @@ export interface AdminAccountsRepo {
   listAdminAccounts(db: Executor, query: ListAdminAccountsQuery): Promise<ListAdminAccountsResponse>;
   /**
    * Fetch a single live ADMIN user's detail without credentials or the login mobile. Carries the
-   * BR-253 login details (email, alternate mobile, ID proof type and the last 4 of its number, emergency number).
+   * BR-297 login details (email, alternate mobile, ID proof type and the last 4 of its number, emergency number).
    */
   getAdminAccountById(db: Executor, userId: string): Promise<AdminAccountDetail | null>;
 }

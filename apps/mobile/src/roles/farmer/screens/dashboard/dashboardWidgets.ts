@@ -1,9 +1,9 @@
 /**
  * Pure view helpers for the farmer Dashboard's live widgets: the audit and
  * certification mini-cards, the Active Crops preview, the counter-offer alert
- * ordering and the BR-252 market status card. No React and no i18n import (the
+ * ordering and the BR-296 market status card. No React and no i18n import (the
  * screen picks the keys), so they unit-test in plain Node (tests/dashboard.test.ts,
- * tests/br-252.market_status_card.test.ts) -- the same reason the
+ * tests/br-296.market_status_card.test.ts) -- the same reason the
  * audit screens' helpers live in api/audits.ts.
  */
 import { isMoney } from '@tohfa/shared-types';
@@ -232,7 +232,7 @@ export function counterOfferAlert(listings: readonly Listing[], nowMs: number): 
 }
 
 // ---------------------------------------------------------------------------
-// Market status card (api/market.ts getMyMarketStatus, BR-252)
+// Market status card (api/market.ts getMyMarketStatus, BR-296)
 // ---------------------------------------------------------------------------
 //
 //   open,   no scheduled change -> no card
@@ -299,7 +299,7 @@ function marketChangeAtMs(status: MarketStatus): number | null {
   return Number.isNaN(ms) ? null : ms;
 }
 
-/** BR-252: the dashboard market card, or null when there is nothing to say (or no data). */
+/** BR-296: the dashboard market card, or null when there is nothing to say (or no data). */
 export function marketStatusCard(status: MarketStatus | null | undefined, nowMs: number): MarketCardModel | null {
   if (!status) return null;
   const at = marketChangeAtMs(status);

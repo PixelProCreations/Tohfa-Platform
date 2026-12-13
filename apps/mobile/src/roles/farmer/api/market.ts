@@ -1,5 +1,5 @@
 /**
- * Farmer market status (docs/openapi.yaml `GET /farmers/me/market-status`, BR-252 as amended
+ * Farmer market status (docs/openapi.yaml `GET /farmers/me/market-status`, BR-296 as amended
  * 2026-12-08).
  *
  * The Super Admin opens/closes the market (now or on a schedule); while it is closed the server

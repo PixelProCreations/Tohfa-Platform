@@ -6,7 +6,7 @@
  * the account starts ACTIVE with NO password and sets one through the existing forgot-password flow.
  * `warehouseId` is optional in the schema on purpose: the service answers a missing one with the
  * domain error `WAREHOUSE_REQUIRED` that BR-25a names, not a generic validation failure.
- * The BR-253 login details (email, alternate mobile, ID proof type and number (only its last 4 is
+ * The BR-297 login details (email, alternate mobile, ID proof type and number (only its last 4 is
  * kept), emergency contact number) are optional and nullable, as on POST /admin/accounts.
  */
 import { z } from 'zod';
@@ -47,7 +47,7 @@ export const subAdminResponse = z.object({
 });
 export type SubAdmin = z.infer<typeof subAdminResponse>;
 
-/** The POST answer: the row, its generated admin code and the BR-253 login details as stored. */
+/** The POST answer: the row, its generated admin code and the BR-297 login details as stored. */
 export const createdSubAdminResponse = subAdminResponse.extend({ adminCode: z.string(), ...adminLoginDetailsResponseFields });
 export type CreatedSubAdmin = z.infer<typeof createdSubAdminResponse>;
 

@@ -356,8 +356,10 @@ export function CreateAdminAccountScreen({
             t('adminAccountCreate.zones.doneTitle'),
             t('adminAccountCreate.zones.doneBody', { name: fullName, count: String(res.zoneIds.length) }),
           );
-          if (initialData) onSuccess?.({ ...initialData, zoneIds: res.zoneIds });
-          onBack?.();
+          // One navigation step only: the host's onSuccess already moves its
+          // stack; calling onBack too popped a second entry (PR #206 review).
+          if (initialData && onSuccess) onSuccess({ ...initialData, zoneIds: res.zoneIds });
+          else onBack?.();
         },
       },
     );
@@ -385,7 +387,12 @@ export function CreateAdminAccountScreen({
     const account = created;
     setCreated(null);
     if (account === null) return;
-    onSuccess?.({
+    // One navigation step only (see handleSaveZones).
+    if (onSuccess === undefined) {
+      onBack?.();
+      return;
+    }
+    onSuccess({
       id: account.userId,
       fullName: account.fullName,
       mobile: nationalDigits(account.mobile),
@@ -393,7 +400,6 @@ export function CreateAdminAccountScreen({
       warehouse: account.warehouse,
       status: 'ACTIVE',
     });
-    onBack?.();
   };
 
   const disable = disableOffer({ can, canDisableTarget, status });

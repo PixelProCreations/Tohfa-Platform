@@ -338,7 +338,7 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({ onNavigate }) => {
       });
     } catch (err: unknown) {
       if (err instanceof ApiError && err.is('NOT_FOUND')) {
-        showMobileError(t('farmer.auth.otp.noAccount'));
+        showMobileError(t('farmer.auth.otp.checkNumber'));
         return;
       }
       showActionError(err, t('farmer.auth.login.errorOtpSendTitle'), () => void handleOtpLogin());

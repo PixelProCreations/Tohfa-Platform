@@ -40,7 +40,7 @@ const mainCan = canOf('MAIN_WH_ADMIN');
 const subCan = canOf('SUB_WH_ADMIN');
 const WH = '11111111-1111-4111-8111-111111111111';
 
-/** A login's required email (BR-253), typed with capitals: it is sent lower-cased. */
+/** A login's required email (BR-297), typed with capitals: it is sent lower-cased. */
 const LOGIN = { ...emptyLoginDetails(), email: 'Meena@Tohfa.in' };
 
 function form(over: Partial<AccountForm> = {}): AccountForm {
@@ -108,7 +108,7 @@ describe('BR-112 account request', () => {
     expect(toE164('12345')).toBeNull();
   });
 
-  // BR-253 changed these two deliberately: a login now also sends its (client-required) login email.
+  // BR-297 changed these two deliberately: a login now also sends its (client-required) login email.
   it('a Main Warehouse Admin login goes to POST /admin/accounts with role, name, mobile and login email only', () => {
     const result = buildAccountRequest(form({ role: 'MAIN_WH_ADMIN', login: LOGIN }), WH);
     expect(result).toEqual({

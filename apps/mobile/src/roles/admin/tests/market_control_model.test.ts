@@ -1,5 +1,5 @@
 /**
- * BR-252: market open/close is one effective state shared by the admin card,
+ * BR-296: market open/close is one effective state shared by the admin card,
  * the customer card and checkout; schedules are IST wall-clock, compared in UTC.
  *
  * Pure helpers behind the Super Admin "Market Control" card and the schedule
@@ -43,15 +43,15 @@ function sched(over: Partial<MarketScheduleLike> & { id: string; warehouseId: st
 // 2026-12-08 12:00 IST
 const NOW = new Date('2026-12-08T06:30:00Z');
 
-describe('BR-252: overall market status across warehouses', () => {
-  it('BR-252: all effective-open is OPEN, all closed is CLOSED, mixed is PARTIAL, none is NONE', () => {
+describe('BR-296: overall market status across warehouses', () => {
+  it('BR-296: all effective-open is OPEN, all closed is CLOSED, mixed is PARTIAL, none is NONE', () => {
     expect(summarizeMarketStatus([{ isMarketOpen: true }, { isMarketOpen: true }])).toBe('OPEN');
     expect(summarizeMarketStatus([{ isMarketOpen: false }, { isMarketOpen: false }])).toBe('CLOSED');
     expect(summarizeMarketStatus([{ isMarketOpen: true }, { isMarketOpen: false }])).toBe('PARTIAL');
     expect(summarizeMarketStatus([])).toBe('NONE');
   });
 
-  it('BR-252: the button closes while any warehouse is open and opens only when all are closed', () => {
+  it('BR-296: the button closes while any warehouse is open and opens only when all are closed', () => {
     expect(marketToggleAction('OPEN')).toBe('CLOSE');
     expect(marketToggleAction('PARTIAL')).toBe('CLOSE');
     expect(marketToggleAction('CLOSED')).toBe('OPEN');
@@ -59,14 +59,14 @@ describe('BR-252: overall market status across warehouses', () => {
   });
 });
 
-describe('BR-252: IST wall-clock schedules compared in UTC', () => {
-  it('BR-252: 09 Dec 00:15 IST is 2026-12-08T18:45:00Z', () => {
+describe('BR-296: IST wall-clock schedules compared in UTC', () => {
+  it('BR-296: 09 Dec 00:15 IST is 2026-12-08T18:45:00Z', () => {
     expect(istWallClockToUtcMs('2026-12-09', '00:15')).toBe(Date.parse('2026-12-08T18:45:00Z'));
     expect(istWallClockToUtcMs('nope', '00:15')).toBeNull();
     expect(istWallClockToUtcMs('2026-12-09', '25:00')).toBeNull();
   });
 
-  it('BR-252: the label of an instant across the UTC/IST date boundary is the IST day and time', () => {
+  it('BR-296: the label of an instant across the UTC/IST date boundary is the IST day and time', () => {
     expect(scheduleWhenLabel(Date.parse('2026-12-08T18:45:00Z'))).toBe(
       t('marketControl.schedule.when', {
         day: t('datetime.day', { day: 9, month: t('datetime.month.12'), year: 2026 }),
@@ -75,7 +75,7 @@ describe('BR-252: IST wall-clock schedules compared in UTC', () => {
     );
   });
 
-  it('BR-252: ONE_TIME / CUSTOM occur once, only in the future', () => {
+  it('BR-296: ONE_TIME / CUSTOM occur once, only in the future', () => {
     const future = sched({ id: 'a', warehouseId: 'w1', scheduleDate: '2026-12-08', scheduleTime: '12:30' });
     expect(nextOccurrenceMs(future, NOW)).toBe(Date.parse('2026-12-08T07:00:00Z'));
     const past = sched({ id: 'b', warehouseId: 'w1', scheduleDate: '2026-12-08', scheduleTime: '11:30' });
@@ -83,7 +83,7 @@ describe('BR-252: IST wall-clock schedules compared in UTC', () => {
     expect(nextOccurrenceMs({ ...past, repeatRule: 'CUSTOM' }, NOW)).toBeNull();
   });
 
-  it('BR-252: DAILY / WEEKLY / MONTHLY roll forward from their start date', () => {
+  it('BR-296: DAILY / WEEKLY / MONTHLY roll forward from their start date', () => {
     const daily = sched({ id: 'd', warehouseId: 'w1', scheduleDate: '2026-12-01', scheduleTime: '06:00', repeatRule: 'DAILY' });
     // 06:00 IST today has passed (it is 12:00 IST), so tomorrow 06:00 IST = 2026-12-09T00:30Z.
     expect(nextOccurrenceMs(daily, NOW)).toBe(Date.parse('2026-12-09T00:30:00Z'));
@@ -98,8 +98,8 @@ describe('BR-252: IST wall-clock schedules compared in UTC', () => {
   });
 });
 
-describe('BR-252: upcoming schedules grouped across warehouses', () => {
-  it('BR-252: identical schedules on every warehouse are one row; inactive and fired ones are dropped; sorted by next occurrence', () => {
+describe('BR-296: upcoming schedules grouped across warehouses', () => {
+  it('BR-296: identical schedules on every warehouse are one row; inactive and fired ones are dropped; sorted by next occurrence', () => {
     const rows: MarketScheduleLike[] = [
       sched({ id: 'c1', warehouseId: 'w1', mode: 'CLOSE', scheduleDate: '2026-12-09', scheduleTime: '20:00' }),
       sched({ id: 'c2', warehouseId: 'w2', mode: 'CLOSE', scheduleDate: '2026-12-09', scheduleTime: '20:00' }),
@@ -120,7 +120,7 @@ describe('BR-252: upcoming schedules grouped across warehouses', () => {
     expect(groups[0]!.repeatRule).toBe('DAILY');
   });
 
-  it('BR-252: a row reads "Market opens" / "Market closes" with its IST time and repeat', () => {
+  it('BR-296: a row reads "Market opens" / "Market closes" with its IST time and repeat', () => {
     const at = Date.parse('2026-12-08T18:45:00Z');
     expect(scheduleRowText({ mode: 'OPEN', nextAtMs: at, repeatRule: 'DAILY' })).toEqual({
       title: t('marketControl.schedule.opens'),
@@ -129,20 +129,20 @@ describe('BR-252: upcoming schedules grouped across warehouses', () => {
     expect(scheduleRowText({ mode: 'CLOSE', nextAtMs: at, repeatRule: 'ONE_TIME' }).title).toBe(t('marketControl.schedule.closes'));
   });
 
-  it('BR-252: any IST date / time value has a label, even outside the picker range', () => {
+  it('BR-296: any IST date / time value has a label, even outside the picker range', () => {
     expect(istDateLabel('2027-03-31')).toBe(t('datetime.day', { day: 31, month: t('datetime.month.3'), year: 2027 }));
     expect(istTimeLabel('20:30')).toBe(t('datetime.time', { hour: '08', minute: '30', period: t('datetime.pm') }));
     expect(istDateLabel('')).toBe('');
     expect(istTimeLabel('')).toBe('');
   });
 
-  it('BR-252: no upcoming schedules is an empty list', () => {
+  it('BR-296: no upcoming schedules is an empty list', () => {
     expect(groupUpcomingSchedules([], NOW)).toEqual([]);
   });
 });
 
-describe('BR-252: schedule form validation', () => {
-  it('BR-252: a One Time schedule must be in the future (IST)', () => {
+describe('BR-296: schedule form validation', () => {
+  it('BR-296: a One Time schedule must be in the future (IST)', () => {
     expect(scheduleDateTimeError('', '06:00', 'ONE_TIME', NOW)).toBe('MISSING');
     expect(scheduleDateTimeError('2026-12-08', '', 'ONE_TIME', NOW)).toBe('MISSING');
     expect(scheduleDateTimeError('2026-12-08', '11:00', 'ONE_TIME', NOW)).toBe('PAST');
@@ -153,7 +153,7 @@ describe('BR-252: schedule form validation', () => {
     expect(scheduleDateTimeError('2026-12-08', '11:00', 'DAILY', NOW)).toBeNull();
   });
 
-  it('BR-252: the pickers carry ISO IST values and show formatted labels', () => {
+  it('BR-296: the pickers carry ISO IST values and show formatted labels', () => {
     // 2026-12-08T20:00Z is already 9 Dec in IST: the first choice is 9 Dec.
     const dates = istDateChoices(new Date('2026-12-08T20:00:00Z'), 7);
     expect(dates.length).toBe(7);
@@ -166,7 +166,7 @@ describe('BR-252: schedule form validation', () => {
     expect(times.length).toBe(17);
   });
 
-  it('BR-252: closing needs a reason of 3 to 500 characters after trimming', () => {
+  it('BR-296: closing needs a reason of 3 to 500 characters after trimming', () => {
     expect(closeReasonError('')).toBe('TOO_SHORT');
     expect(closeReasonError('  ab  ')).toBe('TOO_SHORT');
     expect(closeReasonError('abc')).toBeNull();
@@ -175,8 +175,8 @@ describe('BR-252: schedule form validation', () => {
   });
 });
 
-describe('BR-252: fan-out over every warehouse', () => {
-  it('BR-252: summarizes all, partial and no success', () => {
+describe('BR-296: fan-out over every warehouse', () => {
+  it('BR-296: summarizes all, partial and no success', () => {
     const ok: PromiseSettledResult<unknown> = { status: 'fulfilled', value: 1 };
     const err = new Error('boom');
     const bad: PromiseSettledResult<unknown> = { status: 'rejected', reason: err };
@@ -204,7 +204,7 @@ describe('BR-252: fan-out over every warehouse', () => {
     );
   });
 
-  it('BR-252: runFanOut calls once per warehouse and never rejects on a partial failure', async () => {
+  it('BR-296: runFanOut calls once per warehouse and never rejects on a partial failure', async () => {
     const seen: string[] = [];
     const summary = await runFanOut(['w1', 'w2', 'w3'], async (id) => {
       seen.push(id);

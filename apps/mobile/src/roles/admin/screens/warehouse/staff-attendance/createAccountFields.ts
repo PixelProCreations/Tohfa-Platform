@@ -7,7 +7,7 @@
  * The joining date opens the module's calendar sheet (StaffParts
  * DatePickerModal) instead of asking for typed YYYY-MM-DD; the date of birth
  * opens the same sheet with year jumps, bounded by 1900-01-01 and today
- * (BR-252).
+ * (BR-295).
  */
 import { calendarMonthOf, dayOf, formatIsoDate, monthOf, parseIsoDate, shiftIsoDate, withDay } from './mappers';
 

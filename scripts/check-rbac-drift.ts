@@ -16,9 +16,9 @@
  *   0  in sync (or the table does not exist yet — see NOTE below)
  *   1  drift detected, or the check could not run against a configured database
  *
- * BR-265 (in-app grant overrides, migration 0229): a role_permissions row marked `is_override`
+ * BR-300 (in-app grant overrides, migration 0251): a role_permissions row marked `is_override`
  * is a grant a Super Admin changed on purpose. It is REPORTED (exit 0), not failed, provided it
- * obeys the BR-265 policy, which this script re-implements independently of the API
+ * obeys the BR-300 policy, which this script re-implements independently of the API
  * (apps/api/src/rbac/grantPolicy.ts) for the same reason it re-reads rbac.json: a bug in one copy
  * must not hide behind itself. An override on a locked role, or over the privilege ceiling, FAILS.
  * An UNMARKED row that disagrees with rbac.json is drift and FAILS, exactly as before.
@@ -83,7 +83,7 @@ function readExpected(parsed: RbacFile): GrantMap {
 interface ActualGrants {
   /** Unmarked rows (non-`none`): must equal rbac.json. */
   grants: GrantMap;
-  /** BR-265: marked overrides, `none` included: `ROLE|perm` -> scope. */
+  /** BR-300: marked overrides, `none` included: `ROLE|perm` -> scope. */
   overrides: GrantMap;
 }
 
@@ -129,8 +129,8 @@ async function readActual(client: pg.Client): Promise<ActualGrants | null> {
 }
 
 /**
- * BR-265 policy, re-implemented independently of apps/api/src/rbac/grantPolicy.ts (see docs/rules.md
- * BR-265). Returns null when the override is allowed, else why not.
+ * BR-300 policy, re-implemented independently of apps/api/src/rbac/grantPolicy.ts (see docs/rules.md
+ * BR-300). Returns null when the override is allowed, else why not.
  */
 function overrideViolation(rbac: RbacFile, role: string, permissionCode: string, scope: string): string | null {
   const roleDef = rbac.roles.find((r) => r.code === role);
@@ -226,7 +226,7 @@ async function main(): Promise<number> {
       const fallback = rbac.permissions.find((p) => p.code === permission)?.grants[role] ?? 'none';
       const why = overrideViolation(rbac, role, permission, scope);
       if (why === null) {
-        intended.push(`OVERRIDE        ${role} -> ${permission}: db="${scope}" rbac.json="${fallback}" (BR-265, intended)`);
+        intended.push(`OVERRIDE        ${role} -> ${permission}: db="${scope}" rbac.json="${fallback}" (BR-300, intended)`);
       } else {
         problems.push(`ILLEGAL OVERRIDE ${role} -> ${permission}: db="${scope}" rbac.json="${fallback}" (${why})`);
       }
@@ -237,7 +237,7 @@ async function main(): Promise<number> {
     if (problems.length === 0) {
       console.log(
         `RBAC in sync: ${expected.size} grants match docs/rbac.json, ` +
-          `${intended.length} marked in-app override(s) (BR-265).`,
+          `${intended.length} marked in-app override(s) (BR-300).`,
       );
       for (const line of intended) console.log(`  ${line}`);
       return 0;

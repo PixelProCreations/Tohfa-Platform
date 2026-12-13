@@ -1,5 +1,5 @@
 /**
- * BR-252 on the client: the staff details of the Create account form
+ * BR-295 on the client: the staff details of the Create account form
  * (personal, contact, ID proof, employment, bank account, emergency contact).
  *
  * Pure and React-free so it runs in plain Node tests. It mirrors the server
@@ -11,18 +11,18 @@
  * The payload carries exactly what the server accepts, because the body is
  * strict (an unknown key is 422):
  *   - text is trimmed, and an empty optional field is omitted, never sent as ''
- *     (the server answers 422 to a blank string, BR-252 item 1);
+ *     (the server answers 422 to a blank string, BR-295 item 1);
  *   - email is lower-cased, IFSC upper-cased, phones compacted like the
  *     primary mobile (spaces and dashes removed);
  *   - the confirm-account field is a client check only and is never sent;
  *   - the bank account and the emergency contact are each all-or-nothing:
  *     omitted while untouched, every required field once started;
- *   - the ID proof number (BR-263) is checked and sent as on the login path
+ *   - the ID proof number (BR-298) is checked and sent as on the login path
  *     (loginAccountDetails.ts): normalised (spaces and hyphens removed,
  *     upper-cased), it needs an ID type and must match that type's format; the
  *     full number is sent and the server keeps only its last 4 characters;
  *   - middle name, marital status, guardian name, nationality and a name on
- *     the ID proof are not collected (BR-252), so they are never sent.
+ *     the ID proof are not collected (BR-295), so they are never sent.
  */
 import {
   ADMIN_ID_PROOF_NUMBER_PATTERNS,
@@ -90,7 +90,7 @@ export interface StaffDetailsForm {
   city: string;
   pinCode: string;
   idProofType: StaffIdProofType | null;
-  /** BR-263: as typed; normalised (normaliseIdProofNumber) for checking and sending. */
+  /** BR-298: as typed; normalised (normaliseIdProofNumber) for checking and sending. */
   idProofNumber: string;
   employeeId: string;
   employmentType: StaffEmploymentType | null;
@@ -125,7 +125,7 @@ export function emptyStaffDetails(): StaffDetailsForm {
 type ScalarField = Exclude<keyof StaffDetailsForm, 'bank' | 'emergency'>;
 export type DetailField = ScalarField | `bank.${keyof StaffBankForm}` | `emergency.${keyof StaffEmergencyForm}`;
 
-/** Every field of the Create account form an error can be shown on (LoginField: the BR-253 login details). */
+/** Every field of the Create account form an error can be shown on (LoginField: the BR-297 login details). */
 export type AccountFormField = DetailField | LoginField | 'firstName' | 'lastName' | 'mobile' | 'designation' | 'joinedOn' | 'warehouse' | 'zone';
 
 export type FieldErrors = Partial<Record<AccountFormField, TranslationKey>>;
@@ -174,7 +174,7 @@ const E = {
   idProofTypeNeeded: 'staffAccountCreate.error.idProofTypeNeeded',
 } as const satisfies Record<string, TranslationKey>;
 
-/** The wrong-format message for each ID type's number (shared with the login path, BR-253 / BR-263). */
+/** The wrong-format message for each ID type's number (shared with the login path, BR-297 / BR-298). */
 export const ID_PROOF_NUMBER_ERROR = {
   AADHAAR: 'staffAccountCreate.error.idNumber.AADHAAR',
   PAN: 'staffAccountCreate.error.idNumber.PAN',
@@ -224,7 +224,7 @@ export function validateStaffDetails(details: StaffDetailsForm, today: string): 
   optionalText('city', details.city, STAFF_PROFILE_LIMITS.city);
   const pin = details.pinCode.trim();
   if (pin !== '' && !STAFF_PIN_CODE_PATTERN.test(pin)) errors.pinCode = E.pinCode;
-  // BR-263: a number needs its type (the server answers 422 at body.idProofType); a type alone is fine.
+  // BR-298: a number needs its type (the server answers 422 at body.idProofType); a type alone is fine.
   const idNumber = normaliseIdProofNumber(details.idProofNumber);
   if (idNumber !== '') {
     if (details.idProofType === null) errors.idProofType = E.idProofTypeNeeded;
@@ -273,7 +273,7 @@ export interface StaffDetailsPayload extends StaffProfileFields {
 }
 
 /**
- * The BR-252 part of the create body, for details that passed
+ * The BR-295 part of the create body, for details that passed
  * validateStaffDetails. Untouched fields and sections are absent.
  */
 export function buildStaffDetailsPayload(details: StaffDetailsForm): StaffDetailsPayload {
@@ -454,8 +454,8 @@ export interface StaffProfileRow {
 /**
  * The stored details as label/value rows for Staff Detail, empty ones
  * skipped. The bank account shows its last 4 digits only: the server never
- * returns more (BR-252 item 3); the ID proof number likewise shows only its
- * last 4 characters, masked (BR-263). The photo and documents (BR-264) are
+ * returns more (BR-295 item 3); the ID proof number likewise shows only its
+ * last 4 characters, masked (BR-298). The photo and documents (BR-299) are
  * drawn by the screen itself, not as rows.
  */
 export function staffProfileRows(d: StaffProfileDetails): StaffProfileRow[] {
@@ -502,7 +502,7 @@ export function staffProfileRows(d: StaffProfileDetails): StaffProfileRow[] {
   return rows;
 }
 
-/** True when a detail read carries the BR-252 fields (the list rows do not). */
+/** True when a detail read carries the BR-295 fields (the list rows do not). */
 export function hasProfileDetails(dto: StaffDto | StaffDetailDto): dto is StaffDetailDto {
   return 'employeeId' in dto;
 }

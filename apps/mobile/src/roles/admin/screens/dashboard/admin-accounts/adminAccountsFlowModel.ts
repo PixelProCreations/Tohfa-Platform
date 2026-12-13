@@ -21,6 +21,7 @@ import type { Can } from '../../../permissions/can';
 import type { TranslationKey } from '../../../i18n';
 import { ADMIN_ID_PROOF_LAST4_PATTERN, type AdminAccountDetailDto, type AdminAccountListItemDto } from '../../../api/adminAccounts';
 import type { ListAuditLogParams } from '../../../api/auditLog';
+import { formatAdminDay } from '../../../utils/datetime';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { optionLabel } from '../../warehouse/staff-attendance/staffDetailsValidation';
 import type { AdminAccountData, AdminRoleType } from '../CreateAdminAccountScreen';
@@ -109,7 +110,7 @@ export interface AccountDetailRow {
 }
 
 /**
- * BR-253: the masked ID number shown for a stored last-4 tail, e.g.
+ * BR-297: the masked ID number shown for a stored last-4 tail, e.g.
  * XXXXXXXX1234. The server keeps only the last 4 characters, so the mask
  * stands for characters nobody holds. Null for a missing or malformed tail.
  */
@@ -121,7 +122,7 @@ export function maskedIdNumber(last4: string | null | undefined): string | null 
 }
 
 /**
- * BR-253: the login details of GET /admin/accounts/{id} as read-only rows
+ * BR-297: the login details of GET /admin/accounts/{id} as read-only rows
  * (alternate mobile, ID proof type, masked ID number, emergency number), each
  * skipped when the server has none. The login email keeps its own row on the
  * screen. Only the ID number's last 4 characters are ever returned.
@@ -260,4 +261,15 @@ export function auditLogParams(adminId: string | undefined): ListAuditLogParams 
 /** The server's names for `roleCodes` (GET /roles), the code itself where a definition is not loaded. */
 export function roleNamesOf(roleCodes: readonly string[], roles: readonly RoleDefinitionLike[]): string {
   return roleCodes.map((code) => roles.find((r) => r.code === code)?.name ?? code).join(', ');
+}
+
+/**
+ * A detail date (createdAt, disabledAt) as the admin screens show dates: the IST
+ * day from utils/datetime with the catalogue's month names. Missing or not a
+ * date is the dash, never the raw server string.
+ */
+export function accountDateText(iso: string | null | undefined): string {
+  if (iso === null || iso === undefined) return ADMIN_NO_VALUE;
+  const day = formatAdminDay(iso);
+  return day === '' ? ADMIN_NO_VALUE : day;
 }

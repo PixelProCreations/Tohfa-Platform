@@ -1,5 +1,5 @@
 /**
- * TanStack Query hooks for admin warehouse market open/close control (BR-252).
+ * TanStack Query hooks for admin warehouse market open/close control (BR-296).
  *
  * Per-warehouse hooks plus the Super Admin card's GLOBAL hooks: one overview
  * query over every active warehouse, and mutations that fan out to every
@@ -75,26 +75,49 @@ export function useDeleteMarketSchedule(warehouseId: string) {
 // ─── Global (all active warehouses) ──────────────────────────────────────────
 
 export interface MarketOverview {
-  /** Active warehouse ids, in the server's list order. */
+  /** Active warehouse ids, in the server's list order (writes go to all of them). */
   warehouseIds: string[];
+  /** The statuses of the warehouses that loaded. */
   statuses: MarketStatusDto[];
-  /** Every schedule of every active warehouse (inactive and fired included; the model filters). */
+  /** Every schedule of every warehouse that loaded (inactive and fired included; the model filters). */
   schedules: MarketScheduleDto[];
+  /** Active warehouses whose status or schedules could not be read, in list order. */
+  failedWarehouses: { id: string; name: string }[];
 }
 
-async function fetchMarketOverview(signal: AbortSignal): Promise<MarketOverview> {
+/**
+ * Reads every active warehouse in parallel. Like the writes (runFanOut), one
+ * warehouse answering 403 / 404 / 500 does not fail the card: the warehouses
+ * that loaded are shown and the failed ones are named. It rejects (with the
+ * first error) only when no warehouse loaded, so the card shows its retry.
+ */
+export async function fetchMarketOverview(signal: AbortSignal): Promise<MarketOverview> {
   const warehouses = (await listAllWarehouses({ isActive: true }, signal)).filter((w) => w.isActive);
   const warehouseIds = warehouses.map((w) => w.id);
-  const perWarehouse = await Promise.all(
+  const results = await Promise.allSettled(
     warehouseIds.map(async (id) => {
       const [status, schedules] = await Promise.all([getMarketStatus(id, signal), listMarketSchedules(id, signal)]);
       return { status, schedules: schedules.items };
     }),
   );
+  const loaded: { status: MarketStatusDto; schedules: MarketScheduleDto[] }[] = [];
+  const failedWarehouses: { id: string; name: string }[] = [];
+  let firstError: unknown = undefined;
+  results.forEach((result, i) => {
+    if (result.status === 'fulfilled') {
+      loaded.push(result.value);
+      return;
+    }
+    const warehouse = warehouses[i]!;
+    failedWarehouses.push({ id: warehouse.id, name: warehouse.name });
+    if (firstError === undefined) firstError = result.reason;
+  });
+  if (warehouses.length > 0 && loaded.length === 0) throw firstError;
   return {
     warehouseIds,
-    statuses: perWarehouse.map((p) => p.status),
-    schedules: perWarehouse.flatMap((p) => p.schedules),
+    statuses: loaded.map((p) => p.status),
+    schedules: loaded.flatMap((p) => p.schedules),
+    failedWarehouses,
   };
 }
 

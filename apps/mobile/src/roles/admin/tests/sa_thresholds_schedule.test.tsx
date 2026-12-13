@@ -6,7 +6,7 @@
  * the design's fixture strings do, unsourced values show the dash, and the
  * permission / host-callback gating of the actions. The schedule screen saves
  * through /admin/warehouses/{id}/market-schedules for every active warehouse
- * (BR-252); its hooks are mocked here.
+ * (BR-296); its hooks are mocked here.
  */
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -324,7 +324,7 @@ describe('ScheduleMarketOpenCloseScreen', () => {
     expect(text).toContain(t('saSchedule.submitClose'));
   });
 
-  it('BR-252: submit is disabled without a date and time, without the permission, with no warehouses, and for a past One Time slot', () => {
+  it('BR-296: submit is disabled without a date and time, without the permission, with no warehouses, and for a past One Time slot', () => {
     expect(enabled(submitBtn(mount()))).toBe(false);
     expect(enabled(submitBtn(mount({ ...FUTURE, can: NONE })))).toBe(false);
     const past = mount({ initialDate: '2000-01-01', initialTime: '09:00' });
@@ -337,7 +337,7 @@ describe('ScheduleMarketOpenCloseScreen', () => {
     expect(allText(none)).toContain(t('marketControl.form.noWarehouses'));
   });
 
-  it('BR-252: Save creates the IST schedule on every active warehouse, then confirms and goes back', async () => {
+  it('BR-296: Save creates the IST schedule on every active warehouse, then confirms and goes back', async () => {
     const onBack = vi.fn();
     const tree = mount({ onBack });
     const dateOption = tree.root
@@ -361,7 +361,7 @@ describe('ScheduleMarketOpenCloseScreen', () => {
     expect(onBack).toHaveBeenCalled();
   });
 
-  it('BR-252: editing a grouped row deletes the old copies after the new one is saved', async () => {
+  it('BR-296: editing a grouped row deletes the old copies after the new one is saved', async () => {
     const members = [{ warehouseId: 'w1', scheduleId: 's1' }];
     const tree = mount({ ...FUTURE, initialRepeat: 'DAILY', replaceMembers: members });
     await act(async () => submitBtn(tree).props.onPress());

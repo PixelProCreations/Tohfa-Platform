@@ -1,5 +1,5 @@
 /**
- * BR-265: role grants edited in-app (DB overrides) overlay docs/rbac.json at runtime.
+ * BR-300: role grants edited in-app (DB overrides) overlay docs/rbac.json at runtime.
  *
  * Layers covered here (no database):
  *  1. the grant-editing policy (locked roles, privilege ceiling), table-driven over docs/rbac.json
@@ -83,8 +83,8 @@ afterEach(() => {
   disableGrantOverrides();
 });
 
-describe('BR-265 grant-editing policy (docs/rbac.json-derived)', () => {
-  it('BR-265a: SUPER_ADMIN, FARMER and CUSTOMER are locked; the four staff admin roles are editable', () => {
+describe('BR-300 grant-editing policy (docs/rbac.json-derived)', () => {
+  it('BR-300a: SUPER_ADMIN, FARMER and CUSTOMER are locked; the four staff admin roles are editable', () => {
     expect([...editableRoles(rbac)].sort()).toEqual([...ADMIN_EDITABLE].sort());
     for (const locked of [RoleCode.SUPER_ADMIN, RoleCode.FARMER, RoleCode.CUSTOMER]) {
       expect(isRoleEditable(rbac, locked), locked).toBe(false);
@@ -93,15 +93,15 @@ describe('BR-265 grant-editing policy (docs/rbac.json-derived)', () => {
     expect(isRoleEditable(rbac, 'NOT_A_ROLE')).toBe(false);
   });
 
-  it('BR-265a: role.permission.edit can never be removed from SUPER_ADMIN (the role is locked)', () => {
+  it('BR-300a: role.permission.edit can never be removed from SUPER_ADMIN (the role is locked)', () => {
     expect(checkGrantOverride(rbac, RoleCode.SUPER_ADMIN, 'role.permission.edit', ScopeLevel.NONE)).toBe('ROLE_LOCKED');
   });
 
-  it('BR-265b: an unknown permission code is refused', () => {
+  it('BR-300b: an unknown permission code is refused', () => {
     expect(checkGrantOverride(rbac, RoleCode.TOHFA_ADMIN, 'no.such.permission', ScopeLevel.ALL)).toBe('UNKNOWN_PERMISSION');
   });
 
-  it('BR-265c (ceiling): a Super-Admin-only-by-design permission can never be granted to an editable role, at any scope', () => {
+  it('BR-300c (ceiling): a Super-Admin-only-by-design permission can never be granted to an editable role, at any scope', () => {
     const saOnly = rbac.document.permissions.filter((p) => isSuperAdminOnlyByDesign(rbac, p.code)).map((p) => p.code);
     // Every role but SUPER_ADMIN holds `none` by default; role.permission.edit and the fair price ceiling are among them.
     expect(saOnly).toContain('role.permission.edit');
@@ -119,7 +119,7 @@ describe('BR-265 grant-editing policy (docs/rbac.json-derived)', () => {
     }
   });
 
-  it('BR-265d: CONDITIONAL cannot be newly introduced; a conditional default keeps its predicate (only conditional or none)', () => {
+  it('BR-300d: CONDITIONAL cannot be newly introduced; a conditional default keeps its predicate (only conditional or none)', () => {
     // listing.approve: FARMER_ADMIN conditional (NOT_OWN_LISTING), MAIN_WH_ADMIN none.
     expect(checkGrantOverride(rbac, RoleCode.MAIN_WH_ADMIN, 'listing.approve', ScopeLevel.CONDITIONAL)).toBe('CONDITIONAL_NOT_DEFAULT');
     expect(checkGrantOverride(rbac, RoleCode.TOHFA_ADMIN, 'warehouse.all.view', ScopeLevel.CONDITIONAL)).toBe('CONDITIONAL_NOT_DEFAULT');
@@ -129,7 +129,7 @@ describe('BR-265 grant-editing policy (docs/rbac.json-derived)', () => {
     expect(checkGrantOverride(rbac, RoleCode.FARMER_ADMIN, 'listing.approve', ScopeLevel.NONE)).toBeNull();
   });
 
-  it('BR-265e (ceiling): a scope no role holds for that permission in rbac.json is refused (handlers were not written for it)', () => {
+  it('BR-300e (ceiling): a scope no role holds for that permission in rbac.json is refused (handlers were not written for it)', () => {
     const p = rbac.document.permissions.find(
       (perm) =>
         !isSuperAdminOnlyByDesign(rbac, perm.code) &&
@@ -141,7 +141,7 @@ describe('BR-265 grant-editing policy (docs/rbac.json-derived)', () => {
     expect(checkGrantOverride(rbac, RoleCode.TOHFA_ADMIN, p!.code, ScopeLevel.OWN)).toBe('SCOPE_NOT_IN_USE');
   });
 
-  it('BR-265f (ceiling): a warehouse/zone-confined role cannot be raised to `all` where its default is not `all`', () => {
+  it('BR-300f (ceiling): a warehouse/zone-confined role cannot be raised to `all` where its default is not `all`', () => {
     const forSub = rbac.document.permissions.find(
       (p) => !isSuperAdminOnlyByDesign(rbac, p.code) && p.predicate === undefined && p.grants.SUB_WH_ADMIN === ScopeLevel.NONE,
     )!;
@@ -154,7 +154,7 @@ describe('BR-265 grant-editing policy (docs/rbac.json-derived)', () => {
     expect(checkGrantOverride(rbac, RoleCode.MAIN_WH_ADMIN, grantableToMainWh(), ScopeLevel.ALL)).toBeNull();
   });
 
-  it('BR-265g: the default itself is always a legal value (a reset of that entry)', () => {
+  it('BR-300g: the default itself is always a legal value (a reset of that entry)', () => {
     for (const p of rbac.document.permissions) {
       for (const role of ADMIN_EDITABLE) {
         expect(checkGrantOverride(rbac, role, p.code, rbac.grantFor(p.code, role)), `${role} ${p.code}`).toBeNull();
@@ -163,14 +163,14 @@ describe('BR-265 grant-editing policy (docs/rbac.json-derived)', () => {
   });
 });
 
-describe('BR-265 runtime overlay', () => {
-  it('BR-265h: with overrides disabled (unit tests, scripts) the effective grant is exactly rbac.json', () => {
+describe('BR-300 runtime overlay', () => {
+  it('BR-300h: with overrides disabled (unit tests, scripts) the effective grant is exactly rbac.json', () => {
     for (const p of rbac.document.permissions.slice(0, 50)) {
       for (const role of rbac.rolesByCode.keys()) expect(effectiveGrant(p.code, role)).toBe(rbac.grantFor(p.code, role));
     }
   });
 
-  it('BR-265h: a valid override replaces the default; an invalid one (locked role, ceiling) is ignored', async () => {
+  it('BR-300h: a valid override replaces the default; an invalid one (locked role, ceiling) is ignored', async () => {
     const target = grantableToMainWh();
     const mem = memorySource([
       { roleCode: 'MAIN_WH_ADMIN', permissionCode: target, scope: 'all' },
@@ -193,7 +193,7 @@ describe('BR-265 runtime overlay', () => {
     expect(resolveScope(actor, 'role.definition.view')).toBeNull();
   });
 
-  it('BR-265i: the version is re-checked after the TTL, and the overrides reloaded only when it changed', async () => {
+  it('BR-300i: the version is re-checked after the TTL, and the overrides reloaded only when it changed', async () => {
     let now = 1_000;
     const mem = memorySource();
     await enableGrantOverrides(mem.source, { ttlMs: 5_000, now: () => now });
@@ -215,7 +215,7 @@ describe('BR-265 runtime overlay', () => {
     expect(effectiveGrant(target, RoleCode.MAIN_WH_ADMIN)).toBe(ScopeLevel.ALL);
   });
 
-  it('BR-265i: refreshGrantOverrides (called after a save) reloads at once, ignoring the TTL', async () => {
+  it('BR-300i: refreshGrantOverrides (called after a save) reloads at once, ignoring the TTL', async () => {
     const mem = memorySource();
     await enableGrantOverrides(mem.source, { ttlMs: 60_000 });
     const target = grantableToMainWh();
@@ -224,7 +224,7 @@ describe('BR-265 runtime overlay', () => {
     expect(effectiveGrant(target, RoleCode.MAIN_WH_ADMIN)).toBe(ScopeLevel.ALL);
   });
 
-  it('BR-265j: fails closed: overrides that cannot be verified refuse the request (503), never fall back to rbac.json', async () => {
+  it('BR-300j: fails closed: overrides that cannot be verified refuse the request (503), never fall back to rbac.json', async () => {
     let now = 0;
     const mem = memorySource();
     await enableGrantOverrides(mem.source, { ttlMs: 1_000, now: () => now });
@@ -237,7 +237,7 @@ describe('BR-265 runtime overlay', () => {
     await expect(ensureGrantOverridesFresh()).resolves.toBeUndefined();
   });
 
-  it('BR-265j: enabling fails (the server must not start) when the overrides cannot be loaded', async () => {
+  it('BR-300j: enabling fails (the server must not start) when the overrides cannot be loaded', async () => {
     const mem = memorySource();
     mem.fail(true);
     await expect(enableGrantOverrides(mem.source)).rejects.toThrow();
@@ -245,7 +245,7 @@ describe('BR-265 runtime overlay', () => {
   });
 });
 
-describe('BR-265k: the very next request after a refresh uses the new grants (real middleware, real token)', () => {
+describe('BR-300k: the very next request after a refresh uses the new grants (real middleware, real token)', () => {
   let server: Server;
   const target = grantableToMainWh();
   const mainWh = `Bearer ${signAccessToken({ sub: IDS.userTohfaAdmin, roles: [{ code: RoleCode.MAIN_WH_ADMIN }], farmerId: null, customerId: null })}`;

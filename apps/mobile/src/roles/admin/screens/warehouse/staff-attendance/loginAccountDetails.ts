@@ -1,5 +1,5 @@
 /**
- * BR-253 on the client: the details an "Application login" account carries on
+ * BR-297 on the client: the details an "Application login" account carries on
  * the Create account form (login email, alternate mobile, ID proof type and
  * number, one emergency number), for POST /admin/accounts and POST
  * /admin/sub-warehouse-admins.
@@ -38,7 +38,7 @@ import type { StaffIdProofType } from '../../../api/staff';
 import type { TranslationKey } from '../../../i18n';
 import { EMAIL_PATTERN, ID_PROOF_NUMBER_ERROR, isValidIdProofNumber, type FieldErrors } from './staffDetailsValidation';
 
-// The ID number check is shared with the staff record (BR-263), so it lives with
+// The ID number check is shared with the staff record (BR-298), so it lives with
 // the staff details; re-exported here for the login path's existing callers.
 export { ID_PROOF_NUMBER_ERROR, isValidIdProofNumber };
 
@@ -119,7 +119,7 @@ export function validateLoginDetails(login: LoginDetailsForm, mobile: string): F
 // ─── Payload ─────────────────────────────────────────────────────────────────
 
 /**
- * The BR-253 part of a login create body, for details that passed
+ * The BR-297 part of a login create body, for details that passed
  * validateLoginDetails. Only keys with a value are present.
  */
 export function buildLoginDetailsPayload(login: LoginDetailsForm): AdminLoginDetailsBody {

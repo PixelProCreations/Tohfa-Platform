@@ -10,7 +10,7 @@
  * ---------------------------------------------------------------------------
  * The model
  * ---------------------------------------------------------------------------
- * docs/rbac.json maps (permission code, role code) -> scope level. Since BR-265 a Super Admin can
+ * docs/rbac.json maps (permission code, role code) -> scope level. Since BR-300 a Super Admin can
  * override a grant in-app; the override is stored in role_permissions and overlays the file at
  * runtime (rbac/grantOverrides.ts: effective = valid override ?? rbac.json default). The
  * middleware makes sure that overlay is current before it resolves, and fails closed (503) when
@@ -124,7 +124,7 @@ export function resolveScope(actor: Actor, permissionCode: string): ResolvedScop
   let best: { level: ScopeLevel; role: RoleCode } | null = null;
 
   for (const assignment of actor.roles) {
-    // BR-265: the in-app override when one is loaded, else the rbac.json default.
+    // BR-300: the in-app override when one is loaded, else the rbac.json default.
     const level = effectiveGrant(permission.code, assignment.code);
     if (level === ScopeLevel.NONE) continue;
     if (best === null || SCOPE_RANK[level] > SCOPE_RANK[best.level]) {
@@ -161,7 +161,7 @@ export function requirePermission(permissionCode: string): RequestHandler {
   loadRbac().permission(permissionCode);
 
   return (req, _res, next) => {
-    // BR-265: the grant cache must be current (or the request is refused, 503) before resolving.
+    // BR-300: the grant cache must be current (or the request is refused, 503) before resolving.
     // Synchronous when it already is (the common case, and every unit test in static mode).
     if (grantOverridesAreFresh()) {
       authorize(req, next);
@@ -247,7 +247,7 @@ export function requireAnyPermission(permissionCodes: readonly string[]): Reques
   const gates = permissionCodes.map((code) => ({ code, gate: requirePermission(code) }));
 
   return (req, res, next) => {
-    // BR-265: the gate below resolves scopes itself, so the grant cache must be current first.
+    // BR-300: the gate below resolves scopes itself, so the grant cache must be current first.
     if (grantOverridesAreFresh()) {
       gate(req, res, next);
       return;

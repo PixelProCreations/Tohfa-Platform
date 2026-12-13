@@ -279,15 +279,15 @@ export function SettingsScreen({
 
         <View style={profileLayout.gap} />
         <MenuCard>
-          <MenuRow icon={<LogoutIcon />} title="Logout" danger onPress={() => setShowLogout(true)} />
+          <MenuRow icon={<LogoutIcon />} title={t('settings.row.logout')} danger onPress={() => setShowLogout(true)} />
         </MenuCard>
       </ScrollView>
 
       <ConfirmDialog
         visible={showLogout}
-        title="Logout?"
-        message={`Are you sure you want to sign out of your ${subtitle ? (subtitle.split('·')[0] ?? '').trim() : roleLabel} account?`}
-        confirmLabel="Logout"
+        title={t('settings.logout.title')}
+        message={t('settings.logout.message')}
+        confirmLabel={t('settings.logout.confirm')}
         destructive
         icon={<LogoutIcon />}
         onConfirm={handleLogout}

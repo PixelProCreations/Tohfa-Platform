@@ -17,7 +17,7 @@ import { loadRbac } from './rbac/loadRbac.js';
 // permission matrix must stop the deploy, not fail the first request.
 const rbac = loadRbac();
 
-// BR-265: in-app grant overrides (role_permissions.is_override) overlay rbac.json at runtime. Load
+// BR-300: in-app grant overrides (role_permissions.is_override) overlay rbac.json at runtime. Load
 // them before accepting traffic; if they cannot be read the process must not serve (fail closed:
 // serving from rbac.json alone would silently restore every grant a Super Admin removed).
 await enableGrantOverrides(pgGrantOverrideSource(pool));

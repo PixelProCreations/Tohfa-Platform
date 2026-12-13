@@ -12,7 +12,7 @@
  *    The audit image names the role, warehouse and admin code only: never the name or the mobile.
  *  - a taken mobile is 409 and the message never echoes it: an admin is never attached to an
  *    existing account.
- *  - BR-253: the optional login details (email, alternate mobile, ID proof, emergency number) are
+ *  - BR-297: the optional login details (email, alternate mobile, ID proof, emergency number) are
  *    checked before any write and stored in the same transaction (shared with POST /admin/accounts,
  *    admin-accounts/admin-login-details.ts); a taken email is 409 ADMIN_EMAIL_TAKEN. The audit row
  *    names the details provided, never a value.
@@ -44,7 +44,7 @@ export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise
 
 export interface SubAdminsServiceDeps {
   repo: SubAdminsRepo;
-  /** BR-253 login details of a created account (users.email + admin_profiles). */
+  /** BR-297 login details of a created account (users.email + admin_profiles). */
   loginDetailsRepo: AdminLoginDetailsRepo;
   db: Executor;
   runTx: TransactionRunner;
@@ -92,9 +92,9 @@ export function createSubAdminsService(deps: Partial<SubAdminsServiceDeps> = {})
           errors: { 'body.warehouseId': ['Required.'] },
         });
       }
-      // BR-253: cross-field checks on the login details, before any write.
+      // BR-297: cross-field checks on the login details, before any write.
       assertLoginDetails(body.mobile, body);
-      // The full ID number stops here: only its last 4 go on (BR-253).
+      // The full ID number stops here: only its last 4 go on (BR-297).
       const details = loginDetailsOf(body);
       const detailFields = providedLoginDetailFields(details);
 

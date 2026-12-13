@@ -1,5 +1,5 @@
 /**
- * Schedule Market Open / Close Screen (SA-M2-S02 / SA-M2-S03), BR-252.
+ * Schedule Market Open / Close Screen (SA-M2-S02 / SA-M2-S03), BR-296.
  * Unified scheduling screen for automated market opening and closing windows.
  * Gated by market.schedule.manage (Super Admin and TOHFA Admin).
  *

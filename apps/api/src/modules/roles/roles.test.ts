@@ -47,7 +47,7 @@ function fakeRepo(): { repo: RolesRepo; calls: Array<string | undefined> } {
     async listGrants(_db, code) {
       return GRANTS.filter((g) => code === undefined || g.roleCode === code);
     },
-    // BR-265 write-side methods: the read tests never reach them.
+    // BR-300 write-side methods: the read tests never reach them.
     async listOverrides() {
       return [];
     },
@@ -78,7 +78,7 @@ describe('roles service (BR-109)', () => {
     for (const item of result.items) expect(roleDefinition.parse(item)).toEqual(item);
     expect(result.items[0]).toMatchObject({ level: 1, scopeDimension: null, summary: 'Full system.' });
     expect(result.items[0]!.permissions.map((p) => p.code)).toEqual(['a.one', 'b.two']);
-    // a.one is not an rbac.json code, so its default is reported as `none` (BR-265 fields).
+    // a.one is not an rbac.json code, so its default is reported as `none` (BR-300 fields).
     expect(result.items[1]!.permissions).toEqual([
       { code: 'a.one', module: 'M', description: 'A one', scope: 'own', predicate: null, isOverride: false, defaultScope: 'none' },
     ]);
@@ -121,7 +121,7 @@ describe('roles router (BR-109c)', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it('BR-109c: the router registers the two GET routes, plus only the BR-265 grant-editing writes', () => {
+  it('BR-109c: the router registers the two GET routes, plus only the BR-300 grant-editing writes', () => {
     const routes = rolesRouter.stack
       .filter((layer) => layer.route !== undefined)
       .flatMap((layer) => {
@@ -178,7 +178,7 @@ describeIfDatabase('roles (PostgreSQL, rolled back)', () => {
       for (const role of result.items) {
         expect(roleDefinition.parse(role)).toEqual(role);
         expect(role.level).toBe(rbac.rolesByCode.get(role.code as RoleCode)!.level);
-        // BR-265: rbac.json overlaid by the role's marked in-app overrides (intended state).
+        // BR-300: rbac.json overlaid by the role's marked in-app overrides (intended state).
         const overridden = new Map(role.overrides.map((o) => [o.permissionCode, o.scope]));
         const expected = rbac.document.permissions
           .map((p) => [p.code, overridden.get(p.code) ?? p.grants[role.code as RoleCode] ?? 'none'] as const)

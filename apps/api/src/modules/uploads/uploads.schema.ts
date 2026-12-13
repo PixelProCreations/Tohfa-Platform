@@ -22,9 +22,9 @@ export const UploadPurpose = {
   WAREHOUSE_DOCUMENT: 'WAREHOUSE_DOCUMENT',
   /** Supporting document/image attached to an approved inputs catalogue item (D11). */
   INPUT_DOCUMENT: 'INPUT_DOCUMENT',
-  /** A warehouse staff member's photo, attached at create or by PATCH (BR-264). Always private. */
+  /** A warehouse staff member's photo, attached at create or by PATCH (BR-299). Always private. */
   STAFF_PHOTO: 'STAFF_PHOTO',
-  /** A file for a warehouse staff record (ID, address, bank proof ...), attached at create (BR-264). Always private. */
+  /** A file for a warehouse staff record (ID, address, bank proof ...), attached at create (BR-299). Always private. */
   STAFF_DOCUMENT: 'STAFF_DOCUMENT',
 } as const;
 

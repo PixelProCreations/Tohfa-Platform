@@ -3,6 +3,7 @@
   "marketControl.status.closed": "மூடப்பட்டுள்ளது",
   "marketControl.status.partial": "பகுதியளவு திறந்துள்ளது",
   "marketControl.status.loadError": "சந்தை நிலையை ஏற்ற முடியவில்லை.",
+  "marketControl.status.partialLoadError": "இவற்றின் சந்தை நிலையை ஏற்ற முடியவில்லை: {{names}}.",
   "marketControl.retry": "மீண்டும் முயலவும்",
   "marketControl.open": "சந்தையைத் திற",
   "marketControl.scope": "செயலில் உள்ள {{count}} கிடங்குகள் அனைத்திற்கும் பொருந்தும்.",

@@ -127,7 +127,7 @@ vi.mock('../api/auditLog', async (importOriginal) => ({
   listAuditLog: h.listAuditLog,
 }));
 
-// Market Control card (BR-252): the warehouse list and per-warehouse market reads/writes.
+// Market Control card (BR-296): the warehouse list and per-warehouse market reads/writes.
 vi.mock('../api/warehouseList', async (importOriginal) => ({
   ...(await importOriginal<typeof WarehouseListModule>()),
   listAllWarehouses: h.listAllWarehouses,
@@ -646,7 +646,7 @@ describe('Super Admin home: a card with no endpoint is the dash, never a number'
     for (const value of Object.values(values)) expect(value).toBe(ADMIN_NO_VALUE);
   });
 
-  it('BR-252: without market.schedule.manage the market card fetches nothing, shows the dash and Close Market is disabled', async () => {
+  it('BR-296: without market.schedule.manage the market card fetches nothing, shows the dash and Close Market is disabled', async () => {
     const tree = await mount();
     const text = allText(tree);
     expect(h.listAllWarehouses).not.toHaveBeenCalled();
@@ -665,7 +665,7 @@ describe('Super Admin home: a card with no endpoint is the dash, never a number'
     expect(close.props.disabled).toBe(true);
   });
 
-  it('BR-252: with market.schedule.manage the badge summarizes every active warehouse and the upcoming list is real', async () => {
+  it('BR-296: with market.schedule.manage the badge summarizes every active warehouse and the upcoming list is real', async () => {
     signedIn('Super Administrator', [...HOME_GRANTS, 'market.schedule.manage']);
     h.listAllWarehouses.mockResolvedValue([
       { id: 'w1', isActive: true },
@@ -699,6 +699,25 @@ describe('Super Admin home: a card with no endpoint is the dash, never a number'
         n.findAll((c) => (c.type as unknown) === 'Text').some((c) => textOf(c.children) === t('superAdminDashboard.market.close')),
     )[0]!;
     expect(close.props.disabled).toBe(false);
+  });
+
+  it('BR-296: one warehouse failing its market read keeps the card: the others load and the failed one is named', async () => {
+    signedIn('Super Administrator', [...HOME_GRANTS, 'market.schedule.manage']);
+    h.listAllWarehouses.mockResolvedValue([
+      { id: 'w1', name: 'Ooty Main', isActive: true },
+      { id: 'w2', name: 'Coonoor Sub', isActive: true },
+    ]);
+    h.getMarketStatus.mockImplementation(async (id: string) => {
+      if (id === 'w2') throw new Error('HTTP 500');
+      return { warehouseId: id, isMarketOpen: true };
+    });
+    h.listMarketSchedules.mockResolvedValue({ items: [] });
+    const tree = await mount();
+    const text = allText(tree);
+    expect(text).not.toContain(t('marketControl.status.loadError'));
+    expect(text).toContain(t('marketControl.status.open'));
+    expect(text).toContain(t('marketControl.status.partialLoadError', { names: 'Coonoor Sub' }));
+    expect(text).toContain(t('marketControl.upcoming.empty'));
   });
 
   it('no fixture rows, names or stamps render on the Home tab', async () => {

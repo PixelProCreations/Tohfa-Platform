@@ -66,7 +66,7 @@ describe('sub warehouse admin schemas', () => {
       { ...body, role: 'SUPER_ADMIN' },
       { ...body, roleCode: 'SUPER_ADMIN' },
       { ...body, password: 'Password@123' },
-      // BR-253 made a valid `email` and an ID number accepted login details; a malformed email, a
+      // BR-297 made a valid `email` and an ID number accepted login details; a malformed email, a
       // name on the ID and a client-sent last 4 are not.
       { ...body, email: 'not-an-email' },
       { ...body, idProofName: 'Karthik Kumar' },
@@ -193,7 +193,7 @@ describeIfDatabase('sub warehouse admin service (PostgreSQL)', () => {
 
       expect(created).toMatchObject({ fullName: 'Karthik Kumar', status: 'ACTIVE', warehouseId: wh.coonoor });
       expect(created.adminCode).toMatch(/^SWA-\d{3,}$/);
-      // BR-253: the create answer also echoes the login details as stored (none sent here: all null).
+      // BR-297: the create answer also echoes the login details as stored (none sent here: all null).
       expect(Object.keys(created).sort()).toEqual([
         'adminCode', 'altMobile', 'assignedAt', 'email', 'emergencyContactPhone', 'fullName', 'idProofNumberLast4', 'idProofType', 'status', 'userId', 'warehouseId',
       ]);

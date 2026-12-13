@@ -1,6 +1,6 @@
 /**
  * Pure decisions behind the Super Admin "Market Control" card and the schedule
- * screen (BR-252: market open/close is one effective state shared by the admin
+ * screen (BR-296: market open/close is one effective state shared by the admin
  * card, the customer card and checkout; schedules are IST wall-clock, compared
  * in UTC). No React, no I/O, so all of it is unit-tested in plain Node
  * (../tests/market_control_model.test.ts).

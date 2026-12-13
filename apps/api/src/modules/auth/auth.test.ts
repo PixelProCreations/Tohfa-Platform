@@ -270,8 +270,8 @@ describe('Auth Module & BR-32 Test Contract', () => {
     });
   });
 
-  describe('Login OTP account existence check', () => {
-    it('rejects LOGIN OTP send with 404 NOT_FOUND when no user or live farmer application exists', async () => {
+  describe('BR-142i: login OTP send for an unknown number (owner decision 2026-12-11)', () => {
+    it('BR-142i: rejects LOGIN OTP send with 404 NOT_FOUND, asking the user to check the number, when no user or live farmer application exists', async () => {
       const mobile = '+919000000098';
       let createdChallenge = false;
       const repo = mockRepo({
@@ -285,7 +285,13 @@ describe('Auth Module & BR-32 Test Contract', () => {
 
       await expect(
         service.sendOtp({ mobile, purpose: 'LOGIN' }, { requireAccountForLogin: true }),
-      ).rejects.toThrow(expect.objectContaining({ code: 'NOT_FOUND', status: 404 }));
+      ).rejects.toThrow(
+        expect.objectContaining({
+          code: 'NOT_FOUND',
+          status: 404,
+          detail: 'Please check the mobile number. No TOHFA account was found for it.',
+        }),
+      );
       expect(createdChallenge).toBe(false);
     });
 

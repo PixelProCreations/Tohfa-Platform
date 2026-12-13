@@ -38,9 +38,9 @@ const designation = z.string().trim().min(1).max(80);
 const phone = z.string().regex(PHONE, 'Must be 10 to 15 digits, with an optional leading +');
 
 // ---------------------------------------------------------------------------
-// BR-252: personal, contact, employment, bank and emergency details
+// BR-295: personal, contact, employment, bank and emergency details
 // ---------------------------------------------------------------------------
-/** Each pattern matches the CHECK of the same column in db/migrations/0215_warehouse_staff_profile_details.sql. */
+/** Each pattern matches the CHECK of the same column in db/migrations/0246_warehouse_staff_profile_details.sql. */
 const PIN_CODE = /^[1-9][0-9]{5}$/;
 const EMPLOYEE_ID = /^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$/;
 const ACCOUNT_NUMBER = /^[0-9]{9,18}$/;
@@ -66,8 +66,8 @@ const dateOfBirth = isoDate.refine((value) => value >= MIN_DATE_OF_BIRTH, {
 });
 
 /**
- * The BR-252 scalars, all optional and nullable (omitted or null is stored NULL). The ID proof
- * NUMBER is not one of them: it is accepted separately (`idProofNumber`, BR-263) and only its last
+ * The BR-295 scalars, all optional and nullable (omitted or null is stored NULL). The ID proof
+ * NUMBER is not one of them: it is accepted separately (`idProofNumber`, BR-298) and only its last
  * 4 characters are ever stored, so it never travels as a plain column value.
  */
 const staffProfileFields = {
@@ -106,15 +106,15 @@ export type StaffProfileField = keyof typeof staffProfileFields;
 export const staffProfileFieldNames = Object.keys(staffProfileFields) as StaffProfileField[];
 
 /**
- * BR-263: the FULL ID proof number as typed, the same field as BR-253's admin login detail (at most
+ * BR-298: the FULL ID proof number as typed, the same field as BR-297's admin login detail (at most
  * 40 characters; spaces and hyphens removed and upper-cased here; letters and digits only). The
  * service checks it against its type and keeps the last 4 characters only. Never echoed in a message.
  */
 const idProofNumber = adminLoginDetailsFields.idProofNumber;
 
 /**
- * BR-264: the kinds of file a staff record can carry, one upload each. Matches the doc_type CHECK of
- * warehouse_staff_attachments (db/migrations/0228_warehouse_staff_photo_and_attachments.sql).
+ * BR-299: the kinds of file a staff record can carry, one upload each. Matches the doc_type CHECK of
+ * warehouse_staff_attachments (db/migrations/0250_warehouse_staff_photo_and_attachments.sql).
  */
 export const staffAttachmentDocTypes = [
   'ID_PROOF',
@@ -128,13 +128,13 @@ export const staffAttachmentDocTypes = [
 ] as const;
 export type StaffAttachmentDocType = (typeof staffAttachmentDocTypes)[number];
 
-/** BR-264: a STAFF_DOCUMENT upload for one document type. */
+/** BR-299: a STAFF_DOCUMENT upload for one document type. */
 const staffAttachmentInput = z
   .object({ docType: z.enum(staffAttachmentDocTypes), uploadId: uuid('uploadId') })
   .strict();
 
 /**
- * BR-264: at most one file per document type (so the length cap is the number of types, a payload
+ * BR-299: at most one file per document type (so the length cap is the number of types, a payload
  * guard rather than a business threshold), and one upload can back only one entry.
  */
 const staffAttachmentsInput = z
@@ -203,11 +203,11 @@ export const createStaffBody = z
     warehouseId: uuid('warehouseId').optional(),
     status: staffStatusEnum.default('ACTIVE'),
     ...staffProfileFields,
-    /** BR-263: needs `idProofType`; only its last 4 characters are stored. */
+    /** BR-298: needs `idProofType`; only its last 4 characters are stored. */
     idProofNumber,
-    /** BR-264: the id of the actor's own STAFF_PHOTO upload. */
+    /** BR-299: the id of the actor's own STAFF_PHOTO upload. */
     photoUploadId: uuid('photoUploadId').nullable().optional(),
-    /** BR-264: the actor's own STAFF_DOCUMENT uploads, one per document type. Create-only. */
+    /** BR-299: the actor's own STAFF_DOCUMENT uploads, one per document type. Create-only. */
     documents: staffAttachmentsInput.optional(),
     bankAccount: createStaffBankAccountBody.nullable().optional(),
     emergencyContact: createStaffEmergencyContactBody.nullable().optional(),
@@ -226,11 +226,11 @@ export const updateStaffBody = z
     /** `null` clears a field. Bank account and emergency contact have their own routes. */
     ...staffProfileFields,
     /**
-     * BR-263: `null` clears it. Checked against `idProofType` from this body, else the stored one.
+     * BR-298: `null` clears it. Checked against `idProofType` from this body, else the stored one.
      * Changing or clearing `idProofType` without a new number clears the stored last 4.
      */
     idProofNumber,
-    /** BR-264: a new STAFF_PHOTO upload sets or replaces the photo; `null` removes it. */
+    /** BR-299: a new STAFF_PHOTO upload sets or replaces the photo; `null` removes it. */
     photoUploadId: uuid('photoUploadId').nullable().optional(),
   })
   .strict()
@@ -268,7 +268,7 @@ export const staffBankAccountResponse = z
     id: z.string().uuid(),
     staffId: z.string().uuid(),
     accountHolderName: z.string(),
-    /** Null when the account was created through POST /admin/warehouse-staff (last 4 digits only, BR-252). */
+    /** Null when the account was created through POST /admin/warehouse-staff (last 4 digits only, BR-295). */
     accountNumber: z.string().nullable(),
     accountNumberLast4: z.string().nullable(),
     accountType: z.enum(bankAccountTypes).nullable(),
@@ -452,7 +452,7 @@ export const staffResponse = z.object({
 });
 export type StaffResponse = z.infer<typeof staffResponse>;
 
-/** BR-252: the detail read (GET by id, and the POST / PATCH result). The list keeps `staffResponse`. */
+/** BR-295: the detail read (GET by id, and the POST / PATCH result). The list keeps `staffResponse`. */
 export const staffDetailResponse = staffResponse.extend({
   dateOfBirth: z.string().nullable(),
   gender: z.enum(genders).nullable(),
@@ -470,14 +470,14 @@ export const staffDetailResponse = staffResponse.extend({
   pinCode: z.string().nullable(),
   idProofType: z.enum(idProofTypes).nullable(),
   idProofName: z.string().nullable(),
-  /** BR-263: the last 4 characters only; the full number is never stored or answered. */
+  /** BR-298: the last 4 characters only; the full number is never stored or answered. */
   idProofNumberLast4: z.string().regex(/^[A-Z0-9]{4}$/).nullable(),
   employeeId: z.string().nullable(),
   employmentType: z.enum(employmentTypes).nullable(),
   department: z.string().nullable(),
-  /** BR-264: a 15-minute signed read URL of the photo (never the storage key), or null. */
+  /** BR-299: a 15-minute signed read URL of the photo (never the storage key), or null. */
   photoUrl: z.string().nullable(),
-  /** BR-264: the files uploaded for this record, oldest first; each URL is signed for 15 minutes. */
+  /** BR-299: the files uploaded for this record, oldest first; each URL is signed for 15 minutes. */
   documents: z.array(
     z.object({
       id: z.string().uuid(),

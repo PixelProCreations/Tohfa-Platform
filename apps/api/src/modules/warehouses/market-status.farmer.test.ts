@@ -1,5 +1,5 @@
 /**
- * BR-252 (amended 2026-12-08): GET /v1/farmers/me/market-status — the farmer
+ * BR-296 (amended 2026-12-08): GET /v1/farmers/me/market-status — the farmer
  * dashboard "market closed / closes at" card. Same allow-listed shape as the
  * customer read (isOpen, nextChangeAt, nextChangeAction, messageKey), computed
  * by the same `resolveMarketState` as the cart/checkout gate. Warehouse: the
@@ -23,7 +23,7 @@ function randomMobile(): string {
   return `+917${Math.floor(100000000 + Math.random() * 899999999)}`;
 }
 
-describeIfDatabase('BR-252: farmer market status', () => {
+describeIfDatabase('BR-296: farmer market status', () => {
   let server: Server;
   let ready = false;
 
@@ -60,10 +60,10 @@ describeIfDatabase('BR-252: farmer market status', () => {
     server = createApp().listen(0);
 
     for (const [id, name, type] of [
-      [adminId, 'SA BR-252 farmer', 'ADMIN'],
-      [zonedFarmerUserId, 'Zoned Farmer BR-252', 'FARMER'],
-      [looseFarmerUserId, 'Loose Farmer BR-252', 'FARMER'],
-      [customerUserId, 'Customer BR-252 farmer', 'CUSTOMER'],
+      [adminId, 'SA BR-296 farmer', 'ADMIN'],
+      [zonedFarmerUserId, 'Zoned Farmer BR-296', 'FARMER'],
+      [looseFarmerUserId, 'Loose Farmer BR-296', 'FARMER'],
+      [customerUserId, 'Customer BR-296 farmer', 'CUSTOMER'],
     ] as const) {
       await pool.query(
         `INSERT INTO users (id, full_name, mobile, user_type, status) VALUES ($1, $2, $3, $4, 'ACTIVE')`,
@@ -73,11 +73,11 @@ describeIfDatabase('BR-252: farmer market status', () => {
     for (const id of [warehouseId, otherWarehouseId]) {
       await pool.query(
         `INSERT INTO warehouses (id, code, name, type, city, is_active, is_market_open)
-         VALUES ($1, $2, 'BR-252 Farmer Hub', 'MAIN', 'Ooty', true, true)`,
+         VALUES ($1, $2, 'BR-296 Farmer Hub', 'MAIN', 'Ooty', true, true)`,
         [id, `WH-252F-${id.slice(0, 6)}`],
       );
     }
-    await pool.query(`INSERT INTO zones (id, code, name, warehouse_id, is_active) VALUES ($1, $2, 'BR-252 Zone', $3, true)`, [
+    await pool.query(`INSERT INTO zones (id, code, name, warehouse_id, is_active) VALUES ($1, $2, 'BR-296 Zone', $3, true)`, [
       zoneId,
       `Z-252-${zoneId.slice(0, 6)}`,
       warehouseId,
@@ -112,7 +112,7 @@ describeIfDatabase('BR-252: farmer market status', () => {
     }
   });
 
-  it('BR-252: no token is 401; a CUSTOMER session is 403 (farmer-only read)', async (ctx) => {
+  it('BR-296: no token is 401; a CUSTOMER session is 403 (farmer-only read)', async (ctx) => {
     if (!ready) return ctx.skip();
     expect((await request(server).get(PATH)).status).toBe(401);
     const customer = await request(server)
@@ -124,7 +124,7 @@ describeIfDatabase('BR-252: farmer market status', () => {
     expect(customer.status).toBe(403);
   });
 
-  it("BR-252: a FARMER gets 200 with only the allow-listed keys; closing the farmer's zone warehouse closes it (no reason, no warehouse id)", async (ctx) => {
+  it("BR-296: a FARMER gets 200 with only the allow-listed keys; closing the farmer's zone warehouse closes it (no reason, no warehouse id)", async (ctx) => {
     if (!ready) return ctx.skip();
     const farmer = farmerToken(zonedFarmerUserId, zonedFarmerId);
     await setOpen(warehouseId, true);
@@ -151,7 +151,7 @@ describeIfDatabase('BR-252: farmer market status', () => {
     await setOpen(otherWarehouseId, true);
   });
 
-  it('BR-252: a farmer with no zone warehouse gets the all-warehouses answer: closed only when every active warehouse is closed', async (ctx) => {
+  it('BR-296: a farmer with no zone warehouse gets the all-warehouses answer: closed only when every active warehouse is closed', async (ctx) => {
     if (!ready) return ctx.skip();
     const farmer = farmerToken(looseFarmerUserId, looseFarmerId);
     const res = await request(server).get(PATH).set('Authorization', `Bearer ${farmer}`);
@@ -185,7 +185,7 @@ describeIfDatabase('BR-252: farmer market status', () => {
     }
   });
 
-  it('BR-252: an explicit valid warehouseId wins over the zone warehouse; an unknown one is 404', async (ctx) => {
+  it('BR-296: an explicit valid warehouseId wins over the zone warehouse; an unknown one is 404', async (ctx) => {
     if (!ready) return ctx.skip();
     const farmer = farmerToken(zonedFarmerUserId, zonedFarmerId);
     await setOpen(otherWarehouseId, false);

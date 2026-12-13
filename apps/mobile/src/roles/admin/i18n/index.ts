@@ -112,7 +112,7 @@ import staffAccountCreateTa from './staffAccountCreate.ta.json';
 // Staff list: floor staff and admin accounts in one list (staff-attendance/staffAccountsMerge.ts).
 import staffAccountsEn from './staffAccounts.en.json';
 import staffAccountsTa from './staffAccounts.ta.json';
-// Super Admin Market Control card + schedule screen (BR-252).
+// Super Admin Market Control card + schedule screen (BR-296).
 import marketControlEn from './marketControl.en.json';
 import marketControlTa from './marketControl.ta.json';
 

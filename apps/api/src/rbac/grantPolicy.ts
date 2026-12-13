@@ -1,5 +1,5 @@
 /**
- * BR-265: which in-app grant overrides are allowed. Pure functions over docs/rbac.json.
+ * BR-300: which in-app grant overrides are allowed. Pure functions over docs/rbac.json.
  *
  * Used twice, on purpose:
  *  - by the roles service, to refuse an edit (409 / 422) before anything is written;
@@ -13,7 +13,7 @@
  *    (b) the end-user roles, i.e. roles whose scope dimension is `farmer_id` or `customer_id`
  *    (today FARMER and CUSTOMER): BR-16 farm-anonymity and the own-data rules (BR-36) must not be
  *    loosened from an admin UI.
- *  - PRIVILEGE CEILING for the editable roles (see docs/rules.md BR-265 for the reasoning):
+ *  - PRIVILEGE CEILING for the editable roles (see docs/rules.md BR-300 for the reasoning):
  *    1. SUPER_ADMIN_ONLY   a permission every non-editor role holds at `none` by default is
  *                          Super-Admin-only by design (the "SA only" rows of the matrix: fair price
  *                          ceiling, payouts above Rs 10,000, role editing, admin creation ...).

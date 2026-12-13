@@ -1,11 +1,11 @@
 /**
- * Role definitions (BR-109) and in-app grant editing (BR-265).
+ * Role definitions (BR-109) and in-app grant editing (BR-300).
  *
  * READ SCOPE. `role.definition.view` is `all` for SUPER/TOHFA and `view` for the three
  * warehouse/zone admin roles. Role definitions are not warehouse, zone or farmer rows, so there is
  * nothing to narrow: every caller holding the code reads the same list.
  *
- * WRITE (BR-265). `role.permission.edit` (SUPER_ADMIN only) sets grants of an editable role as DB
+ * WRITE (BR-300). `role.permission.edit` (SUPER_ADMIN only) sets grants of an editable role as DB
  * overrides of docs/rbac.json. The rules live in rbac/grantPolicy.ts and are checked BEFORE the
  * transaction opens; inside it the role row is locked (two edits of one role are serialized), the
  * changed grants are written, the override version is bumped and ONE audit row records the
@@ -40,9 +40,9 @@ export interface RolesServiceDeps {
 export interface RolesService {
   list(scope: ResolvedScope): Promise<RoleListResponse>;
   get(scope: ResolvedScope, code: string): Promise<RoleDefinition>;
-  /** BR-265: set grants of an editable role (PATCH semantics). */
+  /** BR-300: set grants of an editable role (PATCH semantics). */
   updatePermissions(scope: ResolvedScope, code: string, body: UpdateRolePermissionsBody): Promise<RoleDefinition>;
-  /** BR-265: drop every override of an editable role (back to docs/rbac.json). */
+  /** BR-300: drop every override of an editable role (back to docs/rbac.json). */
   resetPermissions(scope: ResolvedScope, code: string): Promise<RoleDefinition>;
 }
 
@@ -151,7 +151,7 @@ export function createRolesService(deps: Partial<RolesServiceDeps> = {}): RolesS
     } catch (error) {
       // refreshGrantOverrides already forced the next request to re-verify (and fail closed if it
       // still cannot), so the committed change is never silently ignored.
-      logger.error({ err: error, roleCode: code }, 'BR-265: grant cache refresh after save failed');
+      logger.error({ err: error, roleCode: code }, 'BR-300: grant cache refresh after save failed');
     }
   }
 
@@ -193,7 +193,7 @@ export function createRolesService(deps: Partial<RolesServiceDeps> = {}): RolesS
       });
       if (violations.length > 0) {
         throw new AppError('ROLE_GRANT_NOT_ALLOWED', {
-          detail: 'One or more grants are over the privilege ceiling for this role (BR-265).',
+          detail: 'One or more grants are over the privilege ceiling for this role (BR-300).',
           errors,
           meta: { roleCode: code, violations },
         });

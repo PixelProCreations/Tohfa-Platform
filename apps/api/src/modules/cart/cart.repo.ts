@@ -274,7 +274,7 @@ export const cartRepo: CartRepo = {
     return res.rows[0] ?? null;
   },
 
-  // BR-252: the same effective state (flag + due schedules) the customer
+  // BR-296: the same effective state (flag + due schedules) the customer
   // market card shows, so the card and this gate cannot disagree.
   async isWarehouseMarketOpen(db, warehouseId) {
     return isEffectiveMarketOpen(db, warehouseId);

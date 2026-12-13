@@ -3,7 +3,7 @@
  *
  * Shows only what the server returns: name, admin code, email, role names
  * (GET /roles), status, zones, created / disabled dates and reason, plus the
- * BR-253 login details when the account has them (alternate mobile, ID proof
+ * BR-297 login details when the account has them (alternate mobile, ID proof
  * type, ID number masked to its stored last 4, emergency number;
  * accountLoginDetailRows). The API
  * never returns an admin's mobile, so the screen says so instead of drawing one.
@@ -35,6 +35,7 @@ import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehous
 import { ADMIN_ACCOUNT_CODES } from './admin-accounts/adminAccountsModel';
 import {
   accountActions,
+  accountDateText,
   accountLoginDetailRows,
   detailToAdminAccountData,
   permissionSummary,
@@ -54,12 +55,7 @@ export interface AdminDetailProfileScreenProps {
   onViewActivityLogs?: ((adminId: string) => void) | undefined;
 }
 
-function formatDate(iso: string | null | undefined): string {
-  if (iso === null || iso === undefined) return ADMIN_NO_VALUE;
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return iso;
-  return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
-}
+const formatDate = accountDateText;
 
 export function AdminDetailProfileScreen({ admin, can, onBack, onEdit, onViewPermissionsMatrix, onViewActivityLogs }: AdminDetailProfileScreenProps) {
   const id = admin.id;

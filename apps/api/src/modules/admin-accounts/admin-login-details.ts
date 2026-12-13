@@ -1,5 +1,5 @@
 /**
- * BR-253: the extra details of an admin LOGIN account (login email, alternate mobile, ID proof type
+ * BR-297: the extra details of an admin LOGIN account (login email, alternate mobile, ID proof type
  * and ID proof number, one emergency contact number), shared by both create paths:
  * `POST /admin/accounts` (admin-accounts module) and `POST /admin/sub-warehouse-admins`
  * (warehouse-ops sub-admins module).
@@ -12,7 +12,7 @@
  *   - the email lives on `users.email`, stored lower-cased. `uq_users_email_live` (0002) already
  *     makes it unique case-insensitively among live (not soft-deleted) users of ANY type, so a
  *     customer's email cannot be reused for an admin either. A DISABLED account keeps its email.
- *   - the other four live on `admin_profiles` (0216, 0217), which every admin login already has.
+ *   - the other four live on `admin_profiles` (0247, 0248), which every admin login already has.
  *
  * The ID number (user decision 2026-12-09) is accepted IN FULL, normalised (spaces and hyphens
  * removed, upper case), validated against its type, and then reduced to its LAST 4 characters
@@ -31,7 +31,7 @@ export const ADMIN_ID_PROOF_TYPES = ['AADHAAR', 'PAN', 'DRIVING_LICENSE', 'VOTER
 export type AdminIdProofType = (typeof ADMIN_ID_PROOF_TYPES)[number];
 
 /**
- * The shape of each ID number after normalising (BR-253). Format checks only: no checksum (the
+ * The shape of each ID number after normalising (BR-297). Format checks only: no checksum (the
  * Aadhaar Verhoeff digit is not verified) and no lookup against the issuer.
  */
 export const ID_PROOF_NUMBER_PATTERNS: Readonly<Record<AdminIdProofType, RegExp>> = {
@@ -132,7 +132,7 @@ const invalidField = (field: string, message: string): AppError =>
   new AppError('VALIDATION_FAILED', { detail: 'One or more fields are invalid.', errors: { [field]: [message] } });
 
 /**
- * The checks a field-by-field schema cannot make (BR-253). Runs before any write.
+ * The checks a field-by-field schema cannot make (BR-297). Runs before any write.
  *   - the alternate mobile must differ from the account's own mobile;
  *   - an ID number needs its type (a type alone is fine), and must have that type's shape.
  * The messages never echo the number.
