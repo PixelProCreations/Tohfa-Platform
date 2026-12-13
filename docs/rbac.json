@@ -1081,6 +1081,21 @@
       "source": "BR-40/BR-41/BR-42, product decision 2026-09-24"
     },
     {
+      "code": "farmer.diary.voice_note.listen",
+      "module": "Farm Diary",
+      "description": "BR-272: Listen to a farmer's private diary voice notes on admin diary reads (never granted to warehouse admins).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "view",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-272 (V10, owner decision 2026-12-09)"
+    },
+    {
       "code": "admin.diary_taxonomy.manage",
       "module": "Farm Diary",
       "description": "List (including retired rows), create, edit and retire the farm diary activity category / sub-activity taxonomy.",
@@ -1364,6 +1379,36 @@
         "CUSTOMER": "none"
       },
       "source": "product decision 2026-09-29"
+    },
+    {
+      "code": "admin.catalog_options.manage",
+      "module": "Catalog Options",
+      "description": "List (including retired), create, rename, re-order and retire the admin-managed master lists that fill the farmer app dropdowns (catalog_options: livestock species and breeds, plant types, tools, equipment, machinery, fuel types). No hard delete.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-274, owner decision 2026-12-10"
+    },
+    {
+      "code": "farmer.catalog_options.view",
+      "module": "Catalog Options",
+      "description": "Read the ACTIVE options of the admin-managed master lists (catalog_options) to fill the farmer app dropdowns. Global reference data: no farmer, zone or warehouse filter applies. Grants mirror farmer.crops.view_own (the crop-master picker).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "view",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "own",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-274, owner decision 2026-12-10"
     },
     {
       "code": "farmer.livestock.view_own",
