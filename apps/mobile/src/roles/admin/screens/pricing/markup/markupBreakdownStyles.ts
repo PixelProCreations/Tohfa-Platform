@@ -24,7 +24,7 @@ export const markupStyles = StyleSheet.create({
   rowValueBold: { ...adminType.rowTitle, color: adminColors.ink },
   divider: { height: 1, backgroundColor: adminColors.border },
   calcNoticeText: { ...adminType.body, color: adminColors.ink, paddingVertical: adminSpacing.md },
-  validationLabel: { ...adminType.rowMeta, color: adminColors.muted },
+  validationLabel: { ...adminType.readableMeta, color: adminColors.muted },
   validationValue: { ...adminType.rowTitle, color: adminColors.ink, textAlign: 'right', flex: 1, marginLeft: adminSpacing.sm },
   validationValueAlert: { color: adminColors.danger.text },
 

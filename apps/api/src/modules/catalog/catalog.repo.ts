@@ -1,5 +1,6 @@
 import type { Executor } from '../../db/pool.js';
 import { effectiveAvailableSql } from '../../db/shelfAvailability.js';
+import { getTodayKolkata } from '../pricing/pricing.service.js';
 import type {
   CategoryView,
   ListProductsQuery,
@@ -35,6 +36,11 @@ export interface RawCatalogProductRow {
   is_unsalable?: boolean | undefined;
   rating_average?: string | null | undefined;
   rating_count?: number | undefined;
+  /**
+   * BR-263: the crop type's image storage key. Read only by the service, which signs it into
+   * `imageUrl`; the serializer's allow-list never copies it.
+   */
+  crop_image_key?: string | null | undefined;
 }
 
 /**
@@ -116,7 +122,8 @@ const ONLINE_EFFECTIVE = effectiveAvailableSql('a', 'b');
  * (order_review_items only; farm ratings are a different table and untouched). cm.id is in every
  * GROUP BY, so the cm.* columns are functionally dependent on it.
  */
-const PRODUCT_META_SELECT = `cm.taste_notes AS taste_notes,
+const PRODUCT_META_SELECT = `cm.image_key AS crop_image_key,
+             cm.taste_notes AS taste_notes,
              cm.shelf_life_days AS shelf_life_days,
              cm.harvest_season AS harvest_season,
              cm.origin_region AS origin_region,
@@ -134,12 +141,30 @@ const PRODUCT_META_SELECT = `cm.taste_notes AS taste_notes,
                 FROM order_review_items ri JOIN order_items oi ON oi.id = ri.order_item_id
                WHERE oi.crop_id = cm.id) AS rating_count`;
 
+/**
+ * BR-283 (owner decision 2026-12-11): the customer price is the live retail price, else the live
+ * fair-price ceiling for that crop and grade. There is no third fallback: the API never invents a
+ * price (it used to fall back to a hard-coded '50.00', root CLAUDE.md 2.2 / 2.7). A crop+grade with
+ * neither is not sold, so every catalog query filters it out with PRICED_CONDITION, and the
+ * detail of such a product is the ordinary 404. `rp` / `fp` are the active_retail_prices /
+ * active_fair_prices joins below; both columns are in each query's GROUP BY.
+ */
+const CUSTOMER_PRICE_SELECT = 'COALESCE(rp.price::text, fp.ceiling_price::text)';
+const PRICED_CONDITION = '(rp.price IS NOT NULL OR fp.ceiling_price IS NOT NULL)';
+/**
+ * BR-283i: the same price as CUSTOMER_PRICE_SELECT, kept numeric for ORDER BY. Sorting on the
+ * `price_per_kg` alias sorted the text, so '100.00' came before '50.00' before '9.50'. Both
+ * columns are numeric(12,2) and in every GROUP BY; nothing is parsed as a float in JS. The
+ * tie-breakers after it make the order total, which the offset cursor relies on.
+ */
+const CUSTOMER_PRICE_SORT = 'COALESCE(rp.price, fp.ceiling_price)';
+
 function buildSortClause(sort: ProductSort): string {
   switch (sort) {
     case 'PRICE_ASC':
-      return 'ORDER BY price_per_kg ASC, cm.name ASC, cm.id ASC, b.grade ASC';
+      return `ORDER BY ${CUSTOMER_PRICE_SORT} ASC, cm.name ASC, cm.id ASC, b.grade ASC`;
     case 'PRICE_DESC':
-      return 'ORDER BY price_per_kg DESC, cm.name ASC, cm.id ASC, b.grade ASC';
+      return `ORDER BY ${CUSTOMER_PRICE_SORT} DESC, cm.name ASC, cm.id ASC, b.grade ASC`;
     case 'just_arrived':
       return 'ORDER BY MAX(a.created_at) DESC, cm.name ASC, cm.id ASC, b.grade ASC';
     case 'NEWEST':
@@ -172,34 +197,35 @@ function decodeOffsetCursor(raw: string | undefined): number {
  * BR-202: the product-detail aggregate, one row per sellable grade of the crop (pooled across
  * batches and warehouses, BR-24; never a farmer column, BR-16). getProductById takes the first grade,
  * listProductGrades every grade, so the detail and its variants cannot disagree.
+ *
+ * BR-282g: `todayParam` is the placeholder number of the Asia/Kolkata day (getTodayKolkata), bound
+ * by the caller. Never CURRENT_DATE: that is the database session's UTC day, which between 00:00
+ * and 05:30 IST is still yesterday, so a price starting today would not show here while sales and
+ * the pricing writers already use it.
  */
-function productGradesSql(whereClause: string, limitClause: string): string {
+function productGradesSql(whereClause: string, limitClause: string, todayParam: number): string {
   return `
       WITH active_retail_prices AS (
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, price
           FROM retail_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       ),
       active_fair_prices AS (
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, ceiling_price
           FROM fair_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       )
       SELECT cm.id                                                AS crop_id,
              cm.name                                              AS name,
              cm.category_id                                       AS category_id,
              b.grade                                              AS grade,
-             COALESCE(
-               rp.price::text,
-               fp.ceiling_price::text,
-               '50.00'
-             )                                                    AS price_per_kg,
+             ${CUSTOMER_PRICE_SELECT}                         AS price_per_kg,
              SUM(${ONLINE_EFFECTIVE})::text                           AS available_qty,
              'kg'::text                                           AS unit,
              cm.icon_key                                          AS icon_key,
@@ -214,6 +240,7 @@ function productGradesSql(whereClause: string, limitClause: string): string {
    LEFT JOIN active_retail_prices rp ON rp.crop_id = b.crop_id AND rp.grade = b.grade
    LEFT JOIN active_fair_prices fp ON fp.crop_id = b.crop_id AND fp.grade = b.grade
        WHERE ${whereClause}
+         AND ${PRICED_CONDITION}
        GROUP BY cm.id, cm.name, cm.category_id, b.grade, rp.price, fp.ceiling_price, cm.icon_key
        HAVING SUM(${ONLINE_EFFECTIVE}) > 0
        ORDER BY b.grade ASC
@@ -260,6 +287,9 @@ export const catalogRepo: CatalogRepo = {
     const limitParam = params.length;
     params.push(offset);
     const offsetParam = params.length;
+    // BR-282g: the Asia/Kolkata day, see productGradesSql.
+    params.push(getTodayKolkata());
+    const todayParam = params.length;
 
     // BR-24: Stock is consolidated and pooled across batches and farmers.
     // Farmer identity is NEVER joined (BR-16).
@@ -268,27 +298,23 @@ export const catalogRepo: CatalogRepo = {
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, price
           FROM retail_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       ),
       active_fair_prices AS (
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, ceiling_price
           FROM fair_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       )
       SELECT cm.id                                                AS crop_id,
              cm.name                                              AS name,
              cm.category_id                                       AS category_id,
              b.grade                                              AS grade,
-             COALESCE(
-               rp.price::text,
-               fp.ceiling_price::text,
-               '50.00'
-             )                                                    AS price_per_kg,
+             ${CUSTOMER_PRICE_SELECT}                         AS price_per_kg,
              SUM(${ONLINE_EFFECTIVE})::text                           AS available_qty,
              'kg'::text                                           AS unit,
              cm.icon_key                                          AS icon_key,
@@ -303,6 +329,7 @@ export const catalogRepo: CatalogRepo = {
    LEFT JOIN active_retail_prices rp ON rp.crop_id = b.crop_id AND rp.grade = b.grade
    LEFT JOIN active_fair_prices fp ON fp.crop_id = b.crop_id AND fp.grade = b.grade
        WHERE ${whereClause}
+         AND ${PRICED_CONDITION}
        GROUP BY cm.id, cm.name, cm.category_id, b.grade, rp.price, fp.ceiling_price, cm.icon_key
        HAVING SUM(${ONLINE_EFFECTIVE}) > 0
        ${sortClause}
@@ -340,8 +367,9 @@ export const catalogRepo: CatalogRepo = {
     }
 
     const whereClause = conditions.join(' AND ');
+    params.push(getTodayKolkata());
 
-    const sql = productGradesSql(whereClause, 'LIMIT 1');
+    const sql = productGradesSql(whereClause, 'LIMIT 1', params.length);
 
     const res = await db.query<RawCatalogProductRow>(sql, params);
     return res.rows[0] ?? null;
@@ -357,7 +385,7 @@ export const catalogRepo: CatalogRepo = {
       'cm.id = $1',
       'a.available_qty > 0',
     ].join(' AND ');
-    const res = await db.query<RawCatalogProductRow>(productGradesSql(whereClause, ''), [cropId]);
+    const res = await db.query<RawCatalogProductRow>(productGradesSql(whereClause, '', 2), [cropId, getTodayKolkata()]);
     return res.rows;
   },
 
@@ -391,33 +419,32 @@ export const catalogRepo: CatalogRepo = {
     const limitParam = params.length;
     params.push(offset);
     const offsetParam = params.length;
+    // BR-282g: the Asia/Kolkata day, see productGradesSql.
+    params.push(getTodayKolkata());
+    const todayParam = params.length;
 
     const sql = `
       WITH active_retail_prices AS (
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, price
           FROM retail_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       ),
       active_fair_prices AS (
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, ceiling_price
           FROM fair_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       )
       SELECT cm.id                                                AS crop_id,
              cm.name                                              AS name,
              cm.category_id                                       AS category_id,
              b.grade                                              AS grade,
-             COALESCE(
-               rp.price::text,
-               fp.ceiling_price::text,
-               '50.00'
-             )                                                    AS price_per_kg,
+             ${CUSTOMER_PRICE_SELECT}                         AS price_per_kg,
              SUM(${ONLINE_EFFECTIVE})::text                           AS available_qty,
              'kg'::text                                           AS unit,
              cm.icon_key                                          AS icon_key,
@@ -432,6 +459,7 @@ export const catalogRepo: CatalogRepo = {
    LEFT JOIN active_retail_prices rp ON rp.crop_id = b.crop_id AND rp.grade = b.grade
    LEFT JOIN active_fair_prices fp ON fp.crop_id = b.crop_id AND fp.grade = b.grade
        WHERE ${whereClause}
+         AND ${PRICED_CONDITION}
        GROUP BY cm.id, cm.name, cm.category_id, b.grade, rp.price, fp.ceiling_price, cm.icon_key
        HAVING SUM(${ONLINE_EFFECTIVE}) > 0
        ORDER BY cm.name ASC, b.grade ASC, cm.id ASC
@@ -494,6 +522,9 @@ export const catalogRepo: CatalogRepo = {
       params.push(warehouseId);
       conditions.push(`a.warehouse_id = $${params.length}`);
     }
+    // BR-282g: the Asia/Kolkata day, see productGradesSql.
+    params.push(getTodayKolkata());
+    const todayParam = params.length;
 
     const whereClause = conditions.join(' AND ');
 
@@ -502,27 +533,23 @@ export const catalogRepo: CatalogRepo = {
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, price
           FROM retail_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       ),
       active_fair_prices AS (
         SELECT DISTINCT ON (crop_id, grade)
                crop_id, grade, ceiling_price
           FROM fair_prices
-         WHERE effective_from <= CURRENT_DATE
-           AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+         WHERE effective_from <= $${todayParam}::date
+           AND (effective_to IS NULL OR effective_to >= $${todayParam}::date)
          ORDER BY crop_id, grade, effective_from DESC
       )
       SELECT cm.id                                                AS crop_id,
              cm.name                                              AS name,
              cm.category_id                                       AS category_id,
              b.grade                                              AS grade,
-             COALESCE(
-               rp.price::text,
-               fp.ceiling_price::text,
-               '50.00'
-             )                                                    AS price_per_kg,
+             ${CUSTOMER_PRICE_SELECT}                         AS price_per_kg,
              SUM(${ONLINE_EFFECTIVE})::text                           AS available_qty,
              'kg'::text                                           AS unit,
              cm.icon_key                                          AS icon_key,
@@ -537,6 +564,7 @@ export const catalogRepo: CatalogRepo = {
    LEFT JOIN active_retail_prices rp ON rp.crop_id = b.crop_id AND rp.grade = b.grade
    LEFT JOIN active_fair_prices fp ON fp.crop_id = b.crop_id AND fp.grade = b.grade
        WHERE ${whereClause}
+         AND ${PRICED_CONDITION}
        GROUP BY cm.id, cm.name, cm.category_id, b.grade, rp.price, fp.ceiling_price, cm.icon_key
        HAVING SUM(${ONLINE_EFFECTIVE}) > 0
        ORDER BY SUM(${ONLINE_EFFECTIVE}) DESC, cm.name ASC

@@ -14,9 +14,11 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
-    <!-- Camera & Storage for Crop & Certification Uploads, and (per consolidation
-         plan §6) Admin's goods-receipt camera capture -->
+    <!-- Camera, Microphone & Storage for Crop/Certification Uploads, Diary Voice Notes (BR-272),
+         and (per consolidation plan §6) Admin's goods-receipt camera capture -->
     <uses-permission android:name="android.permission.CAMERA" />
+    <!-- Microphone for farmer diary voice notes (BR-272) -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-feature android:name="android.hardware.camera" android:required="false" />

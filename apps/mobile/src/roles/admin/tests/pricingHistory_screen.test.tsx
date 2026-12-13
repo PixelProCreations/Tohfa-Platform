@@ -15,6 +15,7 @@ import type { CeilingHistoryRowView } from '../api/pricingTypes';
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+  Image: 'Image',
   Modal: 'Modal',
   Platform: { OS: 'ios', select: (obj: Record<string, unknown>) => obj['ios'] ?? obj['default'] },
   RefreshControl: 'RefreshControl',
@@ -36,7 +37,16 @@ vi.mock('react-native-svg', () => ({
   Rect: 'Rect',
 }));
 
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  Icon: 'Icon',
+  buildThemeForRole: () => ({ colors: { primary: '#E8562A' } }),
+  ThemeProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  EmptyState: ({ title, message }: { title?: string; message?: string }) =>
+    React.createElement('View', null, title ?? '', message ?? ''),
+  SkeletonScreen: ({ label }: { label?: string }) => React.createElement('View', null, label ?? 'Loading'),
+}));
 
 const hooks = vi.hoisted(() => ({
   useFairPriceList: vi.fn(),
@@ -45,9 +55,13 @@ const hooks = vi.hoisted(() => ({
   useCreateRetailPrice: vi.fn(),
 }));
 vi.mock('../api/pricingHooks', () => hooks);
+vi.mock('../api/produceHooks', () => ({
+  useCatalogCategories: () => ({ data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() }),
+  useCropMasterList: () => ({ data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() }),
+}));
 
 import { PriceHistoryScreen } from '../screens/dashboard/PriceHistoryScreen';
-import { toCeilingHistory } from '../api/pricingMappers';
+import { toCeilingHistory, toFairPriceRow } from '../api/pricingMappers';
 import { makeCan } from '../permissions/can';
 import { en } from '../i18n';
 import { DESIGN_SAMPLES, TODAY, allText, byTestId, cursorList, fairDto, mount, press } from './pricingCeiling_renderHelpers';
@@ -81,6 +95,18 @@ beforeEach(() => {
 });
 
 describe('price history: no crop, no request', () => {
+  it('F9.2: the crop picker loads every fair-price page (roles without the crop master rely on these rows)', async () => {
+    const list = cursorList({ items: [toFairPriceRow(fairDto(), TODAY)], hasMore: true });
+    hooks.useFairPriceList.mockReturnValue(list);
+    await mount(<PriceHistoryScreen onBack={() => undefined} can={viewer} />);
+    expect(list.loadMore).toHaveBeenCalled();
+
+    const lastPage = cursorList({ items: [toFairPriceRow(fairDto(), TODAY)], hasMore: false });
+    hooks.useFairPriceList.mockReturnValue(lastPage);
+    await mount(<PriceHistoryScreen onBack={() => undefined} can={viewer} />);
+    expect(lastPage.loadMore).not.toHaveBeenCalled();
+  });
+
   it('opened without a crop (the old host mounts): the pick-a-crop state and no history hook', async () => {
     const tree = await mount(<PriceHistoryScreen onBack={() => undefined} can={viewer} itemName="Carrots" category="Vegetables" currentPrice={42} />);
     const text = allText(tree);

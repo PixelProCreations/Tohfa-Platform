@@ -9,11 +9,16 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path } from 'react-native-svg';
+import { t } from '../../../../i18n/farmer';
+import { getMyUpiPreference, listMyBankAccounts } from '../../api/payoutDestinations';
+import { formatMoneyAmount, getMyWallet } from '../../api/wallet';
 import { authPalette as P, typography } from '../../theme';
 import { useFieldValidation } from '../../utils/validation';
 import { amountRules, boundFromText, type AmountField } from './paymentValidation';
+
+const WITHDRAWAL_UNAVAILABLE = true;
 
 /** "10,000,000,000.00": Money's 10 integer digits + 2 decimals, plus grouping commas and the point. */
 const AMOUNT_INPUT_MAX_LENGTH = 17;
@@ -65,17 +70,64 @@ export interface WithdrawFundsScreenProps {
 }
 
 export function WithdrawFundsScreen({
-  availableBalance = '₹4,250',
+  availableBalance,
   minAmount,
   onClose,
-  onRequestSuccess,
+  onRequestSuccess: _onRequestSuccess,
 }: WithdrawFundsScreenProps): React.JSX.Element {
-  const [amount, setAmount] = useState('4,250');
+  const [amount, setAmount] = useState('');
   const [method, setMethod] = useState<'Bank' | 'UPI'>('UPI');
+  const [loadedBalance, setLoadedBalance] = useState<string | null>(null);
+  const [bankSummary, setBankSummary] = useState<string | null>(null);
+  const [upiSummary, setUpiSummary] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (availableBalance === undefined) {
+      void getMyWallet()
+        .then((wallet) => {
+          if (!cancelled) setLoadedBalance(formatMoneyAmount(wallet.balance));
+        })
+        .catch(() => {
+          if (!cancelled) setLoadedBalance(null);
+        });
+    }
+    void listMyBankAccounts()
+      .then((list) => {
+        if (cancelled) return;
+        const banks = list.filter((a) => a.bankName !== null);
+        const primary = banks.find((a) => a.isDefault) ?? banks[0] ?? null;
+        if (primary) {
+          setBankSummary(
+            primary.accountNumberLast4
+              ? `${primary.bankName ?? ''} • • • • ${primary.accountNumberLast4}`.trim()
+              : (primary.bankName ?? '—'),
+          );
+        } else {
+          setBankSummary(null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setBankSummary(null);
+      });
+    void getMyUpiPreference()
+      .then((pref) => {
+        if (!cancelled) setUpiSummary(pref.upiVpa);
+      })
+      .catch(() => {
+        if (!cancelled) setUpiSummary(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [availableBalance]);
+
+  const effectiveBalance = availableBalance ?? loadedBalance ?? '—';
+
   // A withdrawal can never exceed the available balance; that is the only upper bound here.
   const rules = useMemo(
-    () => amountRules({ min: boundFromText(minAmount), max: boundFromText(availableBalance) }),
-    [minAmount, availableBalance],
+    () => amountRules({ min: boundFromText(minAmount), max: boundFromText(effectiveBalance) }),
+    [minAmount, effectiveBalance],
   );
   const validation = useFieldValidation<AmountField>({ values: { amount }, rules });
   const amountError = validation.messageFor('amount');
@@ -92,21 +144,7 @@ export function WithdrawFundsScreen({
   }, [onClose]);
 
   const handleRequest = () => {
-    if (!validation.validateAll().valid) return;
-    appAlert(
-      'Withdrawal Requested',
-      `Your request to withdraw ₹${amount} via ${method} has been submitted. Funds will be credited after admin verification.`,
-      [
-        {
-          text: 'OK',
-          onPress: () => {
-            if (onRequestSuccess) onRequestSuccess();
-            else if (onClose) onClose();
-          },
-        },
-      ],
-      { tone: 'success' },
-    );
+    // Withdrawal submission endpoint is not connected for farmer accounts yet.
   };
 
   return (
@@ -128,7 +166,7 @@ export function WithdrawFundsScreen({
 
           <View style={styles.headerTitleGroup}>
             <Text style={styles.headerTitle}>Withdraw Funds</Text>
-            <Text style={styles.headerSubtitle}>Available: {availableBalance}</Text>
+            <Text style={styles.headerSubtitle}>Available: {effectiveBalance}</Text>
           </View>
         </View>
       </View>
@@ -199,19 +237,36 @@ export function WithdrawFundsScreen({
           <View style={styles.destinationCard}>
             <Text style={styles.destLabel}>Sending to</Text>
             <Text style={styles.destValue}>
-              {method === 'UPI' ? 'murugan.r@okhdfcbank' : 'HDFC Bank • • • • 4821'}
+              {method === 'UPI'
+                ? (upiSummary ?? t('farmer.payment.summary.upi.empty'))
+                : (bankSummary ?? t('farmer.payment.summary.bank.empty'))}
             </Text>
           </View>
 
-          {/* Policy Notice */}
-          <View style={styles.policyBanner}>
-            <View style={styles.policyIconCol}>
-              <InfoCircleIcon size={16} color={P.twBlue700} />
+          {WITHDRAWAL_UNAVAILABLE ? (
+            <View style={styles.policyBanner}>
+              <View style={styles.policyIconCol}>
+                <InfoCircleIcon size={16} color={P.twAmber800} />
+              </View>
+              <View style={styles.headerTitleGroup}>
+                <Text style={styles.unavailableTitle}>
+                  {t('farmer.wallet.withdraw.unavailableTitle')}
+                </Text>
+                <Text style={styles.policyText}>
+                  {t('farmer.wallet.withdraw.unavailableBody')}
+                </Text>
+              </View>
             </View>
-            <Text style={styles.policyText}>
-              Payouts above ₹10,000 require additional TOHFA approval and may take longer to process.
-            </Text>
-          </View>
+          ) : (
+            <View style={styles.policyBanner}>
+              <View style={styles.policyIconCol}>
+                <InfoCircleIcon size={16} color={P.twBlue700} />
+              </View>
+              <Text style={styles.policyText}>
+                Payouts above ₹10,000 require additional TOHFA approval and may take longer to process.
+              </Text>
+            </View>
+          )}
         </View>
       </ScrollView>
 
@@ -228,11 +283,13 @@ export function WithdrawFundsScreen({
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={styles.actionBtn}
+          style={[styles.actionBtn, WITHDRAWAL_UNAVAILABLE && styles.actionBtnDisabled]}
           onPress={handleRequest}
+          disabled={WITHDRAWAL_UNAVAILABLE}
           activeOpacity={0.88}
           accessibilityRole="button"
           accessibilityLabel="Request Withdrawal"
+          accessibilityState={{ disabled: WITHDRAWAL_UNAVAILABLE }}
         >
           <CheckmarkIcon size={16} color={P.white} />
           <Text style={styles.actionBtnText}>Request Withdrawal</Text>
@@ -446,6 +503,15 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.2,
     shadowRadius: 4,
     elevation: 2,
+  },
+  unavailableTitle: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twAmber900,
+    marginBottom: 2,
+  },
+  actionBtnDisabled: {
+    opacity: 0.45,
   },
   actionBtnText: {
     fontSize: typography.bodyLarge,

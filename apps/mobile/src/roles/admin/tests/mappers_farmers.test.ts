@@ -14,6 +14,7 @@ import type {
   AdminFarmerDocumentDto,
   AdminFarmerListItemDto,
   AdminFarmerPayoutDestinationDto,
+  AdminFarmerSoilPlotDto,
   AdminFarmerSubscriptionDto,
   FarmRatingDto,
 } from '../api/farmers';
@@ -28,6 +29,7 @@ import {
   toFarmerDocument,
   toFarmerRating,
   toFarmerRow,
+  toFarmerSoilPlot,
   toFarmerSubscription,
   toPayoutDestination,
 } from '../api/farmerMappers';
@@ -66,6 +68,7 @@ const detail: AdminFarmerDetailDto = {
   dob: '1982-04-12',
   gender: 'MALE',
   farmingExperienceYears: 14,
+  farmingType: 'Organic',
   address: { line1: '12 Hill Road', line2: null, village: 'Ithalar', taluk: 'Coonoor', district: 'Nilgiris', pincode: '643101' },
   isMarketBlocked: false,
   marketBlockReason: null,
@@ -81,6 +84,7 @@ const detail: AdminFarmerDetailDto = {
       district: 'Nilgiris',
       centroid: { lat: 11.35, lng: 76.79 },
       hasBoundary: true,
+      boundary: null,
       isPrimary: true,
       plots: [
         { id: '99999999-9999-4999-8999-999999999991', name: 'Zone A', areaAcres: 1.25, soilType: 'Loam', irrigationType: 'Drip', sunExposure: null },
@@ -216,7 +220,8 @@ describe('farmer detail', () => {
 
   it('design fields with no API source are null', () => {
     const view = toFarmerDetail(detail);
-    expect(view.farmingType).toBeNull();
+    expect(view.farmingType).toBe('Organic');
+    expect(toFarmerDetail({ ...detail, farmingType: null }).farmingType).toBeNull();
     expect(view.farmProfile).toBeNull();
     expect(view.lifecycle).toBeNull();
     expect(view.lastAuditAt).toBeNull();
@@ -356,6 +361,51 @@ describe('documents, payout destinations, subscription, rating', () => {
       paymentHistory: null,
     });
     expect(toFarmerSubscription({ ...sub, current: null })).toMatchObject({ hasSubscription: false, tier: null, status: null });
+  });
+
+  it('BR-248: the soil view copies the plot, the latest sample date and the signed report link only', () => {
+    const plot: AdminFarmerSoilPlotDto = {
+      plotId: '77777777-7777-4777-8777-777777777777',
+      plotName: 'Bed A',
+      farmId: '88888888-8888-4888-8888-888888888888',
+      farmName: 'Hill Farm',
+      soilType: 'Clay loam',
+      latestTest: {
+        id: '99999999-9999-4999-8999-999999999999',
+        plotId: '77777777-7777-4777-8777-777777777777',
+        testDate: '2026-04-01',
+        nextDueDate: '2026-10-01',
+        organicCarbonPct: 0.6,
+        ph: 6.8,
+        ecDsPerM: 0.5,
+        tdsPpm: null,
+        nitrogenKgPerHa: null,
+        phosphorusKgPerHa: null,
+        potassiumKgPerHa: null,
+        limeStatus: null,
+        labReportUploadId: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+        organicCarbonLabel: 'Medium',
+        phLabel: 'Good',
+        ecLabel: 'Good',
+        tdsLabel: null,
+        nitrogenLabel: null,
+        phosphorusLabel: null,
+        potassiumLabel: null,
+        createdAt: '2026-04-01T06:00:00.000Z',
+        updatedAt: null,
+      },
+      labReport: { readUrl: 'https://blob.test/signed/1', expiresAt: '2026-04-01T06:15:00.000Z' },
+    };
+    expect(toFarmerSoilPlot(plot)).toEqual({
+      plotId: '77777777-7777-4777-8777-777777777777',
+      plotName: 'Bed A',
+      farmId: '88888888-8888-4888-8888-888888888888',
+      farmName: 'Hill Farm',
+      soilType: 'Clay loam',
+      sampleDate: '2026-04-01',
+      reportUrl: 'https://blob.test/signed/1',
+    });
+    expect(toFarmerSoilPlot({ ...plot, latestTest: null, labReport: null })).toMatchObject({ sampleDate: null, reportUrl: null });
   });
 
   it('BR-06: the rating view carries the 10 category codes and scores as sent, read-only', () => {

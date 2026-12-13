@@ -255,6 +255,12 @@ function buildFakeRepo(options: {
       }, 0);
       return total.toFixed(2);
     },
+    // BR-249: this in-memory store has no stock ledger; restocking is covered against a real
+    // database in returnRequests.restock.db.test.ts.
+    async listRestockCandidates() {
+      return [];
+    },
+    async restockRefundedReturn() {},
     async getSummary() {
       return {
         total: 0,
@@ -471,7 +477,10 @@ describe('BR-61: a return can only be approved after inspection, and refunded at
     ];
     const repo = buildFakeRepo({ returns: [aReturn({ status: 'APPROVED', items: approvedItems })] });
     const { svc: walletSvc, moveCalls } = buildFakeWallet();
-    const service = createReturnRequestsService({ repo, db: noopDb, runTx: mockRunTx, walletSvc });
+    // BR-252: this in-memory store has no invoices; the credit note is covered against a real
+    // database in invoices.refund-credit.db.test.ts.
+    const creditNotes = { creditOrderRefund: async () => ({ outcome: 'SKIPPED' as const, reason: 'NO_INVOICE' as const }) };
+    const service = createReturnRequestsService({ repo, db: noopDb, runTx: mockRunTx, walletSvc, creditNotes });
 
     const first = await service.refundWallet(adminActor, adminScope, RETURN_ID, 'client-key-1');
     expect(first.returnRequest.status).toBe('REFUNDED');

@@ -30,6 +30,7 @@ import type { FarmerSummaryDto } from '../../api/farmers';
 import type { FarmerRowView } from '../../api/farmerTypes';
 import { countLoadedWhere } from '../../api/hookHelpers';
 import type { WarehouseDto } from '../../api/warehouses';
+import type { UpdateZoneBody } from '../../api/zoneWrites';
 import { formatAdminDay } from '../../utils/datetime';
 
 // ---------------------------------------------------------------------------
@@ -522,4 +523,27 @@ export function reportMetrics(zones: readonly ZoneData[] | undefined, summary: F
 /** A number, or the caller's dash. */
 export function countText(value: number | null, dash: string): string {
   return value === null ? dash : String(value);
+}
+
+/** What the Edit Zone form can change: the zone as it was opened, and the form now. */
+export interface ZoneEditFields {
+  name: string;
+  description: string | null;
+}
+
+/**
+ * The PATCH /admin/zones/{id} body for the Edit Zone form (BR-240): only the
+ * name and description the admin actually changed, trimmed, or null when
+ * nothing changed so the screen sends no request at all. A cleared description
+ * is sent as null (the spec allows it) rather than an empty string. The code,
+ * manager, status, taluks and warehouse are not editable on this form, so they
+ * are never sent.
+ */
+export function zoneEditChanges(baseline: ZoneEditFields, form: ZoneEditFields): Pick<UpdateZoneBody, 'name' | 'description'> | null {
+  const body: Pick<UpdateZoneBody, 'name' | 'description'> = {};
+  const name = form.name.trim();
+  if (name !== baseline.name.trim()) body.name = name;
+  const description = (form.description ?? '').trim();
+  if (description !== (baseline.description ?? '').trim()) body.description = description === '' ? null : description;
+  return Object.keys(body).length === 0 ? null : body;
 }

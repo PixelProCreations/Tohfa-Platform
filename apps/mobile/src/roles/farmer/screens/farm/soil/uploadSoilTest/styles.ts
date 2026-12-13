@@ -381,6 +381,18 @@ export const styles = StyleSheet.create({
     color: P.twGreen700,
     fontWeight: '700',
   },
+  /** Village/district line under a farm's name in the farm picker. */
+  modalOptionSubText: {
+    fontSize: typography.bodySmall,
+    color: P.twGray500,
+    marginTop: SP.xxs,
+  },
+  /** Farm name on the upload form when the farmer has exactly one farm (nothing to choose). */
+  readOnlyValueText: {
+    fontSize: typography.body,
+    color: P.slate800,
+    fontWeight: '600',
+  },
 
   successModalOverlay: {
     flex: 1,

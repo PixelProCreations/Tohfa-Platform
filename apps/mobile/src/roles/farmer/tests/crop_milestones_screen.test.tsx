@@ -221,7 +221,7 @@ describe('CropMilestonesScreen (BR-57)', () => {
     expectNoSampleData(text);
   });
 
-  it('BR-57b: shows a dash, not an invented day or deliverable, when the milestone has no template', async () => {
+  it('BR-57b: shows no invented day or deliverable when the milestone has no template (owner 2026-12-14: hidden, not a dash)', async () => {
     cropsApi.listCropMilestones.mockResolvedValue(
       list([milestone({ templateId: null, status: 'PENDING', completedOn: null, targetDate: null })], 0, 0),
     );
@@ -229,7 +229,10 @@ describe('CropMilestonesScreen (BR-57)', () => {
     const tree = await mount(<CropMilestonesScreen crop={makeCrop({ daysOld: null })} />);
     const text = textOf(tree);
 
-    expect(text).toContain(t('farmer.cropMilestones.targetDay', { day: '—', date: '—' }));
+    // Owner 2026-12-14: with no day count and no date the target line is hidden,
+    // and with no description the "What to achieve" box is hidden; neither shows "—".
+    expect(text).not.toContain('Target:');
+    expect(text).not.toContain(t('farmer.cropMilestones.targetDeliverable'));
     expect(text).toContain(t('farmer.cropMilestones.lifecycleDay', { day: '—' }));
     expect(text).not.toMatch(/Day 15\b/);
     expect(text).not.toContain('stage criteria met');
@@ -308,17 +311,47 @@ describe('CropMilestonesScreen (BR-57)', () => {
     setLocale('ta');
     try {
       cropsApi.listCropMilestones.mockResolvedValue(
-        list([milestone(), milestone({ id: 'm-9', stageCode: 'STAGE_CUSTOM_PHASE', status: 'PENDING', completedOn: null })], 1, 50),
+        list(
+          [
+            milestone(),
+            // BR-264: a code with no catalogue entry shows the server's stage name.
+            milestone({ id: 'm-9', stageCode: 'STAGE_CUSTOM_PHASE', stageName: 'Custom phase', status: 'PENDING', completedOn: null }),
+          ],
+          1,
+          50,
+        ),
       );
       const tree = await mount(<CropMilestonesScreen crop={makeCrop()} />);
       const text = textOf(tree);
       expect(t('farmer.cropMilestones.stage.STAGE_SOWING')).not.toBe('Sowing');
       expect(text).toContain(t('farmer.cropMilestones.stage.STAGE_SOWING'));
-      // A stage code with no catalogue entry is still shown, made readable.
+      // A stage code with no catalogue entry is still shown, by its stage name.
       expect(text).toContain('Custom phase');
     } finally {
       setLocale('en');
     }
+  });
+
+  it('BR-264: a custom stage code shows the server stage name, not the raw code', async () => {
+    cropsApi.listCropMilestones.mockResolvedValue(
+      list(
+        [
+          milestone(),
+          milestone({ id: 'm-2', stageCode: 'STAGE_ROOT_BULB_FILLING', stageName: 'Bulb filling', sequenceOrder: 2, status: 'PENDING', completedOn: null }),
+          // A name with no Latin letters gets a generated code; the code must never be shown.
+          milestone({ id: 'm-3', stageCode: 'STAGE_X1a2b3c4d', stageName: 'விதை நேர்த்தி', stageNameTa: null, sequenceOrder: 3, status: 'PENDING', completedOn: null }),
+        ],
+        1,
+        33,
+      ),
+    );
+    const tree = await mount(<CropMilestonesScreen crop={makeCrop()} />);
+    const text = textOf(tree);
+    expect(text).toContain(t('farmer.cropMilestones.tabLabel', { number: 2, category: 'Bulb filling' }));
+    expect(text).toContain(t('farmer.cropMilestones.tabLabel', { number: 3, category: 'விதை நேர்த்தி' }));
+    expect(text).not.toMatch(/Root bulb filling|X1a2b3c4d/i);
+    // The six seeded codes keep their catalogue translation.
+    expect(text).toContain(t('farmer.cropMilestones.tabLabel', { number: 1, category: t('farmer.cropMilestones.stage.STAGE_SOWING') }));
   });
 
   it('BR-57c: a failed update leaves the server state on screen and says so', async () => {

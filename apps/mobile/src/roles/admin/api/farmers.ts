@@ -8,6 +8,7 @@
  *   GET   /admin/farmers/{id}/bank-accounts           farmer.bank_account.view
  *   GET   /admin/farmers/{id}/subscription            farmer.subscription.view_tier_limits
  *   GET   /admin/farmers/{id}/rating                  farmer.rating.view (read-only, BR-06)
+ *   GET   /admin/farmers/{id}/soil-tests              farmer.soil.view (read-only, BR-248)
  *
  * Shapes mirror apps/api/src/modules/admin-farmers/admin-farmers.schema.ts and
  * farm-ratings/farm-ratings.schema.ts. Scope (BR-108a) is a server WHERE clause:
@@ -108,6 +109,7 @@ export interface AdminFarmerLandLocationDto {
   district: string;
   centroid: { lat: number; lng: number } | null;
   hasBoundary: boolean;
+  boundary: Record<string, unknown> | null;
   isPrimary: boolean;
   plots: AdminFarmerPlotDto[];
 }
@@ -145,6 +147,7 @@ export interface AdminFarmerDetailDto {
   dob: string | null;
   gender: FarmerGender | null;
   farmingExperienceYears: number | null;
+  farmingType: string | null;
   address: {
     line1: string | null;
     line2: string | null;
@@ -241,6 +244,47 @@ export interface AdminFarmerSubscriptionDto {
     periodEnd: string;
   } | null;
   freeTierLimits: { enforced: boolean; listingLimit: number | null };
+}
+
+/** docs/openapi.yaml `SoilTestRecord`. The `*Label` fields are server-computed (BR-40). */
+export interface SoilTestRecordDto {
+  id: string;
+  plotId: string;
+  testDate: string;
+  nextDueDate: string;
+  organicCarbonPct: number;
+  ph: number;
+  ecDsPerM: number;
+  tdsPpm: number | null;
+  nitrogenKgPerHa: number | null;
+  phosphorusKgPerHa: number | null;
+  potassiumKgPerHa: number | null;
+  limeStatus: string | null;
+  labReportUploadId: string | null;
+  organicCarbonLabel: string;
+  phLabel: string;
+  ecLabel: string;
+  tdsLabel: string | null;
+  nitrogenLabel: string | null;
+  phosphorusLabel: string | null;
+  potassiumLabel: string | null;
+  createdAt: string;
+  updatedAt: string | null;
+}
+
+/** docs/openapi.yaml `AdminFarmerSoilPlot` (BR-248): the lab report is a 15-minute signed link only. */
+export interface AdminFarmerSoilPlotDto {
+  plotId: string;
+  plotName: string;
+  farmId: string;
+  farmName: string;
+  soilType: string | null;
+  latestTest: SoilTestRecordDto | null;
+  labReport: { readUrl: string; expiresAt: string } | null;
+}
+
+export interface AdminFarmerSoilList {
+  items: AdminFarmerSoilPlotDto[];
 }
 
 /** docs/openapi.yaml `FarmRatingModule`. No display name: the client owns category labels. */
@@ -340,6 +384,11 @@ export function listFarmerBankAccounts(id: string, signal?: AbortSignal): Promis
 
 export function getFarmerSubscription(id: string, signal?: AbortSignal): Promise<AdminFarmerSubscriptionDto> {
   return adminGet<AdminFarmerSubscriptionDto>(`${farmerPath(id)}/subscription`, undefined, signal);
+}
+
+/** Every plot with its latest soil test (BR-248); a farmer outside the caller's scope is a 404. */
+export function getFarmerSoil(id: string, signal?: AbortSignal): Promise<AdminFarmerSoilList> {
+  return adminGet<AdminFarmerSoilList>(`${farmerPath(id)}/soil-tests`, undefined, signal);
 }
 
 /** The newest rating; a never-rated farmer is an all-null DRAFT shell, not a 404. */

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   ScrollView,
@@ -9,10 +9,17 @@ import {
 } from 'react-native';
 import { EmptyState, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import { t } from '../../../../../i18n/farmer';
+import { getLocale, t } from '../../../../../i18n/farmer';
 import { formatErrorMessage } from '../../../../../shell/api/client';
 import { authPalette as P, typography } from '../../../theme';
-import { getDiaryTaxonomy, type DiaryCategory, type DiaryTaxonomy } from '../../../api/farmDiary';
+import {
+  getDiaryTaxonomy,
+  type DiaryAppliesTo,
+  type DiaryCategory,
+  type DiarySubActivity,
+  type DiaryTaxonomy,
+} from '../../../api/farmDiary';
+import { getFarmCrop } from '../../../api/crops';
 import type { CropItem } from '../crops/ProduceCalendarScreen';
 
 // ─────────────────────────────────────────────
@@ -40,6 +47,20 @@ function ArrowRightIcon({ size = 18, color = P.white }: { size?: number; color?:
         d="M5 12H19M19 12L12 5M19 12L12 19"
         stroke={color}
         strokeWidth="2.4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </Svg>
+  );
+}
+
+function TileCheckIcon({ size = 10, color = P.white }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Path
+        d="M5 13l4 4L19 7"
+        stroke={color}
+        strokeWidth="3"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -260,19 +281,69 @@ function activeCategories(taxonomy: DiaryTaxonomy): DiaryCategory[] {
     .sort((a, b) => a.sortOrder - b.sortOrder);
 }
 
+/**
+ * An activity with no crop links (`cropIds` empty, or missing on an older
+ * server) is for every crop; a linked one only for its crops. With the crop
+ * unknown, only unlinked activities fit, so a restricted activity is never
+ * offered by accident. The server rejects a mismatch too; this keeps the
+ * farmer from picking one.
+ */
+function fitsCrop(subActivity: DiarySubActivity, cropMasterId: string | null): boolean {
+  const cropIds = subActivity.cropIds;
+  if (!Array.isArray(cropIds) || cropIds.length === 0) return true;
+  return cropMasterId !== null && cropIds.includes(cropMasterId);
+}
+
+/**
+ * Narrows each category to the crop's activities and drops a category left
+ * with none. A category the admin has not given any activity yet stays, with
+ * its existing "no sub-activities" message.
+ */
+function categoriesForCrop(categories: DiaryCategory[], cropMasterId: string | null): DiaryCategory[] {
+  return categories.flatMap((c) => {
+    if (c.subActivities.length === 0) return [c];
+    const subActivities = c.subActivities.filter((s) => fitsCrop(s, cropMasterId));
+    return subActivities.length === 0 ? [] : [{ ...c, subActivities }];
+  });
+}
+
+/**
+ * Only the categories for this kind of entry: CROP work for a crop entry,
+ * livestock/maintenance for a farm entry. A category from an older server
+ * without `appliesTo` was crop work, so it counts as CROP.
+ */
+function categoriesForKind(categories: DiaryCategory[], appliesTo: DiaryAppliesTo): DiaryCategory[] {
+  return categories.filter((c) => (c.appliesTo ?? 'CROP') === appliesTo);
+}
+
 // ─────────────────────────────────────────────
 // Props & Component
 // ─────────────────────────────────────────────
 
+function localizedTaxonomyName(item: { name: string; nameTa: string | null }): string {
+  return getLocale() === 'ta' && item.nameTa ? item.nameTa : item.name;
+}
+
 export interface NewFarmDiaryEntryStep2Data {
   categoryKey: string;
   categoryName: string;
+  categoryIconKey: string | null;
   subActivityKey: string;
   subActivityName: string;
 }
 
 export interface NewFarmDiaryEntryStep2ScreenProps {
   crop?: CropItem | null;
+  /**
+   * The kind of entry picked in Step 1 (default CROP). A FARM entry is
+   * offered only the FARM categories and is never crop-filtered: it has no crop.
+   */
+  appliesTo?: DiaryAppliesTo;
+  /**
+   * The farm crop picked in Step 1. Its crop_master id decides which
+   * activities are offered; when absent only unrestricted ones are.
+   */
+  farmCropId?: string | undefined;
   /** Taxonomy key of the category to pre-select, if any. */
   categoryKey?: string | undefined;
   onChangeCategory?: () => void;
@@ -285,6 +356,8 @@ type LoadState = 'loading' | 'error' | 'ready';
 
 export function NewFarmDiaryEntryStep2Screen({
   crop: _crop,
+  appliesTo = 'CROP',
+  farmCropId,
   categoryKey: initialCategoryKey,
   onBack,
   onCancel,
@@ -297,6 +370,14 @@ export function NewFarmDiaryEntryStep2Screen({
 
   const [selectedCatKey, setSelectedCatKey] = useState<string | null>(null);
   const [selectedSubActivityKey, setSelectedSubActivityKey] = useState<string | null>(null);
+  /** Set when a fresh taxonomy arrives; the first ready render then picks the default. */
+  const initialSelectionPending = useRef<boolean>(true);
+
+  /** crop_master id of `farmCropId`, tagged with the farm crop it was resolved for. */
+  const [cropMaster, setCropMaster] = useState<{
+    forFarmCropId: string | undefined;
+    cropMasterId: string | null;
+  } | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -304,13 +385,8 @@ export function NewFarmDiaryEntryStep2Screen({
     getDiaryTaxonomy(controller.signal)
       .then((taxonomy) => {
         if (controller.signal.aborted) return;
-        const active = activeCategories(taxonomy);
-        setCategories(active);
-        const initial =
-          active.find((c) => initialCategoryKey !== undefined && c.key === initialCategoryKey) ??
-          active[0];
-        setSelectedCatKey(initial?.key ?? null);
-        setSelectedSubActivityKey(initial?.subActivities[0]?.key ?? null);
+        setCategories(activeCategories(taxonomy));
+        initialSelectionPending.current = true;
         setLoadState('ready');
       })
       .catch((err: unknown) => {
@@ -321,7 +397,63 @@ export function NewFarmDiaryEntryStep2Screen({
     return () => controller.abort();
   }, [reloadKey, initialCategoryKey]);
 
-  const activeCategory = categories.find((c) => c.key === selectedCatKey) ?? null;
+  // A failed lookup leaves the crop unknown (null): the screen stays usable
+  // with only the unrestricted activities rather than blocking the entry.
+  const isFarm = appliesTo === 'FARM';
+  useEffect(() => {
+    // A farm entry has no crop to resolve (and must not look one up).
+    if (isFarm || farmCropId === undefined) {
+      setCropMaster({ forFarmCropId: undefined, cropMasterId: null });
+      return undefined;
+    }
+    const controller = new AbortController();
+    getFarmCrop(farmCropId, controller.signal)
+      .then((farmCrop) => {
+        if (controller.signal.aborted) return;
+        setCropMaster({ forFarmCropId: farmCropId, cropMasterId: farmCrop.cropMasterId });
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setCropMaster({ forFarmCropId: farmCropId, cropMasterId: null });
+      });
+    return () => controller.abort();
+  }, [farmCropId, isFarm]);
+
+  const cropMatches = cropMaster !== null && cropMaster.forFarmCropId === farmCropId;
+  const cropResolved = isFarm || cropMatches;
+  const cropMasterId = !isFarm && cropMatches ? cropMaster.cropMasterId : null;
+  const visibleCategories = useMemo(() => {
+    const ofKind = categoriesForKind(categories, appliesTo);
+    return isFarm ? ofKind : categoriesForCrop(ofKind, cropMasterId);
+  }, [categories, appliesTo, isFarm, cropMasterId]);
+  const isReady = loadState === 'ready' && cropResolved;
+
+  useEffect(() => {
+    if (!isReady) return;
+    if (initialSelectionPending.current) {
+      initialSelectionPending.current = false;
+      const initial =
+        visibleCategories.find((c) => initialCategoryKey !== undefined && c.key === initialCategoryKey) ??
+        visibleCategories[0];
+      setSelectedCatKey(initial?.key ?? null);
+      setSelectedSubActivityKey(initial?.subActivities[0]?.key ?? null);
+      return;
+    }
+    // A crop change can take the picked activity, or its whole category, off
+    // the list: clear it rather than carry a pairing the server would reject.
+    const selectedCategory = visibleCategories.find((c) => c.key === selectedCatKey);
+    if (selectedCategory === undefined) {
+      if (selectedCatKey !== null) setSelectedCatKey(null);
+      if (selectedSubActivityKey !== null) setSelectedSubActivityKey(null);
+    } else if (
+      selectedSubActivityKey !== null &&
+      !selectedCategory.subActivities.some((s) => s.key === selectedSubActivityKey)
+    ) {
+      setSelectedSubActivityKey(null);
+    }
+  }, [isReady, visibleCategories, initialCategoryKey, selectedCatKey, selectedSubActivityKey]);
+
+  const activeCategory = visibleCategories.find((c) => c.key === selectedCatKey) ?? null;
   const selectedSubActivity =
     activeCategory?.subActivities.find((s) => s.key === selectedSubActivityKey) ?? null;
   const canProceed = activeCategory !== null && selectedSubActivity !== null;
@@ -335,9 +467,10 @@ export function NewFarmDiaryEntryStep2Screen({
     if (!activeCategory || !selectedSubActivity) return;
     onNext?.({
       categoryKey: activeCategory.key,
-      categoryName: activeCategory.name,
+      categoryName: localizedTaxonomyName(activeCategory),
+      categoryIconKey: activeCategory.iconKey,
       subActivityKey: selectedSubActivity.key,
-      subActivityName: selectedSubActivity.name,
+      subActivityName: localizedTaxonomyName(selectedSubActivity),
     });
   };
 
@@ -389,7 +522,7 @@ export function NewFarmDiaryEntryStep2Screen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {loadState === 'loading' ? (
+        {loadState === 'loading' || (loadState === 'ready' && !isReady) ? (
           <View style={styles.statusBox}>
             <ActivityIndicator color={P.twGreen700} />
             <Text style={styles.statusText}>{t('farmer.farmDiary.newEntry.step2.loading')}</Text>
@@ -407,7 +540,7 @@ export function NewFarmDiaryEntryStep2Screen({
               <Text style={styles.retryButtonText}>{t('farmer.common.retry')}</Text>
             </TouchableOpacity>
           </View>
-        ) : categories.length === 0 ? (
+        ) : visibleCategories.length === 0 ? (
           <EmptyState
             variant="compact"
             iconName="inbox"
@@ -420,35 +553,39 @@ export function NewFarmDiaryEntryStep2Screen({
 
             {/* ── 3-Column Categories Grid ── */}
             <View style={styles.categoriesGrid}>
-              {categories.map((cat) => {
+              {visibleCategories.map((cat) => {
                 const isSelected = selectedCatKey === cat.key;
                 const Icon = iconForCategory(cat.iconKey);
                 const iconColor = isSelected ? P.twGreen800 : P.twGray700;
 
                 return (
-                  <TouchableOpacity
-                    key={cat.key}
-                    style={[
-                      styles.categoryCard,
-                      isSelected && styles.categoryCardSelected,
-                    ]}
-                    activeOpacity={0.8}
-                    onPress={() => handleSelectCategory(cat)}
-                    accessibilityRole="button"
-                    accessibilityLabel={cat.name}
-                  >
-                    {isSelected && <View style={styles.selectedDot} />}
-                    <Icon size={24} color={iconColor} />
-                    <Text
+                    <TouchableOpacity
+                      key={cat.key}
                       style={[
-                        styles.categoryCardText,
-                        isSelected && styles.categoryCardTextSelected,
+                        styles.categoryCard,
+                        isSelected && styles.categoryCardSelected,
                       ]}
-                      numberOfLines={1}
+                      activeOpacity={0.8}
+                      onPress={() => handleSelectCategory(cat)}
+                      accessibilityRole="button"
+                      accessibilityLabel={localizedTaxonomyName(cat)}
                     >
-                      {cat.name}
-                    </Text>
-                  </TouchableOpacity>
+                      {isSelected && (
+                        <View style={styles.catCheckBadge}>
+                          <TileCheckIcon size={10} color={P.white} />
+                        </View>
+                      )}
+                      <Icon size={24} color={iconColor} />
+                      <Text
+                        style={[
+                          styles.categoryCardText,
+                          isSelected && styles.categoryCardTextSelected,
+                        ]}
+                        numberOfLines={1}
+                      >
+                        {localizedTaxonomyName(cat)}
+                      </Text>
+                    </TouchableOpacity>
                 );
               })}
             </View>
@@ -458,7 +595,7 @@ export function NewFarmDiaryEntryStep2Screen({
                 {/* ── 2. Sub-Activity Section Heading ── */}
                 <Text style={styles.sectionHeading}>
                   {t('farmer.farmDiary.newEntry.step2.subActivityHeading', {
-                    category: activeCategory.name.toUpperCase(),
+                    category: localizedTaxonomyName(activeCategory).toUpperCase(),
                   })}
                 </Text>
 
@@ -503,7 +640,7 @@ export function NewFarmDiaryEntryStep2Screen({
                               isSelected && styles.subActivityTextSelected,
                             ]}
                           >
-                            {subAct.name}
+                            {localizedTaxonomyName(subAct)}
                           </Text>
                         </TouchableOpacity>
                       );
@@ -644,7 +781,9 @@ const styles = StyleSheet.create({
   },
   categoryCard: {
     width: '31%',
-    aspectRatio: 1.15,
+    // A fixed height, not aspectRatio: aspectRatio inside a wrapping row makes React Native reserve a
+    // taller grid than the cards fill, which left a blank band above the sub-activity list.
+    minHeight: 84,
     backgroundColor: P.white,
     borderWidth: 1,
     borderColor: P.slate200,
@@ -659,14 +798,16 @@ const styles = StyleSheet.create({
     borderColor: P.twGreen600,
     borderWidth: 1.5,
   },
-  selectedDot: {
+  catCheckBadge: {
     position: 'absolute',
-    top: 7,
-    right: 7,
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: P.twGreen800,
+    top: 6,
+    right: 6,
+    width: 16,
+    height: 16,
+    borderRadius: 8,
+    backgroundColor: P.primary,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   categoryCardText: {
     fontSize: typography.bodySmall,

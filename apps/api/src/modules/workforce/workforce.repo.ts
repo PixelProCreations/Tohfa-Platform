@@ -366,6 +366,20 @@ export interface CropAttendanceRow {
 // repo
 // ---------------------------------------------------------------------------
 
+/**
+ * BR-273: one LINKED farm-diary worker row (diary_entry_workers.worker_id, 0236) of a live diary
+ * entry. `amountPaise` is round(hours_worked * wage_rate_paise), rounded half up to a whole paisa
+ * by Postgres numeric arithmetic (exact, never a JS float). Whether it counts towards pay
+ * (daily workers only, not on a day the worker is present in attendance) is decided by
+ * workforce.service.ts#computeWorkerPay, not here.
+ */
+export interface DiaryLabourRow {
+  workerId: string;
+  /** The diary entry's activity_on, YYYY-MM-DD. */
+  workDate: string;
+  amountPaise: number;
+}
+
 export interface OwnedFarmArgs {
   farmerId: string;
   farmId: string;
@@ -413,6 +427,11 @@ export interface WorkforceRepo {
   insertAdvance(db: Executor, params: InsertAdvanceParams): Promise<WorkerAdvance>;
   /** Raw rows for several workers with `given_on` in [from, to]. */
   listAdvancesForWorkers(db: Executor, workerIds: string[], from: string, to: string): Promise<WorkerAdvance[]>;
+  /**
+   * BR-273: linked farm-diary labour rows for several workers, entry `activity_on` in [from, to],
+   * soft-deleted entries excluded. One query for the whole set (no N+1).
+   */
+  listDiaryLabourForWorkers(db: Executor, workerIds: string[], from: string, to: string): Promise<DiaryLabourRow[]>;
 
   listPayouts(db: Executor, workerId: string): Promise<WorkerPayout[]>;
   /** Payouts for several workers recorded for EXACTLY this (period_start, period_end). */
@@ -673,6 +692,33 @@ export const workforceRepo: WorkforceRepo = {
       [workerIds, from, to],
     );
     return result.rows.map(toWorkerAdvance);
+  },
+
+  async listDiaryLabourForWorkers(db, workerIds, from, to) {
+    if (workerIds.length === 0) return [];
+    // ROUND(numeric) rounds half away from zero; every product here is positive (both columns
+    // carry > 0 CHECKs, 0022), so that is round-half-up. The farms join re-checks that the entry's
+    // farmer owns the worker's farm, so a link written outside the API (BR-273's write-time
+    // check is in farm-diary.service) can never put another farmer's diary into this payroll.
+    const result = await db.query<{ worker_id: string; work_date: string; amount_paise: string }>(
+      `SELECT dw.worker_id,
+              to_char(e.activity_on, 'YYYY-MM-DD') AS work_date,
+              ROUND(dw.hours_worked * dw.wage_rate_paise)::bigint::text AS amount_paise
+         FROM diary_entry_workers dw
+         JOIN diary_entries e ON e.id = dw.diary_entry_id
+         JOIN workers w ON w.id = dw.worker_id
+         JOIN farms f ON f.id = w.farm_id AND f.farmer_id = e.farmer_id
+        WHERE dw.worker_id = ANY($1::uuid[])
+          AND e.deleted_at IS NULL
+          AND e.activity_on BETWEEN $2 AND $3
+        ORDER BY e.activity_on ASC, dw.id ASC`,
+      [workerIds, from, to],
+    );
+    return result.rows.map((row) => ({
+      workerId: row.worker_id,
+      workDate: row.work_date,
+      amountPaise: Number(row.amount_paise),
+    }));
   },
 
   async listPayouts(db, workerId) {

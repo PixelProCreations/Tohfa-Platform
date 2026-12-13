@@ -62,7 +62,12 @@ export const renderProfileRoute: FarmerRouteRenderer = ({ screen, params, naviga
         />
       ) : undefined;
     case 'PersonalDetails':
-      return <PersonalDetailsScreen onBack={goBack} />;
+      return (
+        <PersonalDetailsScreen
+          onBack={goBack}
+          startEditing={params['startEditing'] === true}
+        />
+      );
     case 'Notifications':
       return (
         <NotificationsScreen

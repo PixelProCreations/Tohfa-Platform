@@ -29,7 +29,16 @@ vi.mock('react-native', () => ({
   View: 'View',
 }));
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Line: 'Line', Path: 'Path', Rect: 'Rect' }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  Icon: 'Icon',
+  buildThemeForRole: () => ({ colors: { primary: '#E8562A' } }),
+  ThemeProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  EmptyState: ({ title, message }: { title?: string; message?: string }) =>
+    React.createElement('View', null, title ?? '', message ?? ''),
+  SkeletonScreen: ({ label }: { label?: string }) => React.createElement('View', null, label ?? 'Loading'),
+}));
 
 const hooks = vi.hoisted(() => ({
   useRetailPriceList: vi.fn(),

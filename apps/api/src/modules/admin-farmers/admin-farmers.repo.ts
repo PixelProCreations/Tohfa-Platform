@@ -87,6 +87,7 @@ export interface FarmerProfileRow {
   dob: string | null;
   gender: string | null;
   farmingExperienceYears: number | null;
+  farmingType: string | null;
   addressLine1: string | null;
   addressLine2: string | null;
   village: string | null;
@@ -402,6 +403,7 @@ export const adminFarmersRepo: AdminFarmersRepo = {
         dob: string | null;
         gender: string | null;
         farming_experience_years: number | null;
+        farming_type: string | null;
         address_line1: string | null;
         address_line2: string | null;
         village: string | null;
@@ -412,7 +414,7 @@ export const adminFarmersRepo: AdminFarmersRepo = {
         approved_at: Date | null;
       }
     >(
-      `SELECT ${BASE_COLUMNS}, u.email, f.aadhaar_last4, f.dob::text AS dob, f.gender, f.farming_experience_years,
+      `SELECT ${BASE_COLUMNS}, u.email, f.aadhaar_last4, f.dob::text AS dob, f.gender, f.farming_experience_years, f.farming_type,
               f.address_line1, f.address_line2, f.village, f.taluk, f.district, f.pincode,
               f.market_block_reason, f.approved_at
          ${FARMER_FROM}
@@ -436,6 +438,7 @@ export const adminFarmersRepo: AdminFarmersRepo = {
       dob: row.dob,
       gender: row.gender,
       farmingExperienceYears: row.farming_experience_years,
+      farmingType: row.farming_type,
       addressLine1: row.address_line1,
       addressLine2: row.address_line2,
       village: row.village,
@@ -492,6 +495,7 @@ export const adminFarmersRepo: AdminFarmersRepo = {
       centroid_lat: string | null;
       centroid_lng: string | null;
       has_boundary: boolean;
+      boundary_geojson: Record<string, unknown> | null;
       is_primary: boolean;
       created_at: Date;
       plots: Array<{
@@ -505,7 +509,8 @@ export const adminFarmersRepo: AdminFarmersRepo = {
     }>(
       `SELECT fm.id, fm.name, fm.survey_number, fm.area_acres::text AS area_acres, fm.address, fm.village,
               fm.taluk, fm.district, fm.centroid_lat::text AS centroid_lat, fm.centroid_lng::text AS centroid_lng,
-              fm.boundary IS NOT NULL AS has_boundary, fm.is_primary, fm.created_at,
+              fm.boundary IS NOT NULL AS has_boundary, ST_AsGeoJSON(fm.boundary)::json AS boundary_geojson,
+              fm.is_primary, fm.created_at,
               COALESCE((
                 SELECT json_agg(json_build_object(
                          'id', p.id, 'name', p.name, 'areaAcres', p.area_acres, 'soilType', p.soil_type,
@@ -533,6 +538,7 @@ export const adminFarmersRepo: AdminFarmersRepo = {
           ? null
           : { lat: Number(row.centroid_lat), lng: Number(row.centroid_lng) },
       hasBoundary: row.has_boundary,
+      boundary: row.boundary_geojson ?? null,
       isPrimary: row.is_primary,
       createdAt: row.created_at.toISOString(),
       plots: row.plots.map((plot) => ({ ...plot, areaAcres: toNumber(plot.areaAcres) })),

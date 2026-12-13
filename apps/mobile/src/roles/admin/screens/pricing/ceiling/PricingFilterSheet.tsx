@@ -12,10 +12,12 @@
  * Edits stay in a draft until Apply; an invalid date keeps the sheet open
  * with a message and changes nothing.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { useCatalogCategories } from '../../../api/produceHooks';
 import { t } from '../../../i18n';
 import { adminColors } from '../../../theme';
+import { offeredCategories } from '../../produce/cropFormLogic';
 import {
   GRADE_FILTER_OPTIONS,
   gradeFilterLabel,
@@ -33,6 +35,8 @@ export interface PricingFilterSheetProps {
   applied: CeilingFilterState;
   /** Show the "In force on" date field (ceiling list only). */
   showDate: boolean;
+  /** Show the single-choice Category filter (ceiling list; omitted on crop history). Default true. */
+  showCategory?: boolean | undefined;
   /** Labels of the design fields that have no API filter (drawn disabled). */
   unavailableFields: readonly string[];
   onApply: (next: CeilingFilterState) => void;
@@ -40,15 +44,33 @@ export interface PricingFilterSheetProps {
   onClose: () => void;
 }
 
-export function PricingFilterSheet({ visible, applied, showDate, unavailableFields, onApply, onReset, onClose }: PricingFilterSheetProps) {
+export function PricingFilterSheet({
+  visible,
+  applied,
+  showDate,
+  showCategory = true,
+  unavailableFields,
+  onApply,
+  onReset,
+  onClose,
+}: PricingFilterSheetProps) {
   const [draft, setDraft] = useState<CeilingFilterState>(applied);
+  const [categoryOpen, setCategoryOpen] = useState(false);
   const [gradeOpen, setGradeOpen] = useState(false);
   const [dateError, setDateError] = useState(false);
+  const categoriesQuery = useCatalogCategories({ enabled: visible && showCategory });
+  const categoryChoices = useMemo(
+    () => offeredCategories(categoriesQuery.data?.items),
+    [categoriesQuery.data?.items],
+  );
+  const selectedCategoryLabel =
+    categoryChoices.find((c) => c.id === draft.categoryId)?.name ?? t('pricingCeiling.filter.all');
 
   // Each opening starts from what is applied, as in the design.
   useEffect(() => {
     if (visible) {
       setDraft(applied);
+      setCategoryOpen(false);
       setGradeOpen(false);
       setDateError(false);
     }
@@ -62,6 +84,11 @@ export function PricingFilterSheet({ visible, applied, showDate, unavailableFiel
     onApply(draft);
   };
 
+  const pickCategory = (categoryId: string | undefined) => {
+    setDraft((d) => ({ ...d, categoryId }));
+    setCategoryOpen(false);
+  };
+
   const pickGrade = (grade: GradeFilter) => {
     setDraft((d) => ({ ...d, grade }));
     setGradeOpen(false);
@@ -69,14 +96,64 @@ export function PricingFilterSheet({ visible, applied, showDate, unavailableFiel
 
   return (
     <PricingSheet visible={visible} title={t('pricingCeiling.filter.title')} onClose={onClose} closeTestID="pricingCeiling.filter.close">
-      {unavailableFields.slice(0, 1).map((label) => (
-        <UnavailableField key={label} label={label} />
-      ))}
+      {showCategory ? (
+        <>
+          <Text style={styles.filterFieldLabel}>{t('pricingCeiling.filter.category')}</Text>
+          <TouchableOpacity
+            style={styles.dropdownBox}
+            onPress={() => {
+              setCategoryOpen((open) => !open);
+              setGradeOpen(false);
+            }}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            testID="pricingCeiling.filter.categoryBox"
+          >
+            <Text style={styles.dropdownSelectedText}>{selectedCategoryLabel}</Text>
+            <ChevronDownIcon />
+          </TouchableOpacity>
+          {categoryOpen ? (
+            <View style={styles.dropdownMenu}>
+              <TouchableOpacity
+                style={[styles.dropdownOption, !draft.categoryId && styles.dropdownOptionSelected]}
+                onPress={() => pickCategory(undefined)}
+                activeOpacity={0.7}
+                accessibilityRole="button"
+                accessibilityState={{ selected: !draft.categoryId }}
+                testID="pricingCeiling.filter.category.ALL"
+              >
+                <Text style={[styles.dropdownOptionText, !draft.categoryId && styles.dropdownOptionTextSelected]}>
+                  {t('pricingCeiling.filter.all')}
+                </Text>
+              </TouchableOpacity>
+              {categoryChoices.map((cat) => {
+                const selected = draft.categoryId === cat.id;
+                return (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[styles.dropdownOption, selected && styles.dropdownOptionSelected]}
+                    onPress={() => pickCategory(cat.id)}
+                    activeOpacity={0.7}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    testID={`pricingCeiling.filter.category.${cat.id}`}
+                  >
+                    <Text style={[styles.dropdownOptionText, selected && styles.dropdownOptionTextSelected]}>{cat.name}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+        </>
+      ) : null}
 
       <Text style={styles.filterFieldLabel}>{t('pricingCeiling.filter.grade')}</Text>
       <TouchableOpacity
         style={styles.dropdownBox}
-        onPress={() => setGradeOpen((open) => !open)}
+        onPress={() => {
+          setGradeOpen((open) => !open);
+          setCategoryOpen(false);
+        }}
         activeOpacity={0.8}
         accessibilityRole="button"
         testID="pricingCeiling.filter.gradeBox"
@@ -127,7 +204,7 @@ export function PricingFilterSheet({ visible, applied, showDate, unavailableFiel
         </>
       ) : null}
 
-      {unavailableFields.slice(1).map((label) => (
+      {unavailableFields.map((label) => (
         <UnavailableField key={label} label={label} />
       ))}
 

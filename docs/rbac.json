@@ -721,6 +721,21 @@
       "source": "BR-36 (own-data ownership); new soil diary tables (db/migrations/0021_soil_management.sql) introduced for requirements FR-F06"
     },
     {
+      "code": "farmer.soil.view",
+      "module": "Soil Management",
+      "description": "Read-only admin view of a farmer's plots with each plot's latest soil test and a short-lived signed lab report link (BR-248). No write path.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "own",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-248 (owner-approved 2026-12-04): admin farmer-detail Soil tab; SA/TA all, FARMER_ADMIN own zone; separate from farmer.soil.manage_own"
+    },
+    {
       "code": "farmer.pest.manage_own",
       "module": "Pest Management",
       "description": "Create, view and edit own pest detections, treatment logs and treatment reminders for plots on farms the actor owns.",
@@ -1066,9 +1081,24 @@
       "source": "BR-40/BR-41/BR-42, product decision 2026-09-24"
     },
     {
+      "code": "farmer.diary.voice_note.listen",
+      "module": "Farm Diary",
+      "description": "BR-272: Listen to a farmer's private diary voice notes on admin diary reads (never granted to warehouse admins).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "view",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-272 (V10, owner decision 2026-12-09)"
+    },
+    {
       "code": "admin.diary_taxonomy.manage",
       "module": "Farm Diary",
-      "description": "Create, edit and retire the farm diary activity category / sub-activity taxonomy.",
+      "description": "List (including retired rows), create, edit and retire the farm diary activity category / sub-activity taxonomy.",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",
@@ -1349,6 +1379,36 @@
         "CUSTOMER": "none"
       },
       "source": "product decision 2026-09-29"
+    },
+    {
+      "code": "admin.catalog_options.manage",
+      "module": "Catalog Options",
+      "description": "List (including retired), create, rename, re-order and retire the admin-managed master lists that fill the farmer app dropdowns (catalog_options: livestock species and breeds, plant types, tools, equipment, machinery, fuel types). No hard delete.",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-274, owner decision 2026-12-10"
+    },
+    {
+      "code": "farmer.catalog_options.view",
+      "module": "Catalog Options",
+      "description": "Read the ACTIVE options of the admin-managed master lists (catalog_options) to fill the farmer app dropdowns. Global reference data: no farmer, zone or warehouse filter applies. Grants mirror farmer.crops.view_own (the crop-master picker).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "view",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "own",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-274, owner decision 2026-12-10"
     },
     {
       "code": "farmer.livestock.view_own",
@@ -3274,6 +3334,21 @@
       "source": "owner decision 2026-11-25 (D2): implementer default SA-only aligned with payout.approve_above_10k — UNCONFIRMED"
     },
     {
+      "code": "payout.mark_paid",
+      "module": "Accounts & Finance",
+      "description": "Record that an APPROVED farmer payout was paid by the bank (bank reference / UTR), moving it to PAID (BR-250).",
+      "grants": {
+        "SUPER_ADMIN": "all",
+        "TOHFA_ADMIN": "all",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "none",
+        "CUSTOMER": "none"
+      },
+      "source": "specification gap — owner approved the mark-paid step 2026-12-04; grants are the implementer default (BR-31: Super Admin and TOHFA Admin may initiate and release; the dual control sits at approval, already passed) — UNCONFIRMED"
+    },
+    {
       "code": "payment.method.configure",
       "module": "Accounts & Finance",
       "description": "Configure available payment methods.",
@@ -4180,7 +4255,7 @@
     {
       "code": "upload.signed_url.create",
       "module": "Settings & Profile",
-      "description": "Request a pre-signed URL for a direct document, certificate or photo upload.",
+      "description": "Request a pre-signed URL for a direct document, certificate or photo upload. Purpose CROP_IMAGE (BR-263) additionally requires admin.crop_taxonomy.manage (uploads.schema.ts PURPOSE_SIGN_PERMISSION).",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",

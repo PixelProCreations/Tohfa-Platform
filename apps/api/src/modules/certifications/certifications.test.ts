@@ -1869,9 +1869,11 @@ describe('Certifications & BR-01/BR-02 Test Contracts', () => {
   });
 
   describe('GET /v1/config/farmer — farmer-facing global config', () => {
-    it('BR-48h: returns certExpiryWarningDays, certExpiryMaxPastDays and certExpiryMaxFutureDays from the repo (mocked, no database)', async () => {
+    it('BR-48h: returns certExpiryWarningDays, certExpiryMaxPastDays, certExpiryMaxFutureDays and diaryVoiceNoteMaxSeconds from the repo (mocked, no database)', async () => {
       const repo = mockCertificationsRepo();
-      const service = createCertificationsService(repo);
+      const service = createCertificationsService(repo, undefined, {
+        getVoiceNoteMaxSeconds: async () => 60,
+      });
       const actor = anActor({
         userId: IDS.userFarmer,
         roles: [{ code: RoleCode.FARMER }],
@@ -1880,7 +1882,12 @@ describe('Certifications & BR-01/BR-02 Test Contracts', () => {
 
       const config = await service.getConfig(actor);
 
-      expect(config).toEqual({ certExpiryWarningDays: 30, certExpiryMaxPastDays: 365, certExpiryMaxFutureDays: 730 });
+      expect(config).toEqual({
+        certExpiryWarningDays: 30,
+        certExpiryMaxPastDays: 365,
+        certExpiryMaxFutureDays: 730,
+        diaryVoiceNoteMaxSeconds: 60,
+      });
     });
 
     it('BR-48h: passes through whatever the repo returns, without hard-coding a value in the service', async () => {
@@ -1888,7 +1895,9 @@ describe('Certifications & BR-01/BR-02 Test Contracts', () => {
       repo.getCertExpiryWarningDays = async () => 45;
       repo.getCertExpiryMaxPastDays = async () => 90;
       repo.getCertExpiryMaxFutureDays = async () => 700;
-      const service = createCertificationsService(repo);
+      const service = createCertificationsService(repo, undefined, {
+        getVoiceNoteMaxSeconds: async () => 90,
+      });
       const actor = anActor({
         userId: IDS.userFarmer,
         roles: [{ code: RoleCode.FARMER }],
@@ -1897,7 +1906,12 @@ describe('Certifications & BR-01/BR-02 Test Contracts', () => {
 
       const config = await service.getConfig(actor);
 
-      expect(config).toEqual({ certExpiryWarningDays: 45, certExpiryMaxPastDays: 90, certExpiryMaxFutureDays: 700 });
+      expect(config).toEqual({
+        certExpiryWarningDays: 45,
+        certExpiryMaxPastDays: 90,
+        certExpiryMaxFutureDays: 700,
+        diaryVoiceNoteMaxSeconds: 90,
+      });
     });
   });
 
@@ -2393,7 +2407,12 @@ describe('Certifications & BR-01/BR-02 Test Contracts', () => {
           .set('Authorization', `Bearer ${farmerToken}`);
 
         expect(res.status).toBe(200);
-        expect(res.body).toEqual({ certExpiryWarningDays: 30, certExpiryMaxPastDays: 365, certExpiryMaxFutureDays: 730 });
+        expect(res.body).toEqual({
+          certExpiryWarningDays: 30,
+          certExpiryMaxPastDays: 365,
+          certExpiryMaxFutureDays: 730,
+          diaryVoiceNoteMaxSeconds: 60,
+        });
       } finally {
         await deleteCommittedTestUser(testUserId);
       }

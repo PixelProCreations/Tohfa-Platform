@@ -9,6 +9,7 @@ import {
 } from 'react-native';
 import Svg, { Circle, Path, Rect } from 'react-native-svg';
 import { EmptyState, Skeleton, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
+import { format as formatMoney, fromPaise } from '@tohfa/shared-types';
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../../theme';
 import { formatErrorMessage } from '../../../../../shell/api/client';
@@ -105,6 +106,16 @@ function formatPaiseFull(paise: number): string {
   return `₹${Math.round(paise / 100).toLocaleString('en-IN')}`;
 }
 
+/**
+ * Diary labour already inside a worker's gross (BR-273), as integer paise.
+ * An older server leaves the field out; anything that is not a positive
+ * integer is read as 0 so the caption simply does not show.
+ */
+function diaryLabourPaiseOf(item: PayrollSummaryItem): number {
+  const paise = item.diaryLabourPaise;
+  return typeof paise === 'number' && Number.isSafeInteger(paise) && paise > 0 ? paise : 0;
+}
+
 function initialsOf(name: string): string {
   return (
     name
@@ -139,6 +150,8 @@ interface WorkerPayrollRow {
   grossPaise: number;
   advancesPaise: number;
   netPayablePaise: number;
+  /** Integer paise of diary labour already included in `grossPaise` (BR-273); 0 when none. */
+  diaryLabourPaise: number;
   paidStatus: string;
   /** Only set for already-paid workers, from their own payout history
    * (listMyWorkerPayouts) -- "Paid" with no detail is the honest fallback
@@ -260,6 +273,7 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
             grossPaise: item.grossPaise,
             advancesPaise: item.advancesPaise,
             netPayablePaise: item.netPayablePaise,
+            diaryLabourPaise: diaryLabourPaiseOf(item),
             paidStatus: item.paidStatus,
             paidDetails,
           };
@@ -327,6 +341,21 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
       { tone: 'warning' },
     );
   };
+
+  /**
+   * BR-273: diary labour of linked diary worker rows is already inside the
+   * server's gross/net -- this caption only says how much, it adds nothing.
+   * Exact rupees and paise from integer paise (never a float); reuses the
+   * card's existing muted caption style.
+   */
+  const renderDiaryLabourCaption = (worker: WorkerPayrollRow) =>
+    worker.diaryLabourPaise > 0 ? (
+      <Text style={styles.workerSubtitle}>
+        {t('farmer.workforce.payroll.diaryLabourIncluded', {
+          amount: formatMoney(fromPaise(worker.diaryLabourPaise)),
+        })}
+      </Text>
+    ) : null;
 
   const showError = contextError || dataError;
   const showSkeleton = contextLoading || dataLoading;
@@ -450,6 +479,7 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
                               <Text style={styles.financeValue}>{formatPaiseFull(worker.grossPaise)}</Text>
                             </View>
                           )}
+                          {renderDiaryLabourCaption(worker)}
 
                           {worker.advancesPaise > 0 && (
                             <View style={styles.financeRow}>
@@ -486,6 +516,7 @@ export function PayrollScreen({ farmId, onBack, onNavigateToWorkerDetail }: Payr
                             <View>
                               <Text style={styles.netPaidLabel}>Net paid</Text>
                               <Text style={styles.paidMethodText}>{worker.paidDetails}</Text>
+                              {renderDiaryLabourCaption(worker)}
                             </View>
                             <Text style={styles.netPaidValue}>{formatPaiseFull(worker.netPayablePaise)}</Text>
                           </View>

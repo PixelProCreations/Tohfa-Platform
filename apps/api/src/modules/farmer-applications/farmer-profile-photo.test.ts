@@ -28,10 +28,15 @@ function aProfileRow(overrides: Partial<FarmerProfileRow> = {}): FarmerProfileRo
     tohfa_farmer_id: 'TOHFA-F-2026-0001',
     full_name: 'Murugan S',
     mobile: '+919812345678',
+    email: null,
+    email_verified_at: null,
+    verified_email: null,
+    alt_mobile: null,
     preferred_locale: 'ta',
     zone_id: null,
     zone_name: null,
     farming_experience_years: 15,
+    farming_type: null,
     address_line1: '12 Organic Valley',
     village: 'Ithalar',
     taluk: 'Ooty',
@@ -103,11 +108,17 @@ function harness(opts: {
       download: async () => (opts.stored === undefined ? Buffer.from('raw-jpeg-bytes') : opts.stored),
     },
     sanitizeImage: sanitize,
+    transaction: stubTransaction,
   });
   return { service, updates, sanitize, readUrl };
 }
 
 const farmer = () => anActor({ userId: FARMER_USER, farmerId: IDS.farmer });
+
+// BR-302: the profile save runs in a transaction with an audit row; this stub stands in for the
+// database (the audit INSERT ... RETURNING id answers one row).
+const stubTx = { query: async () => ({ rows: [{ id: 'audit-row' }], rowCount: 1 }) } as unknown as PoolClient;
+const stubTransaction = async <T>(fn: (tx: PoolClient) => Promise<T>): Promise<T> => fn(stubTx);
 
 describe('BR-259: farmer profile photo', () => {
   it('BR-259a: GET /farmers/me carries photoUrl as a short-lived signed read URL, never the storage key', async () => {
@@ -225,6 +236,7 @@ describe('BR-259: farmer profile photo', () => {
       uploads: { findById: async () => anUpload() },
       photoStorage: storage,
       sanitizeImage: (key, buf) => uploadsSvc.processAndSanitizeImage(key, buf),
+      transaction: stubTransaction,
     });
 
     await service.updateMyProfile(farmer(), { photoUploadId: UPLOAD_ID });

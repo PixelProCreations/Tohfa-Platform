@@ -19,7 +19,7 @@ import { Alert, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { t } from '../../../i18n';
 import type { Can } from '../../../permissions/can';
-import { adminColors, adminSpacing } from '../../../theme';
+import { adminColors } from '../../../theme';
 import { AdminEmptyState } from '../../warehouse/shared/AsyncStates';
 import { OverviewCardsGrid, OverviewDashboardCard, OverviewActionCard } from '../../../components';
 import { PricingFrame } from '../ceiling/PricingFrame';
@@ -42,6 +42,8 @@ import {
   HomeQuickActions,
   HomeRecentSection,
   LiveOverviewSection,
+  PendingListingReviewsCard,
+  ProductCategoriesCard,
   SaRecentChangesSection,
   type HomeNavigate,
 } from './HomeSections';
@@ -111,6 +113,7 @@ export function MarketPricingHomeScreen({
   const canSetFairPrice = Boolean(can?.('pricing.fair_price.set'));
   const canBulkUpdate = Boolean(can?.('pricing.fair_price.bulk_update'));
   const canViewFarm = Boolean(can?.('farmer.farm.view'));
+  const canViewListingQueue = Boolean(can?.('listing.queue.view_pending'));
 
   const showBell = can != null && can('notification.own.view');
   const bell = showBell ? (
@@ -168,9 +171,10 @@ export function MarketPricingHomeScreen({
             {/*
               Counted from the live lists, never the design's figures: the
               236 / 182 / 24 / 17 the mock-up shows were sample data. "Pending
-              Reviews" has no source at all (there is no pending state in the
-              pricing schema), so it keeps the dash — see
-              PricingHomeKpisView.pendingPriceUpdates.
+              Listing Reviews" is the listing approval queue's own count
+              (GET /admin/listings summary.pending), not a pricing KPI: it
+              used to read pendingPriceUpdates, which has no source, so it was
+              always the dash (owner report 2026-12-11).
             */}
             <OverviewDashboardCard
               value={kpiValueText(kpis.activeFairPrices)}
@@ -186,13 +190,10 @@ export function MarketPricingHomeScreen({
               icon="card"
               preserveCase
             />
-            <OverviewDashboardCard
-              value={kpiValueText(kpis.pendingPriceUpdates)}
-              title={t('pricingCeiling.sa.kpiPendingReviews')}
-              subtitle={t('pricingCeiling.sa.subPendingReviews')}
-              icon="clipboard"
-              tone="warning"
-              preserveCase
+            <PendingListingReviewsCard
+              warehouseId={warehouseId}
+              canView={canViewListingQueue}
+              onPress={onNavigateToListingApproval}
             />
             <OverviewDashboardCard
               value={kpiValueText(kpis.recentChanges7d)}
@@ -203,7 +204,8 @@ export function MarketPricingHomeScreen({
             />
           </OverviewCardsGrid>
 
-          {/* Action Buttons */}
+          {/* Action Buttons: side by side (owner 2026-12-11); a lone button fills the row */}
+          <View style={styles.saActionRow}>
           <TouchableOpacity
             style={styles.saPrimaryBtn}
             onPress={onSetFairPriceCeiling ?? onNavigateToFairPrice}
@@ -212,7 +214,7 @@ export function MarketPricingHomeScreen({
             accessibilityLabel={t('pricingCeiling.sa.setFairPriceCeiling')}
             testID="pricingHome.sa.setCeiling"
           >
-            <Text style={styles.saPrimaryBtnText}>{t('pricingCeiling.sa.setFairPriceCeiling')}</Text>
+            <Text style={styles.saPrimaryBtnText} numberOfLines={2}>{t('pricingCeiling.sa.setFairPriceCeiling')}</Text>
           </TouchableOpacity>
 
           {canBulkUpdate ? (
@@ -225,9 +227,10 @@ export function MarketPricingHomeScreen({
               testID="pricingHome.sa.bulkUpdate"
             >
               <BulkUploadIcon size={18} color={adminColors.brand} />
-              <Text style={styles.saSecondaryBtnText}>{t('pricingCeiling.sa.bulkUpdateCeilings')}</Text>
+              <Text style={styles.saSecondaryBtnText} numberOfLines={2}>{t('pricingCeiling.sa.bulkUpdateCeilings')}</Text>
             </TouchableOpacity>
           ) : null}
+          </View>
 
           {/* Section: Recent Price Changes */}
           <View style={styles.saSectionHeaderRow}>
@@ -289,8 +292,6 @@ export function MarketPricingHomeScreen({
               testID="pricingHome.quick.history"
             />
           </View>
-
-          <View style={{ height: adminSpacing.xxxl }} />
         </ScrollView>
       </SafeAreaView>
     );
@@ -310,9 +311,10 @@ export function MarketPricingHomeScreen({
       >
         <OverviewCardsGrid style={styles.kpiGrid}>
           {/*
-            Two of the four can be counted from the live lists; Product
-            Categories has no backend (owner decision D6) and Price Updates
-            would need a per-crop history call, so both keep the dash.
+            Two of the four are counted from the live pricing lists; Product
+            Categories counts what its target screen lists (GET
+            /catalog/categories). Price Updates would need a per-crop history
+            call, so it keeps the dash.
           */}
           <OverviewDashboardCard
             value={kpiValueText(kpis.activeFairPrices)}
@@ -320,12 +322,7 @@ export function MarketPricingHomeScreen({
             icon="sales"
             onPress={onNavigateToFairPrice}
           />
-          <OverviewDashboardCard
-            value={kpiValueText(kpis.productCategories)}
-            title={t('pricingCeiling.fa.kpiProductCategories')}
-            icon="inventory"
-            onPress={onNavigateToCategories}
-          />
+          <ProductCategoriesCard canView={access.canViewFair} onPress={onNavigateToCategories} />
           <OverviewDashboardCard
             value={kpiValueText(kpis.priceUpdates)}
             title={t('pricingCeiling.fa.kpiPriceUpdates')}

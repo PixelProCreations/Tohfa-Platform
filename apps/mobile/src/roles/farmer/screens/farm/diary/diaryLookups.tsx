@@ -11,6 +11,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { formatErrorMessage } from '../../../../../shell/api/client';
+import { getLocale, t } from '../../../../../i18n/farmer';
 import { authPalette as P } from '../../../theme';
 import {
   getDiaryCalendar,
@@ -23,6 +24,9 @@ import {
   type DiaryEntrySummary,
   type DiaryPlot,
   type DiarySubActivity,
+  type DiaryTaxonomy,
+  type ListDiaryEntriesQuery,
+  type ListDiaryEntriesResult,
 } from '../../../api/farmDiary';
 
 export type LoadState = 'loading' | 'error' | 'ready';
@@ -220,6 +224,11 @@ function pad2(n: number): string {
   return n < 10 ? `0${n}` : String(n);
 }
 
+/** `value` when it has visible text, else undefined — so `??` falls through blanks too. */
+function nonBlank(value: string | null | undefined): string | undefined {
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
+}
+
 /** `YYYY-MM` for a 0-indexed month. */
 export function toIsoMonth(year: number, month0: number): string {
   return `${year}-${pad2(month0 + 1)}`;
@@ -243,6 +252,40 @@ export function formatTimeOfDay(iso: string): string {
   const suffix = h24 >= 12 ? 'PM' : 'AM';
   const h12 = h24 % 12 === 0 ? 12 : h24 % 12;
   return `${pad2(h12)}:${pad2(d.getMinutes())} ${suffix}`;
+}
+
+// ─────────────────────────────────────────────
+// Sub-activity display names
+// ─────────────────────────────────────────────
+
+/** Every sub-activity in the taxonomy (inactive ones too, so old entries still resolve), by key. */
+export function subActivitiesByKey(taxonomy: DiaryTaxonomy): Map<string, DiarySubActivity> {
+  const map = new Map<string, DiarySubActivity>();
+  for (const cat of taxonomy.categories) for (const sub of cat.subActivities) map.set(sub.key, sub);
+  return map;
+}
+
+/**
+ * `"weed_mgmt.weeding"` -> `"Weeding"`. Last resort when the taxonomy is not
+ * loaded or no longer has the key: the readable part of the key, never the
+ * raw dotted key itself.
+ */
+export function humaniseSubActivityKey(key: string): string {
+  const leaf = key.slice(key.lastIndexOf('.') + 1).replace(/_/g, ' ').trim();
+  return leaf ? leaf.charAt(0).toUpperCase() + leaf.slice(1) : key;
+}
+
+/**
+ * The name to show for a sub-activity key, in the app's language: the
+ * taxonomy's Tamil name in Tamil when it has one, else its (English) name,
+ * else the humanised key. The taxonomy is admin-managed server data, so its
+ * names are the one source of truth — there are no per-key i18n strings.
+ */
+export function subActivityLabel(key: string, byKey: ReadonlyMap<string, DiarySubActivity>): string {
+  const sub = byKey.get(key);
+  if (!sub) return humaniseSubActivityKey(key);
+  if (getLocale() === 'ta' && sub.nameTa) return sub.nameTa;
+  return sub.name || humaniseSubActivityKey(key);
 }
 
 // ─────────────────────────────────────────────
@@ -327,6 +370,33 @@ const ENTRIES_PAGE_LIMIT = 100;
 const MAX_ENTRY_PAGES = 10;
 
 /**
+ * Every entry matching `query`, following the cursor to the last page (capped
+ * at MAX_ENTRY_PAGES), so counts and "most recent" are computed over all of
+ * them, not just the first page.
+ */
+export async function fetchAllDiaryEntries(
+  query: Omit<ListDiaryEntriesQuery, 'cursor' | 'limit'>,
+  signal?: AbortSignal,
+): Promise<DiaryEntrySummary[]> {
+  const all: DiaryEntrySummary[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < MAX_ENTRY_PAGES; page++) {
+    const res = await listDiaryEntries(
+      { ...query, limit: ENTRIES_PAGE_LIMIT, ...(cursor !== undefined ? { cursor } : {}) },
+      signal,
+    );
+    all.push(...res.items);
+    // A response without the page envelope is treated as the last page rather
+    // than failing the whole read (Crop Detail used to read one page and never
+    // looked at it).
+    const nextCursor = (res.page as ListDiaryEntriesResult['page'] | undefined)?.nextCursor ?? null;
+    if (nextCursor === null || !res.page.hasMore) break;
+    cursor = nextCursor;
+  }
+  return all;
+}
+
+/**
  * Follows the cursor so the day's stats (count, time logged, fields covered)
  * are computed over every entry, not just the first page.
  */
@@ -382,7 +452,17 @@ export function useDiaryDayEntries(date: string): DiaryDayEntries {
 
     const load = async (): Promise<void> => {
       const items = await fetchAllEntriesForDate(date, signal);
-      const plotIds = Array.from(new Set(items.map((e) => e.plotId)));
+      // Only CROP entries need a crop name, and only when the server did not
+      // already send one. A FARM entry has no crop (and may have no plot), so
+      // it never triggers a lookup — `listActiveCrops(null)` would be a bad URL.
+      const plotIds = Array.from(
+        new Set(
+          items
+            .filter((e) => e.farmCropId !== null && nonBlank(e.cropName) === undefined)
+            .map((e) => e.plotId)
+            .filter((id): id is string => id !== null),
+        ),
+      );
       const missing = plotIds.filter((id) => !cropsByPlot.current.has(id));
       const results = await Promise.allSettled(missing.map((id) => listActiveCrops(id, signal)));
       if (signal.aborted) return;
@@ -478,6 +558,12 @@ export interface ResolvedDiaryEntry {
  * Display fallbacks are deliberate, not errors: an unknown key (taxonomy row
  * removed, crop no longer active) renders a generic label instead of blank
  * text or a crash.
+ *
+ * A FARM entry (livestock, farm maintenance) has no crop — `farmCropId` is
+ * null — so it reads "Farm" where a crop name would be, and its field is the
+ * attached plot's name or "Whole farm" when `plotId` is null. The server's
+ * `cropName`/`plotName` win when present; older servers send neither, so the
+ * client-side lookups remain the fallback.
  */
 export function resolveDiaryEntry(
   entry: DiaryEntrySummary,
@@ -485,12 +571,24 @@ export function resolveDiaryEntry(
   cropNameById: Map<string, string>,
 ): ResolvedDiaryEntry {
   const category = ref.categoryByKey.get(entry.categoryKey);
+  const cropName =
+    entry.farmCropId === null
+      ? t('farmer.farmDiary.farmEntry')
+      : nonBlank(entry.cropName) ??
+        nonBlank(cropNameById.get(entry.farmCropId)) ??
+        t('farmer.farmDiary.common.unknownCrop');
+  const plotName =
+    entry.plotId === null
+      ? nonBlank(entry.plotName) ?? t('farmer.farmDiary.wholeFarm')
+      : nonBlank(entry.plotName) ??
+        nonBlank(ref.plotNameById.get(entry.plotId)) ??
+        t('farmer.farmDiary.common.unknownField');
   return {
     entry,
-    categoryName: category?.name ?? 'Activity',
+    categoryName: nonBlank(category?.name) ?? t('farmer.farmDiary.common.unknownActivity'),
     subActivityName: ref.subActivityByKey.get(entry.subActivityKey)?.name ?? null,
-    cropName: cropNameById.get(entry.farmCropId) ?? 'Crop',
-    plotName: ref.plotNameById.get(entry.plotId) ?? 'Field',
+    cropName,
+    plotName,
     time: formatTimeOfDay(entry.loggedAt),
     duration: formatMinutes(entry.minutes),
     Icon: iconForCategory(category?.iconKey),

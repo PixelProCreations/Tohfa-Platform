@@ -100,6 +100,17 @@ export interface LearningCropRef {
 }
 
 /**
+ * BR-269: one of an article's extra photos (not the cover). `url` is a
+ * short-lived signed read URL: show it, never store it. `id` is what an edit
+ * sends back in `imageUploadIds` to keep the photo.
+ */
+export interface LearningArticleImageDto {
+  id: string;
+  url: string;
+  sortOrder: number;
+}
+
+/**
  * docs/openapi.yaml LearningArticleSummary: one row of the admin article list.
  * Carries the snippet only — the body comes from the detail read (BR-59f).
  */
@@ -116,6 +127,13 @@ export interface LearningArticleSummaryDto extends LearningReviewFields {
   isPublished: boolean;
   /** BR-59r. Always present, ordered by name, `[]` when untagged. */
   crops: LearningCropRef[];
+  /**
+   * BR-269: the cover photo's signed read URL, null when there is none.
+   * Optional because a server from before BR-269 omits it: absent = no cover.
+   */
+  coverImageUrl?: string | null;
+  /** BR-269: the extra photos (cover excluded), ordered. Optional as coverImageUrl: absent = none. */
+  images?: LearningArticleImageDto[];
   createdAt: string;
   updatedAt: string;
 }
@@ -189,6 +207,50 @@ export interface LearningGroupDto extends LearningReviewFields {
   updatedAt: string;
 }
 
+export interface AdminGroupPostMediaDto {
+  uploadId: string;
+  url: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+export interface AdminGroupPostDto {
+  id: string;
+  groupId: string;
+  authorFarmerId: string | null;
+  authorRole: 'FARMER' | 'ADMIN';
+  authorName: string;
+  isSelf: boolean;
+  body: string;
+  media: AdminGroupPostMediaDto | null;
+  commentsCount: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminGroupPostCommentDto {
+  id: string;
+  postId: string;
+  authorFarmerId: string | null;
+  authorRole: 'FARMER' | 'ADMIN';
+  authorName: string;
+  isSelf: boolean;
+  body: string;
+  createdAt: string;
+}
+
+export type AdminGroupPostsPage = NumberedPage<AdminGroupPostDto>;
+
+export interface AdminGroupPostCommentsResponse {
+  items: AdminGroupPostCommentDto[];
+  total: number;
+}
+
+export interface CreateAdminGroupPostBody {
+  body?: string;
+  mediaUploadId?: string;
+}
+
 /** docs/openapi.yaml LearningArticlesListResponse. */
 export type LearningArticlesPage = NumberedPage<LearningArticleSummaryDto>;
 /** docs/openapi.yaml LearningVideosListResponse. */
@@ -224,6 +286,17 @@ export interface CreateLearningArticleBody {
    * soft-deleted id is 422 VALIDATION_FAILED.
    */
   cropIds?: string[];
+  /**
+   * BR-269: the cover, as the `id` of an ARTICLE_IMAGE upload. On an update,
+   * OMITTED leaves the cover unchanged and null removes it.
+   */
+  coverImageUploadId?: string | null;
+  /**
+   * BR-269: the complete ordered set of extra photos (max 6, no duplicates,
+   * never the cover's id). On an update, OMITTED leaves them unchanged and `[]`
+   * removes them all.
+   */
+  imageUploadIds?: string[];
 }
 
 /** docs/openapi.yaml UpdateLearningArticleRequest: every field optional, same bounds. */
@@ -528,6 +601,66 @@ export function deleteLearningGroup(id: string, signal?: AbortSignal): Promise<v
 /** Archive a community group: the soft-delete that works whatever its membership (BR-59q). */
 export function archiveLearningGroup(id: string, signal?: AbortSignal): Promise<LearningGroupDto> {
   return adminPost<LearningGroupDto>(`${itemPath(GROUPS, id)}/archive`, {}, { signal });
+}
+
+// ── Group Feed Posts & Comments ─────────────────────────────────────────────
+
+/** Paginated live group feed posts (farmers & admins) for an admin-managed group. */
+export function listAdminGroupPosts(
+  groupId: string,
+  params: { page?: number; limit?: number } = {},
+  signal?: AbortSignal,
+): Promise<AdminGroupPostsPage> {
+  return adminGet<AdminGroupPostsPage>(
+    `${itemPath(GROUPS, groupId)}/posts`,
+    { page: params.page, limit: params.limit },
+    signal,
+  );
+}
+
+/** Publish a message or media post into a community group as Admin (`learning.admin.manage`). */
+export function createAdminGroupPost(
+  groupId: string,
+  body: CreateAdminGroupPostBody,
+  signal?: AbortSignal,
+): Promise<AdminGroupPostDto> {
+  return adminPost<AdminGroupPostDto>(`${itemPath(GROUPS, groupId)}/posts`, body, { signal });
+}
+
+/** Soft-delete any post inside a community group (`learning.admin.manage`). */
+export function deleteAdminGroupPost(
+  groupId: string,
+  postId: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  return adminDelete(`${itemPath(GROUPS, groupId)}/posts/${encodeURIComponent(postId)}`, { signal });
+}
+
+/** List replies/comments on a specific group post. */
+export function listAdminGroupPostComments(
+  groupId: string,
+  postId: string,
+  signal?: AbortSignal,
+): Promise<AdminGroupPostCommentsResponse> {
+  return adminGet<AdminGroupPostCommentsResponse>(
+    `${itemPath(GROUPS, groupId)}/posts/${encodeURIComponent(postId)}/comments`,
+    undefined,
+    signal,
+  );
+}
+
+/** Post an Admin reply/comment under a specific group post (`learning.admin.manage`). */
+export function createAdminGroupPostComment(
+  groupId: string,
+  postId: string,
+  body: string,
+  signal?: AbortSignal,
+): Promise<AdminGroupPostCommentDto> {
+  return adminPost<AdminGroupPostCommentDto>(
+    `${itemPath(GROUPS, groupId)}/posts/${encodeURIComponent(postId)}/comments`,
+    { body },
+    { signal },
+  );
 }
 
 // ── Review workflow (BR-59t) ────────────────────────────────────────────────

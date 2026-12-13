@@ -3,7 +3,11 @@
  * Pure SQL access layer over PostgreSQL.
  */
 import type { Executor } from '../../db/pool.js';
-import type { GroupRow } from '../learning-hub/learning-hub.repo.js';
+import {
+  ACTIVE_COMMUNITY_SQL,
+  PUBLISHED_GROUP_SQL,
+  type GroupRow,
+} from '../learning-hub/learning-hub.repo.js';
 import type {
   CreateCommunityBody,
   ListCommunitiesQuery,
@@ -323,5 +327,137 @@ export const communitiesRepo: CommunitiesRepo = {
 
     const res = await db.query<CommunityMemberRow>(querySql, queryParams);
     return { rows: res.rows, total };
+  },
+};
+
+// ── Farmer read-only view (BR-270) ───────────────────────────────────────────
+
+/** BR-270: the farmer's view of one community; aggregates only, never a member row. */
+export interface FarmerCommunityRow {
+  id: string;
+  name: string;
+  description: string | null;
+  group_count: number | string;
+  member_count: number | string;
+  is_member: boolean;
+}
+
+export interface FarmerCommunitiesRepo {
+  /** Active communities holding at least one published group, newest first. */
+  findVisibleCommunities(
+    db: Executor,
+    params: { page: number; limit: number; farmerId?: string | undefined },
+  ): Promise<{ rows: FarmerCommunityRow[]; total: number }>;
+
+  /** One community, or null when it is unknown, archived, deleted or has no published group. */
+  findVisibleCommunityById(
+    db: Executor,
+    id: string,
+    farmerId?: string | undefined,
+  ): Promise<FarmerCommunityRow | null>;
+
+  /** The community's published groups, with the same columns as the farmer group list. */
+  findPublishedGroups(
+    db: Executor,
+    communityId: string,
+    farmerId?: string | undefined,
+  ): Promise<GroupRow[]>;
+}
+
+/**
+ * The visibility rule (BR-270) in one place: an active community (ACTIVE_COMMUNITY_SQL) with at
+ * least one published group (PUBLISHED_GROUP_SQL). Counts and membership are over published
+ * groups only, so a farmer left only in a withdrawn group is neither counted nor a member.
+ */
+const VISIBLE_COMMUNITY_WHERE = `${ACTIVE_COMMUNITY_SQL}
+  AND EXISTS (SELECT 1 FROM learning_groups g WHERE g.community_id = c.id AND ${PUBLISHED_GROUP_SQL})`;
+
+/** `$farmerParam` is the farmer's placeholder, or null when the caller has no farmer profile. */
+function farmerCommunitySelect(farmerParam: string | null): string {
+  const isMember =
+    farmerParam === null
+      ? 'false'
+      : `EXISTS (
+          SELECT 1 FROM learning_groups g
+          JOIN learning_group_memberships m ON m.group_id = g.id
+          WHERE g.community_id = c.id AND ${PUBLISHED_GROUP_SQL} AND m.farmer_id = ${farmerParam}
+        )`;
+  return `
+    SELECT
+      c.id, c.name, c.description,
+      (SELECT count(*)::int FROM learning_groups g WHERE g.community_id = c.id AND ${PUBLISHED_GROUP_SQL}) AS group_count,
+      (
+        SELECT count(DISTINCT m.farmer_id)::int
+        FROM learning_groups g
+        JOIN learning_group_memberships m ON m.group_id = g.id
+        WHERE g.community_id = c.id AND ${PUBLISHED_GROUP_SQL}
+      ) AS member_count,
+      ${isMember} AS is_member
+    FROM communities c`;
+}
+
+export const farmerCommunitiesRepo: FarmerCommunitiesRepo = {
+  async findVisibleCommunities(db, { page, limit, farmerId }) {
+    const countRes = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total FROM communities c WHERE ${VISIBLE_COMMUNITY_WHERE}`,
+    );
+    const total = countRes.rows[0]?.total ?? 0;
+
+    const params: unknown[] = [limit, (page - 1) * limit];
+    let farmerParam: string | null = null;
+    if (farmerId) {
+      params.push(farmerId);
+      farmerParam = '$3';
+    }
+    // Same default order as the farmer group list: newest first, ties broken on the unique id.
+    const res = await db.query<FarmerCommunityRow>(
+      `${farmerCommunitySelect(farmerParam)}
+       WHERE ${VISIBLE_COMMUNITY_WHERE}
+       ORDER BY c.created_at DESC, c.id ASC
+       LIMIT $1 OFFSET $2`,
+      params,
+    );
+    return { rows: res.rows, total };
+  },
+
+  async findVisibleCommunityById(db, id, farmerId) {
+    const params: unknown[] = [id];
+    let farmerParam: string | null = null;
+    if (farmerId) {
+      params.push(farmerId);
+      farmerParam = '$2';
+    }
+    const res = await db.query<FarmerCommunityRow>(
+      `${farmerCommunitySelect(farmerParam)}
+       WHERE c.id = $1 AND ${VISIBLE_COMMUNITY_WHERE}`,
+      params,
+    );
+    return res.rows[0] ?? null;
+  },
+
+  async findPublishedGroups(db, communityId, farmerId) {
+    const params: unknown[] = [communityId];
+    let joinedSelect = 'false AS is_joined';
+    if (farmerId) {
+      params.push(farmerId);
+      joinedSelect = `EXISTS (
+        SELECT 1 FROM learning_group_memberships m
+        WHERE m.group_id = g.id AND m.farmer_id = $2
+      ) AS is_joined`;
+    }
+    // The columns of learningHubRepo.findGroups, so the items map to the same farmer group shape.
+    const res = await db.query<GroupRow>(
+      `SELECT g.id, g.name, g.description, g.category, g.archived_at, g.community_id,
+              g.review_status, g.submitted_for_review_at, g.reviewed_by, g.reviewed_at, g.review_note,
+              g.created_at, g.updated_at,
+              (SELECT count(*)::int FROM learning_group_memberships m WHERE m.group_id = g.id) AS member_count,
+              (SELECT c.name FROM communities c WHERE c.id = g.community_id AND ${ACTIVE_COMMUNITY_SQL}) AS community_name,
+              ${joinedSelect}
+       FROM learning_groups g
+       WHERE g.community_id = $1 AND ${PUBLISHED_GROUP_SQL}
+       ORDER BY g.created_at DESC, g.id ASC`,
+      params,
+    );
+    return res.rows;
   },
 };

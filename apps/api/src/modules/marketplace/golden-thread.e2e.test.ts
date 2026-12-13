@@ -18,6 +18,7 @@ import { RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
 import { pool } from '../../db/pool.js';
+import { plantFarmCrop } from '../../test/dbFixtures.js';
 import { aScope, databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
 import { inventoryService } from '../inventory/inventory.service.js';
 
@@ -248,6 +249,16 @@ describeIfDatabase('S-30 — Golden Thread End-to-End Supply Chain', () => {
       );
       IDS.cropCarrot = newCrop.rows[0]!.id;
     }
+
+    // BR-253: the farmer grows the carrot it lists. Planted once: the farmer id is fixed and this
+    // setup re-runs against the same database.
+    const growsCarrot = await pool.query(
+      `SELECT 1 FROM farm_crops fc JOIN plots p ON p.id = fc.plot_id JOIN farms f ON f.id = p.farm_id
+        WHERE f.farmer_id = $1 AND fc.crop_id = $2 AND fc.status = 'GROWING'
+          AND fc.deleted_at IS NULL AND p.deleted_at IS NULL AND f.deleted_at IS NULL`,
+      [IDS.farmerId, IDS.cropCarrot],
+    );
+    if (growsCarrot.rowCount === 0) await plantFarmCrop(pool, IDS.farmerId, IDS.cropCarrot, 'GROWING');
 
     await pool.query(
       `DELETE FROM fair_prices WHERE crop_id = $1 AND grade = 'GRADE_1'`,

@@ -20,6 +20,7 @@ import type {
   SearchCatalogQuery,
 } from './catalog.schema.js';
 import { productImageUrl } from './catalog.image.js';
+import { signCropImage as defaultCropImageSigner, type CropImageSigner } from '../crops/cropImage.js';
 import { homeContentRepo, type HomeContentSource } from '../home-content/home-content.repo.js';
 import { bannerDeeplink } from '../home-content/home-content.service.js';
 
@@ -28,7 +29,7 @@ import { bannerDeeplink } from '../home-content/home-content.service.js';
  * Positively constructs every Product with exactly the permitted allow-list fields.
  * NO object spread (...row), NO key deletion (delete row.x).
  */
-export function serializeProduct(row: RawCatalogProductRow): ProductView {
+export function serializeProduct(row: RawCatalogProductRow, imageUrl: string | null = null): ProductView {
   const photos = row.photo_url
     ? [row.photo_url]
     : [productImageUrl(row.icon_key, row.crop_id)];
@@ -64,6 +65,8 @@ export function serializeProduct(row: RawCatalogProductRow): ProductView {
     isUnsalable: row.is_unsalable ?? false,
     ratingAverage: row.rating_average == null ? null : Number(row.rating_average),
     ratingCount: row.rating_count ?? 0,
+    // BR-263: the signed URL the service minted from crop_image_key; never the key itself.
+    imageUrl,
   };
 }
 
@@ -94,7 +97,7 @@ export function serializeVariants(rows: RawCatalogProductRow[]): ProductVariantV
  * spread). No stock means no grade, no price and no warehouse to quote: those are null / empty
  * rather than a fallback figure, and the MRP is withheld so no strike-through shows without a price.
  */
-export function serializeRestockingProduct(row: RawRestockingRow): ProductView {
+export function serializeRestockingProduct(row: RawRestockingRow, imageUrl: string | null = null): ProductView {
   return {
     id: row.crop_id,
     name: row.name,
@@ -121,6 +124,8 @@ export function serializeRestockingProduct(row: RawRestockingRow): ProductView {
     isUnsalable: row.is_unsalable ?? false,
     ratingAverage: row.rating_average == null ? null : Number(row.rating_average),
     ratingCount: row.rating_count ?? 0,
+    // BR-263: same signed crop image as an in-stock product; the key itself is never copied.
+    imageUrl,
   };
 }
 
@@ -177,7 +182,27 @@ export class CatalogService {
   constructor(
     private readonly repo: CatalogRepo = catalogRepo,
     private readonly homeContent?: HomeContentSource,
+    private readonly signCropImage: CropImageSigner = defaultCropImageSigner,
   ) {}
+
+  /** BR-16 serializer + BR-263 signed crop image, for one row. */
+  private async serialize(row: RawCatalogProductRow): Promise<ProductView> {
+    return serializeProduct(row, await this.signCropImage(row.crop_image_key));
+  }
+
+  private serializeAll(rows: RawCatalogProductRow[]): Promise<ProductView[]> {
+    return Promise.all(rows.map((row) => this.serialize(row)));
+  }
+
+  /**
+   * BR-261 + BR-263: a RESTOCKING_SOON row with its signed crop image. The repo selects
+   * crop_image_key for these rows too (PRODUCT_META_SELECT); a row without it gets null.
+   */
+  private async serializeRestocking(
+    row: RawRestockingRow & { crop_image_key?: string | null | undefined },
+  ): Promise<ProductView> {
+    return serializeRestockingProduct(row, await this.signCropImage(row.crop_image_key));
+  }
 
   /** BR-152: live admin banners, or the static placeholders when none is live. */
   private async heroBanners(db: Executor): Promise<HeroBannerView[]> {
@@ -228,7 +253,7 @@ export class CatalogService {
       hasMore = peek.length > 0;
     }
     return {
-      items: tail.map(serializeRestockingProduct),
+      items: await Promise.all(tail.map((row) => this.serializeRestocking(row))),
       hasMore,
       nextCursor: hasMore ? encodeCatalogCursor({ phase: 'restock', offset: offset + tail.length }) : null,
     };
@@ -247,7 +272,7 @@ export class CatalogService {
     scope: { categoryId?: string | undefined; q?: string | undefined; grade?: string | undefined; warehouseId?: string | undefined },
     stockOffset = 0,
   ): Promise<{ items: ProductView[]; page: { nextCursor: string | null; hasMore: boolean } }> {
-    const items = page.items.map(serializeProduct);
+    const items = await this.serializeAll(page.items);
     if (page.hasMore) {
       return {
         items,
@@ -272,7 +297,7 @@ export class CatalogService {
   private async restockingProduct(db: Executor, cropId: string): Promise<ProductView | null> {
     if (!this.repo.listRestockingProducts) return null;
     const rows = await this.repo.listRestockingProducts(db, { excludeCropIds: [], cropId, limit: 1 });
-    return rows[0] ? serializeRestockingProduct(rows[0]) : null;
+    return rows[0] ? this.serializeRestocking(rows[0]) : null;
   }
 
   /** BR-152: live curated rails, items through the BR-16 serializer; empty rails omitted. */
@@ -295,7 +320,7 @@ export class CatalogService {
         for (const id of s.product_ids) {
           if (items.length >= s.max_items) break;
           const row = await this.repo.getProductById(db, id);
-          const product = row !== null ? serializeProduct(row) : await this.restockingProduct(db, id);
+          const product = row !== null ? await this.serialize(row) : await this.restockingProduct(db, id);
           if (product !== null) items.push(product);
         }
       }
@@ -345,7 +370,7 @@ export class CatalogService {
     }
     // BR-202: every sellable grade; a repo without the method (test fakes) yields the one row.
     const grades = this.repo.listProductGrades ? await this.repo.listProductGrades(db, id) : [row];
-    return { ...serializeProduct(row), variants: serializeVariants(grades.length > 0 ? grades : [row]) };
+    return { ...(await this.serialize(row)), variants: serializeVariants(grades.length > 0 ? grades : [row]) };
   }
 
   async searchCatalog(
@@ -394,7 +419,7 @@ export class CatalogService {
       heroBanners,
       sections,
       categories,
-      featured: featuredRows.map(serializeProduct),
+      featured: await this.serializeAll(featuredRows),
       nearestWarehouseId: warehouseId ?? null,
     };
   }

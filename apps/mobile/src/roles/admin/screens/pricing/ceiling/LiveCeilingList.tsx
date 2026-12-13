@@ -57,7 +57,7 @@ export function LiveCeilingList({
   const [filterOpen, setFilterOpen] = useState(false);
   const [selected, setSelected] = useState<FairPriceRowView | null>(null);
 
-  const filtering = filters.grade !== GRADE_ALL || listFilters.effectiveOn !== undefined;
+  const filtering = filters.grade !== GRADE_ALL || filters.categoryId !== undefined || listFilters.effectiveOn !== undefined;
   const shown = filterCeilingRows(list.items, searchText);
   const view = queryViewState({ isLoading: list.isLoading, error: list.error, itemCount: list.items.length });
 
@@ -78,7 +78,7 @@ export function LiveCeilingList({
             visible={filterOpen}
             applied={filters}
             showDate
-            unavailableFields={[t('pricingCeiling.filter.category'), t('pricingCeiling.filter.records')]}
+            unavailableFields={[t('pricingCeiling.filter.records')]}
             onApply={(next) => {
               onFiltersChange(next);
               setFilterOpen(false);

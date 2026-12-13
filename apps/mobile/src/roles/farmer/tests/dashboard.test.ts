@@ -879,9 +879,8 @@ describe('Dashboard: i18n', () => {
     'farmer.dashboard.header.auditTomorrow',
     'farmer.dashboard.header.auditNone',
     'farmer.dashboard.header.auditDate',
-    'farmer.dashboard.header.certExpiring',
-    'farmer.dashboard.header.certExpired',
-    'farmer.dashboard.header.certPending',
+    // The header Cert / Audit / Rating tiles were replaced by Next harvest / Today's max
+    // price / Wallet; their keys are asserted in dashboard_header_tiles.test.tsx.
     'farmer.dashboard.menu.certifications',
     'farmer.dashboard.menu.certificationsRenewalTomorrow',
     'farmer.dashboard.menu.certificationsRenewalToday',
@@ -910,10 +909,6 @@ describe('Dashboard: i18n', () => {
 
   // Existing keys the dashboard now renders instead of adding duplicates.
   const REUSED_KEYS = [
-    'farmer.dashboard.header.auditLabel',
-    'farmer.dashboard.header.auditDue',
-    'farmer.dashboard.header.certLabel',
-    'farmer.dashboard.header.certValid',
     'farmer.dashboard.header.certNone',
     'farmer.dashboard.menu.cropManagement',
     'farmer.dashboard.menu.profileSubtitle',

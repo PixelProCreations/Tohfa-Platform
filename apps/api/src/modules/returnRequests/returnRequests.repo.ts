@@ -276,10 +276,37 @@ export interface ReturnRequestsRepo {
 
   /** Sum of unit_price * accepted_qty across a return's items, for the refund amount. */
   sumAcceptedAmount(db: Executor, returnRequestId: string): Promise<string>;
+
+  /**
+   * BR-249: for each inspected line of the return, the batch(es) the order's checkout SALE rows
+   * took that line's crop and grade from, how much each gave, and how much has already come back
+   * to that batch for this order (a cancellation or an earlier return). A line with no SALE row
+   * (sold without a batch) has no candidate and is absent.
+   */
+  listRestockCandidates(db: Executor, returnRequestId: string): Promise<ReturnRestockCandidate[]>;
+
+  /** BR-249: one RETURN_IN stock_ledger row per planned batch (ref_type return_request). Insert-only. */
+  restockRefundedReturn(
+    db: Executor,
+    input: { returnRequestId: string; actorUserId: string; lines: { batchId: string; warehouseId: string; qtyKg: string }[] },
+  ): Promise<void>;
+
   getSummary(
     db: Executor,
     args: { scope: ResolvedScope; filters: ReturnsSummaryQuery },
   ): Promise<ReturnsSummaryResponse>;
+}
+
+export interface ReturnRestockCandidate {
+  orderItemId: string;
+  condition: ReturnItemCondition | null;
+  acceptedQty: string | null;
+  batchId: string;
+  warehouseId: string;
+  /** kg the order's SALE rows took from this batch for this line's crop and grade. */
+  soldQty: string;
+  /** kg already put back on this batch for this order (cancel or earlier returns). */
+  restockedQty: string;
 }
 
 /** The shape `insertReturnRequest`/`findRawById` return — status + timestamps, no join needed. */
@@ -712,6 +739,53 @@ export const returnRequestsRepo: ReturnRequestsRepo = {
       [returnRequestId],
     );
     return result.rows[0]?.total ?? '0.00';
+  },
+
+  async listRestockCandidates(db, returnRequestId): Promise<ReturnRestockCandidate[]> {
+    // Checkout writes no order_items.batch_id; the SALE rows (ref ORDER/order id) are the record
+    // of which batch each line drew from, matched to the line by the batch's crop and grade.
+    const result = await db.query<ReturnRestockCandidate>(
+      `SELECT ri.order_item_id AS "orderItemId", ri.condition, ri.accepted_qty::text AS "acceptedQty",
+              sold.batch_id AS "batchId", sold.warehouse_id AS "warehouseId",
+              sold.qty::numeric(12,3)::text AS "soldQty",
+              COALESCE(back.qty, 0)::numeric(12,3)::text AS "restockedQty"
+         FROM return_request_items ri
+         JOIN return_requests r ON r.id = ri.return_request_id
+         JOIN order_items oi ON oi.id = ri.order_item_id
+         JOIN LATERAL (
+              SELECT l.batch_id, l.warehouse_id, -SUM(l.qty_delta) AS qty
+                FROM stock_ledger l
+                JOIN inventory_batches b ON b.id = l.batch_id
+               WHERE l.ref_type = 'ORDER' AND l.ref_id = r.order_id AND l.movement_type = 'SALE'
+                 AND b.crop_id = oi.crop_id AND b.grade = oi.grade
+               GROUP BY l.batch_id, l.warehouse_id
+         ) sold ON true
+    LEFT JOIN LATERAL (
+              SELECT SUM(l.qty_delta) AS qty
+                FROM stock_ledger l
+               WHERE l.batch_id = sold.batch_id AND l.movement_type = 'RETURN_IN'
+                 AND ((l.ref_type = 'ORDER_CANCEL' AND l.ref_id = r.order_id)
+                      OR (l.ref_type = 'return_request'
+                          AND l.ref_id IN (SELECT id FROM return_requests WHERE order_id = r.order_id)))
+         ) back ON true
+        WHERE ri.return_request_id = $1
+        ORDER BY ri.order_item_id, sold.batch_id`,
+      [returnRequestId],
+    );
+    return result.rows;
+  },
+
+  async restockRefundedReturn(db, { returnRequestId, actorUserId, lines }): Promise<void> {
+    // balance_after is computed by trg_stock_ledger_balance under a row lock on the batch, and
+    // qty_available / DEPLETED -> ACTIVE by trg_stock_ledger_apply (CLAUDE.md 2.3).
+    for (const line of lines) {
+      await db.query(
+        `INSERT INTO stock_ledger (
+           batch_id, warehouse_id, movement_type, qty_delta, balance_after, ref_type, ref_id, remarks, created_by
+         ) VALUES ($1, $2, 'RETURN_IN', $3::numeric, 0, 'return_request', $4, 'Restock for refunded return', $5)`,
+        [line.batchId, line.warehouseId, line.qtyKg, returnRequestId, actorUserId],
+      );
+    }
   },
 
   async getSummary(db, { scope, filters }): Promise<ReturnsSummaryResponse> {

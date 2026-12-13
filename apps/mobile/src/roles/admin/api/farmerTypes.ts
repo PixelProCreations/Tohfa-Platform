@@ -53,7 +53,7 @@ export interface FarmerRowView {
   isMarketBlocked: boolean;
   registeredAt: string;
   /** Not in the list API. */
-  farmingType: null;
+  farmingType: string | null;
   farmName: null;
   subscriptionLabel: null;
   hasExpiredCertification: null;
@@ -88,6 +88,7 @@ export interface FarmerLandLocationView {
   district: string;
   centroid: { lat: number; lng: number } | null;
   hasBoundary: boolean;
+  boundary: Record<string, unknown> | null;
   isPrimary: boolean;
   plots: FarmerPlotView[];
 }
@@ -133,8 +134,7 @@ export interface FarmerDetailView {
   ratingTierLabel: string | null;
   registeredAt: string;
   approvedAt: string | null;
-  /** Not in the profile API. */
-  farmingType: null;
+  farmingType: string | null;
   farmProfile: null;
   lifecycle: null;
   lastAuditAt: null;
@@ -187,6 +187,21 @@ export interface PayoutDestinationView {
   upiVpa: string | null;
   isVerified: boolean;
   isDefault: boolean;
+}
+
+/**
+ * One plot on the admin Soil tab (BR-248). Only what the design card draws: the plot, the
+ * latest sample date (null = never tested) and the signed lab report link (null = none).
+ */
+export interface FarmerSoilPlotView {
+  plotId: string;
+  plotName: string;
+  farmId: string;
+  farmName: string;
+  soilType: string | null;
+  sampleDate: string | null;
+  /** Signed, short-lived (15 min): open it right away, never store or log it. */
+  reportUrl: string | null;
 }
 
 export interface FarmerSubscriptionView {

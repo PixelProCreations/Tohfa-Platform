@@ -118,7 +118,8 @@ export function ExportSoilReportsScreen({
   const [includeItems, setIncludeItems] = useState<IncludeItem[]>(INITIAL_INCLUDES);
   const [isDownloading, setIsDownloading] = useState(false);
   const [resolvedFarmId, setResolvedFarmId] = useState<string>(initialFarmId || '');
-  const [zoneCount, setZoneCount] = useState<number>(3);
+  /** The farm's real zone count; null while unknown (loading, failed, or no farm). */
+  const [zoneCount, setZoneCount] = useState<number | null>(null);
   // The last generated report, so the farmer can re-open it from the Preview
   // button after closing the viewer. The signed link is short-lived; if it has
   // expired the viewer's own retry/error state shows and a new download mints a fresh one.
@@ -167,12 +168,12 @@ export function ExportSoilReportsScreen({
 
         if (currentFarmId) {
           const plots = await getPlots(currentFarmId);
-          if (isMounted && plots.length > 0) {
+          if (isMounted) {
             setZoneCount(plots.length);
           }
         }
       } catch {
-        // Use default zone count gracefully
+        // Count stays unknown; the preview omits it rather than inventing one.
       }
     }
 
@@ -261,7 +262,6 @@ export function ExportSoilReportsScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>FR-F06</Text>
             <Text style={styles.headerTitle}>Export Soil Reports</Text>
             <Text style={styles.headerSubtitle}>Download a full soil report as PDF</Text>
           </View>
@@ -280,7 +280,13 @@ export function ExportSoilReportsScreen({
           </View>
           <Text style={styles.previewTitle}>Soil Report Preview</Text>
           <Text style={styles.previewSubtitle}>
-            {`All ${zoneCount} zone${zoneCount > 1 ? 's' : ''} · Tests, amendments, moisture & erosion notes`}
+            {zoneCount === null
+              ? t('farmer.soil.export.previewZonesUnknown')
+              : zoneCount === 0
+                ? t('farmer.soil.export.previewNoZones')
+                : zoneCount === 1
+                  ? t('farmer.soil.export.previewOneZone')
+                  : t('farmer.soil.export.previewZones', { count: zoneCount })}
           </Text>
         </View>
 

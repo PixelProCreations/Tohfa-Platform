@@ -117,7 +117,6 @@ export function WeatherRiskAnalyticsScreen({
           </TouchableOpacity>
 
           <View style={styles.headerTitleCol}>
-            <Text style={styles.headerCodeBadge}>FR-F07-E</Text>
             <Text style={styles.headerTitle}>Weather Risk & Analytics</Text>
             <Text style={styles.headerSubtitle}>Seasonal risk trends & treatments</Text>
           </View>

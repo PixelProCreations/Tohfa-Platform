@@ -23,6 +23,8 @@ import {
   type CropNpkContributionResponse,
 } from '../../../api/crops';
 import { formatAppliedDate } from './inputApplications';
+import { cropDisplayTitle } from './cropItems';
+import { formatNpkKg } from './npkFormat';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -115,11 +117,6 @@ interface ContributingApplication {
   amount: string;
   type: 'recycle' | 'flask' | 'sprout';
   tags: string[];
-}
-
-/** A kg total from the API, at most 2 decimals, without trailing zeros. */
-function formatKg(kg: number): string {
-  return t('farmer.npkContribution.amountKg', { amount: String(Math.round(kg * 100) / 100) });
 }
 
 function formatQuantity(quantity: number, unit: CropInputUnit): string {
@@ -233,7 +230,9 @@ export function CropNPKContributionScreen({
   const cropName = crop?.name ?? NO_VALUE;
   const variety = crop?.variety ?? NO_VALUE;
   const zone = crop?.zoneShort || crop?.zone || NO_VALUE;
-  const subtitle = `${cropName} — ${variety} · ${zone}`;
+  // Owner 2026-12-14: the crop name once when there is no seed variety of the farmer's own.
+  const cropTitle = cropDisplayTitle(cropName, variety);
+  const subtitle = `${cropTitle} · ${zone}`;
   const daysOldText =
     crop?.daysOld !== null && crop?.daysOld !== undefined
       ? t('farmer.npkContribution.daysOld', { days: crop.daysOld })
@@ -246,9 +245,9 @@ export function CropNPKContributionScreen({
   // (see docs/rules.md Open contradictions), so no percentage is derived.
   const cumulativeIntake: CumulativeIntakeItem[] = npk
     ? [
-        { label: t('farmer.npkContribution.nitrogen'), amount: formatKg(npk.totalNitrogenKg) },
-        { label: t('farmer.npkContribution.phosphorus'), amount: formatKg(npk.totalPhosphorusKg) },
-        { label: t('farmer.npkContribution.potassium'), amount: formatKg(npk.totalPotassiumKg) },
+        { label: t('farmer.npkContribution.nitrogen'), amount: formatNpkKg(npk.totalNitrogenKg) },
+        { label: t('farmer.npkContribution.phosphorus'), amount: formatNpkKg(npk.totalPhosphorusKg) },
+        { label: t('farmer.npkContribution.potassium'), amount: formatNpkKg(npk.totalPotassiumKg) },
       ]
     : [];
   const contributingApplications = inputs.map(toContributingApplication);
@@ -304,7 +303,7 @@ export function CropNPKContributionScreen({
           <View style={styles.cropSummaryCard}>
             <Image source={{ uri: thumbnailUri }} style={styles.cropThumb} />
             <View style={styles.cropInfoCol}>
-              <Text style={styles.cropInfoTitle}>{cropName} — {variety}</Text>
+              <Text style={styles.cropInfoTitle}>{cropTitle}</Text>
               <Text style={styles.cropInfoSubtitle}>{headerDetails}</Text>
             </View>
           </View>

@@ -16,6 +16,7 @@ import {
   approveListing,
   listAdminListings,
   listingWriteFingerprint,
+  pendingListingCount,
   QUEUE_STATUS,
   rejectListing,
   sendCounterOffer,
@@ -50,6 +51,19 @@ export function useListingQueue(
     toRow,
     { enabled: options.enabled ?? true },
   );
+}
+
+/**
+ * The number of listings awaiting approval, for the Market & Pricing home's
+ * "Pending Listing Reviews" card. The very query the Listing Approval Queue
+ * runs (same key, so the two share one cache entry, and an approve / reject
+ * there invalidates it here); only `summary.pending` of the first page is read.
+ * null (the dash) when disabled, loading or failed.
+ */
+export function usePendingListingCount(warehouseId: string | undefined, options: ListingsHookOptions = {}): number | null {
+  const enabled = options.enabled ?? true;
+  const queue = useListingQueue(warehouseId, { enabled });
+  return enabled ? pendingListingCount(queue.firstPage, queue.error) : null;
 }
 
 export interface ListingWrite<B> {

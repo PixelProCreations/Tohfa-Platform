@@ -6,6 +6,7 @@ import type {
   OrganicStatus,
 } from '../../../../api/livestock';
 import { af } from './i18n';
+import { titleCaseCode } from '../../catalogOptions/catalogDropdownModel';
 
 // ── Form data contract ───────────────────────────────────────────────────────
 // `AnimalFormData` is the inter-screen contract (route params, AnimalDetail ->
@@ -50,10 +51,14 @@ const GENDER_LABEL_KEYS: Record<FormGender, TranslationKey> = {
   Male: 'farmer.livestock.detail.gender.MALE',
 };
 
-/** An unknown species (outside the five) is shown as-is, as it always was. */
+/**
+ * A species outside the five has no translation: an admin-added species code
+ * (GUINEA_FOWL) reads as "Guinea Fowl". Inside the form the dropdown shows the
+ * option's own name instead; this is the fallback for messages and displays.
+ */
 export function speciesLabel(v: string): string {
-  const key = SPECIES_LABEL_KEYS[v];
-  return key ? t(key) : v;
+  const key = SPECIES_LABEL_KEYS[v] ?? SPECIES_LABEL_KEYS[speciesFromApi(v)];
+  return key ? t(key) : titleCaseCode(v);
 }
 
 export function genderLabel(v: FormGender): string {
@@ -193,6 +198,13 @@ export function computeAgeLabel(dateStr: string): string {
 // -- written as explicit switches (not `.toUpperCase() as X`) so a future enum
 // addition on either side fails to compile instead of silently mismatching.
 
+/**
+ * The five shipped species keep their form identifiers ('Cattle'); any other
+ * species is an admin-added option and travels as its code. A value that is
+ * already a code passes through; a title-cased one ("Guinea Fowl", from a
+ * display) is turned back into its code. Only an empty value falls back to
+ * CATTLE, as before. The server rejects a code that is not an active option.
+ */
 export function speciesToApi(v: string): AnimalSpecies {
   switch (v) {
     case 'Buffalo':
@@ -204,11 +216,15 @@ export function speciesToApi(v: string): AnimalSpecies {
     case 'Sheep':
       return 'SHEEP';
     case 'Cattle':
-    default:
       return 'CATTLE';
+    default: {
+      const code = v.trim().toUpperCase().replace(/[\s-]+/g, '_');
+      return code === '' ? 'CATTLE' : code;
+    }
   }
 }
 
+/** The five known codes -> form identifiers; any other (admin-added) code is kept as the code. */
 export function speciesFromApi(v: AnimalSpecies): string {
   switch (v) {
     case 'CATTLE':
@@ -221,6 +237,8 @@ export function speciesFromApi(v: AnimalSpecies): string {
       return 'Poultry';
     case 'SHEEP':
       return 'Sheep';
+    default:
+      return v;
   }
 }
 

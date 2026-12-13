@@ -1,8 +1,9 @@
 /**
  * Livestock — admin read route. Mounted at /v1/admin/farmers.
  *
- * There is no admin-manageable livestock taxonomy (species is a fixed small
- * enum, unlike crop_master), so this is a single read-only route:
+ * The livestock species/breed lists are admin-managed in the shared master
+ * lists (BR-274, /v1/admin/catalog-options), not here. This router's first
+ * route is read-only:
  * `admin.livestock.view_all` lets an admin/auditor inspect any farmer's herd,
  * e.g. for organic-certification audit purposes. No write path, so no
  * audit_log row is written (mirrors crops' read-only `listCropMaster` admin

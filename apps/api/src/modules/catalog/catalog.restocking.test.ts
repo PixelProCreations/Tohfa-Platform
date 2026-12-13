@@ -148,6 +148,7 @@ const ALLOW_LIST = [
   'grade',
   'harvestSeason',
   'id',
+  'imageUrl',
   'isComingSoon',
   'isUnsalable',
   'name',

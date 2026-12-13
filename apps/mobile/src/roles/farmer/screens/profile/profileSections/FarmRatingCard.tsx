@@ -1,11 +1,10 @@
 import React from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
+import { Text, View } from 'react-native';
 import Svg, { Circle } from 'react-native-svg';
-import { Icon } from '@tohfa/mobile-ui';
 import type { deriveFarmRatingView } from '../../../api/farmer';
 import { t, type TranslationKey } from '../../../../../i18n/farmer';
 import { colors, authPalette as P } from '../../../theme';
-import { CARD_ACTION_HIT_SLOP } from './profileHelpers';
+import { ProfileSectionCard, type ProfileExpandProps } from './ProfileSectionCard';
 import { RatingBarItem } from './RatingBarItem';
 import { styles } from './profileStyles';
 
@@ -13,25 +12,26 @@ export function FarmRatingCard({
   ratingView,
   ratingLoading,
   onDetails,
-}: {
+  expanded,
+  onToggleExpand,
+}: ProfileExpandProps & {
   ratingView: ReturnType<typeof deriveFarmRatingView>;
   ratingLoading: boolean;
   onDetails: () => void;
 }): React.JSX.Element {
   return (
-    <View style={styles.cardContainer}>
-      <View style={styles.cardHeaderRow}>
-        <View style={[styles.cardIconBox, styles.iconBoxGreen]}>
-          <Icon name="star" size={18} color={colors.brandGreen} />
-        </View>
-        <View style={styles.cardHeaderTitleBox}>
-          <Text style={styles.cardTitle}>{t('farmer.profile.rating.title')}</Text>
-          <Text style={styles.cardSubtitle}>{t('farmer.profile.rating.subtitle')}</Text>
-        </View>
-        <TouchableOpacity onPress={onDetails} hitSlop={CARD_ACTION_HIT_SLOP}>
-          <Text style={styles.cardActionLink}>{t('farmer.common.details')}</Text>
-        </TouchableOpacity>
-      </View>
+    <ProfileSectionCard
+      sectionId="rating"
+      iconName="star"
+      iconColor={colors.brandGreen}
+      iconBoxStyle={styles.iconBoxGreen}
+      title={t('farmer.profile.rating.title')}
+      subtitle={t('farmer.profile.rating.subtitle')}
+      actionLabel={t('farmer.common.details')}
+      onAction={onDetails}
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+    >
 
       {/* Rating Circle and Status */}
       <View style={styles.ratingHeroRow}>
@@ -90,6 +90,6 @@ export function FarmRatingCard({
           <RatingBarItem key={mod.categoryCode} mod={mod} />
         ))}
       </View>
-    </View>
+    </ProfileSectionCard>
   );
 }

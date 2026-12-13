@@ -952,6 +952,8 @@ export default function App(): React.JSX.Element {
     params,
     navigate,
     goBack,
+    exitFlow,
+    history,
     nav: { setHistory, setCurrentTab, setParams, setScreen },
     selections: farmerSelections,
   });
@@ -1859,6 +1861,11 @@ export default function App(): React.JSX.Element {
                     setSelectedCrop(crop);
                     navigate('CropDetail');
                   }}
+                  // Crop Milestones tile (owner 2026-12-14): same shared crop snapshot, straight to its milestones.
+                  onNavigateToCropMilestones={(crop) => {
+                    setSelectedCrop(crop);
+                    navigate('CropMilestones');
+                  }}
                   onNavigateToAudits={() => navigate('Audits')}
                   onNavigateToNewCrop={() => navigate('NewCrop')}
                 />
@@ -1891,7 +1898,9 @@ export default function App(): React.JSX.Element {
                   onNavigateToCertifications={() => navigate('Certifications')}
                   onNavigateToMarket={() => setCurrentTab('Listings')}
                   onNavigateToFMBSketch={() => navigate('FMBSketch')}
-                  onNavigateToPersonalDetails={() => navigate('PersonalDetails')}
+                  onNavigateToPersonalDetails={(startEditing) =>
+                    navigate('PersonalDetails', startEditing ? { startEditing: true } : undefined)
+                  }
                   onNavigateToAudits={() => navigate('Audits')}
                   onNavigateToFarmRatings={() => navigate('FarmRatings')}
                   onNavigateToSoilTest={(farmId) => navigate('SoilTest', { farmId })}

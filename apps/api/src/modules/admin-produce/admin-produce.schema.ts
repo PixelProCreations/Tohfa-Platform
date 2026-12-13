@@ -9,7 +9,8 @@ export type FarmCropStatus = (typeof FARM_CROP_STATUSES)[number];
 export const MILESTONE_STATUSES = ['PENDING', 'COMPLETED', 'SKIPPED'] as const;
 export type MilestoneStatus = (typeof MILESTONE_STATUSES)[number];
 
-export const PRODUCE_EVENT_TYPES = ['PLANTING', 'GROWTH_STAGE', 'HARVEST'] as const;
+/** ACTIVITY (BR-255) is one farm diary entry; the day-events order is defined in the repo. */
+export const PRODUCE_EVENT_TYPES = ['PLANTING', 'GROWTH_STAGE', 'HARVEST', 'ACTIVITY'] as const;
 export type ProduceEventType = (typeof PRODUCE_EVENT_TYPES)[number];
 
 export const produceStatusFilterSchema = z.union([
@@ -206,6 +207,8 @@ export const produceCalendarDaySchema = z
     planting: z.number().int().nonnegative(),
     growthStage: z.number().int().nonnegative(),
     harvest: z.number().int().nonnegative(),
+    /** BR-255: number of farm diary entries logged on this day. */
+    activity: z.number().int().nonnegative(),
   })
   .strict();
 export type ProduceCalendarDay = z.infer<typeof produceCalendarDaySchema>;
@@ -275,14 +278,38 @@ export const produceEventRecordSchema = z
   })
   .strict();
 
+/**
+ * BR-255: the diary entry behind an ACTIVITY event. Names are read from the taxonomy tables by
+ * key (a deactivated or renamed type still labels its old entries); a key with no taxonomy row is
+ * labelled with the humanised key. Tamil names are null when the taxonomy row has none.
+ */
+export const produceEventActivitySchema = z
+  .object({
+    id: z.string().uuid(),
+    categoryKey: z.string(),
+    categoryName: z.string(),
+    categoryNameTa: z.string().nullable(),
+    subActivityKey: z.string(),
+    subActivityName: z.string(),
+    subActivityNameTa: z.string().nullable(),
+  })
+  .strict();
+export type ProduceEventActivity = z.infer<typeof produceEventActivitySchema>;
+
 export const produceCalendarEventItemSchema = z
   .object({
     eventType: z.enum(PRODUCE_EVENT_TYPES),
     date: z.string(),
     stage: produceEventStageSchema.nullable(),
     record: produceEventRecordSchema,
+    /** Present on every item: the diary entry for ACTIVITY, null for every other type. */
+    activity: produceEventActivitySchema.nullable(),
   })
-  .strict();
+  .strict()
+  .refine((item) => (item.eventType === 'ACTIVITY') === (item.activity !== null), {
+    message: 'activity is required for ACTIVITY events and must be null for every other event type',
+    path: ['activity'],
+  });
 export type ProduceCalendarEventItem = z.infer<typeof produceCalendarEventItemSchema>;
 
 export const produceCalendarEventsResponse = z

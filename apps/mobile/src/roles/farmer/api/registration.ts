@@ -33,19 +33,21 @@ export interface FarmerApplicationResponse {
 }
 
 export interface SignUploadPayload {
-  // Widened to include 'DIARY_PHOTO' for the farm diary photo-upload flow
-  // (NewFarmDiaryEntryStep3Screen.tsx), which calls signUpload -- not
+  // Widened to include 'DIARY_PHOTO' and 'DIARY_VOICE_NOTE' for the farm diary Step 3 flow
+  // (NewFarmDiaryEntryStep3Screen.tsx / useVoiceNote.ts), which calls signUpload -- not
   // signApplicationUpload -- since the farmer already has an account by then.
-  // Only this one purpose was added; the backend's full UploadPurpose enum
-  // (apps/api/src/modules/uploads/uploads.schema.ts) has several more that
-  // aren't needed here.
+  // Only needed purposes are listed here; the backend's full UploadPurpose enum
+  // (apps/api/src/modules/uploads/uploads.schema.ts) has several more.
   purpose:
     | 'FARMER_DOCUMENT'
-    | 'CERTIFICATE' | 'DIARY_PHOTO'
+    | 'CERTIFICATE'
+    | 'DIARY_PHOTO'
+    | 'DIARY_VOICE_NOTE'
     | 'SOIL_TEST_REPORT'
     | 'PEST_PHOTO'
     | 'WORKER_PHOTO'
     | 'WORKER_ID_PROOF'
+    | 'GROUP_POST_MEDIA'
     // The farmer's own profile photo (BR-259), attached via PATCH /farmers/me photoUploadId.
     | 'PROFILE_PHOTO';
   fileName: string;

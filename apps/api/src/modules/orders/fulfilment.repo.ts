@@ -691,7 +691,8 @@ export const fulfilmentRepo: FulfilmentRepo = {
          LEFT JOIN LATERAL (
                SELECT i.id, i.invoice_number, i.status
                  FROM invoices i
-                WHERE i.order_id = o.id
+                -- BR-252: the order's invoice, never a later credit note against it.
+                WHERE i.order_id = o.id AND i.invoice_type <> 'CREDIT_NOTE'
              ORDER BY i.created_at DESC, i.id DESC
                 LIMIT 1
          ) inv ON TRUE

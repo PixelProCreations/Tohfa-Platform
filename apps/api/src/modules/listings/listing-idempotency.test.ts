@@ -23,7 +23,7 @@ import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { createInMemoryIdempotencyStore } from '../../test/idempotencyStore.js';
 import { databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
-import { randomMobile } from '../../test/dbFixtures.js';
+import { plantFarmCrop, randomMobile } from '../../test/dbFixtures.js';
 import { CounterOffersService } from './counter-offers.service.js';
 import type { ListingRow } from './listings.repo.js';
 import { getTodayKolkata, ListingsService } from './listings.service.js';
@@ -98,6 +98,8 @@ function unitService() {
     }),
     getSystemConfig: async () => false,
     countActiveListings: async () => 0,
+    // BR-253: the farmer grows the crop (the gate itself is pinned in listings-crop-grown.test.ts).
+    farmerGrowsCrop: async () => true,
     findEffectiveFairPrice: async () => ({
       id: '33333333-3333-3333-3333-333333333333',
       ceilingPrice: '52.00',
@@ -246,6 +248,8 @@ describeIfDatabase('listing idempotency (real database)', () => {
        VALUES ($1, 'PGS', $2, 'Test Body', $3::date - 30, $3::date + 365, 'VERIFIED', $4, now())`,
       [farmerId, `PGS/IDEM/${farmerId}`, getTodayKolkata(), adminUserId],
     );
+    // BR-253: the farmer grows the crop. Removed with the farmer (farms -> plots -> farm_crops cascade).
+    await plantFarmCrop(pool, farmerId, cropId, 'GROWING');
     createdUsers.push(userId);
     createdFarmers.push(farmerId);
     const a: Actor = { userId, roles: [{ code: RoleCode.FARMER }], farmerId, customerId: null };

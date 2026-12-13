@@ -55,6 +55,7 @@ export const farmerKeys = {
   bankAccounts: perFarmer('bankAccounts'),
   subscription: perFarmer('subscription'),
   rating: perFarmer('rating'),
+  soil: perFarmer('soil'),
 };
 
 /**
@@ -125,6 +126,7 @@ export const PRICING_RETAIL_MODULE = 'pricingRetail';
 
 export interface FairPriceListKeyFilters {
   cropId?: string | undefined;
+  categoryId?: string | undefined;
   grade?: string | undefined;
   effectiveOn?: string | undefined;
 }
@@ -138,6 +140,7 @@ export interface FairPriceHistoryKeyFilters {
 
 export interface RetailPriceListKeyFilters {
   cropId?: string | undefined;
+  categoryId?: string | undefined;
   grade?: string | undefined;
 }
 
@@ -148,6 +151,7 @@ export const pricingKeys = {
       cropId: filters.cropId ?? null,
       grade: filters.grade ?? null,
       effectiveOn: filters.effectiveOn ?? null,
+      ...(filters.categoryId !== undefined ? { categoryId: filters.categoryId } : {}),
     }),
   fairHistory: (warehouseId: string | undefined, filters: FairPriceHistoryKeyFilters) =>
     adminKeys.scoped(PRICING_FAIR_MODULE, warehouseId, {
@@ -162,6 +166,12 @@ export const pricingKeys = {
       resource: 'list',
       cropId: filters.cropId ?? null,
       grade: filters.grade ?? null,
+      ...(filters.categoryId !== undefined ? { categoryId: filters.categoryId } : {}),
+    }),
+  bulkPreview: (warehouseId: string | undefined, keyPayload: unknown) =>
+    adminKeys.scoped(PRICING_FAIR_MODULE, warehouseId, {
+      resource: 'bulkPreview',
+      payload: keyPayload,
     }),
 };
 

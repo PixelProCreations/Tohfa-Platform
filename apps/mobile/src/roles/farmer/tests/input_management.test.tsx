@@ -344,8 +344,9 @@ describe('InputManagementScreen — Dev copy and layout are unchanged', () => {
   it('renders the Dev header, action cards and section copy exactly (line break included)', async () => {
     const tree = await mount();
     const text = textOf(tree);
+    // The spec code label (FR-F05) is no longer shown (owner request).
+    expect(text).not.toContain('FR-F05');
     for (const s of [
-      'FR-F05',
       'Input Management',
       'Fertigation & pest treatments',
       'Fertigation',

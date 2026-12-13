@@ -177,6 +177,8 @@ function buildRepo(options: {
     getItems: unused,
     getHistory: unused,
     sumAcceptedAmount: unused,
+    listRestockCandidates: unused,
+    restockRefundedReturn: unused,
   };
   return repo;
 }

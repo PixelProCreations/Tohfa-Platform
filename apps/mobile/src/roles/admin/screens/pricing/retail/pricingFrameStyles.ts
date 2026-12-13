@@ -26,7 +26,7 @@ export const frameStyles = StyleSheet.create({
   backButton: { padding: adminSpacing.xs, marginRight: adminSpacing.sm },
   headerTextCol: { flex: 1 },
   headerTitle: { ...adminType.title, color: adminColors.onBrand },
-  headerSubtitle: { ...adminType.rowMeta, color: adminOverlay.headerText, marginTop: adminSpacing.xs / 2 },
+  headerSubtitle: { ...adminType.readableMeta, color: adminOverlay.headerText, marginTop: adminSpacing.xs / 2 },
   headerFilterBtn: {
     width: HEADER_BUTTON,
     height: HEADER_BUTTON,
@@ -37,7 +37,7 @@ export const frameStyles = StyleSheet.create({
   },
 
   scroll: { flex: 1 },
-  scrollPad: { paddingHorizontal: adminSpacing.lg, paddingTop: adminSpacing.lg, paddingBottom: adminSpacing.xxxl },
+  scrollPad: { paddingHorizontal: adminSpacing.lg, paddingTop: adminSpacing.lg, paddingBottom: adminSpacing.xl },
 
   searchBarContainer: {
     flexDirection: 'row',
@@ -54,13 +54,13 @@ export const frameStyles = StyleSheet.create({
   searchInput: {
     flex: 1,
     marginHorizontal: adminSpacing.sm,
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
     paddingVertical: 0,
   },
   searchFilterBtn: { padding: adminSpacing.xs },
 
-  recordCountText: { ...adminType.rowMeta, color: adminColors.muted, marginBottom: adminSpacing.sm },
+  recordCountText: { ...adminType.readableMeta, color: adminColors.muted, marginBottom: adminSpacing.sm },
 
   card: {
     backgroundColor: adminColors.card,
@@ -72,12 +72,12 @@ export const frameStyles = StyleSheet.create({
     ...adminShadow.sm,
   },
   cardHeaderRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: adminSpacing.xs },
-  cardTitle: { ...adminType.rowTitle, color: adminColors.ink, flexShrink: 1 },
-  cardSubtitle1: { ...adminType.body, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
-  cardSubtitle2: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
+  cardTitle: { ...adminType.readableValue, color: adminColors.ink, flexShrink: 1 },
+  cardSubtitle1: { ...adminType.readableBody, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
+  cardSubtitle2: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
 
   badge: { paddingHorizontal: adminSpacing.smMd, paddingVertical: adminSpacing.xs / 2, borderRadius: adminRadius.full },
-  badgeText: { ...adminType.caption },
+  badgeText: { ...adminType.readableLabel },
 
   sectionHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.sm },
 
@@ -108,7 +108,7 @@ export const frameStyles = StyleSheet.create({
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.md,
   },
-  dropdownSelectedText: { ...adminType.body, color: adminColors.ink },
+  dropdownSelectedText: { ...adminType.readableBody, color: adminColors.ink },
   dropdownMenu: {
     backgroundColor: adminColors.card,
     borderWidth: 1,
@@ -120,7 +120,7 @@ export const frameStyles = StyleSheet.create({
   },
   dropdownOption: { paddingHorizontal: adminSpacing.md, paddingVertical: adminSpacing.smMd, backgroundColor: adminColors.card },
   dropdownOptionSelected: { backgroundColor: adminColors.muted },
-  dropdownOptionText: { ...adminType.body, color: adminColors.ink },
+  dropdownOptionText: { ...adminType.readableBody, color: adminColors.ink },
   dropdownOptionTextSelected: { color: adminColors.onBrand, fontWeight: '700' },
   sheetActionsRow: {
     flexDirection: 'row',

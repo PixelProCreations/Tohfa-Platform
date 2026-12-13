@@ -6,7 +6,7 @@
  *
  * Every value is the live row (FairPriceRowView). BR-08: the frequency is the
  * stored DAILY / WEEKLY, never the design's literal "Weekly". What the API
- * does not send (category, updated by, last updated, reason, recent changes)
+ * does not send (updated by, last updated, reason, recent changes)
  * shows the dash or a short note; the setter's uuid is never shown.
  */
 import React from 'react';
@@ -82,7 +82,7 @@ function detailEntries(row: FairPriceRowView): SpecEntry[] {
   const dash = noValue();
   const entries: SpecEntry[] = [
     { key: 'product', label: t('pricingCeiling.details.product'), value: row.cropName ?? dash },
-    { key: 'category', label: t('pricingCeiling.details.category'), value: dash },
+    { key: 'category', label: t('pricingCeiling.details.category'), value: row.category?.name ?? dash },
     { key: 'grade', label: t('pricingCeiling.details.grade'), value: gradeLabel(row.grade) },
     { key: 'ceiling', label: t('pricingCeiling.details.ceiling'), value: priceText(row.ceilingPrice) },
     { key: 'frequency', label: t('pricingCeiling.details.frequency'), value: frequencyLabel(row.frequency) },

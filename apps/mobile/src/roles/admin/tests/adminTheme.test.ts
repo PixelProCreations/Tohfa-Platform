@@ -192,6 +192,10 @@ describe('Admin theme — type, radius, spacing, elevation', () => {
     ['body', 'adminBody'],
     ['rowMeta', 'adminRowMeta'],
     ['caption', 'adminCaption'],
+    ['readableLabel', 'adminLabel'],
+    ['readableMeta', 'small'],
+    ['readableBody', 'body'],
+    ['readableValue', 'button'],
   ] as const;
 
   it('each text style equals its typeStyle token (size, line height, RN string weight, Poppins family)', () => {

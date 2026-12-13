@@ -7,10 +7,14 @@ export interface FarmerProfile {
   tohfaFarmerId: string;
   fullName: string;
   mobile: string;
+  altMobile?: string | null;
+  email?: string | null;
+  emailVerified?: boolean;
   aadhaarLast4: string | null;
   dob?: string | null;
   gender?: 'MALE' | 'FEMALE' | 'OTHER' | 'UNDISCLOSED' | null;
   farmingExperienceYears?: number | null;
+  farmingType?: string | null;
   address?: string | null;
   zoneId?: string | null;
   kycStatus: 'PENDING' | 'VERIFIED' | 'REJECTED';
@@ -31,9 +35,17 @@ export interface FarmerProfile {
 
 export interface FarmerProfileUpdate {
   fullName?: string | undefined;
-  dob?: string | undefined;
-  gender?: 'MALE' | 'FEMALE' | 'OTHER' | undefined;
+  dob?: string | null | undefined;
+  gender?: 'MALE' | 'FEMALE' | 'OTHER' | null | undefined;
+  altMobile?: string | null | undefined;
+  /**
+   * Only `null` (removes the email; emailVerified becomes false) or the CURRENT address (no-op).
+   * The server answers any other address with 422 body.email: a new address is set only by
+   * requestFarmerEmailOtp + verifyFarmerEmailOtp.
+   */
+  email?: string | null | undefined;
   farmingExperienceYears?: number | undefined;
+  farmingType?: string | null | undefined;
   address?: string | undefined;
   preferredLocale?: 'ta' | 'en' | undefined;
   /** BR-259: the caller's own PROFILE_PHOTO upload id; null removes the photo. */
@@ -96,6 +108,11 @@ export interface SystemConfig {
    * (system_config.cert_expiry_max_future_days, default 730 = 2 years).
    */
   certExpiryMaxFutureDays: number;
+  /**
+   * BR-272: maximum duration in seconds for a farm diary voice note
+   * (system_config.`diary.voice_note_max_seconds`, default 60).
+   */
+  diaryVoiceNoteMaxSeconds: number;
 }
 
 /**
@@ -107,6 +124,7 @@ export interface SystemConfig {
 export const FALLBACK_CERT_EXPIRY_WARNING_DAYS = 30;
 export const FALLBACK_CERT_EXPIRY_MAX_PAST_DAYS = 365;
 export const FALLBACK_CERT_EXPIRY_MAX_FUTURE_DAYS = 730;
+export const FALLBACK_DIARY_VOICE_NOTE_MAX_SECONDS = 60;
 
 export type FarmRatingCategoryCode =
   | 'CERTIFICATION'
@@ -440,6 +458,34 @@ export async function updateMyFarmerProfile(data: FarmerProfileUpdate): Promise<
   return api.patch<FarmerProfile>('/farmers/me', data);
 }
 
+export interface FarmerEmailOtpResponse {
+  email: string;
+  expiresAt: string;
+  codeLength: number;
+  _mockCode?: string;
+}
+
+/**
+ * POST /farmers/me/email/otp: sends a code to `email` (202). The profile email does NOT change
+ * yet. Errors: 409 CONFLICT (address in use), 429 OTP_RESEND_TOO_SOON / RATE_LIMITED with
+ * meta.retryAfterSeconds, 503 EMAIL_NOT_CONFIGURED, 502 EMAIL_DELIVERY_FAILED, 422 bad body.
+ */
+export async function requestFarmerEmailOtp(email: string): Promise<FarmerEmailOtpResponse> {
+  return api.post<FarmerEmailOtpResponse>('/farmers/me/email/otp', { email });
+}
+
+/**
+ * POST /farmers/me/email/verify: on success (200) returns the FarmerProfile with the new email
+ * and emailVerified true. Errors: 422 OTP_INVALID (meta.remainingAttempts) / OTP_EXPIRED,
+ * 429 OTP_LOCKED, 409 CONFLICT.
+ */
+export async function verifyFarmerEmailOtp(input: {
+  email: string;
+  code: string;
+}): Promise<FarmerProfile> {
+  return api.post<FarmerProfile>('/farmers/me/email/verify', input);
+}
+
 /**
  * Redisplay cache of the farmer's OWN certificates, filled only from a real
  * server answer (never seeded, never fabricated). `null` = nothing loaded yet.
@@ -660,11 +706,15 @@ function nonNegativeInteger(value: unknown, fallback: number): number {
   return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : fallback;
 }
 
+function positiveInteger(value: unknown, fallback: number): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : fallback;
+}
+
 /**
  * GET /v1/config/farmer -- the farmer-facing system_config values. Never
  * throws: each value falls back on its own (FALLBACK_* above) when the call
- * fails or the value is missing or not a non-negative integer. 0 is a real
- * setting, not "missing".
+ * fails or the value is missing or not a valid integer. 0 is a real
+ * setting, not "missing", for the certification windows; duration max must be >= 1.
  */
 export async function getSystemConfig(): Promise<SystemConfig> {
   let res: Partial<Record<keyof SystemConfig, unknown>> | null = null;
@@ -678,6 +728,7 @@ export async function getSystemConfig(): Promise<SystemConfig> {
     certExpiryWarningDays: nonNegativeInteger(res?.certExpiryWarningDays, FALLBACK_CERT_EXPIRY_WARNING_DAYS),
     certExpiryMaxPastDays: nonNegativeInteger(res?.certExpiryMaxPastDays, FALLBACK_CERT_EXPIRY_MAX_PAST_DAYS),
     certExpiryMaxFutureDays: nonNegativeInteger(res?.certExpiryMaxFutureDays, FALLBACK_CERT_EXPIRY_MAX_FUTURE_DAYS),
+    diaryVoiceNoteMaxSeconds: positiveInteger(res?.diaryVoiceNoteMaxSeconds, FALLBACK_DIARY_VOICE_NOTE_MAX_SECONDS),
   };
 }
 

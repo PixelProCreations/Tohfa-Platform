@@ -26,6 +26,8 @@ const DETAIL_KEYS = [
   'billTo', 'buyerGstin', 'buyerName', 'cgst', 'gstApplicable', 'gstInclusive', 'id', 'igst', 'invoiceNumber', 'invoiceType',
   'issueDate', 'lines', 'orderId', 'payoutId', 'pdfUrl', 'placeOfSupply', 'purchaseOrderId', 'sgst', 'status',
   'seller', 'taxableAmount', 'totalAmount',
+  // BR-252 / BR-251 (migration 0221): null on an invoice that is not a credit note / has no payment row.
+  'creditReason', 'originalInvoiceId', 'originalInvoiceNumber', 'paymentReference',
 ].sort();
 
 /** Any key that could carry a farm identity (BR-16). */

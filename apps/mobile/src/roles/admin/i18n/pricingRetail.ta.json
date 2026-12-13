@@ -1,1 +1,5 @@
-{}
+{
+  "pricingRetail.perKg": "{{price}}/கிலோ",
+  "pricingRetail.cropCard.dateLine": "{{date}} · {{grade}}",
+  "pricingRetail.cropCard.details": "விவரங்கள்"
+}

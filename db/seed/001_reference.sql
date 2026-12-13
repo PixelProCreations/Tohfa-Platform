@@ -377,20 +377,26 @@ ON CONFLICT (slug) DO UPDATE SET
 -- Sourced from the farm diary taxonomy handed off for the diary API module;
 -- no BR-xx id exists for this yet (specification gap, flagged in
 -- db/migrations/0021_farm_diary.sql's header).
+-- Names are the SHORT display names of the owner's design (BR-258 item 7,
+-- migration 0233); keep them in step with that migration.
+-- applies_to (BR-271, migration 0234): Maintenance and Livestock are FARM
+-- categories (work not about any crop), every other one CROP. It is set only
+-- when a row is first inserted and deliberately NOT in the ON CONFLICT update,
+-- so a re-seed never overrides a kind an admin changed (BR-45).
 -- -----------------------------------------------------------------------------
-INSERT INTO diary_activity_categories (key, name, sort_order, icon_key) VALUES
-    ('land_prep',         'Land Preparation',       1,  'mountain'),
-    ('sowing_planting',   'Sowing / Planting',      2,  'sowing_seed'),
-    ('nutrient_mgmt',     'Nutrient Management',    3,  'nutrients_circle'),
-    ('water_mgmt',        'Water Management',       4,  'water_droplet'),
-    ('weed_mgmt',         'Weed Management',        5,  'shield'),
-    ('pest_mgmt',         'Pest Management',        6,  'pest_bug'),
-    ('crop_care',         'Crop Care',              7,  'scissors'),
-    ('monitoring',        'Monitoring & Inspection',8,  'search'),
-    ('harvesting',        'Harvesting',             9,  'tractor_harvest'),
-    ('post_harvest',      'Post-Harvest & Storage', 10, 'crate_box'),
-    ('farm_maintenance',  'Farm Maintenance',       11, 'tools_hammer'),
-    ('livestock',         'Livestock',              12, 'paw')
+INSERT INTO diary_activity_categories (key, name, sort_order, icon_key, applies_to) VALUES
+    ('land_prep',         'Land Prep',              1,  'mountain',          'CROP'),
+    ('sowing_planting',   'Sowing',                 2,  'sowing_seed',       'CROP'),
+    ('nutrient_mgmt',     'Nutrients',              3,  'nutrients_circle',  'CROP'),
+    ('water_mgmt',        'Water Mgmt',             4,  'water_droplet',     'CROP'),
+    ('weed_mgmt',         'Weed Mgmt',              5,  'shield',            'CROP'),
+    ('pest_mgmt',         'Pest Mgmt',              6,  'pest_bug',          'CROP'),
+    ('crop_care',         'Crop Care',              7,  'scissors',          'CROP'),
+    ('monitoring',        'Monitoring',             8,  'search',            'CROP'),
+    ('harvesting',        'Harvesting',             9,  'tractor_harvest',   'CROP'),
+    ('post_harvest',      'Post-Harvest',           10, 'crate_box',         'CROP'),
+    ('farm_maintenance',  'Maintenance',            11, 'tools_hammer',      'FARM'),
+    ('livestock',         'Livestock',              12, 'paw',               'FARM')
 ON CONFLICT (key) DO UPDATE SET
     name       = EXCLUDED.name,
     sort_order = EXCLUDED.sort_order,

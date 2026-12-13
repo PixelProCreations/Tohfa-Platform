@@ -294,6 +294,8 @@ export const payrollSummaryItemResponse = z.object({
   workerId: z.string().uuid(),
   workerName: z.string(),
   grossPaise: z.number().int().min(0),
+  /** BR-273: linked farm-diary labour already included in grossPaise (transparency only). */
+  diaryLabourPaise: z.number().int().min(0),
   advancesPaise: z.number().int().min(0),
   /** grossPaise - advancesPaise; may be negative (see computeWorkerPay). */
   netPayablePaise: z.number().int(),

@@ -11,7 +11,7 @@ import {
 import { DatePicker, Skeleton } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../../theme';
 import type { Plot } from '../../../api/farms';
-import { DATE_FORMAT, DIM, HEADER_TAG, HIT_SLOP, ICON, OPACITY, SKELETON } from './constants';
+import { DATE_FORMAT, DIM, HIT_SLOP, ICON, OPACITY, SKELETON } from './constants';
 import { SaveErrorBanner } from './fields';
 import { ArrowBackIcon, CheckCircleIcon } from './icons';
 import { SHARED_KEYS, sf, t } from './i18n';
@@ -94,7 +94,6 @@ export function SoilFormShell({
           </TouchableOpacity>
 
           <View style={styles.headerTitleGroup}>
-            <Text style={styles.headerTag}>{HEADER_TAG}</Text>
             <Text style={styles.headerTitle}>{title}</Text>
             <Text style={styles.headerSubtitle}>{subtitle}</Text>
           </View>

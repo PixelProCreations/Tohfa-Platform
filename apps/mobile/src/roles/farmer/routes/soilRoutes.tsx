@@ -15,7 +15,7 @@ import { SoilTestScreen } from '../screens/profile/SoilTestScreen';
 import type { FarmerRouteRenderer } from './types';
 
 /** Soil management: tests, health, type, amendments, rotation, moisture, erosion and reports. */
-export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate, goBack }) => {
+export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate, goBack, nav }) => {
   // Every soil screen is scoped to one farm; an empty id is the screen's own "no farm" state.
   const farmId = typeof params['farmId'] === 'string' ? params['farmId'] : '';
   switch (screen) {
@@ -23,6 +23,11 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
       return (
         <SoilManagementScreen
           onBack={goBack}
+          // A farmer with several farms picks one on the hub. Keeping the choice in
+          // the hub's own params means the history entry pushed when a sub-screen
+          // opens carries it, so Back returns to the same farm (not the primary).
+          farmId={farmId || undefined}
+          onFarmChange={(id) => nav.setParams({ ...params, farmId: id })}
           onNavigateToSoilTestRecords={(id) => navigate('SoilTestRecords', { farmId: id })}
           onNavigateToSoilHealthTracker={(id) => navigate('SoilHealthTracker', { farmId: id })}
           onNavigateToSoilTypeClassification={(id) => navigate('SoilTypeClassification', { farmId: id })}
@@ -39,7 +44,7 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
         <SoilTestRecordsScreen
           farmId={farmId}
           onBack={goBack}
-          onNavigateToRecordDetail={() => navigate('SoilTest', { farmId: params['farmId'] })}
+          onNavigateToRecordDetail={(recordId) => navigate('SoilTest', { farmId: params['farmId'], recordId })}
           onUploadNewTest={() => navigate('UploadNewSoilTest', { farmId: params['farmId'] })}
         />
       );
@@ -103,10 +108,15 @@ export const renderSoilRoute: FarmerRouteRenderer = ({ screen, params, navigate,
       return (
         <SoilTestScreen
           farmId={farmId}
+          // Set when opened by tapping a row in Soil Test Records; absent from Profile.
+          recordId={typeof params['recordId'] === 'string' ? params['recordId'] : undefined}
           onNavigateBack={goBack}
-          // The screen hands back the farm it resolved (it falls back to the farmer's first
-          // farm when opened without one), so the upload form never gets an empty id.
-          onNavigateToNewSoilTest={(id) => navigate('UploadNewSoilTest', { farmId: id })}
+          // Opened from Profile there is no farmId param -- the screen resolves the farm
+          // itself (falling back to the farmer's first farm) and hands it back here, so
+          // prefer its id over the param and the upload form never gets an empty id.
+          onNavigateToNewSoilTest={(resolvedFarmId) =>
+            navigate('UploadNewSoilTest', { farmId: resolvedFarmId || params['farmId'] })
+          }
         />
       );
     default:

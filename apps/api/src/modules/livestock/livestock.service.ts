@@ -63,6 +63,7 @@ import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { assertVisibleFarmer } from '../admin-farmers/admin-farmers.service.js';
+import { catalogOptionsRepo } from '../catalog-options/catalog-options.repo.js';
 import { farmsService, type FarmsService } from '../farms/farms.service.js';
 import { UploadPurpose, uploadPurposeOfStorageKey } from '../uploads/uploads.schema.js';
 import {
@@ -116,11 +117,20 @@ import { listHousingRecordsResponse } from './livestock.schema.js';
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
 
+/**
+ * BR-274: where an animal's species is checked. `catalogOptionsRepo` in production (the ACTIVE
+ * LIVESTOCK_SPECIES codes of catalog_options); injectable so unit tests need no database.
+ */
+export interface SpeciesCatalog {
+  isActiveSpeciesCode(db: Executor, code: string): Promise<boolean>;
+}
+
 export interface LivestockServiceDeps {
   repo: LivestockRepo;
   db: Executor;
   runTx: TransactionRunner;
   farmsSvc: FarmsService;
+  speciesCatalog: SpeciesCatalog;
 }
 
 // ---------------------------------------------------------------------------
@@ -201,6 +211,17 @@ function isUniqueViolation(error: unknown): boolean {
 }
 
 /** A duplicate `(farm_id, tag)` — the farmer's own tag must be unique within their herd. */
+/**
+ * BR-274: a species is written only when it is the code of an ACTIVE catalog species. Unknown and
+ * retired codes get the same 422 (the catalog decides; there is no fixed list any more). Reading
+ * or editing other fields of an animal whose species was retired later never calls this.
+ */
+async function assertActiveSpecies(speciesCatalog: SpeciesCatalog, tx: Executor, species: string): Promise<void> {
+  if (await speciesCatalog.isActiveSpeciesCode(tx, species)) return;
+  const detail = `species "${species}" is not an active livestock species. Pick one from GET /farmers/me/catalog-options?kind=LIVESTOCK_SPECIES.`;
+  throw new AppError('VALIDATION_FAILED', { status: 422, detail, errors: { 'body.species': [detail] } });
+}
+
 function animalTagConflict(tag: string): AppError {
   return new AppError('CONFLICT', { detail: `An animal with tag "${tag}" already exists in your herd.` });
 }
@@ -366,6 +387,7 @@ export function createLivestockService(deps: Partial<LivestockServiceDeps> = {})
   const db = deps.db ?? pool;
   const runTx: TransactionRunner = deps.runTx ?? withTransaction;
   const farmsSvc: FarmsService = deps.farmsSvc ?? farmsService;
+  const speciesCatalog: SpeciesCatalog = deps.speciesCatalog ?? catalogOptionsRepo;
 
   /** The farm a new animal/production log attaches to — see the file-level "WHICH FARM" note. */
   async function ownPrimaryFarmId(scope: ResolvedScope): Promise<string> {
@@ -432,7 +454,7 @@ export function createLivestockService(deps: Partial<LivestockServiceDeps> = {})
     async createAnimal(scope, body) {
       const farmerId = ownFarmerId(scope);
       const farmId = await ownPrimaryFarmId(scope);
-      return runTx((tx) => createAnimalCore(repo, tx, farmerId, farmId, body, null));
+      return runTx((tx) => createAnimalCore(repo, speciesCatalog, tx, farmerId, farmId, body, null));
     },
 
     async listAnimals(scope, query) {
@@ -461,7 +483,7 @@ export function createLivestockService(deps: Partial<LivestockServiceDeps> = {})
 
     async updateAnimal(scope, animalId, body) {
       const farmerId = ownFarmerId(scope);
-      return runTx(async (tx) => (await updateAnimalCore(repo, tx, farmerId, animalId, body)).after);
+      return runTx(async (tx) => (await updateAnimalCore(repo, speciesCatalog, tx, farmerId, animalId, body)).after);
     },
 
     async recordLifecycleEvent(scope, animalId, body) {
@@ -584,12 +606,14 @@ export const livestockService: LivestockService = createLivestockService();
 
 async function createAnimalCore(
   repo: LivestockRepo,
+  speciesCatalog: SpeciesCatalog,
   tx: Executor,
   farmerId: string,
   farmId: string,
   body: CreateAnimalBody,
   createdByAdminId: string | null,
 ): Promise<AnimalResponse> {
+  await assertActiveSpecies(speciesCatalog, tx, body.species);
   const data: CreateAnimalData = { ...body, farmId, createdByAdminId };
   let animalId: string;
   try {
@@ -605,6 +629,7 @@ async function createAnimalCore(
 
 async function updateAnimalCore(
   repo: LivestockRepo,
+  speciesCatalog: SpeciesCatalog,
   tx: Executor,
   farmerId: string,
   animalId: string,
@@ -612,6 +637,12 @@ async function updateAnimalCore(
 ): Promise<{ before: AnimalResponse; after: AnimalResponse }> {
   const before = await repo.findAnimal(tx, farmerId, animalId);
   if (before === null) throw animalNotFound(animalId);
+
+  // BR-274: only a CHANGE of species is checked, so an animal whose species was retired after it
+  // was registered stays editable (a full edit form re-sends the stored species unchanged).
+  if (body.species !== undefined && body.species !== before.species) {
+    await assertActiveSpecies(speciesCatalog, tx, body.species);
+  }
 
   const patch: UpdateAnimalPatch = {};
   if (body.tag !== undefined) patch.tag = body.tag;
@@ -744,9 +775,10 @@ export interface LivestockAdminService {
 }
 
 export function createLivestockAdminService(
-  deps: Partial<Pick<LivestockServiceDeps, 'repo' | 'db' | 'runTx'>> = {},
+  deps: Partial<Pick<LivestockServiceDeps, 'repo' | 'db' | 'runTx' | 'speciesCatalog'>> = {},
 ): LivestockAdminService {
   const repo = deps.repo ?? livestockRepo;
+  const speciesCatalog: SpeciesCatalog = deps.speciesCatalog ?? catalogOptionsRepo;
   const db = deps.db ?? pool;
   const runTx: TransactionRunner = deps.runTx ?? withTransaction;
 
@@ -768,7 +800,7 @@ export function createLivestockAdminService(
       return runTx(async (tx) => {
         await assertVisibleFarmer(tx, scope, farmerId);
         const farmId = await primaryFarmId(tx, farmerId);
-        const created = await createAnimalCore(repo, tx, farmerId, farmId, body, scope.userId);
+        const created = await createAnimalCore(repo, speciesCatalog, tx, farmerId, farmId, body, scope.userId);
         await writeAuditLog(tx, {
           actorId: scope.userId,
           actorRole: scope.roleCode,
@@ -784,7 +816,7 @@ export function createLivestockAdminService(
     async updateAnimalForFarmer(scope, farmerId, animalId, body) {
       return runTx(async (tx) => {
         await assertVisibleFarmer(tx, scope, farmerId);
-        const { before, after } = await updateAnimalCore(repo, tx, farmerId, animalId, body);
+        const { before, after } = await updateAnimalCore(repo, speciesCatalog, tx, farmerId, animalId, body);
         await writeAuditLog(tx, {
           actorId: scope.userId,
           actorRole: scope.roleCode,

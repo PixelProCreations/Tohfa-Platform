@@ -26,6 +26,7 @@ import { t } from '../../../../../i18n/farmer';
 import { formatErrorMessage } from '../../../../../shell/api/client';
 import { useFieldValidation } from '../../../utils/validation';
 import { FieldErrorText } from '../FieldErrorText';
+import { CatalogDropdown } from '../catalogOptions/CatalogDropdown';
 import { PLANTING_FIELD_ORDER, PLANTING_RULES } from './plantingValidation';
 import { getTreePlanting, parsePlantedOn, updateTreePlanting } from '../../../api/treePlantings';
 
@@ -325,17 +326,29 @@ export function EditPlantingScreen({
         <Text style={styles.fieldLabel}>
           Species / Variety <Text style={styles.required}>*</Text>
         </Text>
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.textInput}
-            value={species}
-            onChangeText={setSpecies}
-            onBlur={() => validation.onBlur('species')}
-            maxLength={200}
-            placeholder="e.g. Silver Oak"
-            placeholderTextColor={P.twGray400}
-          />
-        </View>
+        <CatalogDropdown
+          kind="PLANT_TYPE"
+          value={species}
+          onChange={setSpecies}
+          title={t('farmer.catalog.choose.plantType')}
+          renderInput={({ value, onChangeText }) => (
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.textInput}
+                value={value}
+                onChangeText={onChangeText}
+                onBlur={() => validation.onBlur('species')}
+                maxLength={200}
+                placeholder="e.g. Silver Oak"
+                placeholderTextColor={P.twGray400}
+              />
+            </View>
+          )}
+          boxStyle={styles.inputContainer}
+          valueTextStyle={styles.inputText}
+          placeholderTextStyle={styles.placeholderText}
+          testID="edit-planting-species"
+        />
         <FieldErrorText message={validation.messageFor('species')} testID="edit-planting-species-error" />
 
         {/* Number of trees */}

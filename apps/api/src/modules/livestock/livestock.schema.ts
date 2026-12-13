@@ -14,8 +14,25 @@ import { z } from 'zod';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a date in YYYY-MM-DD format');
 
-export const animalSpecies = ['CATTLE', 'BUFFALO', 'GOAT', 'POULTRY', 'SHEEP'] as const;
-export type AnimalSpecies = (typeof animalSpecies)[number];
+/**
+ * BR-274: species is NOT a fixed list any more. It is the `code` of a LIVESTOCK_SPECIES option in
+ * the admin-managed catalog (catalog_options, migration 0237). The schema only checks the shape
+ * (UPPER_SNAKE, like the codes the catalog derives); whether the code names an ACTIVE species is a
+ * service check (livestock.service.ts#assertActiveSpecies), because it needs the database.
+ */
+export const ANIMAL_SPECIES_CODE_PATTERN = /^[A-Z][A-Z0-9_]{0,39}$/;
+const animalSpeciesCode = z
+  .string()
+  .trim()
+  .regex(ANIMAL_SPECIES_CODE_PATTERN, 'Must be a livestock species code (UPPER_SNAKE), e.g. CATTLE');
+export type AnimalSpecies = string;
+
+/**
+ * The five codes migration 0237 seeds: exactly the values the old fixed enum and the 0024 CHECK
+ * allowed, so every animal stored before BR-274 keeps an active species. Reference only — never
+ * use this list to validate a species; the catalog decides (an admin may add or retire species).
+ */
+export const seededAnimalSpeciesCodes = ['CATTLE', 'BUFFALO', 'GOAT', 'POULTRY', 'SHEEP'] as const;
 
 export const animalGenders = ['FEMALE', 'MALE'] as const;
 export type AnimalGender = (typeof animalGenders)[number];
@@ -105,7 +122,7 @@ export const createAnimalBody = z
   .object({
     tag: z.string().trim().min(1).max(40),
     name: z.string().trim().min(1).max(120).optional(),
-    species: z.enum(animalSpecies),
+    species: animalSpeciesCode,
     breed: z.string().trim().min(1).max(120).optional(),
     gender: z.enum(animalGenders),
     dateOfBirth: isoDate.optional(),
@@ -135,7 +152,7 @@ export const updateAnimalBody = z
   .object({
     tag: z.string().trim().min(1).max(40).optional(),
     name: z.string().trim().min(1).max(120).nullable().optional(),
-    species: z.enum(animalSpecies).optional(),
+    species: animalSpeciesCode.optional(),
     breed: z.string().trim().min(1).max(120).nullable().optional(),
     gender: z.enum(animalGenders).optional(),
     dateOfBirth: isoDate.nullable().optional(),
@@ -153,7 +170,7 @@ export type UpdateAnimalBody = z.infer<typeof updateAnimalBody>;
 /** GET /v1/farmers/me/livestock/animals — cursor pagination, same envelope as crops. */
 export const listAnimalsQuery = z
   .object({
-    species: z.enum(animalSpecies).optional(),
+    species: animalSpeciesCode.optional(),
     /** Omitted defaults to `ACTIVE` only (root CLAUDE.md task doctrine: an
      *  animal that has left the herd drops off the default list). Pass
      *  explicitly to see history, e.g. `lifecycleStatus=SOLD`. */
@@ -258,7 +275,8 @@ export const animalResponse = z.object({
   id: z.string().uuid(),
   tag: z.string(),
   name: z.string().nullable(),
-  species: z.enum(animalSpecies),
+  /** BR-274: the stored code; may name a since-retired species (records are never rewritten). */
+  species: z.string(),
   breed: z.string().nullable(),
   gender: z.enum(animalGenders),
   dateOfBirth: z.string().nullable(),

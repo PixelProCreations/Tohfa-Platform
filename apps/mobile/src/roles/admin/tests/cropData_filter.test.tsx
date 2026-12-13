@@ -1,6 +1,6 @@
 /**
  * Crop Data: the category filter lives in the search bar's filter button (a
- * bottom sheet), not in a chip row on the page. Rendered with
+ * bottom sheet), and nowhere else on the page. Rendered with
  * react-test-renderer against mocked produce hooks. Pins: the button is a real
  * accessible button that opens the sheet; options are the FETCHED categories
  * (a category with no design label shows its own name); choosing a category
@@ -46,6 +46,7 @@ const hooks = vi.hoisted(() => ({
   useCreateCropMaster: vi.fn(),
   useCropMasterList: vi.fn(),
   useDeletePlatformEvent: vi.fn(),
+  useDiaryCategoryList: vi.fn(),
   usePlatformEventList: vi.fn(),
   useUpdateCropMaster: vi.fn(),
 }));
@@ -114,7 +115,6 @@ async function mount(): Promise<renderer.ReactTestRenderer> {
       <CropDataScreen
         can={can}
         onBack={() => undefined}
-        onNavigateToAddActivity={() => undefined}
         onNavigateToCreateEvent={() => undefined}
       />,
     );
@@ -132,21 +132,18 @@ beforeEach(() => {
   hooks.useUpdateCropMaster.mockReturnValue(mutation);
   hooks.useCreateCropMaster.mockReturnValue(mutation);
   hooks.useDeletePlatformEvent.mockReturnValue(mutation);
+  hooks.useDiaryCategoryList.mockReturnValue({ data: undefined, isLoading: false, isError: false });
 });
 
 describe('Crop Data category filter', () => {
-  it('no longer draws the static category chip row on the page', async () => {
+  // The page has no category pill row: the filter icon's sheet is the only category filter (see cropData_design.test.tsx).
+  it('draws no category pills on the page, with the sheet closed', async () => {
     const tree = await mount();
-    // A chip is a Text holding just its label; a crop row's subtitle joins several strings.
+    // A pill would be a Text holding just its label; a crop row's subtitle joins several strings.
     const standalone = tree.root
       .findAll((n) => (n.type as unknown) === 'Text')
       .map((n) => n.children.join(''));
-    for (const label of [
-      en['produce.filters.all'],
-      en['produce.category.Vegetable'],
-      en['produce.category.Fruit'],
-      en['produce.category.Spice'],
-    ]) {
+    for (const label of [en['produce.filters.all'], en['produce.category.Vegetable'], en['produce.category.Fruit'], 'Pulses']) {
       expect(standalone).not.toContain(label);
     }
     expect(byTestId(tree, SHEET)).toHaveLength(0);

@@ -20,6 +20,7 @@ import { useFieldValidation } from '../../../utils/validation';
 import { TOOL_RULES, ASSET_NAME_MAX_LENGTH, ASSET_INTERVAL_MAX_DIGITS } from './assetFormRules';
 import { extractFieldErrors, formatErrorMessage } from '../../../../../shell/api/client';
 import { getFarmAsset, updateFarmAsset } from '../../../api/farmAssets';
+import { CatalogDropdown } from '../catalogOptions/CatalogDropdown';
 import {
   dateFromCalendarDay,
   toCalendarDateString,
@@ -302,17 +303,29 @@ export function EditToolScreen({
         <Text style={styles.fieldLabel}>
           Name <Text style={styles.required}>*</Text>
         </Text>
-        <View style={styles.inputContainer}>
-          <TextInput
-            style={styles.textInput}
-            value={name}
-            onChangeText={setName}
-            placeholder="e.g. Knapsack Sprayer"
-            placeholderTextColor={P.twGray400}
-            maxLength={ASSET_NAME_MAX_LENGTH}
-            onBlur={() => validation.onBlur('name')}
-          />
-        </View>
+        <CatalogDropdown
+          kind="TOOL"
+          value={name}
+          onChange={setName}
+          title={t('farmer.catalog.choose.tool')}
+          renderInput={({ value, onChangeText }) => (
+            <View style={styles.inputContainer}>
+              <TextInput
+                style={styles.textInput}
+                value={value}
+                onChangeText={onChangeText}
+                placeholder="e.g. Knapsack Sprayer"
+                placeholderTextColor={P.twGray400}
+                maxLength={ASSET_NAME_MAX_LENGTH}
+                onBlur={() => validation.onBlur('name')}
+              />
+            </View>
+          )}
+          boxStyle={styles.inputContainer}
+          valueTextStyle={styles.inputText}
+          placeholderTextStyle={styles.placeholderText}
+          testID="tool-name"
+        />
         {validation.messageFor('name') ?? fieldErrors.name ? (
           <Text style={styles.fieldErrorText}>{validation.messageFor('name') ?? fieldErrors.name}</Text>
         ) : null}

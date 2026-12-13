@@ -5,10 +5,11 @@ import type { Certification } from '../../../api/farmer';
 import { t } from '../../../../../i18n/farmer';
 import { colors, authPalette as P } from '../../../theme';
 import { certificationDisplayName } from '../../certifications/certificationForm';
-import { CARD_ACTION_HIT_SLOP, CERT_TONE, type CertDisplayStatus } from './profileHelpers';
+import { ProfileSectionCard, type ProfileExpandProps } from './ProfileSectionCard';
+import { CERT_TONE, type CertDisplayStatus } from './profileHelpers';
 import { styles } from './profileStyles';
 
-interface CertificationsCardProps {
+interface CertificationsCardProps extends ProfileExpandProps {
   certsLoading: boolean;
   certsError: { error: unknown } | null;
   certSummary: { cert: Certification; status: CertDisplayStatus }[];
@@ -24,21 +25,22 @@ export function CertificationsCard({
   worstCert,
   onManage,
   onRetry,
+  expanded,
+  onToggleExpand,
 }: CertificationsCardProps): React.JSX.Element {
   return (
-    <View style={styles.cardContainer}>
-      <View style={styles.cardHeaderRow}>
-        <View style={[styles.cardIconBox, styles.iconBoxBlue]}>
-          <Icon name="military_tech" size={18} color={P.blue700} />
-        </View>
-        <View style={styles.cardHeaderTitleBox}>
-          <Text style={styles.cardTitle}>{t('farmer.dashboard.search.certifications.title')}</Text>
-          <Text style={styles.cardSubtitle}>{t('farmer.profile.cert.subtitle')}</Text>
-        </View>
-        <TouchableOpacity onPress={onManage} hitSlop={CARD_ACTION_HIT_SLOP}>
-          <Text style={styles.cardActionLink}>{t('farmer.common.manage')}</Text>
-        </TouchableOpacity>
-      </View>
+    <ProfileSectionCard
+      sectionId="certifications"
+      iconName="military_tech"
+      iconColor={P.blue700}
+      iconBoxStyle={styles.iconBoxBlue}
+      title={t('farmer.dashboard.search.certifications.title')}
+      subtitle={t('farmer.profile.cert.subtitle')}
+      actionLabel={t('farmer.common.manage')}
+      onAction={onManage}
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+    >
 
       {/* Real certification summary -- GET /v1/farmers/me/certifications via
               getMyCertifications(), with expiry derived by the shared
@@ -115,6 +117,6 @@ export function CertificationsCard({
           </Text>
         </View>
       ) : null}
-    </View>
+    </ProfileSectionCard>
   );
 }

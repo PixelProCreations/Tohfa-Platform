@@ -99,6 +99,22 @@ export const intimatePayoutSchema = z.object({
 });
 export type IntimatePayoutInput = z.infer<typeof intimatePayoutSchema>;
 
+// ---------------------------------------------------------------------------
+// POST /admin/payouts/{id}/mark-paid  (BR-250)
+// ---------------------------------------------------------------------------
+
+/**
+ * Strict: the admin records a fact about a transfer already made at the bank.
+ * Nothing about the payout itself (amount, farmer, account) can ride along.
+ */
+export const markPayoutPaidSchema = z
+  .object({
+    bankReference: z.string().trim().min(1, 'Bank reference (UTR) is required.').max(64),
+    paidAt: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict();
+export type MarkPayoutPaidInput = z.infer<typeof markPayoutPaidSchema>;
+
 export const bulkCreatePayoutsSchema = z.object({
   items: z.array(createPayoutSchema).min(1).max(50),
 });
@@ -144,6 +160,10 @@ export interface PayoutResponse {
   rejectionReason?: string | null;
   intimatedAt?: string | null;
   paidAt: string | null;
+  /** BR-250: bank transfer reference (UTR) recorded when the payout was marked PAID. */
+  bankReference?: string | null;
+  /** BR-250: the admin who marked the payout PAID; null for a gateway-settled payout. */
+  paidBy?: string | null;
   remarks: string | null;
   createdAt: string;
   updatedAt: string | null;

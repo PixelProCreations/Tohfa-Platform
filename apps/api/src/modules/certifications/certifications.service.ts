@@ -8,6 +8,7 @@ import {
   type CertificationRow,
   type CertificationsRepo,
 } from './certifications.repo.js';
+import { farmDiaryRepo } from '../farm-diary/farm-diary.repo.js';
 import {
   LISTING_QUALIFYING_CERT_TYPES,
   certificationCreateSchema,
@@ -268,10 +269,13 @@ export interface CertificationsService {
   ): Promise<unknown>;
   /** BR-142: GET /farmers/me/certifications/{id}/document -- a short-lived signed read URL. */
   getMyCertificationDocument(actor: Actor, id: string): Promise<CertificationDocumentResponse>;
+  /** GET /admin/certifications/{id}/document -- the same signed read URL, for any farmer's certificate. */
+  getAdminCertificationDocument(actor: Actor, id: string): Promise<CertificationDocumentResponse>;
   getConfig(actor: Actor): Promise<{
     certExpiryWarningDays: number;
     certExpiryMaxPastDays: number;
     certExpiryMaxFutureDays: number;
+    diaryVoiceNoteMaxSeconds: number;
   }>;
   // Admin-facing
   adminListCertifications(actor: Actor, query: AdminListCertificationsQuery): Promise<unknown>;
@@ -285,6 +289,8 @@ export interface CertificationsServiceDeps {
   storage?: BlobStorage;
   /** Executor for BR-142's reads, so a test can run them inside its own transaction. */
   db?: Executor;
+  /** BR-272: reader for `diary.voice_note_max_seconds` (defaults to `farmDiaryRepo.getVoiceNoteMaxSeconds`). */
+  getVoiceNoteMaxSeconds?: (db: Executor) => Promise<number>;
 }
 
 /**
@@ -661,6 +667,28 @@ export function createCertificationsService(
       return { readUrl, expiresAt };
     },
 
+    async getAdminCertificationDocument(_actor, id) {
+      const notFound = () => new AppError('NOT_FOUND', { detail: 'Certification document not found.' });
+
+      // certification.view is the authorization; there is no owner to check.
+      // findByIdAdmin already returns the farmer_documents storage key as
+      // document_url (null when the certificate has no document).
+      const cert = await repo.findByIdAdmin(readDb, id);
+      const ref = cert?.document_url ?? null;
+      if (ref === null) throw notFound();
+
+      // BR-142c: the recorded value is client input. Only this storage's own
+      // URL (or a bare key) becomes a key; an external URL is never fetched or
+      // echoed. Unlike the farmer route there is no uploaded_by check -- staff
+      // may read any farmer's file by permission, not by ownership.
+      const storageKey = ref.includes('://') ? storage.storageKeyFromUrl(ref) : ref;
+      if (storageKey === null) throw notFound();
+
+      const expiresAt = new Date(Date.now() + DOCUMENT_READ_URL_TTL_MINUTES * 60 * 1000).toISOString();
+      const readUrl = await storage.generateReadUrl(storageKey, DOCUMENT_READ_URL_TTL_MINUTES);
+      return { readUrl, expiresAt };
+    },
+
     // Global config value — not farmer-specific, so no scoping/resolveFarmerId
     // call is needed. `actor` is accepted only to keep the service's calling
     // convention uniform (see CertificationsService above).
@@ -668,7 +696,14 @@ export function createCertificationsService(
       const certExpiryWarningDays = await repo.getCertExpiryWarningDays(pool);
       const certExpiryMaxPastDays = await repo.getCertExpiryMaxPastDays(pool);
       const certExpiryMaxFutureDays = await repo.getCertExpiryMaxFutureDays(pool);
-      return { certExpiryWarningDays, certExpiryMaxPastDays, certExpiryMaxFutureDays };
+      const getMaxVoice = deps.getVoiceNoteMaxSeconds ?? ((exec) => farmDiaryRepo.getVoiceNoteMaxSeconds(exec));
+      const diaryVoiceNoteMaxSeconds = await getMaxVoice(pool);
+      return {
+        certExpiryWarningDays,
+        certExpiryMaxPastDays,
+        certExpiryMaxFutureDays,
+        diaryVoiceNoteMaxSeconds,
+      };
     },
 
     async adminListCertifications(_actor, query) {

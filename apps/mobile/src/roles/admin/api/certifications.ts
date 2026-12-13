@@ -88,3 +88,15 @@ export function verifyCertification(
     { idempotencyKey },
   );
 }
+
+export interface CertificationDocumentReadUrl {
+  readUrl: string;
+  expiresAt: string;
+}
+
+/** GET /admin/certifications/{id}/document (certification.view). Signed URL valid 15 min. */
+export function getCertificationDocumentUrl(id: string): Promise<CertificationDocumentReadUrl> {
+  return adminGet<CertificationDocumentReadUrl>(
+    `/admin/certifications/${encodeURIComponent(id)}/document`,
+  );
+}

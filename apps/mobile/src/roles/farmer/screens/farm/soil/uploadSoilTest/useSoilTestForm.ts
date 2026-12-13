@@ -1,7 +1,9 @@
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import DocumentPicker from '../../../../native/documentPicker';
 import { formatErrorMessage } from '../../../../../../shell/api/client';
-import { getFarms, getPlots } from '../../../../api/farms';
+import { t } from '../../../../../../i18n/farmer';
+import { getFarms, getPlots, type Farm, type Plot } from '../../../../api/farms';
+import { defaultSoilFarmId } from '../soilFarmChoice';
 import { signUpload } from '../../../../api/registration';
 import { uploadWithResume } from '../../../../api/uploader';
 import { createSoilTest, type CreateSoilTestInput, type LimeStatus } from '../../../../api/soil';
@@ -67,9 +69,25 @@ export interface SoilTestFormState {
   limeStatus: string;
   attachedDoc: AttachedDoc | null;
   // Plot / farm context
+  /** The farmer's farms; the Farm field lets them choose when there are 2+. */
+  farms: Farm[];
+  farmsLoading: boolean;
+  farmsLoadError: string | null;
+  /** The farm this test is saved against (preselected from the `farmId` option). */
+  selectedFarmId: string;
+  /** The chosen farm's zones, listed by the Zone field (only ever this farm's). */
+  plots: Plot[];
+  /** The chosen zone; the first zone until the farmer picks another. */
   plotId: string;
+  /**
+   * The farm `plotId` was loaded for. Save requires it to equal `selectedFarmId`,
+   * so a zone from the previously chosen farm can never be submitted.
+   */
+  plotFarmId: string;
   plotLoading: boolean;
   plotLoadError: string | null;
+  /** True when plotLoadError is a failed request (Retry offered), not "this farm has no zones". */
+  plotLoadFailed: boolean;
   waterSourcesText: string;
   // Submission
   saving: boolean;
@@ -80,6 +98,8 @@ export interface SoilTestFormState {
   testDatePickerVisible: boolean;
   nextDuePickerVisible: boolean;
   limePickerVisible: boolean;
+  farmPickerVisible: boolean;
+  zonePickerVisible: boolean;
 }
 
 const initialState: SoilTestFormState = {
@@ -94,11 +114,20 @@ const initialState: SoilTestFormState = {
   potassium: '',
   limeStatus: '',
   attachedDoc: null,
+  farms: [],
+  farmsLoading: true,
+  farmsLoadError: null,
+  selectedFarmId: '',
+  plots: [],
   plotId: '',
+  plotFarmId: '',
   plotLoading: true,
   plotLoadError: null,
-  // Placeholder shown until the farm's real water sources load.
-  waterSourcesText: ['Borewell', 'Rainwater harvesting'].join(PRESET_WATER_SOURCES_SEPARATOR),
+  plotLoadFailed: false,
+  // Empty until the farm's real water sources load; the UI renders EMPTY_VALUE.
+  // This used to default to "Borewell · Rainwater harvesting", which a farmer
+  // with no recorded sources saw (and had saved into the success modal) as theirs.
+  waterSourcesText: '',
   saving: false,
   saveError: null,
   docPickError: null,
@@ -106,7 +135,14 @@ const initialState: SoilTestFormState = {
   testDatePickerVisible: false,
   nextDuePickerVisible: false,
   limePickerVisible: false,
+  farmPickerVisible: false,
+  zonePickerVisible: false,
 };
+
+function waterSourcesTextFor(farms: readonly Farm[], farmId: string): string {
+  const farm = farms.find((f) => f.id === farmId);
+  return (farm?.waterSources ?? []).join(PRESET_WATER_SOURCES_SEPARATOR);
+}
 
 type Action = { type: 'patch'; patch: Partial<SoilTestFormState> };
 
@@ -115,6 +151,7 @@ function reducer(state: SoilTestFormState, action: Action): SoilTestFormState {
 }
 
 interface Options {
+  /** Farm to preselect (the hub's current farm); '' or unknown falls back to the primary farm. */
   farmId: string;
   onBack?: (() => void) | undefined;
   onSave?: (() => void) | undefined;
@@ -161,34 +198,72 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
   const rules = useMemo(() => soilTestRules(state.testDate), [state.testDate]);
   const validation = useFieldValidation({ values: fieldValues, rules, order: SOIL_TEST_FIELD_ORDER });
 
-  // No plot picker exists in this mock's UI, so the test is logged against the
-  // farm's first plot (multi-plot farms cannot pick a different zone here).
+  /** Bumped by the farms-load Retry to re-run the farms effect. */
+  const [farmsReloadKey, setFarmsReloadKey] = useState(0);
+
+  // 1. Which farm. The `farmId` option (the hub's current farm) is only a
+  // preselection: the farmer can pick any of their farms in the Farm field. A
+  // caller that does not know the farm passes '' and gets the primary farm.
   useEffect(() => {
     let cancelled = false;
+    patch({ farmsLoading: true, farmsLoadError: null });
     void (async () => {
-      if (!farmId) {
-        patch({ plotLoadError: st('error.noFarm'), plotLoading: false });
-        return;
-      }
-      patch({ plotLoading: true, plotLoadError: null });
       try {
-        const [plots, farms] = await Promise.all([getPlots(farmId), getFarms().catch(() => [])]);
+        const farms = await getFarms();
         if (cancelled) return;
-        const currentFarm = farms.find((f) => f.id === farmId);
-        if (currentFarm && currentFarm.waterSources && currentFarm.waterSources.length > 0) {
+        const chosen = defaultSoilFarmId(farms, farmId);
+        patch({
+          farms,
+          farmsLoading: false,
+          selectedFarmId: chosen,
+          waterSourcesText: waterSourcesTextFor(farms, chosen),
+          ...(chosen ? {} : { plotLoadError: st('error.noFarm'), plotLoading: false }),
+        });
+      } catch (err) {
+        if (!cancelled) {
           patch({
-            waterSourcesText: currentFarm.waterSources.join(PRESET_WATER_SOURCES_SEPARATOR),
+            farmsLoading: false,
+            farmsLoadError: formatErrorMessage(err, t('farmer.soil.farm.loadErrorMessage')),
           });
         }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [farmId, farmsReloadKey, patch]);
+
+  /** Bumped by the zones-load Retry to re-run the zones effect. */
+  const [zonesReloadKey, setZonesReloadKey] = useState(0);
+
+  // 2. The chosen farm's zones, listed by the Zone field; the first is
+  // preselected. Re-runs whenever the farm changes; the cleanup drops a slow
+  // response for the previous farm so it cannot land on the new one.
+  const { selectedFarmId } = state;
+  useEffect(() => {
+    if (!selectedFarmId) return undefined;
+    let cancelled = false;
+    patch({
+      plots: [],
+      plotId: '',
+      plotFarmId: '',
+      plotLoading: true,
+      plotLoadError: null,
+      plotLoadFailed: false,
+    });
+    void (async () => {
+      try {
+        const plots = await getPlots(selectedFarmId);
+        if (cancelled) return;
         const firstPlot = plots[0];
         if (!firstPlot) {
           patch({ plotLoadError: st('error.noZones') });
         } else {
-          patch({ plotId: firstPlot.id });
+          patch({ plots, plotId: firstPlot.id, plotFarmId: selectedFarmId });
         }
       } catch (err) {
         if (!cancelled) {
-          patch({ plotLoadError: formatErrorMessage(err, st('error.loadZones')) });
+          patch({ plotLoadError: formatErrorMessage(err, st('error.loadZones')), plotLoadFailed: true });
         }
       } finally {
         if (!cancelled) patch({ plotLoading: false });
@@ -197,7 +272,44 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
     return () => {
       cancelled = true;
     };
-  }, [farmId, patch]);
+  }, [selectedFarmId, zonesReloadKey, patch]);
+
+  /** Farm field choice: switches the farm and clears its zone until the new farm's zones load. */
+  const selectFarm = useCallback(
+    (nextFarmId: string) => {
+      if (nextFarmId === state.selectedFarmId) {
+        patch({ farmPickerVisible: false });
+        return;
+      }
+      patch({
+        selectedFarmId: nextFarmId,
+        plots: [],
+        plotId: '',
+        plotFarmId: '',
+        plotLoading: true,
+        plotLoadError: null,
+        saveError: null,
+        farmPickerVisible: false,
+        waterSourcesText: waterSourcesTextFor(state.farms, nextFarmId),
+      });
+    },
+    [patch, state.selectedFarmId, state.farms],
+  );
+
+  const retryFarms = useCallback(() => setFarmsReloadKey((k) => k + 1), []);
+  const retryZones = useCallback(() => setZonesReloadKey((k) => k + 1), []);
+
+  /**
+   * Zone field choice. Only a zone in the list loaded for the chosen farm is
+   * accepted, so a plot of another farm can never become the one saved.
+   */
+  const selectZone = useCallback(
+    (nextPlotId: string) => {
+      const belongs = state.plots.some((p) => p.id === nextPlotId);
+      patch(belongs ? { plotId: nextPlotId, zonePickerVisible: false } : { zonePickerVisible: false });
+    },
+    [patch, state.plots],
+  );
 
   const setField = useCallback(
     (name: TextFieldName, value: string) => patch({ [name]: value }),
@@ -269,7 +381,9 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
       potassium,
       limeStatus,
       attachedDoc,
+      selectedFarmId: saveFarmId,
       plotId,
+      plotFarmId,
       waterSourcesText,
     } = state;
     patch({ saveError: null });
@@ -289,14 +403,21 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
       patch({ saveError: st('error.invalidDate') });
       return;
     }
-    if (!farmId || !plotId) {
+    // The zone must belong to the farm being saved: right after a farm switch the
+    // new farm's zones may still be loading, and the old farm's zone must not go.
+    if (
+      !saveFarmId ||
+      !plotId ||
+      plotFarmId !== saveFarmId ||
+      !state.plots.some((p) => p.id === plotId)
+    ) {
       patch({ saveError: st('error.noZoneForTest') });
       return;
     }
 
     patch({ saving: true, saveError: null });
     try {
-      // Best-effort lab report upload. POST /uploads/sign returns the
+      // Lab report upload. POST /uploads/sign returns the
       // uploads-table row id (`id`) alongside the signed target, so it can be
       // linked to this soil test record as `labReportUploadId` -- soil.service.ts's
       // requireOwnUpload looks it up by primary key and rejects anything the
@@ -327,8 +448,12 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
           });
           labReportUploadId = signed.id;
         } catch {
-          // Non-fatal: the soil test record itself is still worth saving even
-          // if the report upload failed.
+          // Stop here rather than save without the report. Saving anyway used to
+          // show the file name in the success modal, so the farmer believed the
+          // report was attached when it was not. The document stays attached, so
+          // Save retries the upload; removing it saves the test without one.
+          patch({ saveError: st('error.uploadReport') });
+          return;
         }
       }
 
@@ -346,7 +471,7 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
         ...(labReportUploadId ? { labReportUploadId } : {}),
       };
 
-      const saved = await createSoilTest(farmId, plotId, body);
+      const saved = await createSoilTest(saveFarmId, plotId, body);
 
       patch({
         savedSuccess: {
@@ -377,6 +502,10 @@ export function useSoilTestForm({ farmId, onBack, onSave }: Options) {
     patch,
     validation,
     setField,
+    selectFarm,
+    retryFarms,
+    selectZone,
+    retryZones,
     handleSuccessModalClose,
     handleSelectTestDate,
     handleSelectNextDue,

@@ -14,9 +14,10 @@ import {
   communityMembersQuery,
   createCommunityBody,
   listCommunitiesQuery,
+  listFarmerCommunitiesQuery,
   updateCommunityBody,
 } from './communities.schema.js';
-import { communitiesService } from './communities.service.js';
+import { communitiesService, farmerCommunitiesService } from './communities.service.js';
 
 export const adminCommunitiesRouter: Router = Router();
 
@@ -108,5 +109,36 @@ adminCommunitiesRouter.get(
     const { id } = getValidated(req, 'params', communityIdParams);
     const query = getValidated(req, 'query', communityMembersQuery);
     res.json(await communitiesService.listCommunityMembers(id, query));
+  }),
+);
+
+// ── Farmer read-only routes (BR-270). Mounted under /v1/farmers/me. ──────────
+// Same permission as the farmer group list (farmer.learning.view): a community is a container of
+// those groups, so whoever may browse the groups may see what they are grouped into.
+export const farmerCommunitiesRouter: Router = Router();
+
+// GET /v1/farmers/me/learning/communities
+farmerCommunitiesRouter.get(
+  '/learning/communities',
+  requireAuth,
+  requirePermission('farmer.learning.view'),
+  validate({ query: listFarmerCommunitiesQuery }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const query = getValidated(req, 'query', listFarmerCommunitiesQuery);
+    res.json(await farmerCommunitiesService.listCommunities(query, scope.farmerId));
+  }),
+);
+
+// GET /v1/farmers/me/learning/communities/:id
+farmerCommunitiesRouter.get(
+  '/learning/communities/:id',
+  requireAuth,
+  requirePermission('farmer.learning.view'),
+  validate({ params: communityIdParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { id } = getValidated(req, 'params', communityIdParams);
+    res.json(await farmerCommunitiesService.getCommunity(id, scope.farmerId));
   }),
 );

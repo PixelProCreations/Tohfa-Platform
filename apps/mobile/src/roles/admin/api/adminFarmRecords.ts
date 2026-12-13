@@ -7,7 +7,14 @@ import { adminDelete, adminGet, adminPatch, adminPost } from './http';
 export interface AdminDiaryEntryDto {
   id: string;
   farmerId: string;
+  /** Null for a FARM entry that covers the whole farm. */
   plotId?: string | null;
+  plotName?: string | null;
+  /** Null for a FARM entry (livestock / farm maintenance): it grows no crop. */
+  farmCropId?: string | null;
+  cropName?: string | null;
+  /** Optional: a server older than FARM diary entries omits it (treat as CROP). */
+  appliesTo?: 'CROP' | 'FARM' | undefined;
   cropId?: string | null;
   activityType: string;
   category?: string | null;
@@ -17,6 +24,34 @@ export interface AdminDiaryEntryDto {
   createdByAdminId?: string | null;
   createdAt: string;
   updatedAt?: string;
+}
+
+export interface AdminDiaryEntryDetailDto {
+  id: string;
+  plotId: string | null;
+  plotName: string | null;
+  farmCropId: string | null;
+  cropName: string | null;
+  appliesTo: 'CROP' | 'FARM';
+  categoryKey: string;
+  subActivityKey: string;
+  minutes: number;
+  notes: string | null;
+  activityOn: string;
+  activityTime: string | null;
+  totalLabourCostPaise: number;
+  createdByAdminName: string | null;
+  addedOnBehalf: boolean;
+  activityFields: Record<string, unknown>;
+  voiceNoteDurationS: number | null;
+  workers: {
+    id: string;
+    name: string;
+    role: string | null;
+    hoursWorked: number;
+    wageRatePaise: number;
+  }[];
+  photos: { id: string }[];
 }
 
 export interface CreateAdminDiaryEntryBody {
@@ -91,6 +126,14 @@ export interface CreateAdminProductionLogBody {
 
 export function listAdminDiaryEntries(farmerId: string, signal?: AbortSignal) {
   return adminGet<{ items: AdminDiaryEntryDto[] }>(`/v1/admin/farmers/${farmerId}/diary/entries`, undefined, signal);
+}
+
+export function getAdminDiaryEntry(farmerId: string, entryId: string, signal?: AbortSignal): Promise<AdminDiaryEntryDetailDto> {
+  return adminGet<AdminDiaryEntryDetailDto>(
+    `/v1/admin/farmers/${encodeURIComponent(farmerId)}/diary/entries/${encodeURIComponent(entryId)}`,
+    undefined,
+    signal,
+  );
 }
 
 export function createAdminDiaryEntry(farmerId: string, body: CreateAdminDiaryEntryBody) {

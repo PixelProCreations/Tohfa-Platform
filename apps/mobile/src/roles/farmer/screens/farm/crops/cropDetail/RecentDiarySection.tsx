@@ -3,15 +3,18 @@ import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { EmptyState } from '@tohfa/mobile-ui';
 import { t } from '../../../../../../i18n/farmer';
 import { authPalette as P, radius, typography } from '../../../../theme';
-import type { DiaryEntrySummary } from '../../../../api/farmDiary';
+import type { DiaryEntrySummary, DiarySubActivity } from '../../../../api/farmDiary';
+import { subActivityLabel } from '../../diary/diaryLookups';
 import { CompostIcon, SproutDiaryIcon } from './icons';
-import { formatActivityTitle, formatDiaryTimestamp, formatMinutesDuration } from './format';
+import { formatDiaryDay, formatMinutesDuration } from './format';
 import { sectionStyles } from './sectionStyles';
 
 export interface RecentDiarySectionProps {
   /** True once a real farm_crops row has loaded; otherwise the preset sample rows show. */
   hasFarmCrop: boolean;
   recentDiaryEntries: DiaryEntrySummary[];
+  /** Diary taxonomy sub-activities by key (the diary screens' lookup), for row titles. */
+  subActivityByKey: ReadonlyMap<string, DiarySubActivity>;
   onNavigateToDiary?: (() => void) | undefined;
 }
 
@@ -51,6 +54,7 @@ function DiaryRow({ accessibilityLabel, icon, title, time, duration, onPress }: 
 export function RecentDiarySection({
   hasFarmCrop,
   recentDiaryEntries,
+  subActivityByKey,
   onNavigateToDiary,
 }: RecentDiarySectionProps): React.JSX.Element {
   const weeding = t('farmer.cropDetail.sampleDiary.weeding');
@@ -68,17 +72,20 @@ export function RecentDiarySection({
       <View style={styles.list}>
         {hasFarmCrop ? (
           recentDiaryEntries.length > 0 ? (
-            recentDiaryEntries.map((entry) => (
-              <DiaryRow
-                key={entry.id}
-                onPress={onNavigateToDiary}
-                accessibilityLabel={t('farmer.cropDetail.a11y.diaryEntry', { name: entry.subActivityKey })}
-                icon={<SproutDiaryIcon size={ICON_SIZE} color={P.twGreen700} />}
-                title={formatActivityTitle(entry.subActivityKey)}
-                time={formatDiaryTimestamp(entry.loggedAt)}
-                duration={formatMinutesDuration(entry.minutes)}
-              />
-            ))
+            recentDiaryEntries.map((entry) => {
+              const name = subActivityLabel(entry.subActivityKey, subActivityByKey);
+              return (
+                <DiaryRow
+                  key={entry.id}
+                  onPress={onNavigateToDiary}
+                  accessibilityLabel={t('farmer.cropDetail.a11y.diaryEntry', { name })}
+                  icon={<SproutDiaryIcon size={ICON_SIZE} color={P.twGreen700} />}
+                  title={name}
+                  time={formatDiaryDay(entry)}
+                  duration={formatMinutesDuration(entry.minutes)}
+                />
+              );
+            })
           ) : (
             <EmptyState iconName="menu_book" title={t('farmer.crops.detail.diaryNone')} variant="compact" />
           )

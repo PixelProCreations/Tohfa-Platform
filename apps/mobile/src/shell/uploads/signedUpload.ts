@@ -28,9 +28,14 @@ export type UploadPurpose =
   | 'WORKER_ID_PROOF'
   | 'AUDIT_REPORT'
   | 'WAREHOUSE_DOCUMENT'
+  | 'INPUT_DOCUMENT'
+  | 'GROUP_POST_MEDIA'
+  | 'CROP_IMAGE'
   /** BR-299: a staff record's photo / documents (admin Create account, no login). */
   | 'STAFF_PHOTO'
-  | 'STAFF_DOCUMENT';
+  | 'STAFF_DOCUMENT'
+  /** BR-269: a learning article's cover or extra photo (learning.admin.manage). */
+  | 'ARTICLE_IMAGE';
 
 export interface SignUploadRequest {
   purpose: UploadPurpose;

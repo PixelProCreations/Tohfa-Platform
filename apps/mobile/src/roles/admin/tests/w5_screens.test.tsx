@@ -32,7 +32,20 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-svg', () => ({
   default: 'Svg', Circle: 'Circle', Ellipse: 'Ellipse', G: 'G', Line: 'Line', Path: 'Path', Rect: 'Rect', Polyline: 'Polyline', Polygon: 'Polygon',
 }));
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView', Icon: 'Icon' }));
+const mapUi = vi.hoisted(() => ({ available: false }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  DocumentPreviewButton: 'DocumentPreviewButton',
+  useDocumentPreview: () => ({ open: vi.fn(), openingKey: null, viewer: null }),
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  Icon: 'Icon',
+  FarmBoundaryMap: 'FarmBoundaryMap',
+  isFarmMapAvailable: () => mapUi.available,
+  buildThemeForRole: () => ({}),
+  ThemeProvider: 'ThemeProvider',
+  EmptyState: 'EmptyState',
+  SkeletonScreen: 'SkeletonScreen',
+}));
 vi.mock('../components/OverviewDashboardCard', () => ({
   OverviewCardsGrid: ({ children }: { children: React.ReactNode }) => React.createElement('Grid', null, children),
   OverviewDashboardCard: (p: Record<string, unknown>) => React.createElement('Card', p),
@@ -47,7 +60,12 @@ const hooks = vi.hoisted(() => ({
   useProduceRecordList: vi.fn(),
   useProduceFilterOptions: vi.fn(),
   useAdminFarmerAnimals: vi.fn(),
-  useAdminFarmerAssets: vi.fn(),
+  useCreateDiaryActivities: vi.fn(),
+  useCatalogCategories: vi.fn(),
+  useCropMasterList: vi.fn(),
+  useCreateAdminAnimal: vi.fn(),
+  useCreateAdminFarmAsset: vi.fn(),
+  useUpdateAdminFarmAsset: vi.fn(),
 }));
 vi.mock('../api/farmerHooks', () => ({
   useFarmerBankAccounts: hooks.useFarmerBankAccounts,
@@ -58,11 +76,18 @@ vi.mock('../api/farmerHooks', () => ({
 vi.mock('../api/w5FarmerPayouts', () => ({ useFarmerPayoutList: hooks.useFarmerPayoutList }));
 vi.mock('../api/w5FarmRecords', () => ({
   useAdminFarmerAnimals: hooks.useAdminFarmerAnimals,
-  useAdminFarmerAssets: hooks.useAdminFarmerAssets,
+}));
+vi.mock('../api/adminFarmRecordsHooks', () => ({
+  useCreateAdminAnimal: hooks.useCreateAdminAnimal,
+  useCreateAdminFarmAsset: hooks.useCreateAdminFarmAsset,
+  useUpdateAdminFarmAsset: hooks.useUpdateAdminFarmAsset,
 }));
 vi.mock('../api/produceHooks', () => ({
   useProduceRecordList: hooks.useProduceRecordList,
   useProduceFilterOptions: hooks.useProduceFilterOptions,
+  useCreateDiaryActivities: hooks.useCreateDiaryActivities,
+  useCatalogCategories: hooks.useCatalogCategories,
+  useCropMasterList: hooks.useCropMasterList,
 }));
 
 import { FarmerPayoutTabSection } from '../screens/farmers/FarmerPayoutTabSection';
@@ -131,7 +156,14 @@ beforeEach(() => {
   hooks.useProduceRecordList.mockReturnValue(LIST_IDLE);
   hooks.useProduceFilterOptions.mockReturnValue({ data: undefined, isPending: false, error: null });
   hooks.useAdminFarmerAnimals.mockReturnValue({ animals: undefined, isLoading: false, error: null, refresh: vi.fn() });
-  hooks.useAdminFarmerAssets.mockReturnValue(LIST_IDLE);
+  // Idle react-query shapes: no data yet, nothing pending, so the screens render their empty state.
+  hooks.useCreateDiaryActivities.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
+  hooks.useCatalogCategories.mockReturnValue({ data: undefined, isPending: false, error: null });
+  hooks.useCropMasterList.mockReturnValue({ data: undefined, isPending: false, error: null });
+  const idleMutation = { mutate: vi.fn(), isPending: false, error: null };
+  hooks.useCreateAdminAnimal.mockReturnValue(idleMutation);
+  hooks.useCreateAdminFarmAsset.mockReturnValue(idleMutation);
+  hooks.useUpdateAdminFarmAsset.mockReturnValue(idleMutation);
 });
 
 // ---------------------------------------------------------------------------
@@ -332,7 +364,7 @@ describe('Farm FMB & Zones map', () => {
   it('draws no invented pins and makes no geo-fence claim; lists the real plots', () => {
     hooks.useFarmer.mockReturnValue({
       ...IDLE,
-      farmer: { landLocations: [{ id: 'l', name: 'Hill plot', hasBoundary: false, isPrimary: true, areaAcres: 2, centroid: null, plots: [{ id: 'p1', name: 'Zone North', areaAcres: 1.5, soilType: null, irrigationType: null, sunExposure: null }] }] },
+      farmer: { landLocations: [{ id: 'l', name: 'Hill plot', hasBoundary: false, boundary: null, isPrimary: true, areaAcres: 2, centroid: null, plots: [{ id: 'p1', name: 'Zone North', areaAcres: 1.5, soilType: null, irrigationType: null, sunExposure: null }] }] },
     });
     const root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
     expect(root.findAll((n) => (n.type as unknown) === 'Circle')).toHaveLength(0);
@@ -340,6 +372,45 @@ describe('Farm FMB & Zones map', () => {
     expect(text).not.toMatch(/Geo-fenced|FMB record/);
     expect(text).toContain('Zone North');
     expect(text).toContain(t('wiringFarmers.map.noGeometry'));
+  });
+
+  const RING = [[76.7, 11.4], [76.8, 11.4], [76.8, 11.5], [76.7, 11.4]];
+  const boundaryFarmer = (boundaries: (Record<string, unknown> | null)[]) => ({
+    ...IDLE,
+    farmer: {
+      landLocations: boundaries.map((boundary, i) => ({
+        id: `l${i}`, name: `Loc ${i}`, hasBoundary: boundary !== null, boundary, isPrimary: i === 0, areaAcres: 2, centroid: null, plots: [],
+      })),
+    },
+  });
+
+  it('draws the first boundary as the primary polygon and the rest as labelled read-only overlays', () => {
+    mapUi.available = true;
+    const polygon = { type: 'Polygon', coordinates: [RING] };
+    hooks.useFarmer.mockReturnValue(boundaryFarmer([null, polygon, polygon]));
+    const root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
+    const map = root.findByType('FarmBoundaryMap' as never);
+    expect(map.props.readOnly).toBe(true);
+    expect(map.props.initialPolygon).toEqual(RING);
+    expect(map.props.initialCenter).toEqual([76.75, 11.45]);
+    expect(map.props.readOnlyOverlays).toHaveLength(1);
+    expect(map.props.readOnlyOverlays[0]).toMatchObject({ id: 'l2', label: '3' });
+    expect(allText(root)).not.toContain(t('wiringFarmers.map.noGeometry'));
+  });
+
+  it('falls back to the placeholder when the map SDK is unavailable or the boundary is malformed', () => {
+    mapUi.available = false;
+    hooks.useFarmer.mockReturnValue(boundaryFarmer([{ type: 'Polygon', coordinates: [RING] }]));
+    let root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
+    expect(root.findAll((n) => (n.type as unknown) === 'FarmBoundaryMap')).toHaveLength(0);
+    expect(allText(root)).toContain(t('wiringFarmers.map.unavailable'));
+
+    mapUi.available = true;
+    hooks.useFarmer.mockReturnValue(boundaryFarmer([{ type: 'Polygon', coordinates: [[[76.7, 'x'], [1, 2], [3, 4]]] }]));
+    root = render(<AdminFarmMapScreen farmer={FARMER} onBack={vi.fn()} />);
+    expect(root.findAll((n) => (n.type as unknown) === 'FarmBoundaryMap')).toHaveLength(0);
+    expect(allText(root)).toContain(t('wiringFarmers.map.noGeometry'));
+    mapUi.available = false;
   });
 });
 
@@ -486,17 +557,25 @@ describe('Farm records: fetched, or honestly "not loaded"; no fake record action
   });
 
   it('Add farm record: every tab renders without demo values and keeps its final Save disabled', () => {
+    // Diary Save is now a real POST /admin/diary/activities governed by canManageDiary, not by saveEnabled:
+    // without the permission it is flagged disabled for accessibility, and pressing it sends nothing.
+    const diaryRoot = render(<AdminAddFarmRecordScreen initialTab="Diary" saveEnabled={false} onBack={vi.fn()} />);
+    const diarySave = diaryRoot.findByProps({ testID: 'farmrec.add.diary.save' });
+    expect(diarySave.props.accessibilityState.disabled).toBe(true);
+    act(() => {
+      diarySave.props.onPress();
+    });
+    expect(hooks.useCreateDiaryActivities.mock.results[0]!.value.mutate).not.toHaveBeenCalled();
     for (const [tab, testID] of [
-      ['Diary', 'farmrec.add.diary.save'],
       ['Plant', 'farmrec.add.plant.save'],
       ['Crops', 'farmrec.add.crops.save'],
       ['Assets', 'farmrec.add.assets.save'],
     ] as const) {
-      const root = render(<AdminAddFarmRecordScreen initialTab={tab} onBack={vi.fn()} />);
+      const root = render(<AdminAddFarmRecordScreen initialTab={tab} saveEnabled={false} onBack={vi.fn()} />);
       expect(root.findByProps({ testID }).props.disabled).toBe(true);
       expect(allText(root)).toContain(t('wiringFarmers.records.saveUnavailable'));
     }
-    const livestockRoot = render(<AdminAddFarmRecordScreen initialTab="Livestock" onBack={vi.fn()} />);
+    const livestockRoot = render(<AdminAddFarmRecordScreen initialTab="Livestock" saveEnabled={false} onBack={vi.fn()} />);
     for (let step = 0; step < 4; step++) {
       act(() => {
         button(livestockRoot, 'Next').props.onPress();

@@ -9,14 +9,16 @@ import { Text, TouchableOpacity, View } from 'react-native';
 import { FAIR_PRICE_FREQUENCIES, type FairPriceFrequency, type PricingGrade } from '../../../api/pricing';
 import { formatPrice } from '../../../api/pricingMappers';
 import { useFairPriceList } from '../../../api/pricingHooks';
+import { useCropMasterList } from '../../../api/produceHooks';
 import type { FairPriceRowView } from '../../../api/pricingTypes';
 import { t } from '../../../i18n';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../../warehouse/shared/AsyncStates';
 import { queryViewState } from '../../warehouse/shared/queryViewState';
 import { CeilingDetailsSheet } from './CeilingCards';
+import { CropGradeCard, type CropGradeCell } from './CropGradeCard';
 import { PricingFilterSheet } from './PricingFilterSheet';
 import { PricingFrame, type PricingFrameProps } from './PricingFrame';
-import { BulkUploadIcon, ChevronDownIcon, ChevronRightIcon } from './PricingIcons';
+import { BulkUploadIcon, ChevronDownIcon } from './PricingIcons';
 import {
   GRADE_ALL,
   GRADE_FILTER_OPTIONS,
@@ -64,6 +66,10 @@ function gradeCellPrice(row: FairPriceRowView | null): string {
   return formatted === null ? noValue() : priceText(row.ceilingPrice);
 }
 
+function gradeCell(grade: PricingGrade, row: FairPriceRowView | null): CropGradeCell {
+  return { key: grade, label: gradeLabel(grade), price: gradeCellPrice(row) };
+}
+
 export function SuperAdminCeilingView({
   frame,
   warehouseId,
@@ -78,6 +84,7 @@ export function SuperAdminCeilingView({
 }: SuperAdminCeilingViewProps) {
   const listFilters = useMemo(() => toFairListFilters(filters), [filters]);
   const list = useFairPriceList(warehouseId, listFilters, { enabled: true });
+  const cropMaster = useCropMasterList({ enabled: true });
   const [filterOpen, setFilterOpen] = useState(false);
   const [selectedCropId, setSelectedCropId] = useState<string>(GRADE_ALL);
   const [selectedFreq, setSelectedFreq] = useState<FrequencyFilter>(FREQ_ALL);
@@ -91,8 +98,17 @@ export function SuperAdminCeilingView({
         seen.set(row.cropId, row.cropName ?? noValue());
       }
     }
-    return Array.from(seen.entries()).map(([id, name]) => ({ id, name }));
-  }, [list.items]);
+    for (const crop of cropMaster.data?.items ?? []) {
+      if (!crop.isActive) continue;
+      if (filters.categoryId !== undefined && crop.categoryId !== filters.categoryId) continue;
+      if (!seen.has(crop.id)) {
+        seen.set(crop.id, crop.name);
+      }
+    }
+    return Array.from(seen.entries())
+      .map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [list.items, cropMaster.data?.items, filters.categoryId]);
 
   const filteredRows = useMemo(() => {
     let rows = filterCeilingRows(list.items, searchText);
@@ -123,6 +139,7 @@ export function SuperAdminCeilingView({
 
   const filtering =
     filters.grade !== GRADE_ALL ||
+    filters.categoryId !== undefined ||
     listFilters.effectiveOn !== undefined ||
     selectedCropId !== GRADE_ALL ||
     selectedFreq !== FREQ_ALL;
@@ -144,13 +161,6 @@ export function SuperAdminCeilingView({
       setDetailsRow(group.primaryRow);
     }
   };
-
-  const renderGradeCell = (label: string, row: FairPriceRowView | null) => (
-    <View style={styles.saGradeColWithBorder}>
-      <Text style={styles.saGradeColLabel}>{label}</Text>
-      <Text style={styles.saGradeColPrice}>{gradeCellPrice(row)}</Text>
-    </View>
-  );
 
   const headerRight =
     canBulkUpdate && onBulkUpdate ? (
@@ -288,7 +298,7 @@ export function SuperAdminCeilingView({
             visible={filterOpen}
             applied={filters}
             showDate
-            unavailableFields={[t('pricingCeiling.filter.category'), t('pricingCeiling.filter.records')]}
+            unavailableFields={[t('pricingCeiling.filter.records')]}
             onApply={(next) => {
               onFiltersChange(next);
               setFilterOpen(false);
@@ -380,63 +390,42 @@ export function SuperAdminCeilingView({
         ? groups.map((group) => {
             const isDaily = group.frequency === 'DAILY';
             return (
-              <TouchableOpacity
+              <CropGradeCard
                 key={group.cropId}
-                style={styles.saCropCard}
-                onPress={() => handleCardPress(group)}
-                activeOpacity={0.8}
-                accessibilityRole="button"
                 testID={`pricingCeiling.sa.cropCard.${group.cropId}`}
-              >
-                <View style={styles.saCropCardHeader}>
-                  <View>
-                    <Text style={styles.saCropTitle}>{group.cropName ?? noValue()}</Text>
-                    <Text style={styles.saCropGradeSub}>
-                      {t('pricingCeiling.cropGrade', {
-                        crop: dayText(group.primaryRow.effectiveFrom),
-                        grade: gradeLabel(group.primaryRow.grade),
-                      })}
-                    </Text>
-                  </View>
-                  <ChevronRightIcon />
-                </View>
-
-                <View style={styles.saCropGradesRow}>
-                  {renderGradeCell(gradeLabel('GRADE_1' as PricingGrade), group.grade1)}
-                  {renderGradeCell(gradeLabel('GRADE_2' as PricingGrade), group.grade2)}
-                  {renderGradeCell(gradeLabel('GRADE_3' as PricingGrade), group.grade3)}
-                  <View style={styles.saBadgeColRight}>
-                    <View style={isDaily ? styles.saFreqBadgeDaily : styles.saFreqBadgeWeekly}>
-                      <Text style={isDaily ? styles.saFreqTextDaily : styles.saFreqTextWeekly}>
-                        {frequencyLabel(group.frequency)}
-                      </Text>
-                    </View>
-                  </View>
-                </View>
-
-                {onNavigateToHistory ? (
-                  <View style={styles.cardActionsRow}>
-                    <TouchableOpacity
-                      style={styles.cardActionBtn}
-                      onPress={() => onNavigateToHistory(toCropSelection(group.primaryRow))}
-                      activeOpacity={0.7}
-                      accessibilityRole="button"
-                      testID={`pricingCeiling.sa.cropCard.${group.cropId}.history`}
-                    >
-                      <Text style={styles.cardActionText}>{t('pricingCeiling.sa.historyLink')}</Text>
-                    </TouchableOpacity>
-                    <TouchableOpacity
-                      style={styles.cardActionBtn}
-                      onPress={() => setDetailsRow(group.primaryRow)}
-                      activeOpacity={0.7}
-                      accessibilityRole="button"
-                      testID={`pricingCeiling.sa.cropCard.${group.cropId}.details`}
-                    >
-                      <Text style={styles.cardActionText}>{t('pricingCeiling.sa.detailsLink')}</Text>
-                    </TouchableOpacity>
-                  </View>
-                ) : null}
-              </TouchableOpacity>
+                cropName={group.cropName}
+                categoryName={group.primaryRow.category?.name}
+                imageUrl={group.primaryRow.imageUrl}
+                dateLine={t('pricingCeiling.cropGrade', {
+                  crop: dayText(group.primaryRow.effectiveFrom),
+                  grade: gradeLabel(group.primaryRow.grade),
+                })}
+                cells={[
+                  gradeCell('GRADE_1', group.grade1),
+                  gradeCell('GRADE_2', group.grade2),
+                  gradeCell('GRADE_3', group.grade3),
+                ]}
+                badge={{ label: frequencyLabel(group.frequency), tone: isDaily ? 'daily' : 'weekly' }}
+                onPress={() => handleCardPress(group)}
+                actions={
+                  onNavigateToHistory
+                    ? [
+                        {
+                          key: 'history',
+                          label: t('pricingCeiling.sa.historyLink'),
+                          onPress: () => onNavigateToHistory(toCropSelection(group.primaryRow)),
+                          testID: `pricingCeiling.sa.cropCard.${group.cropId}.history`,
+                        },
+                        {
+                          key: 'details',
+                          label: t('pricingCeiling.sa.detailsLink'),
+                          onPress: () => setDetailsRow(group.primaryRow),
+                          testID: `pricingCeiling.sa.cropCard.${group.cropId}.details`,
+                        },
+                      ]
+                    : []
+                }
+              />
             );
           })
         : null}

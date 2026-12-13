@@ -1,5 +1,15 @@
 import React, { useCallback, useState } from 'react';
-import { SafeAreaView, ScrollView, Share, Text, TouchableOpacity, View } from 'react-native';
+import {
+  LayoutAnimation,
+  Platform,
+  SafeAreaView,
+  ScrollView,
+  Share,
+  Text,
+  TouchableOpacity,
+  UIManager,
+  View,
+} from 'react-native';
 import {
   Icon,
   isFarmMapAvailable,
@@ -31,6 +41,7 @@ import {
   SoilModal,
 } from './profileSections/ProfileInfoModals';
 import { ProfileMenuCard } from './profileSections/ProfileMenuCard';
+import type { ProfileSectionId } from './profileSections/ProfileSectionCard';
 import { soilCardActions } from './profileSections/profileHelpers';
 import { SoilTestCard } from './profileSections/SoilTestCard';
 import { styles } from './profileSections/profileStyles';
@@ -39,6 +50,7 @@ import { useProfileCertifications } from './profileSections/useProfileCertificat
 import { useProfileData } from './profileSections/useProfileData';
 import { useFarmEditForm, usePersonalEditForm } from './profileSections/useProfileEditForms';
 import { useProfileModals } from './profileSections/useProfileModals';
+import { useProfilePhoto } from './profileSections/useProfilePhoto';
 import { useProfileRating } from './profileSections/useProfileRating';
 
 interface ProfileScreenProps {
@@ -47,7 +59,7 @@ interface ProfileScreenProps {
   onNavigateToCertifications?: () => void;
   onNavigateToMarket?: () => void;
   onNavigateToFMBSketch?: () => void;
-  onNavigateToPersonalDetails?: () => void;
+  onNavigateToPersonalDetails?: (startEditing?: boolean) => void;
   onNavigateToAudits?: () => void;
   onNavigateToFarmRatings?: () => void;
   onNavigateToSoilTest?: (farmId: string) => void;
@@ -117,6 +129,39 @@ export function ProfileScreen({
 
   const [saving, setSaving] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
+  const [expandedSections, setExpandedSections] = useState<Record<ProfileSectionId, boolean>>({
+    personal: false,
+    farm: true,
+    certifications: false,
+    audits: false,
+    rating: false,
+    soil: false,
+  });
+
+  const toggleSection = useCallback((id: ProfileSectionId) => {
+    if (
+      Platform.OS === 'android' &&
+      typeof UIManager?.setLayoutAnimationEnabledExperimental === 'function'
+    ) {
+      UIManager.setLayoutAnimationEnabledExperimental(true);
+    }
+    if (typeof LayoutAnimation?.configureNext === 'function') {
+      LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
+    }
+    setExpandedSections((prev) => ({ ...prev, [id]: !prev[id] }));
+  }, []);
+
+  // BR-259: pencil button on avatar lets the farmer set / change / remove their
+  // photo right from Profile without navigating away to PersonalDetailsScreen.
+  const profilePhoto = useProfilePhoto({
+    hasPhoto: Boolean(personalDetails.photoUrl),
+    onUpdated: (updated) => {
+      setPersonalDetails((prev) => ({
+        ...prev,
+        photoUrl: updated.photoUrl ?? null,
+      }));
+    },
+  });
 
   const handleShareProfile = async () => {
     try {
@@ -143,28 +188,16 @@ export function ProfileScreen({
         fullName: form.fullName.trim(),
         farmingExperienceYears: expNumber,
         address: form.location.trim(),
+        ...(form.farmingType.trim() ? { farmingType: form.farmingType.trim() } : {}),
       }).catch(() => {
         // Backend unavailable — local update only
       });
 
-      // farmingType is kept in local state only -- it is never sent in the
-      // updateMyFarmerProfile() call above and never read back from
-      // getMyFarmerProfile() either. Investigated: `farmers` has no
-      // farming_type (or equivalent) column (db/migrations/0003_farmers_and
-      // _farms.sql), updateFarmerProfileBody has no such field
-      // (apps/api/src/modules/farmer-applications/farmer-applications.schema.ts),
-      // and GET /farmers/me never returns one. The closest real field,
-      // `typeOfFarming` collected at registration Step 2, is a free-text crop
-      // description ("Mixed vegetables", "Tea") stored only in the
-      // application's step2_farm_details JSONB and deliberately never copied
-      // onto the farmers row (farmer-applications.service.ts's
-      // approveApplication) -- a different concept from this screen's fixed
-      // ORGANIC/NATURAL/BIODYNAMIC method chips, not just an unwired version
-      // of the same data. Wiring this for real needs a product decision
-      // (a new column, plus reconciling the enum against that free text) that
-      // is out of scope here, so the value is kept client-side and the UI
-      // says so explicitly (farmingType.notSavedNote below) instead of
-      // implying the save succeeded.
+      // farmingType is saved with the other fields through PATCH /farmers/me
+      // above and read back by GET /farmers/me, so the card is updated from the
+      // form here rather than waiting for a refetch. The .catch above swallows a
+      // failed save, so until the next load this copy can show what the farmer
+      // typed rather than what the server holds.
       setPersonalDetails({
         ...personalDetails,
         fullName: form.fullName.trim(),
@@ -258,8 +291,8 @@ export function ProfileScreen({
   };
 
   // Navigation-or-modal fallbacks shared by the header stat cards and the section cards.
-  const goToPersonalDetails = () =>
-    onNavigateToPersonalDetails ? onNavigateToPersonalDetails() : openPersonalEdit();
+  const goToPersonalDetails = (startEditing = false) =>
+    onNavigateToPersonalDetails ? onNavigateToPersonalDetails(startEditing) : openPersonalEdit();
   const goToFarmEditor = () => (onNavigateToFMBSketch ? onNavigateToFMBSketch() : openFarmEdit());
   const goToAudits = () => (onNavigateToAudits ? onNavigateToAudits() : modals.show('audits'));
   const goToFarmRatings = () =>
@@ -312,7 +345,8 @@ export function ProfileScreen({
               modals.show('settings');
             }
           }}
-          onEditPhoto={goToPersonalDetails}
+          onEditPhoto={profilePhoto.openPhotoMenu}
+          photoBusy={profilePhoto.busy}
           onCertPress={goToCertifications}
           onRatingPress={goToFarmRatings}
           onAuditPress={goToAudits}
@@ -327,7 +361,12 @@ export function ProfileScreen({
           </View>
         ) : null}
 
-        <PersonalDetailsCard personalDetails={personalDetails} onEdit={goToPersonalDetails} />
+        <PersonalDetailsCard
+          personalDetails={personalDetails}
+          onEdit={() => goToPersonalDetails(true)}
+          expanded={expandedSections.personal}
+          onToggleExpand={() => toggleSection('personal')}
+        />
 
         <FarmFmbCard
           farmsLoading={farmsLoading}
@@ -339,6 +378,8 @@ export function ProfileScreen({
           gpsStatusLabel={gpsStatusLabel}
           onMapLoadError={handlePreviewMapLoadError}
           onEdit={goToFarmEditor}
+          expanded={expandedSections.farm}
+          onToggleExpand={() => toggleSection('farm')}
         />
 
         <CertificationsCard
@@ -348,6 +389,8 @@ export function ProfileScreen({
           worstCert={worstCert}
           onManage={goToCertifications}
           onRetry={retryCerts}
+          expanded={expandedSections.certifications}
+          onToggleExpand={() => toggleSection('certifications')}
         />
 
         {/* Real data: GET /v1/farmers/me/audits via listAllMyAudits() -- see useProfileAudits. */}
@@ -359,12 +402,16 @@ export function ProfileScreen({
           auditsDoneThisYear={auditsDoneThisYear}
           onViewAll={goToAudits}
           onRetry={retryAudits}
+          expanded={expandedSections.audits}
+          onToggleExpand={() => toggleSection('audits')}
         />
 
         <FarmRatingCard
           ratingView={ratingView}
           ratingLoading={ratingLoading}
           onDetails={goToFarmRatings}
+          expanded={expandedSections.rating}
+          onToggleExpand={() => toggleSection('rating')}
         />
 
         <SoilTestCard
@@ -378,6 +425,8 @@ export function ProfileScreen({
             showSoilModal: () => modals.show('soil'),
           })}
           uploadDisabled={farmsLoading}
+          expanded={expandedSections.soil}
+          onToggleExpand={() => toggleSection('soil')}
         />
 
         <ProfileMenuCard

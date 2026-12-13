@@ -1,20 +1,20 @@
 import React from 'react';
-import { Text, TouchableOpacity, View } from 'react-native';
-import { ErrorState, Icon, Skeleton, EmptyState } from '@tohfa/mobile-ui';
+import { Text, View } from 'react-native';
+import { ErrorState, Skeleton, EmptyState } from '@tohfa/mobile-ui';
 import { QUARTERS_PER_FISCAL_YEAR, type FarmerAuditSummary } from '../../../api/audits';
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P } from '../../../theme';
 import { auditCountdown, type WidgetState } from '../../dashboard/dashboardWidgets';
 import { AuditHistoryRow } from './AuditHistoryRow';
+import { ProfileSectionCard, type ProfileExpandProps } from './ProfileSectionCard';
 import {
   auditPillValue,
   auditTypeKey,
-  CARD_ACTION_HIT_SLOP,
   formatShortDate,
 } from './profileHelpers';
 import { styles } from './profileStyles';
 
-interface AuditsCardProps {
+interface AuditsCardProps extends ProfileExpandProps {
   auditsState: WidgetState<FarmerAuditSummary[]>;
   auditItems: FarmerAuditSummary[];
   nextAudit: FarmerAuditSummary | null;
@@ -32,21 +32,22 @@ export function AuditsCard({
   auditsDoneThisYear,
   onViewAll,
   onRetry,
+  expanded,
+  onToggleExpand,
 }: AuditsCardProps): React.JSX.Element {
   return (
-    <View style={styles.cardContainer}>
-      <View style={styles.cardHeaderRow}>
-        <View style={[styles.cardIconBox, styles.iconBoxLightBlue]}>
-          <Icon name="assignment" size={18} color={P.lightBlue700} />
-        </View>
-        <View style={styles.cardHeaderTitleBox}>
-          <Text style={styles.cardTitle}>{t('farmer.profile.audits.title')}</Text>
-          <Text style={styles.cardSubtitle}>{t('farmer.profile.audits.subtitle')}</Text>
-        </View>
-        <TouchableOpacity onPress={onViewAll} hitSlop={CARD_ACTION_HIT_SLOP}>
-          <Text style={styles.cardActionLink}>{t('farmer.common.viewAll')}</Text>
-        </TouchableOpacity>
-      </View>
+    <ProfileSectionCard
+      sectionId="audits"
+      iconName="assignment"
+      iconColor={P.lightBlue700}
+      iconBoxStyle={styles.iconBoxLightBlue}
+      title={t('farmer.profile.audits.title')}
+      subtitle={t('farmer.profile.audits.subtitle')}
+      actionLabel={t('farmer.common.viewAll')}
+      onAction={onViewAll}
+      expanded={expanded}
+      onToggleExpand={onToggleExpand}
+    >
 
       {auditsState.kind === 'loading' ? (
         <View>
@@ -106,6 +107,6 @@ export function AuditsCard({
           </View>
         </>
       )}
-    </View>
+    </ProfileSectionCard>
   );
 }

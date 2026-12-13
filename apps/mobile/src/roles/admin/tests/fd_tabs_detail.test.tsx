@@ -39,26 +39,26 @@ const hooks = vi.hoisted(() => ({
   useFarmerBankAccounts: vi.fn(),
   useFarmerDocuments: vi.fn(),
   useFarmerRating: vi.fn(),
+  useFarmerSoil: vi.fn(),
   useFarmerSubscription: vi.fn(),
   useVerifyFarmerDocument: vi.fn(),
   useFarmerPayoutList: vi.fn(),
   useProduceRecordList: vi.fn(),
   useProduceFilterOptions: vi.fn(),
   useAdminFarmerAnimals: vi.fn(),
-  useAdminFarmerAssets: vi.fn(),
 }));
 vi.mock('../api/farmerHooks', () => ({
   useFarmer: hooks.useFarmer,
   useFarmerBankAccounts: hooks.useFarmerBankAccounts,
   useFarmerDocuments: hooks.useFarmerDocuments,
   useFarmerRating: hooks.useFarmerRating,
+  useFarmerSoil: hooks.useFarmerSoil,
   useFarmerSubscription: hooks.useFarmerSubscription,
   useVerifyFarmerDocument: hooks.useVerifyFarmerDocument,
 }));
 vi.mock('../api/w5FarmerPayouts', () => ({ useFarmerPayoutList: hooks.useFarmerPayoutList }));
 vi.mock('../api/w5FarmRecords', () => ({
   useAdminFarmerAnimals: hooks.useAdminFarmerAnimals,
-  useAdminFarmerAssets: hooks.useAdminFarmerAssets,
 }));
 vi.mock('../api/produceHooks', () => ({
   useProduceRecordList: hooks.useProduceRecordList,
@@ -206,13 +206,13 @@ beforeEach(() => {
   hooks.useFarmerBankAccounts.mockReturnValue({ ...IDLE, destinations: [] });
   hooks.useFarmerDocuments.mockReturnValue({ ...IDLE, documents: [] });
   hooks.useFarmerRating.mockReturnValue({ ...IDLE, rating: undefined });
+  hooks.useFarmerSoil.mockReturnValue({ ...IDLE, plots: undefined });
   hooks.useFarmerSubscription.mockReturnValue({ ...IDLE, subscription: undefined });
   hooks.useVerifyFarmerDocument.mockReturnValue({ run: vi.fn(), isPending: false, error: null });
   hooks.useFarmerPayoutList.mockReturnValue(LIST_IDLE);
   hooks.useProduceRecordList.mockReturnValue(LIST_IDLE);
   hooks.useProduceFilterOptions.mockReturnValue({ data: undefined, isPending: false, error: null });
   hooks.useAdminFarmerAnimals.mockReturnValue({ animals: undefined, isLoading: false, error: null, refresh: vi.fn() });
-  hooks.useAdminFarmerAssets.mockReturnValue(LIST_IDLE);
 });
 
 describe('Farmer Detail tab bar matches the design', () => {
@@ -239,7 +239,6 @@ describe('Farmer Records tab', () => {
     pressTab(root, 'Farmer Records');
     expect(hooks.useProduceRecordList).toHaveBeenCalledWith({ farmerId: FARMER_UUID }, { enabled: true });
     expect(hooks.useAdminFarmerAnimals).toHaveBeenCalledWith(FARMER_UUID, { enabled: true });
-    expect(hooks.useAdminFarmerAssets).toHaveBeenCalledWith(FARMER_UUID, { enabled: true });
   });
 
   it('without the record codes nothing is fetched and the tab says "not loaded", never empty', () => {
@@ -247,7 +246,6 @@ describe('Farmer Records tab', () => {
     pressTab(root, 'Farmer Records');
     for (const call of hooks.useProduceRecordList.mock.calls) expect(call[1]).toEqual({ enabled: false });
     for (const call of hooks.useAdminFarmerAnimals.mock.calls) expect(call[1]).toEqual({ enabled: false });
-    for (const call of hooks.useAdminFarmerAssets.mock.calls) expect(call[1]).toEqual({ enabled: false });
     // The section opens on Diary (no admin endpoint); the crop sub-tab is the one a missing code empties.
     expect(allText(root)).toContain(t('wiringFarmers.records.diaryUnavailable'));
     act(() => {

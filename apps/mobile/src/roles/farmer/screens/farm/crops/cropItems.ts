@@ -7,6 +7,7 @@ import {
   type FarmCropResponse,
   type FarmCropStatus,
 } from '../../../api/crops';
+import { formatAppliedDate } from './inputApplications';
 
 /**
  * The crop view-model the farmer crop screens pass between each other
@@ -19,8 +20,9 @@ import {
  * takes a `farmCropId`, or re-fetched with `getFarmCrop(id)`.
  *
  * Fields the API has no source for are left empty rather than invented:
- * `imageUri` is never set (crop_master only has an `iconKey`), and there is
- * no "action due" concept (no fertigation/pest schedule backs it).
+ * `imageUri` is never set, and there is no "action due" concept (no
+ * fertigation/pest schedule backs it). The crop type's picture (BR-263) is
+ * `imageUrl`, from the row's `cropImageUrl`.
  */
 export type CropIllustrationType = 'carrot' | 'tomato' | 'cabbage' | 'custom';
 
@@ -28,6 +30,7 @@ export interface CropItem {
   /** Real `farm_crops.id` (UUID). */
   id: string;
   name: string;
+  /** The farmer's own seed variety, or '' when none (see displayVariety). Show it via cropDisplayTitle. */
   variety: string;
   cropType: CropIllustrationType;
   zone: string;
@@ -41,6 +44,24 @@ export interface CropItem {
   statusText: string;
   accentColor: string;
   imageUri?: string | undefined;
+  /**
+   * BR-263: the crop type's picture (a 15-minute signed URL from the farm crop
+   * row's `cropImageUrl`), or null when it has none. Render it with CropThumb,
+   * which falls back to the screen's icon when it is null or fails to load.
+   */
+  imageUrl?: string | null | undefined;
+  /**
+   * BR-263 item 10: the crop type's category (from the farm crop row), null when
+   * it has none. Label it with cropCategoryLabel() (cropCategories.ts).
+   */
+  categorySlug?: string | null | undefined;
+  categoryName?: string | null | undefined;
+  /**
+   * The farm_crops status, when the screen that built this item knows it.
+   * Only the Harvested Crops list sets it today, so Crop Detail and the
+   * screens it links to can show a HARVESTED crop as a read-only history.
+   */
+  cropStatus?: FarmCropStatus | undefined;
 }
 
 /** A real farm crop, the plot it is on, and its derived view-model. */
@@ -78,6 +99,32 @@ export function cropIllustrationType(crop: {
   return 'custom';
 }
 
+/**
+ * The farmer's OWN seed variety for display, or '' when they entered none or it
+ * only repeats the crop name (case-insensitive). Owner 2026-12-14: a crop with
+ * no variety used to read "Avocado — Avocado" because `variety` fell back to
+ * the crop name.
+ *
+ * This is deliberately never the Crop Master's variety (e.g. "TKD.1"): BR-257
+ * hides that from farmers, so it is not on any farmer type.
+ */
+export function displayVariety(cropName: string, variety: string | null | undefined): string {
+  const own = (variety ?? '').trim();
+  return own && own.toLowerCase() !== cropName.trim().toLowerCase() ? own : '';
+}
+
+/** "Carrot — Nantes", or just "Carrot" when there is no distinct variety (see displayVariety). */
+export function cropDisplayTitle(cropName: string, variety: string | null | undefined): string {
+  const own = displayVariety(cropName, variety);
+  return own ? t('farmer.crops.calendar.cropTitle', { name: cropName, variety: own }) : cropName;
+}
+
+/** "Zone A · Nantes" on the crop cards, or just "Zone A" when there is no distinct variety. */
+export function zoneAndVariety(zone: string, cropName: string, variety: string | null | undefined): string {
+  const own = displayVariety(cropName, variety);
+  return own ? `${zone} · ${own}` : zone;
+}
+
 /** Maps a real farm_crops row (+ its plot) onto the shared `CropItem` shape. */
 export function toCropItem(crop: FarmCropResponse, plot: DiaryPlot, today: Date = new Date()): CropItem {
   const plantedOn = crop.plantedOn ? new Date(crop.plantedOn) : null;
@@ -104,7 +151,7 @@ export function toCropItem(crop: FarmCropResponse, plot: DiaryPlot, today: Date 
   return {
     id: crop.id,
     name: crop.cropName,
-    variety: crop.seedVariety ?? crop.cropName,
+    variety: displayVariety(crop.cropName, crop.seedVariety),
     cropType: cropIllustrationType(crop),
     zone: plot.name,
     zoneShort: plot.name,
@@ -114,6 +161,126 @@ export function toCropItem(crop: FarmCropResponse, plot: DiaryPlot, today: Date 
     statusDays: daysToHarvest === null ? null : Math.max(0, daysToHarvest),
     statusText,
     accentColor: isDue ? P.twOrange500 : crop.status === 'GROWING' ? colors.brandGreen : P.twBlue600,
+    imageUrl: crop.cropImageUrl ?? null,
+    categorySlug: crop.categorySlug ?? null,
+    categoryName: crop.categoryName ?? null,
+  };
+}
+
+// ─────────────────────────────────────────────
+// Harvested crops (HarvestedCropsScreen)
+// ─────────────────────────────────────────────
+
+/** Shown wherever the API has no value; never replaced by an estimate. */
+const NO_VALUE = '—';
+/** Yields are display-only kg figures; two decimals hides float noise (0.1 + 0.2). */
+const YIELD_DECIMALS_FACTOR = 100;
+
+export interface HarvestedCropData extends CropItem {
+  cropStatus: 'HARVESTED';
+  /** Calendar day (YYYY-MM-DD) of the actual harvest; null when not recorded. Used for ordering. */
+  harvestedOn: string | null;
+  plantedOnText: string;
+  harvestedOnText: string;
+  /** "Planted 1 Jun 2026 → Harvested 25 Aug 2026". */
+  datesText: string;
+  /** Whole days from planting to actual harvest; null unless both dates are recorded. */
+  seasonDays: number | null;
+  seasonText: string;
+  /** The ACTUAL yield the server recorded; null when none (the expected yield is never shown instead). */
+  yieldKg: number | null;
+  yieldText: string;
+}
+
+function calendarDay(iso: string | null): string | null {
+  return iso ? iso.slice(0, 10) : null;
+}
+
+function formatDay(day: string | null): string {
+  return day ? formatAppliedDate(day, true) : NO_VALUE;
+}
+
+function roundYield(kg: number): number {
+  return Math.round(kg * YIELD_DECIMALS_FACTOR) / YIELD_DECIMALS_FACTOR;
+}
+
+/**
+ * Maps a real HARVESTED farm_crops row (+ its plot) onto the Harvested Crops
+ * card. Pure: dates, season length and yield come only from the row; anything
+ * the server did not record is shown as "—".
+ */
+export function toHarvestedCropData(crop: FarmCropResponse, plot: DiaryPlot): HarvestedCropData {
+  const plantedOn = calendarDay(crop.plantedOn);
+  const harvestedOn = calendarDay(crop.actualHarvestOn);
+  const plantedOnText = formatDay(plantedOn);
+  const harvestedOnText = formatDay(harvestedOn);
+  const seasonDays =
+    plantedOn && harvestedOn ? Math.max(0, daysBetween(new Date(plantedOn), new Date(harvestedOn))) : null;
+  const yieldKg = crop.actualYieldKg;
+
+  return {
+    id: crop.id,
+    name: crop.cropName,
+    variety: displayVariety(crop.cropName, crop.seedVariety),
+    cropType: cropIllustrationType(crop),
+    zone: plot.name,
+    zoneShort: plot.name,
+    area: plot.areaAcres !== null ? t('farmer.crops.activeCrops.areaAcres', { area: plot.areaAcres }) : '',
+    daysOld: plantedOn ? Math.max(0, daysBetween(new Date(plantedOn), new Date())) : null,
+    statusType: 'harvest',
+    statusDays: 0,
+    statusText: t('farmer.crops.status.harvested'),
+    accentColor: P.twBlue600,
+    imageUrl: crop.cropImageUrl ?? null,
+    categorySlug: crop.categorySlug ?? null,
+    categoryName: crop.categoryName ?? null,
+    cropStatus: 'HARVESTED',
+    harvestedOn,
+    plantedOnText,
+    harvestedOnText,
+    datesText: t('farmer.crops.harvestedCrops.plantedToHarvested', {
+      planted: plantedOnText,
+      harvested: harvestedOnText,
+    }),
+    seasonDays,
+    seasonText: seasonDays === null ? NO_VALUE : t('farmer.crops.harvestedCrops.seasonDays', { days: seasonDays }),
+    yieldKg,
+    yieldText: t('farmer.crops.harvestedCrops.yieldLine', {
+      yield: yieldKg === null ? NO_VALUE : t('farmer.crops.harvestedCrops.yieldKg', { qty: roundYield(yieldKg) }),
+    }),
+  };
+}
+
+/** Newest actual harvest first; crops with no recorded harvest date last. Returns a new array. */
+export function sortHarvestedNewestFirst(cards: readonly HarvestedCropData[]): HarvestedCropData[] {
+  return [...cards].sort((a, b) => {
+    if (a.harvestedOn === b.harvestedOn) return 0;
+    if (a.harvestedOn === null) return 1;
+    if (b.harvestedOn === null) return -1;
+    return a.harvestedOn < b.harvestedOn ? 1 : -1;
+  });
+}
+
+export interface HarvestedCropsSummary {
+  count: number;
+  /** Sum of the recorded actual yields, or "—" when no crop has one. */
+  totalYieldText: string;
+  /** The most recent actual harvest date, or "—" when none is recorded. */
+  lastHarvestText: string;
+}
+
+/** The Harvested | Total Yield | Last Harvest summary bar. */
+export function summarizeHarvestedCrops(cards: readonly HarvestedCropData[]): HarvestedCropsSummary {
+  const yields = cards.map((c) => c.yieldKg).filter((kg): kg is number => kg !== null);
+  const totalYield = roundYield(yields.reduce((sum, kg) => sum + kg, 0));
+  const lastHarvest = cards.reduce<string | null>(
+    (latest, c) => (c.harvestedOn !== null && (latest === null || c.harvestedOn > latest) ? c.harvestedOn : latest),
+    null,
+  );
+  return {
+    count: cards.length,
+    totalYieldText: yields.length === 0 ? NO_VALUE : t('farmer.crops.harvestedCrops.yieldKg', { qty: totalYield }),
+    lastHarvestText: formatDay(lastHarvest),
   };
 }
 

@@ -127,6 +127,10 @@ export interface GroupItem {
   iconColor: string;
   isJoined: boolean;
   recentDiscussion?: string;
+  /** BR-270: the group's community. Optional so a hand-built item (placeholder) need not set it. */
+  communityId?: string | null;
+  /** BR-270: non-null only while that community is active — link it only then. */
+  communityName?: string | null;
 }
 
 const GROUP_ICON_MAP: Record<string, { iconType: GroupItem['iconType']; iconBg: string; iconColor: string }> = {
@@ -148,6 +152,8 @@ function mapGroupDto(dto: LearningGroupDto): GroupItem {
     iconBg: icons.iconBg,
     iconColor: icons.iconColor,
     isJoined: dto.isJoined,
+    communityId: dto.communityId,
+    communityName: dto.communityName,
   };
 }
 
@@ -211,6 +217,10 @@ export function GroupsScreen({ onBack, onNavigateToGroupDetail }: GroupsScreenPr
       <GroupDetailScreen
         group={activeGroupDetail}
         onBack={() => setActiveGroupDetail(null)}
+        onMembershipChange={(updated) => {
+          setActiveGroupDetail(updated);
+          setGroups((prev) => prev.map((g) => (g.id === updated.id ? updated : g)));
+        }}
       />
     );
   }

@@ -144,6 +144,24 @@ certificationsAdminRouter.get(
   }),
 );
 
+// GET /v1/admin/certifications/:id/document
+// A short-lived signed read URL for any farmer's certificate document, so staff
+// can review it. Unknown / deleted / no document / unreadable reference → 404.
+certificationsAdminRouter.get(
+  '/:id/document',
+  requireAuth,
+  requirePermission('certification.view'),
+  validate({ params: certificationIdParam }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const { id } = getValidated(req, 'params', certificationIdParam);
+    const result = await certificationsService.getAdminCertificationDocument(actor, id);
+    // A signed URL is a bearer credential for the file until it expires.
+    res.setHeader('Cache-Control', 'no-store');
+    res.json(result);
+  }),
+);
+
 // BR-51: TOHFA staff correct or remove any farmer's certificate. The same
 // request body, validation, verification reset and soft delete as the farmer's
 // own PATCH/DELETE (BR-49, BR-50); the owner whose market block is recomputed

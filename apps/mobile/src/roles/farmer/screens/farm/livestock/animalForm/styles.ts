@@ -209,6 +209,14 @@ export const styles = StyleSheet.create({
     color: P.nearBlack,
     fontWeight: '500',
   },
+  /** An empty list-backed picker box ("Choose breed"): same colour as a TextInput placeholder. */
+  pickerPlaceholderText: {
+    color: P.twGray400,
+  },
+  /** The typed-value input under a list-backed picker set to "Other". */
+  catalogOtherInput: {
+    marginTop: spacing.sm,
+  },
   ageHelperText: {
     fontSize: typography.bodySmall,
     fontWeight: '600',
@@ -333,6 +341,9 @@ const modalOverlay = {
 
 const modalCardBase = {
   width: '100%',
+  // Admin-managed lists (breeds, plant types) can be long: the option list
+  // scrolls inside the card instead of running off the screen.
+  maxHeight: '80%',
   backgroundColor: P.white,
   borderRadius: MODAL_RADIUS,
   padding: MODAL_PAD,

@@ -18,6 +18,7 @@ import type { PayoutRecord } from '../screens/payment/PayoutHistoryScreen';
 import type { WalletTransactionItem } from '../screens/payment/WalletTransactionDetailScreen';
 import type { AnimalFormData } from '../screens/farm/livestock/RegisterAnimalScreen';
 import type { WorkerFormData } from '../screens/farm/workforce/AddWorkerScreen';
+import type { TohfaCalendarCropParams, TohfaCalendarReturnState } from '../screens/dashboard/tohfaCalendarLogic';
 
 export type ScreenName =
   | 'Splash'
@@ -243,10 +244,13 @@ export type ScreenName =
   | 'NewFarmDiaryEntry'
   | 'NewFarmDiaryEntryStep2'
   | 'NewFarmDiaryEntryStep3'
+  | 'NewFarmDiaryEntrySaved'
   | 'ActiveCrops'
+  | 'HarvestedCrops'
   | 'MyListings'
   | 'DailyAttendance'
   | 'TohfaCalendar'
+  | 'TohfaCalendarCrop'
   | 'CropPlanningInsight'
   | 'FarmInventory'
   | 'ToolsList'
@@ -273,6 +277,7 @@ export type ScreenName =
   | 'ContentDetail'
   | 'Groups'
   | 'GroupDetail'
+  | 'CommunityDetail'
   | 'Settings'
   | 'ChangePassword'
   | 'AboutSupport'
@@ -343,6 +348,10 @@ export interface RouteParamMap {
   RegisterAnimal: Partial<AnimalFormData>;
   /** Workforce opens it with only the farm; Worker Detail with the worker to edit. */
   AddWorker: Partial<WorkerFormData> & { farmId?: string | undefined };
+  /** BR-290: the TOHFA Calendar hands over the crop, the chosen month and the farmer's plantings. */
+  TohfaCalendarCrop: TohfaCalendarCropParams;
+  /** BR-294: set only on the history entry when a crop is opened, so Back restores the calendar. */
+  TohfaCalendar: { restore?: TohfaCalendarReturnState };
 }
 
 /** The params `navigate(screen, ...)` accepts for `screen`. */

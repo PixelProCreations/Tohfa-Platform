@@ -10,7 +10,7 @@ import { createFarmCrop, listCropMaster, type CreateFarmCropBody } from '../../.
 import { toCropItem, type CropItem } from './cropItems';
 import { BasicStep } from './newCrop/BasicStep';
 import { CalendarModal } from './newCrop/CalendarModal';
-import { GRADE_TO_API, parseDisplayDate, toIsoDate } from './newCrop/constants';
+import { GRADE_TO_API, optionalIsoDate, parseDisplayDate, toIsoDate } from './newCrop/constants';
 import { DatesGradeStep } from './newCrop/DatesGradeStep';
 import { ArrowBackIcon, ArrowRightIcon, CheckmarkIcon } from './newCrop/icons';
 import { nt } from './newCrop/i18n';
@@ -131,10 +131,13 @@ export function NewCropScreen({
 
     const seedVariety = state.seedVariety.trim();
     const seedCompany = state.seedCompany.trim();
+    // BR-301: empty for a perennial crop or one without days to harvest, unless
+    // the farmer picked a date; the field is optional, so it is then not sent.
+    const expectedHarvestOn = optionalIsoDate(state.expectedHarvestDate);
     const body: CreateFarmCropBody = {
       cropMasterId: selectedCropMasterId,
       plantedOn: toIsoDate(parseDisplayDate(state.plantationDate)),
-      expectedHarvestOn: toIsoDate(parseDisplayDate(state.expectedHarvestDate)),
+      ...(expectedHarvestOn !== undefined ? { expectedHarvestOn } : {}),
       expectedGrade: GRADE_TO_API[state.expectedGrade],
       ...(expectedYieldKg !== undefined ? { expectedYieldKg } : {}),
       ...(seedVariety ? { seedVariety } : {}),

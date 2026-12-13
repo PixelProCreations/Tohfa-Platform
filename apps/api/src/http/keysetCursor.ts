@@ -74,4 +74,70 @@ export const CURSOR_TAGS = {
   adminPayouts: 'apo',
   adminAccounts: 'adm',
   adminAnnouncements: 'ann',
+  pricingFair: 'pf',
+  pricingRetail: 'pr',
+  pricingHistory: 'ph',
 } as const;
+
+const DATE_YMD = /^\d{4}-\d{2}-\d{2}$/;
+const SELLABLE_OR_ALL_GRADE = new Set(['GRADE_1', 'GRADE_2', 'GRADE_3', 'REJECT']);
+
+export interface PricingListCursor {
+  name: string;
+  grade: string;
+  id: string;
+}
+
+export function encodePricingListCursor(tag: string, key: PricingListCursor): string {
+  return Buffer.from(JSON.stringify([tag, key.name, key.grade, key.id]), 'utf8').toString('base64url');
+}
+
+export function decodePricingListCursor(tag: string, raw: string): PricingListCursor | null {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 4 &&
+      parsed[0] === tag &&
+      typeof parsed[1] === 'string' &&
+      typeof parsed[2] === 'string' &&
+      SELLABLE_OR_ALL_GRADE.has(parsed[2]) &&
+      typeof parsed[3] === 'string' &&
+      UUID.test(parsed[3])
+    ) {
+      return { name: parsed[1], grade: parsed[2], id: parsed[3] };
+    }
+  } catch {
+    // not base64url JSON: fall through
+  }
+  return null;
+}
+
+export interface PricingHistoryCursor {
+  effectiveFrom: string;
+  id: string;
+}
+
+export function encodePricingHistoryCursor(tag: string, key: PricingHistoryCursor): string {
+  return Buffer.from(JSON.stringify([tag, key.effectiveFrom, key.id]), 'utf8').toString('base64url');
+}
+
+export function decodePricingHistoryCursor(tag: string, raw: string): PricingHistoryCursor | null {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 3 &&
+      parsed[0] === tag &&
+      typeof parsed[1] === 'string' &&
+      DATE_YMD.test(parsed[1]) &&
+      typeof parsed[2] === 'string' &&
+      UUID.test(parsed[2])
+    ) {
+      return { effectiveFrom: parsed[1], id: parsed[2] };
+    }
+  } catch {
+    // not base64url JSON: fall through
+  }
+  return null;
+}

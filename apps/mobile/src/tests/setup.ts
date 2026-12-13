@@ -23,10 +23,13 @@ import { vi } from 'vitest';
 import { createKeychainMock } from './mocks/keychainMock';
 import { createAsyncStorageMock } from './mocks/asyncStorageMock';
 import {
+  createBlobUtilMock,
   createFirebaseAppMock,
   createFirebaseMessagingMock,
   createGeolocationMock,
+  createDocumentPickerMock,
   createImagePickerMock,
+  createNitroSoundMock,
   createRazorpayMock,
 } from './mocks/nativeLibMocks';
 
@@ -45,7 +48,10 @@ vi.mock('react-native-razorpay', () => createRazorpayMock());
 vi.mock('@react-native-firebase/app', () => createFirebaseAppMock());
 vi.mock('@react-native-firebase/messaging', () => createFirebaseMessagingMock());
 vi.mock('react-native-image-picker', () => createImagePickerMock());
+vi.mock('@react-native-documents/picker', () => createDocumentPickerMock());
 vi.mock('@react-native-community/geolocation', () => createGeolocationMock());
+vi.mock('react-native-nitro-sound', () => createNitroSoundMock());
+vi.mock('react-native-blob-util', () => createBlobUtilMock());
 /** react-native-qrcode-svg renders through react-native-svg; tests only assert the encoded value. */
 vi.mock('react-native-qrcode-svg', async () => {
   const React = await import('react');
@@ -91,17 +97,24 @@ vi.mock('react-native', () => {
     return stub;
   };
   return {
+    AccessibilityInfo: { announceForAccessibility: vi.fn() },
     ActivityIndicator: componentStub('ActivityIndicator'),
+    AppState: {
+      currentState: 'active',
+      addEventListener: vi.fn(() => ({ remove: vi.fn() })),
+    },
     BackHandler: { addEventListener: vi.fn(() => ({ remove: vi.fn() })), removeEventListener: vi.fn() },
     FlatList: componentStub('FlatList'),
     Image: componentStub('Image'),
     ImageBackground: componentStub('ImageBackground'),
+    Linking: { openSettings: vi.fn(async () => undefined) },
     PermissionsAndroid: {
       PERMISSIONS: {
         POST_NOTIFICATIONS: 'android.permission.POST_NOTIFICATIONS',
         ACCESS_FINE_LOCATION: 'android.permission.ACCESS_FINE_LOCATION',
         ACCESS_COARSE_LOCATION: 'android.permission.ACCESS_COARSE_LOCATION',
         CAMERA: 'android.permission.CAMERA',
+        RECORD_AUDIO: 'android.permission.RECORD_AUDIO',
       },
       RESULTS: { GRANTED: 'granted', DENIED: 'denied', NEVER_ASK_AGAIN: 'never_ask_again' },
       request: vi.fn(async () => 'granted'),

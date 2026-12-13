@@ -72,8 +72,9 @@ describe('Farmer Detail / Edit: access is code-based and fails closed', () => {
     expect(shell).toMatch(/useFarmer\(warehouseId, ids\.farmer\)/);
     expect(shell).toMatch(/useFarmerDocuments\(warehouseId, ids\.documents\)/);
     expect(shell).toMatch(/useFarmerBankAccounts\(warehouseId, ids\.bankAccounts\)/);
-    expect(shell).toMatch(/useFarmerSubscription\(warehouseId, ids\.subscription\)/);
+    expect(shell).toMatch(/useCertificationList\(/);
     expect(shell).toMatch(/useFarmerRating\(warehouseId, ids\.rating\)/);
+    expect(shell).toMatch(/useFarmerSoil\(warehouseId, ids\.soil\)/);
     const edit = read('AdminEditFarmerScreen.tsx');
     expect(edit).toMatch(/useFarmer\(warehouseId, farmerEditFetchId\(access, /);
   });
@@ -88,32 +89,30 @@ describe('Farmer Detail / Edit: access is code-based and fails closed', () => {
 });
 
 describe('Farmer Detail / Edit: DESIGN-ONLY actions never pretend to succeed', () => {
-  it('Disable, Deactivate, plot/soil actions and Edit Rating Save carry the DESIGN-ONLY marker', () => {
+  it('plot/soil actions and Edit Rating Save carry the DESIGN-ONLY marker', () => {
     const marker = '// DESIGN-ONLY: no endpoint yet, owner decision pending';
-    expect(SRC['detail/AccountModals.tsx']).toContain(marker);
     expect(SRC['detail/RecordModals.tsx']).toContain(marker);
     expect(SRC['detail/EditRatingView.tsx']).toContain(marker);
   });
 
-  it('confirm never calls onDisable, never shows an Alert of success, never mutates the farmer', () => {
+  it('AccountModals uses useUpdateFarmerStatus for disable/deactivate', () => {
+    expect(read('detail/AccountModals.tsx')).toMatch(/useUpdateFarmerStatus/);
+  });
+
+  it('confirm never calls onDisable, never shows an Alert of success', () => {
     expect(ALL_CODE).not.toMatch(/onDisable\s*\??\.?\(/);
-    // The detail (where every DESIGN-ONLY action lives) shows no Alert at all.
-    expect(DETAIL_FILES.map((f) => CODE[path.relative(FARMERS, f)] ?? '').join('\n')).not.toMatch(/Alert\.alert/);
     // The edit form's only Alert is the owner-requested "Save changes?" confirmation before the real PATCH,
     // never a success message (success is the flow's toast, after the server answered).
     const editCode = EDIT_FILES.map((f) => CODE[path.relative(FARMERS, f)] ?? '').join('\n');
     expect(editCode.match(/Alert\.alert/g) ?? []).toHaveLength(1);
     expect(read('AdminEditFarmerScreen.tsx')).toMatch(/Alert\.alert\(\s*t\('farmerDetail\.edit\.saveConfirm\.title'\)/);
-    expect(read('detail/AccountModals.tsx')).not.toMatch(/use(Update|Verify)Farmer/);
     expect(read('detail/RecordModals.tsx')).not.toMatch(/use(Update|Verify)Farmer/);
     expect(read('detail/EditRatingView.tsx')).not.toMatch(/use(Update|Verify)Farmer|adminPost|adminPatch|adminPut/);
   });
 
   it('the not-available notice is an i18n string', () => {
     expect(en['farmerDetail.designOnly.notAvailable']).toBeTruthy();
-    expect(read('detail/AccountModals.tsx')).toMatch(/farmerDetail\.designOnly\.notAvailable/);
     expect(read('detail/RecordModals.tsx')).toMatch(/farmerDetail\.designOnly\.notAvailable/);
-    expect(read('detail/EditRatingView.tsx')).toMatch(/farmerDetail\.designOnly\.ratingSave/);
   });
 });
 

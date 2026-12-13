@@ -14,6 +14,7 @@ import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, typography } from '../../../theme';
 import { listDiaryEntries, type DiaryEntrySummary } from '../../../api/farmDiary';
 import type { CropItem } from '../crops/ProduceCalendarScreen';
+import { cropDisplayTitle } from '../crops/cropItems';
 import {
   resolveDiaryEntry,
   useDiaryReferenceData,
@@ -204,7 +205,8 @@ export function CropDiaryEntriesScreen({
   const cropName = crop?.name ?? '—';
   const variety = crop?.variety ?? '—';
   const zone = crop?.zoneShort || crop?.zone || '—';
-  const subtitle = `${cropName} — ${variety} · ${zone}`;
+  // Owner 2026-12-14: the crop name once when there is no seed variety of the farmer's own.
+  const subtitle = `${cropDisplayTitle(cropName, variety)} · ${zone}`;
 
   const isLoading = entriesState === 'loading' || ref.state === 'loading';
   const hasError = !isLoading && (entriesState === 'error' || ref.state === 'error');

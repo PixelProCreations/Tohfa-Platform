@@ -66,8 +66,25 @@ export interface FairPriceCeiling {
 }
 
 /**
- * The crop picked on create-listing step 1 (a `crop_master` row from
- * `GET /farmers/me/crop-master`), carried to step 2. `id` is what
+ * BR-253: a crop the farmer grows (a GROWING or HARVESTED planting on their own
+ * plot), from `GET /listings/growable-crops`. Exactly the crops `POST /listings`
+ * accepts; the server allow-lists these fields.
+ */
+export interface GrowableCrop {
+  id: string;
+  slug: string;
+  name: string;
+  nameTa: string | null;
+  /** BR-263: the crop type's picture (signed URL) or null; optional for an older server. */
+  imageUrl?: string | null;
+  /** BR-263 item 10: the crop type's category; optional so an older server reads as "none". */
+  categorySlug?: string | null;
+  categoryName?: string | null;
+}
+
+/**
+ * The crop picked on create-listing step 1 (a `GrowableCrop` from
+ * `GET /listings/growable-crops`), carried to step 2. `id` is what
  * `CreateListingInput.cropId` takes.
  */
 export interface ListingCropChoice {
@@ -225,6 +242,15 @@ export async function getFairPriceCeilings(
   if (grade) parts.push(`grade=${encodeURIComponent(grade)}`);
   const path = parts.length > 0 ? `/fair-prices?${parts.join('&')}` : '/fair-prices';
   return await api.get<FairPriceListResponse>(path, signal);
+}
+
+/**
+ * BR-253: the crops the caller may list (the ones they grow), for create-listing
+ * step 1. Not `/farmers/me/crop-master`, which lists every active crop type.
+ */
+export async function listGrowableCrops(signal?: AbortSignal): Promise<GrowableCrop[]> {
+  const { items } = await api.get<{ items: GrowableCrop[] }>('/listings/growable-crops', signal);
+  return items;
 }
 
 /**
@@ -726,6 +752,7 @@ const LISTING_ERROR_CODES = new Set<string>([
   'VALIDATION_FAILED',
   'IDEMPOTENCY_KEY_REUSED',
   'FORBIDDEN',
+  'LISTING_CROP_NOT_GROWN',
 ]);
 
 /**
@@ -738,6 +765,19 @@ export function listingErrorMessageKey(error: unknown, fallbackKey: string): str
     return `farmer.listings.error.${error.problem.code}`;
   }
   return fallbackKey;
+}
+
+/**
+ * BR-07: Extract a validated positive Money ceilingPrice from a server
+ * 422 PRICE_ABOVE_CEILING Problem's `meta` so CreateListingStep2Screen can
+ * refresh its ceiling hint immediately on rejection.
+ */
+export function readCeilingFromPriceError(error: unknown): Money | null {
+  if (!(error instanceof ApiError) || error.problem.code !== 'PRICE_ABOVE_CEILING') return null;
+  const raw = error.problem.meta?.['ceilingPrice'];
+  if (typeof raw !== 'string' || !isMoney(raw)) return null;
+  const parsed = parseMoney(raw);
+  return toPaise(parsed) > 0 ? parsed : null;
 }
 
 const STALE_LISTING_CODES = new Set<string>([

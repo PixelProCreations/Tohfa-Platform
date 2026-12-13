@@ -10,6 +10,7 @@ import { t, type TranslationKey } from '../../../../../i18n/farmer';
 import type {
   AnimalGender,
   AnimalSpecies,
+  KnownAnimalSpecies,
   BreedingMethod,
   CalvingOutcome,
   CheckupType,
@@ -32,6 +33,7 @@ import type {
   SpaceUnit,
   WaterSource,
 } from '../../../api/livestock';
+import { titleCaseCode } from '../catalogOptions/catalogDropdownModel';
 
 // ── Dates ───────────────────────────────────────────────────────────────────
 
@@ -205,13 +207,13 @@ const SPACE_UNIT_KEYS: Record<SpaceUnit, string> = {
  * the forms that take the template's case suffix (மாட்டு + க்கான), so they are
  * keyed to that sentence rather than shared as a general species label.
  */
-const WELFARE_SPECIES_KEYS: Record<AnimalSpecies, string> = {
+const WELFARE_SPECIES_KEYS: Record<string, string> = {
   CATTLE: 'farmer.livestock.detail.housing.welfareSpecies.CATTLE',
   BUFFALO: 'farmer.livestock.detail.housing.welfareSpecies.BUFFALO',
   GOAT: 'farmer.livestock.detail.housing.welfareSpecies.GOAT',
   POULTRY: 'farmer.livestock.detail.housing.welfareSpecies.POULTRY',
   SHEEP: 'farmer.livestock.detail.housing.welfareSpecies.SHEEP',
-};
+} satisfies Record<KnownAnimalSpecies, string>;
 
 /** Every key this module can resolve — for the i18n parity test. */
 export const VIEW_I18N_KEYS: readonly string[] = [
@@ -240,7 +242,11 @@ export const productionUnitLabel = (v: ProductionUnit): string => t(PRODUCTION_U
 export const sessionLabel = (v: ProductionSession): string => t(SESSION_KEYS[v] as any);
 export const housingTypeLabel = (v: HousingType): string => t(HOUSING_TYPE_KEYS[v] as any);
 export const spaceUnitLabel = (v: SpaceUnit): string => t(SPACE_UNIT_KEYS[v] as any);
-export const welfareSpeciesLabel = (v: AnimalSpecies): string => t(WELFARE_SPECIES_KEYS[v] as any);
+/** An admin-added species has no case-suffixed form: its code in Title Case. */
+export const welfareSpeciesLabel = (v: AnimalSpecies): string => {
+  const key = WELFARE_SPECIES_KEYS[v];
+  return key ? t(key as any) : titleCaseCode(v);
+};
 export const pregnancyResultLabel = (v: PregnancyResult): string => t(PREGNANCY_RESULT_KEYS[v] as any);
 export const calvingOutcomeLabel = (v: CalvingOutcome): string => t(CALVING_OUTCOME_KEYS[v] as any);
 

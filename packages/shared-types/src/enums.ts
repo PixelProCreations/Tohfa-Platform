@@ -148,6 +148,8 @@ export const InvoiceType = {
   PURCHASE_FARMER: 'PURCHASE_FARMER',
   PAYOUT: 'PAYOUT',
   SUBSCRIPTION: 'SUBSCRIPTION',
+  /** BR-252: credits an earlier sale invoice (migrations 0220/0221). Amounts are positive. */
+  CREDIT_NOTE: 'CREDIT_NOTE',
 } as const;
 export type InvoiceType = (typeof InvoiceType)[keyof typeof InvoiceType];
 

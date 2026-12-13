@@ -474,21 +474,27 @@ describe('Add certification form: API calls', () => {
     expect(created.certType).toBe('OTHER');
   });
 
-  it('BR-48b: getSystemConfig returns the server\'s certExpiryMaxPastDays (authoritative)', async () => {
+  it('BR-48b / BR-272: getSystemConfig returns server values including diaryVoiceNoteMaxSeconds', async () => {
     const urls: string[] = [];
     global.fetch = vi.fn(async (url: RequestInfo | URL) => {
       urls.push(String(url));
-      return jsonResponse({ certExpiryWarningDays: 45, certExpiryMaxPastDays: 30, certExpiryMaxFutureDays: 200 });
+      return jsonResponse({
+        certExpiryWarningDays: 45,
+        certExpiryMaxPastDays: 30,
+        certExpiryMaxFutureDays: 200,
+        diaryVoiceNoteMaxSeconds: 90,
+      });
     }) as typeof fetch;
     expect(await getSystemConfig()).toEqual({
       certExpiryWarningDays: 45,
       certExpiryMaxPastDays: 30,
       certExpiryMaxFutureDays: 200,
+      diaryVoiceNoteMaxSeconds: 90,
     });
     expect(urls[0]).toContain('/v1/config/farmer');
   });
 
-  it('BR-48b: getSystemConfig falls back to 30 / 365 / 730 when the endpoint fails, and per field when one is missing or malformed', async () => {
+  it('BR-48b: getSystemConfig falls back to 30 / 365 / 730 / 60 when the endpoint fails, and per field when one is missing or malformed', async () => {
     global.fetch = vi.fn(async () =>
       problemResponse({ type: 'about:blank', title: 'Boom', status: 500, code: 'INTERNAL' }, 500),
     ) as typeof fetch;
@@ -496,6 +502,7 @@ describe('Add certification form: API calls', () => {
       certExpiryWarningDays: 30,
       certExpiryMaxPastDays: 365,
       certExpiryMaxFutureDays: 730,
+      diaryVoiceNoteMaxSeconds: 60,
     });
 
     global.fetch = vi.fn(async () => jsonResponse({ certExpiryWarningDays: 14 })) as typeof fetch;
@@ -503,18 +510,25 @@ describe('Add certification form: API calls', () => {
       certExpiryWarningDays: 14,
       certExpiryMaxPastDays: 365,
       certExpiryMaxFutureDays: 730,
+      diaryVoiceNoteMaxSeconds: 60,
     });
 
     global.fetch = vi.fn(async () =>
-      jsonResponse({ certExpiryWarningDays: 14, certExpiryMaxPastDays: -1, certExpiryMaxFutureDays: 1.5 }),
+      jsonResponse({
+        certExpiryWarningDays: 14,
+        certExpiryMaxPastDays: -1,
+        certExpiryMaxFutureDays: 1.5,
+        diaryVoiceNoteMaxSeconds: 0,
+      }),
     ) as typeof fetch;
     expect(await getSystemConfig()).toEqual({
       certExpiryWarningDays: 14,
       certExpiryMaxPastDays: 365,
       certExpiryMaxFutureDays: 730,
+      diaryVoiceNoteMaxSeconds: 60,
     });
 
-    // 0 is a real setting, not "missing" -- for both windows.
+    // 0 is a real setting, not "missing" -- for both cert windows; voice limit falls back on missing.
     global.fetch = vi.fn(async () =>
       jsonResponse({ certExpiryWarningDays: 14, certExpiryMaxPastDays: 0, certExpiryMaxFutureDays: 0 }),
     ) as typeof fetch;
@@ -522,6 +536,7 @@ describe('Add certification form: API calls', () => {
       certExpiryWarningDays: 14,
       certExpiryMaxPastDays: 0,
       certExpiryMaxFutureDays: 0,
+      diaryVoiceNoteMaxSeconds: 60,
     });
   });
 });

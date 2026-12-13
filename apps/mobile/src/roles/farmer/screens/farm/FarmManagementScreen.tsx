@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import {
   Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -11,15 +12,16 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import { t, type TranslationKey } from '../../../../i18n/farmer';
+import { t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import { maxLength, required, useFieldValidation, type FieldRules } from '../../utils/validation';
-import { getFarmWeather, type FarmWeather } from '../../api/weather';
 import { listAllActiveFarmCrops } from '../../api/crops';
-import { listProductionLogs } from '../../api/livestock';
+import { listDiaryEntries } from '../../api/farmDiary';
+import { listAnimals, listProductionLogs } from '../../api/livestock';
 import { getFarms } from '../../api/farms';
 import { evalCertificateWarning, FALLBACK_CERT_EXPIRY_WARNING_DAYS, getMyCertifications } from '../../api/farmer';
 import { listMyFarmAttendanceForDate, listMyWorkers } from '../../api/workforce';
+import { computeFarmAttentionModules, isWithdrawalActiveOn, type AttentionModuleId } from './farmManagementAttention';
 
 /** Quick-diary note: required; 2000 is the diary `notes` limit in docs/openapi.yaml. */
 const DIARY_NOTE_MAX_LENGTH = 2000;
@@ -69,25 +71,6 @@ function PlusIcon({ size = 14, color = P.white }: { size?: number; color?: strin
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
       <Line x1="12" y1="5" x2="12" y2="19" stroke={color} strokeWidth="2.5" strokeLinecap="round" />
       <Line x1="5" y1="12" x2="19" y2="12" stroke={color} strokeWidth="2.5" strokeLinecap="round" />
-    </Svg>
-  );
-}
-
-function CloudWeatherIcon({ size = 22, color = P.sky600 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
-function SnowflakeIcon({ size = 12, color = P.deepPurple800 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Line x1="12" y1="2" x2="12" y2="22" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <Line x1="2" y1="12" x2="22" y2="12" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <Line x1="4.93" y1="4.93" x2="19.07" y2="19.07" stroke={color} strokeWidth="2" strokeLinecap="round" />
-      <Line x1="19.07" y1="4.93" x2="4.93" y2="19.07" stroke={color} strokeWidth="2" strokeLinecap="round" />
     </Svg>
   );
 }
@@ -151,15 +134,6 @@ function PawPrintIcon({ size = 20, color = P.twOrange600 }: { size?: number; col
   );
 }
 
-function GraduationCapIcon({ size = 22, color = P.sky600 }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Path d="M22 10v6M2 10l10-5 10 5-10 5z" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-      <Path d="M6 12v5c0 2 3 4 6 4s6-2 6-4v-5" stroke={color} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-    </Svg>
-  );
-}
-
 function DropWaterIcon({ size = 22, color = P.teal400, fill }: { size?: number; color?: string; fill?: string }) {
   return (
     <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
@@ -178,20 +152,11 @@ function DropWaterIcon({ size = 22, color = P.teal400, fill }: { size?: number; 
 // ─────────────────────────────────────────────
 // Real-data helpers for the module cards below
 //
-// These 3 cards (Weather, Crop Management, Dairy & Produce) used to show
-// fixed strings ("28°C, Rain expected today", "3 active crops", "18.5 L
-// milk · 24 eggs") regardless of the signed-in farmer's actual data. Each
-// card below now calls its own real endpoint on mount, independently of the
-// other two (same "a failing widget never blanks the others" shape
-// DashboardScreen's own widgets use) -- a slow/failed call degrades only its
-// own card to a dash, never fakes a number.
+// Crop Management and Dairy & Produce call their own real endpoints on mount,
+// independently of each other (same "a failing widget never blanks the others"
+// shape DashboardScreen's own widgets use) -- a slow/failed call degrades only
+// its own card to a dash, never fakes a number.
 // ─────────────────────────────────────────────
-
-/** Matches every `WeatherCondition` value 1:1 (see api/weather.ts) -- same
- *  labels WeatherScreen's own (unexported) conditionToLabel renders. */
-function weatherConditionLabel(condition: FarmWeather['current']['condition']): string {
-  return t(`farmer.weather.condition.${condition}` as TranslationKey);
-}
 
 /** Whole days from today (local) to an ISO date; null when the date is missing or unparsable. */
 function daysUntil(isoDate: string | null | undefined): number | null {
@@ -223,7 +188,6 @@ interface FarmManagementScreenProps {
   onBack?: () => void;
   onNavigateToAudits?: () => void;
   onNavigateToDiary?: () => void;
-  onNavigateToWeather?: () => void;
   onNavigateToCalendar?: () => void;
   onNavigateToActiveCrops?: () => void;
   onNavigateToCropManagement?: () => void;
@@ -231,7 +195,6 @@ interface FarmManagementScreenProps {
   onNavigateToWorkforce?: () => void;
   onNavigateToLivestock?: () => void;
   onNavigateToDairyProduce?: () => void;
-  onNavigateToLearningHub?: () => void;
   onNavigateToCertifications?: () => void;
   onNavigateToProduceCalendar?: () => void;
   onNavigateToSoilManagement?: (() => void) | undefined;
@@ -241,7 +204,6 @@ export function FarmManagementScreen({
   onBack,
   onNavigateToAudits,
   onNavigateToDiary,
-  onNavigateToWeather,
   onNavigateToCalendar,
   onNavigateToActiveCrops,
   onNavigateToCropManagement,
@@ -249,35 +211,17 @@ export function FarmManagementScreen({
   onNavigateToWorkforce,
   onNavigateToLivestock,
   onNavigateToDairyProduce,
-  onNavigateToLearningHub,
   onNavigateToCertifications,
   onNavigateToProduceCalendar,
 }: FarmManagementScreenProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [isDiaryModalOpen, setIsDiaryModalOpen] = useState(false);
+  const [isAttentionModalOpen, setIsAttentionModalOpen] = useState(false);
   const [diaryNote, setDiaryNote] = useState('');
   const diaryValidation = useFieldValidation<DiaryNoteField>({
     values: { note: diaryNote },
     rules: DIARY_NOTE_RULES,
   });
-
-  // Weather -- own silent load, same shape as DashboardScreen's weather
-  // widget: a failed or slow call just leaves this card showing '—'.
-  const [weather, setWeather] = useState<FarmWeather | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      try {
-        const data = await getFarmWeather();
-        if (!cancelled) setWeather(data);
-      } catch {
-        if (!cancelled) setWeather(null);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   // Crop Management -- real active (GROWING + PLANNED) crop count across
   // every plot, the same ACTIVE_FARM_CROP_STATUSES definition the Dashboard's
@@ -313,20 +257,73 @@ export function FarmManagementScreen({
   }, []);
 
   // Certificates -- how many of the farmer's own certificates are still valid
-  // (not expired; one expiring soon still counts), by the same server-computed
+  // (not expired; one expiring soon still counts), plus how many need
+  // attention (expired or expiring soon), using the same server-computed
   // daysToExpiry the Certifications screen uses. null = loading/failed ('—').
   const [validCertCount, setValidCertCount] = useState<number | null>(null);
+  const [certAlertCount, setCertAlertCount] = useState<number | null>(null);
   useEffect(() => {
     const controller = new AbortController();
     void (async () => {
       try {
         const res = await getMyCertifications(undefined, 100, controller.signal);
-        const valid = res.items.filter(
-          (cert) => !evalCertificateWarning(cert.daysToExpiry, FALLBACK_CERT_EXPIRY_WARNING_DAYS).isExpired,
-        ).length;
-        if (!controller.signal.aborted) setValidCertCount(valid);
+        let valid = 0;
+        let warnings = 0;
+        for (const cert of res.items) {
+          const status = evalCertificateWarning(cert.daysToExpiry, FALLBACK_CERT_EXPIRY_WARNING_DAYS);
+          if (!status.isExpired) valid += 1;
+          if (status.isWarning) warnings += 1;
+        }
+        if (!controller.signal.aborted) {
+          setValidCertCount(valid);
+          setCertAlertCount(warnings);
+        }
       } catch {
-        if (!controller.signal.aborted) setValidCertCount(null);
+        if (!controller.signal.aborted) {
+          setValidCertCount(null);
+          setCertAlertCount(null);
+        }
+      }
+    })();
+    return () => controller.abort();
+  }, []);
+
+  // Farm Diary -- today's logged entry count from the same diary endpoint
+  // FarmDiaryScreen uses. null = still loading/failed ('—').
+  const [todayDiaryCount, setTodayDiaryCount] = useState<number | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await listDiaryEntries({ date: todayIsoDate(), limit: 100 }, controller.signal);
+        if (!controller.signal.aborted) setTodayDiaryCount(res.items.length);
+      } catch {
+        if (!controller.signal.aborted) setTodayDiaryCount(null);
+      }
+    })();
+    return () => controller.abort();
+  }, []);
+
+  // Livestock -- active animal count and active withdrawal alerts, matching
+  // LivestockScreen's own isWithdrawalActive convention. null = loading/failed.
+  const [livestockSummary, setLivestockSummary] = useState<{
+    activeCount: number;
+    withdrawalAlertCount: number;
+  } | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const res = await listAnimals({ limit: 100 }, controller.signal);
+        const today = todayIsoDate();
+        const withdrawalAlertCount = res.items.filter((animal) =>
+          isWithdrawalActiveOn(animal.withdrawalUntil, today),
+        ).length;
+        if (!controller.signal.aborted) {
+          setLivestockSummary({ activeCount: res.items.length, withdrawalAlertCount });
+        }
+      } catch {
+        if (!controller.signal.aborted) setLivestockSummary(null);
       }
     })();
     return () => controller.abort();
@@ -409,11 +406,78 @@ export function FarmManagementScreen({
     }
   };
 
-  const handleLearningHub = () => {
-    if (onNavigateToLearningHub) {
-      onNavigateToLearningHub();
-    } else {
-      appAlert(t('farmer.farmManagement.learningHub.alertTitle'), t('farmer.farmManagement.learningHub.alertBody'));
+  const openModuleById = (id: AttentionModuleId) => {
+    switch (id) {
+      case 'diary':
+        if (onNavigateToDiary) onNavigateToDiary();
+        else setIsDiaryModalOpen(true);
+        return;
+      case 'workforce':
+        (onNavigateToAttendance ?? onNavigateToWorkforce)?.();
+        return;
+      case 'livestock':
+        handleLivestockReview();
+        return;
+      case 'certifications':
+        (onNavigateToCertifications ?? onNavigateToAudits)?.();
+        return;
+    }
+  };
+
+  const rawAttentionModules = computeFarmAttentionModules({
+    todayDiaryCount,
+    workforceToday,
+    livestockSummary,
+    certAlertCount,
+  });
+
+  const attentionItems = rawAttentionModules.map((item) => {
+    switch (item.id) {
+      case 'diary':
+        return {
+          ...item,
+          title: t('farmer.farmManagement.module.diary.title'),
+          reason: t('farmer.farmManagement.attention.reason.diary'),
+          onPress: () => openModuleById('diary'),
+        };
+      case 'workforce':
+        return {
+          ...item,
+          title: t('farmer.farmManagement.module.workforce.title'),
+          reason:
+            item.pendingCount === 1
+              ? t('farmer.farmManagement.attention.reason.workforceOne')
+              : t('farmer.farmManagement.attention.reason.workforceMany', { count: item.pendingCount }),
+          onPress: () => openModuleById('workforce'),
+        };
+      case 'livestock':
+        return {
+          ...item,
+          title: t('farmer.farmManagement.module.livestock.title'),
+          reason:
+            item.pendingCount === 1
+              ? t('farmer.farmManagement.attention.reason.livestockOne')
+              : t('farmer.farmManagement.attention.reason.livestockMany', { count: item.pendingCount }),
+          onPress: () => openModuleById('livestock'),
+        };
+      case 'certifications':
+        return {
+          ...item,
+          title: t('farmer.farmManagement.certifications.title'),
+          reason:
+            item.pendingCount === 1
+              ? t('farmer.farmManagement.attention.reason.certificationsOne')
+              : t('farmer.farmManagement.attention.reason.certificationsMany', { count: item.pendingCount }),
+          onPress: () => openModuleById('certifications'),
+        };
+    }
+  });
+
+  const handleAttentionBannerPress = () => {
+    if (attentionItems.length === 1) {
+      attentionItems[0]!.onPress();
+    } else if (attentionItems.length > 1) {
+      setIsAttentionModalOpen(true);
     }
   };
 
@@ -480,19 +544,29 @@ export function FarmManagementScreen({
 
       <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         {/* ── Attention Banner ── */}
-        <TouchableOpacity
-          style={styles.attentionBanner}
-          activeOpacity={0.85}
-          onPress={() => (onNavigateToDiary ? onNavigateToDiary() : setIsDiaryModalOpen(true))}
-          accessibilityRole="button"
-        >
-          <ExclamationCircleIcon size={24} />
-          <View style={styles.attentionContent}>
-            <Text style={styles.attentionTitle}>{t('farmer.farmManagement.attention.title', { count: 3 })}</Text>
-            <Text style={styles.attentionSubtitle}>{t('farmer.farmManagement.attention.subtitle')}</Text>
-          </View>
-          <ChevronRightIcon size={18} color={P.twAmber800} />
-        </TouchableOpacity>
+        {attentionItems.length > 0 && (
+          <Pressable
+            style={({ pressed }) => [styles.attentionBanner, pressed && styles.attentionBannerPressed]}
+            onPress={handleAttentionBannerPress}
+            accessibilityRole="button"
+            testID="farmManagement.attentionBanner"
+          >
+            <ExclamationCircleIcon size={24} />
+            <View style={styles.attentionContent}>
+              <Text style={styles.attentionTitle}>
+                {attentionItems.length === 1
+                  ? t('farmer.farmManagement.attention.titleOne')
+                  : t('farmer.farmManagement.attention.title', { count: attentionItems.length })}
+              </Text>
+              <Text style={styles.attentionSubtitle}>
+                {attentionItems.length === 1
+                  ? t('farmer.farmManagement.attention.subtitle')
+                  : t('farmer.farmManagement.attention.subtitleMultiple')}
+              </Text>
+            </View>
+            <ChevronRightIcon size={18} color={P.twAmber800} />
+          </Pressable>
+        )}
 
         {/* ── Grid of Modules (2 Columns) ── */}
         <View style={styles.modulesGrid}>
@@ -511,7 +585,15 @@ export function FarmManagementScreen({
 
             <View style={styles.moduleTextSection}>
               <Text style={styles.moduleTitle}>{t('farmer.farmManagement.module.diary.title')}</Text>
-              <Text style={styles.moduleDesc}>{t('farmer.farmManagement.module.diary.desc')}</Text>
+              <Text style={styles.moduleDesc}>
+                {todayDiaryCount === null
+                  ? '—'
+                  : todayDiaryCount === 0
+                    ? t('farmer.farmManagement.module.diary.desc')
+                    : todayDiaryCount === 1
+                      ? t('farmer.farmManagement.module.diary.loggedOne')
+                      : t('farmer.farmManagement.module.diary.loggedMany', { count: todayDiaryCount })}
+              </Text>
             </View>
 
             <TouchableOpacity
@@ -525,46 +607,36 @@ export function FarmManagementScreen({
             </TouchableOpacity>
           </TouchableOpacity>
 
-          {/* 2. Weather */}
+          {/* 2. Dairy & Produce */}
           <TouchableOpacity
             style={styles.moduleCard}
-            activeOpacity={0.88}
-            onPress={onNavigateToWeather}
+            activeOpacity={0.85}
+            onPress={onNavigateToDairyProduce}
             accessibilityRole="button"
-            accessibilityLabel={t('farmer.weather.title')}
+            accessibilityLabel={t('farmer.farmManagement.module.dairyProduce.title')}
           >
             <View style={styles.moduleCardTop}>
-              <View style={[styles.iconBadge, { backgroundColor: P.sky100 }]}>
-                <CloudWeatherIcon size={22} color={P.sky600} />
+              <View style={[styles.iconBadge, { backgroundColor: P.mintTintBg }]}>
+                <DropWaterIcon size={20} color={P.teal400} fill={P.teal400} />
               </View>
             </View>
 
             <View style={styles.moduleTextSection}>
-              <Text style={styles.moduleTitle}>{t('farmer.weather.title')}</Text>
+              <Text style={styles.moduleTitle}>{t('farmer.farmManagement.module.dairyProduce.title')}</Text>
               <Text style={styles.moduleDesc}>
-                {weather
-                  ? t('farmer.farmManagement.module.weather.desc', {
-                      temp: Math.round(weather.current.temperatureC),
-                      condition: weatherConditionLabel(weather.current.condition),
+                {todaysProduce
+                  ? t('farmer.farmManagement.module.dairyProduce.desc', {
+                      liters: formatQuantity(todaysProduce.milkLiters),
+                      eggs: todaysProduce.eggs,
                     })
                   : '—'}
               </Text>
             </View>
 
-            {/* Only a real active alert -- never a fixed "frost tonight" guess. */}
-            {weather?.alerts?.[0] ? (
-              <TouchableOpacity
-                style={styles.weatherRiskPill}
-                activeOpacity={0.85}
-                onPress={onNavigateToWeather}
-                accessibilityRole="button"
-              >
-                {weather.alerts[0].type === 'FROST' ? (
-                  <SnowflakeIcon size={12} color={P.deepPurple800} />
-                ) : null}
-                <Text style={styles.weatherRiskText}>{weather.alerts[0].title}</Text>
-              </TouchableOpacity>
-            ) : null}
+            <View style={styles.dairyLinkRow}>
+              <Text style={styles.dairyLinkText}>{t('farmer.common.manage')}</Text>
+              <ChevronRightIcon size={14} color={P.teal400} />
+            </View>
           </TouchableOpacity>
 
           {/* 3. Produce Calendar */}
@@ -689,60 +761,112 @@ export function FarmManagementScreen({
 
             <View style={styles.moduleTextSection}>
               <Text style={styles.moduleTitle}>{t('farmer.farmManagement.module.livestock.title')}</Text>
-              <Text style={styles.moduleDesc}>{t('farmer.farmManagement.module.livestock.desc', { count: 2 })}</Text>
+              <Text style={styles.moduleDesc}>
+                {livestockSummary === null
+                  ? '—'
+                  : livestockSummary.withdrawalAlertCount > 0
+                    ? livestockSummary.withdrawalAlertCount === 1
+                      ? t('farmer.farmManagement.module.livestock.alertOne')
+                      : t('farmer.farmManagement.module.livestock.alertMany', {
+                          count: livestockSummary.withdrawalAlertCount,
+                        })
+                    : livestockSummary.activeCount === 0
+                      ? t('farmer.farmManagement.module.livestock.none')
+                      : livestockSummary.activeCount === 1
+                        ? t('farmer.farmManagement.module.livestock.allClearOne')
+                        : t('farmer.farmManagement.module.livestock.allClearMany', {
+                            count: livestockSummary.activeCount,
+                          })}
+              </Text>
             </View>
 
-            <View style={styles.reviewNeededRow}>
-              <Text style={styles.reviewNeededText}>{t('farmer.farmManagement.module.livestock.reviewNeeded')}</Text>
-              <ChevronRightIcon size={14} color={P.twOrange600} />
-            </View>
+            {livestockSummary !== null && livestockSummary.withdrawalAlertCount > 0 ? (
+              <View style={styles.reviewNeededRow}>
+                <Text style={styles.reviewNeededText}>{t('farmer.farmManagement.module.livestock.reviewNeeded')}</Text>
+                <ChevronRightIcon size={14} color={P.twOrange600} />
+              </View>
+            ) : (
+              <View style={styles.reviewNeededRow}>
+                <Text style={styles.statusRowGreenText}>{t('farmer.farmManagement.module.livestock.view')}</Text>
+                <ChevronRightIcon size={14} color={P.twGreen700} />
+              </View>
+            )}
           </TouchableOpacity>
         </View>
-
-        {/* ── Dairy & Produce Card ── */}
-        <TouchableOpacity
-          style={styles.dairyProduceCard}
-          activeOpacity={0.85}
-          onPress={onNavigateToDairyProduce}
-          accessibilityRole="button"
-          accessibilityLabel={t('farmer.farmManagement.module.dairyProduce.title')}
-        >
-          <View style={styles.dairyProduceIconBox}>
-            <DropWaterIcon size={22} color={P.teal400} fill={P.teal400} />
-          </View>
-          <View style={styles.dairyProduceTextCol}>
-            <Text style={styles.dairyProduceTitle}>{t('farmer.farmManagement.module.dairyProduce.title')}</Text>
-            <Text style={styles.dairyProduceSubtitle}>
-              {todaysProduce
-                ? t('farmer.farmManagement.module.dairyProduce.desc', {
-                    liters: formatQuantity(todaysProduce.milkLiters),
-                    eggs: todaysProduce.eggs,
-                  })
-                : '—'}
-            </Text>
-          </View>
-          <ChevronRightIcon size={18} color={P.twGray400} />
-        </TouchableOpacity>
-
-        {/* ── Learning Hub Card ── */}
-        <TouchableOpacity
-          style={styles.learningHubCard}
-          activeOpacity={0.85}
-          onPress={handleLearningHub}
-          accessibilityRole="button"
-        >
-          <View style={styles.learningHubIconBox}>
-            <GraduationCapIcon size={22} color={P.sky600} />
-          </View>
-          <View style={styles.learningHubTextCol}>
-            <View style={styles.learningHubTitleRow}>
-              <Text style={styles.learningHubTitle}>{t('farmer.farmManagement.learningHub.title')}</Text>
-            </View>
-            <Text style={styles.learningHubSubtitle}>{t('farmer.farmManagement.learningHub.subtitle', { count: 3 })}</Text>
-          </View>
-          <ChevronRightIcon size={18} color={P.twGray400} />
-        </TouchableOpacity>
       </ScrollView>
+
+      {/* ── Attention Modules Sheet ── */}
+      <Modal
+        statusBarTranslucent
+        navigationBarTranslucent
+        onRequestClose={() => setIsAttentionModalOpen(false)}
+        visible={isAttentionModalOpen}
+        transparent
+        animationType="slide"
+      >
+        <View style={[styles.modalOverlay, { paddingBottom: insets.bottom }]}>
+          <Pressable
+            style={StyleSheet.absoluteFill}
+            onPress={() => setIsAttentionModalOpen(false)}
+            accessibilityLabel={t('farmer.common.close')}
+          />
+          <View style={styles.modalCard} testID="farmManagement.attentionModal">
+            <View style={styles.modalHeader}>
+              <View style={styles.modalTitleCol}>
+                <Text style={styles.modalTitle}>{t('farmer.farmManagement.attention.modalTitle')}</Text>
+                <Text style={styles.modalSub}>{t('farmer.farmManagement.attention.modalSubtitle')}</Text>
+              </View>
+              <TouchableOpacity
+                style={styles.modalCloseBtn}
+                onPress={() => setIsAttentionModalOpen(false)}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.common.close')}
+              >
+                <Text style={styles.modalCloseBtnText}>✕</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.attentionList}>
+              {attentionItems.map((item) => (
+                <TouchableOpacity
+                  key={item.id}
+                  style={styles.attentionListRow}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  testID={`farmManagement.attentionItem.${item.id}`}
+                  onPress={() => {
+                    setIsAttentionModalOpen(false);
+                    item.onPress();
+                  }}
+                >
+                  <ExclamationCircleIcon size={22} />
+                  <View style={styles.attentionContent}>
+                    <Text style={styles.attentionRowTitle}>{item.title}</Text>
+                    <Text style={styles.attentionRowReason}>{item.reason}</Text>
+                  </View>
+                  <ChevronRightIcon size={16} color={P.twGray500} />
+                </TouchableOpacity>
+              ))}
+            </View>
+
+            {attentionItems.length > 0 && (
+              <TouchableOpacity
+                style={styles.attentionJumpBtn}
+                activeOpacity={0.85}
+                accessibilityRole="button"
+                testID="farmManagement.attentionJumpFirst"
+                onPress={() => {
+                  const first = attentionItems[0];
+                  setIsAttentionModalOpen(false);
+                  first?.onPress();
+                }}
+              >
+                <Text style={styles.saveBtnText}>{t('farmer.farmManagement.attention.jumpToFirst')}</Text>
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+      </Modal>
 
       {/* ── Modal for Farm Diary Entry ── */}
       <Modal statusBarTranslucent navigationBarTranslucent onRequestClose={() => setIsDiaryModalOpen(false)} visible={isDiaryModalOpen} transparent animationType="slide">
@@ -893,6 +1017,9 @@ const styles = StyleSheet.create({
     gap: 12,
     marginBottom: 16,
   },
+  attentionBannerPressed: {
+    opacity: 0.82,
+  },
   attentionContent: {
     flex: 1,
   },
@@ -977,19 +1104,16 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: P.white,
   },
-  weatherRiskPill: {
+  dairyLinkRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 5,
-    backgroundColor: P.violetTint2,
-    borderRadius: 10,
-    paddingVertical: 6,
-    paddingHorizontal: 8,
+    gap: 4,
+    paddingVertical: 4,
   },
-  weatherRiskText: {
-    fontSize: typography.caption,
+  dairyLinkText: {
+    fontSize: typography.body,
     fontWeight: '700',
-    color: P.deepPurple800,
+    color: P.teal400,
   },
   producePill: {
     flexDirection: 'row',
@@ -1043,95 +1167,6 @@ const styles = StyleSheet.create({
     color: P.twOrange600,
   },
 
-  /* Dairy & Produce Card */
-  dairyProduceCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: P.white,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: P.twGray200,
-    padding: 16,
-    gap: 12,
-    marginTop: 14,
-    shadowColor: P.black,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  dairyProduceIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: P.mintTintBg,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  dairyProduceTextCol: {
-    flex: 1,
-  },
-  dairyProduceTitle: {
-    fontSize: typography.bodyLarge,
-    fontWeight: '700',
-    color: P.twGray900,
-  },
-  dairyProduceSubtitle: {
-    fontSize: typography.bodySmall,
-    color: P.twGray500,
-    marginTop: 2,
-  },
-
-  /* Learning Hub Card */
-  learningHubCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: P.white,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: P.twGray200,
-    padding: 16,
-    gap: 12,
-    marginTop: 10,
-    shadowColor: P.black,
-    shadowOffset: { width: 0, height: 1 },
-    shadowOpacity: 0.04,
-    shadowRadius: 4,
-    elevation: 1,
-  },
-  learningHubIconBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
-    backgroundColor: P.sky100,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  learningHubTextCol: {
-    flex: 1,
-  },
-  learningHubTitleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  learningHubTitle: {
-    fontSize: typography.bodyLarge,
-    fontWeight: '700',
-    color: P.twGray900,
-  },
-  learningHubDot: {
-    width: 7,
-    height: 7,
-    borderRadius: 3.5,
-    backgroundColor: P.twBlue500,
-  },
-  learningHubSubtitle: {
-    fontSize: typography.bodySmall,
-    color: P.twGray500,
-    marginTop: 2,
-  },
-
   /* Modal */
   modalOverlay: {
     flex: 1,
@@ -1160,10 +1195,44 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: P.twGray900,
   },
+  modalTitleCol: {
+    flex: 1,
+    paddingRight: 12,
+  },
   modalSub: {
     fontSize: typography.bodySmall,
     color: P.twGray500,
     marginTop: 2,
+  },
+  attentionList: {
+    gap: 10,
+    marginBottom: 16,
+  },
+  attentionListRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: P.twAmber50,
+    borderWidth: 1,
+    borderColor: P.twAmber200,
+    borderRadius: 14,
+    padding: 12,
+    gap: 12,
+  },
+  attentionRowTitle: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: P.twGray900,
+  },
+  attentionRowReason: {
+    fontSize: typography.bodySmall,
+    color: P.twAmber800,
+    marginTop: 2,
+  },
+  attentionJumpBtn: {
+    paddingVertical: 14,
+    borderRadius: 12,
+    backgroundColor: P.twGreen700,
+    alignItems: 'center',
   },
   modalCloseBtn: {
     width: 32,

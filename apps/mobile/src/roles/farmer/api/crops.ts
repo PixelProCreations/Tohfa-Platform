@@ -73,8 +73,9 @@ export interface ListFarmCropsQuery {
 
 /**
  * A farm_crops row plus the crop_master fields the mobile crop screens render
- * for display (cropName/cropNameTa/cropIconKey) — never crop_master's
- * hsnCode or its internal categoryId (allow-list, same doctrine as BR-16).
+ * for display (cropName/cropNameTa/cropIconKey/cropImageUrl) — never
+ * crop_master's hsnCode or its internal categoryId (allow-list, same doctrine
+ * as BR-16).
  */
 export interface FarmCropResponse {
   id: string;
@@ -83,6 +84,20 @@ export interface FarmCropResponse {
   cropName: string;
   cropNameTa: string | null;
   cropIconKey: string | null;
+  /**
+   * BR-263: the crop type's picture, a 15-minute signed URL, or null when it has
+   * none. Optional so an older server (or a fixture) without it reads as "no
+   * picture". It can expire on an open screen: render it through CropThumb,
+   * which falls back to the screen's icon when it fails to load.
+   */
+  cropImageUrl?: string | null;
+  /**
+   * BR-263 item 10: the crop type's category (`categories.slug` / `.name`, e.g.
+   * `vegetables` / `Vegetables`). Optional so an older server (or a fixture)
+   * without it reads as "no category". Label it with cropCategoryLabel().
+   */
+  categorySlug?: string | null;
+  categoryName?: string | null;
   status: FarmCropStatus;
   plantedOn: string | null;
   expectedHarvestOn: string | null;
@@ -118,6 +133,22 @@ export interface CropMasterResponse {
   shelfLifeDays: number | null;
   iconKey: string | null;
   isActive: boolean;
+  /** BR-263: the crop type's picture (15-minute signed URL), or null. Optional as for FarmCropResponse. */
+  imageUrl?: string | null;
+  /** BR-263 item 10: the crop type's category. Optional as for FarmCropResponse. */
+  categorySlug?: string | null;
+  categoryName?: string | null;
+  /**
+   * BR-290: days to harvest as the admin typed it (free text, e.g. "70 days" or
+   * "90 - 120 days"). Read it with parseDurationDays (screens/dashboard/
+   * tohfaCalendarLogic.ts), never with parseInt. Optional: older fixtures omit it.
+   */
+  durationDays?: string | null;
+  /**
+   * BR-290 item 1: the crop is a perennial (tree) crop, so its seasonMonths are
+   * its harvest season. Optional until the server ships it; missing reads as false.
+   */
+  isPerennial?: boolean;
 }
 
 /**
@@ -272,6 +303,38 @@ export async function listAllActiveFarmCrops(signal?: AbortSignal): Promise<Acti
   const items: PlotFarmCrop[] = [];
   let complete = true;
   for (const result of perQuery) {
+    if (!result.complete) complete = false;
+    for (const crop of result.items) {
+      if (seen.has(crop.id)) continue;
+      seen.add(crop.id);
+      items.push({ plot: result.plot, crop });
+    }
+  }
+  return { plots, items, complete };
+}
+
+/** Same envelope as the active list: every plot, each harvested crop once. */
+export type HarvestedFarmCropsResult = ActiveFarmCropsResult;
+
+/**
+ * The farmer's HARVESTED crops across the whole farm, for the Harvested Crops
+ * screen. Like listAllActiveFarmCrops it asks each plot with a status filter
+ * (here only `HARVESTED`, so PLANNED/GROWING/FAILED never come back) and walks
+ * each cursor to the end.
+ */
+export async function listAllHarvestedFarmCrops(signal?: AbortSignal): Promise<HarvestedFarmCropsResult> {
+  const plots = await listDiaryPlots(signal);
+  const perPlot = await Promise.all(
+    plots.map(async (plot) => ({
+      plot,
+      ...(await listAllFarmCropsWithStatus(plot.id, 'HARVESTED', signal)),
+    })),
+  );
+
+  const seen = new Set<string>();
+  const items: PlotFarmCrop[] = [];
+  let complete = true;
+  for (const result of perPlot) {
     if (!result.complete) complete = false;
     for (const crop of result.items) {
       if (seen.has(crop.id)) continue;
@@ -518,6 +581,8 @@ export interface CropMilestoneResponse {
   templateId: string | null;
   stageCode: string;
   stageName: string;
+  /** The Tamil stage name, when the crop's template has one (BR-264). Optional: an older server omits it. */
+  stageNameTa?: string | null | undefined;
   sequenceOrder: number;
   status: MilestoneStatus;
   targetDate: string | null;
@@ -532,6 +597,20 @@ export interface CropMilestonesListResponse {
   totalCount: number;
   completedCount: number;
   progressPct: number;
+  /**
+   * The crop's status at read time (BR-254). Optional: a server older than
+   * BR-254 omits it, and callers must then fall back to what they knew.
+   */
+  cropStatus?: FarmCropStatus | undefined;
+}
+
+/**
+ * PATCH .../milestones/:id response: the milestone plus the crop's status AFTER
+ * the change (BR-254: ticking the first milestone starts a PLANNED crop, the
+ * last one harvests a GROWING crop, reverting undoes either). Optional, as above.
+ */
+export interface UpdateCropMilestoneResponse extends CropMilestoneResponse {
+  cropStatus?: FarmCropStatus | undefined;
 }
 
 export interface UpdateCropMilestoneRequest {
@@ -546,6 +625,8 @@ export interface CropMilestoneTemplateResponse {
   cropMasterId: string | null;
   stageCode: string;
   stageName: string;
+  /** The Tamil stage name (BR-264), when the template has one. Optional: an older server omits it. */
+  stageNameTa?: string | null;
   description: string | null;
   sequenceOrder: number;
   expectedDaysAfterPlanting: number | null;
@@ -567,15 +648,17 @@ export async function listCropMilestones(
 }
 
 /**
- * PATCH /farmers/me/crops/:farmCropId/milestones/:id (BR-57c)
+ * PATCH /farmers/me/crops/:farmCropId/milestones/:id (BR-57c, BR-254)
  * Marks a milestone as COMPLETED or SKIPPED, recording completion date and notes.
+ * May move the crop's status (BR-254); a 409 CROP_PLOT_ALREADY_GROWING means the
+ * crop could not start because its plot already has a GROWING crop.
  */
 export async function updateCropMilestone(
   farmCropId: string,
   milestoneId: string,
   body: UpdateCropMilestoneRequest,
-): Promise<CropMilestoneResponse> {
-  return api.patch<CropMilestoneResponse>(
+): Promise<UpdateCropMilestoneResponse> {
+  return api.patch<UpdateCropMilestoneResponse>(
     `/farmers/me/crops/${farmCropId}/milestones/${milestoneId}`,
     body,
   );

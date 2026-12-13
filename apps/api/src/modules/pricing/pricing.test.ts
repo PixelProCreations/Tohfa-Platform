@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import request from 'supertest';
 import { createApp } from '../../app.js';
 import { signAccessToken, type RoleAssignment } from '../../auth/jwt.js';
@@ -9,6 +9,7 @@ import { createInMemoryIdempotencyStore } from '../../test/idempotencyStore.js';
 import {
   compareMoney,
   createPricingService,
+  getTodayKolkata,
   parseMoneyToPaise,
 } from './pricing.service.js';
 import { pricingRepo, type FairPriceRow, type PricingRepo, type RetailPriceRow } from './pricing.repo.js';
@@ -129,6 +130,35 @@ function mockPricingRepo(initialFairPrices: FairPriceRow[] = [], initialRetailPr
       };
       retailPrices.push(row);
       return row;
+    },
+
+    async getBulkConfig() {
+      return { roundingPaise: 100, maxIncreasePct: 100, maxDecreasePct: 50 };
+    },
+
+    async previewBulkCandidates() {
+      return [];
+    },
+
+    async inspectBulkApplyTargets(_db, cropIds) {
+      const cropsById = new Map(
+        cropIds.map((id) => [id, { id, is_active: true, deleted_at: null, supported_grades: ['GRADE_1', 'GRADE_2', 'GRADE_3'] }]),
+      );
+      const fairPricesByCropGrade = new Map();
+      for (const fp of fairPrices) {
+        const k = `${fp.crop_id}:${fp.grade}`;
+        const list = fairPricesByCropGrade.get(k) ?? [];
+        list.push({
+          id: fp.id,
+          crop_id: fp.crop_id,
+          grade: fp.grade,
+          ceiling_price: fp.ceiling_price,
+          effective_from: fp.effective_from,
+          effective_to: fp.effective_to,
+        });
+        fairPricesByCropGrade.set(k, list);
+      }
+      return { cropsById, fairPricesByCropGrade };
     },
   };
 }
@@ -263,7 +293,8 @@ describe('Pricing Module Unit & Business Rules', () => {
     for (const ceilingPrice of ['52.005', '0.004', '0.00', '-1.00']) {
       await expect(
         service.bulkUpsertFairPrices(actor, {
-          items: [{ cropId, grade: 'GRADE_1', ceilingPrice, frequency: 'WEEKLY', effectiveFrom: '2026-08-20' }],
+          mode: 'MANUAL',
+          items: [{ cropId, grade: 'GRADE_1', ceilingPrice, frequency: 'WEEKLY', effectiveFrom: getTodayKolkata() }],
         }, crypto.randomUUID()),
       ).rejects.toSatisfy((err: unknown) => {
         const e = err as { code: string; status: number; meta: { errors: Array<{ index: number; field: string }> } };
@@ -318,6 +349,39 @@ describe('Pricing Module Unit & Business Rules', () => {
         });
 
       expect(res.status).toBe(403);
+    });
+
+    it('BR-08a: TOHFA_ADMIN receives 403 on POST /v1/fair-prices/bulk/preview and POST /v1/fair-prices/bulk', async () => {
+      const app = createApp();
+      const tohfaAdminToken = signAccessToken({
+        sub: IDS.userTohfaAdmin,
+        roles: [{ code: 'TOHFA_ADMIN' }],
+        farmerId: null,
+        customerId: null,
+      });
+
+      const previewRes = await request(app)
+        .post('/v1/fair-prices/bulk/preview')
+        .set('Authorization', `Bearer ${tohfaAdminToken}`)
+        .send({ effectiveFrom: '2031-09-01', mode: 'PERCENT', percentHundredths: 500 });
+      expect(previewRes.status).toBe(403);
+
+      const bulkRes = await request(app)
+        .post('/v1/fair-prices/bulk')
+        .set('Authorization', `Bearer ${tohfaAdminToken}`)
+        .set('Idempotency-Key', '11111111-1111-4111-8111-111111111112')
+        .send({
+          items: [
+            {
+              cropId,
+              grade: 'GRADE_1',
+              ceilingPrice: '52.00',
+              frequency: 'WEEKLY',
+              effectiveFrom: '2031-09-01',
+            },
+          ],
+        });
+      expect(bulkRes.status).toBe(403);
     });
 
     it('BR-08a: SUPER_ADMIN is permitted to set ceiling', async () => {
@@ -548,7 +612,7 @@ describe('Pricing Module Unit & Business Rules', () => {
         grade: 'GRADE_1',
         ceilingPrice: '80.00',
         frequency: 'WEEKLY',
-        effectiveFrom: '2026-08-20',
+        effectiveFrom: getTodayKolkata(),
       }, crypto.randomUUID())) as Record<string, unknown>;
 
       expect(res.affectedRetailPrices).toBeDefined();
@@ -564,6 +628,7 @@ describe('Pricing Module Unit & Business Rules', () => {
 
       await expect(
         service.bulkUpsertFairPrices(actor, {
+          mode: 'MANUAL',
           items: [
             {
               cropId,
@@ -588,6 +653,56 @@ describe('Pricing Module Unit & Business Rules', () => {
         }),
       );
     });
+
+    it('BR-282f: repo check constraint 23514 on createFairPrice / createRetailPrice becomes 409 CONFLICT, never 500', async () => {
+      const repo = {
+        ...mockPricingRepo(),
+        createFairPrice: vi.fn().mockRejectedValue(Object.assign(new Error('range chk'), { code: '23514' })),
+        findEffectiveFairPrice: vi.fn().mockResolvedValue({
+          id: 'fp-1',
+          crop_id: cropId,
+          crop_name: 'Carrot',
+          grade: 'GRADE_1',
+          ceiling_price: '120.00',
+          frequency: 'WEEKLY',
+          effective_from: '2031-09-01',
+          effective_to: null,
+          set_by: IDS.userSuperAdmin,
+          notes: null,
+          created_at: new Date(),
+        }),
+        createRetailPrice: vi.fn().mockRejectedValue(Object.assign(new Error('range chk'), { code: '23514' })),
+      };
+      const fakeTx = { query: vi.fn() } as unknown as Executor;
+      const service = createPricingService(repo, async (fn) => fn(fakeTx), createInMemoryIdempotencyStore());
+      const actor = anActor({ roles: [{ code: 'SUPER_ADMIN' }] });
+
+      await expect(
+        service.createFairPrice(
+          actor,
+          { cropId, grade: 'GRADE_1', ceilingPrice: '100.00', frequency: 'WEEKLY', effectiveFrom: '2031-09-01' },
+          crypto.randomUUID(),
+        ),
+      ).rejects.toThrow(
+        expect.objectContaining({
+          code: 'CONFLICT',
+          status: 409,
+        }),
+      );
+
+      await expect(
+        service.createRetailPrice(
+          actor,
+          { cropId, grade: 'GRADE_1', price: '100.00', gstInclusive: true, effectiveFrom: '2031-09-01' },
+          crypto.randomUUID(),
+        ),
+      ).rejects.toThrow(
+        expect.objectContaining({
+          code: 'CONFLICT',
+          status: 409,
+        }),
+      );
+    });
   });
 
   describe('BR-08 / BR-09: Idempotency Key Replay (P0-17)', () => {
@@ -603,7 +718,7 @@ describe('Pricing Module Unit & Business Rules', () => {
         grade: 'GRADE_1' as const,
         ceilingPrice: '50.00',
         frequency: 'WEEKLY' as const,
-        effectiveFrom: '2026-08-01',
+        effectiveFrom: getTodayKolkata(),
       };
 
       const first = await service.createFairPrice(actor, body, key);
@@ -624,13 +739,14 @@ describe('Pricing Module Unit & Business Rules', () => {
       const actor = anActor({ roles: [{ code: 'SUPER_ADMIN' }] });
       const key = '66666666-6666-4666-8666-666666666666';
       const body = {
+        mode: 'MANUAL' as const,
         items: [
           {
             cropId,
             grade: 'GRADE_1' as const,
             ceilingPrice: '50.00',
             frequency: 'WEEKLY' as const,
-            effectiveFrom: '2026-08-01',
+            effectiveFrom: getTodayKolkata(),
           },
         ],
       };
@@ -708,6 +824,7 @@ describe('Pricing Module Unit & Business Rules', () => {
 
       let _createdFairPriceId: string | null = null;
       try {
+        const firstDate = '2031-09-01';
         // 1. Create first ceiling
         const res1 = await request(app)
           .post('/v1/fair-prices')
@@ -718,7 +835,7 @@ describe('Pricing Module Unit & Business Rules', () => {
             grade: 'GRADE_1',
             ceilingPrice: '60.00',
             frequency: 'WEEKLY',
-            effectiveFrom: '2026-09-01',
+            effectiveFrom: firstDate,
           });
         // The crop is private and new, so the only acceptable outcome is 201. (This used to
         // accept 409 as well, and then silently skipped the constraint check below.)
@@ -731,7 +848,7 @@ describe('Pricing Module Unit & Business Rules', () => {
         await expect(
           pool.query(
             `INSERT INTO fair_prices (crop_id, grade, ceiling_price, effective_from, effective_to, set_by)
-             VALUES ($1, 'GRADE_1', 65.00, '2026-09-02', '2026-09-05', $2)`,
+             VALUES ($1, 'GRADE_1', 65.00, '2031-09-02', '2031-09-05', $2)`,
             [testCropId, testAdminId],
           ),
         ).rejects.toThrow(/fair_prices_no_overlap|conflicting key value violates exclusion constraint/i);

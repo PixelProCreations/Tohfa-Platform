@@ -122,6 +122,12 @@ export const BYTES_PER_MB = 1024 * 1024;
 export const BYTES_FALLBACK = BYTES_PER_MB;
 export const PRESET_WATER_SOURCES_SEPARATOR = ' · ';
 
+/**
+ * Shown where a value is missing (e.g. the farm has no water sources). Same
+ * honest-dash convention as SoilTestScreen's EMPTY_VALUE -- never a sample.
+ */
+export const EMPTY_VALUE = '—';
+
 /** Numeric example values shown as input placeholders (locale-neutral). */
 export const PLACEHOLDERS = {
   organicCarbon: '0.62',

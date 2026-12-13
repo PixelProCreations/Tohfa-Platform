@@ -16,24 +16,28 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useRetailPriceList } from '../../../api/pricingHooks';
+import { useCropMasterList } from '../../../api/produceHooks';
 import type { RetailPriceRowView } from '../../../api/pricingTypes';
 import { t } from '../../../i18n';
 import type { Can } from '../../../permissions/can';
 import { adminColors } from '../../../theme';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../../warehouse/shared/AsyncStates';
 import { queryViewState } from '../../warehouse/shared/queryViewState';
+import { CropGradeCard, type CropGradeCardAction } from '../ceiling/CropGradeCard';
 import { HorizontalSlidersIcon, SearchIcon } from './PricingIcons';
 import { PricingScreenFrame } from './PricingScreenFrame';
 import { RetailEditDrawer } from './RetailEditDrawer';
 import { RetailFilterSheet } from './RetailFilterSheet';
-import { RetailPriceCard } from './RetailPriceCard';
 import {
   ALL_GRADES,
+  canReadCropPictures,
   filterRetailRows,
+  groupRetailRowsByCrop,
   INITIAL_RETAIL_FILTERS,
-  retailCardView,
+  retailCropCardView,
   retailPricingAccess,
   toRetailListFilters,
+  type RetailCropGroup,
   type RetailFilterValues,
 } from './retailPricingLogic';
 import { frameStyles as styles } from './pricingFrameStyles';
@@ -44,7 +48,7 @@ export interface RetailPricingScreenProps {
   can?: Can | undefined;
   /** The caller's warehouse, for the query cache key only. */
   warehouseId?: string | undefined;
-  /** A card was tapped: open the markup breakdown for this live row. */
+  /** A card's Details (or, for a reader, the card itself): open the markup breakdown for the crop's row. */
   onSelectBreakdown?: ((row: RetailPriceRowView) => void) | undefined;
   /** Edit Retail Price action (when provided for Super Admin, opens full-screen editor). */
   onEditRetailPrice?: ((row: RetailPriceRowView) => void) | undefined;
@@ -68,6 +72,17 @@ export function RetailPricingScreen({
 
   const listFilters = useMemo(() => toRetailListFilters(filters), [filters]);
   const list = useRetailPriceList(warehouseId, listFilters, { enabled: access.canViewRetail });
+  // GET /retail-prices sends no crop picture; the crop master is its only source, and only
+  // admin.crop_taxonomy.manage may read it. Without it the card shows the crop's initial.
+  const canSeePictures = access.canViewRetail && canReadCropPictures(can);
+  const cropMaster = useCropMasterList({ enabled: canSeePictures });
+  // A cached crop master is never used once the permission is gone.
+  const cropItems = canSeePictures ? cropMaster.data?.items : undefined;
+  const pictureByCrop = useMemo(() => {
+    const map = new Map<string, string | null>();
+    for (const crop of cropItems ?? []) map.set(crop.id, crop.imageUrl ?? null);
+    return map;
+  }, [cropItems]);
 
   // Hardware back closes an open drawer before leaving the screen.
   const onHardwareBack = useCallback(() => {
@@ -92,7 +107,9 @@ export function RetailPricingScreen({
   }
 
   const shown = filterRetailRows(list.items, search);
-  const filtering = search.trim() !== '' || filters.grade !== ALL_GRADES;
+  // One card per crop with its Grade 1 / 2 / 3 strip (owner 2026-12-11: the ceiling list's card).
+  const groups = groupRetailRowsByCrop(shown);
+  const filtering = search.trim() !== '' || filters.grade !== ALL_GRADES || filters.categoryId !== undefined;
   const view = queryViewState({ isLoading: list.isLoading, error: list.error, itemCount: list.items.length });
   const onEdit = access.canEditRetail
     ? (row: RetailPriceRowView) => {
@@ -100,6 +117,37 @@ export function RetailPricingScreen({
         else setEditingId((current) => (current === row.id ? null : row.id));
       }
     : undefined;
+
+  // As on the ceiling card: the card (chevron) edits when the caller may, else opens Details.
+  const cardPress = (group: RetailCropGroup): (() => void) | undefined => {
+    if (onEdit) return () => onEdit(group.primaryRow);
+    if (onSelectBreakdown) return () => onSelectBreakdown(group.primaryRow);
+    return undefined;
+  };
+
+  // No History link: the API keeps no retail price history (GET /fair-prices/history is ceilings only).
+  const cardActions = (group: RetailCropGroup): CropGradeCardAction[] => [
+    ...(onSelectBreakdown
+      ? [
+          {
+            key: 'details',
+            label: t('pricingRetail.cropCard.details'),
+            onPress: () => onSelectBreakdown(group.primaryRow),
+            testID: `pricingRetail.cropCard.${group.cropId}.details`,
+          },
+        ]
+      : []),
+    ...(onEdit
+      ? [
+          {
+            key: 'edit',
+            label: t('pricingRetail.edit.button'),
+            onPress: () => onEdit(group.primaryRow),
+            testID: `pricingRetail.cropCard.${group.cropId}.edit`,
+          },
+        ]
+      : []),
+  ];
 
   return (
     <PricingScreenFrame
@@ -161,14 +209,34 @@ export function RetailPricingScreen({
         <View>
           <Text style={styles.recordCountText}>{t('pricingRetail.list.count', { count: shown.length })}</Text>
           {shown.length === 0 ? <AdminEmptyState title={t('pricingRetail.empty.filtered')} /> : null}
-          {shown.map((row) => (
-            <View key={row.id}>
-              <RetailPriceCard row={row} view={retailCardView(row, access)} onPress={onSelectBreakdown} onEdit={onEdit} />
-              {access.canEditRetail && editingId === row.id ? (
-                <RetailEditDrawer row={row} ceiling={access.canViewCeiling ? row.ceilingPrice : null} />
-              ) : null}
-            </View>
-          ))}
+          {groups.map((group) => {
+            const card = retailCropCardView(group, access);
+            return (
+              <View key={group.cropId}>
+                <CropGradeCard
+                  testID={`pricingRetail.cropCard.${group.cropId}`}
+                  cropName={group.cropName}
+                  categoryName={group.categoryName}
+                  imageUrl={pictureByCrop.get(group.cropId)}
+                  dateLine={card.dateLine}
+                  cells={card.cells}
+                  badge={
+                    card.badge === null
+                      ? null
+                      : {
+                          label: t(card.badge === 'above' ? 'pricingRetail.badge.above' : 'pricingRetail.badge.within'),
+                          tone: card.badge === 'above' ? 'danger' : 'weekly',
+                        }
+                  }
+                  onPress={cardPress(group)}
+                  actions={cardActions(group)}
+                />
+                {access.canEditRetail && editingId === group.primaryRow.id ? (
+                  <RetailEditDrawer row={group.primaryRow} ceiling={access.canViewCeiling ? group.primaryRow.ceilingPrice : null} />
+                ) : null}
+              </View>
+            );
+          })}
           {list.hasMore ? (
             <TouchableOpacity style={styles.loadMore} onPress={list.loadMore} accessibilityRole="button" testID="pricingRetail.loadMore">
               <Text style={styles.linkText}>{t('pricingRetail.loadMore')}</Text>

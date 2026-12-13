@@ -409,7 +409,6 @@ export function InputManagementScreen({
         </TouchableOpacity>
 
         <View style={styles.headerTextGroup}>
-          <Text style={styles.headerTag}>{t('farmer.inputManagement.code')}</Text>
           <Text style={styles.headerTitle}>{t('farmer.inputManagement.title')}</Text>
           <Text style={styles.headerSubtitle}>{t('farmer.inputManagement.subtitle')}</Text>
         </View>

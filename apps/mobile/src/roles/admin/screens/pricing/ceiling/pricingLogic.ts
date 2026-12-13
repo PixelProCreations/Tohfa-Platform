@@ -226,16 +226,22 @@ export function parseInForceDate(input: string): InForceDate {
 /** The applied ceiling-list filters, as the hook takes them (unset ones left out). */
 export interface CeilingFilterState {
   grade: GradeFilter;
+  categoryId?: string | undefined;
   /** As typed (dd-mm-yyyy); validated on Apply. */
   inForceOn: string;
 }
 
 export const INITIAL_CEILING_FILTERS: CeilingFilterState = { grade: GRADE_ALL, inForceOn: '' };
 
-export function toFairListFilters(state: CeilingFilterState): { grade?: PricingGrade; effectiveOn?: string } {
+export function toFairListFilters(state: CeilingFilterState): {
+  grade?: PricingGrade;
+  categoryId?: string;
+  effectiveOn?: string;
+} {
   const date = parseInForceDate(state.inForceOn);
   return {
     ...(state.grade === GRADE_ALL ? {} : { grade: state.grade }),
+    ...(state.categoryId ? { categoryId: state.categoryId } : {}),
     ...(date.kind === 'ok' ? { effectiveOn: date.iso } : {}),
   };
 }

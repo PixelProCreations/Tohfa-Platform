@@ -1,7 +1,38 @@
-import React, { useMemo, useState } from 'react';
+/**
+ * Set / Edit Retail Price (origin/Superadmin-main design), wired to
+ * GET /fair-prices, GET /retail-prices and POST /retail-prices.
+ *
+ * One crop at a time, every grade at once (owner 2026-12-11: "it's a separate
+ * page also, where we need to set each grade's price separately"), the same
+ * shape as the Set Fair Price Ceilings form. The crop, the effective date and
+ * the reason are chosen once; each grade the crop sells (crop master
+ * supportedGrades, never REJECT) gets a row with its current retail price, the
+ * ceiling in force for it and a price box. Only the grades with a typed price
+ * are sent.
+ *
+ * Why one POST per grade, and why that is NOT all-or-nothing: there is no bulk
+ * retail endpoint (docs/openapi.yaml only has POST /retail-prices), so the typed
+ * grades go one after another, in grade order, and the chain stops at the first
+ * refusal. Grades stored before it stay stored (each grade's retail window is
+ * its own, BR-282), are marked Saved and are never sent again; the refused grade
+ * keeps its typed price and shows the reason on its row; the next Save sends
+ * only the rows still waiting. The fair-price form is atomic (one bulk
+ * transaction); this one cannot be until the server offers a bulk retail apply.
+ *
+ * Idempotency (root CLAUDE.md 2.4): useCreateRetailPrice keys a request by its
+ * body. finish() (which mints a new key) runs only after a grade is stored, so
+ * an unchanged retry of a refused grade replays the same Idempotency-Key.
+ *
+ * BR-09: each typed price is checked here first, in integer paise, against that
+ * grade's ceiling in force; a missing ceiling, a price above it, or an amount
+ * that is not positive with at most 2 decimals blocks Save, so nothing is sent
+ * for an invalid form. The server checks again (422 PRICE_ABOVE_CEILING).
+ * BR-282: the window starts today (India day), as before; a second price on the
+ * same day is the server's 409, shown on its row.
+ */
+import React, { useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Alert,
   Modal,
   Pressable,
   ScrollView,
@@ -12,15 +43,22 @@ import {
   View,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { tokens } from '@tohfa/design-tokens';
 import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
-import { fromPaise, toPaise } from '@tohfa/shared-types';
+import { toPaise, type Money } from '@tohfa/shared-types';
 import { adminErrorKey } from '../../../api/errors';
-import { PRICING_GRADES, type PricingGrade } from '../../../api/pricing';
+import {
+  SELLABLE_PRICING_GRADES,
+  type CreateRetailPriceBody,
+  type SellablePricingGrade,
+} from '../../../api/pricing';
 import { useCreateRetailPrice, useFairPriceList, useRetailPriceList } from '../../../api/pricingHooks';
-import { buildRetailPriceBody, formatPrice, retailDraftCheck, todayInIndia } from '../../../api/pricingMappers';
-import { useCropMasterList } from '../../../api/produceHooks';
+import { buildRetailPriceBody, formatPrice, toPricingMoney, todayInIndia } from '../../../api/pricingMappers';
+import { useCatalogCategories, useCropMasterList } from '../../../api/produceHooks';
+import { offeredCategories } from '../../produce/cropFormLogic';
 import type { RetailPriceRowView } from '../../../api/pricingTypes';
-import { t } from '../../../i18n';
+import { t, type TranslationKey } from '../../../i18n';
+import { parseRupeesToPaise } from '../../../money/paise';
 import type { Can } from '../../../permissions/can';
 import {
   adminColors,
@@ -61,10 +99,27 @@ export interface EditRetailPriceScreenProps {
   onBack: () => void;
   can?: Can | undefined;
   warehouseId?: string | undefined;
+  /** The retail price row the list handed over: its crop opens with every grade. */
   row?: RetailPriceRowView | undefined;
   record?: PricingRecordItem | null;
+  /** Fires when the admin taps Done after at least one save; the screen does not leave on its own. */
   onSaveSuccess?: (updatedRecord?: PricingRecordItem) => void;
 }
+
+const ALL_CATEGORIES = 'ALL';
+
+/** The crop's sellable grades in grade order (Grade 1, 2, 3), never REJECT. */
+function toSellableGrades(raw: readonly string[] | null | undefined): readonly SellablePricingGrade[] {
+  if (!Array.isArray(raw) || raw.length === 0) return SELLABLE_PRICING_GRADES;
+  const filtered = SELLABLE_PRICING_GRADES.filter((g) => raw.includes(g));
+  return filtered.length > 0 ? filtered : SELLABLE_PRICING_GRADES;
+}
+
+function isSellableGrade(g: string): g is SellablePricingGrade {
+  return (SELLABLE_PRICING_GRADES as readonly string[]).includes(g);
+}
+
+type GradeText = Partial<Record<SellablePricingGrade, string>>;
 
 export function EditRetailPriceScreen({
   onBack,
@@ -74,117 +129,237 @@ export function EditRetailPriceScreen({
   record,
   onSaveSuccess,
 }: EditRetailPriceScreenProps) {
-  const isCreateMode = row === undefined && (record === undefined || record === null);
   const canSet = Boolean(can?.('pricing.retail_price.set'));
   const canViewFair = Boolean(can?.('pricing.fair_price.view'));
   const canViewRetail = Boolean(can?.('pricing.retail_price.view'));
   const canManageCrops = Boolean(can?.('admin.crop_taxonomy.manage'));
 
-  const fairList = useFairPriceList(warehouseId, {}, { enabled: isCreateMode && canSet && canViewFair });
-  const retailList = useRetailPriceList(warehouseId, {}, { enabled: isCreateMode && canSet && canViewRetail });
-  const cropMaster = useCropMasterList({ enabled: isCreateMode && canSet && canManageCrops });
-  const write = useCreateRetailPrice({ enabled: canSet && (row !== undefined || isCreateMode) });
+  // The retail price the host opened (from the retail list, or joined on an overview record).
+  const presetRow = row ?? record?.retailRow;
+  const presetCropId = presetRow?.cropId ?? '';
 
-  const [selectedCropId, setSelectedCropId] = useState<string>('');
-  const [selectedGrade, setSelectedGrade] = useState<PricingGrade>('GRADE_1');
+  const [selectedCropId, setSelectedCropId] = useState<string>(presetCropId);
+  /** Opened on a known crop: the crop is shown, not picked, until "Set another crop". */
+  const [lockedToPreset, setLockedToPreset] = useState<boolean>(presetCropId !== '');
+  const [cropCategoryFilter, setCropCategoryFilter] = useState<string>(ALL_CATEGORIES);
   const [cropModalVisible, setCropModalVisible] = useState(false);
-  const [gradeModalVisible, setGradeModalVisible] = useState(false);
-  const [newPrice, setNewPrice] = useState('');
+  /** Typed retail price per grade, as typed ("48", "48.50"). Blank = not sent. */
+  const [prices, setPrices] = useState<GradeText>({});
   const [reason, setReason] = useState('');
+  /** The prices this form stored for the chosen crop, per grade. */
+  const [savedByGrade, setSavedByGrade] = useState<Partial<Record<SellablePricingGrade, Money>>>({});
+  /** The grade whose POST is (or last was) in flight, so a refusal lands on its row. */
+  const [inFlight, setInFlight] = useState<SellablePricingGrade | null>(null);
+  /** Every typed grade of the last Save was stored. */
+  const [finished, setFinished] = useState(false);
+  const inFlightRef = useRef(false);
+
+  const activeCropId = selectedCropId;
+
+  const categoriesQuery = useCatalogCategories({ enabled: canSet });
+  const cropMaster = useCropMasterList({ enabled: canSet && (canManageCrops || canViewFair) });
+  // One read per list for the whole crop: every grade's ceiling and retail price in force today.
+  const fairList = useFairPriceList(
+    warehouseId,
+    activeCropId !== '' ? { cropId: activeCropId } : {},
+    { enabled: canSet && canViewFair && activeCropId !== '' },
+  );
+  const retailList = useRetailPriceList(
+    warehouseId,
+    activeCropId !== '' ? { cropId: activeCropId } : {},
+    { enabled: canSet && canViewRetail && activeCropId !== '' },
+  );
+  const write = useCreateRetailPrice({ enabled: canSet });
+
+  const categoryChoices = useMemo(
+    () => offeredCategories(categoriesQuery.data?.items),
+    [categoriesQuery.data?.items],
+  );
+  const categoryNameById = useMemo(
+    () => new Map(categoryChoices.map((c) => [c.id, c.name])),
+    [categoryChoices],
+  );
 
   const cropOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const fp of fairList.items) {
-      if (!map.has(fp.cropId)) map.set(fp.cropId, fp.cropName ?? ADMIN_NO_VALUE);
-    }
+    const map = new Map<
+      string,
+      {
+        cropId: string;
+        cropName: string;
+        categoryId: string | null;
+        categoryName: string | null;
+        supportedGrades: readonly SellablePricingGrade[];
+      }
+    >();
     for (const crop of cropMaster.data?.items ?? []) {
-      if (crop.isActive && !map.has(crop.id)) map.set(crop.id, crop.name);
+      if (!crop.isActive) continue;
+      map.set(crop.id, {
+        cropId: crop.id,
+        cropName: crop.name,
+        categoryId: crop.categoryId,
+        categoryName: categoryNameById.get(crop.categoryId) ?? null,
+        supportedGrades: toSellableGrades(crop.supportedGrades),
+      });
     }
-    return Array.from(map.entries()).map(([cropId, cropName]) => ({ cropId, cropName }));
-  }, [fairList.items, cropMaster.data?.items]);
+    return Array.from(map.values()).sort((a, b) => a.cropName.localeCompare(b.cropName));
+  }, [cropMaster.data?.items, categoryNameById]);
 
-  const effectiveCropId = row?.cropId ?? selectedCropId;
-  const effectiveGrade: PricingGrade = row?.grade ?? selectedGrade;
-  const matchedFairRow = useMemo(
+  const filteredCropOptions = useMemo(
     () =>
-      isCreateMode && effectiveCropId !== ''
-        ? fairList.items.find((fp) => fp.cropId === effectiveCropId && fp.grade === effectiveGrade) ?? null
-        : null,
-    [isCreateMode, fairList.items, effectiveCropId, effectiveGrade],
+      cropCategoryFilter === ALL_CATEGORIES
+        ? cropOptions
+        : cropOptions.filter((c) => c.categoryId === cropCategoryFilter),
+    [cropOptions, cropCategoryFilter],
   );
-  const matchedRetailRow = useMemo(
-    () =>
-      isCreateMode && effectiveCropId !== ''
-        ? retailList.items.find((rp) => rp.cropId === effectiveCropId && rp.grade === effectiveGrade) ?? null
-        : null,
-    [isCreateMode, retailList.items, effectiveCropId, effectiveGrade],
+  const selectedCropOption = useMemo(
+    () => cropOptions.find((c) => c.cropId === activeCropId) ?? null,
+    [cropOptions, activeCropId],
   );
+  const gradeRows: readonly SellablePricingGrade[] =
+    activeCropId === '' ? [] : (selectedCropOption?.supportedGrades ?? SELLABLE_PRICING_GRADES);
+
+  const ceilingByGrade = useMemo(() => {
+    const out = new Map<string, Money | null>();
+    for (const fp of fairList.items) {
+      if (fp.cropId === activeCropId && !out.has(fp.grade)) out.set(fp.grade, fp.ceilingPrice);
+    }
+    return out;
+  }, [fairList.items, activeCropId]);
+  const retailByGrade = useMemo(() => {
+    const out = new Map<string, RetailPriceRowView>();
+    for (const rp of retailList.items) {
+      if (rp.cropId === activeCropId && !out.has(rp.grade)) out.set(rp.grade, rp);
+    }
+    return out;
+  }, [retailList.items, activeCropId]);
+
+  const presetFor = (g: SellablePricingGrade): RetailPriceRowView | null =>
+    presetRow !== undefined && presetRow.cropId === activeCropId && presetRow.grade === g ? presetRow : null;
+  const currentRetailFor = (g: SellablePricingGrade): RetailPriceRowView | null =>
+    retailByGrade.get(g) ?? presetFor(g);
+  const ceilingFor = (g: SellablePricingGrade): Money | null =>
+    ceilingByGrade.get(g) ?? presetFor(g)?.ceilingPrice ?? null;
 
   const effectiveFrom = todayInIndia();
-  const selectedCropLabel = cropOptions.find((c) => c.cropId === effectiveCropId)?.cropName ?? ADMIN_NO_VALUE;
-  const productLabel = row
-    ? (row.cropName ?? ADMIN_NO_VALUE)
-    : record
-    ? record.product
-    : effectiveCropId !== ''
-    ? selectedCropLabel
+  const dash = t('pricingUpdate.noValue');
+
+  const productLabel = lockedToPreset
+    ? (presetRow?.cropName ?? record?.product ?? selectedCropOption?.cropName ?? ADMIN_NO_VALUE)
+    : activeCropId !== ''
+    ? (selectedCropOption?.cropName ?? ADMIN_NO_VALUE)
     : t('pricingOverview.edit.selectCropPlaceholder');
-  const categoryLabel = row ? (row.category ?? ADMIN_NO_VALUE) : (record?.category ?? ADMIN_NO_VALUE);
-  const gradeDisplay = row
-    ? gradeLabel(row.grade)
-    : record
-    ? record.grade
-    : gradeLabel(selectedGrade);
-  const currentRetailMoney = row?.retailPrice ?? matchedRetailRow?.retailPrice ?? null;
-  const currentRetailDisplay = row || isCreateMode ? (formatPrice(currentRetailMoney) ?? ADMIN_NO_VALUE) : (record?.retailPrice ?? ADMIN_NO_VALUE);
-  const ceilingMoney = row?.ceilingPrice ?? matchedFairRow?.ceilingPrice ?? null;
-  const ceilingDisplay = row || isCreateMode ? (formatPrice(ceilingMoney) ?? ADMIN_NO_VALUE) : (record?.ceiling ?? ADMIN_NO_VALUE);
-  const effectiveDisplay = row?.effectiveFrom ?? matchedRetailRow?.effectiveFrom ?? (record?.updatedAt ?? ADMIN_NO_VALUE);
+  const firstFairRow = fairList.items.find((fp) => fp.cropId === activeCropId);
+  const categoryLabel =
+    (lockedToPreset ? (presetRow?.category?.name ?? record?.category) : null) ??
+    firstFairRow?.category?.name ??
+    selectedCropOption?.categoryName ??
+    ADMIN_NO_VALUE;
 
-  const missingCeilingInCreate = isCreateMode && effectiveCropId !== '' && matchedFairRow === null;
-  const check = retailDraftCheck(newPrice, ceilingMoney);
-  const activeRetailContext = row ?? matchedRetailRow;
-  const body =
-    effectiveCropId === ''
-      ? null
-      : buildRetailPriceBody({
-          cropId: effectiveCropId,
-          grade: effectiveGrade,
-          priceInput: newPrice,
-          effectiveFrom,
-          ...(activeRetailContext?.markupPct == null ? {} : { markupPct: activeRetailContext.markupPct }),
-          ...(activeRetailContext?.gstInclusive == null ? {} : { gstInclusive: activeRetailContext.gstInclusive }),
-        });
+  /** Each grade's typed price, checked the way the server will check it (BR-09). */
+  const rows = gradeRows.map((g) => {
+    const raw = prices[g] ?? '';
+    const typed = raw.trim() !== '';
+    const paise = typed ? parseRupeesToPaise(raw) : null;
+    const ceiling = ceilingFor(g);
+    const current = currentRetailFor(g);
+    const invalid = typed && (paise === null || paise <= 0);
+    const noCeiling = typed && !invalid && ceiling === null;
+    const aboveCeiling = typed && !invalid && ceiling !== null && paise !== null && paise > toPaise(ceiling);
+    const errorKey: TranslationKey | null = invalid
+      ? 'pricingUpdate.fair.retailInvalid'
+      : noCeiling
+        ? 'pricingUpdate.retail.rowNoCeiling'
+        : aboveCeiling
+          ? 'pricingUpdate.fair.retailAboveCeiling'
+          : null;
+    // Markup and GST flag carry over from the grade's current retail price, as the one-grade form did.
+    const body =
+      typed && errorKey === null
+        ? buildRetailPriceBody({
+            cropId: activeCropId,
+            grade: g,
+            priceInput: raw,
+            effectiveFrom,
+            ...(current?.markupPct == null ? {} : { markupPct: current.markupPct }),
+            ...(current?.gstInclusive == null ? {} : { gstInclusive: current.gstInclusive }),
+          })
+        : null;
+    return { grade: g, raw, typed, ceiling, current, aboveCeiling, errorKey, body };
+  });
 
-  const proposedText = check.kind === 'checked' || check.kind === 'noCeiling' ? (formatPrice(check.proposed) ?? ADMIN_NO_VALUE) : ADMIN_NO_VALUE;
-  const diffText =
-    check.kind === 'checked' && ceilingMoney !== null
-      ? fromPaise(Math.abs(toPaise(ceilingMoney) - toPaise(check.proposed)))
-      : ADMIN_NO_VALUE;
-  const isOverCeiling = check.kind === 'checked' && check.comparison.position === 'above';
-  const hasProposed = check.kind === 'checked' || check.kind === 'noCeiling';
-  const canSubmit = canSet && body !== null && !missingCeilingInCreate && !isOverCeiling && !write.isPending;
+  // Grade order (rows follow SELLABLE_PRICING_GRADES), so a refusal stops the sends at a predictable row.
+  const queue: CreateRetailPriceBody[] = rows.flatMap((r) => (r.body === null ? [] : [r.body]));
+  const anyInvalid = rows.some((r) => r.errorKey !== null);
+  const anyTyped = rows.some((r) => r.typed);
+  const anyAbove = rows.some((r) => r.aboveCeiling);
+  const allMissingCeiling =
+    activeCropId !== '' && !fairList.isLoading && gradeRows.length > 0 && gradeRows.every((g) => ceilingFor(g) === null);
 
-  const errorKey = write.error !== undefined && write.error !== null ? adminErrorKey(write.error) : null;
+  const saveDisabled = !canSet || activeCropId === '' || anyInvalid || queue.length === 0 || write.isPending;
+
+  // A refusal belongs to the grade that was in flight when it came back.
+  const failedGrade = write.error != null ? inFlight : null;
+  const savedCount = Object.keys(savedByGrade).length;
+
+  const runQueue = (pending: readonly CreateRetailPriceBody[], index: number) => {
+    const body = pending[index];
+    if (body === undefined) {
+      setInFlight(null);
+      setFinished(true);
+      return;
+    }
+    const grade = body.grade;
+    if (isSellableGrade(grade)) setInFlight(grade);
+    write.run(body, () => {
+      // Stored: release this body's Idempotency-Key and move on. A refusal never gets
+      // here, so a retry of the refused grade keeps its key.
+      write.finish();
+      const stored = toPricingMoney(body.price);
+      if (isSellableGrade(grade)) {
+        if (stored !== null) setSavedByGrade((prev) => ({ ...prev, [grade]: stored }));
+        setPrices((prev) => ({ ...prev, [grade]: '' }));
+      }
+      runQueue(pending, index + 1);
+    });
+  };
 
   const handleSave = () => {
-    if (!hasProposed) {
-      Alert.alert(t('pricingOverview.edit.alert.requiredTitle'), t('pricingOverview.edit.alert.requiredPrice'));
-      return;
+    if (saveDisabled || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setFinished(false);
+    try {
+      runQueue(queue, 0);
+    } finally {
+      inFlightRef.current = false;
     }
-    if (isOverCeiling || body === null) {
-      Alert.alert(t('pricingOverview.edit.alert.requiredTitle'), t('pricingOverview.edit.calloutAbove'));
-      return;
-    }
-    if (!canSet) {
-      Alert.alert(t('pricingOverview.edit.alert.requiredTitle'), t('pricingOverview.edit.notPermitted'));
-      return;
-    }
-    write.run(body, () => {
-      write.finish();
-      if (onSaveSuccess) onSaveSuccess(record ?? undefined);
-      else onBack();
-    });
+  };
+
+  const resetForCrop = () => {
+    setPrices({});
+    setSavedByGrade({});
+    setInFlight(null);
+    setFinished(false);
+    // A refusal for the previous crop must not show under the next one.
+    if (write.error != null) write.finish();
+  };
+
+  const selectCrop = (crop: (typeof cropOptions)[number]) => {
+    if (crop.cropId !== activeCropId) resetForCrop();
+    setSelectedCropId(crop.cropId);
+    setCropModalVisible(false);
+  };
+
+  const startAnotherCrop = () => {
+    resetForCrop();
+    setSelectedCropId('');
+    setLockedToPreset(false);
+    setReason('');
+    setCropModalVisible(true);
+  };
+
+  const finishAndLeave = () => {
+    if (onSaveSuccess) onSaveSuccess(record ?? undefined);
+    else onBack();
   };
 
   return (
@@ -204,7 +379,7 @@ export function EditRetailPriceScreen({
           </TouchableOpacity>
 
           <Text style={styles.headerTitle} numberOfLines={1}>
-            {isCreateMode ? t('pricingOverview.edit.createTitle') : t('pricingOverview.edit.title')}
+            {lockedToPreset ? t('pricingOverview.edit.title') : t('pricingOverview.edit.createTitle')}
           </Text>
         </View>
       </View>
@@ -214,7 +389,7 @@ export function EditRetailPriceScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
-        {isCreateMode ? (
+        {!lockedToPreset ? (
           <>
             <Text style={styles.fieldLabel}>{t('pricingOverview.edit.selectCrop')}</Text>
             <TouchableOpacity
@@ -223,29 +398,18 @@ export function EditRetailPriceScreen({
               activeOpacity={0.75}
               testID="editRetail.cropPicker"
             >
-              <Text style={[styles.pickerText, effectiveCropId === '' && styles.pickerPlaceholder]} numberOfLines={1}>
+              <Text style={[styles.pickerText, activeCropId === '' && styles.pickerPlaceholder]} numberOfLines={1}>
                 {productLabel}
               </Text>
               <ChevronDownIcon />
             </TouchableOpacity>
-
-            <Text style={styles.fieldLabel}>{t('pricingOverview.edit.selectGrade')}</Text>
-            <TouchableOpacity
-              style={styles.pickerBox}
-              onPress={() => setGradeModalVisible(true)}
-              activeOpacity={0.75}
-              testID="editRetail.gradePicker"
-            >
-              <Text style={styles.pickerText}>{gradeDisplay}</Text>
-              <ChevronDownIcon />
-            </TouchableOpacity>
-
-            {missingCeilingInCreate ? (
-              <View style={styles.warningBox} testID="editRetail.noCeilingWarning">
-                <Text style={styles.warningText}>{t('pricingOverview.edit.noCeilingWarning')}</Text>
-              </View>
-            ) : null}
           </>
+        ) : null}
+
+        {allMissingCeiling ? (
+          <View style={styles.warningBox} testID="editRetail.noCeilingWarning">
+            <Text style={styles.warningText}>{t('pricingOverview.edit.noCeilingWarning')}</Text>
+          </View>
         ) : null}
 
         <Text style={styles.sectionHeading}>{t('pricingOverview.edit.section')}</Text>
@@ -264,45 +428,87 @@ export function EditRetailPriceScreen({
           <View style={styles.tableDivider} />
 
           <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>{t('pricingOverview.edit.grade')}</Text>
-            <Text style={styles.tableValue}>{gradeDisplay}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-
-          <View style={styles.tableRow}>
             <Text style={styles.tableLabel}>{t('pricingOverview.edit.pricingUnit')}</Text>
             <Text style={styles.tableValue}>{record?.pricingUnit ?? '₹/kg'}</Text>
           </View>
-          <View style={styles.tableDivider} />
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>{t('pricingOverview.edit.currentRetail')}</Text>
-            <Text style={styles.tableValue}>{currentRetailDisplay}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>{t('pricingOverview.edit.applicableCeiling')}</Text>
-            <Text style={styles.tableValue}>{ceilingDisplay}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-
-          <View style={styles.tableRow}>
-            <Text style={styles.tableLabel}>{t('pricingOverview.edit.currentEffectiveDate')}</Text>
-            <Text style={styles.tableValue}>{effectiveDisplay}</Text>
-          </View>
         </View>
 
-        <Text style={styles.fieldLabel}>{t('pricingOverview.edit.newPriceLabel')}</Text>
-        <TextInput
-          style={styles.textInput}
-          keyboardType="decimal-pad"
-          value={newPrice}
-          onChangeText={setNewPrice}
-          placeholder={t('pricingOverview.edit.newPricePlaceholder')}
-          placeholderTextColor={adminColors.placeholder}
-          testID="editRetail.input"
-        />
+        {/* Every grade of the crop: current retail, its ceiling (BR-09) and the new price */}
+        {rows.length > 0 ? (
+          <>
+            <Text style={styles.fieldLabel}>{t('pricingOverview.edit.newPriceLabel')}</Text>
+            <Text style={styles.hintText}>{t('pricingUpdate.fair.gradesHint')}</Text>
+            <View style={styles.tableCard}>
+              <View style={styles.gradeHeaderRow}>
+                <Text style={[styles.gradeColHeader, styles.gradeColName]}>{t('pricingUpdate.fair.gradeLabel')}</Text>
+                <Text style={[styles.gradeColHeader, styles.gradeColCell]}>{t('pricingUpdate.retail.colCurrent')}</Text>
+                <Text style={[styles.gradeColHeader, styles.gradeColCell]}>{t('pricingUpdate.retail.colCeiling')}</Text>
+                <Text style={[styles.gradeColHeader, styles.gradeColCell]}>{t('pricingUpdate.fair.colNew')}</Text>
+              </View>
+              {rows.map((r) => {
+                const g = r.grade;
+                const savedMoney = savedByGrade[g];
+                const rowError =
+                  r.errorKey !== null
+                    ? t(r.errorKey)
+                    : failedGrade === g && write.error != null
+                      ? t(adminErrorKey(write.error))
+                      : null;
+                const notSentYet = failedGrade !== null && failedGrade !== g && r.body !== null;
+                return (
+                  <View key={g} style={styles.gradeRowGroup} testID={`editRetail.gradeRow.${g}`}>
+                    <View style={styles.gradeRow}>
+                      <Text style={[styles.gradeName, styles.gradeColName]}>{gradeLabel(g)}</Text>
+                      <Text style={[styles.gradeCurrent, styles.gradeColCell]} testID={`editRetail.current.${g}`}>
+                        {formatPrice(r.current?.retailPrice ?? null) ?? dash}
+                      </Text>
+                      <Text style={[styles.gradeCurrent, styles.gradeColCell]} testID={`editRetail.ceiling.${g}`}>
+                        {formatPrice(r.ceiling) ?? dash}
+                      </Text>
+                      <View style={[styles.gradeColCell, styles.gradeCellCenter]}>
+                        <TextInput
+                          style={styles.priceBox}
+                          value={r.raw}
+                          onChangeText={(txt) => {
+                            setPrices((prev) => ({ ...prev, [g]: txt }));
+                            // A changed price is a new request (new key), so its old refusal no longer applies.
+                            if (failedGrade === g) write.finish();
+                            setFinished(false);
+                          }}
+                          keyboardType="decimal-pad"
+                          placeholder={t('pricingUpdate.bulk.pricePlaceholder')}
+                          placeholderTextColor={adminColors.placeholder}
+                          accessibilityLabel={`${gradeLabel(g)} ${t('pricingUpdate.fair.colNew')}`}
+                          testID={`editRetail.input.${g}`}
+                        />
+                      </View>
+                    </View>
+                    {rowError !== null ? (
+                      <Text style={styles.rowErrorLine} testID={`editRetail.rowError.${g}`}>
+                        {rowError}
+                      </Text>
+                    ) : null}
+                    {notSentYet ? (
+                      <Text style={styles.rowNoteLine} testID={`editRetail.rowNotSent.${g}`}>
+                        {t('pricingUpdate.retail.rowNotSent')}
+                      </Text>
+                    ) : null}
+                    {savedMoney !== undefined ? (
+                      <Text style={styles.rowSavedLine} testID={`editRetail.savedPrice.${g}`}>
+                        {t('pricingUpdate.fair.savedPrice', { price: formatPrice(savedMoney) ?? dash })}
+                      </Text>
+                    ) : null}
+                    {r.current !== null && savedMoney === undefined ? (
+                      <Text style={styles.rowNoteLine}>
+                        {t('pricingUpdate.retail.rowSince', { date: r.current.effectiveFrom })}
+                      </Text>
+                    ) : null}
+                  </View>
+                );
+              })}
+            </View>
+          </>
+        ) : null}
 
         <View style={styles.fieldLabelWithIconRow}>
           <Text style={styles.fieldLabelNoMargin}>{t('pricingOverview.edit.effectiveFrom')}</Text>
@@ -324,109 +530,130 @@ export function EditRetailPriceScreen({
         />
 
         <View style={styles.summaryCard}>
-          <View style={styles.tableRow}>
-            <Text style={styles.summaryLabel}>{t('pricingOverview.edit.currentRetail')}</Text>
-            <Text style={styles.summaryValue}>{currentRetailDisplay}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-
-          <View style={styles.tableRow}>
-            <Text style={styles.summaryLabel}>{t('pricingOverview.edit.proposedRetail')}</Text>
-            <Text style={styles.summaryValue}>{proposedText}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-
-          <View style={styles.tableRow}>
-            <Text style={styles.summaryLabel}>{t('pricingOverview.edit.applicableCeiling')}</Text>
-            <Text style={styles.summaryValue}>{ceilingDisplay}</Text>
-          </View>
-          <View style={styles.tableDivider} />
-
-          <View style={styles.tableRow}>
-            <Text style={styles.summaryLabel}>{t('pricingOverview.edit.difference')}</Text>
-            <Text style={styles.summaryValue}>{diffText === ADMIN_NO_VALUE ? diffText : `₹${diffText}`}</Text>
-          </View>
-
           <View style={styles.calloutBox}>
             <Text style={styles.calloutText}>
-              {!hasProposed
+              {!anyTyped
                 ? t('pricingOverview.edit.calloutEmpty')
-                : isOverCeiling
+                : anyAbove
                 ? t('pricingOverview.edit.calloutAbove')
                 : t('pricingOverview.edit.calloutWithin')}
             </Text>
           </View>
 
-          {errorKey !== null ? <Text style={styles.calloutText}>{t(errorKey)}</Text> : null}
+          {!canSet ? <Text style={styles.calloutText}>{t('pricingOverview.edit.notPermitted')}</Text> : null}
+          {savedCount > 0 ? (
+            <Text style={styles.successText} testID="editRetail.saved">
+              {t('pricingUpdate.fair.retailSavedCount', { count: savedCount })}
+            </Text>
+          ) : null}
+          {failedGrade !== null && savedCount > 0 ? (
+            <Text style={styles.errorText} testID="editRetail.partial">
+              {t('pricingUpdate.retail.partialSaved')}
+            </Text>
+          ) : null}
         </View>
 
         <View style={styles.bottomButtonsRow}>
-          <TouchableOpacity style={styles.cancelBtn} onPress={onBack} activeOpacity={0.8}>
-            <Text style={styles.cancelBtnText}>{t('pricingOverview.edit.cancel')}</Text>
-          </TouchableOpacity>
-
           <TouchableOpacity
-            style={[styles.saveBtn, canSubmit && styles.saveBtnActive]}
-            onPress={handleSave}
-            disabled={!canSubmit}
+            style={styles.cancelBtn}
+            onPress={finished ? finishAndLeave : onBack}
             activeOpacity={0.8}
-            testID="editRetail.save"
+            accessibilityRole="button"
+            testID={finished ? 'editRetail.done' : 'editRetail.cancel'}
           >
-            {write.isPending ? <ActivityIndicator color={adminColors.onBrand} /> : null}
-            <Text style={[styles.saveBtnText, canSubmit && styles.saveBtnTextActive]}>
-              {write.isPending ? t('pricingOverview.edit.saving') : t('pricingOverview.edit.save')}
+            <Text style={styles.cancelBtnText}>
+              {finished ? t('pricingUpdate.bulk.done') : t('pricingOverview.edit.cancel')}
             </Text>
           </TouchableOpacity>
+
+          {finished ? (
+            <TouchableOpacity
+              style={[styles.saveBtn, styles.saveBtnActive]}
+              onPress={startAnotherCrop}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              testID="editRetail.setAnother"
+            >
+              <Text style={[styles.saveBtnText, styles.saveBtnTextActive]}>{t('pricingUpdate.fair.setAnotherCrop')}</Text>
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity
+              style={[styles.saveBtn, !saveDisabled && styles.saveBtnActive]}
+              onPress={handleSave}
+              disabled={saveDisabled}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityState={{ disabled: saveDisabled, busy: write.isPending }}
+              testID="editRetail.save"
+            >
+              {write.isPending ? <ActivityIndicator color={adminColors.onBrand} /> : null}
+              <Text style={[styles.saveBtnText, !saveDisabled && styles.saveBtnTextActive]}>
+                {write.isPending ? t('pricingOverview.edit.saving') : t('pricingUpdate.retail.saveAll')}
+              </Text>
+            </TouchableOpacity>
+          )}
         </View>
       </ScrollView>
 
       <Modal visible={cropModalVisible} transparent animationType="fade" onRequestClose={() => setCropModalVisible(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setCropModalVisible(false)}>
-          <View style={styles.modalCard}>
+          <Pressable style={styles.modalCard} onPress={() => undefined}>
             <Text style={styles.modalTitle}>{t('pricingOverview.edit.selectCrop')}</Text>
+            {categoryChoices.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryChipRow}
+                style={styles.categoryChipScroll}
+              >
+                <TouchableOpacity
+                  style={[styles.categoryChip, cropCategoryFilter === ALL_CATEGORIES && styles.categoryChipActive]}
+                  onPress={() => setCropCategoryFilter(ALL_CATEGORIES)}
+                  testID="editRetail.categoryChip.ALL"
+                >
+                  <Text
+                    style={[
+                      styles.categoryChipText,
+                      cropCategoryFilter === ALL_CATEGORIES && styles.categoryChipTextActive,
+                    ]}
+                  >
+                    {t('pricingUpdate.bulk.allCategories')}
+                  </Text>
+                </TouchableOpacity>
+                {categoryChoices.map((cat) => {
+                  const chosen = cropCategoryFilter === cat.id;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      style={[styles.categoryChip, chosen && styles.categoryChipActive]}
+                      onPress={() => setCropCategoryFilter(cat.id)}
+                      testID={`editRetail.categoryChip.${cat.id}`}
+                    >
+                      <Text style={[styles.categoryChipText, chosen && styles.categoryChipTextActive]}>
+                        {cat.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
             <ScrollView style={styles.modalScroll}>
-              {cropOptions.map((c) => {
-                const chosen = effectiveCropId === c.cropId;
+              {filteredCropOptions.map((c) => {
+                const chosen = activeCropId === c.cropId;
                 return (
                   <TouchableOpacity
                     key={c.cropId}
                     style={[styles.modalOption, chosen && styles.modalOptionActive]}
-                    onPress={() => {
-                      setSelectedCropId(c.cropId);
-                      setCropModalVisible(false);
-                    }}
+                    onPress={() => selectCrop(c)}
                     testID={`editRetail.cropOption.${c.cropId}`}
                   >
                     <Text style={[styles.modalOptionText, chosen && styles.modalOptionTextActive]}>{c.cropName}</Text>
+                    {c.categoryName ? <Text style={styles.modalOptionSub}>{c.categoryName}</Text> : null}
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
-          </View>
-        </Pressable>
-      </Modal>
-
-      <Modal visible={gradeModalVisible} transparent animationType="fade" onRequestClose={() => setGradeModalVisible(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setGradeModalVisible(false)}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>{t('pricingOverview.edit.selectGrade')}</Text>
-            {PRICING_GRADES.map((g) => {
-              const chosen = selectedGrade === g;
-              return (
-                <TouchableOpacity
-                  key={g}
-                  style={[styles.modalOption, chosen && styles.modalOptionActive]}
-                  onPress={() => {
-                    setSelectedGrade(g);
-                    setGradeModalVisible(false);
-                  }}
-                  testID={`editRetail.gradeOption.${g}`}
-                >
-                  <Text style={[styles.modalOptionText, chosen && styles.modalOptionTextActive]}>{gradeLabel(g)}</Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
     </SafeAreaView>
@@ -456,12 +683,9 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...adminType.title,
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '800',
     color: adminColors.onBrand,
     flex: 1,
-    marginLeft: 6,
+    marginLeft: adminSpacing.xsSm,
   },
   scroll: {
     flex: 1,
@@ -469,12 +693,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: adminSpacing.md,
     paddingTop: adminSpacing.md,
-    paddingBottom: adminSpacing.xl * 2,
+    paddingBottom: adminSpacing.xl,
   },
 
   sectionHeading: {
     ...adminType.sectionHead,
-    fontSize: 14,
     fontWeight: '800',
     color: adminColors.brandDeep,
     marginBottom: adminSpacing.sm,
@@ -497,13 +720,11 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
   },
   tableLabel: {
-    ...adminType.caption,
-    fontSize: 12,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   tableValue: {
-    ...adminType.body,
-    fontSize: 12.5,
+    ...adminType.readableValue,
     fontWeight: '700',
     color: adminColors.ink,
   },
@@ -515,17 +736,13 @@ const styles = StyleSheet.create({
 
   // Fields
   fieldLabel: {
-    ...adminType.caption,
-    fontSize: 12,
-    fontWeight: '700',
+    ...adminType.readableLabel,
     color: adminColors.ink,
-    marginBottom: 6,
-    marginTop: 4,
+    marginBottom: adminSpacing.xsSm,
+    marginTop: adminSpacing.xs,
   },
   fieldLabelNoMargin: {
-    ...adminType.caption,
-    fontSize: 12,
-    fontWeight: '700',
+    ...adminType.readableLabel,
     color: adminColors.ink,
   },
   fieldLabelWithIconRow: {
@@ -542,8 +759,7 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.card,
     paddingHorizontal: adminSpacing.md,
     height: 44,
-    ...adminType.body,
-    fontSize: 13,
+    ...adminType.readableBody,
     color: adminColors.ink,
     marginBottom: adminSpacing.md,
   },
@@ -558,8 +774,7 @@ const styles = StyleSheet.create({
     marginBottom: adminSpacing.md,
   },
   readonlyInputText: {
-    ...adminType.body,
-    fontSize: 13,
+    ...adminType.readableBody,
     color: adminColors.muted,
   },
   textAreaInput: {
@@ -568,11 +783,10 @@ const styles = StyleSheet.create({
     borderRadius: adminRadius.md,
     backgroundColor: adminColors.card,
     paddingHorizontal: adminSpacing.md,
-    paddingVertical: 10,
+    paddingVertical: adminSpacing.smMd,
     height: 80,
     textAlignVertical: 'top',
-    ...adminType.body,
-    fontSize: 13,
+    ...adminType.readableBody,
     color: adminColors.ink,
     marginBottom: adminSpacing.md,
   },
@@ -588,26 +802,23 @@ const styles = StyleSheet.create({
     ...adminShadow.sm,
   },
   summaryLabel: {
-    ...adminType.caption,
-    fontSize: 12,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   summaryValue: {
-    ...adminType.body,
-    fontSize: 12.5,
+    ...adminType.readableValue,
     fontWeight: '700',
     color: adminColors.ink,
   },
   calloutBox: {
     backgroundColor: adminColors.canvas,
     borderRadius: adminRadius.md,
-    paddingVertical: 10,
+    paddingVertical: adminSpacing.smMd,
     paddingHorizontal: adminSpacing.md,
-    marginTop: 10,
+    marginTop: adminSpacing.smMd,
   },
   calloutText: {
-    ...adminType.caption,
-    fontSize: 12,
+    ...adminType.readableMeta,
     fontWeight: '600',
     color: adminColors.muted,
   },
@@ -633,8 +844,7 @@ const styles = StyleSheet.create({
     borderColor: adminColors.brand,
   },
   saveBtnText: {
-    ...adminType.rowTitle,
-    fontSize: 13.5,
+    ...adminType.readableValue,
     fontWeight: '700',
     color: adminColors.muted,
   },
@@ -652,8 +862,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cancelBtnText: {
-    ...adminType.rowTitle,
-    fontSize: 13.5,
+    ...adminType.readableValue,
     fontWeight: '700',
     color: adminColors.ink,
   },
@@ -670,7 +879,7 @@ const styles = StyleSheet.create({
     marginBottom: adminSpacing.md,
   },
   pickerText: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
     flex: 1,
   },
@@ -684,7 +893,7 @@ const styles = StyleSheet.create({
     marginBottom: adminSpacing.md,
   },
   warningText: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.warning.text,
     fontWeight: '600',
   },
@@ -706,6 +915,33 @@ const styles = StyleSheet.create({
     color: adminColors.ink,
     marginBottom: adminSpacing.sm,
   },
+  categoryChipScroll: {
+    marginBottom: adminSpacing.sm,
+  },
+  categoryChipRow: {
+    flexDirection: 'row',
+    gap: adminSpacing.xs,
+    paddingRight: adminSpacing.sm,
+  },
+  categoryChip: {
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.full,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    backgroundColor: adminColors.canvas,
+  },
+  categoryChipActive: {
+    backgroundColor: adminColors.brand,
+    borderColor: adminColors.brand,
+  },
+  categoryChipText: {
+    ...adminType.readableLabel,
+    color: adminColors.ink,
+  },
+  categoryChipTextActive: {
+    color: adminColors.onBrand,
+  },
   modalScroll: {
     maxHeight: 320,
   },
@@ -718,11 +954,65 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.brandTint,
   },
   modalOptionText: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   modalOptionTextActive: {
     color: adminColors.brand,
     fontWeight: '700',
   },
+  modalOptionSub: {
+    ...adminType.readableMeta,
+    color: adminColors.muted,
+    marginTop: adminSpacing.xs / 2,
+  },
+
+  // Grade table: duplicated from UpdateFairPriceScreen (which this change may not edit),
+  // so the two price forms read alike: same header band, row rhythm and price box.
+  hintText: {
+    ...adminType.readableMeta,
+    color: adminColors.muted,
+    marginBottom: adminSpacing.sm,
+  },
+  gradeHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: adminColors.brandTint,
+    borderRadius: adminRadius.sm,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.sm,
+  },
+  gradeColHeader: { ...adminType.readableLabel, color: adminColors.brandDeep, fontWeight: '700' },
+  gradeColName: { flex: 1.1 },
+  gradeColCell: { flex: 1, textAlign: 'center', marginLeft: adminSpacing.xs },
+  gradeCellCenter: { alignItems: 'stretch', justifyContent: 'center' },
+  gradeRowGroup: {
+    paddingVertical: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: adminColors.border,
+  },
+  gradeRow: { flexDirection: 'row', alignItems: 'center' },
+  gradeName: { ...adminType.readableValue, color: adminColors.ink, fontWeight: '700' },
+  gradeCurrent: { ...adminType.readableValue, color: adminColors.ink },
+  priceBox: {
+    minWidth: 62,
+    minHeight: tokens.size.minTouchTarget,
+    borderWidth: 1,
+    borderColor: adminColors.muted,
+    borderRadius: adminRadius.xs,
+    backgroundColor: adminColors.card,
+    paddingHorizontal: adminSpacing.xs,
+    paddingVertical: adminSpacing.xs,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    ...adminType.readableValue,
+    color: adminColors.ink,
+    fontWeight: '700',
+  },
+  rowErrorLine: { ...adminType.readableMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
+  rowSavedLine: { ...adminType.readableMeta, color: adminColors.success.text, marginTop: adminSpacing.xs },
+  rowNoteLine: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs },
+  errorText: { ...adminType.readableMeta, color: adminColors.danger.text, marginTop: adminSpacing.sm },
+  successText: { ...adminType.readableMeta, color: adminColors.success.text, marginTop: adminSpacing.sm },
 });

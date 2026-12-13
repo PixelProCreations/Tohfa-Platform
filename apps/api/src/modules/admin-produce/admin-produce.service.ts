@@ -12,6 +12,7 @@ import { farmerScopeFilter } from '../admin-farmers/admin-farmers.service.js';
 import {
   adminProduceRepo,
   type AdminProduceRepo,
+  type ProduceCalendarEventRepoItem,
 } from './admin-produce.repo.js';
 import {
   cropRecordSummarySchema,
@@ -29,6 +30,32 @@ import {
   type ProduceRecordDetailResponse,
   type ProduceRecordsListResponse,
 } from './admin-produce.schema.js';
+
+/**
+ * BR-255j: the label for a diary taxonomy key that has no taxonomy row ("soil_health" ->
+ * "Soil health", "land_prep.ploughing_tilling" -> "Ploughing tilling"). The foreign keys on
+ * diary_entries make this unreachable today; it exists so an orphaned key is shown, never dropped.
+ */
+export function humaniseTaxonomyKey(key: string): string {
+  const last = key.slice(key.lastIndexOf('.') + 1).replace(/_+/g, ' ').trim();
+  if (last.length === 0) return key;
+  return last.charAt(0).toUpperCase() + last.slice(1);
+}
+
+function withActivityLabels(item: ProduceCalendarEventRepoItem): ProduceCalendarEventsResponse['items'][number] {
+  // Not an ACTIVITY item (or a malformed one): passed through untouched so the strict schema,
+  // not this helper, decides whether it is valid.
+  if (!item.activity) return item as ProduceCalendarEventsResponse['items'][number];
+  const a = item.activity;
+  return {
+    ...item,
+    activity: {
+      ...a,
+      categoryName: a.categoryName ?? humaniseTaxonomyKey(a.categoryKey),
+      subActivityName: a.subActivityName ?? humaniseTaxonomyKey(a.subActivityKey),
+    },
+  };
+}
 
 export interface AdminProduceService {
   listRecords(scope: ResolvedScope, query: ListProduceRecordsQuery): Promise<ProduceRecordsListResponse>;
@@ -102,7 +129,7 @@ export function createAdminProduceService(
       });
 
       return produceCalendarEventsResponse.parse({
-        items: result.items,
+        items: result.items.map(withActivityLabels),
         page: {
           nextCursor: result.nextCursor,
           hasMore: result.hasMore,

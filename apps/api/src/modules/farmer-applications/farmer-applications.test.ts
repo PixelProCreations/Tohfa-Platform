@@ -202,10 +202,15 @@ function mockFarmerApplicationsRepo(
     tohfa_farmer_id: 'TOHFA-F-2026-0001',
     full_name: 'Murugan S',
     mobile: '+919812345678',
+    email: null,
+    email_verified_at: null,
+    verified_email: null,
+    alt_mobile: null,
     preferred_locale: 'ta',
     zone_id: IDS.zoneNorth,
     zone_name: 'Ooty North',
     farming_experience_years: 15,
+    farming_type: null,
     address_line1: '12 Organic Valley',
     village: 'Ithalar',
     taluk: 'Ooty',
@@ -335,6 +340,15 @@ function mockFarmerApplicationsRepo(
     allocateNextTohfaFarmerId: async () => 'TOHFA-F-2026-0002',
     // BR-135 is tested in farmer-applications.role-exclusivity.test.ts; these applicants hold no admin role.
     findApplicantLiveRoles: async () => [],
+    emailTakenByOtherUser: async () => false,
+    lockFarmerEmailChallenges: async () => undefined,
+    getConfigValue: async () => undefined,
+    insertFarmerEmailChallenge: async () => undefined,
+    recentFarmerEmailChallengeTimes: async () => [],
+    lockLatestFarmerEmailChallenge: async () => null,
+    incrementFarmerEmailChallengeAttempts: async () => undefined,
+    consumeFarmerEmailChallenge: async () => undefined,
+    setVerifiedFarmerEmail: async () => mockProfile,
   };
 }
 
@@ -1660,7 +1674,12 @@ describe('Farmer Applications & BR-33/BR-36 Test Contracts', () => {
 
     it('updateMyProfile returns dob and gender too, since PATCH /farmers/me responds with the same FarmerProfile schema', async () => {
       const repo = mockFarmerApplicationsRepo(undefined, { dob: '1984-11-02', gender: 'MALE' });
-      const service = createFarmerApplicationsService(repo);
+      // BR-302: the save runs in a transaction with an audit row; a stub executor stands in for
+      // the database (the INSERT ... RETURNING id answers one row).
+      const stubTx = { query: async () => ({ rows: [{ id: 'audit-row' }], rowCount: 1 }) } as unknown as PoolClient;
+      const service = createFarmerApplicationsService(repo, undefined, {
+        transaction: async <T>(fn: (tx: PoolClient) => Promise<T>) => fn(stubTx),
+      });
 
       const updated = (await service.updateMyProfile(anActor({ userId: farmerUserId }), {
         fullName: 'Murugan Selvam',

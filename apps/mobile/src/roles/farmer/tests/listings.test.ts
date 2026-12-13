@@ -28,6 +28,7 @@ import {
   LISTING_STATUS_LABEL_KEY,
   lineTotal,
   listAllMyListings,
+  listGrowableCrops,
   listingDateParts,
   listingErrorMessageKey,
   listingStatusTone,
@@ -194,6 +195,28 @@ describe('Farmer listings: api client wiring', () => {
       quantityKg: '120',
       askingPricePerKg: '38.00',
     });
+  });
+
+  it('BR-253: listGrowableCrops() reads the caller\'s grown crops from GET /listings/growable-crops (not the full crop-master) and forwards the abort signal', async () => {
+    let url = '';
+    let method = '';
+    let seenSignal: AbortSignal | undefined;
+    const items = [{ id: 'crop-carrot', slug: 'carrot', name: 'Carrot', nameTa: 'கேரட்' }];
+    global.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      url = String(input);
+      method = init?.method ?? 'GET';
+      seenSignal = init?.signal ?? undefined;
+      return jsonResponse({ items });
+    }) as typeof fetch;
+
+    const controller = new AbortController();
+    const crops = await listGrowableCrops(controller.signal);
+
+    expect(method).toBe('GET');
+    expect(url).toMatch(/\/v1\/listings\/growable-crops$/);
+    expect(url).not.toContain('crop-master');
+    expect(seenSignal).toBe(controller.signal);
+    expect(crops).toEqual(items);
   });
 
   it('respondToCounterOffer(accept) calls the accept endpoint for that listing + offer with the idempotency key', async () => {
@@ -478,6 +501,16 @@ describe('Farmer listings: counter-offer state (BR-10 / BR-11 mirrors)', () => {
     expect(taKeys[key]).not.toBe(en[key as keyof typeof en]);
   });
 
+  it('BR-253: a server LISTING_CROP_NOT_GROWN on submit surfaces as its own localized message (the server is the gate)', () => {
+    const error = new ApiError({ type: 'about:blank', title: 'Unprocessable', status: 422, code: 'LISTING_CROP_NOT_GROWN' });
+    const key = listingErrorMessageKey(error, 'farmer.listings.error.generic');
+    expect(key).toBe('farmer.listings.error.LISTING_CROP_NOT_GROWN');
+    expect(en[key as keyof typeof en]).toBeTruthy();
+    const taKeys = ta as Record<string, string>;
+    expect(taKeys[key]).toBeTruthy();
+    expect(taKeys[key]).not.toBe(en[key as keyof typeof en]);
+  });
+
   it('BR-07: a server PRICE_ABOVE_CEILING on submit surfaces as the localized ceiling message', () => {
     const error = new ApiError({ type: 'about:blank', title: 'Unprocessable', status: 422, code: 'PRICE_ABOVE_CEILING' });
     expect(listingErrorMessageKey(error, 'farmer.listings.error.generic')).toBe('farmer.listings.error.PRICE_ABOVE_CEILING');
@@ -517,6 +550,7 @@ describe('Farmer listings: counter-offer state (BR-10 / BR-11 mirrors)', () => {
       'VALIDATION_FAILED',
       'IDEMPOTENCY_KEY_REUSED',
       'FORBIDDEN',
+      'LISTING_CROP_NOT_GROWN',
     ] as const;
     for (const code of codes) {
       const key = listingErrorMessageKey(

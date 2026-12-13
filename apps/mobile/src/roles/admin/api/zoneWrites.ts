@@ -5,22 +5,31 @@
  * - POST /v1/admin/zones/:id/transfer-farmers
  */
 import { adminPatch, adminPost } from './http';
+import type { AdminZoneDetailDto } from './zones';
 
+/**
+ * docs/openapi.yaml AdminZoneCreateRequest. The server schema is `.strict()`, so
+ * a field the spec does not list (district, manager, ...) is a 400, not ignored.
+ */
 export interface CreateZoneBody {
-  name: string;
   code: string;
-  warehouseId: string;
-  district?: string;
-  talukIds?: string[];
-  managerId?: string;
+  name: string;
+  warehouseId?: string;
+  description?: string;
+  taluks?: string[];
+  isActive?: boolean;
 }
 
+/**
+ * docs/openapi.yaml AdminZoneUpdateRequest: every field optional, send only what
+ * changed. Also `.strict()` on the server; the zone code and manager are not
+ * editable through this route.
+ */
 export interface UpdateZoneBody {
   name?: string;
-  warehouseId?: string;
-  district?: string;
-  talukIds?: string[];
-  managerId?: string | null;
+  warehouseId?: string | null;
+  description?: string | null;
+  taluks?: string[];
   isActive?: boolean;
 }
 
@@ -30,13 +39,8 @@ export interface TransferZoneFarmersBody {
   reason?: string;
 }
 
-export interface ZoneWriteResponse {
-  id: string;
-  name: string;
-  code: string;
-  warehouseId: string;
-  isActive: boolean;
-}
+/** Create (201) and edit (200) both answer with docs/openapi.yaml AdminZoneDetail. */
+export type ZoneWriteResponse = AdminZoneDetailDto;
 
 export function createZone(body: CreateZoneBody) {
   return adminPost<ZoneWriteResponse>('/v1/admin/zones', body);

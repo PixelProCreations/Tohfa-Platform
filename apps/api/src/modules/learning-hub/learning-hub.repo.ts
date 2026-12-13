@@ -21,6 +21,24 @@ export interface CropRefRow {
 
 export type ReviewStatus = 'NOT_SUBMITTED' | 'PENDING_REVIEW' | 'APPROVED' | 'REJECTED';
 
+/**
+ * BR-269: one photo of an article, already camelCased by `json_build_object` (it crosses the
+ * wire as one JSON value, like `CropRefRow`). `storageKey` is INTERNAL: the service signs it
+ * into a URL and never copies it into a response.
+ */
+export interface ArticleImageRow {
+  uploadId: string;
+  storageKey: string;
+  sortOrder: number;
+  isCover: boolean;
+}
+
+/** BR-269: the photo set to store for an article: the cover (or none) and the extras in order. */
+export interface ArticleImageSet {
+  coverUploadId: string | null;
+  extraUploadIds: string[];
+}
+
 export interface ArticleRow {
   id: string; title: string; content: string; snippet: string | null;
   read_time: string; author: string; tag: string; language: 'en' | 'ta';
@@ -30,7 +48,10 @@ export interface ArticleRow {
   reviewed_by?: string | null;
   reviewed_at?: string | null;
   review_note?: string | null;
-  crops?: CropRefRow[]; created_at: string; updated_at: string;
+  crops?: CropRefRow[];
+  /** BR-269: every photo of the article (cover included), ordered by sort_order. */
+  images?: ArticleImageRow[];
+  created_at: string; updated_at: string;
 }
 export type ArticleSummaryRow = Omit<ArticleRow, 'content'>;
 
@@ -64,12 +85,31 @@ export interface GroupRow {
   id: string; name: string; description: string | null; category: string;
   created_at: string; updated_at: string; member_count?: string | number; is_joined?: boolean;
   archived_at?: string | null; community_id?: string | null;
+  /** BR-270: the community's name while it is active (ACTIVE_COMMUNITY_NAME_SQL); null otherwise. */
+  community_name?: string | null;
   review_status?: ReviewStatus;
   submitted_for_review_at?: string | null;
   reviewed_by?: string | null;
   reviewed_at?: string | null;
   review_note?: string | null;
 }
+
+/**
+ * BR-270: a community a farmer may see — not archived and not soft-deleted (`c` = communities).
+ * One definition, used by the group reads here and by the farmer community reads, so a group's
+ * `communityName` and the community list can never disagree about what "active" means.
+ */
+export const ACTIVE_COMMUNITY_SQL = 'c.deleted_at IS NULL AND c.is_archived = false AND c.archived_at IS NULL';
+
+/**
+ * BR-270: a group a farmer may see inside a community (`g` = learning_groups). Groups have no
+ * is_published column; an archived group (BR-59q) is the withdrawn one. Review state does not hide
+ * a group (BR-59t: review and publication are independent).
+ */
+export const PUBLISHED_GROUP_SQL = 'g.archived_at IS NULL';
+
+/** BR-270: the group's community name while that community is active, else null. */
+const COMMUNITY_NAME_SELECT = `(SELECT c.name FROM communities c WHERE c.id = g.community_id AND ${ACTIVE_COMMUNITY_SQL}) AS community_name`;
 
 export interface TrainingLockRow {
   id: string; capacity: number | null; is_published: boolean;
@@ -81,6 +121,34 @@ export interface EnrollmentRow {
 
 export interface MembershipRow {
   id: string; group_id: string; farmer_id: string; joined_at: string;
+}
+
+export interface GroupPostRow {
+  id: string;
+  group_id: string;
+  farmer_id: string | null;
+  author_user_id: string | null;
+  author_role: 'FARMER' | 'ADMIN';
+  author_name: string;
+  body: string;
+  media_upload_id: string | null;
+  media_storage_key: string | null;
+  media_mime_type: string | null;
+  media_size_bytes: string | number | null;
+  comments_count: string | number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface GroupPostCommentRow {
+  id: string;
+  post_id: string;
+  farmer_id: string | null;
+  author_user_id: string | null;
+  author_role: 'FARMER' | 'ADMIN';
+  author_name: string;
+  body: string;
+  created_at: string;
 }
 
 function escapeIlike(str: string): string {
@@ -110,6 +178,22 @@ function cropsSubquery(joinTable: string, fkColumn: string, contentTable: string
 }
 
 const ARTICLE_CROPS = cropsSubquery('learning_article_crops', 'article_id', 'learning_articles');
+
+/**
+ * BR-269: an article's photos as one JSON column, for the same reason as `cropsSubquery`: a
+ * page of 20 articles stays ONE query (no per-article photo read), and LIMIT still counts
+ * articles. The upload is joined for its storage key, which the service signs; a soft-deleted
+ * upload is left out of the read. Correlated on the article row, so a read that cannot see the
+ * article (a farmer and an unpublished article) cannot see its photos either.
+ */
+const ARTICLE_IMAGES = `COALESCE((
+      SELECT json_agg(json_build_object('uploadId', lai.upload_id, 'storageKey', up.storage_key,
+                                        'sortOrder', lai.sort_order, 'isCover', lai.is_cover)
+                      ORDER BY lai.sort_order)
+        FROM learning_article_images lai
+        JOIN uploads up ON up.id = lai.upload_id AND up.deleted_at IS NULL
+       WHERE lai.article_id = learning_articles.id
+    ), '[]'::json) AS images`;
 const VIDEO_CROPS = cropsSubquery('learning_video_crops', 'video_id', 'learning_videos');
 
 export interface FindArticlesParams {
@@ -152,6 +236,13 @@ export interface LearningHubRepo {
    */
   replaceArticleCrops(db: Executor, articleId: string, cropIds: string[]): Promise<CropRefRow[]>;
   replaceVideoCrops(db: Executor, videoId: string, cropIds: string[]): Promise<CropRefRow[]>;
+  /**
+   * BR-269. Replaces an article's whole photo set (cover at sort_order 0, extras 1..n in the
+   * order given) and returns the resulting rows ordered by sort_order. Must run inside the
+   * caller's transaction, between the article write and its audit row. The uploads themselves
+   * are not touched.
+   */
+  replaceArticleImages(db: Executor, articleId: string, images: ArticleImageSet): Promise<ArticleImageRow[]>;
 
   // Articles
   findArticles(db: Executor, params: FindArticlesParams): Promise<{ rows: ArticleSummaryRow[]; total: number }>;
@@ -199,6 +290,43 @@ export interface LearningHubRepo {
     farmerId: string,
   ): Promise<{ membership: MembershipRow; created: boolean }>;
   leaveGroup(db: Executor, groupId: string, farmerId: string): Promise<boolean>;
+  isGroupMember(db: Executor, groupId: string, farmerId: string): Promise<boolean>;
+
+  // Group Feed Posts & Comments
+  findGroupPosts(
+    db: Executor,
+    groupId: string,
+    params: { page: number; limit: number },
+  ): Promise<{ rows: GroupPostRow[]; total: number }>;
+  findGroupPostById(db: Executor, groupId: string, postId: string): Promise<GroupPostRow | null>;
+  createGroupPost(
+    db: Executor,
+    params: {
+      groupId: string;
+      farmerId: string | null;
+      authorUserId: string;
+      body: string;
+      mediaUploadId: string | null;
+    },
+  ): Promise<GroupPostRow>;
+  softDeleteGroupPost(
+    db: Executor,
+    groupId: string,
+    postId: string,
+  ): Promise<boolean>;
+  findGroupPostComments(
+    db: Executor,
+    postId: string,
+  ): Promise<GroupPostCommentRow[]>;
+  createGroupPostComment(
+    db: Executor,
+    params: {
+      postId: string;
+      farmerId: string | null;
+      authorUserId: string;
+      body: string;
+    },
+  ): Promise<GroupPostCommentRow>;
 
   // Content Review (BR-59t)
   submitReview(
@@ -246,6 +374,26 @@ async function replaceContentCrops(
   return res.rows;
 }
 
+const GROUP_POST_SELECT = `
+  SELECT p.id, p.group_id, p.farmer_id, p.author_user_id,
+         CASE WHEN p.farmer_id IS NULL THEN 'ADMIN' ELSE 'FARMER' END AS author_role,
+         u.full_name AS author_name, p.body,
+         p.media_upload_id,
+         up.storage_key AS media_storage_key,
+         up.mime_type AS media_mime_type,
+         up.size_bytes::text AS media_size_bytes,
+         (
+           SELECT count(*)::int
+           FROM learning_group_post_comments c
+           WHERE c.post_id = p.id AND c.deleted_at IS NULL
+         ) AS comments_count,
+         p.created_at, p.updated_at
+  FROM learning_group_posts p
+  LEFT JOIN farmers f ON f.id = p.farmer_id
+  JOIN users u ON u.id = COALESCE(p.author_user_id, f.user_id)
+  LEFT JOIN uploads up ON up.id = p.media_upload_id AND up.deleted_at IS NULL
+`;
+
 export const learningHubRepo: LearningHubRepo = {
   // ── Crop tagging (BR-59r) ──────────────────────────────────────────────────
   async findLiveCropIds(db, cropIds) {
@@ -263,6 +411,37 @@ export const learningHubRepo: LearningHubRepo = {
 
   async replaceVideoCrops(db, videoId, cropIds) {
     return replaceContentCrops(db, 'learning_video_crops', 'video_id', videoId, cropIds);
+  },
+
+  // ── Article photos (BR-269) ────────────────────────────────────────────────
+  async replaceArticleImages(db, articleId, { coverUploadId, extraUploadIds }) {
+    // DELETE-then-INSERT is "replace the set" (as replaceContentCrops): nothing reads between
+    // the two statements, and no (article_id, sort_order) row is ever updated in place.
+    await db.query(`DELETE FROM learning_article_images WHERE article_id = $1`, [articleId]);
+    const uploadIds = coverUploadId === null ? extraUploadIds : [coverUploadId, ...extraUploadIds];
+    if (uploadIds.length > 0) {
+      // The cover is always position 0; extras keep 1..n whether or not there is a cover.
+      const sortOrders = coverUploadId === null
+        ? extraUploadIds.map((_, i) => i + 1)
+        : [0, ...extraUploadIds.map((_, i) => i + 1)];
+      const isCover = uploadIds.map((_, i) => coverUploadId !== null && i === 0);
+      await db.query(
+        `INSERT INTO learning_article_images (article_id, upload_id, sort_order, is_cover)
+         SELECT $1, u.upload_id, u.sort_order, u.is_cover
+           FROM unnest($2::uuid[], $3::int[], $4::boolean[]) AS u(upload_id, sort_order, is_cover)`,
+        [articleId, uploadIds, sortOrders, isCover],
+      );
+    }
+    const res = await db.query<ArticleImageRow>(
+      `SELECT lai.upload_id AS "uploadId", up.storage_key AS "storageKey",
+              lai.sort_order AS "sortOrder", lai.is_cover AS "isCover"
+         FROM learning_article_images lai
+         JOIN uploads up ON up.id = lai.upload_id AND up.deleted_at IS NULL
+        WHERE lai.article_id = $1
+        ORDER BY lai.sort_order`,
+      [articleId],
+    );
+    return res.rows;
   },
 
   // ── Articles ───────────────────────────────────────────────────────────────
@@ -304,7 +483,8 @@ export const learningHubRepo: LearningHubRepo = {
       SELECT id, title, snippet, read_time, author, tag, language,
              is_published, review_status, submitted_for_review_at, reviewed_by,
              reviewed_at, review_note, created_at, updated_at,
-             ${ARTICLE_CROPS}
+             ${ARTICLE_CROPS},
+             ${ARTICLE_IMAGES}
       FROM learning_articles
       ${whereClause}
       ORDER BY created_at DESC
@@ -321,7 +501,8 @@ export const learningHubRepo: LearningHubRepo = {
       `SELECT id, title, content, snippet, read_time, author, tag, language,
               is_published, review_status, submitted_for_review_at, reviewed_by,
               reviewed_at, review_note, created_at, updated_at,
-              ${ARTICLE_CROPS}
+              ${ARTICLE_CROPS},
+             ${ARTICLE_IMAGES}
        FROM learning_articles
        ${where}`,
       [id],
@@ -337,7 +518,8 @@ export const learningHubRepo: LearningHubRepo = {
        RETURNING id, title, content, snippet, read_time, author, tag, language,
                  is_published, review_status, submitted_for_review_at, reviewed_by,
                  reviewed_at, review_note, created_at, updated_at,
-                 ${ARTICLE_CROPS}`,
+                 ${ARTICLE_CROPS},
+             ${ARTICLE_IMAGES}`,
       [
         body.title,
         body.content,
@@ -397,7 +579,8 @@ export const learningHubRepo: LearningHubRepo = {
        RETURNING id, title, content, snippet, read_time, author, tag, language,
                  is_published, review_status, submitted_for_review_at, reviewed_by,
                  reviewed_at, review_note, created_at, updated_at,
-                 ${ARTICLE_CROPS}`,
+                 ${ARTICLE_CROPS},
+             ${ARTICLE_IMAGES}`,
       params,
     );
     return res.rows[0] ?? null;
@@ -825,6 +1008,7 @@ export const learningHubRepo: LearningHubRepo = {
              g.review_status, g.submitted_for_review_at, g.reviewed_by, g.reviewed_at, g.review_note,
              g.created_at, g.updated_at,
              (SELECT count(*)::int FROM learning_group_memberships m WHERE m.group_id = g.id) AS member_count,
+             ${COMMUNITY_NAME_SELECT},
              ${joinedSelect}
       FROM learning_groups g
       ${whereClause}
@@ -852,6 +1036,7 @@ export const learningHubRepo: LearningHubRepo = {
               g.review_status, g.submitted_for_review_at, g.reviewed_by, g.reviewed_at, g.review_note,
               g.created_at, g.updated_at,
               (SELECT count(*)::int FROM learning_group_memberships m WHERE m.group_id = g.id) AS member_count,
+              ${COMMUNITY_NAME_SELECT},
               ${joinedSelect}
        FROM learning_groups g
        WHERE g.id = $1`,
@@ -965,6 +1150,104 @@ export const learningHubRepo: LearningHubRepo = {
     return (res.rowCount ?? 0) > 0;
   },
 
+  async isGroupMember(db, groupId, farmerId) {
+    const res = await db.query<{ is_member: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1 FROM learning_group_memberships
+         WHERE group_id = $1 AND farmer_id = $2
+       ) AS is_member`,
+      [groupId, farmerId],
+    );
+    return res.rows[0]?.is_member ?? false;
+  },
+
+  async findGroupPosts(db, groupId, params) {
+    const { page, limit } = params;
+    const countRes = await db.query<{ total: number }>(
+      `SELECT count(*)::int AS total
+       FROM learning_group_posts
+       WHERE group_id = $1 AND deleted_at IS NULL`,
+      [groupId],
+    );
+    const total = countRes.rows[0]?.total ?? 0;
+    const offset = (page - 1) * limit;
+
+    const res = await db.query<GroupPostRow>(
+      `${GROUP_POST_SELECT}
+       WHERE p.group_id = $1 AND p.deleted_at IS NULL
+       ORDER BY p.created_at DESC, p.id ASC
+       LIMIT $2 OFFSET $3`,
+      [groupId, limit, offset],
+    );
+    return { rows: res.rows, total };
+  },
+
+  async findGroupPostById(db, groupId, postId) {
+    const res = await db.query<GroupPostRow>(
+      `${GROUP_POST_SELECT}
+       WHERE p.group_id = $1 AND p.id = $2 AND p.deleted_at IS NULL
+       LIMIT 1`,
+      [groupId, postId],
+    );
+    return res.rows[0] ?? null;
+  },
+
+  async createGroupPost(db, params) {
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO learning_group_posts (group_id, farmer_id, author_user_id, body, media_upload_id)
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id`,
+      [params.groupId, params.farmerId, params.authorUserId, params.body, params.mediaUploadId],
+    );
+    const created = await this.findGroupPostById(db, params.groupId, inserted.rows[0]!.id);
+    return created!;
+  },
+
+  async softDeleteGroupPost(db, groupId, postId) {
+    const res = await db.query(
+      `UPDATE learning_group_posts
+       SET deleted_at = now(), updated_at = now()
+       WHERE group_id = $1 AND id = $2 AND deleted_at IS NULL`,
+      [groupId, postId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  },
+
+  async findGroupPostComments(db, postId) {
+    const res = await db.query<GroupPostCommentRow>(
+      `SELECT c.id, c.post_id, c.farmer_id, c.author_user_id,
+              CASE WHEN c.farmer_id IS NULL THEN 'ADMIN' ELSE 'FARMER' END AS author_role,
+              u.full_name AS author_name, c.body, c.created_at
+       FROM learning_group_post_comments c
+       LEFT JOIN farmers f ON f.id = c.farmer_id
+       JOIN users u ON u.id = COALESCE(c.author_user_id, f.user_id)
+       WHERE c.post_id = $1 AND c.deleted_at IS NULL
+       ORDER BY c.created_at ASC, c.id ASC`,
+      [postId],
+    );
+    return res.rows;
+  },
+
+  async createGroupPostComment(db, params) {
+    const inserted = await db.query<{ id: string }>(
+      `INSERT INTO learning_group_post_comments (post_id, farmer_id, author_user_id, body)
+       VALUES ($1, $2, $3, $4)
+       RETURNING id`,
+      [params.postId, params.farmerId, params.authorUserId, params.body],
+    );
+    const res = await db.query<GroupPostCommentRow>(
+      `SELECT c.id, c.post_id, c.farmer_id, c.author_user_id,
+              CASE WHEN c.farmer_id IS NULL THEN 'ADMIN' ELSE 'FARMER' END AS author_role,
+              u.full_name AS author_name, c.body, c.created_at
+       FROM learning_group_post_comments c
+       LEFT JOIN farmers f ON f.id = c.farmer_id
+       JOIN users u ON u.id = COALESCE(c.author_user_id, f.user_id)
+       WHERE c.id = $1`,
+      [inserted.rows[0]!.id],
+    );
+    return res.rows[0]!;
+  },
+
   // ── Content Review (BR-59t) ────────────────────────────────────────────────
   async submitReview(db, type, id, note) {
     if (type === 'articles') {
@@ -978,7 +1261,8 @@ export const learningHubRepo: LearningHubRepo = {
          RETURNING id, title, content, snippet, read_time, author, tag, language,
                    is_published, review_status, submitted_for_review_at, reviewed_by,
                    reviewed_at, review_note, created_at, updated_at,
-                   ${ARTICLE_CROPS}`,
+                   ${ARTICLE_CROPS},
+             ${ARTICLE_IMAGES}`,
         [id, note ?? null],
       );
       return res.rows[0] ?? null;
@@ -1047,7 +1331,8 @@ export const learningHubRepo: LearningHubRepo = {
          RETURNING id, title, content, snippet, read_time, author, tag, language,
                    is_published, review_status, submitted_for_review_at, reviewed_by,
                    reviewed_at, review_note, created_at, updated_at,
-                   ${ARTICLE_CROPS}`,
+                   ${ARTICLE_CROPS},
+             ${ARTICLE_IMAGES}`,
         [id, status, reviewerId, note ?? null],
       );
       return res.rows[0] ?? null;

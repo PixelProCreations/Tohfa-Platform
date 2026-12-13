@@ -56,6 +56,15 @@ export function kpiValueText(value: number | null, format: KpiFormat = 'count'):
   return format === 'percent' ? t('pricingCeiling.home.kpi.percent', { pct: String(value) }) : String(value);
 }
 
+/**
+ * A card that counts the rows its target screen lists (an unpaged list): the
+ * row count once loaded, null (the dash) while loading or after a failure.
+ */
+export function loadedCount(items: readonly unknown[] | undefined, error: unknown): number | null {
+  if (error || items === undefined) return null;
+  return items.length;
+}
+
 export function canSee(access: PricingAccess, code: HomeKpiCard['code']): boolean {
   return code === FAIR_PRICE_VIEW ? access.canViewFair : access.canViewRetail;
 }

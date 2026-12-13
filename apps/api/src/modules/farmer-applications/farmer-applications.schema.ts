@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { CURSOR_TAGS, decodeKeysetCursor } from '../../http/keysetCursor.js';
+import { istDateOf } from '../warehouses/market-state.js';
 import { INFO_REQUEST_ITEMS, REJECT_REASON_CODES } from './farmer-applications.review.js';
 
 const mobileRegex = /^\+[1-9][0-9]{7,14}$/;
@@ -274,11 +275,32 @@ export const registrationStepBodySchemas = {
   5: step5ReviewSchema,
 } as const;
 
+/**
+ * BR-302: PATCH /farmers/me. `.strict()` so it matches FarmerProfileUpdate's
+ * `additionalProperties: false` in docs/openapi.yaml (an unknown key is 422, not silently dropped).
+ * The BR-33 locked keys are still declared below so that sending them reaches the service's
+ * 403 FIELD_LOCKED instead of a 422 for an unknown key.
+ */
 export const updateFarmerProfileBody = z
   .object({
-    fullName: z.string().min(2).max(120).optional(),
-    farmingExperienceYears: z.number().int().min(0).max(120).optional(),
-    address: z.string().optional(),
+    fullName: z.string().trim().min(2).max(120).optional(),
+    // BR-302: a REAL calendar date (z.string().date() refuses 2000-02-30, which a bare regex let
+    // through to Postgres) that is not after today's date in Asia/Kolkata. Fixed message: the
+    // value itself is never echoed (see the note on personal fields above).
+    dob: z
+      .string()
+      .date('dob must be a real calendar date (YYYY-MM-DD).')
+      .refine((d) => d <= istDateOf(new Date()), { message: 'dob must not be in the future.' })
+      .nullable()
+      .optional(),
+    gender: z.enum(['MALE', 'FEMALE', 'OTHER']).nullable().optional(),
+    altMobile: z.string().regex(/^\+91[6-9][0-9]{9}$/, 'Must be E.164 Indian mobile (+91XXXXXXXXXX)').nullable().optional(),
+    // BR-302: only null (remove the email) or the farmer's CURRENT email (no-op) is accepted by
+    // the service; a different address changes only through /farmers/me/email/otp + /verify.
+    email: z.string().trim().toLowerCase().email().max(254).nullable().optional(),
+    farmingExperienceYears: z.number().int().min(0).max(90).optional(),
+    farmingType: z.string().trim().min(1).max(120).nullable().optional(),
+    address: z.string().max(300).optional(),
     preferredLocale: z.enum(['en', 'ta']).optional(),
     /**
      * BR-259: id of the caller's own PROFILE_PHOTO upload (POST /uploads/sign); null removes
@@ -289,8 +311,24 @@ export const updateFarmerProfileBody = z
     mobile: z.any().optional(),
     aadhaar: z.any().optional(),
     aadhaarNumber: z.any().optional(),
-  });
+  })
+  .strict();
 export type UpdateFarmerProfileBody = z.infer<typeof updateFarmerProfileBody>;
+
+export const farmerEmailOtpBody = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(254),
+  })
+  .strict();
+export type FarmerEmailOtpBody = z.infer<typeof farmerEmailOtpBody>;
+
+export const farmerEmailVerifyBody = z
+  .object({
+    email: z.string().trim().toLowerCase().email().max(254),
+    code: z.string().regex(/^[0-9]{4,8}$/),
+  })
+  .strict();
+export type FarmerEmailVerifyBody = z.infer<typeof farmerEmailVerifyBody>;
 
 export const listAdminApplicationsQuery = z.object({
   status: z

@@ -1689,6 +1689,49 @@ const GRANT_CASES: readonly GrantCase[] = [
     expected: ScopeLevel.NONE,
     because: 'D2 implementer default: matches payout.approve_above_10k (SA only).',
   },
+  // --- BR-250: mark an APPROVED payout PAID (bank reference) ---
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-250: Super Admin records the bank transfer of an approved payout.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.TOHFA_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-250 implementer default (BR-31: TOHFA Admin may release payouts; dual approval already passed).',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.FARMER_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-250: no payout authority outside Super Admin and TOHFA Admin.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.MAIN_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'Main Warehouse Admin has no payout authority (role summary).',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.SUB_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-250: no payout authority outside Super Admin and TOHFA Admin.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.NONE,
+    because: 'A farmer cannot assert their own payout was paid.',
+  },
+  {
+    permission: 'payout.mark_paid',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'Customers never touch farmer payouts.',
+  },
   // --- Brief 10 D5/D6: Admin farmer farm records on behalf ---
   {
     permission: 'farmer.farm_records.manage',
@@ -1713,6 +1756,49 @@ const GRANT_CASES: readonly GrantCase[] = [
     role: RoleCode.FARMER,
     expected: ScopeLevel.NONE,
     because: 'Farmers use their own /farmers/me/* permissions, not admin behalf.',
+  },
+  // --- BR-248: admin read-only soil view (owner-approved 2026-12-04) ---
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.SUPER_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-248: Super Admin may read any farmer\'s soil tests.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.TOHFA_ADMIN,
+    expected: ScopeLevel.ALL,
+    because: 'BR-248: TOHFA Admin may read any farmer\'s soil tests.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.FARMER_ADMIN,
+    expected: ScopeLevel.OWN,
+    because: 'BR-248: Farmer Admin reads soil tests only for farmers in their own zone.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.MAIN_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248: warehouse admins have no agronomy authority over farm soil records.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.SUB_WH_ADMIN,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248: warehouse admins have no agronomy authority over farm soil records.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.FARMER,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248: a farmer reads its own soil via farmer.soil.manage_own, never the admin view.',
+  },
+  {
+    permission: 'farmer.soil.view',
+    role: RoleCode.CUSTOMER,
+    expected: ScopeLevel.NONE,
+    because: 'BR-248 / BR-16: customers never see farm soil data.',
   },
   // --- Brief 10 D9: Subscription extend/waive widened to TOHFA Admin ---
   {
@@ -1765,11 +1851,50 @@ const GRANT_CASES: readonly GrantCase[] = [
     expected: ScopeLevel.NONE,
     because: 'D11: Customers have no access to agricultural inputs catalogue.',
   },
+  // --- BR-256: GET /v1/admin/diary/categories shares the BR-45 write permission. ---
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-256: Super Admin lists and manages the whole diary taxonomy.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-256: TOHFA Admin lists and manages the whole diary taxonomy.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-256: Farmer Admin cannot read the admin taxonomy list.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-256: Main Warehouse Admin cannot read the admin taxonomy list.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-256: Sub Warehouse Admin cannot read the admin taxonomy list.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-256: A farmer reads only the active taxonomy through GET /farmers/me/diary/taxonomy, never the admin list (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-256: A customer has no diary access at all (403).' },
+  // --- BR-258: POST /v1/admin/diary/activities (category + crop-linked activities in one call) reuses the same permission. ---
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-258: Super Admin creates diary activities with crop links.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-258: TOHFA Admin creates diary activities with crop links.' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-258: Farmer Admin cannot create diary activities (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-258: Main Warehouse Admin cannot create diary activities (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-258: Sub Warehouse Admin cannot create diary activities (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-258: A farmer only reads the links through GET /farmers/me/diary/taxonomy, never writes them (403).' },
+  { permission: 'admin.diary_taxonomy.manage', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-258: A customer has no diary access at all (403).' },
   // --- BR-296 (amended 2026-12-08): the farmer dashboard market card reads its own market's state. ---
   { permission: 'farmer.market_status.view_own', role: RoleCode.FARMER, expected: ScopeLevel.OWN, because: "BR-296: a farmer sees whether its own zone warehouse's market is open." },
   { permission: 'farmer.market_status.view_own', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-296: customers use GET /market/status (catalog.browse), not the farmer read.' },
   { permission: 'farmer.market_status.view_own', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-296: admins read GET /admin/warehouses/{id}/market-status (market.schedule.manage).' },
   { permission: 'farmer.market_status.view_own', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-296: not a warehouse-admin read.' },
+  // --- BR-272 (V10): Warehouse admins must never see or hear farmer diary voice notes. ---
+  { permission: 'farmer.diary.voice_note.listen', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-272 (V10): Super Admin may listen to farmer diary voice notes.' },
+  { permission: 'farmer.diary.voice_note.listen', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-272 (V10): TOHFA Admin may listen to farmer diary voice notes.' },
+  { permission: 'farmer.diary.voice_note.listen', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.VIEW, because: 'BR-272 (V10): Farmer Admin may listen to diary voice notes within their assigned zone.' },
+  { permission: 'farmer.diary.voice_note.listen', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-272 (V10): Main Warehouse Admin must never see or hear diary voice notes.' },
+  { permission: 'farmer.diary.voice_note.listen', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-272 (V10): Sub Warehouse Admin must never see or hear diary voice notes.' },
+  { permission: 'farmer.diary.voice_note.listen', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-272 (V10): Farmers access only their own notes via farmer.diary.view_own.' },
+  { permission: 'farmer.diary.voice_note.listen', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-272 (V10) / BR-41: Customers have no diary access at all.' },
+  // --- BR-274: the master lists behind the farmer app dropdowns. Only SA / TOHFA Admin edit them. ---
+  { permission: 'admin.catalog_options.manage', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-274: Super Admin manages the master lists.' },
+  { permission: 'admin.catalog_options.manage', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-274: TOHFA Admin manages the master lists.' },
+  { permission: 'admin.catalog_options.manage', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-274: an elected Farmer Admin does not edit the shared lists (403).' },
+  { permission: 'admin.catalog_options.manage', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-274: warehouse admins do not edit the farmer lists (403).' },
+  { permission: 'admin.catalog_options.manage', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-274: warehouse admins do not edit the farmer lists (403).' },
+  { permission: 'admin.catalog_options.manage', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-274: a farmer only reads the lists (403 on the admin routes).' },
+  { permission: 'admin.catalog_options.manage', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-274: customers never see farm lists (403).' },
+  { permission: 'farmer.catalog_options.view', role: RoleCode.FARMER, expected: ScopeLevel.OWN, because: 'BR-274: a farmer reads the active lists to fill the app dropdowns.' },
+  { permission: 'farmer.catalog_options.view', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.VIEW, because: 'BR-274: mirrors farmer.crops.view_own (the crop-master picker).' },
+  { permission: 'farmer.catalog_options.view', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-274: mirrors farmer.crops.view_own (the crop-master picker).' },
+  { permission: 'farmer.catalog_options.view', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-274: mirrors farmer.crops.view_own (the crop-master picker).' },
+  { permission: 'farmer.catalog_options.view', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-274: warehouse admins have no farm lists (403).' },
+  { permission: 'farmer.catalog_options.view', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-274: warehouse admins have no farm lists (403).' },
+  { permission: 'farmer.catalog_options.view', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-274 / BR-16: customers never see farm lists (403).' },
 ];
 
 describe('docs/rbac.json grants', () => {

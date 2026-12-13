@@ -54,6 +54,25 @@ export function createImagePickerMock() {
   };
 }
 
+/**
+ * @react-native-documents/picker: a TurboModule whose JS imports react-native's
+ * Flow source, so it cannot even be imported in plain Node. Default: the user
+ * cancels. Screens that only import a module using it (e.g. the admin crop image
+ * upload) now load; tests that pick re-mock it in their own file.
+ */
+export function createDocumentPickerMock() {
+  const errorCodes = { OPERATION_CANCELED: 'OPERATION_CANCELED', IN_PROGRESS: 'ASYNC_OP_IN_PROGRESS', UNABLE_TO_OPEN_FILE_TYPE: 'UNABLE_TO_OPEN_FILE_TYPE' };
+  return {
+    errorCodes,
+    types: { allFiles: '*/*', images: 'image/*', pdf: 'application/pdf' },
+    isErrorWithCode: vi.fn((err: unknown) => typeof err === 'object' && err !== null && 'code' in err),
+    pick: vi.fn(async () => {
+      throw Object.assign(new Error('user canceled the document picker'), { code: errorCodes.OPERATION_CANCELED });
+    }),
+    keepLocalCopy: vi.fn(async () => [] as unknown[]),
+  };
+}
+
 export function createGeolocationMock() {
   const Geolocation = {
     getCurrentPosition: vi.fn(),
@@ -64,4 +83,50 @@ export function createGeolocationMock() {
     setRNConfiguration: vi.fn(),
   };
   return { default: Geolocation, ...Geolocation, __esModule: true };
+}
+
+export function createNitroSoundMock() {
+  const Sound = {
+    startRecorder: vi.fn(async () => 'file:///tmp/mock.m4a'),
+    stopRecorder: vi.fn(async () => 'file:///tmp/mock.m4a'),
+    pauseRecorder: vi.fn(async () => ''),
+    resumeRecorder: vi.fn(async () => ''),
+    startPlayer: vi.fn(async () => ''),
+    stopPlayer: vi.fn(async () => ''),
+    pausePlayer: vi.fn(async () => ''),
+    resumePlayer: vi.fn(async () => ''),
+    seekToPlayer: vi.fn(async () => ''),
+    setVolume: vi.fn(async () => ''),
+    setPlaybackSpeed: vi.fn(async () => ''),
+    setSubscriptionDuration: vi.fn(),
+    addRecordBackListener: vi.fn(),
+    removeRecordBackListener: vi.fn(),
+    addPlayBackListener: vi.fn(),
+    removePlayBackListener: vi.fn(),
+    addPlaybackEndListener: vi.fn(),
+    removePlaybackEndListener: vi.fn(),
+  };
+  return {
+    default: Sound,
+    Sound,
+    AudioSourceAndroidType: { MIC: 1 },
+    OutputFormatAndroidType: { MPEG_4: 2 },
+    AudioEncoderAndroidType: { AAC: 3 },
+    AVEncoderAudioQualityIOSType: { medium: 64 },
+    __esModule: true,
+  };
+}
+
+export function createBlobUtilMock() {
+  const BlobUtil = {
+    fs: {
+      dirs: { CacheDir: '/tmp', DocumentDir: '/tmp' },
+      unlink: vi.fn(async () => undefined),
+      exists: vi.fn(async () => false),
+    },
+    config: vi.fn(() => ({
+      fetch: vi.fn(async () => ({ path: () => '/tmp/mock-download.m4a' })),
+    })),
+  };
+  return { default: BlobUtil, ...BlobUtil, __esModule: true };
 }

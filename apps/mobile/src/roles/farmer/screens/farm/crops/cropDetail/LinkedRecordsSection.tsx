@@ -5,10 +5,9 @@ import { authPalette as P, spacing, typography } from '../../../../theme';
 import { AnalyticsChartIcon, BeakerIcon, CalendarIcon, ChevronRightIcon, FlagMilestoneIcon, WorkforceUsersIcon } from './icons';
 import { sectionStyles } from './sectionStyles';
 
+/** Every summary line is pre-formatted by the caller from API data ('—' when there is none). */
 export interface LinkedRecordsSectionProps {
-  achievedMilestonesCount: number;
-  milestonesTotal: number;
-  milestonesPercent: number;
+  milestonesSummary: string;
   diarySummaryText: string;
   inputsSummary: string;
   workforceSummary: string;
@@ -63,9 +62,7 @@ function LinkedRecordCard({
 
 /** "LINKED RECORDS" header plus the five navigation cards. */
 export function LinkedRecordsSection({
-  achievedMilestonesCount,
-  milestonesTotal,
-  milestonesPercent,
+  milestonesSummary,
   diarySummaryText,
   inputsSummary,
   workforceSummary,
@@ -89,11 +86,7 @@ export function LinkedRecordsSection({
           badgeColor={P.twGreen100}
           icon={<FlagMilestoneIcon size={ICON_SIZE} color={P.brandGreen} />}
           title={t('farmer.cropDetail.linked.milestones')}
-          subtitle={t('farmer.cropDetail.linked.milestonesProgress', {
-            done: achievedMilestonesCount,
-            total: milestonesTotal,
-            percent: milestonesPercent,
-          })}
+          subtitle={milestonesSummary}
         />
 
         <LinkedRecordCard

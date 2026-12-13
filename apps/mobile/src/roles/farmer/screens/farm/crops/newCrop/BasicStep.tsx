@@ -1,6 +1,8 @@
 import React from 'react';
 import { Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { authPalette as P, colors } from '../../../../theme';
+import { t } from '../../../../../../i18n/farmer';
+import { cropCategoryLabel } from '../cropCategories';
 import { ChevronDownIcon, InfoTriangleIcon, SproutIcon, ZoneFieldIcon } from './icons';
 import { nt } from './i18n';
 import { ICON_SIZE, styles } from './styles';
@@ -18,6 +20,9 @@ export function BasicStep({
   validation: FieldValidation<NewCropField>;
 }): React.JSX.Element {
   const { state, set } = form;
+  // BR-263 item 10: the chosen crop's category, shown muted beside its name in the Crop field.
+  const chosenCrop = state.cropMasterList.find((c) => c.id === state.selectedCropMasterId);
+  const chosenCategory = chosenCrop !== undefined ? cropCategoryLabel(chosenCrop) : null;
   return (
     <>
       {/* Step hint banner */}
@@ -65,7 +70,14 @@ export function BasicStep({
           onPress={() => set({ showCropPicker: true })}
           activeOpacity={0.8}
         >
-          <Text style={styles.selectorInputText}>{state.cropName}</Text>
+          <Text style={styles.selectorInputText}>
+            {state.cropName}
+            {chosenCategory !== null ? (
+              <Text style={styles.selectorInputCategory}>
+                {t('farmer.cropCategory.inField', { category: chosenCategory })}
+              </Text>
+            ) : null}
+          </Text>
           <ChevronDownIcon size={ICON_SIZE.chevron} color={colors.brandGreen} />
         </TouchableOpacity>
 

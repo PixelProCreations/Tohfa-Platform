@@ -104,7 +104,6 @@ export function EditPersonalModal({
           </TouchableOpacity>
         ))}
       </View>
-      <Text style={styles.farmingTypeNoteEdit}>{t('farmer.profile.farmingType.notSavedNote')}</Text>
 
       <Text style={styles.inputLabel}>{t('farmer.profile.farmName')}</Text>
       <TextInput

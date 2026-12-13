@@ -19,6 +19,7 @@ import {
   type CropHoursSummary,
 } from '../../../api/workforce';
 import type { CropItem } from './ProduceCalendarScreen';
+import { cropDisplayTitle } from './cropItems';
 
 /**
  * ProduceCalendarScreen's `CropItem.id` (e.g. `"crop-1"`) is local mock data
@@ -126,7 +127,8 @@ export function CropWorkforceHoursScreen({
   const cropName = crop?.name ?? 'Carrot';
   const variety = crop?.variety ?? 'Nantes';
   const zone = crop?.zoneShort || crop?.zone || 'Zone 1';
-  const subtitle = `${cropName} — ${variety} · ${zone}`;
+  // Owner 2026-12-14: the crop name once when there is no seed variety of the farmer's own.
+  const subtitle = `${cropDisplayTitle(cropName, variety)} · ${zone}`;
 
   // ── Farm context ── (same self-resolution pattern as WorkforceScreen.tsx)
   const [resolvedFarmId, setResolvedFarmId] = useState(farmId ?? '');

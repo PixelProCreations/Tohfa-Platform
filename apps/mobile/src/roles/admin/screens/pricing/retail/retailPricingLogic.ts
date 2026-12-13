@@ -110,6 +110,119 @@ export function retailCardView(row: RetailPriceRowView, access: RetailPricingAcc
   };
 }
 
+// ─── Per-crop card (owner 2026-12-11: "the same card" as the ceiling list) ───
+
+/** The grade strip's columns, in order. REJECT is never sold, so it has no column. */
+export const RETAIL_STRIP_GRADES = ['GRADE_1', 'GRADE_2', 'GRADE_3'] as const;
+type StripGrade = (typeof RETAIL_STRIP_GRADES)[number];
+
+/**
+ * admin.crop_taxonomy.manage reads GET /admin/crop-master, the only source of a
+ * crop's picture for this list (GET /retail-prices sends none). Fail closed.
+ */
+export const CROP_MASTER_READ = 'admin.crop_taxonomy.manage';
+
+export function canReadCropPictures(can: Can | undefined): boolean {
+  return can === undefined ? false : can(CROP_MASTER_READ);
+}
+
+/** Every loaded retail row of one crop, for one card. */
+export interface RetailCropGroup {
+  cropId: string;
+  cropName: string | null;
+  categoryName: string | null;
+  /** Grade 1 when the crop has one, else its first row: what the card's Details / Edit hand over. */
+  primaryRow: RetailPriceRowView;
+  byGrade: Partial<Record<StripGrade, RetailPriceRowView>>;
+  rows: RetailPriceRowView[];
+}
+
+/**
+ * Groups rows by crop in the order they arrive. The server sorts by crop name
+ * then grade (pricing.repo listRetailPrices), so the cards keep the list's
+ * crop-name order. If a crop has two rows for one grade, the first is shown.
+ */
+export function groupRetailRowsByCrop(rows: readonly RetailPriceRowView[]): RetailCropGroup[] {
+  const byCrop = new Map<string, RetailPriceRowView[]>();
+  for (const row of rows) {
+    const existing = byCrop.get(row.cropId);
+    if (existing) existing.push(row);
+    else byCrop.set(row.cropId, [row]);
+  }
+  const groups: RetailCropGroup[] = [];
+  for (const [cropId, cropRows] of byCrop) {
+    const byGrade: Partial<Record<StripGrade, RetailPriceRowView>> = {};
+    for (const grade of RETAIL_STRIP_GRADES) {
+      const found = cropRows.find((r) => r.grade === grade);
+      if (found) byGrade[grade] = found;
+    }
+    const primaryRow = byGrade.GRADE_1 ?? cropRows[0]!;
+    const named = cropRows.find((r) => r.cropName !== null);
+    const categorised = cropRows.find((r) => r.category?.name);
+    groups.push({
+      cropId,
+      cropName: named?.cropName ?? null,
+      categoryName: categorised?.category?.name ?? null,
+      primaryRow,
+      byGrade,
+      rows: cropRows,
+    });
+  }
+  return groups;
+}
+
+export interface RetailCropCell {
+  key: StripGrade;
+  label: string;
+  /** "₹280/kg", or the dash for a grade with no retail price. */
+  price: string;
+}
+
+export interface RetailCropCardView {
+  /** The most recent effective-from among the crop's grades, with that grade: "20 Nov 2026 · Grade 1". */
+  dateLine: string;
+  cells: RetailCropCell[];
+  /** Any grade above its ceiling flags the crop; null without fair_price.view or without a ceiling. */
+  badge: CeilingBadge | null;
+}
+
+export function retailPerKgText(money: Money | null): string {
+  const formatted = formatPrice(money);
+  return formatted === null ? noValue() : t('pricingRetail.perKg', { price: formatted });
+}
+
+function latestRow(rows: readonly RetailPriceRowView[]): RetailPriceRowView {
+  // YYYY-MM-DD compares as text; on a tie the earlier (lower) grade stays.
+  return rows.reduce((latest, r) => (r.effectiveFrom > latest.effectiveFrom ? r : latest));
+}
+
+export function retailCropCardView(group: RetailCropGroup, access: RetailPricingAccess): RetailCropCardView {
+  const latest = latestRow(group.rows);
+  let badge: CeilingBadge | null = null;
+  if (access.canViewCeiling) {
+    for (const row of group.rows) {
+      const one = ceilingBadge(row.ceilingComparison);
+      if (one === 'above') {
+        badge = 'above';
+        break;
+      }
+      if (one === 'within') badge = 'within';
+    }
+  }
+  return {
+    dateLine: t('pricingRetail.cropCard.dateLine', {
+      date: formatAdminDay(latest.effectiveFrom) || noValue(),
+      grade: gradeLabel(latest.grade),
+    }),
+    cells: RETAIL_STRIP_GRADES.map((grade) => ({
+      key: grade,
+      label: gradeLabel(grade),
+      price: retailPerKgText(group.byGrade[grade]?.retailPrice ?? null),
+    })),
+    badge,
+  };
+}
+
 // ─── Search and filter ───────────────────────────────────────────────────────
 
 /** The loaded rows whose crop name or grade label contains `search` (GET /retail-prices takes no text query). */
@@ -122,15 +235,19 @@ export function filterRetailRows(rows: readonly RetailPriceRowView[], search: st
 export const ALL_GRADES = 'ALL';
 export type GradeChoice = PricingGrade | typeof ALL_GRADES;
 
-/** The design's filter sheet had Category, Grade and Status; only Grade has an API parameter. */
+/** Category + Grade filter values for GET /retail-prices (BR-280). */
 export interface RetailFilterValues {
   grade: GradeChoice;
+  categoryId?: string | undefined;
 }
 
 export const INITIAL_RETAIL_FILTERS: RetailFilterValues = { grade: ALL_GRADES };
 
 export function toRetailListFilters(values: RetailFilterValues): RetailPriceListFilters {
-  return values.grade === ALL_GRADES ? {} : { grade: values.grade };
+  return {
+    ...(values.grade === ALL_GRADES ? {} : { grade: values.grade }),
+    ...(values.categoryId ? { categoryId: values.categoryId } : {}),
+  };
 }
 
 export function gradeChoiceLabel(choice: GradeChoice): string {

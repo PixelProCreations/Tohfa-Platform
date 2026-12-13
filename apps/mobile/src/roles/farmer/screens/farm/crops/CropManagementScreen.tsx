@@ -120,7 +120,6 @@ function ChevronRightIcon({ size = 18, color = P.twGray400 }: { size?: number; c
 
 interface ManagementModule {
   id: string;
-  code: string;
   title: string;
   description: string;
   bgColor: string;
@@ -130,7 +129,6 @@ interface ManagementModule {
 const MODULES: ManagementModule[] = [
   {
     id: 'input_mgmt',
-    code: 'FR-F05',
     title: 'Input Management',
     description: 'Fertilizers, fertigation schedule, approved inputs',
     bgColor: P.forestGreen,
@@ -138,7 +136,6 @@ const MODULES: ManagementModule[] = [
   },
   {
     id: 'soil_mgmt',
-    code: 'FR-F06',
     title: 'Soil Management',
     description: 'Soil tests, health tracker, amendments, rotation',
     bgColor: P.earthBrown,
@@ -146,7 +143,6 @@ const MODULES: ManagementModule[] = [
   },
   {
     id: 'pest_mgmt',
-    code: 'FR-F07',
     title: 'Pest Management',
     description: 'Detection log, pest library, treatment schedule',
     bgColor: P.twRed600,
@@ -255,7 +251,6 @@ export function CropManagementScreen({
               </View>
 
               <View style={styles.cardContent}>
-                <Text style={styles.cardCode}>{item.code}</Text>
                 <Text style={styles.cardTitle}>{item.title}</Text>
                 <Text style={styles.cardDesc}>{item.description}</Text>
               </View>

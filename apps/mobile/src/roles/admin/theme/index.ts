@@ -103,8 +103,10 @@ export const adminColors = {
    */
   platform: {
     error: hex('error'),
+    success: hex('success'),
     warning: hex('warning'),
     info: hex('info'),
+    purple: hex('purple'),
     neutral100: neutral('neutral100'),
     neutral600: neutral('neutral600'),
     neutral700: neutral('neutral700'),
@@ -241,6 +243,14 @@ export const adminType = {
   rowMeta: textStyle(tokens.typeStyle.adminRowMeta),
   /** 10 / 700 — KPI delta, badge label, caption. */
   caption: textStyle(tokens.typeStyle.adminCaption),
+  /** 12 / 700 — readable badges, pills, column headers, step labels, chips (Market & Pricing). */
+  readableLabel: textStyle(tokens.typeStyle.adminLabel),
+  /** 12 / 400 — readable subtitles, notes, errors, dates (Market & Pricing). */
+  readableMeta: textStyle(tokens.typeStyle.small),
+  /** 14 / 400 — readable inputs, search, dropdown text (Market & Pricing). */
+  readableBody: textStyle(tokens.typeStyle.body),
+  /** 14 / 600 — readable crop names, prices, proposed prices (Market & Pricing). */
+  readableValue: textStyle(tokens.typeStyle.button),
 } as const;
 
 /**

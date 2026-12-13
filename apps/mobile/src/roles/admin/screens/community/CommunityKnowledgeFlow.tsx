@@ -254,7 +254,14 @@ export function CommunityKnowledgeFlow({
               setSelectedContent({ kind: 'group', id: groupId });
               navigate('content_item_detail');
             }}
-            onNavigateCreateGroup={() => navigate('create_group')}
+            onNavigateCreateGroup={() => {
+              setEditTarget(undefined);
+              navigate('create_group');
+            }}
+            onNavigateEditGroup={(groupId) => {
+              setEditTarget(groupId ? { kind: 'group', id: groupId } : undefined);
+              navigate('create_group');
+            }}
           />
         );
 

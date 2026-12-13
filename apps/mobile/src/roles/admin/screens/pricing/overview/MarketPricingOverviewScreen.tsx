@@ -386,12 +386,9 @@ const styles = StyleSheet.create({
   },
   headerTitle: {
     ...adminType.title,
-    fontSize: 18,
-    lineHeight: 22,
-    fontWeight: '800',
     color: adminColors.onBrand,
     flex: 1,
-    marginLeft: 6,
+    marginLeft: adminSpacing.xsSm,
   },
   scroll: {
     flex: 1,
@@ -399,7 +396,7 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingHorizontal: adminSpacing.md,
     paddingTop: adminSpacing.md,
-    paddingBottom: adminSpacing.xl * 2,
+    paddingBottom: adminSpacing.xl,
   },
 
   // Search Bar
@@ -416,24 +413,22 @@ const styles = StyleSheet.create({
     ...adminShadow.sm,
   },
   searchInput: {
-    ...adminType.body,
-    fontSize: 13,
+    ...adminType.readableBody,
     color: adminColors.ink,
     flex: 1,
-    marginLeft: 8,
+    marginLeft: adminSpacing.sm,
     paddingVertical: 0,
   },
   filterBtn: {
-    padding: 4,
+    padding: adminSpacing.xs,
     alignItems: 'center',
     justifyContent: 'center',
   },
   countSubtitle: {
-    ...adminType.caption,
-    fontSize: 11.5,
+    ...adminType.readableMeta,
     color: adminColors.muted,
     marginBottom: adminSpacing.md,
-    marginLeft: 2,
+    marginLeft: adminSpacing.xs / 2,
   },
 
   // Records List
@@ -455,42 +450,35 @@ const styles = StyleSheet.create({
     marginBottom: 4,
   },
   cardTitle: {
-    ...adminType.rowTitle,
-    fontSize: 14,
+    ...adminType.readableValue,
     fontWeight: '800',
     color: adminColors.ink,
   },
   cardCategoryText: {
-    ...adminType.caption,
-    fontSize: 11.5,
+    ...adminType.readableMeta,
     color: adminColors.muted,
-    marginBottom: 4,
+    marginBottom: adminSpacing.xs,
   },
   cardDetailsText: {
-    ...adminType.body,
-    fontSize: 12,
+    ...adminType.readableBody,
     color: adminColors.ink,
-    lineHeight: 17,
   },
   cardUpdatedText: {
-    ...adminType.caption,
-    fontSize: 11,
+    ...adminType.readableMeta,
     color: adminColors.muted,
-    marginTop: 4,
-    marginBottom: 10,
+    marginTop: adminSpacing.xs,
+    marginBottom: adminSpacing.smMd,
   },
 
   // Badges
   badgePill: {
-    paddingHorizontal: 8,
-    paddingVertical: 2,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs / 2,
     borderRadius: adminRadius.full,
     borderWidth: 1,
   },
   badgeText: {
-    ...adminType.caption,
-    fontSize: 10.5,
-    fontWeight: '700',
+    ...adminType.readableLabel,
   },
   badgeCompliant: {
     backgroundColor: adminColors.success.bg,
@@ -528,8 +516,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 2,
   },
   actionBtnText: {
-    ...adminType.caption,
-    fontSize: 12,
+    ...adminType.readableLabel,
     fontWeight: '800',
     color: adminColors.brandDeep,
   },
@@ -553,9 +540,7 @@ const styles = StyleSheet.create({
     maxHeight: '85%',
   },
   modalTitle: {
-    ...adminType.sectionHead,
-    fontSize: 18,
-    fontWeight: '800',
+    ...adminType.title,
     color: adminColors.ink,
     marginBottom: adminSpacing.md,
   },
@@ -571,16 +556,14 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 8,
+    paddingVertical: adminSpacing.sm,
   },
   detailsLabel: {
-    ...adminType.caption,
-    fontSize: 12,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   detailsValue: {
-    ...adminType.body,
-    fontSize: 12.5,
+    ...adminType.readableValue,
     fontWeight: '700',
     color: adminColors.ink,
   },
@@ -599,8 +582,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   modalCloseBtnText: {
-    ...adminType.rowTitle,
-    fontSize: 13.5,
+    ...adminType.readableValue,
     fontWeight: '700',
     color: adminColors.ink,
   },

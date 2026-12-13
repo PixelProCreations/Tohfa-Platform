@@ -1,12 +1,34 @@
 /**
- * Screen 40 — Set / Update Fair Price Ceilings (origin/Superadmin-main design),
- * wired live to GET /fair-prices (crop options) and POST /fair-prices (write).
+ * Screen 40 — Set Fair Price Ceilings (origin/Superadmin-main design), wired
+ * live to GET /fair-prices (current ceilings) and POST /fair-prices/bulk (write).
  *
- * BR-08: only pricing.fair_price.set may save a ceiling; Save stays disabled
- * without permission, without a valid positive crop+amount, or while pending.
- * Money stays in integer paise (parseRupeesToPaise / formatPaise).
+ * One crop at a time, every grade at once (owner 2026-12-11: refilling the form
+ * once per grade was "the worst user experience"). The crop, effective date,
+ * frequency and reason are chosen once; each grade the crop sells (crop master
+ * supportedGrades, never REJECT) gets a row with its current ceiling and a price
+ * box. Only the grades with a typed price are sent.
+ *
+ * Why the bulk apply and not N calls to POST /fair-prices: the bulk apply is one
+ * transaction (BR-281 rule 4), so either every typed grade of the crop is saved
+ * or none is, and a refused grade comes back keyed to its own row (BR-281j).
+ * Looping the single endpoint could leave Grade 1 saved and Grade 2 refused.
+ * No basisFairPriceId is sent, so there is no stale-basis check, exactly as the
+ * single POST /fair-prices this form used before.
+ *
+ * BR-08: only pricing.fair_price.set (and the bulk apply's
+ * pricing.fair_price.bulk_update, the same Super Admin grant) may save; Save
+ * stays disabled without them, without a valid positive amount, or while
+ * pending. Money stays in integer paise (parseRupeesToPaise / formatPaise).
+ *
+ * BR-09: each grade given a new ceiling also needs its retail price (owner
+ * 2026-12-11: retail is mandatory), and it must not exceed that grade's new
+ * ceiling. An admin without pricing.retail_price.set has no retail column and
+ * still saves ceilings only. Retail prices go to POST /retail-prices after the
+ * ceilings are stored, as before (a separate endpoint, so a retail failure
+ * leaves the stored ceilings in place and is shown on its row for a retry; until
+ * then the customer pays the ceiling, BR-283).
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -21,16 +43,28 @@ import {
   View,
 } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
+import { tokens } from '@tohfa/design-tokens';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { toPaise, type Money } from '@tohfa/shared-types';
+import { ApiError } from '../../../../shell/api/client';
 import { adminErrorKey } from '../../api/errors';
-import { FAIR_PRICE_FREQUENCIES, PRICING_GRADES, type FairPriceFrequency, type PricingGrade } from '../../api/pricing';
-import { useCreateFairPrice, useCreateRetailPrice, useFairPriceList, useRetailPriceList } from '../../api/pricingHooks';
-import { buildFairPriceBody, buildRetailPriceBody, formatPrice, todayInIndia } from '../../api/pricingMappers';
-import { useCropMasterList } from '../../api/produceHooks';
+import {
+  FAIR_PRICE_FREQUENCIES,
+  SELLABLE_PRICING_GRADES,
+  type BulkFairPriceResult,
+  type CreateRetailPriceBody,
+  type FairPriceCreateBody,
+  type FairPriceFrequency,
+  type PricingGrade,
+  type SellablePricingGrade,
+} from '../../api/pricing';
+import { useBulkFairPriceUpdate, useCreateRetailPrice, useFairPriceList, useRetailPriceList } from '../../api/pricingHooks';
+import { buildFairPriceBody, buildRetailPriceBody, formatPrice, toPricingMoney, todayInIndia } from '../../api/pricingMappers';
+import { useCatalogCategories, useCropMasterList } from '../../api/produceHooks';
+import { offeredCategories } from '../produce/cropFormLogic';
 import { AdminCalendarPickerModal } from '../../components/AdminCalendarPickerModal';
-import { t } from '../../i18n';
-import { formatPaise, parseRupeesToPaise } from '../../money/paise';
+import { t, type TranslationKey } from '../../i18n';
+import { parseRupeesToPaise } from '../../money/paise';
 import type { Can } from '../../permissions/can';
 import {
   ADMIN_BUTTON_HEIGHT,
@@ -57,13 +91,14 @@ export interface UpdateFairPriceScreenProps {
   can?: Can | undefined;
   /** The caller's warehouse, for the query cache key only. */
   warehouseId?: string | undefined;
-  /** The ceiling being changed. When omitted, the Super Admin picks a crop from live ceilings. */
+  /** The crop to open with. When omitted, the Super Admin picks a crop. */
   selection?: FairPriceSelection | undefined;
-  /** Fires only after the server stored the new ceiling (a real 201). */
+  /**
+   * Fires when the admin taps Done after a save the server stored (a real 200).
+   * The screen no longer leaves on its own, so the saved result stays visible.
+   */
   onSaved?: (() => void) | undefined;
 }
-
-const STEP_PAISE = 100;
 
 function BackArrowIcon({ size = 22, color = adminColors.onBrand }: { size?: number; color?: string }) {
   return (
@@ -111,163 +146,379 @@ function CalendarIcon({ size = 18, color = adminColors.muted }: { size?: number;
   );
 }
 
-function paiseToPlainRupees(paise: number): string {
-  const whole = Math.trunc(paise / 100);
-  const rem = Math.abs(paise % 100);
-  return rem === 0 ? String(whole) : `${whole}.${String(rem).padStart(2, '0')}`;
+const ALL_CATEGORIES = 'ALL';
+
+function toSellableGrades(raw: readonly string[] | null | undefined): readonly SellablePricingGrade[] {
+  if (!Array.isArray(raw) || raw.length === 0) return SELLABLE_PRICING_GRADES;
+  const filtered = raw.filter((g): g is SellablePricingGrade =>
+    (SELLABLE_PRICING_GRADES as readonly string[]).includes(g),
+  );
+  return filtered.length > 0 ? filtered : SELLABLE_PRICING_GRADES;
+}
+
+function isSellableGrade(g: string): g is SellablePricingGrade {
+  return (SELLABLE_PRICING_GRADES as readonly string[]).includes(g);
+}
+
+type GradeText = Partial<Record<SellablePricingGrade, string>>;
+
+/** A message for one grade's row, as an i18n key (never the server's English text). */
+interface RowNote {
+  key: TranslationKey;
+  params?: Record<string, string | number>;
+}
+
+/**
+ * Null when the refusal is about the whole form rather than the grade (a past
+ * effective date is refused on every row): the form-level error line says it.
+ */
+function rowNoteFor(reason: unknown, field: unknown, scheduledFrom: unknown): RowNote | null {
+  if (reason === 'SAME_DATE_EXISTS') return { key: 'pricingUpdate.bulk.statusSameDate' };
+  if (reason === 'SCHEDULED_CONFLICT' && typeof scheduledFrom === 'string') {
+    return { key: 'pricingUpdate.bulk.statusScheduled', params: { date: scheduledFrom } };
+  }
+  if (field === 'effectiveFrom') return null;
+  if (field === 'ceilingPrice') return { key: 'pricingUpdate.fair.rowPriceInvalid' };
+  return { key: 'pricingUpdate.fair.rowNotSaved' };
+}
+
+/**
+ * The refused grades of a failed bulk apply (BR-281j): the server reports every
+ * bad row by its index in `meta.errors` and in the `errors` map
+ * (`body.items.<i>.<field>`); the index maps back to the grade that was sent.
+ */
+export function rowErrorsFromBulkFailure(
+  err: unknown,
+  sent: readonly FairPriceCreateBody[],
+): Partial<Record<SellablePricingGrade, RowNote>> {
+  if (!(err instanceof ApiError)) return {};
+  const out: Partial<Record<SellablePricingGrade, RowNote>> = {};
+  const gradeAt = (index: number): SellablePricingGrade | null => {
+    const g = sent[index]?.grade;
+    return g !== undefined && isSellableGrade(g) ? g : null;
+  };
+  const metaErrors = err.problem.meta?.['errors'];
+  if (Array.isArray(metaErrors)) {
+    for (const entry of metaErrors) {
+      if (entry === null || typeof entry !== 'object') continue;
+      const e = entry as Record<string, unknown>;
+      const grade = typeof e['index'] === 'number' ? gradeAt(e['index']) : null;
+      if (grade === null || out[grade] !== undefined) continue;
+      const note = rowNoteFor(e['reason'], e['field'], e['scheduledFrom']);
+      if (note !== null) out[grade] = note;
+    }
+  }
+  for (const key of Object.keys(err.problem.errors ?? {})) {
+    const m = /^body\.items\.(\d+)\.(\w+)/.exec(key);
+    if (m === null) continue;
+    const grade = gradeAt(Number(m[1]));
+    if (grade === null || out[grade] !== undefined) continue;
+    const note = rowNoteFor(undefined, m[2], undefined);
+    if (note !== null) out[grade] = note;
+  }
+  return out;
 }
 
 export function UpdateFairPriceScreen({ onBack, can, warehouseId, selection, onSaved }: UpdateFairPriceScreenProps) {
   const canView = can !== undefined && can('pricing.fair_price.view');
-  const canSet = can !== undefined && can('pricing.fair_price.set');
+  // The bulk apply checks pricing.fair_price.bulk_update; docs/rbac.json grants it
+  // exactly where it grants pricing.fair_price.set (Super Admin only).
+  const canSet = can !== undefined && can('pricing.fair_price.set') && can('pricing.fair_price.bulk_update');
   const canViewRetail = can !== undefined && can('pricing.retail_price.view');
   const canSetRetail = can !== undefined && can('pricing.retail_price.set');
   const canManageCrops = can !== undefined && can('admin.crop_taxonomy.manage');
-  const list = useFairPriceList(warehouseId, {}, { enabled: canView });
-  const retailList = useRetailPriceList(warehouseId, {}, { enabled: canViewRetail && canSetRetail });
+  const categoriesQuery = useCatalogCategories({ enabled: canView || canManageCrops });
   const cropMaster = useCropMasterList({ enabled: canManageCrops });
-  const write = useCreateFairPrice({ enabled: canSet });
+  const write = useBulkFairPriceUpdate({ enabled: canSet });
   const retailWrite = useCreateRetailPrice({ enabled: canSetRetail });
 
   const [pickedCropId, setPickedCropId] = useState<string>(selection?.cropId ?? '');
   const [pickedCropName, setPickedCropName] = useState<string | null>(selection?.cropName ?? null);
-  const [grade, setGrade] = useState<PricingGrade>(selection?.grade ?? 'GRADE_1');
-  const [amountInput, setAmountInput] = useState<string>(
-    selection?.ceilingPrice != null ? paiseToPlainRupees(toPaise(selection.ceilingPrice)) : '',
-  );
-  const [retailPriceInput, setRetailPriceInput] = useState<string>('');
+  /** Typed ceiling per grade, as typed ("48", "48.50"). Blank = not sent. */
+  const [prices, setPrices] = useState<GradeText>({});
+  const [retailInputs, setRetailInputs] = useState<GradeText>({});
   const [frequency, setFrequency] = useState<FairPriceFrequency>(selection?.frequency ?? 'WEEKLY');
+  const [frequencyDirty, setFrequencyDirty] = useState<boolean>(false);
   const [effectiveFrom, setEffectiveFrom] = useState<string>(() => todayInIndia());
   const [notes, setNotes] = useState<string>('');
-  const [saved, setSaved] = useState(false);
+
+  /** The ceilings this form stored for the chosen crop, per grade. */
+  const [savedCeilings, setSavedCeilings] = useState<Partial<Record<SellablePricingGrade, Money>>>({});
+  const [applyResult, setApplyResult] = useState<BulkFairPriceResult | null>(null);
+  const [retailSavedCount, setRetailSavedCount] = useState<number>(0);
+  const [rowErrors, setRowErrors] = useState<Partial<Record<SellablePricingGrade, RowNote>>>({});
+  const [retailInFlight, setRetailInFlight] = useState<SellablePricingGrade | null>(null);
+  /** Every typed ceiling and retail price of the last Save was stored. */
+  const [finished, setFinished] = useState(false);
+  const inFlightRef = useRef(false);
 
   const [cropModalVisible, setCropModalVisible] = useState(false);
-  const [gradeModalVisible, setGradeModalVisible] = useState(false);
+  const [cropCategoryFilter, setCropCategoryFilter] = useState<string>(ALL_CATEGORIES);
   const [calendarVisible, setCalendarVisible] = useState(false);
 
+  const activeCropId = pickedCropId;
+  // One read for the whole crop: every grade's ceiling in force today.
+  const list = useFairPriceList(
+    warehouseId,
+    activeCropId !== '' ? { cropId: activeCropId } : {},
+    { enabled: canView && activeCropId !== '' },
+  );
+  const retailList = useRetailPriceList(
+    warehouseId,
+    activeCropId !== '' ? { cropId: activeCropId } : {},
+    { enabled: canViewRetail && canSetRetail && activeCropId !== '' },
+  );
+
+  const categoryChoices = useMemo(
+    () => offeredCategories(categoriesQuery.data?.items),
+    [categoriesQuery.data?.items],
+  );
+  const categoryNameById = useMemo(
+    () => new Map(categoryChoices.map((c) => [c.id, c.name])),
+    [categoryChoices],
+  );
+
   const cropOptions = useMemo(() => {
-    const seen = new Map<string, string>();
-    if (selection?.cropId) {
-      seen.set(selection.cropId, selection.cropName ?? t('pricingUpdate.noValue'));
-    }
-    for (const row of list.items) {
-      if (!seen.has(row.cropId)) {
-        seen.set(row.cropId, row.cropName ?? t('pricingUpdate.noValue'));
+    const seen = new Map<
+      string,
+      {
+        cropId: string;
+        cropName: string;
+        categoryId: string | null;
+        categoryName: string | null;
+        supportedGrades: readonly SellablePricingGrade[];
       }
+    >();
+    if (selection?.cropId) {
+      seen.set(selection.cropId, {
+        cropId: selection.cropId,
+        cropName: selection.cropName ?? t('pricingUpdate.noValue'),
+        categoryId: null,
+        categoryName: null,
+        supportedGrades: SELLABLE_PRICING_GRADES,
+      });
     }
     for (const crop of cropMaster.data?.items ?? []) {
-      if (crop.isActive && !seen.has(crop.id)) {
-        seen.set(crop.id, crop.name);
-      }
+      if (!crop.isActive) continue;
+      seen.set(crop.id, {
+        cropId: crop.id,
+        cropName: crop.name,
+        categoryId: crop.categoryId,
+        categoryName: categoryNameById.get(crop.categoryId) ?? null,
+        supportedGrades: toSellableGrades(crop.supportedGrades),
+      });
     }
-    return Array.from(seen.entries()).map(([cropId, cropName]) => ({ cropId, cropName }));
-  }, [list.items, cropMaster.data?.items, selection]);
+    return Array.from(seen.values()).sort((a, b) => a.cropName.localeCompare(b.cropName));
+  }, [cropMaster.data?.items, selection, categoryNameById]);
 
-  const activeCropId = pickedCropId !== '' ? pickedCropId : (selection?.cropId ?? '');
-  const activeCropName =
-    pickedCropName ?? cropOptions.find((c) => c.cropId === activeCropId)?.cropName ?? null;
-
-  const matchingRow = useMemo(
-    () => list.items.find((r) => r.cropId === activeCropId && r.grade === grade) ?? null,
-    [list.items, activeCropId, grade],
-  );
-  const matchingRetailRow = useMemo(
-    () => retailList.items.find((r) => r.cropId === activeCropId && r.grade === grade) ?? null,
-    [retailList.items, activeCropId, grade],
+  const filteredCropOptions = useMemo(
+    () =>
+      cropCategoryFilter === ALL_CATEGORIES
+        ? cropOptions
+        : cropOptions.filter((c) => c.categoryId === cropCategoryFilter),
+    [cropOptions, cropCategoryFilter],
   );
 
-  const selectCropAndSeedFields = (cropId: string, cropName: string) => {
-    setPickedCropId(cropId);
-    setPickedCropName(cropName);
-    setRetailPriceInput('');
-    setSaved(false);
-    const row = list.items.find((r) => r.cropId === cropId && r.grade === grade)
-      ?? list.items.find((r) => r.cropId === cropId);
-    if (row) {
-      setGrade(row.grade);
-      if (row.ceilingPrice != null) {
-        setAmountInput(paiseToPlainRupees(toPaise(row.ceilingPrice)));
-      }
-      if (row.frequency != null) {
-        setFrequency(row.frequency);
-      }
-    } else {
-      setAmountInput('');
+  const selectedCropOption = useMemo(
+    () => cropOptions.find((c) => c.cropId === activeCropId) ?? null,
+    [cropOptions, activeCropId],
+  );
+  const gradeRows: readonly SellablePricingGrade[] =
+    activeCropId === '' ? [] : (selectedCropOption?.supportedGrades ?? SELLABLE_PRICING_GRADES);
+  const activeCropName = pickedCropName ?? selectedCropOption?.cropName ?? null;
+
+  const currentByGrade = useMemo(() => {
+    const out = new Map<string, Money | null>();
+    for (const r of list.items) {
+      if (r.cropId === activeCropId && !out.has(r.grade)) out.set(r.grade, r.ceilingPrice);
     }
-    setCropModalVisible(false);
+    return out;
+  }, [list.items, activeCropId]);
+  const retailByGrade = useMemo(() => {
+    const out = new Map<string, Money | null>();
+    for (const r of retailList.items) {
+      if (r.cropId === activeCropId && !out.has(r.grade)) out.set(r.grade, r.retailPrice);
+    }
+    return out;
+  }, [retailList.items, activeCropId]);
+  const listFrequency = list.items.find((r) => r.cropId === activeCropId && r.frequency !== null)?.frequency ?? null;
+
+  // The crop's stored review frequency is the starting choice until the admin picks one.
+  useEffect(() => {
+    if (frequencyDirty || listFrequency === null) return;
+    setFrequency(listFrequency);
+  }, [frequencyDirty, listFrequency]);
+
+  const currentCeilingFor = (g: SellablePricingGrade): Money | null => {
+    const fromList = currentByGrade.get(g);
+    if (fromList != null) return fromList;
+    return selection?.cropId === activeCropId && selection.grade === g ? selection.ceilingPrice : null;
   };
 
-  const stepAmount = (deltaPaise: number) => {
-    const current = parseRupeesToPaise(amountInput) ?? 0;
-    const next = Math.max(STEP_PAISE, current + deltaPaise);
-    setAmountInput(paiseToPlainRupees(next));
-    setSaved(false);
-  };
-
-  const body =
-    activeCropId === ''
-      ? null
-      : buildFairPriceBody({
-          cropId: activeCropId,
-          grade,
-          ceilingInput: amountInput,
-          effectiveFrom,
-          frequency,
-          notes,
-        });
-
-  const parsedPreviewPaise = parseRupeesToPaise(amountInput);
-  const hasRetailInput = canSetRetail && retailPriceInput.trim() !== '';
-  const parsedRetailPaise = hasRetailInput ? parseRupeesToPaise(retailPriceInput) : null;
-  const retailBody =
-    hasRetailInput && activeCropId !== ''
-      ? buildRetailPriceBody({
-          cropId: activeCropId,
-          grade,
-          priceInput: retailPriceInput,
-          effectiveFrom,
-        })
-      : null;
-  const retailInvalid = hasRetailInput && (parsedRetailPaise === null || parsedRetailPaise <= 0);
-  const retailAboveCeiling =
-    hasRetailInput &&
-    !retailInvalid &&
-    parsedRetailPaise !== null &&
-    parsedPreviewPaise !== null &&
-    parsedRetailPaise > parsedPreviewPaise;
-
-  const isSaving = write.isPending || retailWrite.isPending;
-  const saveDisabled = !canSet || body === null || retailInvalid || retailAboveCeiling || isSaving;
-  const activeError = retailWrite.error ?? write.error;
-  const errorKey = activeError === undefined || activeError === null ? null : adminErrorKey(activeError);
-
-  const handleSave = () => {
-    if (saveDisabled || body === null) return;
-    setSaved(false);
-    if (retailBody === null) {
-      write.run(body, () => {
-        setSaved(true);
-        write.finish();
-        if (onSaved) onSaved();
-      });
-      return;
-    }
-    write.run(body, () => {
-      write.finish();
-      retailWrite.run(retailBody, () => {
-        setSaved(true);
-        retailWrite.finish();
-        if (onSaved) onSaved();
-      });
+  const clearRowError = (g: SellablePricingGrade) => {
+    if (rowErrors[g] === undefined) return;
+    setRowErrors((prev) => {
+      const next = { ...prev };
+      delete next[g];
+      return next;
     });
   };
 
+  const resetForCrop = () => {
+    setPrices({});
+    setRetailInputs({});
+    setSavedCeilings({});
+    setApplyResult(null);
+    setRetailSavedCount(0);
+    setRowErrors({});
+    setFinished(false);
+    setFrequencyDirty(false);
+    // A refusal for the previous crop must not show under the next one.
+    if (write.error != null) write.reset();
+    if (retailWrite.error != null) retailWrite.finish();
+  };
+
+  const selectCrop = (crop: (typeof cropOptions)[number]) => {
+    if (crop.cropId !== activeCropId) resetForCrop();
+    setPickedCropId(crop.cropId);
+    setPickedCropName(crop.cropName);
+    setCropModalVisible(false);
+  };
+
+  const startAnotherCrop = () => {
+    resetForCrop();
+    setPickedCropId('');
+    setPickedCropName(null);
+    setNotes('');
+    setCropModalVisible(true);
+  };
+
+  /** Each grade's typed values, checked the way the server will check them. */
+  const rows = gradeRows.map((g) => {
+    const raw = prices[g] ?? '';
+    const typed = raw.trim() !== '';
+    const paise = typed ? parseRupeesToPaise(raw) : null;
+    const priceInvalid = typed && (paise === null || paise <= 0);
+    const item =
+      typed && !priceInvalid
+        ? buildFairPriceBody({ cropId: activeCropId, grade: g, ceilingInput: raw, effectiveFrom, frequency })
+        : null;
+
+    const retailRaw = retailInputs[g] ?? '';
+    const retailTyped = canSetRetail && retailRaw.trim() !== '';
+    const retailPaise = retailTyped ? parseRupeesToPaise(retailRaw) : null;
+    const retailInvalid = retailTyped && (retailPaise === null || retailPaise <= 0);
+    // BR-09: the ceiling the retail price must stay under is this grade's new one:
+    // typed now, or stored by this form a moment ago (a retail retry).
+    const saved = savedCeilings[g];
+    const ceilingPaise = item !== null ? paise : saved !== undefined ? toPaise(saved) : null;
+    const retailNeedsCeiling = retailTyped && !retailInvalid && ceilingPaise === null;
+    const retailAboveCeiling =
+      retailTyped && !retailInvalid && ceilingPaise !== null && retailPaise !== null && retailPaise > ceilingPaise;
+    const retailBody =
+      retailTyped && !retailInvalid && !retailNeedsCeiling && !retailAboveCeiling
+        ? buildRetailPriceBody({ cropId: activeCropId, grade: g, priceInput: retailRaw, effectiveFrom })
+        : null;
+    // Owner 2026-12-11: a grade given a new ceiling must also be given its retail
+    // price. Only for an admin who can set retail prices: without
+    // pricing.retail_price.set there is no retail column, and blocking them would
+    // stop them saving ceilings at all. Keyed to the ceiling typed now, so a retry
+    // after a failed retail save (ceiling already stored and cleared) is not blocked.
+    const retailMissing = canSetRetail && typed && !retailTyped;
+    const retailErrorKey: TranslationKey | null = retailInvalid
+      ? 'pricingUpdate.fair.retailInvalid'
+      : retailAboveCeiling
+        ? 'pricingUpdate.fair.retailAboveCeiling'
+        : retailNeedsCeiling
+          ? 'pricingUpdate.fair.retailNeedsCeiling'
+          : retailMissing
+            ? 'pricingUpdate.fair.retailRequired'
+            : null;
+    return { grade: g, raw, retailRaw, priceInvalid, item, retailBody, retailErrorKey };
+  });
+
+  const items: FairPriceCreateBody[] = rows.flatMap((r) => (r.item === null ? [] : [{ ...r.item, source: 'MANUAL' as const }]));
+  const retailQueue: CreateRetailPriceBody[] = rows.flatMap((r) => (r.retailBody === null ? [] : [r.retailBody]));
+  const anyInvalid = rows.some((r) => r.priceInvalid || r.retailErrorKey !== null);
+
+  const isSaving = write.isPending || retailWrite.isPending;
+  const saveDisabled =
+    !canSet || activeCropId === '' || anyInvalid || (items.length === 0 && retailQueue.length === 0) || isSaving;
+
+  // A retail write that failed is shown on the row it belongs to.
+  const retailFailedGrade = retailWrite.error != null ? retailInFlight : null;
+  const hasRowErrors = Object.keys(rowErrors).length > 0;
+  const generalError = write.error != null && !hasRowErrors ? write.error : retailFailedGrade === null ? retailWrite.error : null;
+  const errorKey = generalError === undefined || generalError === null ? null : adminErrorKey(generalError);
+
+  const runRetail = (queue: readonly CreateRetailPriceBody[], index: number) => {
+    const body = queue[index];
+    if (body === undefined) {
+      setRetailInFlight(null);
+      setFinished(true);
+      return;
+    }
+    const grade = body.grade;
+    if (isSellableGrade(grade)) setRetailInFlight(grade);
+    retailWrite.run(body, () => {
+      retailWrite.finish();
+      setRetailInputs((prev) => ({ ...prev, [grade]: '' }));
+      setRetailSavedCount((c) => c + 1);
+      runRetail(queue, index + 1);
+    });
+  };
+
+  const handleSave = async () => {
+    if (saveDisabled || inFlightRef.current) return;
+    inFlightRef.current = true;
+    setFinished(false);
+    setRowErrors({});
+    setApplyResult(null);
+    setRetailSavedCount(0);
+    const sent = items;
+    const queue = retailQueue;
+    try {
+      if (sent.length > 0) {
+        const trimmedNote = notes.trim();
+        let result: BulkFairPriceResult;
+        try {
+          result = await write.mutateAsync({
+            mode: 'MANUAL',
+            ...(trimmedNote !== '' ? { note: trimmedNote } : {}),
+            items: sent,
+          });
+        } catch (err) {
+          // All or nothing: no grade was stored. Keep every typed price and mark the refused rows.
+          setRowErrors(rowErrorsFromBulkFailure(err, sent));
+          return;
+        }
+        write.finish();
+        setApplyResult(result);
+        setSavedCeilings((prev) => {
+          const next = { ...prev };
+          for (const stored of result.items) {
+            const money = toPricingMoney(stored.ceilingPrice);
+            if (stored.cropId === activeCropId && isSellableGrade(stored.grade) && money !== null) {
+              next[stored.grade] = money;
+            }
+          }
+          return next;
+        });
+        setPrices((prev) => {
+          const next = { ...prev };
+          for (const s of sent) if (isSellableGrade(s.grade)) next[s.grade] = '';
+          return next;
+        });
+      }
+      runRetail(queue, 0);
+    } finally {
+      inFlightRef.current = false;
+    }
+  };
+
   const dash = t('pricingUpdate.noValue');
-  const currentCeilingMoney = matchingRow?.ceilingPrice ?? (selection?.grade === grade ? selection.ceilingPrice : null);
-  const currentText =
-    currentCeilingMoney == null
-      ? t('pricingUpdate.fair.currentUnknown')
-      : t('pricingUpdate.fair.current', { price: formatPrice(currentCeilingMoney) ?? dash });
+  const affectedRetail = applyResult?.affectedRetailPrices ?? [];
+  const appliedCount = applyResult?.applied ?? 0;
 
   return (
     <SafeAreaView style={styles.root}>
@@ -301,7 +552,9 @@ export function UpdateFairPriceScreen({ onBack, can, warehouseId, selection, onS
               <SproutCircleIcon />
               <View style={styles.cropSelectorMeta}>
                 <Text style={styles.cropName}>{activeCropName ?? t('pricingUpdate.fair.selectCrop')}</Text>
-                <Text style={styles.cropSubtitle}>{currentText}</Text>
+                {selectedCropOption?.categoryName ? (
+                  <Text style={styles.cropSubtitle}>{selectedCropOption.categoryName}</Text>
+                ) : null}
               </View>
             </View>
             <ChevronDownIcon size={20} color={adminColors.muted} />
@@ -309,104 +562,99 @@ export function UpdateFairPriceScreen({ onBack, can, warehouseId, selection, onS
 
           {/* Main Form Card */}
           <View style={styles.formCard}>
-            {/* Grade Dropdown */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>
-                {t('pricingUpdate.fair.gradeLabel')} <Text style={styles.requiredStar}>*</Text>
-              </Text>
-              <TouchableOpacity
-                style={styles.dropdownInput}
-                onPress={() => setGradeModalVisible(true)}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                testID="pricingUpdate.fair.gradePicker"
-              >
-                <Text style={styles.dropdownInputValue}>{t(`pricingCeiling.grade.${grade}` as never)}</Text>
-                <ChevronDownIcon size={18} color={adminColors.muted} />
-              </TouchableOpacity>
-            </View>
-
-            {/* Ceiling Amount + Steppers */}
-            <View style={styles.fieldGroup}>
-              <Text style={styles.fieldLabel}>
-                {t('pricingUpdate.fair.amountLabel')} <Text style={styles.requiredStar}>*</Text>
-              </Text>
-              <View style={styles.amountStepRow}>
-                <TouchableOpacity
-                  style={styles.stepBtn}
-                  onPress={() => stepAmount(-STEP_PAISE)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('pricingUpdate.fair.decrease')}
-                  testID="pricingUpdate.fair.decrease"
-                >
-                  <Text style={styles.stepBtnText}>−</Text>
-                </TouchableOpacity>
-                <TextInput
-                  style={styles.amountInput}
-                  value={amountInput}
-                  onChangeText={(txt) => {
-                    setAmountInput(txt);
-                    setSaved(false);
-                  }}
-                  keyboardType="decimal-pad"
-                  placeholder={t('pricingUpdate.fair.amountPlaceholder')}
-                  placeholderTextColor={adminColors.placeholder}
-                  testID="pricingUpdate.fair.amountInput"
-                />
-                <TouchableOpacity
-                  style={styles.stepBtn}
-                  onPress={() => stepAmount(STEP_PAISE)}
-                  activeOpacity={0.7}
-                  accessibilityRole="button"
-                  accessibilityLabel={t('pricingUpdate.fair.increase')}
-                  testID="pricingUpdate.fair.increase"
-                >
-                  <Text style={styles.stepBtnText}>+</Text>
-                </TouchableOpacity>
-              </View>
-              {parsedPreviewPaise !== null ? (
-                <Text style={styles.previewText} testID="pricingUpdate.fair.amount">
-                  {formatPaise(parsedPreviewPaise)}
-                </Text>
-              ) : null}
-            </View>
-
-            {canSetRetail ? (
+            {/* Every grade of the crop: current ceiling and the new price */}
+            {gradeRows.length > 0 ? (
               <View style={styles.fieldGroup}>
-                <Text style={styles.fieldLabel}>{t('pricingUpdate.fair.retailAmountLabel')}</Text>
-                <TextInput
-                  style={styles.amountInput}
-                  value={retailPriceInput}
-                  onChangeText={(txt) => {
-                    setRetailPriceInput(txt);
-                    setSaved(false);
-                  }}
-                  keyboardType="decimal-pad"
-                  placeholder={t('pricingUpdate.fair.retailAmountPlaceholder')}
-                  placeholderTextColor={adminColors.placeholder}
-                  testID="pricingUpdate.fair.retailAmountInput"
-                />
-                {matchingRetailRow?.retailPrice != null ? (
-                  <Text style={styles.noteText}>
-                    {t('pricingUpdate.fair.current', { price: formatPrice(matchingRetailRow.retailPrice) ?? dash })}
-                  </Text>
-                ) : null}
-                {parsedRetailPaise !== null && !retailInvalid && !retailAboveCeiling ? (
-                  <Text style={styles.previewText} testID="pricingUpdate.fair.retailAmount">
-                    {formatPaise(parsedRetailPaise)}
-                  </Text>
-                ) : null}
-                {retailInvalid ? (
-                  <Text style={styles.errorText} testID="pricingUpdate.fair.retailError">
-                    {t('pricingUpdate.fair.retailInvalid')}
-                  </Text>
-                ) : null}
-                {retailAboveCeiling ? (
-                  <Text style={styles.errorText} testID="pricingUpdate.fair.retailError">
-                    {t('pricingUpdate.fair.retailAboveCeiling')}
-                  </Text>
-                ) : null}
+                <Text style={styles.fieldLabel}>
+                  {t('pricingUpdate.fair.amountLabel')} <Text style={styles.requiredStar}>*</Text>
+                </Text>
+                <Text style={styles.hintText}>{t('pricingUpdate.fair.gradesHint')}</Text>
+                <View style={styles.gradeHeaderRow}>
+                  <Text style={[styles.gradeColHeader, styles.gradeColName]}>{t('pricingUpdate.fair.gradeLabel')}</Text>
+                  <Text style={[styles.gradeColHeader, styles.gradeColCell]}>{t('pricingUpdate.bulk.colCurrent')}</Text>
+                  <Text style={[styles.gradeColHeader, styles.gradeColCell]}>{t('pricingUpdate.fair.colNew')}</Text>
+                  {canSetRetail ? (
+                    <Text style={[styles.gradeColHeader, styles.gradeColCell]}>
+                      {t('pricingUpdate.fair.colRetail')} <Text style={styles.requiredStar}>*</Text>
+                    </Text>
+                  ) : null}
+                </View>
+                {rows.map((row) => {
+                  const g = row.grade;
+                  const current = currentCeilingFor(g);
+                  const savedMoney = savedCeilings[g];
+                  const rowError = row.priceInvalid ? { key: 'pricingUpdate.fair.rowPriceInvalid' as TranslationKey } : rowErrors[g];
+                  const retailNow = retailByGrade.get(g) ?? null;
+                  const retailError =
+                    row.retailErrorKey !== null
+                      ? t(row.retailErrorKey)
+                      : retailFailedGrade === g && retailWrite.error != null
+                        ? t(adminErrorKey(retailWrite.error))
+                        : null;
+                  return (
+                    <View key={g} style={styles.gradeRowGroup} testID={`pricingUpdate.fair.gradeRow.${g}`}>
+                      <View style={styles.gradeRow}>
+                        <Text style={[styles.gradeName, styles.gradeColName]}>{t(`pricingCeiling.grade.${g}` as never)}</Text>
+                        <Text style={[styles.gradeCurrent, styles.gradeColCell]} testID={`pricingUpdate.fair.gradeCurrent.${g}`}>
+                          {formatPrice(current) ?? dash}
+                        </Text>
+                        <View style={[styles.gradeColCell, styles.gradeCellCenter]}>
+                          <TextInput
+                            style={styles.priceBox}
+                            value={row.raw}
+                            onChangeText={(txt) => {
+                              setPrices((prev) => ({ ...prev, [g]: txt }));
+                              clearRowError(g);
+                              setFinished(false);
+                            }}
+                            keyboardType="decimal-pad"
+                            placeholder={t('pricingUpdate.bulk.pricePlaceholder')}
+                            placeholderTextColor={adminColors.muted}
+                            accessibilityLabel={`${t(`pricingCeiling.grade.${g}` as never)} ${t('pricingUpdate.fair.colNew')}`}
+                            testID={`pricingUpdate.fair.amountInput.${g}`}
+                          />
+                        </View>
+                        {canSetRetail ? (
+                          <View style={[styles.gradeColCell, styles.gradeCellCenter]}>
+                            <TextInput
+                              style={styles.priceBox}
+                              value={row.retailRaw}
+                              onChangeText={(txt) => {
+                                setRetailInputs((prev) => ({ ...prev, [g]: txt }));
+                                setFinished(false);
+                              }}
+                              keyboardType="decimal-pad"
+                              placeholder={t('pricingUpdate.bulk.pricePlaceholder')}
+                              placeholderTextColor={adminColors.muted}
+                              accessibilityLabel={`${t(`pricingCeiling.grade.${g}` as never)} ${t('pricingUpdate.fair.colRetail')}`}
+                              testID={`pricingUpdate.fair.retailAmountInput.${g}`}
+                            />
+                          </View>
+                        ) : null}
+                      </View>
+                      {rowError !== undefined ? (
+                        <Text style={styles.rowErrorLine} testID={`pricingUpdate.fair.rowError.${g}`}>
+                          {t(rowError.key, rowError.params)}
+                        </Text>
+                      ) : null}
+                      {retailError !== null ? (
+                        <Text style={styles.rowErrorLine} testID={`pricingUpdate.fair.retailError.${g}`}>
+                          {retailError}
+                        </Text>
+                      ) : null}
+                      {savedMoney !== undefined ? (
+                        <Text style={styles.rowSavedLine} testID={`pricingUpdate.fair.savedPrice.${g}`}>
+                          {t('pricingUpdate.fair.savedPrice', { price: formatPrice(savedMoney) ?? dash })}
+                        </Text>
+                      ) : null}
+                      {canSetRetail && retailNow !== null ? (
+                        <Text style={styles.rowNoteLine}>
+                          {t('pricingUpdate.fair.retailCurrent', { price: formatPrice(retailNow) ?? dash })}
+                        </Text>
+                      ) : null}
+                    </View>
+                  );
+                })}
               </View>
             ) : null}
 
@@ -422,7 +670,10 @@ export function UpdateFairPriceScreen({ onBack, can, warehouseId, selection, onS
                     <TouchableOpacity
                       key={freq}
                       style={[styles.frequencyPill, isSelected && styles.frequencyPillActive]}
-                      onPress={() => setFrequency(freq)}
+                      onPress={() => {
+                        setFrequency(freq);
+                        setFrequencyDirty(true);
+                      }}
                       activeOpacity={0.75}
                       accessibilityRole="button"
                       testID={`pricingUpdate.fair.freq.${freq}`}
@@ -480,90 +731,140 @@ export function UpdateFairPriceScreen({ onBack, can, warehouseId, selection, onS
                 {t(errorKey)}
               </Text>
             ) : null}
-            {saved && errorKey === null ? (
+            {applyResult !== null ? (
               <Text style={styles.successText} testID="pricingUpdate.fair.saved">
-                {retailBody !== null ? t('pricingUpdate.fair.retailBothSaved') : t('pricingUpdate.fair.saved')}
+                {appliedCount === 1 ? t('pricingUpdate.fair.saved') : t('pricingUpdate.bulk.applied', { count: appliedCount })}
               </Text>
+            ) : null}
+            {retailSavedCount > 0 ? (
+              <Text style={styles.successText} testID="pricingUpdate.fair.retailSaved">
+                {t('pricingUpdate.fair.retailSavedCount', { count: retailSavedCount })}
+              </Text>
+            ) : null}
+            {/* BR-09b: retail prices the new ceilings left above them, as the server reported. */}
+            {affectedRetail.length > 0 ? (
+              <View style={styles.affectedRetailCard} testID="pricingUpdate.fair.affectedRetail">
+                <Text style={styles.affectedRetailHeading}>
+                  {t('pricingUpdate.bulk.affectedRetailHeading', { count: affectedRetail.length })}
+                </Text>
+                {affectedRetail.map((rp) => (
+                  <Text key={rp.id} style={styles.affectedRetailItem}>
+                    {t('pricingUpdate.bulk.affectedRetailItem', {
+                      crop: rp.cropName ?? activeCropName ?? dash,
+                      grade: t(`pricingCeiling.grade.${rp.grade}` as never),
+                      price: rp.price,
+                    })}
+                  </Text>
+                ))}
+              </View>
             ) : null}
           </View>
 
           {/* Bottom Actions */}
           <View style={styles.bottomActions}>
-            <TouchableOpacity
-              style={[styles.primarySaveBtn, saveDisabled && styles.primarySaveBtnDisabled]}
-              onPress={handleSave}
-              disabled={saveDisabled}
-              activeOpacity={0.8}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: saveDisabled, busy: isSaving }}
-              testID="pricingUpdate.fair.save"
-            >
-              {isSaving ? <ActivityIndicator color={adminColors.onBrand} style={styles.spinnerMargin} /> : null}
-              <Text style={styles.primarySaveBtnText}>
-                {isSaving ? t('pricingUpdate.fair.saving') : t('pricingUpdate.fair.save')}
-              </Text>
-            </TouchableOpacity>
+            {finished ? (
+              <TouchableOpacity
+                style={styles.primarySaveBtn}
+                onPress={startAnotherCrop}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                testID="pricingUpdate.fair.setAnother"
+              >
+                <Text style={styles.primarySaveBtnText}>{t('pricingUpdate.fair.setAnotherCrop')}</Text>
+              </TouchableOpacity>
+            ) : (
+              <TouchableOpacity
+                style={[styles.primarySaveBtn, saveDisabled && styles.primarySaveBtnDisabled]}
+                onPress={() => void handleSave()}
+                disabled={saveDisabled}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: saveDisabled, busy: isSaving }}
+                testID="pricingUpdate.fair.save"
+              >
+                {isSaving ? <ActivityIndicator color={adminColors.onBrand} style={styles.spinnerMargin} /> : null}
+                <Text style={styles.primarySaveBtnText}>
+                  {isSaving ? t('pricingUpdate.fair.saving') : t('pricingUpdate.fair.saveAll')}
+                </Text>
+              </TouchableOpacity>
+            )}
 
             <TouchableOpacity
               style={styles.secondaryCancelBtn}
-              onPress={onBack}
+              onPress={finished ? (onSaved ?? onBack) : onBack}
               activeOpacity={0.8}
               accessibilityRole="button"
+              testID={finished ? 'pricingUpdate.fair.done' : 'pricingUpdate.fair.cancel'}
             >
-              <Text style={styles.secondaryCancelBtnText}>{t('pricingUpdate.fair.cancel')}</Text>
+              <Text style={styles.secondaryCancelBtnText}>
+                {finished ? t('pricingUpdate.bulk.done') : t('pricingUpdate.fair.cancel')}
+              </Text>
             </TouchableOpacity>
           </View>
         </ScrollView>
       </KeyboardAvoidingView>
 
-      {/* Live Crop Picker Modal */}
+      {/* Live Crop Picker Modal (aligned with Crop Master & grouped by Category) */}
       <Modal visible={cropModalVisible} transparent animationType="fade" onRequestClose={() => setCropModalVisible(false)}>
         <Pressable style={styles.modalBackdrop} onPress={() => setCropModalVisible(false)}>
-          <View style={styles.dropdownModalCard}>
+          <Pressable style={styles.dropdownModalCard} onPress={() => undefined}>
             <Text style={styles.dropdownModalTitle}>{t('pricingUpdate.fair.selectCrop')}</Text>
+            {categoryChoices.length > 0 ? (
+              <ScrollView
+                horizontal
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.categoryChipRow}
+                style={styles.categoryChipScroll}
+              >
+                <TouchableOpacity
+                  style={[styles.categoryChip, cropCategoryFilter === ALL_CATEGORIES && styles.categoryChipActive]}
+                  onPress={() => setCropCategoryFilter(ALL_CATEGORIES)}
+                  testID="pricingUpdate.fair.categoryChip.ALL"
+                >
+                  <Text
+                    style={[
+                      styles.categoryChipText,
+                      cropCategoryFilter === ALL_CATEGORIES && styles.categoryChipTextActive,
+                    ]}
+                  >
+                    {t('pricingUpdate.bulk.allCategories')}
+                  </Text>
+                </TouchableOpacity>
+                {categoryChoices.map((cat) => {
+                  const chosen = cropCategoryFilter === cat.id;
+                  return (
+                    <TouchableOpacity
+                      key={cat.id}
+                      style={[styles.categoryChip, chosen && styles.categoryChipActive]}
+                      onPress={() => setCropCategoryFilter(cat.id)}
+                      testID={`pricingUpdate.fair.categoryChip.${cat.id}`}
+                    >
+                      <Text style={[styles.categoryChipText, chosen && styles.categoryChipTextActive]}>
+                        {cat.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            ) : null}
             <ScrollView style={styles.modalScroll}>
-              {cropOptions.map((c) => {
+              {filteredCropOptions.map((c) => {
                 const chosen = activeCropId === c.cropId;
                 return (
                   <TouchableOpacity
                     key={c.cropId}
                     style={[styles.dropdownOptionRow, chosen && styles.dropdownOptionRowActive]}
-                    onPress={() => selectCropAndSeedFields(c.cropId, c.cropName)}
+                    onPress={() => selectCrop(c)}
                     activeOpacity={0.7}
+                    testID={`pricingUpdate.fair.cropOption.${c.cropId}`}
                   >
                     <Text style={[styles.dropdownOptionText, chosen && styles.dropdownOptionTextActive]}>{c.cropName}</Text>
+                    {c.categoryName ? <Text style={styles.dropdownOptionSub}>{c.categoryName}</Text> : null}
                   </TouchableOpacity>
                 );
               })}
             </ScrollView>
-          </View>
-        </Pressable>
-      </Modal>
-
-      {/* Grade Picker Modal */}
-      <Modal visible={gradeModalVisible} transparent animationType="fade" onRequestClose={() => setGradeModalVisible(false)}>
-        <Pressable style={styles.modalBackdrop} onPress={() => setGradeModalVisible(false)}>
-          <View style={styles.dropdownModalCard}>
-            <Text style={styles.dropdownModalTitle}>{t('pricingUpdate.fair.gradeLabel')}</Text>
-            {PRICING_GRADES.map((g) => {
-              const chosen = grade === g;
-              return (
-                <TouchableOpacity
-                  key={g}
-                  style={[styles.dropdownOptionRow, chosen && styles.dropdownOptionRowActive]}
-                  onPress={() => {
-                    setGrade(g);
-                    setGradeModalVisible(false);
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.dropdownOptionText, chosen && styles.dropdownOptionTextActive]}>
-                    {t(`pricingCeiling.grade.${g}` as never)}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
+          </Pressable>
         </Pressable>
       </Modal>
 
@@ -622,8 +923,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   cropSelectorMeta: { marginLeft: adminSpacing.sm, flex: 1 },
-  cropName: { ...adminType.rowTitle, color: adminColors.ink },
-  cropSubtitle: { ...adminType.caption, color: adminColors.muted, marginTop: 2 },
+  cropName: { ...adminType.readableValue, color: adminColors.ink },
+  cropSubtitle: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
   formCard: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.md,
@@ -636,42 +937,48 @@ const styles = StyleSheet.create({
   fieldGroup: { marginBottom: adminSpacing.md },
   fieldLabel: { ...adminType.rowTitle, color: adminColors.ink, marginBottom: adminSpacing.xs },
   requiredStar: { color: adminColors.danger.text },
-  dropdownInput: {
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.sm,
-    backgroundColor: adminColors.card,
-    paddingHorizontal: adminSpacing.sm,
-    height: 44,
+  hintText: { ...adminType.readableMeta, color: adminColors.muted, marginBottom: adminSpacing.sm },
+  // Grade table: the bulk screen's header band and row rhythm, so both price forms read alike.
+  gradeHeaderRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  dropdownInputValue: { ...adminType.body, color: adminColors.ink },
-  amountStepRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.sm },
-  stepBtn: {
-    width: 44,
-    height: 44,
+    backgroundColor: adminColors.brandTint,
     borderRadius: adminRadius.sm,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    backgroundColor: adminColors.canvas,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  stepBtnText: { ...adminType.title, color: adminColors.ink },
-  amountInput: {
-    flex: 1,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.sm,
-    backgroundColor: adminColors.card,
     paddingHorizontal: adminSpacing.sm,
-    height: 44,
-    ...adminType.body,
-    color: adminColors.ink,
+    paddingVertical: adminSpacing.sm,
   },
-  previewText: { ...adminType.caption, color: adminColors.brandDeep, marginTop: adminSpacing.xs },
+  gradeColHeader: { ...adminType.readableLabel, color: adminColors.brandDeep, fontWeight: '700' },
+  gradeColName: { flex: 1.1 },
+  gradeColCell: { flex: 1, textAlign: 'center', marginLeft: adminSpacing.xs },
+  gradeCellCenter: { alignItems: 'stretch', justifyContent: 'center' },
+  gradeRowGroup: {
+    paddingVertical: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.sm,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: adminColors.border,
+  },
+  gradeRow: { flexDirection: 'row', alignItems: 'center' },
+  gradeName: { ...adminType.readableValue, color: adminColors.ink, fontWeight: '700' },
+  gradeCurrent: { ...adminType.readableValue, color: adminColors.ink },
+  // Same box as the bulk screen's Proposed input (bulkPriceUpdateStyles.proposedInput).
+  priceBox: {
+    minWidth: 62,
+    minHeight: tokens.size.minTouchTarget,
+    borderWidth: 1,
+    borderColor: adminColors.muted,
+    borderRadius: adminRadius.xs,
+    backgroundColor: adminColors.card,
+    paddingHorizontal: adminSpacing.xs,
+    paddingVertical: adminSpacing.xs,
+    textAlign: 'center',
+    textAlignVertical: 'center',
+    ...adminType.readableValue,
+    color: adminColors.ink,
+    fontWeight: '700',
+  },
+  rowErrorLine: { ...adminType.readableMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
+  rowSavedLine: { ...adminType.readableMeta, color: adminColors.success.text, marginTop: adminSpacing.xs },
+  rowNoteLine: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs },
   frequencyRow: {
     flexDirection: 'row',
     borderWidth: 1,
@@ -713,7 +1020,7 @@ const styles = StyleSheet.create({
     height: 44,
     gap: adminSpacing.sm,
   },
-  effectiveText: { ...adminType.body, color: adminColors.ink },
+  effectiveText: { ...adminType.readableBody, color: adminColors.ink },
   textareaContainer: {
     borderWidth: 1,
     borderColor: adminColors.border,
@@ -721,11 +1028,20 @@ const styles = StyleSheet.create({
     backgroundColor: adminColors.card,
     padding: adminSpacing.sm,
   },
-  textarea: { minHeight: 84, ...adminType.body, color: adminColors.ink, padding: 0 },
-  charCounter: { ...adminType.caption, color: adminColors.muted, textAlign: 'right', marginTop: adminSpacing.xs },
-  noteText: { ...adminType.caption, color: adminColors.muted, marginTop: adminSpacing.xs },
-  errorText: { ...adminType.caption, color: adminColors.danger.text, marginTop: adminSpacing.sm },
-  successText: { ...adminType.caption, color: adminColors.success.text, marginTop: adminSpacing.sm },
+  textarea: { minHeight: 84, ...adminType.readableBody, color: adminColors.ink, padding: 0 },
+  charCounter: { ...adminType.readableMeta, color: adminColors.muted, textAlign: 'right', marginTop: adminSpacing.xs },
+  noteText: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs },
+  errorText: { ...adminType.readableMeta, color: adminColors.danger.text, marginTop: adminSpacing.sm },
+  successText: { ...adminType.readableMeta, color: adminColors.success.text, marginTop: adminSpacing.sm },
+  affectedRetailCard: {
+    backgroundColor: adminColors.warning.bg,
+    borderRadius: adminRadius.md,
+    padding: adminSpacing.md,
+    marginTop: adminSpacing.sm,
+    gap: adminSpacing.xs,
+  },
+  affectedRetailHeading: { ...adminType.readableLabel, color: adminColors.warning.text },
+  affectedRetailItem: { ...adminType.readableMeta, color: adminColors.ink },
   bottomActions: { gap: adminSpacing.sm },
   primarySaveBtn: {
     backgroundColor: adminColors.brand,
@@ -762,6 +1078,19 @@ const styles = StyleSheet.create({
     ...adminShadow.md,
   },
   dropdownModalTitle: { ...adminType.sectionHead, color: adminColors.ink, marginBottom: adminSpacing.sm },
+  categoryChipScroll: { marginBottom: adminSpacing.sm },
+  categoryChipRow: { flexDirection: 'row', gap: adminSpacing.xs, paddingRight: adminSpacing.sm },
+  categoryChip: {
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.full,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    backgroundColor: adminColors.canvas,
+  },
+  categoryChipActive: { backgroundColor: adminColors.brand, borderColor: adminColors.brand },
+  categoryChipText: { ...adminType.readableLabel, color: adminColors.ink },
+  categoryChipTextActive: { color: adminColors.onBrand },
   modalScroll: { maxHeight: 320 },
   dropdownOptionRow: {
     paddingVertical: adminSpacing.sm,
@@ -769,6 +1098,7 @@ const styles = StyleSheet.create({
     borderRadius: adminRadius.sm,
   },
   dropdownOptionRowActive: { backgroundColor: adminColors.brandTint },
-  dropdownOptionText: { ...adminType.body, color: adminColors.ink },
+  dropdownOptionText: { ...adminType.readableBody, color: adminColors.ink },
   dropdownOptionTextActive: { color: adminColors.brand, fontWeight: '700' },
+  dropdownOptionSub: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
 });

@@ -6,6 +6,8 @@
  * deployable, it belongs here.
  */
 export * from './auth.js';
+export * from './diaryActivityFields.js';
 export * from './enums.js';
 export * from './errors.js';
 export * from './money.js';
+export * from './uploads.js';

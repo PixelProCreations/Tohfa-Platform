@@ -13,7 +13,7 @@ import { signAccessToken } from '../../auth/jwt.js';
 import { pool, withTransaction } from '../../db/pool.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { databaseReady, describeIfDatabase, newId } from '../../test/factories.js';
-import { randomMobile } from '../../test/dbFixtures.js';
+import { plantFarmCrop, randomMobile } from '../../test/dbFixtures.js';
 import { listingsRepo } from './listings.repo.js';
 import { getTodayKolkata, ListingsService } from './listings.service.js';
 
@@ -57,6 +57,8 @@ describeIfDatabase('BR-71: listing numbers (real database)', () => {
        VALUES ($1, 'PGS', $2, 'Test Body', $3::date - 30, $3::date + 365, 'VERIFIED', $4, now())`,
       [farmerId, `PGS/LNUM/${farmerId}`, getTodayKolkata(), adminUserId],
     );
+    // BR-253: the farmer grows the crop. Removed with the farmer (farms -> plots -> farm_crops cascade).
+    await plantFarmCrop(pool, farmerId, cropId, 'GROWING');
     createdUsers.push(userId);
     createdFarmers.push(farmerId);
     const actor: Actor = { userId, roles: [{ code: RoleCode.FARMER }], farmerId, customerId: null };

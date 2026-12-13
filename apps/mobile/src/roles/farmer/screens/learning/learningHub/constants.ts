@@ -1,17 +1,25 @@
 import type { TabType } from './data';
 
-export const TABS: TabType[] = ['Videos', 'Blog', 'Groups', 'Trainings'];
+// BR-270: Communities sits right before Groups (a community is a container of groups).
+export const TABS: TabType[] = ['Videos', 'Blog', 'Communities', 'Groups', 'Trainings'];
+
+/** A route param read back as a tab, or undefined when it is not one. */
+export function asTabType(value: unknown): TabType | undefined {
+  return typeof value === 'string' && (TABS as string[]).includes(value) ? (value as TabType) : undefined;
+}
 
 /** Translation suffix for each tab label / search placeholder. */
 export const TAB_LABEL_KEY: Record<TabType, string> = {
   Videos: 'tab.videos',
   Blog: 'tab.blog',
+  Communities: 'tab.communities',
   Groups: 'tab.groups',
   Trainings: 'tab.trainings',
 };
 export const TAB_PLACEHOLDER_KEY: Record<TabType, string> = {
   Videos: 'search.videos',
   Blog: 'search.articles',
+  Communities: 'search.communities',
   Groups: 'search.groups',
   Trainings: 'search.trainings',
 };
@@ -70,6 +78,8 @@ export const DIM = {
   groupIconRadius: 22,
   closeCircle: 32,
   closeCircleRadius: 16,
+  /** BR-269: a gallery photo in the article reader (square). */
+  galleryPhoto: 96,
   hairline: 1,
   bottomSpacer: 40,
 } as const;

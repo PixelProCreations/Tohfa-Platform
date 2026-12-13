@@ -1,5 +1,6 @@
 import type { Executor } from '../../db/pool.js';
 import { effectiveAvailableSql, shelfClaimsSql, shelfFreeSql } from '../../db/shelfAvailability.js';
+import { getTodayKolkata } from '../pricing/pricing.service.js';
 import type { ProduceGrade } from './cart.schema.js';
 import { isWarehouseMarketOpen as isEffectiveMarketOpen } from '../warehouses/market-control.js';
 
@@ -71,11 +72,15 @@ export interface CartRepo {
   /** BR-203: raw system_config.cart_low_stock_threshold_kg; undefined when missing. */
   getLowStockThresholdRaw(db: Executor): Promise<unknown>;
 
+  /**
+   * The customer price per kg for a crop+grade today (BR-283): the live retail price, else the live
+   * fair-price ceiling, else `price: null` (not sold). `null` overall when the crop does not exist.
+   */
   findActiveRetailPrice(
     db: Executor,
     cropId: string,
     grade: ProduceGrade,
-  ): Promise<{ price: string; cropName: string } | null>;
+  ): Promise<{ price: string | null; cropName: string } | null>;
 
   isWarehouseMarketOpen?(db: Executor, warehouseId: string): Promise<boolean>;
 
@@ -241,13 +246,17 @@ export const cartRepo: CartRepo = {
   },
 
   async findActiveRetailPrice(db, cropId, grade) {
-    const res = await db.query<{ price: string; cropName: string }>(
+    // BR-282g: $3 is the Asia/Kolkata day (getTodayKolkata), never CURRENT_DATE: the session's UTC
+    // day is still yesterday until 05:30 IST, so the cart would charge yesterday's price.
+    // BR-283: retail price, else ceiling, else NULL. Never an invented default (it was '50.00');
+    // the service refuses a NULL price.
+    const res = await db.query<{ price: string | null; cropName: string }>(
       `WITH active_retail AS (
          SELECT price
            FROM retail_prices
           WHERE crop_id = $1 AND grade = $2
-            AND effective_from <= CURRENT_DATE
-            AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+            AND effective_from <= $3::date
+            AND (effective_to IS NULL OR effective_to >= $3::date)
           ORDER BY effective_from DESC
           LIMIT 1
        ),
@@ -255,21 +264,20 @@ export const cartRepo: CartRepo = {
          SELECT ceiling_price AS price
            FROM fair_prices
           WHERE crop_id = $1 AND grade = $2
-            AND effective_from <= CURRENT_DATE
-            AND (effective_to IS NULL OR effective_to > CURRENT_DATE)
+            AND effective_from <= $3::date
+            AND (effective_to IS NULL OR effective_to >= $3::date)
           ORDER BY effective_from DESC
           LIMIT 1
        )
        SELECT COALESCE(
                 (SELECT price::text FROM active_retail),
-                (SELECT price::text FROM active_fair),
-                '50.00'
+                (SELECT price::text FROM active_fair)
               ) AS price,
               cm.name AS "cropName"
          FROM crop_master cm
         WHERE cm.id = $1
         LIMIT 1`,
-      [cropId, grade],
+      [cropId, grade, getTodayKolkata()],
     );
     return res.rows[0] ?? null;
   },

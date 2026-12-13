@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
-import { requirePermission } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
 import { counterOffersService } from './counter-offers.service.js';
 import {
   createListingBody,
@@ -28,6 +28,19 @@ listingsRouter.post(
       idempotencyKey,
     );
     res.status(201).json(result);
+  }),
+);
+
+// 1b. Crops the caller grows, for the Create Listing picker (BR-253). Guarded by the create
+// permission: it exists only to feed listing creation. No `/:id` GET exists on this router, so
+// the literal path cannot be shadowed.
+listingsRouter.get(
+  '/growable-crops',
+  requireAuth,
+  requirePermission('listing.create_own'),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    res.json(await listingsService.listGrowableCrops(scope));
   }),
 );
 

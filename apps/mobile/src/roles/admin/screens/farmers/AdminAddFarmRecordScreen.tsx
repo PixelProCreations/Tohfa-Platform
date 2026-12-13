@@ -28,14 +28,21 @@ import {
   UploadIcon,
 } from '../../components/AdminIcons';
 import { AdminCalendarPickerModal } from '../../components/AdminCalendarPickerModal';
+import { AdminConfirmDialog } from '../../components/AdminConfirmDialog';
 import type { EditFarmRecordData } from './AdminEditFarmRecordScreen';
 import {
   useCreateAdminAnimal,
-  useCreateAdminDiaryEntry,
   useCreateAdminFarmAsset,
   useUpdateAdminFarmAsset,
 } from '../../api/adminFarmRecordsHooks';
-import { t } from '../../i18n';
+import { useCreateDiaryActivities, useCropMasterList } from '../../api/produceHooks';
+import type { CreateDiaryActivitiesBody, DiaryCategoryWithSubsDto } from '../../api/produce';
+import { DiaryEditSave } from '../produce/DiaryEditSave';
+import { diaryEditInitialForm, planDiaryEdit, type DiaryEditRow } from '../produce/diaryEditLogic';
+import { adminErrorKey } from '../../api/errors';
+import { ApiError } from '../../../../shell/api/client';
+import { localizedTaxonomyName } from '../produce/produceLogic';
+import { getLocale, t } from '../../i18n';
 
 export type AddRecordTab = 'Diary' | 'Plant' | 'Crops' | 'Livestock' | 'Assets';
 
@@ -45,16 +52,41 @@ export interface AdminAddFarmRecordScreenProps {
   farmerId?: string;
   allowAddOptions?: boolean;
   mode?: 'add' | 'edit';
+  /**
+   * Default true. When false every tab's Save is disabled with the "saving is not available" note and nothing is
+   * sent: the admin Farm Data screen opens this form for design only, until the server operations are decided.
+   */
+  saveEnabled?: boolean;
+  /**
+   * Default false. Governs the Diary tab's Save only, which is real (POST /admin/diary/activities) and so is not
+   * switched off by saveEnabled: the caller passes its can('admin.diary_taxonomy.manage'). The server still decides.
+   */
+  canManageDiary?: boolean;
+  /**
+   * BR-45: a Diary category being edited (Farm Data > Diary > Edit, with mode="edit"). The Diary tab is then
+   * prefilled from it, the tab strip is hidden, and Save PATCHes / POSTs the changes instead of creating the
+   * category. Category and activity keys are immutable, so only names and linked crops are editable.
+   */
+  diaryEdit?: DiaryCategoryWithSubsDto | undefined;
   initialRecord?: EditFarmRecordData;
   onBack: () => void;
   onSave?: (tab: AddRecordTab, data: any) => void;
 }
 
+/**
+ * How many activity inputs the Diary tab offers at once. A form-length limit, not a business threshold: it keeps
+ * one request to a reviewable size, and the server validates the list itself.
+ */
+const DIARY_ACTIVITY_INPUTS_MAX = 20;
+
+/** POST /admin/diary/activities answers a duplicate activity name with 409 CONFLICT (errors["body.activities[i].name"]). */
+function isDuplicateActivityError(err: unknown): boolean {
+  return err instanceof ApiError && (err.status === 409 || err.code === 'CONFLICT');
+}
+/** The activePicker key of the Diary tab's crop multi-select; its options are crop ids, not fieldOptions. */
+const DIARY_CROPS_PICKER = 'diaryLinkedCrops';
+
 const DEFAULT_FIELD_OPTIONS: Record<string, string[]> = {
-  diaryPlot: [],
-  diaryCategory: ['Land prep', 'Sowing', 'Nutrient', 'Water', 'Weed'],
-  diaryActivity: ['Ploughing', 'Bed Marking', 'Compost application', 'Hand weeding', 'Drip irrigation'],
-  diaryLinkedCrop: [],
   plantType: ['Banana Tree', 'Coconut tree', 'Tomato', 'Beans', 'Carrot', 'Pepper'],
   plantVariant: ['Nendran', 'Grand Naine', 'Dwarf Green', 'Hybrid F1', 'Country'],
   plantArea: ['0.5', '1.0', '1.5', '2.0', '2.5'],
@@ -119,6 +151,11 @@ const DEFAULT_FIELD_OPTIONS: Record<string, string[]> = {
  * supplies them; no field is prefilled with the design's sample values. The
  * fields each form collects are listed in docs/antigravity/08a-farm-records-fields.md.
  * `onSave` stays on the props for the day a write exists.
+ *
+ * The Diary tab is the exception (owner, 2026-12-08): it no longer records a
+ * diary entry but defines diary activities (category, sub-activity names,
+ * optional linked crops) for the farmer's dropdowns, and its Save is real:
+ * POST /admin/diary/activities, gated by canManageDiary rather than saveEnabled.
  */
 export function AdminAddFarmRecordScreen({
   initialTab = 'Diary',
@@ -126,11 +163,16 @@ export function AdminAddFarmRecordScreen({
   farmerId = '',
   allowAddOptions = true,
   mode = 'add',
+  saveEnabled = true,
+  canManageDiary = false,
+  diaryEdit,
   initialRecord,
   onBack,
   onSave,
 }: AdminAddFarmRecordScreenProps): React.JSX.Element {
-  const createDiary = useCreateAdminDiaryEntry(farmerId);
+  const createDiaryActivities = useCreateDiaryActivities();
+  // GET /admin/crop-master needs admin.crop_taxonomy.manage, granted to the same roles as the diary permission.
+  const cropMaster = useCropMasterList({ enabled: canManageDiary });
   const createAnimal = useCreateAdminAnimal(farmerId);
   const createAsset = useCreateAdminFarmAsset(farmerId);
   const updateAsset = useUpdateAdminFarmAsset(farmerId);
@@ -153,6 +195,9 @@ export function AdminAddFarmRecordScreen({
     label: string;
     selectedValue: string;
     onSelect: (val: string) => void;
+    /** Overrides fieldOptions[key]; optionLabel turns an option (e.g. a crop id) into what the row shows. */
+    options?: string[];
+    optionLabel?: (val: string) => string;
   } | null>(null);
   const [addOptionPrompt, setAddOptionPrompt] = useState<{
     key: string;
@@ -160,26 +205,35 @@ export function AdminAddFarmRecordScreen({
     onApply: (val: string) => void;
   } | null>(null);
   const [newOptionText, setNewOptionText] = useState('');
-  const [calendarTarget, setCalendarTarget] = useState<'diary' | 'acquired' | null>(null);
+  const [calendarTarget, setCalendarTarget] = useState<'acquired' | null>(null);
 
   // ─── DIARY FORM STATE ───
-  const [diaryDate, setDiaryDate] = useState(initialRecord?.date ?? '');
-  const [diaryPlot, setDiaryPlot] = useState(isEditMode ? (initialRecord?.plot ?? '') : '');
-  const [diaryPlotTags, setDiaryPlotTags] = useState<string[]>([]);
-  const [diaryCategory, setDiaryCategory] = useState(
-    isEditMode ? (initialRecord?.category ?? '') : '',
+  // The Diary tab defines activities for the farmer's diary dropdowns: one category, one or more sub-activity
+  // names, and optionally the crop types they apply to (none chosen = every crop).
+  // In edit mode the rows carry the existing activity's key (null for one added here) so Save knows which is which.
+  const [diaryInitial] = useState(() => (diaryEdit === undefined ? undefined : diaryEditInitialForm(diaryEdit)));
+  const [diaryCategoryName, setDiaryCategoryName] = useState(diaryInitial?.name ?? '');
+  const [diaryRows, setDiaryRows] = useState<DiaryEditRow[]>(() =>
+    diaryInitial !== undefined && diaryInitial.rows.length > 0 ? diaryInitial.rows : [{ key: null, name: '' }],
   );
-  const [diaryCategoryTags, setDiaryCategoryTags] = useState<string[]>([]);
-  const [diaryActivity, setDiaryActivity] = useState(
-    isEditMode ? (initialRecord?.subCategory ?? '') : '',
-  );
-  const [diaryActivityTags, setDiaryActivityTags] = useState<string[]>([]);
-  const [timeSpent, setTimeSpent] = useState(isEditMode ? (initialRecord?.timeSpent ?? '') : '');
-  const [linkedCrop, setLinkedCrop] = useState(isEditMode ? (initialRecord?.linkedCrop ?? '') : '');
-  const [diaryNotes, setDiaryNotes] = useState(
-    isEditMode ? (initialRecord?.notes ?? '') : '',
-  );
-  const [workers, setWorkers] = useState([{ name: '', hours: '', wage: '' }]);
+  const [diaryCropIds, setDiaryCropIds] = useState<string[]>(diaryInitial?.cropIds ?? []);
+  const diaryActivityNames = diaryRows.map((r) => r.name);
+  const isDiaryEdit = diaryEdit !== undefined;
+  // Every Diary notice and confirmation (validation, saved, failed, retire, discard) is the shared
+  // AdminConfirmDialog, never Alert.alert. A dialog with no onCancel is a one-button notice.
+  const [dialog, setDialog] = useState<{
+    title: string;
+    message: string;
+    variant: 'info' | 'success' | 'danger';
+    confirmLabel: string;
+    cancelLabel?: string;
+    destructive?: boolean;
+    onConfirm?: () => void;
+    onCancel?: () => void;
+  } | null>(null);
+  const notify = (title: string, message: string, variant: 'info' | 'success' | 'danger' = 'info', onConfirm?: () => void) =>
+    setDialog({ title, message, variant, confirmLabel: t('produce.ok'), ...(onConfirm === undefined ? {} : { onConfirm }) });
+  const closeDialog = () => setDialog(null);
 
   // ─── PLANT FORM STATE ───
   const [plantType, setPlantType] = useState(
@@ -364,6 +418,108 @@ export function AdminAddFarmRecordScreen({
     setList(list.filter((x) => x !== itemToRemove));
   };
 
+  // ─── DIARY: crop choices, activity inputs, Save ───
+  const locale = getLocale();
+  const cropNameById = useMemo(() => {
+    const names = new Map<string, string>();
+    for (const c of cropMaster.data?.items ?? []) {
+      // A deactivated crop type is not offered: no farmer can plant it.
+      if (c.isActive !== false) names.set(c.id, localizedTaxonomyName(c.name, c.nameTa, locale));
+    }
+    return names;
+  }, [cropMaster.data, locale]);
+  const cropLabel = (id: string) => cropNameById.get(id) ?? id;
+
+  const setDiaryActivityName = (index: number, value: string) =>
+    setDiaryRows((prev) => prev.map((row, i) => (i === index ? { ...row, name: value } : row)));
+  const addDiaryActivityInput = () =>
+    setDiaryRows((prev) => (prev.length >= DIARY_ACTIVITY_INPUTS_MAX ? prev : [...prev, { key: null, name: '' }]));
+  const removeDiaryActivityInput = (index: number) =>
+    setDiaryRows((prev) => (prev.length <= 1 ? prev : prev.filter((_, i) => i !== index)));
+
+  /** The checks both Saves share; returns the trimmed category and names, or null after showing why not. */
+  const validateDiaryForm = (): { category: string; names: string[] } | null => {
+    if (!canManageDiary) {
+      notify(t('produce.permissionDenied.title'), t('produce.permissionDenied.diaryActivities'));
+      return null;
+    }
+    const category = diaryCategoryName.trim();
+    if (category === '') {
+      notify(t('produce.required.title'), t('produce.diaryForm.categoryRequired'));
+      return null;
+    }
+    // An existing activity cleared to blank would otherwise be dropped from the form and so retired without the
+    // admin ever choosing to; a blank NEW row is just an unused input, as in the add form.
+    if (diaryRows.some((row) => row.key !== null && row.name.trim() === '')) {
+      notify(t('produce.required.title'), t('produce.diaryForm.activityNameRequired'));
+      return null;
+    }
+    const names = diaryActivityNames.map((n) => n.trim()).filter((n) => n !== '');
+    if (names.length === 0) {
+      notify(t('produce.required.title'), t('produce.diaryForm.activityRequired'));
+      return null;
+    }
+    const seen = new Set<string>();
+    const duplicate = names.find((n) => {
+      const folded = n.toLowerCase();
+      if (seen.has(folded)) return true;
+      seen.add(folded);
+      return false;
+    });
+    if (duplicate !== undefined) {
+      notify(t('produce.required.title'), t('produce.diaryForm.duplicateActivity', { name: duplicate }));
+      return null;
+    }
+    return { category, names };
+  };
+
+  const handleDiarySave = () => {
+    const valid = validateDiaryForm();
+    if (valid === null) return;
+    const { category, names } = valid;
+    const body: CreateDiaryActivitiesBody = {
+      category: { name: category },
+      activities: names.map((name) => ({ name })),
+      ...(diaryCropIds.length > 0 ? { cropIds: diaryCropIds } : {}),
+    };
+    createDiaryActivities.mutate(body, {
+      onSuccess: () => {
+        onSave?.('Diary', body);
+        notify(t('produce.diaryForm.savedTitle'), t('produce.diaryForm.savedBody', { count: names.length, category }), 'success', onBack);
+      },
+      // The form stays filled so the admin can fix the name the server refused.
+      // On this call a 409 CONFLICT only ever means a duplicate activity name (already in the category, or
+      // repeated in the request), so adminErrorKey's generic "changed by someone else" wording would mislead.
+      onError: (err) =>
+        notify(
+          t('produce.error.title'),
+          t(isDuplicateActivityError(err) ? 'produce.diaryForm.duplicateActivityServer' : adminErrorKey(err)),
+          'danger',
+        ),
+    });
+  };
+
+  // Leaving an edit with unsaved changes asks first. Hardware back is handled by the parent flow, not here.
+  const handleBackPress = () => {
+    const dirty =
+      diaryEdit !== undefined &&
+      planDiaryEdit(diaryEdit, { name: diaryCategoryName, rows: diaryRows, cropIds: diaryCropIds }).length > 0;
+    if (!dirty) {
+      onBack();
+      return;
+    }
+    setDialog({
+      title: t('produce.diaryForm.discardTitle'),
+      message: t('produce.diaryForm.discardBody'),
+      variant: 'danger',
+      destructive: true,
+      confirmLabel: t('produce.diaryForm.discardConfirm'),
+      cancelLabel: t('produce.diaryForm.keepEditing'),
+      onConfirm: onBack,
+      onCancel: closeDialog,
+    });
+  };
+
   const renderSelectOrAddField = ({
     label,
     required = false,
@@ -471,10 +627,11 @@ export function AdminAddFarmRecordScreen({
       <View style={styles.header}>
         <TouchableOpacity
           style={styles.backBtn}
-          onPress={onBack}
+          onPress={handleBackPress}
           activeOpacity={0.75}
           accessibilityRole="button"
           accessibilityLabel="Back"
+          testID="farmrec.back"
         >
           <BackArrowWhiteIcon size={20} color={adminColors.onBrand} />
         </TouchableOpacity>
@@ -484,7 +641,7 @@ export function AdminAddFarmRecordScreen({
       </View>
 
       {/* Top 5 Horizontal Tabs (Hidden for standalone Assets screen) */}
-      {activeTab !== 'Assets' && (
+      {activeTab !== 'Assets' && !isDiaryEdit && (
         <View style={styles.tabsContainer}>
           <View style={styles.tabsRow}>
             {tabs.map((tab) => {
@@ -523,203 +680,196 @@ export function AdminAddFarmRecordScreen({
         ═════════════════════════════════════════════════════ */}
         {activeTab === 'Diary' && (
           <View>
-            <Text style={styles.sectionHeading}>Diary Records</Text>
+            <Text style={styles.sectionHeading}>{t(isDiaryEdit ? 'produce.diaryForm.headingEdit' : 'produce.diaryForm.heading')}</Text>
 
             <View style={styles.formCard}>
-              {/* Date */}
-              <Text style={styles.fieldLabel}>Date *</Text>
-              <View style={styles.inputWithIconWrap}>
-                <TextInput
-                  style={styles.inputWithIcon}
-                  value={diaryDate}
-                  onChangeText={setDiaryDate}
-                  placeholder="Select Date"
-                  placeholderTextColor={adminColors.placeholder}
-                />
-                <TouchableOpacity
-                  onPress={() => setCalendarTarget('diary')}
-                  hitSlop={8}
-                  accessibilityRole="button"
-                  accessibilityLabel="Pick date"
-                >
-                  <CalendarIcon size={18} color={adminColors.muted} />
-                </TouchableOpacity>
-              </View>
-
-              {renderSelectOrAddField({
-                label: 'Plot',
-                required: true,
-                optionKey: 'diaryPlot',
-                value: diaryPlot,
-                placeholder: 'Select Plot',
-                onChange: setDiaryPlot,
-                tags: diaryPlotTags,
-                setTags: setDiaryPlotTags,
-              })}
-
-              {renderSelectOrAddField({
-                label: 'Activity Category',
-                required: true,
-                optionKey: 'diaryCategory',
-                value: diaryCategory,
-                placeholder: 'Select Category',
-                onChange: setDiaryCategory,
-                tags: diaryCategoryTags,
-                setTags: setDiaryCategoryTags,
-              })}
-
-              {renderSelectOrAddField({
-                label: 'Activity',
-                required: true,
-                optionKey: 'diaryActivity',
-                value: diaryActivity,
-                placeholder: 'Select Activity',
-                onChange: setDiaryActivity,
-                tags: diaryActivityTags,
-                setTags: setDiaryActivityTags,
-              })}
-
-              {/* Time spent */}
-              <Text style={styles.fieldLabel}>Time spent (minutes) (required) *</Text>
-              <View style={styles.spinnerInputWrap}>
-                <TextInput
-                  style={styles.spinnerInput}
-                  value={timeSpent}
-                  onChangeText={setTimeSpent}
-                  keyboardType="numeric"
-                />
-                <View style={styles.spinnerArrows}>
-                  <TouchableOpacity
-                    onPress={() => setTimeSpent((prev) => String((parseInt(prev, 10) || 0) + 15))}
-                  >
-                    <Text style={styles.spinnerArrowText}>▲</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    onPress={() => setTimeSpent((prev) => String(Math.max(0, (parseInt(prev, 10) || 0) - 15)))}
-                  >
-                    <Text style={styles.spinnerArrowText}>▼</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-
-              {renderSelectOrAddField({
-                label: 'Linked crop (optional)',
-                optionKey: 'diaryLinkedCrop',
-                value: linkedCrop,
-                placeholder: 'Select Crop link',
-                onChange: setLinkedCrop,
-                showAddControl: false,
-              })}
-
-              {/* Notes */}
-              <Text style={styles.fieldLabel}>Notes (up to 500 characters)</Text>
+              {/* Activity Category: typed; the server reuses a category with this name or creates it. */}
+              <Text style={styles.fieldLabel}>{t('produce.diaryForm.categoryLabel')}</Text>
               <TextInput
-                style={styles.textArea}
-                value={diaryNotes}
-                onChangeText={setDiaryNotes}
-                multiline
-                numberOfLines={3}
-                placeholder="Applied compost before the next rain."
+                testID="farmrec.add.diary.category"
+                style={styles.textInput}
+                value={diaryCategoryName}
+                onChangeText={setDiaryCategoryName}
+                placeholder={t('produce.diaryForm.categoryPlaceholder')}
                 placeholderTextColor={adminColors.placeholder}
               />
 
-              {/* Workforce lines */}
-              <View style={styles.subHeadingRow}>
-                <Text style={styles.fieldLabel}>Workforce lines (optional)</Text>
+              {/* Activity: each non-empty input becomes a sub-activity, i.e. an option in the farmer's dropdown. */}
+              <Text style={styles.fieldLabel}>{t('produce.diaryForm.activityLabel')}</Text>
+              {diaryActivityNames.map((name, index) => {
+                const atMax = diaryActivityNames.length >= DIARY_ACTIVITY_INPUTS_MAX;
+                return (
+                  <View key={index} style={[styles.dropdownAddRow, index > 0 && styles.activityInputRowNext]}>
+                    <TextInput
+                      testID={`farmrec.add.diary.activity.${index}`}
+                      style={[styles.textInput, styles.activityInput]}
+                      value={name}
+                      onChangeText={(value) => setDiaryActivityName(index, value)}
+                      placeholder={t('produce.diaryForm.activityPlaceholder')}
+                      placeholderTextColor={adminColors.placeholder}
+                    />
+                    {index === 0 && !isDiaryEdit ? (
+                      <TouchableOpacity
+                        testID="farmrec.add.diary.addActivity"
+                        style={[styles.addOutlineBtn, atMax && styles.actionUnavailable]}
+                        onPress={addDiaryActivityInput}
+                        disabled={atMax}
+                        accessibilityRole="button"
+                        accessibilityState={{ disabled: atMax }}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.addOutlineBtnText}>{t('produce.diaryForm.addActivity')}</Text>
+                      </TouchableOpacity>
+                    ) : (
+                      <TouchableOpacity
+                        testID={`farmrec.add.diary.removeActivity.${index}`}
+                        style={[styles.addOutlineBtn, diaryActivityNames.length <= 1 && styles.actionUnavailable]}
+                        onPress={() => removeDiaryActivityInput(index)}
+                        disabled={diaryActivityNames.length <= 1}
+                        accessibilityRole="button"
+                        accessibilityLabel={t('produce.diaryForm.removeActivity', { n: index + 1 })}
+                        activeOpacity={0.7}
+                      >
+                        <Text style={styles.removableTagClose}>✕</Text>
+                      </TouchableOpacity>
+                    )}
+                  </View>
+                );
+              })}
+
+              {/* Edit mode: every row has a remove control, so + Add moves under the list. */}
+              {isDiaryEdit ? (
                 <TouchableOpacity
-                  onPress={() =>
-                    setWorkers((prev) => [
-                      ...prev,
-                      { name: '', hours: '', wage: '' },
-                    ])
-                  }
+                  testID="farmrec.add.diary.addActivity"
+                  style={[styles.addOutlineBtn, styles.diaryEditAddBtn, diaryActivityNames.length >= DIARY_ACTIVITY_INPUTS_MAX && styles.actionUnavailable]}
+                  onPress={addDiaryActivityInput}
+                  disabled={diaryActivityNames.length >= DIARY_ACTIVITY_INPUTS_MAX}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: diaryActivityNames.length >= DIARY_ACTIVITY_INPUTS_MAX }}
+                  activeOpacity={0.7}
                 >
-                  <Text style={styles.addInlineText}>Add +</Text>
+                  <Text style={styles.addOutlineBtnText}>{t('produce.diaryForm.addActivity')}</Text>
                 </TouchableOpacity>
-              </View>
+              ) : null}
+              {isDiaryEdit && (diaryEdit?.subActivities ?? []).some((sub) => sub.isActive === false) ? (
+                <Text style={styles.helperText} testID="farmrec.add.diary.reAddHint">
+                  {t('produce.diaryForm.reAddHint')}
+                </Text>
+              ) : null}
 
-              {workers.map((w, idx) => (
-                <View key={idx} style={styles.workerRow}>
-                  <View style={{ flex: 1.2 }}>
-                    <Text style={styles.tableHeaderSmall}>
-                      {w.name || t('wiringFarmers.records.form.workerN', { n: idx + 1 })}
-                    </Text>
-                    <TextInput
-                      style={styles.compactInput}
-                      value={w.name}
-                      onChangeText={(val) => {
-                        setWorkers((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, name: val } : item)),
-                        );
-                      }}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.tableHeaderSmall}>Hours</Text>
-                    <TextInput
-                      style={styles.compactInput}
-                      value={w.hours}
-                      keyboardType="numeric"
-                      onChangeText={(val) => {
-                        setWorkers((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, hours: val } : item)),
-                        );
-                      }}
-                    />
-                  </View>
-                  <View style={{ flex: 1.2 }}>
-                    <Text style={styles.tableHeaderSmall}>Wage (₹)</Text>
-                    <TextInput
-                      style={styles.compactInput}
-                      value={w.wage}
-                      keyboardType="numeric"
-                      onChangeText={(val) => {
-                        setWorkers((prev) =>
-                          prev.map((item, i) => (i === idx ? { ...item, wage: val } : item)),
-                        );
-                      }}
-                    />
-                  </View>
-                </View>
-              ))}
-
-              {/* Photos */}
-              <Text style={styles.fieldLabel}>Photos (up to 5)</Text>
+              {/* Linked crops: only these crop types get the activities; none chosen means every crop. */}
+              <Text style={styles.fieldLabel}>{t('produce.diaryForm.cropsLabel')}</Text>
               <TouchableOpacity
-                testID="farmrec.add.diary.photo"
-                style={styles.photoUploadDashed}
-                activeOpacity={0.7}
-                disabled
-                accessibilityState={{ disabled: true }}
+                testID="farmrec.add.diary.crops"
+                style={styles.dropdownBox}
+                onPress={() =>
+                  setActivePicker({
+                    key: DIARY_CROPS_PICKER,
+                    label: t('produce.diaryForm.cropsPlaceholder'),
+                    selectedValue: '',
+                    options: [...cropNameById.keys()].filter((id) => !diaryCropIds.includes(id)),
+                    optionLabel: cropLabel,
+                    onSelect: (id) => setDiaryCropIds((prev) => (prev.includes(id) ? prev : [...prev, id])),
+                  })
+                }
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel={t('produce.diaryForm.cropsLabel')}
               >
-                <ImageIcon size={24} color={adminColors.muted} />
+                <Text style={styles.dropdownPlaceholder} numberOfLines={1}>
+                  {t('produce.diaryForm.cropsPlaceholder')}
+                </Text>
+                <ChevronDownIcon size={16} color={adminColors.muted} />
               </TouchableOpacity>
+              {diaryCropIds.length > 0 ? (
+                <View style={styles.tagsWrap}>
+                  {diaryCropIds.map((id) => (
+                    <TouchableOpacity
+                      key={id}
+                      testID={`farmrec.add.diary.cropChip.${id}`}
+                      style={styles.removableTag}
+                      onPress={() => removeTag(diaryCropIds, setDiaryCropIds, id)}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('produce.diaryForm.removeCrop', { name: cropLabel(id) })}
+                    >
+                      <Text style={styles.removableTagText}>{cropLabel(id)}</Text>
+                      <Text style={styles.removableTagClose}>✕</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : null}
+              <Text style={styles.helperText}>{t(isDiaryEdit ? 'produce.diaryForm.editCropsHelper' : 'produce.diaryForm.cropsHelper')}</Text>
             </View>
 
-            {/* Bottom Button */}
-            <TouchableOpacity
-              testID="farmrec.add.diary.save"
-              style={styles.primarySolidBtn}
-              disabled={createDiary.isPending || !farmerId || !diaryActivity.trim()}
-              onPress={() => {
-                const payload = {
-                  activityType: diaryActivity.trim(),
-                  entryDate: diaryDate.trim() || new Date().toISOString().slice(0, 10),
-                  ...(diaryCategory.trim() ? { category: diaryCategory.trim() } : {}),
-                  ...(diaryNotes.trim() ? { notes: diaryNotes.trim() } : {}),
-                };
-                createDiary.mutate(payload, {
-                  onSuccess: () => {
-                    onSave?.('Diary', payload);
-                    onBack();
-                  },
-                });
-              }}
-              accessibilityRole="button"
-              activeOpacity={0.8}
-            >
-              <Text style={styles.primarySolidBtnText}>Save</Text>
-            </TouchableOpacity>
+            {/* Real Save, governed by canManageDiary and not by saveEnabled. Without the permission it looks
+                disabled but stays pressable, so the admin is told why instead of nothing happening. */}
+            {diaryEdit !== undefined ? (
+              <DiaryEditSave
+                category={diaryEdit}
+                form={{ name: diaryCategoryName, rows: diaryRows, cropIds: diaryCropIds }}
+                onSaved={() =>
+                  notify(
+                    t('produce.diaryForm.savedEditTitle'),
+                    t('produce.diaryForm.savedEditBody', { category: diaryCategoryName.trim() }),
+                    'success',
+                    onBack,
+                  )
+                }
+              >
+                {({ save, isPending, error }) => (
+                  <>
+                    {error !== null ? (
+                      <Text testID="farmrec.add.diary.editError" style={styles.diaryEditError}>
+                        {error}
+                      </Text>
+                    ) : null}
+                    <TouchableOpacity
+                      testID="farmrec.add.diary.save"
+                      style={[styles.primarySolidBtn, !canManageDiary && styles.actionUnavailable]}
+                      disabled={isPending}
+                      onPress={() => {
+                        if (validateDiaryForm() === null) return;
+                        // Removed existing activities are retired on Save, which hides them from farmers: ask first.
+                        const retiring = planDiaryEdit(diaryEdit, { name: diaryCategoryName, rows: diaryRows, cropIds: diaryCropIds }).filter(
+                          (step) => step.kind === 'retireSub',
+                        ).length;
+                        if (retiring === 0) {
+                          void save();
+                          return;
+                        }
+                        setDialog({
+                          title: t('produce.diaryForm.retireActivitiesTitle'),
+                          message: t(retiring === 1 ? 'produce.diaryForm.retireActivitiesBody' : 'produce.diaryForm.retireActivitiesBodyMany', { count: retiring }),
+                          variant: 'danger',
+                          destructive: true,
+                          confirmLabel: t('produce.action.retire'),
+                          cancelLabel: t('produce.cancel'),
+                          onConfirm: () => void save(),
+                          onCancel: closeDialog,
+                        });
+                      }}
+                      accessibilityRole="button"
+                      accessibilityState={{ disabled: !canManageDiary || isPending }}
+                      activeOpacity={0.8}
+                    >
+                      <Text style={styles.primarySolidBtnText}>{t('produce.diaryForm.saveEdit')}</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
+              </DiaryEditSave>
+            ) : (
+              <TouchableOpacity
+                testID="farmrec.add.diary.save"
+                style={[styles.primarySolidBtn, !canManageDiary && styles.actionUnavailable]}
+                disabled={createDiaryActivities.isPending}
+                onPress={handleDiarySave}
+                accessibilityRole="button"
+                accessibilityState={{ disabled: !canManageDiary || createDiaryActivities.isPending }}
+                activeOpacity={0.8}
+              >
+                <Text style={styles.primarySolidBtnText}>{t('produce.diaryForm.save')}</Text>
+              </TouchableOpacity>
+            )}
           </View>
         )}
 
@@ -981,7 +1131,7 @@ export function AdminAddFarmRecordScreen({
 
             {/* Section 4 · Growth stages */}
             <Text style={styles.subSectionTitle}>Section 4 · Growth stages</Text>
-            <Text style={styles.helperText}>Typical days spent in each of the 7 stages. All optional.</Text>
+            <Text style={[styles.helperText, styles.helperTextBeforeCard]}>Typical days spent in each of the 7 stages. All optional.</Text>
             <View style={styles.formCard}>
               <Text style={styles.fieldLabel}>1. Seeding (days)</Text>
               <TextInput
@@ -1664,9 +1814,10 @@ export function AdminAddFarmRecordScreen({
                   </TouchableOpacity>
                   <TouchableOpacity
                     testID="farmrec.add.livestock.save"
-                    style={[styles.primarySolidBtn, { flex: 1 }]}
-                    disabled={createAnimal.isPending || !farmerId || !livestockSpecies.trim()}
+                    style={[styles.primarySolidBtn, { flex: 1 }, !saveEnabled && styles.actionUnavailable]}
+                    disabled={!saveEnabled || createAnimal.isPending || !farmerId || !livestockSpecies.trim()}
                     onPress={() => {
+                      if (!saveEnabled) return;
                       const payload = {
                         species: livestockSpecies.trim(),
                         ...(breedType.trim() ? { breed: breedType.trim() } : {}),
@@ -1687,6 +1838,7 @@ export function AdminAddFarmRecordScreen({
                     <Text style={styles.primarySolidBtnText}>Save Livestock</Text>
                   </TouchableOpacity>
                 </View>
+                {!saveEnabled ? <Text style={styles.unavailableNote}>{t('wiringFarmers.records.saveUnavailable')}</Text> : null}
               </View>
             )}
           </View>
@@ -1728,9 +1880,10 @@ export function AdminAddFarmRecordScreen({
 
             <TouchableOpacity
               testID="farmrec.add.assets.save"
-              style={styles.primarySolidBtn}
-              disabled={createAsset.isPending || updateAsset.isPending || !farmerId || !assetsType.trim()}
+              style={[styles.primarySolidBtn, !saveEnabled && styles.actionUnavailable]}
+              disabled={!saveEnabled || createAsset.isPending || updateAsset.isPending || !farmerId || !assetsType.trim()}
               onPress={() => {
+                if (!saveEnabled) return;
                 const payload = {
                   name: assetsType.trim(),
                   category: assetCategory.trim() || 'GENERAL',
@@ -1762,6 +1915,7 @@ export function AdminAddFarmRecordScreen({
                 {isEditMode ? 'Save Changes' : 'Save Assets'}
               </Text>
             </TouchableOpacity>
+            {!saveEnabled ? <Text style={styles.unavailableNote}>{t('wiringFarmers.records.saveUnavailable')}</Text> : null}
           </View>
         )}
       </ScrollView>
@@ -1778,7 +1932,10 @@ export function AdminAddFarmRecordScreen({
           <View style={styles.pickerModalCard}>
             <Text style={styles.pickerModalTitle}>{activePicker?.label ?? 'Select option'}</Text>
             <ScrollView style={styles.pickerListScroll} showsVerticalScrollIndicator={false}>
-              {(activePicker ? fieldOptions[activePicker.key] ?? [] : []).map((opt) => {
+              {activePicker?.options !== undefined && activePicker.options.length === 0 ? (
+                <Text style={styles.pickerOptionRowText}>{t('produce.diaryForm.noCrops')}</Text>
+              ) : null}
+              {(activePicker ? activePicker.options ?? fieldOptions[activePicker.key] ?? [] : []).map((opt) => {
                 const selected = activePicker?.selectedValue === opt;
                 return (
                   <TouchableOpacity
@@ -1796,7 +1953,7 @@ export function AdminAddFarmRecordScreen({
                         selected && styles.pickerOptionRowTextActive,
                       ]}
                     >
-                      {opt}
+                      {activePicker?.optionLabel ? activePicker.optionLabel(opt) : opt}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -1848,13 +2005,26 @@ export function AdminAddFarmRecordScreen({
         </View>
       </Modal>
 
+      <AdminConfirmDialog
+        visible={dialog !== null}
+        title={dialog?.title ?? ''}
+        message={dialog?.message ?? ''}
+        variant={dialog?.variant ?? 'info'}
+        destructive={dialog?.destructive ?? false}
+        confirmLabel={dialog?.confirmLabel ?? t('produce.ok')}
+        cancelLabel={dialog?.cancelLabel ?? t('produce.cancel')}
+        onConfirm={() => {
+          const confirmed = dialog;
+          setDialog(null);
+          confirmed?.onConfirm?.();
+        }}
+        onCancel={dialog?.onCancel}
+      />
+
       <AdminCalendarPickerModal
         visible={calendarTarget !== null}
-        value={calendarTarget === 'diary' ? diaryDate : acquiredOn}
-        onSelect={(d) => {
-          if (calendarTarget === 'diary') setDiaryDate(d);
-          else setAcquiredOn(d);
-        }}
+        value={acquiredOn}
+        onSelect={setAcquiredOn}
         onClose={() => setCalendarTarget(null)}
       />
     </SafeAreaView>
@@ -1929,20 +2099,24 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontWeight: '700',
     color: adminColors.brandDeep,
-    marginBottom: adminSpacing.sm,
+    marginBottom: adminSpacing.md,
   },
   subSectionTitle: {
     ...adminType.rowTitle,
     fontSize: 14,
     fontWeight: '700',
     color: adminColors.brandDeep,
-    marginTop: adminSpacing.md,
-    marginBottom: adminSpacing.xs,
+    marginTop: adminSpacing.lg,
+    marginBottom: adminSpacing.md,
   },
+  // Field rhythm: label to control sm, one field group to the next lg. The lg comes from fieldLabel's marginTop,
+  // and every card here opens with a label, so the card's top padding is sm: the first label's lg tops it up to
+  // xl, so the first header has air under the card edge.
   formCard: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.xl,
     padding: adminSpacing.lg,
+    paddingTop: adminSpacing.sm,
     borderWidth: 1,
     borderColor: adminColors.border,
     marginBottom: adminSpacing.md,
@@ -1953,16 +2127,18 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     color: adminColors.ink,
-    marginBottom: 4,
-    marginTop: adminSpacing.xs,
+    marginBottom: adminSpacing.sm,
+    marginTop: adminSpacing.lg,
   },
+  // minHeight, not height: a fixed height clips the text at large system font scales. 42 matches the dropdowns.
   textInput: {
     backgroundColor: adminColors.card,
     borderWidth: 1,
     borderColor: adminColors.border,
     borderRadius: adminRadius.md,
     paddingHorizontal: adminSpacing.sm,
-    paddingVertical: 8,
+    paddingVertical: adminSpacing.sm,
+    minHeight: 42,
     ...adminType.body,
     fontSize: 13,
     color: adminColors.ink,
@@ -1975,7 +2151,7 @@ const styles = StyleSheet.create({
     borderColor: adminColors.border,
     borderRadius: adminRadius.md,
     paddingHorizontal: adminSpacing.sm,
-    height: 42,
+    minHeight: 42,
   },
   inputWithIcon: {
     flex: 1,
@@ -1983,9 +2159,10 @@ const styles = StyleSheet.create({
     fontSize: 13,
     color: adminColors.ink,
   },
+  // stretch keeps the box and its + Add button the same height if either grows with the font scale.
   dropdownAddRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: adminSpacing.sm,
   },
   dropdownBox: {
@@ -1998,7 +2175,7 @@ const styles = StyleSheet.create({
     borderColor: adminColors.border,
     borderRadius: adminRadius.md,
     paddingHorizontal: adminSpacing.sm,
-    height: 42,
+    minHeight: 42,
   },
   dropdownPlaceholder: {
     ...adminType.caption,
@@ -2016,7 +2193,7 @@ const styles = StyleSheet.create({
     borderColor: adminColors.brand,
     borderRadius: adminRadius.md,
     paddingHorizontal: adminSpacing.md,
-    height: 42,
+    minHeight: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2026,12 +2203,29 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: adminColors.brand,
   },
+  // Diary tab: an activity input shares its row with + Add (first) or a remove control (the rest); each extra
+  // row sits sm under the one above, the same gap the chip rows use.
+  activityInput: {
+    flex: 1,
+  },
+  activityInputRowNext: {
+    marginTop: adminSpacing.sm,
+  },
+  // Edit mode: + Add sits under the list of rows, the same sm gap below the last input.
+  diaryEditAddBtn: {
+    marginTop: adminSpacing.sm,
+    alignSelf: 'flex-start',
+  },
+  diaryEditError: {
+    ...adminType.body,
+    color: adminColors.danger.text,
+    marginBottom: adminSpacing.sm,
+  },
   tagsWrap: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: adminSpacing.xs,
+    gap: adminSpacing.sm,
     marginTop: adminSpacing.xs,
-    marginBottom: adminSpacing.xs,
   },
   removableTag: {
     flexDirection: 'row',
@@ -2053,32 +2247,6 @@ const styles = StyleSheet.create({
     color: adminColors.brandDeep,
     fontWeight: '700',
   },
-  spinnerInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: adminColors.card,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.md,
-    paddingHorizontal: adminSpacing.sm,
-    height: 42,
-  },
-  spinnerInput: {
-    flex: 1,
-    ...adminType.body,
-    fontSize: 13,
-    color: adminColors.ink,
-  },
-  spinnerArrows: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingHorizontal: 4,
-  },
-  spinnerArrowText: {
-    fontSize: 10,
-    color: adminColors.muted,
-  },
   textArea: {
     backgroundColor: adminColors.card,
     borderWidth: 1,
@@ -2092,59 +2260,16 @@ const styles = StyleSheet.create({
     minHeight: 64,
     textAlignVertical: 'top',
   },
-  subHeadingRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: adminSpacing.xs,
-  },
-  addInlineText: {
-    ...adminType.caption,
-    color: adminColors.brand,
-    fontWeight: '700',
-    fontSize: 13,
-  },
-  workerRow: {
-    flexDirection: 'row',
-    gap: adminSpacing.xs,
-    marginBottom: adminSpacing.xs,
-  },
-  tableHeaderSmall: {
-    ...adminType.caption,
-    fontSize: 11,
-    color: adminColors.muted,
-    marginBottom: 2,
-  },
-  compactInput: {
-    backgroundColor: adminColors.card,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.sm,
-    paddingHorizontal: 6,
-    paddingVertical: 4,
-    ...adminType.body,
-    fontSize: 12,
-    color: adminColors.ink,
-  },
-  photoUploadDashed: {
-    borderWidth: 1.5,
-    borderStyle: 'dashed',
-    borderColor: adminColors.border,
-    borderRadius: adminRadius.md,
-    height: 60,
-    width: 60,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: adminColors.canvas,
-    marginTop: 4,
-  },
+  // Unlike AddCropTypeScreen, Save / Next also stand alone here (Diary, Plant, Livestock step 1, Assets), so the
+  // buttons own the top margin and btnRow adds none: a lone button and a Back / Next row then start at the same
+  // distance below the card, and both buttons in a row share one top edge.
   primarySolidBtn: {
     backgroundColor: adminColors.brand,
     borderRadius: adminRadius.md,
     height: 46,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: adminSpacing.sm,
+    marginTop: adminSpacing.md,
   },
   primarySolidBtnText: {
     ...adminType.body,
@@ -2154,7 +2279,7 @@ const styles = StyleSheet.create({
   },
   codeGenerateRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    alignItems: 'stretch',
     gap: adminSpacing.sm,
   },
   generateBtn: {
@@ -2163,7 +2288,7 @@ const styles = StyleSheet.create({
     borderColor: adminColors.brand,
     borderRadius: adminRadius.md,
     paddingHorizontal: adminSpacing.md,
-    height: 42,
+    minHeight: 42,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -2176,8 +2301,11 @@ const styles = StyleSheet.create({
     ...adminType.caption,
     fontSize: 11,
     color: adminColors.muted,
-    marginTop: 4,
-    marginBottom: adminSpacing.xs,
+    marginTop: adminSpacing.sm,
+  },
+  // A hint that sits between a section title and its card needs the title-to-card gap below it.
+  helperTextBeforeCard: {
+    marginBottom: adminSpacing.sm,
   },
   dashedUploadBox: {
     borderWidth: 1.5,
@@ -2189,7 +2317,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: adminSpacing.xs,
-    marginVertical: adminSpacing.xs,
   },
   uploadInnerBtn: {
     backgroundColor: adminColors.card,
@@ -2211,7 +2338,7 @@ const styles = StyleSheet.create({
     padding: adminSpacing.md,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: adminSpacing.sm,
+    marginTop: adminSpacing.md,
   },
   totalDaysText: {
     ...adminType.rowTitle,
@@ -2222,7 +2349,7 @@ const styles = StyleSheet.create({
   uploadRow: {
     flexDirection: 'row',
     gap: adminSpacing.sm,
-    marginTop: adminSpacing.xs,
+    marginTop: adminSpacing.md,
   },
   uploadDashedBtn: {
     flex: 1,
@@ -2246,7 +2373,6 @@ const styles = StyleSheet.create({
   btnRow: {
     flexDirection: 'row',
     gap: adminSpacing.sm,
-    marginTop: adminSpacing.sm,
   },
   cancelBtn: {
     backgroundColor: adminColors.card,
@@ -2256,6 +2382,7 @@ const styles = StyleSheet.create({
     height: 46,
     alignItems: 'center',
     justifyContent: 'center',
+    marginTop: adminSpacing.md,
   },
   cancelBtnText: {
     ...adminType.body,

@@ -168,6 +168,7 @@ export const adminFarmerLandLocation = z.object({
   district: z.string(),
   centroid: z.object({ lat: z.number(), lng: z.number() }).nullable(),
   hasBoundary: z.boolean(),
+  boundary: z.record(z.unknown()).nullable(),
   isPrimary: z.boolean(),
   createdAt: z.string(),
   plots: z.array(adminFarmerPlot),
@@ -211,6 +212,7 @@ export const adminFarmerDetail = z.object({
   dob: z.string().nullable(),
   gender: z.enum(GENDERS).nullable(),
   farmingExperienceYears: z.number().int().nullable(),
+  farmingType: z.string().nullable(),
   address: z.object({
     line1: z.string().nullable(),
     line2: z.string().nullable(),

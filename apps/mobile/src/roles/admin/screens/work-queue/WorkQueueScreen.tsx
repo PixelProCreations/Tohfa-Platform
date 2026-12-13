@@ -28,6 +28,7 @@
 import React, { useMemo, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
+import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import type { Can } from '../../permissions/can';
 import { t, type TranslationKey } from '../../i18n';
 import { adminColors } from '../../theme';
@@ -178,6 +179,9 @@ export function WorkQueueScreen({ can, onBack, onOpenOrders, onOpenReceiving, on
 
   return (
     <>
+      {/* The strip above the header takes the header's colour; without it the
+          root inset keeps its default colour (owner report 2026-12-11). */}
+      <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
       <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
         <View style={styles.headerBanner}>
           <Svg height="100%" width="100%" style={StyleSheet.absoluteFill}>

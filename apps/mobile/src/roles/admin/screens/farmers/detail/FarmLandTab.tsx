@@ -16,9 +16,10 @@ import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
 import type { FarmerDetailView } from '../../../api/farmerTypes';
 import { t } from '../../../i18n';
+import { adminColors } from '../../../theme';
 import { DocumentIcon, MapIcon } from './icons';
 import { landLocationCards, type DesignActionKind, type FarmerDetailAccess } from './model';
-import { EmptyCard, Pill } from './parts';
+import { EmptyCard, Pill, SectionTitle } from './parts';
 import { detailStyles as s } from './styles';
 
 export function ActionLink({ label, onPress }: { label: string; onPress: () => void }) {
@@ -41,8 +42,10 @@ export function FarmLandTab({
   onOpenFarmMap?: (() => void) | undefined;
 }) {
   const cards = landLocationCards(farmer);
+  const boundaryCount = farmer.landLocations.filter((l) => l.hasBoundary).length;
   return (
     <>
+      <SectionTitle>{t('farmerDetail.farm.title')}</SectionTitle>
       {cards.length === 0 ? <EmptyCard text={t('farmerDetail.farm.empty')} /> : null}
       {cards.map((card) => (
         <View key={card.id} style={s.plotCard}>
@@ -57,6 +60,7 @@ export function FarmLandTab({
             </View>
           </View>
           <Text style={s.plotLine}>{card.location}</Text>
+          {card.coordinates !== '' ? <Text style={s.plotSubMeta}>{card.coordinates}</Text> : null}
           <Text style={s.plotLine}>{card.meta}</Text>
           <Text style={s.plotSubDate}>{t('farmerDetail.farm.submitted', { date: card.submitted })}</Text>
 
@@ -73,10 +77,14 @@ export function FarmLandTab({
 
           {access.canUseRecordDesignActions ? (
             <View style={s.actionLinksRow}>
-              <ActionLink label={t('farmerDetail.farm.preview')} onPress={() => onDesignAction('preview', card.title)} />
-              <ActionLink label={t('farmerDetail.farm.verify')} onPress={() => onDesignAction('verify', card.title)} />
-              <ActionLink label={t('farmerDetail.farm.flag')} onPress={() => onDesignAction('flag', card.title)} />
-              <ActionLink label={t('farmerDetail.farm.correction')} onPress={() => onDesignAction('correction', card.title)} />
+              <ActionLink label={t('farmerDetail.farm.preview')} onPress={() => (onOpenFarmMap !== undefined ? onOpenFarmMap() : onDesignAction('preview', card.title))} />
+              {!card.hasBoundary ? (
+                <>
+                  <ActionLink label={t('farmerDetail.farm.verify')} onPress={() => onDesignAction('verify', card.title)} />
+                  <ActionLink label={t('farmerDetail.farm.flag')} onPress={() => onDesignAction('flag', card.title)} />
+                  <ActionLink label={t('farmerDetail.farm.correction')} onPress={() => onDesignAction('correction', card.title)} />
+                </>
+              ) : null}
             </View>
           ) : null}
         </View>
@@ -89,14 +97,11 @@ export function FarmLandTab({
           <DocumentIcon size={22} />
           <Text style={s.fmbTitle}>{t('farmerDetail.farm.fmbSketch')}</Text>
         </View>
-        <TouchableOpacity
-          style={s.fmbViewBtn}
-          onPress={() => onDesignAction('preview', t('farmerDetail.farm.fmbSketch'))}
-          activeOpacity={0.7}
-          accessibilityRole="button"
-        >
-          <Text style={s.fmbViewBtnText}>{t('farmerDetail.farm.view')}</Text>
-        </TouchableOpacity>
+        <Text style={[s.fmbViewBtnText, { color: boundaryCount > 0 ? adminColors.success.text : adminColors.muted }]}>
+          {boundaryCount > 0
+            ? t('farmerDetail.farm.boundarySummary', { count: boundaryCount, total: farmer.landLocations.length })
+            : t('farmerDetail.farm.noBoundaryData')}
+        </Text>
       </View>
 
       {onOpenFarmMap !== undefined ? (

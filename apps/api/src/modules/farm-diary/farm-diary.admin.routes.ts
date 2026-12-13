@@ -12,15 +12,16 @@
  * with the farmer-facing router.
  */
 import { Router } from 'express';
-import { requireAuth } from '../../auth/requireAuth.js';
+import { requireActor, requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope, resolveScope } from '../../rbac/requirePermission.js';
 import {
   adminFarmerDiaryParams,
   adminFarmerEntryParams,
   categoryKeyForSubParams,
   categoryKeyParams,
+  createDiaryActivitiesBody,
   createDiaryCategoryBody,
   createDiaryEntryBody,
   createDiarySubActivityBody,
@@ -43,9 +44,10 @@ adminFarmerDiaryRouter.get(
   validate({ params: adminFarmerDiaryParams, query: listDiaryEntriesQuery }),
   asyncHandler(async (req, res) => {
     const scope = requireScope(req.scope);
+    const canListenVoiceNote = resolveScope(requireActor(req.actor), 'farmer.diary.voice_note.listen') !== null;
     const { farmerId } = getValidated(req, 'params', adminFarmerDiaryParams);
     const query = getValidated(req, 'query', listDiaryEntriesQuery);
-    res.json(await adminFarmerDiaryService.listEntries(scope, farmerId, query));
+    res.json(await adminFarmerDiaryService.listEntries(scope, farmerId, query, { canListenVoiceNote }));
   }),
 );
 
@@ -57,9 +59,10 @@ adminFarmerDiaryRouter.get(
   validate({ params: adminFarmerDiaryParams, query: listDiaryEntriesQuery }),
   asyncHandler(async (req, res) => {
     const scope = requireScope(req.scope);
+    const canListenVoiceNote = resolveScope(requireActor(req.actor), 'farmer.diary.voice_note.listen') !== null;
     const { farmerId } = getValidated(req, 'params', adminFarmerDiaryParams);
     const query = getValidated(req, 'query', listDiaryEntriesQuery);
-    res.json(await adminFarmerDiaryService.listEntries(scope, farmerId, query));
+    res.json(await adminFarmerDiaryService.listEntries(scope, farmerId, query, { canListenVoiceNote }));
   }),
 );
 
@@ -71,8 +74,9 @@ adminFarmerDiaryRouter.get(
   validate({ params: adminFarmerEntryParams }),
   asyncHandler(async (req, res) => {
     const scope = requireScope(req.scope);
+    const canListenVoiceNote = resolveScope(requireActor(req.actor), 'farmer.diary.voice_note.listen') !== null;
     const { farmerId, entryId } = getValidated(req, 'params', adminFarmerEntryParams);
-    res.json(await adminFarmerDiaryService.getEntry(scope, farmerId, entryId));
+    res.json(await adminFarmerDiaryService.getEntry(scope, farmerId, entryId, { canListenVoiceNote }));
   }),
 );
 
@@ -98,9 +102,10 @@ adminFarmerDiaryRouter.patch(
   validate({ params: adminFarmerEntryParams, body: updateDiaryEntryBody }),
   asyncHandler(async (req, res) => {
     const scope = requireScope(req.scope);
+    const canListenVoiceNote = resolveScope(requireActor(req.actor), 'farmer.diary.voice_note.listen') !== null;
     const { farmerId, entryId } = getValidated(req, 'params', adminFarmerEntryParams);
     const body = getValidated(req, 'body', updateDiaryEntryBody);
-    res.json(await adminFarmerDiaryService.updateEntry(scope, farmerId, entryId, body));
+    res.json(await adminFarmerDiaryService.updateEntry(scope, farmerId, entryId, body, { canListenVoiceNote }));
   }),
 );
 
@@ -153,6 +158,20 @@ adminDiaryTaxonomyRouter.post(
     const { categoryKey } = getValidated(req, 'params', categoryKeyForSubParams);
     const body = getValidated(req, 'body', createDiarySubActivityBody);
     res.status(201).json(await diaryTaxonomyAdminService.createSubActivity(scope, categoryKey, body));
+  }),
+);
+
+// POST /v1/admin/diary/activities — a category (found or created) and its activities, with
+// optional crop links, in one transaction (BR-258)
+adminDiaryTaxonomyRouter.post(
+  '/activities',
+  requireAuth,
+  requirePermission('admin.diary_taxonomy.manage'),
+  validate({ body: createDiaryActivitiesBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const body = getValidated(req, 'body', createDiaryActivitiesBody);
+    res.status(201).json(await diaryTaxonomyAdminService.createActivities(scope, body));
   }),
 );
 

@@ -26,8 +26,12 @@ import {
   produceRecordIdParams,
   cropRecordSummarySchema,
   produceRecordDetailResponse,
+  PRODUCE_EVENT_TYPES,
+  produceCalendarDaySchema,
+  produceCalendarEventItemSchema,
+  produceCalendarEventsResponse,
 } from './admin-produce.schema.js';
-import { createAdminProduceService } from './admin-produce.service.js';
+import { createAdminProduceService, humaniseTaxonomyKey } from './admin-produce.service.js';
 import { adminProduceRepo, type AdminProduceRepo } from './admin-produce.repo.js';
 import { createAdminProduceRouter, adminProduceRouter } from './admin-produce.routes.js';
 
@@ -159,8 +163,8 @@ function createFakeRepo(): { repo: AdminProduceRepo; calls: { list: unknown[]; f
       return {
         month: args.month,
         days: [
-          { date: '2026-10-01', planting: 1, growthStage: 0, harvest: 0 },
-          { date: '2026-10-06', planting: 0, growthStage: 1, harvest: 0 },
+          { date: '2026-10-01', planting: 1, growthStage: 0, harvest: 0, activity: 0 },
+          { date: '2026-10-06', planting: 0, growthStage: 1, harvest: 0, activity: 0 },
         ],
       };
     }),
@@ -179,6 +183,7 @@ function createFakeRepo(): { repo: AdminProduceRepo; calls: { list: unknown[]; f
               zone: { id: sampleRecord.zone.id, name: sampleRecord.zone.name },
               plot: { id: sampleRecord.plot.id, name: sampleRecord.plot.name },
             },
+            activity: null,
           },
         ],
         nextCursor: null,
@@ -487,6 +492,240 @@ describe('Admin Produce Control Calendar (BR-142)', () => {
       expect(produceCalendarEventsQuery.safeParse({ date: 'invalid-date' }).success).toBe(false);
       expect(produceCalendarEventsQuery.safeParse({ date: '2026-10-01' }).success).toBe(true);
     });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-255: farm diary activities on the produce calendar (unit, mocked repo)
+// Database behaviour (scope, filters, soft deletes, paging) is proven in
+// admin-produce.activity.db.test.ts.
+// ---------------------------------------------------------------------------
+const DIARY_ENTRY_ID = 'b0000000-0000-4000-8000-000000000001';
+
+const eventRecord = {
+  id: sampleRecord.id,
+  crop: { id: sampleRecord.crop.id, name: sampleRecord.crop.name },
+  farmer: { id: sampleRecord.farmer.id, name: sampleRecord.farmer.name },
+  zone: { id: sampleRecord.zone.id, name: sampleRecord.zone.name },
+  plot: { id: sampleRecord.plot.id, name: sampleRecord.plot.name },
+};
+
+const activityItem = {
+  eventType: 'ACTIVITY' as const,
+  date: '2026-10-06',
+  stage: null,
+  record: eventRecord,
+  activity: {
+    id: DIARY_ENTRY_ID,
+    categoryKey: 'land_prep',
+    categoryName: 'Land Preparation',
+    categoryNameTa: 'நில தயாரிப்பு',
+    subActivityKey: 'land_prep.ploughing_tilling',
+    subActivityName: 'Ploughing/Tilling',
+    subActivityNameTa: null,
+  },
+};
+
+/** A fake Executor that records every statement and returns no rows. */
+function recordingExecutor(): { db: { query: ReturnType<typeof vi.fn> }; calls: Array<{ sql: string; params: unknown[] }> } {
+  const calls: Array<{ sql: string; params: unknown[] }> = [];
+  const db = {
+    query: vi.fn().mockImplementation(async (sql: string, params: unknown[] = []) => {
+      calls.push({ sql, params });
+      return { rows: [], rowCount: 0 };
+    }),
+  };
+  return { db, calls };
+}
+
+const cursorOf = (parts: unknown[]): string => Buffer.from(JSON.stringify(parts), 'utf8').toString('base64url');
+
+describe('BR-255: farm diary activities on the admin produce calendar', () => {
+  it('BR-255a: an ACTIVITY event carries its category and sub-activity (English and Tamil names) on the activity date', async () => {
+    const { repo } = createFakeRepo();
+    vi.mocked(repo.listCalendarEvents).mockResolvedValueOnce({ items: [activityItem], nextCursor: null, hasMore: false });
+    const service = createAdminProduceService(repo);
+
+    const res = await service.listCalendarEvents(superScope(), { date: '2026-10-06', limit: 20 });
+
+    expect(res.items).toEqual([activityItem]);
+    const item = res.items[0]!;
+    expect(item.eventType).toBe('ACTIVITY');
+    expect(item.date).toBe('2026-10-06');
+    expect(item.stage).toBeNull();
+    expect(item.record.id).toBe(sampleRecord.id);
+    expect(item.activity).toEqual({
+      id: DIARY_ENTRY_ID,
+      categoryKey: 'land_prep',
+      categoryName: 'Land Preparation',
+      categoryNameTa: 'நில தயாரிப்பு',
+      subActivityKey: 'land_prep.ploughing_tilling',
+      subActivityName: 'Ploughing/Tilling',
+      subActivityNameTa: null,
+    });
+  });
+
+  it('BR-255a: the SQL for day events and month markers reads diary_entries joined to their taxonomy and to the crop', async () => {
+    const { db, calls } = recordingExecutor();
+    await adminProduceRepo.listCalendarEvents(db, {
+      date: '2026-10-06',
+      filters: {},
+      scope: { sql: 'TRUE', params: [], nextIndex: 1 },
+      limit: 20,
+    });
+    await adminProduceRepo.getCalendar(db, { month: '2026-10', filters: {}, scope: { sql: 'TRUE', params: [], nextIndex: 1 } });
+    const eventsSql = calls[0]!.sql;
+    expect(eventsSql).toContain("'ACTIVITY'");
+    expect(eventsSql).toMatch(/FROM diary_entries de/);
+    expect(eventsSql).toMatch(/JOIN farm_crops fc ON fc\.id = de\.farm_crop_id AND fc\.deleted_at IS NULL/);
+    expect(eventsSql).toMatch(/de\.deleted_at IS NULL/);
+    expect(eventsSql).toMatch(/de\.activity_on = \$1::date/);
+    // BR-255i/j: names are resolved by KEY with a LEFT JOIN and no is_active filter, so a
+    // newly added, renamed or deactivated taxonomy row still labels its entries.
+    expect(eventsSql).toMatch(/LEFT JOIN diary_activity_categories dac ON dac\.key = de\.category_key/);
+    expect(eventsSql).toMatch(/LEFT JOIN diary_sub_activities dsa ON dsa\.key = de\.sub_activity_key/);
+    expect(eventsSql).not.toMatch(/dac\.is_active|dsa\.is_active/);
+    expect(calls.slice(1).some((c) => /FROM diary_entries de/.test(c.sql) && /de\.activity_on >= \$1::date/.test(c.sql))).toBe(true);
+  });
+
+  it('BR-255b: a Farmer Admin zone scope reaches the repo unchanged for day events and month markers', async () => {
+    const { repo, calls } = createFakeRepo();
+    const service = createAdminProduceService(repo);
+    await service.listCalendarEvents(farmerAdminScope([ZONE_1]), { date: '2026-10-06', limit: 20 });
+    await service.getCalendar(farmerAdminScope([ZONE_1]), { month: '2026-10' });
+    const evScope = (calls.events[0] as { scope: { sql: string; params: unknown[] } }).scope;
+    const calScope = (calls.calendar[0] as { scope: { sql: string; params: unknown[] } }).scope;
+    for (const s of [evScope, calScope]) {
+      expect(s.sql).toContain('f.zone_id');
+      expect(JSON.stringify(s.params)).toContain(ZONE_1);
+    }
+  });
+
+  it('BR-255c: the activity branch shares the farmer, zone, crop and scope predicates of the other event sources', async () => {
+    const { db, calls } = recordingExecutor();
+    await adminProduceRepo.listCalendarEvents(db, {
+      date: '2026-10-06',
+      filters: { farmerId: sampleRecord.farmer.id, zoneId: ZONE_1, cropId: sampleRecord.crop.id },
+      scope: { sql: 'f.zone_id = ANY($1::uuid[])', params: [[ZONE_1]], nextIndex: 2 },
+      limit: 20,
+    });
+    const sql = calls[0]!.sql;
+    const activityBranch = sql.slice(sql.indexOf("'ACTIVITY'"));
+    expect(activityBranch).toContain('f.id = $2');
+    expect(activityBranch).toContain('f.zone_id = $3');
+    expect(activityBranch).toContain('cm.id = $4');
+    expect(activityBranch).toContain('f.zone_id = ANY($5::uuid[])');
+  });
+
+  it('BR-255d: a month day carries an activity count and validates', async () => {
+    const { repo } = createFakeRepo();
+    vi.mocked(repo.getCalendar).mockResolvedValueOnce({
+      month: '2026-10',
+      days: [{ date: '2026-10-06', planting: 0, growthStage: 0, harvest: 0, activity: 3 }],
+    });
+    const service = createAdminProduceService(repo);
+    const cal = await service.getCalendar(superScope(), { month: '2026-10' });
+    expect(cal.days).toEqual([{ date: '2026-10-06', planting: 0, growthStage: 0, harvest: 0, activity: 3 }]);
+    expect(produceCalendarDaySchema.safeParse({ date: '2026-10-06', planting: 1, growthStage: 0, harvest: 0 }).success).toBe(false);
+  });
+
+  it('BR-255e: the day-events cursor accepts its own 4-part cursors and pre-BR-255 3-part cursors, and rejects others', async () => {
+    const { db, calls } = recordingExecutor();
+    const args = { date: '2026-10-06', filters: {}, scope: { sql: 'TRUE', params: [], nextIndex: 1 }, limit: 5 };
+
+    await adminProduceRepo.listCalendarEvents(db, { ...args, cursor: cursorOf(['pce', 'ACTIVITY', sampleRecord.id, DIARY_ENTRY_ID]) });
+    expect(calls[0]!.params).toEqual(expect.arrayContaining(['ACTIVITY', sampleRecord.id, DIARY_ENTRY_ID]));
+
+    await adminProduceRepo.listCalendarEvents(db, { ...args, cursor: cursorOf(['pce', 'HARVEST', sampleRecord.id]) });
+    expect(calls[1]!.params).toEqual(expect.arrayContaining(['HARVEST', sampleRecord.id]));
+
+    for (const bad of [
+      'not-a-cursor',
+      cursorOf(['pcr', 'HARVEST', sampleRecord.id]),
+      cursorOf(['pce', 'NOT_A_TYPE', sampleRecord.id]),
+      cursorOf(['pce', 'ACTIVITY', 'not-a-uuid', DIARY_ENTRY_ID]),
+      cursorOf(['pce', 'ACTIVITY', sampleRecord.id, 'not-a-uuid']),
+    ]) {
+      await expect(adminProduceRepo.listCalendarEvents(db, { ...args, cursor: bad })).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
+    }
+  });
+
+  it('BR-255g: PRODUCE_EVENT_TYPES includes ACTIVITY and every item shape validates against the strict schema', () => {
+    expect(PRODUCE_EVENT_TYPES).toEqual(['PLANTING', 'GROWTH_STAGE', 'HARVEST', 'ACTIVITY']);
+    expect(produceCalendarEventItemSchema.safeParse(activityItem).success).toBe(true);
+    for (const eventType of ['PLANTING', 'GROWTH_STAGE', 'HARVEST'] as const) {
+      const stage = eventType === 'GROWTH_STAGE' ? { code: 'STAGE_SOWING', name: 'Sowing' } : null;
+      expect(produceCalendarEventItemSchema.safeParse({ eventType, date: '2026-10-06', stage, record: eventRecord, activity: null }).success).toBe(true);
+      // `activity` is required on every item, and must be null for the non-ACTIVITY types.
+      expect(produceCalendarEventItemSchema.safeParse({ eventType, date: '2026-10-06', stage, record: eventRecord }).success).toBe(false);
+      expect(
+        produceCalendarEventItemSchema.safeParse({ eventType, date: '2026-10-06', stage, record: eventRecord, activity: activityItem.activity }).success,
+      ).toBe(false);
+    }
+    expect(produceCalendarEventItemSchema.safeParse({ ...activityItem, activity: null }).success).toBe(false);
+    expect(produceCalendarEventItemSchema.safeParse({ ...activityItem, activity: { ...activityItem.activity, minutes: 30 } }).success).toBe(false);
+    expect(produceCalendarEventItemSchema.safeParse({ ...activityItem, extra: true }).success).toBe(false);
+  });
+
+  it('BR-255g: GET /calendar/events answers an ACTIVITY item and a non-ACTIVITY item with activity null', async () => {
+    const { repo } = createFakeRepo();
+    vi.mocked(repo.listCalendarEvents).mockResolvedValueOnce({
+      items: [
+        { eventType: 'PLANTING', date: '2026-10-06', stage: null, record: eventRecord, activity: null },
+        activityItem,
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const res = await request(createTestApp(repo))
+      .get('/v1/admin/produce/calendar/events?date=2026-10-06')
+      .set('Authorization', `Bearer ${tokens.superAdmin}`);
+    expect(res.status).toBe(200);
+    expect(res.body.items[0].activity).toBeNull();
+    expect(res.body.items[1].activity.subActivityName).toBe('Ploughing/Tilling');
+    expect(produceCalendarEventsResponse.safeParse(res.body).success).toBe(true);
+  });
+
+  it('BR-255j: a diary key with no taxonomy row is labelled with the humanised key, never dropped', async () => {
+    const { repo } = createFakeRepo();
+    vi.mocked(repo.listCalendarEvents).mockResolvedValueOnce({
+      items: [
+        {
+          ...activityItem,
+          activity: {
+            id: DIARY_ENTRY_ID,
+            categoryKey: 'soil_health',
+            categoryName: null,
+            categoryNameTa: null,
+            subActivityKey: 'soil_health.green_manure_mulching',
+            subActivityName: null,
+            subActivityNameTa: null,
+          },
+        },
+      ],
+      nextCursor: null,
+      hasMore: false,
+    });
+    const service = createAdminProduceService(repo);
+    const res = await service.listCalendarEvents(superScope(), { date: '2026-10-06', limit: 20 });
+    expect(res.items).toHaveLength(1);
+    expect(res.items[0]!.activity).toEqual({
+      id: DIARY_ENTRY_ID,
+      categoryKey: 'soil_health',
+      categoryName: 'Soil health',
+      categoryNameTa: null,
+      subActivityKey: 'soil_health.green_manure_mulching',
+      subActivityName: 'Green manure mulching',
+      subActivityNameTa: null,
+    });
+    expect(humaniseTaxonomyKey('land_prep.ploughing_tilling')).toBe('Ploughing tilling');
+    expect(humaniseTaxonomyKey('weed_mgmt')).toBe('Weed mgmt');
+  });
+
+  it('BR-255h: the records list SQL does not read diary entries', async () => {
+    const { db, calls } = recordingExecutor();
+    await adminProduceRepo.listRecords(db, { filters: {}, scope: { sql: 'TRUE', params: [], nextIndex: 1 }, limit: 20, includeTotal: true });
+    for (const c of calls) expect(c.sql).not.toContain('diary_entries');
   });
 });
 
