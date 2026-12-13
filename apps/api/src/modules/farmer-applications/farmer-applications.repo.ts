@@ -94,10 +94,19 @@ export interface FarmerProfileRow {
   tohfa_farmer_id: string;
   full_name: string;
   mobile: string;
+  email: string | null;
+  email_verified_at: Date | null;
+  /**
+   * BR-302: the lower-cased address the farmer proved with a code (0254). `emailVerified` is
+   * `lower(email) = verified_email`, so a change to users.email by any path un-verifies it.
+   */
+  verified_email: string | null;
+  alt_mobile: string | null;
   preferred_locale: 'en' | 'ta';
   zone_id: string | null;
   zone_name: string | null;
   farming_experience_years: number | null;
+  farming_type: string | null;
   address_line1: string | null;
   village: string | null;
   taluk: string | null;
@@ -123,6 +132,15 @@ export interface FarmerProfileRow {
    */
   photo_key: string | null;
   created_at: Date;
+}
+
+export interface FarmerEmailChallenge {
+  id: string;
+  email: string;
+  codeHash: string;
+  attempts: number;
+  maxAttempts: number;
+  expiresAt: Date;
 }
 
 export interface ListAdminApplicationsOptions {
@@ -213,13 +231,41 @@ export interface FarmerApplicationsRepo {
     farmerId: string,
     updates: {
       fullName?: string | undefined;
+      /**
+       * BR-302: only `null` (remove) reaches here from the farmer's PATCH; a new address is
+       * written by `setVerifiedFarmerEmail` after a code is checked.
+       */
+      email?: string | null | undefined;
+      /** Clears both email_verified_at and verified_email. */
+      clearEmailVerified?: boolean | undefined;
+      altMobile?: string | null | undefined;
+      dob?: string | null | undefined;
+      gender?: 'MALE' | 'FEMALE' | 'OTHER' | null | undefined;
       farmingExperienceYears?: number | undefined;
+      farmingType?: string | null | undefined;
       addressLine1?: string | undefined;
       preferredLocale?: 'en' | 'ta' | undefined;
       /** BR-259: undefined leaves the photo unchanged; null removes it. */
       photoKey?: string | null | undefined;
     },
   ): Promise<FarmerProfileRow | null>;
+  /** True when a live user OTHER than this farmer's own account holds `email` (any role). */
+  emailTakenByOtherUser(db: Executor, farmerId: string, email: string): Promise<boolean>;
+  /**
+   * BR-302: serialises email-code sends for one farmer until the caller's transaction ends, so
+   * two concurrent requests cannot both pass the resend cooldown / hourly cap check.
+   */
+  lockFarmerEmailChallenges(db: Executor, farmerId: string): Promise<void>;
+  getConfigValue(db: Executor, key: string): Promise<unknown>;
+  insertFarmerEmailChallenge(
+    db: Executor,
+    row: { farmerId: string; email: string; codeHash: string; maxAttempts: number; expiresAt: Date },
+  ): Promise<void>;
+  recentFarmerEmailChallengeTimes(db: Executor, farmerId: string, since: Date): Promise<Date[]>;
+  lockLatestFarmerEmailChallenge(db: Executor, farmerId: string): Promise<FarmerEmailChallenge | null>;
+  incrementFarmerEmailChallengeAttempts(db: Executor, id: string): Promise<void>;
+  consumeFarmerEmailChallenge(db: Executor, id: string): Promise<void>;
+  setVerifiedFarmerEmail(db: Executor, farmerId: string, email: string): Promise<FarmerProfileRow | null>;
   allocateNextTohfaFarmerId(db: Executor, year: number): Promise<string>;
   /**
    * BR-135: live role codes of the account approval will make a farmer: `userId` when the
@@ -590,9 +636,9 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
 
   async findFarmerByUserId(db, userId) {
     const result = await db.query<FarmerProfileRow>(
-      `SELECT f.id, f.user_id, f.tohfa_farmer_id, u.full_name, u.mobile,
-              u.preferred_locale, f.zone_id, z.name AS zone_name,
-              f.farming_experience_years, f.address_line1, f.village,
+      `SELECT f.id, f.user_id, f.tohfa_farmer_id, u.full_name, u.mobile, u.email,
+              f.email_verified_at, f.verified_email, f.alt_mobile, u.preferred_locale, f.zone_id, z.name AS zone_name,
+              f.farming_experience_years, f.farming_type, f.address_line1, f.village,
               f.taluk, f.district, f.aadhaar_last4, f.kyc_status,
               f.application_status, f.overall_rating, f.rating_tier_code, f.is_market_blocked,
               f.market_block_reason, f.dob::text AS dob, f.gender, f.photo_key, f.created_at
@@ -608,9 +654,9 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
 
   async findFarmerById(db, farmerId) {
     const result = await db.query<FarmerProfileRow>(
-      `SELECT f.id, f.user_id, f.tohfa_farmer_id, u.full_name, u.mobile,
-              u.preferred_locale, f.zone_id, z.name AS zone_name,
-              f.farming_experience_years, f.address_line1, f.village,
+      `SELECT f.id, f.user_id, f.tohfa_farmer_id, u.full_name, u.mobile, u.email,
+              f.email_verified_at, f.verified_email, f.alt_mobile, u.preferred_locale, f.zone_id, z.name AS zone_name,
+              f.farming_experience_years, f.farming_type, f.address_line1, f.village,
               f.taluk, f.district, f.aadhaar_last4, f.kyc_status,
               f.application_status, f.overall_rating, f.rating_tier_code, f.is_market_blocked,
               f.market_block_reason, f.dob::text AS dob, f.gender, f.photo_key, f.created_at
@@ -625,24 +671,41 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
   },
 
   async updateFarmerProfile(db, farmerId, updates) {
-    if (updates.fullName !== undefined || updates.preferredLocale !== undefined) {
+    if (
+      updates.fullName !== undefined ||
+      updates.preferredLocale !== undefined ||
+      updates.email !== undefined
+    ) {
       await db.query(
         `UPDATE users
             SET full_name = COALESCE($2, full_name),
                 preferred_locale = COALESCE($3, preferred_locale),
+                email = CASE WHEN $5::boolean THEN $4::text ELSE email END,
                 updated_at = now()
           WHERE id = (SELECT user_id FROM farmers WHERE id = $1)`,
-        [farmerId, updates.fullName ?? null, updates.preferredLocale ?? null],
+        [
+          farmerId,
+          updates.fullName ?? null,
+          updates.preferredLocale ?? null,
+          updates.email ?? null,
+          updates.email !== undefined,
+        ],
       );
     }
 
-    // photo_key cannot use COALESCE like the columns above: null is a real value here
-    // (remove the photo), so "unchanged" is signalled by $5 = false instead (BR-259).
+    // Nullable columns (`photo_key`, `alt_mobile`, `dob`, `gender`, `farming_type`) cannot
+    // use COALESCE when clearing to NULL; explicit boolean flags distinguish "unset" vs "clear".
     const result = await db.query<FarmerProfileRow>(
       `UPDATE farmers
           SET farming_experience_years = COALESCE($2, farming_experience_years),
               address_line1 = COALESCE($3, address_line1),
               photo_key = CASE WHEN $5::boolean THEN $4::text ELSE photo_key END,
+              alt_mobile = CASE WHEN $7::boolean THEN $6::text ELSE alt_mobile END,
+              dob = CASE WHEN $9::boolean THEN $8::date ELSE dob END,
+              gender = CASE WHEN $11::boolean THEN $10::text ELSE gender END,
+              farming_type = CASE WHEN $13::boolean THEN $12::text ELSE farming_type END,
+              email_verified_at = CASE WHEN $14::boolean THEN NULL ELSE email_verified_at END,
+              verified_email = CASE WHEN $14::boolean THEN NULL ELSE verified_email END,
               updated_at = now()
         WHERE id = $1
         RETURNING id`,
@@ -652,10 +715,104 @@ export const farmerApplicationsRepo: FarmerApplicationsRepo = {
         updates.addressLine1 ?? null,
         updates.photoKey ?? null,
         updates.photoKey !== undefined,
+        updates.altMobile ?? null,
+        updates.altMobile !== undefined,
+        updates.dob ?? null,
+        updates.dob !== undefined,
+        updates.gender ?? null,
+        updates.gender !== undefined,
+        updates.farmingType ?? null,
+        updates.farmingType !== undefined,
+        updates.clearEmailVerified === true,
       ],
     );
 
     if (result.rows[0] === undefined) return null;
+    return this.findFarmerById(db, farmerId);
+  },
+
+  async emailTakenByOtherUser(db, farmerId, email) {
+    const res = await db.query(
+      `SELECT 1 FROM users u
+        WHERE lower(u.email) = lower($2) AND u.deleted_at IS NULL
+          AND u.id <> (SELECT user_id FROM farmers WHERE id = $1)`,
+      [farmerId, email],
+    );
+    return (res.rowCount ?? 0) > 0;
+  },
+
+  async lockFarmerEmailChallenges(db, farmerId) {
+    // Transaction-scoped: released at COMMIT/ROLLBACK, so it only works inside withTransaction.
+    await db.query(`SELECT pg_advisory_xact_lock(hashtextextended('farmer_email_verifications:' || $1::text, 0))`, [
+      farmerId,
+    ]);
+  },
+
+  async getConfigValue(db, key) {
+    const res = await db.query<{ value: unknown }>(`SELECT value FROM system_config WHERE key = $1`, [key]);
+    return res.rows[0]?.value;
+  },
+
+  async insertFarmerEmailChallenge(db, row) {
+    await db.query(
+      `INSERT INTO farmer_email_verifications (farmer_id, email, code_hash, max_attempts, expires_at)
+       VALUES ($1, $2, $3, $4, $5)`,
+      [row.farmerId, row.email, row.codeHash, row.maxAttempts, row.expiresAt],
+    );
+  },
+
+  async recentFarmerEmailChallengeTimes(db, farmerId, since) {
+    const res = await db.query<{ createdAt: Date }>(
+      `SELECT created_at AS "createdAt" FROM farmer_email_verifications
+        WHERE farmer_id = $1 AND created_at > $2`,
+      [farmerId, since],
+    );
+    return res.rows.map((r) => r.createdAt);
+  },
+
+  async lockLatestFarmerEmailChallenge(db, farmerId) {
+    const res = await db.query<FarmerEmailChallenge>(
+      `SELECT id, email, code_hash AS "codeHash", attempts, max_attempts AS "maxAttempts",
+              expires_at AS "expiresAt"
+         FROM farmer_email_verifications
+        WHERE farmer_id = $1 AND consumed_at IS NULL
+        ORDER BY created_at DESC
+        LIMIT 1
+        FOR UPDATE`,
+      [farmerId],
+    );
+    return res.rows[0] ?? null;
+  },
+
+  async incrementFarmerEmailChallengeAttempts(db, id) {
+    await db.query(`UPDATE farmer_email_verifications SET attempts = attempts + 1 WHERE id = $1`, [id]);
+  },
+
+  async consumeFarmerEmailChallenge(db, id) {
+    // BR-302: consumes this code AND every other live code of the same farmer. The verify path
+    // reads the newest unconsumed row, so consuming only this one would let an OLDER, still
+    // unexpired code (possibly for another address) become usable the moment this one is spent.
+    await db.query(
+      `UPDATE farmer_email_verifications SET consumed_at = now()
+        WHERE consumed_at IS NULL
+          AND farmer_id = (SELECT farmer_id FROM farmer_email_verifications WHERE id = $1)`,
+      [id],
+    );
+  },
+
+  async setVerifiedFarmerEmail(db, farmerId, email) {
+    await db.query(
+      `UPDATE users SET email = $2, updated_at = now()
+        WHERE id = (SELECT user_id FROM farmers WHERE id = $1)`,
+      [farmerId, email],
+    );
+    // BR-302: the mark records WHICH address was proved; see FarmerProfileRow.verified_email.
+    const res = await db.query<{ id: string }>(
+      `UPDATE farmers SET email_verified_at = now(), verified_email = lower($2::text), updated_at = now()
+        WHERE id = $1 RETURNING id`,
+      [farmerId, email],
+    );
+    if (res.rows[0] === undefined) return null;
     return this.findFarmerById(db, farmerId);
   },
 

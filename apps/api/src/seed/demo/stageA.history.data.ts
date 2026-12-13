@@ -41,7 +41,7 @@ export interface DemoDiaryEntry {
   minutes: number;
   notes: string;
   /** The farmer app sends `{ irrigationMethod }` for irrigation entries; nothing else. */
-  irrigationMethod?: 'Drip' | 'Sprinkler';
+  irrigationMethod?: 'DRIP' | 'SPRINKLER';
   workers?: DemoWorker[];
 }
 
@@ -95,7 +95,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
     diary: [
       { on: after(0), categoryKey: 'sowing_planting', subActivityKey: 'sowing_planting.seed_sowing', minutes: 240, notes: 'Sowed Arka Komal on raised beds, 45 x 15 cm, after basal vermicompost.', workers: [worker('Ravi', 'Sowing', 6), worker('Selvi', 'Sowing', 6, true, true)] },
       { on: after(16), categoryKey: 'weed_mgmt', subActivityKey: 'weed_mgmt.weeding', minutes: 300, notes: 'First hand weeding between rows; good stand, few gaps.', workers: [worker('Selvi', 'Weeding', 5, true, true), worker('Lakshmi', 'Weeding', 5, true, true)] },
-      { on: after(28), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Sprinkler run of 90 minutes; dry spell after the June showers.', irrigationMethod: 'Sprinkler' },
+      { on: after(28), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Sprinkler run of 90 minutes; dry spell after the June showers.', irrigationMethod: 'SPRINKLER' },
       { on: after(40), categoryKey: 'pest_mgmt', subActivityKey: 'pest_mgmt.pest_scouting', minutes: 60, notes: 'A few aphids on tender shoots, below threshold. Ladybirds present.' },
       { on: ago(0), categoryKey: 'harvesting', subActivityKey: 'harvesting.harvesting', minutes: 420, notes: 'Final picking done; tender pods graded at the shed.', workers: [worker('Ravi', 'Picking', 7), worker('Selvi', 'Picking', 7, true, true), worker('Lakshmi', 'Picking', 7, true, true)] },
     ],
@@ -110,7 +110,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
       { on: after(1), categoryKey: 'sowing_planting', subActivityKey: 'sowing_planting.seed_sowing', minutes: 180, notes: 'New Kuroda seed mixed with sand and sown in lines 20 cm apart.' },
       { on: after(14), categoryKey: 'monitoring', subActivityKey: 'monitoring.germination_check', minutes: 45, notes: 'Even germination across the terrace, about 80 percent.' },
       { on: after(24), categoryKey: 'crop_care', subActivityKey: 'crop_care.thinning', minutes: 300, notes: 'Thinned to 5 cm between plants.', workers: [worker('Selvi', 'Thinning', 5, true, true), worker('Lakshmi', 'Thinning', 5, true, true)] },
-      { on: after(38), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Light sprinkler irrigation; topsoil drying in the afternoons.', irrigationMethod: 'Sprinkler' },
+      { on: after(38), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Light sprinkler irrigation; topsoil drying in the afternoons.', irrigationMethod: 'SPRINKLER' },
       { on: after(50), categoryKey: 'weed_mgmt', subActivityKey: 'weed_mgmt.weeding', minutes: 240, notes: 'Second weeding and light earthing up over the shoulders.', workers: [worker('Lakshmi', 'Weeding', 4, false, true)] },
     ],
     inputs: [
@@ -126,7 +126,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
       { on: after(26), categoryKey: 'nutrient_mgmt', subActivityKey: 'nutrient_mgmt.manure_application', minutes: 180, notes: 'Bone meal top dressing followed by earthing up.' },
       { on: after(40), categoryKey: 'pest_mgmt', subActivityKey: 'pest_mgmt.trap_installation', minutes: 120, notes: 'Yellow sticky traps and diamondback moth pheromone traps put up.' },
       { on: after(55), categoryKey: 'pest_mgmt', subActivityKey: 'pest_mgmt.biopesticide_application', minutes: 150, notes: 'Neem seed kernel extract sprayed; moth catch rising in the traps.' },
-      { on: after(66), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 75, notes: 'Sprinkler irrigation as heads start to firm.', irrigationMethod: 'Sprinkler' },
+      { on: after(66), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 75, notes: 'Sprinkler irrigation as heads start to firm.', irrigationMethod: 'SPRINKLER' },
     ],
     inputs: [
       { on: after(0), input: 'vermicompost', quantity: 2000, unit: 'KG', applicationMethod: 'Soil incorporation', notes: 'Basal dose in the planting pits.' },
@@ -154,7 +154,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
       { on: after(1), categoryKey: 'sowing_planting', subActivityKey: 'sowing_planting.seed_sowing', minutes: 480, notes: 'Seed tubers planted on ridges 60 cm apart.', workers: [worker('Ravi', 'Planting', 8), worker('Murugan', 'Planting', 8), worker('Selvi', 'Planting', 8, true, true)] },
       { on: after(25), categoryKey: 'crop_care', subActivityKey: 'crop_care.intercultural_operations', minutes: 360, notes: 'Earthing up of the ridges after weeding.', workers: [worker('Ravi', 'Earthing up', 6), worker('Murugan', 'Earthing up', 6)] },
       { on: after(40), categoryKey: 'monitoring', subActivityKey: 'monitoring.disease_pest_inspection', minutes: 60, notes: 'Misty mornings; checked for late blight, none seen yet.' },
-      { on: after(52), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Sprinkler irrigation at tuber initiation.', irrigationMethod: 'Sprinkler' },
+      { on: after(52), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Sprinkler irrigation at tuber initiation.', irrigationMethod: 'SPRINKLER' },
     ],
     inputs: [
       { on: after(0), input: 'trichoderma', quantity: 4, unit: 'KG', applicationMethod: 'Soil incorporation', notes: 'Seed tuber treatment and furrow application.' },
@@ -180,7 +180,8 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
   },
   'farmer-coonoor/Plum orchard/plum': {
     diary: [
-      { on: ago(50), categoryKey: 'farm_maintenance', subActivityKey: 'farm_maintenance.irrigation_system_check', minutes: 90, notes: 'Drip laterals flushed; two clogged emitters replaced.' },
+      // BR-271: farm_maintenance is a FARM category (no crop), so this crop-history entry uses the CROP irrigation activity.
+      { on: ago(50), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Drip run after flushing the laterals; two clogged emitters replaced.', irrigationMethod: 'DRIP' },
       { on: ago(35), categoryKey: 'nutrient_mgmt', subActivityKey: 'nutrient_mgmt.manure_application', minutes: 300, notes: 'Basin manuring of every tree with vermicompost and bone meal.', workers: [worker('Kumar', 'Manuring', 5), worker('Ganesan', 'Manuring', 5)] },
       { on: ago(20), categoryKey: 'crop_care', subActivityKey: 'crop_care.pruning', minutes: 420, notes: 'Winter pruning: water shoots removed, centre opened.', workers: [worker('Kumar', 'Pruning', 7), worker('Ganesan', 'Pruning', 7)] },
       { on: ago(6), categoryKey: 'weed_mgmt', subActivityKey: 'weed_mgmt.mulching', minutes: 240, notes: 'Basins mulched with dry grass ahead of the frost season.' },
@@ -195,7 +196,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
       { on: ago(40), categoryKey: 'crop_care', subActivityKey: 'crop_care.pruning', minutes: 300, notes: 'Dead wood and crossing branches cut out.', workers: [worker('Kumar', 'Pruning', 5)] },
       { on: ago(28), categoryKey: 'nutrient_mgmt', subActivityKey: 'nutrient_mgmt.manure_application', minutes: 180, notes: 'Vermicompost forked into the tree basins.' },
       { on: ago(14), categoryKey: 'pest_mgmt', subActivityKey: 'pest_mgmt.biopesticide_application', minutes: 120, notes: 'Neem oil spray on woolly aphid colonies near the graft.' },
-      { on: ago(3), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 60, notes: 'Drip run for one hour; spring flow dropping.', irrigationMethod: 'Drip' },
+      { on: ago(3), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 60, notes: 'Drip run for one hour; spring flow dropping.', irrigationMethod: 'DRIP' },
     ],
     inputs: [
       { on: ago(28), input: 'vermicompost', quantity: 200, unit: 'KG', applicationMethod: 'Soil incorporation', notes: 'Around 8 kg per tree.' },
@@ -205,7 +206,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
   'farmer-coonoor/Vegetable terrace/cauliflower': {
     diary: [
       { on: after(0), categoryKey: 'sowing_planting', subActivityKey: 'sowing_planting.transplanting', minutes: 300, notes: 'Snowball-16 seedlings transplanted in the evening.', workers: [worker('Valli', 'Transplanting', 5, true, true), worker('Rani', 'Transplanting', 5, true, true)] },
-      { on: after(14), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 60, notes: 'Sprinkler irrigation while the seedlings establish.', irrigationMethod: 'Sprinkler' },
+      { on: after(14), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 60, notes: 'Sprinkler irrigation while the seedlings establish.', irrigationMethod: 'SPRINKLER' },
       { on: after(30), categoryKey: 'weed_mgmt', subActivityKey: 'weed_mgmt.weeding', minutes: 180, notes: 'Hand weeding of the terrace.' },
       { on: after(48), categoryKey: 'crop_care', subActivityKey: 'crop_care.intercultural_operations', minutes: 150, notes: 'Inner leaves tied over the curds to keep them white.' },
       { on: after(62), categoryKey: 'pest_mgmt', subActivityKey: 'pest_mgmt.biopesticide_application', minutes: 90, notes: 'Neem seed kernel extract against caterpillars on the outer leaves.' },
@@ -260,7 +261,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
   },
   'farmer-gudalur/Avocado grove/avocado': {
     diary: [
-      { on: ago(65), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 120, notes: 'Drip run of two hours after a dry fortnight.', irrigationMethod: 'Drip' },
+      { on: ago(65), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 120, notes: 'Drip run of two hours after a dry fortnight.', irrigationMethod: 'DRIP' },
       { on: ago(48), categoryKey: 'nutrient_mgmt', subActivityKey: 'nutrient_mgmt.manure_application', minutes: 240, notes: 'Vermicompost ring around each tree.' },
       { on: ago(30), categoryKey: 'weed_mgmt', subActivityKey: 'weed_mgmt.mulching', minutes: 300, notes: 'Basins mulched with coffee husk.', workers: [worker('Mary', 'Mulching', 5, true, true), worker('Biju', 'Mulching', 5)] },
       { on: ago(9), categoryKey: 'monitoring', subActivityKey: 'monitoring.growth_stage_check', minutes: 45, notes: 'Flower panicles emerging on the sunny side.' },
@@ -276,7 +277,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
       { on: after(60), categoryKey: 'nutrient_mgmt', subActivityKey: 'nutrient_mgmt.manure_application', minutes: 240, notes: 'Bone meal ring application around each plant.' },
       { on: after(120), categoryKey: 'crop_care', subActivityKey: 'crop_care.intercultural_operations', minutes: 300, notes: 'Desuckering: one follower kept per mat.', workers: [worker('Biju', 'Desuckering', 5)] },
       { on: after(200), categoryKey: 'crop_care', subActivityKey: 'crop_care.staking_trellising', minutes: 300, notes: 'Bunch-bearing plants propped with bamboo poles.', workers: [worker('Biju', 'Propping', 5), worker('Anil', 'Propping', 5)] },
-      { on: after(260), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Drip irrigation during bunch filling.', irrigationMethod: 'Drip' },
+      { on: after(260), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Drip irrigation during bunch filling.', irrigationMethod: 'DRIP' },
       { on: ago(0), categoryKey: 'harvesting', subActivityKey: 'harvesting.harvesting', minutes: 420, notes: 'Last bunches cut at three-quarter fullness.', workers: [worker('Biju', 'Harvest', 7), worker('Anil', 'Harvest', 7)] },
     ],
     inputs: [
@@ -305,7 +306,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
       { on: after(0), categoryKey: 'sowing_planting', subActivityKey: 'sowing_planting.seed_sowing', minutes: 420, notes: 'Kufri Swarna seed tubers planted on ridges.', workers: [worker('Mani', 'Planting', 7), worker('Sundari', 'Planting', 7, true, true)] },
       { on: after(30), categoryKey: 'crop_care', subActivityKey: 'crop_care.intercultural_operations', minutes: 300, notes: 'Earthing up after the first weeding.', workers: [worker('Mani', 'Earthing up', 5)] },
       { on: after(55), categoryKey: 'monitoring', subActivityKey: 'monitoring.disease_pest_inspection', minutes: 60, notes: 'No blight; a few cutworm cuts at the ridge ends.' },
-      { on: after(70), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Sprinkler irrigation in the dry week.', irrigationMethod: 'Sprinkler' },
+      { on: after(70), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 90, notes: 'Sprinkler irrigation in the dry week.', irrigationMethod: 'SPRINKLER' },
       { on: ago(0), categoryKey: 'harvesting', subActivityKey: 'harvesting.harvesting', minutes: 480, notes: 'Tubers dug, cured in the shade and graded.', workers: [worker('Mani', 'Harvest', 8), worker('Sundari', 'Harvest', 8, true, true), worker('Kali', 'Harvest', 8, true, true)] },
     ],
     inputs: [
@@ -331,7 +332,7 @@ export const STAGE_A_CROP_HISTORY: Readonly<Record<string, DemoCropHistory>> = {
       { on: after(0), categoryKey: 'sowing_planting', subActivityKey: 'sowing_planting.seed_sowing', minutes: 240, notes: 'Ooty pole bean sown two seeds per hill after the cabbage was cleared.' },
       { on: after(12), categoryKey: 'crop_care', subActivityKey: 'crop_care.staking_trellising', minutes: 360, notes: 'Bamboo poles and twine trellis put up for the climbers.', workers: [worker('Mani', 'Staking', 6), worker('Kali', 'Staking', 6, true, true)] },
       { on: after(24), categoryKey: 'weed_mgmt', subActivityKey: 'weed_mgmt.weeding', minutes: 180, notes: 'Weeding at the base of the poles.' },
-      { on: after(36), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 60, notes: 'Sprinkler irrigation at first flowering.', irrigationMethod: 'Sprinkler' },
+      { on: after(36), categoryKey: 'water_mgmt', subActivityKey: 'water_mgmt.irrigation', minutes: 60, notes: 'Sprinkler irrigation at first flowering.', irrigationMethod: 'SPRINKLER' },
     ],
     inputs: [
       { on: after(0), input: 'vermicompost', quantity: 700, unit: 'KG', applicationMethod: 'Soil incorporation', notes: 'Basal dose in each hill.' },

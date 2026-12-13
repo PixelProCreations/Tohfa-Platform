@@ -180,5 +180,6 @@ export const farmerConfigResponse = z.object({
   certExpiryWarningDays: z.number().int().positive(),
   certExpiryMaxPastDays: z.number().int().nonnegative(),
   certExpiryMaxFutureDays: z.number().int().nonnegative(),
+  diaryVoiceNoteMaxSeconds: z.number().int().positive(),
 });
 export type FarmerConfigResponse = z.infer<typeof farmerConfigResponse>;

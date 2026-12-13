@@ -12,6 +12,8 @@ import {
   approveApplicationBody,
   createFarmerApplicationBody,
   farmerApplicationIdParams,
+  farmerEmailOtpBody,
+  farmerEmailVerifyBody,
   listAdminApplicationsQuery,
   registrationStepBodySchemas,
   rejectApplicationBody,
@@ -154,6 +156,30 @@ farmerApplicationsRouter.patch(
     const body = getValidated(req, 'body', updateFarmerProfileBody);
     const result = await farmerApplicationsService.updateMyProfile(actor, body);
     res.json(result);
+  }),
+);
+
+farmerApplicationsRouter.post(
+  '/me/email/otp',
+  requireAuth,
+  requirePermission('farmer.profile.edit_own'),
+  validate({ body: farmerEmailOtpBody }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const body = getValidated(req, 'body', farmerEmailOtpBody);
+    res.status(202).json(await farmerApplicationsService.requestMyEmailOtp(actor, body));
+  }),
+);
+
+farmerApplicationsRouter.post(
+  '/me/email/verify',
+  requireAuth,
+  requirePermission('farmer.profile.edit_own'),
+  validate({ body: farmerEmailVerifyBody }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const body = getValidated(req, 'body', farmerEmailVerifyBody);
+    res.json(await farmerApplicationsService.verifyMyEmail(actor, body));
   }),
 );
 

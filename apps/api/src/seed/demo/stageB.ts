@@ -200,6 +200,7 @@ async function ensurePrices(
           notes: 'Demo ceiling (weekly fair-price review)',
         },
         key(`fair:${price.cropSlug}:${price.grade}`),
+        { allowPastEffectiveDate: true },
       );
       ceiling = { price: price.ceiling, effective_from: effectiveFrom, effective_to: null };
     } else if (ceiling.price !== price.ceiling) {

@@ -70,12 +70,17 @@ import {
   type LivestockHousingRecord,
   type LivestockHygieneLog,
   type ProductionLogResponse,
+  createAnimalBody,
+  listAnimalsQuery,
+  seededAnimalSpeciesCodes,
+  updateAnimalBody,
 } from './livestock.schema.js';
 import {
   assertProductionLogsSellable,
   createLivestockAdminService,
   createLivestockService,
   excludeRestrictedFromSale,
+  type SpeciesCatalog,
   type TransactionRunner,
 } from './livestock.service.js';
 
@@ -709,9 +714,17 @@ function setup() {
       [FARMER_B, [aFarm({ id: FARM_B, farmerId: FARMER_B, isPrimary: true })]],
     ]),
   );
-  const service = createLivestockService({ repo: fake.repo, db: noopDb, runTx, farmsSvc });
-  const admin = createLivestockAdminService({ repo: fake.repo, db: noopDb });
-  return { ...fake, tx, txsOpened, service, admin, farmsSvc };
+  // BR-274: species is validated against the admin catalog (catalog_options). The five seeded
+  // codes plus one admin-added species are active here; a test retires one by deleting it.
+  const activeSpecies = new Set<string>([...seededAnimalSpeciesCodes, 'DUCK']);
+  const speciesCatalog: SpeciesCatalog = {
+    async isActiveSpeciesCode(_db, code) {
+      return activeSpecies.has(code);
+    },
+  };
+  const service = createLivestockService({ repo: fake.repo, db: noopDb, runTx, farmsSvc, speciesCatalog });
+  const admin = createLivestockAdminService({ repo: fake.repo, db: noopDb, speciesCatalog });
+  return { ...fake, tx, txsOpened, service, admin, farmsSvc, activeSpecies };
 }
 
 function validCreateBody(overrides: Partial<CreateAnimalBody> = {}): CreateAnimalBody {
@@ -735,6 +748,81 @@ async function errorOf(promise: Promise<unknown>): Promise<AppError> {
   expect(error).toBeInstanceOf(AppError);
   return error as AppError;
 }
+
+// ---------------------------------------------------------------------------
+// BR-274 — species comes from the admin catalog, not a fixed enum
+// ---------------------------------------------------------------------------
+
+describe('livestock — BR-274 species is an active catalog species code', () => {
+  const create = (permission = 'farmer.livestock.create_own') => farmerScope(FARMER_A, permission);
+
+  it('BR-274: the request schemas accept any UPPER_SNAKE species code and refuse other shapes', () => {
+    expect(createAnimalBody.safeParse(validCreateBody({ species: 'DUCK' })).success).toBe(true);
+    expect(createAnimalBody.safeParse(validCreateBody({ species: 'GUINEA_FOWL_2' })).success).toBe(true);
+    for (const bad of ['', 'cattle', 'Cattle', '1CATTLE', 'CAT TLE', 'C'.repeat(41)]) {
+      expect(createAnimalBody.safeParse(validCreateBody({ species: bad })).success).toBe(false);
+    }
+    expect(updateAnimalBody.safeParse({ species: 'DUCK' }).success).toBe(true);
+    expect(updateAnimalBody.safeParse({ species: 'duck' }).success).toBe(false);
+    expect(listAnimalsQuery.safeParse({ species: 'DUCK' }).success).toBe(true);
+  });
+
+  it('BR-274: every seeded species and an admin-added active species can be registered', async () => {
+    const { service } = setup();
+    for (const [i, species] of [...seededAnimalSpeciesCodes, 'DUCK'].entries()) {
+      const animal = await service.createAnimal(create(), validCreateBody({ tag: `S-${i}`, species }));
+      expect(animal.species).toBe(species);
+    }
+  });
+
+  it('BR-274: an unknown species is refused with 422 on body.species and nothing is stored', async () => {
+    const { service, animals } = setup();
+    const error = await errorOf(service.createAnimal(create(), validCreateBody({ species: 'DRAGON' })));
+    expect(error.code).toBe('VALIDATION_FAILED');
+    expect(error.status).toBe(422);
+    expect(Object.keys(error.errors ?? {})).toEqual(['body.species']);
+    expect(animals.size).toBe(0);
+  });
+
+  it('BR-274: a retired species is refused on create, the same 422 as an unknown one', async () => {
+    const { service, activeSpecies, animals } = setup();
+    activeSpecies.delete('GOAT');
+    const retired = await errorOf(service.createAnimal(create(), validCreateBody({ species: 'GOAT' })));
+    const unknown = await errorOf(service.createAnimal(create(), validCreateBody({ species: 'DRAGON' })));
+    expect(retired.status).toBe(422);
+    expect(Object.keys(retired.errors ?? {})).toEqual(['body.species']);
+    expect(retired.detail?.replace('GOAT', 'X')).toBe(unknown.detail?.replace('DRAGON', 'X'));
+    expect(animals.size).toBe(0);
+  });
+
+  it('BR-274: an animal whose species was retired stays readable and updatable while its species is unchanged', async () => {
+    const { service, activeSpecies } = setup();
+    const goat = await service.createAnimal(create(), validCreateBody({ tag: 'G-1', species: 'GOAT' }));
+    activeSpecies.delete('GOAT');
+
+    expect((await service.getAnimal(farmerScope(FARMER_A), goat.id)).species).toBe('GOAT');
+    expect((await service.listAnimals(farmerScope(FARMER_A), { limit: 20 })).items.map((a) => a.species)).toEqual(['GOAT']);
+
+    const edit = farmerScope(FARMER_A, 'farmer.livestock.edit_own');
+    expect((await service.updateAnimal(edit, goat.id, { notes: 'still here' })).species).toBe('GOAT');
+    // Re-sending the stored species (a full edit form) is not a change, so it is accepted.
+    expect((await service.updateAnimal(edit, goat.id, { species: 'GOAT', breed: 'Boer' })).breed).toBe('Boer');
+  });
+
+  it('BR-274: changing an animal TO an unknown or retired species is 422; to an active one is fine', async () => {
+    const { service, activeSpecies } = setup();
+    const cow = await service.createAnimal(create(), validCreateBody({ tag: 'C-1' }));
+    activeSpecies.delete('SHEEP');
+    const edit = farmerScope(FARMER_A, 'farmer.livestock.edit_own');
+    for (const species of ['SHEEP', 'DRAGON']) {
+      const error = await errorOf(service.updateAnimal(edit, cow.id, { species }));
+      expect(error.status).toBe(422);
+      expect(Object.keys(error.errors ?? {})).toEqual(['body.species']);
+    }
+    expect((await service.getAnimal(farmerScope(FARMER_A), cow.id)).species).toBe('CATTLE');
+    expect((await service.updateAnimal(edit, cow.id, { species: 'DUCK' })).species).toBe('DUCK');
+  });
+});
 
 // ---------------------------------------------------------------------------
 // Ownership — farms.farmer_id, foreign rows are NOT_FOUND/empty

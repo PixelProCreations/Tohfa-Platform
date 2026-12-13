@@ -8,6 +8,7 @@ import {
   type CertificationRow,
   type CertificationsRepo,
 } from './certifications.repo.js';
+import { farmDiaryRepo } from '../farm-diary/farm-diary.repo.js';
 import {
   LISTING_QUALIFYING_CERT_TYPES,
   certificationCreateSchema,
@@ -274,6 +275,7 @@ export interface CertificationsService {
     certExpiryWarningDays: number;
     certExpiryMaxPastDays: number;
     certExpiryMaxFutureDays: number;
+    diaryVoiceNoteMaxSeconds: number;
   }>;
   // Admin-facing
   adminListCertifications(actor: Actor, query: AdminListCertificationsQuery): Promise<unknown>;
@@ -287,6 +289,8 @@ export interface CertificationsServiceDeps {
   storage?: BlobStorage;
   /** Executor for BR-142's reads, so a test can run them inside its own transaction. */
   db?: Executor;
+  /** BR-272: reader for `diary.voice_note_max_seconds` (defaults to `farmDiaryRepo.getVoiceNoteMaxSeconds`). */
+  getVoiceNoteMaxSeconds?: (db: Executor) => Promise<number>;
 }
 
 /**
@@ -692,7 +696,14 @@ export function createCertificationsService(
       const certExpiryWarningDays = await repo.getCertExpiryWarningDays(pool);
       const certExpiryMaxPastDays = await repo.getCertExpiryMaxPastDays(pool);
       const certExpiryMaxFutureDays = await repo.getCertExpiryMaxFutureDays(pool);
-      return { certExpiryWarningDays, certExpiryMaxPastDays, certExpiryMaxFutureDays };
+      const getMaxVoice = deps.getVoiceNoteMaxSeconds ?? ((exec) => farmDiaryRepo.getVoiceNoteMaxSeconds(exec));
+      const diaryVoiceNoteMaxSeconds = await getMaxVoice(pool);
+      return {
+        certExpiryWarningDays,
+        certExpiryMaxPastDays,
+        certExpiryMaxFutureDays,
+        diaryVoiceNoteMaxSeconds,
+      };
     },
 
     async adminListCertifications(_actor, query) {

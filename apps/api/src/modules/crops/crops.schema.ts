@@ -13,6 +13,7 @@
  * crops.service.ts, exactly as farm-diary.schema.ts does for BR-42c/BR-44a/b.
  */
 import { z } from 'zod';
+import { productGradeEnum, type ProductGrade } from '../catalog/catalog.schema.js';
 import { deriveStageCode, normaliseStageName } from './growthStageKey.js';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a date in YYYY-MM-DD format');
@@ -223,6 +224,26 @@ const growthStagesInput = z
 /** BR-264: a `crop_growth_patterns.key` (the same CHECK as the table). */
 const growthPatternKey = z.string().regex(/^[a-z0-9_]{1,40}$/, 'growthPatternKey must be a growth pattern key');
 
+/**
+ * BR-265: the grades a crop type may DECLARE: the sellable `produce_grade` values (GRADE_1..3),
+ * the same enum the catalog, wishlist and reviews already use. REJECT is goods receipt's rejection
+ * bucket, not a grade anyone sells, so it is not in this enum and is 422 VALIDATION_FAILED.
+ */
+export const supportedGradeEnum = productGradeEnum;
+export type SupportedGrade = ProductGrade;
+
+/** BR-265: de-duplicated, in the canonical order GRADE_1, GRADE_2, GRADE_3 (the enum's order). */
+export function normaliseSupportedGrades(grades: ReadonlyArray<SupportedGrade>): SupportedGrade[] {
+  const present = new Set(grades);
+  return supportedGradeEnum.options.filter((g) => present.has(g));
+}
+
+/**
+ * BR-265 input: any order, repeats allowed (collapsed). Bounded only so a body cannot carry an
+ * unbounded array; three distinct values is the real maximum. Not nullable: `[]` clears the set.
+ */
+const supportedGradesInput = z.array(supportedGradeEnum).max(10).transform(normaliseSupportedGrades);
+
 // BR-257 botanical / growing fields (admin-only; never on the farmer crop list).
 const cropFamily = z.string().trim().min(1).max(120);
 const labelList = z.array(z.string().trim().min(1).max(80)).max(20);
@@ -247,7 +268,10 @@ export const createCropMasterBody = z
     seasonMonths: z.array(z.number().int().min(1).max(12)).max(12).optional(),
     shelfLifeDays: z.number().int().positive().optional(),
     iconKey: z.string().trim().min(1).max(80).optional(),
+    /** DEPRECATED by BR-265 (use `supportedGrades`); still stored and returned for old clients. */
     gradeSystem: z.string().trim().min(1).max(120).optional(),
+    // BR-265: the sellable grades this crop supports (absent = none).
+    supportedGrades: supportedGradesInput.optional(),
     durationDays: z.string().trim().min(1).max(120).optional(),
     storageTemp: z.string().trim().min(1).max(120).optional(),
     description: z.string().trim().max(2000).optional(),
@@ -276,7 +300,10 @@ export const updateCropMasterBody = z
     shelfLifeDays: z.number().int().positive().nullable().optional(),
     iconKey: z.string().trim().min(1).max(80).nullable().optional(),
     isActive: z.boolean().optional(),
+    /** DEPRECATED by BR-265 (use `supportedGrades`); still stored and returned for old clients. */
     gradeSystem: z.string().trim().min(1).max(120).nullable().optional(),
+    // BR-265: replaces the whole set; absent leaves it; [] clears it (null is refused).
+    supportedGrades: supportedGradesInput.optional(),
     durationDays: z.string().trim().min(1).max(120).nullable().optional(),
     storageTemp: z.string().trim().min(1).max(120).nullable().optional(),
     description: z.string().trim().max(2000).nullable().optional(),
@@ -338,7 +365,10 @@ export const cropMasterResponse = z.object({
   shelfLifeDays: z.number().int().nullable(),
   iconKey: z.string().nullable(),
   isActive: z.boolean(),
+  /** DEPRECATED by BR-265: free-text label, kept for backward compatibility. Use `supportedGrades`. */
   gradeSystem: z.string().nullable(),
+  /** BR-265: the sellable grades the crop supports, de-duplicated, in canonical order; [] when none. */
+  supportedGrades: z.array(supportedGradeEnum),
   durationDays: z.string().nullable(),
   storageTemp: z.string().nullable(),
   description: z.string().nullable(),
@@ -362,6 +392,34 @@ export type CropMasterResponse = z.infer<typeof cropMasterResponse>;
 
 export const listCropMasterResponse = z.object({ items: z.array(cropMasterResponse) });
 export type ListCropMasterResponse = z.infer<typeof listCropMasterResponse>;
+
+/**
+ * BR-263 item 10: the crop category (`categories.slug` / `categories.name`) a farmer crop list
+ * carries, so the farmer app can group and filter crops (Vegetables, Fruits, ...). Crop-level
+ * reference data: it identifies no farm (BR-16). Null only when the category row is missing.
+ */
+const cropCategoryFields = {
+  categorySlug: z.string().nullable(),
+  categoryName: z.string().nullable(),
+};
+
+/**
+ * What GET /farmers/me/crop-master returns: the crop-master shape plus its category (BR-263 item
+ * 10). A separate schema, like `adminCropMasterResponse`, so the admin shapes do not change.
+ */
+export const farmerCropMasterResponse = cropMasterResponse.extend({
+  ...cropCategoryFields,
+  /**
+   * BR-290 item 1: true when the crop's growth pattern is perennial (`perennial_tree` today), so
+   * its `seasonMonths` are a harvest season, not sowing months. False when it has no pattern.
+   * Derived; the admin-only `growthPatternKey` itself never reaches the farmer (BR-257).
+   */
+  isPerennial: z.boolean(),
+});
+export type FarmerCropMasterResponse = z.infer<typeof farmerCropMasterResponse>;
+
+export const listFarmerCropMasterResponse = z.object({ items: z.array(farmerCropMasterResponse) });
+export type ListFarmerCropMasterResponse = z.infer<typeof listFarmerCropMasterResponse>;
 
 /**
  * BR-257: what the ADMIN crop-master endpoints return — the farmer shape plus the botanical /
@@ -419,6 +477,24 @@ export type CropGrowthPatternResponse = z.infer<typeof cropGrowthPatternResponse
 export const listCropGrowthPatternsResponse = z.object({ items: z.array(cropGrowthPatternResponse) }).strict();
 export type ListCropGrowthPatternsResponse = z.infer<typeof listCropGrowthPatternsResponse>;
 
+/** BR-266: the four attribute kinds of `crop_attribute_options.kind` (migration 0230's CHECK). */
+export const cropAttributeKinds = ['BOTANICAL_NAME', 'FAMILY', 'CLASSIFICATION', 'VARIETY'] as const;
+export type CropAttributeKind = (typeof cropAttributeKinds)[number];
+
+/**
+ * BR-266: GET /admin/crop-attribute-options. Per kind, the seeded starter values UNION the values
+ * saved on non-deleted crops, de-duplicated ignoring case and sorted ignoring case. Strict.
+ */
+export const cropAttributeOptionsResponse = z
+  .object({
+    botanicalNames: z.array(z.string()),
+    families: z.array(z.string()),
+    classifications: z.array(z.string()),
+    varieties: z.array(z.string()),
+  })
+  .strict();
+export type CropAttributeOptionsResponse = z.infer<typeof cropAttributeOptionsResponse>;
+
 export const listAdminCropMasterResponse = z.object({ items: z.array(adminCropMasterResponse) });
 export type ListAdminCropMasterResponse = z.infer<typeof listAdminCropMasterResponse>;
 
@@ -426,6 +502,12 @@ export type ListAdminCropMasterResponse = z.infer<typeof listAdminCropMasterResp
  * A farm_crops row plus the crop_master fields the mobile crop screens
  * render for display (cropName/cropNameTa/cropIconKey) — never crop_master's
  * hsnCode or its internal categoryId.
+ *
+ * BR-263: `cropImageUrl` is the crop TYPE's picture as a short-lived signed URL (the same signer
+ * as crop master `imageUrl`), or null when the crop type has none. It is crop-level, not
+ * farm-specific, so it identifies no farm (BR-16); the storage key itself is never a field.
+ *
+ * BR-263 item 10: `categorySlug` / `categoryName` are the crop TYPE's category, crop-level too.
  */
 export const farmCropResponse = z.object({
   id: z.string().uuid(),
@@ -434,6 +516,8 @@ export const farmCropResponse = z.object({
   cropName: z.string(),
   cropNameTa: z.string().nullable(),
   cropIconKey: z.string().nullable(),
+  cropImageUrl: z.string().url().nullable(),
+  ...cropCategoryFields,
   status: z.enum(farmCropStatuses),
   plantedOn: z.string().nullable(),
   expectedHarvestOn: z.string().nullable(),

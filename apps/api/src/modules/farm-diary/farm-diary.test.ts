@@ -27,6 +27,7 @@ import type { FarmCropResponse, FarmCropStatus } from '../crops/crops.schema.js'
 import type {
   AttachPhotoData,
   CreateEntryData,
+  DiaryEntryRecord,
   FarmDiaryRepo,
   ListEntriesArgs,
   UpdateEntryPatch,
@@ -37,8 +38,12 @@ import {
   adminDiaryTaxonomyListSchema,
   createDiaryActivitiesBody,
   createDiaryActivitiesResponse,
+  createDiaryCategoryBody,
   createDiaryEntryBody,
   createDiarySubActivityBody,
+  diaryEntryResponse,
+  listDiaryEntriesQuery,
+  updateDiaryCategoryBody,
   type CreateDiaryEntryBody,
   type DiaryCategoryResponse,
   type DiaryEntryResponse,
@@ -71,6 +76,9 @@ const CM_CABBAGE = '80000000-0000-4000-8000-000000000002';
 const CM_BEANS = '80000000-0000-4000-8000-000000000003';
 const CM_DELETED = '80000000-0000-4000-8000-000000000004';
 const CROP_A_GREENHOUSE = '60000000-0000-4000-8000-0000000000a3';
+// BR-273: registered workforce workers (`workers` rows) of farmer A and farmer B.
+const REG_WORKER_A = '90000000-0000-4000-8000-00000000000a';
+const REG_WORKER_B = '90000000-0000-4000-8000-00000000000b';
 
 // Farms/plots fixtures for the diary's plot/active-crop pickers, which now
 // call the real farms/crops modules instead of returning fixed fixtures.
@@ -187,6 +195,9 @@ function fakeFarmCrop(
     cropName,
     cropNameTa: null,
     cropIconKey: null,
+    cropImageUrl: null,
+    categorySlug: null,
+    categoryName: null,
     status,
     plantedOn,
     expectedHarvestOn: null,
@@ -295,8 +306,8 @@ interface StoredPhoto extends AttachPhotoData {
  */
 function createFakeRepo() {
   const categories = new Map<string, DiaryCategoryResponse>([
-    ['land_prep', { key: 'land_prep', name: 'Land Preparation', nameTa: null, iconKey: null, sortOrder: 1, isActive: true }],
-    ['sowing', { key: 'sowing', name: 'Sowing / Planting', nameTa: null, iconKey: null, sortOrder: 2, isActive: true }],
+    ['land_prep', { key: 'land_prep', name: 'Land Preparation', nameTa: null, iconKey: null, sortOrder: 1, isActive: true, appliesTo: 'CROP' }],
+    ['sowing', { key: 'sowing', name: 'Sowing / Planting', nameTa: null, iconKey: null, sortOrder: 2, isActive: true, appliesTo: 'CROP' }],
   ]);
   const subs = new Map<string, DiarySubActivityResponse>([
     ['land_prep.ploughing', { key: 'land_prep.ploughing', categoryKey: 'land_prep', name: 'Ploughing', nameTa: null, sortOrder: 1, isActive: true }],
@@ -321,6 +332,11 @@ function createFakeRepo() {
   const entries = new Map<string, StoredEntry>();
   let workers: StoredWorker[] = [];
   let photos: StoredPhoto[] = [];
+  // BR-273: active (non-deleted) registered worker id -> the farmer whose farm it is on.
+  const registeredWorkers = new Map<string, string>([
+    [REG_WORKER_A, FARMER_A],
+    [REG_WORKER_B, FARMER_B],
+  ]);
 
   const calls = {
     listEntriesArgs: [] as ListEntriesArgs[],
@@ -333,12 +349,16 @@ function createFakeRepo() {
     return e !== undefined && e.farmerId === farmerId && e.deletedAt === null ? e : null;
   };
 
-  const toResponse = (e: StoredEntry): DiaryEntryResponse => {
+  const toRecord = (e: StoredEntry): DiaryEntryRecord => {
     const ws = workers.filter((w) => w.entryId === e.id);
     return {
       id: e.id,
       plotId: e.data.plotId,
+      plotName: e.data.plotId === null ? null : `Plot ${e.data.plotId.slice(-2)}`,
       farmCropId: e.data.farmCropId,
+      cropName: e.data.farmCropId === null ? null : `Crop ${e.data.farmCropId.slice(-2)}`,
+      // BR-271: an entry is a FARM entry iff it has no crop (same rule as the real repo).
+      appliesTo: e.data.farmCropId === null ? 'FARM' : 'CROP',
       categoryKey: e.data.categoryKey,
       subActivityKey: e.data.subActivityKey,
       minutes: e.data.minutes,
@@ -352,10 +372,13 @@ function createFakeRepo() {
       createdByAdminName: null,
       addedOnBehalf: Boolean(e.data.createdByAdminId),
       activityFields: e.data.activityFields,
+      voiceNoteUploadId: e.data.voiceNoteUploadId,
       voiceNoteKey: e.data.voiceNoteKey,
       voiceNoteDurationS: e.data.voiceNoteDurationS,
+      activityTime: e.data.activityTime ?? null,
       workers: ws.map((w) => ({
         id: w.id,
+        workerId: w.workerId,
         name: w.name,
         role: w.role,
         hoursWorked: w.hoursWorked,
@@ -390,10 +413,13 @@ function createFakeRepo() {
         subActivities: [...subs.values()].sort(byOrder).map((s) => ({ ...s })),
       };
     },
-    async isActiveSubActivityOfCategory(_db, categoryKey, subActivityKey) {
+    // BR-42a / BR-271: the category's scope when the pair is valid and both rows are active, else null.
+    async findActiveSubActivityScope(_db, categoryKey, subActivityKey) {
       const s = subs.get(subActivityKey);
       const c = categories.get(categoryKey);
-      return s !== undefined && c !== undefined && s.categoryKey === categoryKey && s.isActive && c.isActive;
+      return s !== undefined && c !== undefined && s.categoryKey === categoryKey && s.isActive && c.isActive
+        ? c.appliesTo
+        : null;
     },
     async isPlotOwnedByFarmer(_db, plotId, farmerId) {
       return plots.get(plotId) === farmerId;
@@ -424,7 +450,16 @@ function createFakeRepo() {
     async findEntry(_db, farmerId, entryId) {
       calls.findEntryFarmerIds.push(farmerId);
       const e = live(farmerId, entryId);
-      return e === null ? null : toResponse(e);
+      return e === null ? null : toRecord(e);
+    },
+    async getVoiceNoteMaxSeconds() {
+      return 60;
+    },
+    async isVoiceNoteUploadAttached(_db, uploadId, excludeEntryId) {
+      for (const e of entries.values()) {
+        if (e.data.voiceNoteUploadId === uploadId && e.id !== excludeEntryId) return true;
+      }
+      return false;
     },
     async listEntries(_db, args) {
       calls.listEntriesArgs.push(args);
@@ -432,12 +467,18 @@ function createFakeRepo() {
         .filter((e) => e.farmerId === args.farmerId && e.deletedAt === null)
         .filter((e) => args.plotId === undefined || e.data.plotId === args.plotId)
         .filter((e) => args.date === undefined || e.activityOn === args.date)
+        // BR-271: same filters as the real repo — a crop filter never matches a FARM entry.
+        .filter((e) => args.farmCropId === undefined || e.data.farmCropId === args.farmCropId)
+        .filter((e) => args.appliesTo === undefined || (args.appliesTo === 'FARM') === (e.data.farmCropId === null))
         .map((e) => {
-          const r = toResponse(e);
+          const r = toRecord(e);
           return {
             id: r.id,
             plotId: r.plotId,
+            plotName: r.plotName,
             farmCropId: r.farmCropId,
+            cropName: r.cropName,
+            appliesTo: r.appliesTo,
             categoryKey: r.categoryKey,
             subActivityKey: r.subActivityKey,
             minutes: r.minutes,
@@ -450,6 +491,8 @@ function createFakeRepo() {
             createdByAdminId: r.createdByAdminId,
             createdByAdminName: r.createdByAdminName,
             addedOnBehalf: r.addedOnBehalf,
+            activityTime: r.activityTime,
+            voiceNoteDurationS: r.voiceNoteUploadId !== null ? r.voiceNoteDurationS : null,
             workerCount: r.workers.length,
             photoCount: r.photos.length,
           };
@@ -471,8 +514,10 @@ function createFakeRepo() {
       if (patch.categoryKey !== undefined) e.data.categoryKey = patch.categoryKey;
       if (patch.subActivityKey !== undefined) e.data.subActivityKey = patch.subActivityKey;
       if (patch.minutes !== undefined) e.data.minutes = patch.minutes;
+      if (patch.activityFields !== undefined) e.data.activityFields = patch.activityFields;
       if (patch.notes !== undefined) e.data.notes = patch.notes;
       if (patch.activityOn !== undefined) e.activityOn = patch.activityOn;
+      if (patch.activityTime !== undefined) e.data.activityTime = patch.activityTime;
       e.updatedAt = new Date();
       return true;
     },
@@ -525,6 +570,7 @@ function createFakeRepo() {
         iconKey: data.iconKey ?? null,
         sortOrder: data.sortOrder,
         isActive: true,
+        appliesTo: data.appliesTo ?? 'CROP',
       };
       categories.set(c.key, c);
       return { ...c };
@@ -538,6 +584,7 @@ function createFakeRepo() {
       if (patch.iconKey !== undefined) next.iconKey = patch.iconKey;
       if (patch.sortOrder !== undefined) next.sortOrder = patch.sortOrder;
       if (patch.isActive !== undefined) next.isActive = patch.isActive;
+      if (patch.appliesTo !== undefined) next.appliesTo = patch.appliesTo;
       categories.set(key, next);
       return { ...next };
     },
@@ -570,6 +617,10 @@ function createFakeRepo() {
     },
     async findVisibleFarmerId(_db, _farmerScope, farmerId) {
       return farmerId;
+    },
+    // BR-273: same contract as the real repo — the subset that are live workers on this farmer's farms.
+    async findLinkableWorkerIds(_db, farmerId, workerIds) {
+      return workerIds.filter((id) => registeredWorkers.get(id) === farmerId);
     },
     // BR-258: same contracts as the real repo.
     async cropIdsBySubActivity(_db, subActivityKeys) {
@@ -899,6 +950,78 @@ describe('farm diary — BR-44 workforce validation', () => {
 });
 
 // ---------------------------------------------------------------------------
+// BR-273 — a diary worker row may link a registered workforce worker
+// ---------------------------------------------------------------------------
+
+describe('farm diary — BR-273 link to a registered worker', () => {
+  const typed = { name: 'Murugan', hoursWorked: 8, wageRatePaise: 5000, paymentStatus: 'PENDING' as const };
+  const linked = { ...typed, name: 'Muthu', workerId: REG_WORKER_A };
+
+  it('BR-273: the worker input accepts an optional uuid workerId (or null) and rejects anything else', () => {
+    const base = { plotId: PLOT_A, categoryKey: 'land_prep', subActivityKey: 'land_prep.ploughing', minutes: 30 };
+    expect(createDiaryEntryBody.safeParse({ ...base, workers: [linked] }).success).toBe(true);
+    expect(createDiaryEntryBody.safeParse({ ...base, workers: [{ ...typed, workerId: null }] }).success).toBe(true);
+    expect(createDiaryEntryBody.safeParse({ ...base, workers: [typed] }).success).toBe(true);
+    expect(createDiaryEntryBody.safeParse({ ...base, workers: [{ ...typed, workerId: 'not-a-uuid' }] }).success).toBe(false);
+  });
+
+  it('BR-273: a farmer links their own registered worker; a typed row stays unlinked (workerId null)', async () => {
+    const { service, getWorkers } = setup();
+    const entry = await service.createEntry(farmerScope(FARMER_A, 'farmer.diary.create_own'), validBody({ workers: [linked, typed] }));
+    expect(entry.workers.map((w) => [w.name, w.workerId])).toEqual([
+      ['Muthu', REG_WORKER_A],
+      ['Murugan', null],
+    ]);
+    expect(diaryEntryResponse.safeParse(entry).success).toBe(true);
+    expect(getWorkers().filter((w) => w.entryId === entry.id).map((w) => w.workerId)).toEqual([REG_WORKER_A, null]);
+  });
+
+  it('BR-273: another farmer\'s worker and an unknown worker id are the same 422 on body.workers.<i>.workerId, and nothing is written', async () => {
+    for (const workerId of [REG_WORKER_B, newId()]) {
+      const { service, entries } = setup();
+      const error = await errorOf(
+        service.createEntry(farmerScope(FARMER_A, 'farmer.diary.create_own'), validBody({ workers: [typed, { ...typed, workerId }] })),
+      );
+      expect(error.code).toBe('VALIDATION_FAILED');
+      expect(error.status).toBe(422);
+      expect(Object.keys(error.errors ?? {})).toEqual(['body.workers.1.workerId']);
+      // Identical wording for both, so the response cannot tell "exists elsewhere" from "missing".
+      expect(error.errors?.['body.workers.1.workerId']).toEqual(['is not a registered worker on your farm']);
+      expect(error.detail).not.toContain(workerId);
+      expect(entries.size).toBe(0);
+    }
+  });
+
+  it('BR-273: a PATCH replacing the worker set is checked the same way and the link is re-sent with each row', async () => {
+    const { service, getWorkers } = setup();
+    const entry = await service.createEntry(farmerScope(FARMER_A, 'farmer.diary.create_own'), validBody({ workers: [linked] }));
+    const editScope = farmerScope(FARMER_A, 'farmer.diary.edit_own');
+
+    const error = await errorOf(service.updateEntry(editScope, entry.id, { workers: [{ ...typed, workerId: REG_WORKER_B }] }));
+    expect(Object.keys(error.errors ?? {})).toEqual(['body.workers.0.workerId']);
+    expect(getWorkers().filter((w) => w.entryId === entry.id).map((w) => w.workerId)).toEqual([REG_WORKER_A]);
+
+    // Re-sending the row without workerId unlinks it (replace-the-whole-set semantics).
+    const unlinked = await service.updateEntry(editScope, entry.id, { workers: [{ ...typed, name: 'Muthu' }] });
+    expect(unlinked.workers.map((w) => w.workerId)).toEqual([null]);
+  });
+
+  it('BR-273: an admin entry on the farmer\'s behalf is checked against THAT farmer\'s workers, and the audit image carries workerId', async () => {
+    const fake = setup();
+    const onBehalf = createAdminFarmerDiaryService({ repo: fake.repo, db: noopDb, runTx: async (fn) => fn(fake.tx) });
+    const adminFarmScope = aScope({ level: ScopeLevel.ALL, permission: 'farmer.farm_records.manage', roleCode: RoleCode.SUPER_ADMIN, userId: IDS.userSuperAdmin });
+
+    const refused = await errorOf(onBehalf.createEntry(adminFarmScope, FARMER_A, validBody({ workers: [{ ...typed, workerId: REG_WORKER_B }] })));
+    expect(Object.keys(refused.errors ?? {})).toEqual(['body.workers.0.workerId']);
+
+    const ok = await onBehalf.createEntry(adminFarmScope, FARMER_A, validBody({ workers: [linked] }));
+    expect(ok.workers.map((w) => w.workerId)).toEqual([REG_WORKER_A]);
+    const auditJson = JSON.stringify(fake.tx.params);
+    expect(auditJson).toContain(REG_WORKER_A);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // BR-45 — admin-managed taxonomy
 // ---------------------------------------------------------------------------
 
@@ -1121,6 +1244,7 @@ describe('farm diary — BR-258 activities with optional crop links', () => {
       iconKey: null,
       sortOrder: 3, // after sowing (2)
       isActive: true,
+      appliesTo: 'CROP', // BR-271: a new category defaults to CROP
       created: true,
     });
     expect(result.activities).toEqual([
@@ -1153,7 +1277,7 @@ describe('farm diary — BR-258 activities with optional crop links', () => {
       activities: [{ name: 'Mulching' }],
       cropIds: [],
     });
-    expect(byName.category).toEqual({ key: 'land_prep', name: 'Land Preparation', nameTa: null, iconKey: null, sortOrder: 1, isActive: true, created: false });
+    expect(byName.category).toEqual({ key: 'land_prep', name: 'Land Preparation', nameTa: null, iconKey: null, sortOrder: 1, isActive: true, appliesTo: 'CROP', created: false });
     expect(byName.activities).toEqual([
       { key: 'land_prep.mulching', categoryKey: 'land_prep', name: 'Mulching', nameTa: null, sortOrder: 3, isActive: true, cropIds: [] },
     ]);
@@ -1330,7 +1454,8 @@ describe('farm diary — BR-258 activities with optional crop links', () => {
     const taxonomy = await service.getTaxonomy(farmerScope(FARMER_A));
     expect(Object.keys(taxonomy).sort()).toEqual(['categories']);
     for (const category of taxonomy.categories) {
-      expect(Object.keys(category).sort()).toEqual(['iconKey', 'isActive', 'key', 'name', 'nameTa', 'sortOrder', 'subActivities']);
+      // BR-271 adds appliesTo to every category.
+      expect(Object.keys(category).sort()).toEqual(['appliesTo', 'iconKey', 'isActive', 'key', 'name', 'nameTa', 'sortOrder', 'subActivities']);
       for (const sub of category.subActivities) {
         expect(Object.keys(sub).sort()).toEqual(['categoryKey', 'cropIds', 'isActive', 'key', 'name', 'nameTa', 'sortOrder']);
       }
@@ -1897,5 +2022,501 @@ describeIfDatabase('BR-228: GET /v1/admin/farmers/:farmerId/diary', () => {
       .set('Authorization', `Bearer ${superAdminToken}`)
       .send({});
     expect(writeAttempt.status).toBe(404);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-267d..e & BR-268a..b (unit) — activityFields shape & date/time validation
+// ---------------------------------------------------------------------------
+
+function seedRealTaxonomyForUnitTests(
+  categories: Map<string, DiaryCategoryResponse>,
+  subs: Map<string, DiarySubActivityResponse>,
+): void {
+  categories.set('water_mgmt', {
+    key: 'water_mgmt',
+    name: 'Water Management',
+    nameTa: null,
+    iconKey: 'water_drop',
+    sortOrder: 4,
+    isActive: true,
+    appliesTo: 'CROP',
+  });
+  categories.set('harvesting', {
+    key: 'harvesting',
+    name: 'Harvesting',
+    nameTa: null,
+    iconKey: 'agriculture',
+    sortOrder: 9,
+    isActive: true,
+    appliesTo: 'CROP',
+  });
+  categories.set('pest_mgmt', {
+    key: 'pest_mgmt',
+    name: 'Pest Management',
+    nameTa: null,
+    iconKey: 'bug_report',
+    sortOrder: 6,
+    isActive: true,
+    appliesTo: 'CROP',
+  });
+  subs.set('water_mgmt.irrigation', {
+    key: 'water_mgmt.irrigation',
+    categoryKey: 'water_mgmt',
+    name: 'Irrigation',
+    nameTa: null,
+    sortOrder: 1,
+    isActive: true,
+  });
+  subs.set('harvesting.harvesting', {
+    key: 'harvesting.harvesting',
+    categoryKey: 'harvesting',
+    name: 'Harvesting',
+    nameTa: null,
+    sortOrder: 1,
+    isActive: true,
+  });
+  subs.set('pest_mgmt.pest_scouting', {
+    key: 'pest_mgmt.pest_scouting',
+    categoryKey: 'pest_mgmt',
+    name: 'Pest scouting',
+    nameTa: null,
+    sortOrder: 1,
+    isActive: true,
+  });
+}
+
+function addDaysIst(days: number): string {
+  const ist = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(new Date());
+  const d = new Date(`${ist}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+describe('farm diary — BR-267d..e & BR-268a..b (unit)', () => {
+  it('BR-267d: create accepts valid details for irrigation, harvesting, pest scouting; rejects invalid with 422 before any write', async () => {
+    const { service, categories, subs, entries, getWorkers } = setup();
+    seedRealTaxonomyForUnitTests(categories, subs);
+    const scope = farmerScope(FARMER_A, 'farmer.diary.create_own');
+
+    const irr = await service.createEntry(
+      scope,
+      validBody({
+        categoryKey: 'water_mgmt',
+        subActivityKey: 'water_mgmt.irrigation',
+        activityFields: { irrigationMethod: 'DRIP', labourCount: 2 },
+      }),
+    );
+    expect(irr.activityFields).toEqual({ irrigationMethod: 'DRIP', labourCount: 2 });
+
+    const harv = await service.createEntry(
+      scope,
+      validBody({
+        categoryKey: 'harvesting',
+        subActivityKey: 'harvesting.harvesting',
+        activityFields: { quantityHarvested: { value: 12.5, unit: 'KG' }, labourCount: 3 },
+      }),
+    );
+    expect(harv.activityFields).toEqual({ quantityHarvested: { value: 12.5, unit: 'KG' }, labourCount: 3 });
+
+    const pest = await service.createEntry(
+      scope,
+      validBody({
+        categoryKey: 'pest_mgmt',
+        subActivityKey: 'pest_mgmt.pest_scouting',
+        activityFields: { pestFound: 'APHIDS', severity: 'MEDIUM' },
+      }),
+    );
+    expect(pest.activityFields).toEqual({ pestFound: 'APHIDS', severity: 'MEDIUM' });
+
+    const countBefore = entries.size;
+    const workersBefore = getWorkers().length;
+    const bad = await errorOf(
+      service.createEntry(
+        scope,
+        validBody({
+          categoryKey: 'water_mgmt',
+          subActivityKey: 'water_mgmt.irrigation',
+          activityFields: { irrigationMethod: 'Drip' },
+          workers: [{ name: 'Worker 1', hoursWorked: 2, wageRatePaise: 50000, paymentStatus: 'PENDING' }],
+        }),
+      ),
+    );
+    expect(bad.status).toBe(422);
+    expect(bad.code).toBe('VALIDATION_FAILED');
+    expect(bad.errors).toHaveProperty('body.activityFields.irrigationMethod');
+    expect(entries.size).toBe(countBefore);
+    expect(getWorkers().length).toBe(workersBefore);
+  });
+
+  it('BR-267e: edit re-checks effective details against effective subActivityKey, allows notes-only edits on legacy rows', async () => {
+    const { service, categories, subs, entries } = setup();
+    seedRealTaxonomyForUnitTests(categories, subs);
+    const createScope = farmerScope(FARMER_A, 'farmer.diary.create_own');
+    const editScope = farmerScope(FARMER_A, 'farmer.diary.edit_own');
+
+    const irr = await service.createEntry(
+      createScope,
+      validBody({
+        categoryKey: 'water_mgmt',
+        subActivityKey: 'water_mgmt.irrigation',
+        activityFields: { irrigationMethod: 'DRIP', labourCount: 2 },
+      }),
+    );
+
+    // Changing only subActivityKey so stored { irrigationMethod: 'DRIP' } fails harvesting check
+    const mismatch = await errorOf(
+      service.updateEntry(editScope, irr.id, {
+        categoryKey: 'harvesting',
+        subActivityKey: 'harvesting.harvesting',
+      }),
+    );
+    expect(mismatch.status).toBe(422);
+    expect(mismatch.code).toBe('VALIDATION_FAILED');
+    expect(mismatch.errors).toHaveProperty('body.activityFields.irrigationMethod');
+
+    // Sending matching details alongside the new subActivityKey succeeds
+    const fixed = await service.updateEntry(editScope, irr.id, {
+      categoryKey: 'harvesting',
+      subActivityKey: 'harvesting.harvesting',
+      activityFields: { quantityHarvested: { value: 25, unit: 'KG' }, labourCount: 3 },
+    });
+    expect(fixed.subActivityKey).toBe('harvesting.harvesting');
+    expect(fixed.activityFields).toEqual({ quantityHarvested: { value: 25, unit: 'KG' }, labourCount: 3 });
+
+    // Legacy row with free-form details can still have notes edited untouched
+    const legacyId = newId();
+    entries.set(legacyId, {
+      id: legacyId,
+      farmerId: FARMER_A,
+      data: {
+        farmerId: FARMER_A,
+        plotId: PLOT_A,
+        farmCropId: CROP_A,
+        categoryKey: 'water_mgmt',
+        subActivityKey: 'water_mgmt.irrigation',
+        activityFields: { irrigationMethod: 'Drip', legacyFreeForm: 'yes' },
+        minutes: 30,
+        notes: 'old note',
+        activityOn: '2026-09-01',
+        voiceNoteUploadId: null,
+        voiceNoteKey: null,
+        voiceNoteDurationS: null,
+      },
+      activityOn: '2026-09-01',
+      deletedAt: null,
+      updatedAt: null,
+    });
+    const notesOnly = await service.updateEntry(editScope, legacyId, { notes: 'updated note' });
+    expect(notesOnly.notes).toBe('updated note');
+    expect(notesOnly.activityFields).toEqual({ irrigationMethod: 'Drip', legacyFreeForm: 'yes' });
+  });
+
+  it('BR-268a: rejects future activityOn (IST) with 422 on body.activityOn, accepts today and past dates', async () => {
+    const { service, entries } = setup();
+    const createScope = farmerScope(FARMER_A, 'farmer.diary.create_own');
+    const editScope = farmerScope(FARMER_A, 'farmer.diary.edit_own');
+
+    const tomorrow = addDaysIst(1);
+    const today = addDaysIst(0);
+    const yesterday = addDaysIst(-1);
+
+    const err = await errorOf(service.createEntry(createScope, validBody({ activityOn: tomorrow })));
+    expect(err.status).toBe(422);
+    expect(err.code).toBe('VALIDATION_FAILED');
+    expect(err.errors).toHaveProperty('body.activityOn');
+    expect(entries.size).toBe(0);
+
+    const createdToday = await service.createEntry(createScope, validBody({ activityOn: today }));
+    expect(createdToday.activityOn).toBe(today);
+
+    const createdPast = await service.createEntry(createScope, validBody({ activityOn: yesterday }));
+    expect(createdPast.activityOn).toBe(yesterday);
+
+    const editErr = await errorOf(service.updateEntry(editScope, createdToday.id, { activityOn: tomorrow }));
+    expect(editErr.status).toBe(422);
+    expect(editErr.errors).toHaveProperty('body.activityOn');
+  });
+
+  it('BR-268b: validates HH:MM activityTime, stores and clears null cleanly', async () => {
+    const { service } = setup();
+    const createScope = farmerScope(FARMER_A, 'farmer.diary.create_own');
+    const editScope = farmerScope(FARMER_A, 'farmer.diary.edit_own');
+
+    expect(createDiaryEntryBody.safeParse({ ...validBody(), activityTime: '25:00' }).success).toBe(false);
+    expect(createDiaryEntryBody.safeParse({ ...validBody(), activityTime: '9:5' }).success).toBe(false);
+    expect(createDiaryEntryBody.safeParse({ ...validBody(), activityTime: '08:30' }).success).toBe(true);
+
+    const withTime = await service.createEntry(
+      createScope,
+      validBody({ activityTime: '08:30' } as Partial<CreateDiaryEntryBody>),
+    );
+    expect((withTime as DiaryEntryResponse & { activityTime?: string | null }).activityTime).toBe('08:30');
+
+    const withoutTime = await service.createEntry(createScope, validBody());
+    expect((withoutTime as DiaryEntryResponse & { activityTime?: string | null }).activityTime).toBeNull();
+
+    const cleared = await service.updateEntry(
+      editScope,
+      withTime.id,
+      { activityTime: null } as unknown as Record<string, unknown>,
+    );
+    expect((cleared as DiaryEntryResponse & { activityTime?: string | null }).activityTime).toBeNull();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-271 (unit) — FARM entries: diary work that is not about any crop
+// ---------------------------------------------------------------------------
+
+const FARM_CATEGORY = 'farm_maintenance';
+const FARM_SUB = 'farm_maintenance.fencing_boundary_work';
+const FARM_SUB_2 = 'farm_maintenance.equipment_maintenance';
+
+/** A FARM category (applies_to = 'FARM', as migration 0234 sets for farm_maintenance) with two activities. */
+function addFarmCategory(
+  categories: Map<string, DiaryCategoryResponse>,
+  subs: Map<string, DiarySubActivityResponse>,
+): void {
+  categories.set(FARM_CATEGORY, {
+    key: FARM_CATEGORY,
+    name: 'Maintenance',
+    nameTa: null,
+    iconKey: 'tools_hammer',
+    sortOrder: 11,
+    isActive: true,
+    appliesTo: 'FARM',
+  });
+  subs.set(FARM_SUB, { key: FARM_SUB, categoryKey: FARM_CATEGORY, name: 'Fencing', nameTa: null, sortOrder: 1, isActive: true });
+  subs.set(FARM_SUB_2, { key: FARM_SUB_2, categoryKey: FARM_CATEGORY, name: 'Equipment', nameTa: null, sortOrder: 2, isActive: true });
+}
+
+/** A FARM entry body: no plotId, no farmCropId. */
+function farmBody(overrides: Partial<CreateDiaryEntryBody> = {}): CreateDiaryEntryBody {
+  return {
+    categoryKey: FARM_CATEGORY,
+    subActivityKey: FARM_SUB,
+    minutes: 120,
+    activityFields: {},
+    workers: [],
+    ...overrides,
+  } as CreateDiaryEntryBody;
+}
+
+describe('farm diary — BR-271 FARM entries (no crop)', () => {
+  const createScope = (farmerId: string = FARMER_A): ResolvedScope => farmerScope(farmerId, 'farmer.diary.create_own');
+
+  it('BR-271a: a FARM activity is logged with no plot and no crop, and reads back as a FARM entry', async () => {
+    const { service, categories, subs, entries } = setup();
+    addFarmCategory(categories, subs);
+
+    const entry = await service.createEntry(createScope(), farmBody({ notes: 'Mended the north fence' }));
+    expect(entry.appliesTo).toBe('FARM');
+    expect(entry.plotId).toBeNull();
+    expect(entry.plotName).toBeNull();
+    expect(entry.farmCropId).toBeNull();
+    expect(entry.cropName).toBeNull();
+    expect(entries.size).toBe(1);
+    const stored = [...entries.values()][0]!;
+    expect(stored.data.plotId).toBeNull();
+    expect(stored.data.farmCropId).toBeNull();
+    // The response satisfies the wire schema with its nulls.
+    expect(diaryEntryResponse.safeParse(entry).success).toBe(true);
+  });
+
+  it('BR-271a: a farmer with no plot and no crop at all can still log a FARM activity (no DIARY_NO_ACTIVE_CROP)', async () => {
+    const { service, categories, subs } = setup();
+    addFarmCategory(categories, subs);
+    const farmerWithNothing = newId();
+    const entry = await service.createEntry(createScope(farmerWithNothing), farmBody());
+    expect(entry.appliesTo).toBe('FARM');
+    expect((await service.listEntries(farmerScope(farmerWithNothing), { limit: 20 })).items.map((i) => i.id)).toEqual([entry.id]);
+  });
+
+  it('BR-271b: a FARM activity may name one of the farmer\'s own plots; no crop is attached even when the plot grows one', async () => {
+    const { service, categories, subs } = setup();
+    addFarmCategory(categories, subs);
+    const entry = await service.createEntry(createScope(), farmBody({ plotId: PLOT_A }));
+    expect(entry.appliesTo).toBe('FARM');
+    expect(entry.plotId).toBe(PLOT_A);
+    expect(entry.farmCropId).toBeNull();
+  });
+
+  it('BR-271b: a FARM activity on another farmer\'s plot is NOT_FOUND (never 403) and writes nothing', async () => {
+    const { service, categories, subs, entries } = setup();
+    addFarmCategory(categories, subs);
+    const error = await errorOf(service.createEntry(createScope(), farmBody({ plotId: PLOT_B })));
+    expect(error.code).toBe('NOT_FOUND');
+    expect(error.status).toBe(404);
+    expect(entries.size).toBe(0);
+  });
+
+  it('BR-271c: farmCropId on a FARM activity is 422 VALIDATION_FAILED naming body.farmCropId and writes nothing', async () => {
+    const { service, categories, subs, entries } = setup();
+    addFarmCategory(categories, subs);
+    for (const body of [farmBody({ farmCropId: CROP_A }), farmBody({ plotId: PLOT_A, farmCropId: CROP_A })]) {
+      const error = await errorOf(service.createEntry(createScope(), body));
+      expect(error.code).toBe('VALIDATION_FAILED');
+      expect(error.status).toBe(422);
+      expect(error.errors).toHaveProperty(['body.farmCropId']);
+    }
+    expect(entries.size).toBe(0);
+  });
+
+  it('BR-271d: a CROP activity still needs a plot (422 naming body.plotId) and a GROWING crop (BR-42b DIARY_NO_ACTIVE_CROP unchanged)', async () => {
+    const { service, entries } = setup();
+    const { plotId: _omit, ...withoutPlot } = validBody();
+    const noPlot = await errorOf(service.createEntry(createScope(), withoutPlot as CreateDiaryEntryBody));
+    expect(noPlot.code).toBe('VALIDATION_FAILED');
+    expect(noPlot.status).toBe(422);
+    expect(noPlot.errors).toHaveProperty(['body.plotId']);
+
+    const noCrop = await errorOf(service.createEntry(createScope(), validBody({ plotId: PLOT_A_NO_CROP })));
+    expect(noCrop.code).toBe('DIARY_NO_ACTIVE_CROP');
+    expect(entries.size).toBe(0);
+
+    const ok = await service.createEntry(createScope(), validBody({ plotId: PLOT_A }));
+    expect(ok.appliesTo).toBe('CROP');
+    expect(ok.farmCropId).toBe(CROP_A);
+  });
+
+  it('BR-271e: the main list and the calendar include FARM entries; a farmCropId filter excludes them; appliesTo filters by kind', async () => {
+    const { service, categories, subs, calls } = setup();
+    addFarmCategory(categories, subs);
+    const crop = await service.createEntry(createScope(), validBody({ plotId: PLOT_A, activityOn: '2026-09-15' }));
+    const farm = await service.createEntry(createScope(), farmBody({ activityOn: '2026-09-15' }));
+    const view = farmerScope(FARMER_A);
+
+    expect((await service.listEntries(view, { limit: 20 })).items.map((i) => i.id).sort()).toEqual([crop.id, farm.id].sort());
+    expect((await service.getCalendar(view, { month: '2026-09' })).days).toEqual([{ date: '2026-09-15', entryCount: 2 }]);
+
+    const perCrop = await service.listEntries(view, { limit: 20, farmCropId: CROP_A });
+    expect(perCrop.items.map((i) => i.id)).toEqual([crop.id]);
+    expect(calls.listEntriesArgs.at(-1)?.farmCropId).toBe(CROP_A);
+
+    expect((await service.listEntries(view, { limit: 20, appliesTo: 'FARM' })).items.map((i) => i.id)).toEqual([farm.id]);
+    expect((await service.listEntries(view, { limit: 20, appliesTo: 'CROP' })).items.map((i) => i.id)).toEqual([crop.id]);
+    expect(calls.listEntriesArgs.at(-1)?.appliesTo).toBe('CROP');
+  });
+
+  it('BR-271f: an edit never changes an entry\'s kind: FARM -> CROP category and CROP -> FARM category are 422 naming body.categoryKey; other edits work', async () => {
+    const { service, categories, subs } = setup();
+    addFarmCategory(categories, subs);
+    const farm = await service.createEntry(createScope(), farmBody());
+    const crop = await service.createEntry(createScope(), validBody({ plotId: PLOT_A }));
+    const edit = farmerScope(FARMER_A, 'farmer.diary.edit_own');
+
+    const toCrop = await errorOf(service.updateEntry(edit, farm.id, { categoryKey: 'land_prep', subActivityKey: 'land_prep.ploughing' }));
+    expect(toCrop.code).toBe('VALIDATION_FAILED');
+    expect(toCrop.errors).toHaveProperty(['body.categoryKey']);
+    const toFarm = await errorOf(service.updateEntry(edit, crop.id, { categoryKey: FARM_CATEGORY, subActivityKey: FARM_SUB }));
+    expect(toFarm.code).toBe('VALIDATION_FAILED');
+    expect(toFarm.errors).toHaveProperty(['body.categoryKey']);
+
+    // Unchanged after the refusals.
+    expect((await service.getEntry(farmerScope(FARMER_A), farm.id)).categoryKey).toBe(FARM_CATEGORY);
+    expect((await service.getEntry(farmerScope(FARMER_A), crop.id)).categoryKey).toBe('land_prep');
+
+    // Within its own kind a FARM entry edits like any entry (no crop check runs: it has no crop).
+    const moved = await service.updateEntry(edit, farm.id, { subActivityKey: FARM_SUB_2, notes: 'Sprayer serviced' });
+    expect(moved.subActivityKey).toBe(FARM_SUB_2);
+    expect(moved.appliesTo).toBe('FARM');
+    expect(moved.farmCropId).toBeNull();
+  });
+
+  it('BR-271g: an admin logs a FARM activity on a farmer\'s behalf under the same rules', async () => {
+    const fake = setup();
+    addFarmCategory(fake.categories, fake.subs);
+    const onBehalf = createAdminFarmerDiaryService({ repo: fake.repo, db: noopDb, runTx: async (fn) => fn(fake.tx) });
+    const adminFarmScope = aScope({ level: ScopeLevel.ALL, permission: 'farmer.farm_records.manage', roleCode: RoleCode.SUPER_ADMIN, userId: IDS.userSuperAdmin });
+
+    const created = await onBehalf.createEntry(adminFarmScope, FARMER_A, farmBody({ plotId: PLOT_A }));
+    expect(created.appliesTo).toBe('FARM');
+    expect(created.farmCropId).toBeNull();
+    expect(created.addedOnBehalf).toBe(true);
+
+    const withCrop = await errorOf(onBehalf.createEntry(adminFarmScope, FARMER_A, farmBody({ farmCropId: CROP_A })));
+    expect(withCrop.errors).toHaveProperty(['body.farmCropId']);
+
+    // The admin read of the farmer's diary (BR-228) lists it.
+    const read = await onBehalf.listEntries(adminFarmScope, FARMER_A, { limit: 20 });
+    expect(read.items.map((i) => [i.id, i.appliesTo])).toEqual([[created.id, 'FARM']]);
+  });
+
+  it('BR-271h: every taxonomy category carries appliesTo; admin create defaults to CROP, PATCH changes it only when sent', async () => {
+    const { service, admin, categories, subs } = setup();
+    addFarmCategory(categories, subs);
+
+    const farmerTaxonomy = await service.getTaxonomy(farmerScope(FARMER_A));
+    expect(Object.fromEntries(farmerTaxonomy.categories.map((c) => [c.key, c.appliesTo]))).toEqual({
+      land_prep: 'CROP',
+      sowing: 'CROP',
+      [FARM_CATEGORY]: 'FARM',
+    });
+
+    expect((await admin.createCategory(adminScope, { key: 'livestock', name: 'Livestock', sortOrder: 12, appliesTo: 'FARM' })).appliesTo).toBe('FARM');
+    expect((await admin.createCategory(adminScope, { key: 'nursery', name: 'Nursery', sortOrder: 13 })).appliesTo).toBe('CROP');
+    expect((await admin.updateCategory(adminScope, 'nursery', { name: 'Nursery beds' })).appliesTo).toBe('CROP');
+    expect((await admin.updateCategory(adminScope, 'nursery', { appliesTo: 'FARM' })).appliesTo).toBe('FARM');
+
+    const adminList = adminDiaryCategoriesListResponse.parse(await admin.listCategories(adminScope));
+    expect(adminList.categories.find((c) => c.key === 'livestock')?.appliesTo).toBe('FARM');
+    expect(adminList.categories.find((c) => c.key === 'land_prep')?.appliesTo).toBe('CROP');
+    expect(adminList.items.find((c) => c.key === 'nursery')?.appliesTo).toBe('FARM');
+  });
+
+  it('BR-271i: crop links are refused on a FARM category (422 naming body.cropIds) and never required', async () => {
+    const { admin, categories, subs, cropLinks } = setup();
+    addFarmCategory(categories, subs);
+
+    const onCreate = await errorOf(
+      admin.createSubActivity(adminScope, FARM_CATEGORY, { key: `${FARM_CATEGORY}.gate_repair`, name: 'Gate repair', sortOrder: 3, cropIds: [CM_CARROT] }),
+    );
+    expect(onCreate.code).toBe('VALIDATION_FAILED');
+    expect(onCreate.errors).toHaveProperty(['body.cropIds']);
+    expect(subs.has(`${FARM_CATEGORY}.gate_repair`)).toBe(false);
+    expect((await admin.createSubActivity(adminScope, FARM_CATEGORY, { key: `${FARM_CATEGORY}.gate_repair`, name: 'Gate repair', sortOrder: 3 })).cropIds).toEqual([]);
+
+    const onUpdate = await errorOf(admin.updateSubActivity(adminScope, FARM_SUB, { cropIds: [CM_CARROT] }));
+    expect(onUpdate.errors).toHaveProperty(['body.cropIds']);
+    expect(cropLinks.has(FARM_SUB)).toBe(false);
+    expect((await admin.updateSubActivity(adminScope, FARM_SUB, { cropIds: [], name: 'Fencing work' })).cropIds).toEqual([]);
+
+    const onBulk = await errorOf(
+      admin.createActivities(adminScope, { category: { key: FARM_CATEGORY, name: 'x' }, activities: [{ name: 'Shed repair' }], cropIds: [CM_CARROT] }),
+    );
+    expect(onBulk.errors).toHaveProperty(['body.cropIds']);
+    expect(subs.has(`${FARM_CATEGORY}.shed_repair`)).toBe(false);
+
+    const newFarmCategory = await errorOf(
+      admin.createActivities(adminScope, { category: { name: 'Poultry', appliesTo: 'FARM' }, activities: [{ name: 'Egg collection' }], cropIds: [CM_CARROT] }),
+    );
+    expect(newFarmCategory.errors).toHaveProperty(['body.cropIds']);
+    expect(categories.has('poultry')).toBe(false);
+    const created = await admin.createActivities(adminScope, { category: { name: 'Poultry', appliesTo: 'FARM' }, activities: [{ name: 'Egg collection' }], cropIds: [] });
+    expect(created.category.appliesTo).toBe('FARM');
+    expect(created.activities.map((a) => a.cropIds)).toEqual([[]]);
+
+    // A CROP category whose activities are crop-linked cannot become FARM until the links are cleared.
+    await admin.createActivities(adminScope, { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Mulching' }], cropIds: [CM_BEANS] });
+    const flip = await errorOf(admin.updateCategory(adminScope, 'land_prep', { appliesTo: 'FARM' }));
+    expect(flip.code).toBe('VALIDATION_FAILED');
+    expect(flip.errors).toHaveProperty(['body.appliesTo']);
+    expect(categories.get('land_prep')?.appliesTo).toBe('CROP');
+  });
+
+  it('BR-271j: request/response schemas — plotId optional on create, appliesTo on category bodies, list filters farmCropId/appliesTo', () => {
+    expect(createDiaryEntryBody.safeParse({ categoryKey: FARM_CATEGORY, subActivityKey: FARM_SUB, minutes: 30 }).success).toBe(true);
+    expect(createDiaryCategoryBody.safeParse({ key: 'livestock', name: 'Livestock', sortOrder: 1, appliesTo: 'FARM' }).success).toBe(true);
+    expect(createDiaryCategoryBody.safeParse({ key: 'livestock', name: 'Livestock', sortOrder: 1, appliesTo: 'BOTH' }).success).toBe(false);
+    expect(updateDiaryCategoryBody.safeParse({ appliesTo: 'CROP' }).success).toBe(true);
+    expect(createDiaryActivitiesBody.safeParse({ category: { name: 'Poultry', appliesTo: 'FARM' }, activities: [{ name: 'Eggs' }] }).success).toBe(true);
+    expect(listDiaryEntriesQuery.safeParse({ farmCropId: CROP_A, appliesTo: 'FARM' }).success).toBe(true);
+    expect(listDiaryEntriesQuery.safeParse({ appliesTo: 'crop' }).success).toBe(false);
   });
 });

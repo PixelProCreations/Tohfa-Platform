@@ -39,6 +39,35 @@ function stockGrams(qtyKg: string): number {
   return qtyGrams(qtyKg) ?? 0;
 }
 
+/**
+ * BR-283: the price a cart line is added at. No crop → 404 as before. A crop+grade with neither a
+ * live retail price nor a live ceiling is not sold: 404 NOT_FOUND with meta.reason PRICE_NOT_SET,
+ * thrown before anything is reserved or written. 404 (not a new code) because, to the customer,
+ * it is the same as a delisted product: the catalog already leaves it out and its detail is 404,
+ * the customer app shows "no longer available" and refreshes on 404, and reorder (BR-162) reports
+ * NOT_FOUND as DELISTED.
+ */
+function requireCustomerPrice(
+  priceInfo: { price: string | null; cropName: string } | null,
+  productId: string,
+  grade: ProduceGrade,
+): { price: string; cropName: string } {
+  if (!priceInfo) {
+    throw new AppError('NOT_FOUND', {
+      status: 404,
+      detail: `Product ${productId} not found.`,
+    });
+  }
+  if (priceInfo.price === null) {
+    throw new AppError('NOT_FOUND', {
+      status: 404,
+      detail: `${priceInfo.cropName} ${grade} is not for sale right now: it has no price set.`,
+      meta: { reason: 'PRICE_NOT_SET', productId, grade },
+    });
+  }
+  return { price: priceInfo.price, cropName: priceInfo.cropName };
+}
+
 export interface CartService {
   getCart(actor: Actor, scope: ResolvedScope): Promise<CartResponse>;
 
@@ -216,13 +245,11 @@ export function createCartService(opts: {
           cart = await repo.createActiveCart(tx, actor.customerId!);
         }
 
-        const priceInfo = await repo.findActiveRetailPrice(tx, input.productId, grade);
-        if (!priceInfo) {
-          throw new AppError('NOT_FOUND', {
-            status: 404,
-            detail: 'Product or retail price not found for the specified grade.',
-          });
-        }
+        const priceInfo = requireCustomerPrice(
+          await repo.findActiveRetailPrice(tx, input.productId, grade),
+          input.productId,
+          grade,
+        );
 
         const targetWarehouseId = input.warehouseId ?? cart.warehouse_id;
         if (targetWarehouseId !== null && repo.isWarehouseMarketOpen) {
@@ -332,13 +359,11 @@ export function createCartService(opts: {
           const grams = requirePositiveGrams(itemInput.qtyKg);
 
           const grade: ProduceGrade = itemInput.grade ?? 'GRADE_1';
-          const priceInfo = await repo.findActiveRetailPrice(tx, itemInput.productId, grade);
-          if (!priceInfo) {
-            throw new AppError('NOT_FOUND', {
-              status: 404,
-              detail: `Product or retail price not found for ${itemInput.productId}.`,
-            });
-          }
+          const priceInfo = requireCustomerPrice(
+            await repo.findActiveRetailPrice(tx, itemInput.productId, grade),
+            itemInput.productId,
+            grade,
+          );
 
           const allocation = await repo.findAndLockOnlineAllocation(tx, {
             cropId: itemInput.productId,

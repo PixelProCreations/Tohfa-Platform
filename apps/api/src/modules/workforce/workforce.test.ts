@@ -28,10 +28,12 @@ import {
   localToday,
   monthBounds,
   type PayAttendanceInput,
+  type PayDiaryLabourInput,
 } from './workforce.service.js';
 import type {
   AttendanceRecord,
   CropAttendanceRow,
+  DiaryLabourRow,
   InsertAdvanceParams,
   InsertPayoutParams,
   InsertWorkerParams,
@@ -159,6 +161,8 @@ interface FakeRepoOptions {
   attendance?: AttendanceRecord[];
   advances?: WorkerAdvance[];
   payouts?: StoredPayout[];
+  /** BR-273: linked diary labour rows, as the repo returns them (already live-entry-only and rounded). */
+  diaryLabour?: DiaryLabourRow[];
   /** Simulates a concurrent winner: insertPayout returns null once. */
   insertPayoutLosesRace?: boolean;
 }
@@ -195,6 +199,7 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: WorkforceRepo; calls: 
   const attendance = [...(options.attendance ?? [])];
   const advances = [...(options.advances ?? [])];
   const payouts = [...(options.payouts ?? [])];
+  const diaryLabour = [...(options.diaryLabour ?? [])];
   let loseRace = options.insertPayoutLosesRace === true;
 
   const calls: RepoCalls = {
@@ -322,6 +327,9 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: WorkforceRepo; calls: 
     },
     async listAdvancesForWorkers(_db, workerIds, from, to) {
       return advances.filter((a) => workerIds.includes(a.workerId) && between(a.givenOn, from, to));
+    },
+    async listDiaryLabourForWorkers(_db, workerIds, from, to) {
+      return diaryLabour.filter((d) => workerIds.includes(d.workerId) && between(d.workDate, from, to));
     },
 
     async listPayouts(_db, workerId) {
@@ -458,7 +466,13 @@ describe('BR-41c — computeWorkerPay (the one shared payroll function)', () => 
       '2026-09-01',
       '2026-09-30',
     );
-    expect(pay).toEqual({ grossPaise: 120_000, advancesPaise: 0, netPayablePaise: 120_000, paidStatus: 'pending' });
+    expect(pay).toEqual({
+      grossPaise: 120_000,
+      advancesPaise: 0,
+      netPayablePaise: 120_000,
+      paidStatus: 'pending',
+      diaryLabourPaise: 0,
+    });
   });
 
   it('BR-41c: monthly gross is exactly the rate for a full calendar month, regardless of attendance', () => {
@@ -512,6 +526,179 @@ describe('BR-41c — computeWorkerPay (the one shared payroll function)', () => 
 
   it('BR-41c: rejects an inverted period rather than guessing', () => {
     expect(() => computeWorkerPay(daily, [], [], [], '2026-09-30', '2026-09-01')).toThrow();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-273 — a registered worker's LINKED diary labour reaches payroll
+// ---------------------------------------------------------------------------
+
+describe('BR-273 — linked diary labour is part of computeWorkerPay', () => {
+  // The owner's example: a daily worker on Rs 800/day; a diary row worth Rs 445.
+  const daily = { id: 'w-daily', payType: 'daily' as const, payRatePaise: 80_000 };
+  const monthly = { id: 'w-monthly', payType: 'monthly' as const, payRatePaise: 1_500_000 };
+  const att = (workDate: string, present = true, workerId = daily.id): PayAttendanceInput => ({
+    workerId,
+    workDate,
+    present,
+  });
+  const labour = (workDate: string, amountPaise: number, workerId = daily.id): PayDiaryLabourInput => ({
+    workerId,
+    workDate,
+    amountPaise,
+  });
+  const START = '2026-09-01';
+  const END = '2026-09-30';
+
+  it('BR-273: a daily worker\'s diary labour on a day with no attendance row is added to gross', () => {
+    const pay = computeWorkerPay(daily, [], [], [], START, END, [labour('2026-09-10', 44_500)]);
+    expect(pay).toEqual({
+      grossPaise: 44_500,
+      advancesPaise: 0,
+      netPayablePaise: 44_500,
+      paidStatus: 'pending',
+      diaryLabourPaise: 44_500,
+    });
+  });
+
+  it('BR-273: diary labour on a day the worker is marked PRESENT is not added (the attendance day counts, no double pay)', () => {
+    // Wednesday present + diary Rs 445 -> Rs 800; Thursday no attendance + diary Rs 445 -> Rs 445.
+    const pay = computeWorkerPay(
+      daily,
+      [att('2026-09-09')],
+      [],
+      [],
+      START,
+      END,
+      [labour('2026-09-09', 44_500), labour('2026-09-10', 44_500)],
+    );
+    expect(pay.diaryLabourPaise).toBe(44_500);
+    expect(pay.grossPaise).toBe(80_000 + 44_500);
+  });
+
+  it('BR-273: diary labour on a day whose attendance row is present=false IS added', () => {
+    const pay = computeWorkerPay(daily, [att('2026-09-11', false)], [], [], START, END, [labour('2026-09-11', 44_500)]);
+    expect(pay.diaryLabourPaise).toBe(44_500);
+    expect(pay.grossPaise).toBe(44_500);
+  });
+
+  it('BR-273: several linked rows of the same worker on the same day all count (two jobs in one day)', () => {
+    const pay = computeWorkerPay(
+      daily,
+      [],
+      [],
+      [],
+      START,
+      END,
+      [labour('2026-09-12', 30_000), labour('2026-09-12', 14_500)],
+    );
+    expect(pay.diaryLabourPaise).toBe(44_500);
+    expect(pay.grossPaise).toBe(44_500);
+  });
+
+  it('BR-273: a MONTHLY worker\'s pay stays the monthly amount; diary labour is not added', () => {
+    const pay = computeWorkerPay(monthly, [], [], [], START, END, [labour('2026-09-10', 44_500, monthly.id)]);
+    expect(pay.diaryLabourPaise).toBe(0);
+    expect(pay.grossPaise).toBe(1_500_000);
+  });
+
+  it('BR-273: only rows of THIS worker inside the period (bounds inclusive) count', () => {
+    const pay = computeWorkerPay(
+      daily,
+      [],
+      [],
+      [],
+      START,
+      END,
+      [
+        labour('2026-08-31', 99_999), // before the period
+        labour('2026-10-01', 99_999), // after the period
+        labour('2026-09-01', 10_000), // first day: counts
+        labour('2026-09-30', 20_000), // last day: counts
+        labour('2026-09-15', 99_999, 'someone-else'),
+      ],
+    );
+    expect(pay.diaryLabourPaise).toBe(30_000);
+    expect(pay.grossPaise).toBe(30_000);
+  });
+
+  it('BR-273: advances are deducted from the COMBINED gross; net may go negative', () => {
+    const pay = computeWorkerPay(
+      daily,
+      [att('2026-09-01')],
+      [{ workerId: daily.id, givenOn: '2026-09-05', amountPaise: 150_000 }],
+      [],
+      START,
+      END,
+      [labour('2026-09-02', 44_500)],
+    );
+    expect(pay.grossPaise).toBe(124_500);
+    expect(pay.advancesPaise).toBe(150_000);
+    expect(pay.netPayablePaise).toBe(-25_500);
+  });
+
+  it('BR-273: paidStatus still depends only on a payout for the exact period', () => {
+    const rows = [labour('2026-09-10', 44_500)];
+    const exact = [{ workerId: daily.id, periodStart: START, periodEnd: END }];
+    expect(computeWorkerPay(daily, [], [], exact, START, END, rows).paidStatus).toBe('paid');
+    expect(computeWorkerPay(daily, [], [], [], START, END, rows).paidStatus).toBe('pending');
+  });
+
+  it('BR-273: refuses a non-integer or negative diary amount rather than summing a float', () => {
+    expect(() => computeWorkerPay(daily, [], [], [], START, END, [labour('2026-09-10', 445.5)])).toThrow();
+    expect(() => computeWorkerPay(daily, [], [], [], START, END, [labour('2026-09-10', -1)])).toThrow();
+  });
+
+  it('BR-273: with no diary rows the BR-41c figures are unchanged and diaryLabourPaise is 0', () => {
+    const pay = computeWorkerPay(daily, [att('2026-09-01')], [], [], START, END);
+    expect(pay).toEqual({ grossPaise: 80_000, advancesPaise: 0, netPayablePaise: 80_000, paidStatus: 'pending', diaryLabourPaise: 0 });
+  });
+});
+
+describe('BR-273 — payroll summary, workforce summary and payout guard all use the combined figure', () => {
+  function labourFixture() {
+    const daily = aWorker({ name: 'Daily', payType: 'daily', payRatePaise: 80_000 });
+    const monthly = aWorker({ name: 'Monthly', payType: 'monthly', payRatePaise: 1_500_000 });
+    const s = service({
+      workers: [daily, monthly],
+      attendance: [anAttendance({ workerId: daily.id, workDate: '2026-09-09' })],
+      diaryLabour: [
+        { workerId: daily.id, workDate: '2026-09-09', amountPaise: 44_500 }, // present that day: not added
+        { workerId: daily.id, workDate: '2026-09-10', amountPaise: 44_500 }, // no attendance: added
+        { workerId: monthly.id, workDate: '2026-09-10', amountPaise: 44_500 }, // monthly: not added
+      ],
+      advances: [anAdvance({ workerId: daily.id, amountPaise: 20_000, givenOn: '2026-09-12' })],
+    });
+    return { ...s, daily, monthly };
+  }
+
+  it('BR-273: payroll-summary items carry diaryLabourPaise, included in grossPaise and netPayablePaise', async () => {
+    const { svc, daily, monthly } = labourFixture();
+    const items = await svc.getPayrollSummary(farmerScope(), FARM_A, '2026-09');
+    const byId = new Map(items.map((i) => [i.workerId, i]));
+    expect(byId.get(daily.id)).toEqual({
+      workerId: daily.id,
+      workerName: 'Daily',
+      grossPaise: 124_500,
+      diaryLabourPaise: 44_500,
+      advancesPaise: 20_000,
+      netPayablePaise: 104_500,
+      paidStatus: 'pending',
+    });
+    expect(byId.get(monthly.id)).toMatchObject({ grossPaise: 1_500_000, diaryLabourPaise: 0 });
+  });
+
+  it('BR-273: the workforce summary\'s payroll due includes diary labour', async () => {
+    const { svc } = labourFixture();
+    expect((await svc.getSummary(farmerScope(), FARM_A)).payrollDueThisMonthPaise).toBe(104_500 + 1_500_000);
+  });
+
+  it('BR-273: the payout guard allows exactly the combined net and refuses one paisa more', async () => {
+    const { svc, daily, calls } = labourFixture();
+    await expectUnprocessable(svc.createPayout(farmerScope(), FARM_A, daily.id, payoutBody({ amountPaise: 104_501 }), newId()));
+    expect(calls.insertPayout).toHaveLength(0);
+    const payout = await svc.createPayout(farmerScope(), FARM_A, daily.id, payoutBody({ amountPaise: 104_500 }), newId());
+    expect(payout.amountPaise).toBe(104_500);
   });
 });
 

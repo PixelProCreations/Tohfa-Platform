@@ -132,9 +132,9 @@ describeIfDatabase('BR-256: admin diary taxonomy list (PostgreSQL, rolled back)'
       expect(categories.reduce((n, c) => n + c.subActivities.length, 0)).toBe(subTotal.rows[0]!.n);
       expect(categories.every((c) => c.subActivities.every((s) => s.categoryKey === c.key))).toBe(true);
 
-      // The seeded farmer-facing categories are all there (Land Preparation first).
+      // The seeded farmer-facing categories are all there (Land Prep first; short names, BR-258 item 7).
       const names = categories.map((c) => c.name);
-      for (const n of ['Land Preparation', 'Sowing / Planting', 'Weed Management']) expect(names).toContain(n);
+      for (const n of ['Land Prep', 'Sowing', 'Weed Mgmt']) expect(names).toContain(n);
       expect(adminDiaryTaxonomyListSchema.safeParse({ categories }).success).toBe(true);
     });
   });

@@ -30,6 +30,7 @@ const EDITABLE_BUSINESS_KEYS = new Set<string>([
   'critical_stock_threshold_kg',
   'delivery_fee',
   'delivery_slot_cutoff_minutes',
+  'diary.voice_note_max_seconds',
   'finance_report_max_range_days',
   'free_delivery_threshold',
   'free_tier_limits_enabled',
@@ -45,6 +46,9 @@ const EDITABLE_BUSINESS_KEYS = new Set<string>([
   'low_stock_threshold_kg',
   'max_counter_rounds',
   'payout_dual_approval_threshold',
+  'pricing.bulk_max_decrease_pct',
+  'pricing.bulk_max_increase_pct',
+  'pricing.bulk_rounding_paise',
   'retail_gst_rate_percent',
   'serviceability.pickup_radius_km',
   'staff_attendance_max_range_days',
@@ -96,11 +100,30 @@ function validateTypedValue(row: SystemConfigRow, value: unknown): void {
           row.key.endsWith('_months') ||
           row.key.endsWith('_rounds') ||
           row.key.endsWith('_count') ||
-          row.key.endsWith('_limit')) &&
+          row.key.endsWith('_limit') ||
+          row.key.endsWith('_seconds')) &&
         !Number.isInteger(value)
       ) {
         throw new AppError('VALIDATION_FAILED', {
           detail: `Key "${row.key}" must be a whole integer.`,
+        });
+      }
+      if (
+        (row.key === 'pricing.bulk_max_increase_pct' || row.key === 'pricing.bulk_max_decrease_pct') &&
+        (!Number.isInteger(value) || value < 1 || value > 100)
+      ) {
+        throw new AppError('VALIDATION_FAILED', {
+          detail: `Key "${row.key}" must be a whole integer between 1 and 100.`,
+        });
+      }
+      if (row.key === 'pricing.bulk_rounding_paise' && ![1, 50, 100].includes(value)) {
+        throw new AppError('VALIDATION_FAILED', {
+          detail: 'Key "pricing.bulk_rounding_paise" must be one of 1, 50, or 100.',
+        });
+      }
+      if (row.key === 'diary.voice_note_max_seconds' && (value < 5 || value > 180)) {
+        throw new AppError('VALIDATION_FAILED', {
+          detail: 'Key "diary.voice_note_max_seconds" must be between 5 and 180 seconds.',
         });
       }
       break;

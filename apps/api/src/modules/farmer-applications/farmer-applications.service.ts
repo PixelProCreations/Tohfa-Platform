@@ -1,6 +1,9 @@
-import { writeAuditLog } from '../../audit/auditLog.js';
+import { createHash, randomInt, timingSafeEqual } from 'node:crypto';
+import { changedFields as diffFields, writeAuditLog } from '../../audit/auditLog.js';
 import type { Actor } from '../../auth/requireAuth.js';
+import { config } from '../../config.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
+import { emailSender, renderOtpEmail } from '../../email/index.js';
 import { eventBus } from '../../events/bus.js';
 import {
   beginIdempotent,
@@ -35,6 +38,8 @@ import type {
   AdvanceApplicationBody,
   ApproveApplicationBody,
   CreateFarmerApplicationBody,
+  FarmerEmailOtpBody,
+  FarmerEmailVerifyBody,
   ListAdminApplicationsQuery,
   RejectApplicationBody,
   RequestInfoApplicationBody,
@@ -282,6 +287,8 @@ export interface FarmerApplicationsService {
   resubmitApplication(actor: Actor | undefined, id: string): Promise<unknown>;
   getMyProfile(actor: Actor): Promise<unknown>;
   updateMyProfile(actor: Actor, body: UpdateFarmerProfileBody): Promise<unknown>;
+  requestMyEmailOtp(actor: Actor, body: FarmerEmailOtpBody): Promise<unknown>;
+  verifyMyEmail(actor: Actor, body: FarmerEmailVerifyBody): Promise<unknown>;
   listAdminApplications(actor: Actor, scope: ResolvedScope, query: ListAdminApplicationsQuery): Promise<unknown>;
   getAdminApplication(actor: Actor, scope: ResolvedScope, id: string): Promise<unknown>;
   // Every admin mutation below takes the resolved scope (an application outside it is 404) and
@@ -349,7 +356,53 @@ export interface FarmerApplicationsServiceDeps {
   photoStorage?: Pick<BlobStorage, 'generateReadUrl' | 'download'>;
   /** BR-259 / BR-16: re-encodes the photo without EXIF/GPS and writes it back under the same key. */
   sanitizeImage?: UploadsService['processAndSanitizeImage'];
+  transaction?: <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
+  emailConfigured?: () => boolean;
+  sendEmailOtp?: (email: string, code: string, ttlMinutes: number) => Promise<void>;
+  exposeDevEmailOtp?: boolean;
+  now?: () => Date;
 }
+
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+
+/**
+ * BR-302: true only when the address the farmer holds now is the one they proved with a code
+ * (case-insensitive). Any other path that changes users.email (admin PATCH, a script) makes this
+ * false without having to remember to clear a flag.
+ */
+function isEmailVerified(profile: Pick<FarmerProfileRow, 'email' | 'verified_email'>): boolean {
+  return (
+    profile.email !== null &&
+    profile.verified_email !== null &&
+    profile.email.toLowerCase() === profile.verified_email.toLowerCase()
+  );
+}
+
+/** BR-302: the farmer-editable fields, as written to audit_log before/after images. */
+function ownProfileAuditImage(profile: FarmerProfileRow): Record<string, unknown> {
+  return {
+    fullName: profile.full_name,
+    email: profile.email,
+    emailVerified: isEmailVerified(profile),
+    altMobile: profile.alt_mobile,
+    dob: profile.dob,
+    gender: profile.gender,
+    farmingExperienceYears: profile.farming_experience_years,
+    farmingType: profile.farming_type,
+    address: profile.address_line1,
+    preferredLocale: profile.preferred_locale,
+    // The storage key (never a signed URL): admin-only audit data, lets a replaced photo show.
+    photoKey: profile.photo_key,
+  };
+}
+
+const positiveInt = (v: unknown, key: string): number => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new AppError('INTERNAL', { detail: `system_config.${key} must be a positive integer.` });
+  }
+  return n;
+};
 
 /**
  * BR-259: lifetime of the farmer's own profile-photo read URL. The same 15 minutes every other
@@ -457,6 +510,19 @@ export function createFarmerApplicationsService(
   const photoStorage = deps.photoStorage ?? defaultBlobStorage;
   const sanitizeImage =
     deps.sanitizeImage ?? ((key: string, buffer: Buffer) => uploadsService.processAndSanitizeImage(key, buffer));
+  const transaction = deps.transaction ?? withTransaction;
+  const emailConfigured = deps.emailConfigured ?? (() => emailSender.configured);
+  const sendEmailOtp =
+    deps.sendEmailOtp ??
+    (async (email: string, code: string, ttlMinutes: number) => {
+      const mail = renderOtpEmail(code, ttlMinutes);
+      await emailSender.send({ to: email, ...mail, redact: [code] });
+    });
+  // BR-302: explicit opt-in only (EMAIL_OTP_EXPOSE_DEV_CODE, refused in production by config.ts).
+  // It used to follow "not production + log transport", which put the code in the response of
+  // every non-production server that simply had no mail transport configured.
+  const exposeDevEmailOtp = deps.exposeDevEmailOtp ?? config.EMAIL_OTP_EXPOSE_DEV_CODE;
+  const now = deps.now ?? (() => new Date());
 
   /**
    * The farmer's own profile, as FarmerProfile (docs/openapi.yaml). BR-33b: unmasked Aadhaar is
@@ -470,10 +536,15 @@ export function createFarmerApplicationsService(
       tohfaFarmerId: profile.tohfa_farmer_id,
       fullName: profile.full_name,
       mobile: profile.mobile,
+      altMobile: profile.alt_mobile ?? null,
+      email: profile.email ?? null,
+      // BR-302: verified means THIS address was proved with a code, not "some address once was".
+      emailVerified: isEmailVerified(profile),
       preferredLocale: profile.preferred_locale,
       zoneId: profile.zone_id,
       zoneName: profile.zone_name,
       farmingExperienceYears: profile.farming_experience_years,
+      farmingType: profile.farming_type ?? null,
       address: profile.address_line1,
       village: profile.village,
       taluk: profile.taluk,
@@ -977,6 +1048,29 @@ export function createFarmerApplicationsService(
         throw new AppError('NOT_FOUND', { detail: 'Farmer profile not found.' });
       }
 
+      if (body.altMobile !== undefined && body.altMobile !== null && body.altMobile === profile.mobile) {
+        throw new AppError('VALIDATION_FAILED', {
+          status: 422,
+          detail: 'Alternate mobile must differ from your primary registered mobile number.',
+          errors: { 'body.altMobile': ['Alternate mobile must differ from primary mobile.'] },
+        });
+      }
+
+      // BR-302: the email never changes to a NEW address here. PATCH accepts `null` (remove the
+      // email and its verified mark) or the farmer's current address (a no-op); a different
+      // address must be proved first through /farmers/me/email/otp + /verify. Writing it here
+      // unverified let a farmer squat someone else's address and probe which addresses exist.
+      const currentEmail = profile.email === null ? null : profile.email.toLowerCase();
+      const requestedEmail = typeof body.email === 'string' ? body.email.trim().toLowerCase() : body.email;
+      if (requestedEmail !== undefined && requestedEmail !== null && requestedEmail !== currentEmail) {
+        throw new AppError('VALIDATION_FAILED', {
+          status: 422,
+          detail: 'A new email address must be verified with a code first (POST /farmers/me/email/otp).',
+          errors: { 'body.email': ['Verify the new email with a code first.'] },
+        });
+      }
+      const removeEmail = requestedEmail === null && (profile.email !== null || profile.verified_email !== null);
+
       // BR-259: resolved (and 422-checked) before anything is written, so a bad photo never
       // leaves a half-applied edit behind. undefined = unchanged, null = remove.
       const photoKey =
@@ -984,16 +1078,166 @@ export function createFarmerApplicationsService(
           ? body.photoUploadId
           : await resolveProfilePhotoKey(actor.userId, body.photoUploadId);
 
-      const updated = await repo.updateFarmerProfile(pool, profile.id, {
-        fullName: body.fullName,
-        farmingExperienceYears: body.farmingExperienceYears,
-        addressLine1: body.address,
-        preferredLocale: body.preferredLocale,
-        ...(photoKey !== undefined ? { photoKey } : {}),
+      // BR-302: users and farmers are written in ONE transaction with the audit row, so a failure
+      // in the second statement can never leave the first one applied.
+      const updated = await transaction(async (tx) => {
+        const row = await repo.updateFarmerProfile(tx, profile.id, {
+          fullName: body.fullName,
+          dob: body.dob,
+          gender: body.gender,
+          altMobile: body.altMobile,
+          ...(removeEmail ? { email: null, clearEmailVerified: true } : {}),
+          farmingExperienceYears: body.farmingExperienceYears,
+          farmingType: body.farmingType,
+          addressLine1: body.address,
+          preferredLocale: body.preferredLocale,
+          ...(photoKey !== undefined ? { photoKey } : {}),
+        });
+        if (row === null) {
+          throw new AppError('NOT_FOUND', { detail: 'Failed to update farmer profile.' });
+        }
+        const before = ownProfileAuditImage(profile);
+        const after = ownProfileAuditImage(row);
+        await writeAuditLog(tx, {
+          actorId: actor.userId,
+          ...auditActorRole(actor),
+          actionCode: 'farmer.profile.edit_own',
+          entityType: 'farmer',
+          entityId: profile.id,
+          before,
+          after,
+          changedFields: diffFields(before, after),
+        });
+        return row;
+      });
+
+      return toFarmerProfileResponse(updated);
+    },
+
+    async requestMyEmailOtp(actor, body) {
+      const profile = await repo.findFarmerByUserId(pool, actor.userId);
+      if (profile === null) {
+        throw new AppError('NOT_FOUND', { detail: 'Farmer profile not found for current actor.' });
+      }
+      if (!emailConfigured()) {
+        throw new AppError('EMAIL_NOT_CONFIGURED', { detail: 'Email delivery is not configured.' });
+      }
+      // Same exposure as the customer flow (/customers/me/email/otp): an address another live
+      // account holds is 409 here, before any code is sent to it.
+      if (await repo.emailTakenByOtherUser(pool, profile.id, body.email)) {
+        throw new AppError('CONFLICT', { detail: 'That email address is already in use.' });
+      }
+      const ttlMinutes = positiveInt(await repo.getConfigValue(pool, 'email_otp_ttl_minutes'), 'email_otp_ttl_minutes');
+      const maxAttempts = positiveInt(await repo.getConfigValue(pool, 'otp_max_attempts'), 'otp_max_attempts');
+      const length = positiveInt(await repo.getConfigValue(pool, 'otp_length'), 'otp_length');
+
+      const nowMs = now().getTime();
+      const code = String(randomInt(0, 10 ** length)).padStart(length, '0');
+      const expiresAt = new Date(nowMs + ttlMinutes * 60_000);
+
+      // BR-302: the cooldown / hourly-cap check and the insert run under a per-farmer advisory
+      // lock, so two concurrent requests cannot both read "no recent send" and both insert. The
+      // pending address lives only on the challenge row; users.email is untouched until /verify.
+      await transaction(async (tx) => {
+        await repo.lockFarmerEmailChallenges(tx, profile.id);
+        const sentTimes = (await repo.recentFarmerEmailChallengeTimes(tx, profile.id, new Date(nowMs - 3_600_000)))
+          .map((d) => d.getTime())
+          .sort((x, y) => y - x);
+        const latest = sentTimes[0];
+        if (latest !== undefined && nowMs - latest < config.OTP_RESEND_SECONDS * 1000) {
+          const wait = Math.ceil((config.OTP_RESEND_SECONDS * 1000 - (nowMs - latest)) / 1000);
+          throw new AppError('OTP_RESEND_TOO_SOON', {
+            detail: `Wait ${wait} seconds before requesting another code.`,
+            meta: { retryAfterSeconds: wait },
+          });
+        }
+        if (sentTimes.length >= config.EMAIL_OTP_MAX_SENDS_PER_HOUR) {
+          throw new AppError('RATE_LIMITED', {
+            detail: 'Too many verification emails requested. Try again in an hour.',
+            meta: { retryAfterSeconds: Math.ceil((sentTimes[sentTimes.length - 1]! + 3_600_000 - nowMs) / 1000) },
+          });
+        }
+        await repo.insertFarmerEmailChallenge(tx, {
+          farmerId: profile.id,
+          email: body.email,
+          codeHash: sha256(code),
+          maxAttempts,
+          expiresAt,
+        });
+      });
+      // Stored (committed) first, then sent, as in the customer flow: a send failure leaves an
+      // unusable challenge, never a usable code the farmer did not receive.
+      await sendEmailOtp(body.email, code, ttlMinutes);
+      return {
+        email: body.email,
+        expiresAt: expiresAt.toISOString(),
+        codeLength: length,
+        ...(exposeDevEmailOtp ? { _mockCode: code } : {}),
+      };
+    },
+
+    async verifyMyEmail(actor, body) {
+      let wrong: { remaining: number } | null = null;
+      const updated = await transaction(async (tx) => {
+        const profile = await repo.findFarmerByUserId(tx, actor.userId);
+        if (profile === null) {
+          throw new AppError('NOT_FOUND', { detail: 'Farmer profile not found for current actor.' });
+        }
+        const challenge = await repo.lockLatestFarmerEmailChallenge(tx, profile.id);
+        if (challenge === null || challenge.email !== body.email) {
+          throw new AppError('OTP_INVALID', { detail: 'No pending verification for this email address.' });
+        }
+        if (challenge.attempts >= challenge.maxAttempts) {
+          throw new AppError('OTP_LOCKED', { detail: 'Too many wrong codes. Request a new one.' });
+        }
+        if (challenge.expiresAt.getTime() <= now().getTime()) {
+          throw new AppError('OTP_EXPIRED', { detail: 'The code has expired. Request a new one.' });
+        }
+        const a = Buffer.from(sha256(body.code));
+        const b = Buffer.from(challenge.codeHash);
+        if (a.length !== b.length || !timingSafeEqual(a, b)) {
+          await repo.incrementFarmerEmailChallengeAttempts(tx, challenge.id);
+          wrong = { remaining: Math.max(0, challenge.maxAttempts - challenge.attempts - 1) };
+          return null;
+        }
+        // Re-checked inside the transaction; the unique index below is the final word on a race.
+        if (await repo.emailTakenByOtherUser(tx, profile.id, body.email)) {
+          throw new AppError('CONFLICT', { detail: 'That email address is already in use.' });
+        }
+        await repo.consumeFarmerEmailChallenge(tx, challenge.id);
+        let row: FarmerProfileRow | null;
+        try {
+          // BR-302: users.email AND the verified stamp (verified_email) in this one transaction.
+          row = await repo.setVerifiedFarmerEmail(tx, profile.id, body.email);
+        } catch (err) {
+          const pgErr = err as { code?: unknown; constraint?: unknown };
+          if (pgErr.code === '23505' && pgErr.constraint === 'uq_users_email_live') {
+            throw new AppError('CONFLICT', { detail: 'That email address is already in use.' });
+          }
+          throw err;
+        }
+        if (row === null) {
+          throw new AppError('NOT_FOUND', { detail: 'Farmer profile not found for current actor.' });
+        }
+        await writeAuditLog(tx, {
+          actorId: actor.userId,
+          ...auditActorRole(actor),
+          actionCode: 'farmer.profile.email_verified',
+          entityType: 'farmer',
+          entityId: profile.id,
+          before: { email: profile.email, emailVerified: isEmailVerified(profile) },
+          after: { email: row.email, emailVerified: isEmailVerified(row) },
+          changedFields: profile.email === row.email ? ['emailVerified'] : ['email', 'emailVerified'],
+        });
+        return row;
       });
 
       if (updated === null) {
-        throw new AppError('NOT_FOUND', { detail: 'Failed to update farmer profile.' });
+        const remaining = (wrong as { remaining: number } | null)?.remaining ?? 0;
+        throw new AppError('OTP_INVALID', {
+          detail: `${remaining} attempts remaining.`,
+          meta: { remainingAttempts: remaining },
+        });
       }
 
       return toFarmerProfileResponse(updated);

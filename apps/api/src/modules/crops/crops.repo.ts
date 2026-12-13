@@ -18,13 +18,16 @@
  * columns, BR-46's partial unique index).
  */
 import type { Executor } from '../../db/pool.js';
-import type {
-  CreateCropMasterBody,
-  CreateFarmCropBody,
-  CropMasterResponse,
-  FarmCropResponse,
-  FarmCropStatus,
-  PlotRotationHistoryResponse,
+import {
+  normaliseSupportedGrades,
+  type CreateCropMasterBody,
+  type CreateFarmCropBody,
+  type CropAttributeKind,
+  type CropMasterResponse,
+  type FarmCropResponse,
+  type FarmCropStatus,
+  type PlotRotationHistoryResponse,
+  type SupportedGrade,
 } from './crops.schema.js';
 
 // ---------------------------------------------------------------------------
@@ -35,8 +38,49 @@ import type {
  * BR-263: a crop_master row as the repo returns it. The response's `imageUrl` is a signed URL the
  * SERVICE mints from `imageKey` (cropImage.ts); the repo never signs and never sees a URL. Optional
  * so a fake that knows nothing of images reads as "no image".
+ *
+ * BR-265: `supportedGrades` is optional here for the same reason (a fake that predates it reads as
+ * "none"); the service always answers it (`[]` when absent).
  */
-export type CropMasterRecord = Omit<CropMasterResponse, 'imageUrl'> & { imageKey?: string | null | undefined };
+export type CropMasterRecord = Omit<CropMasterResponse, 'imageUrl' | 'supportedGrades'> & {
+  imageKey?: string | null | undefined;
+  supportedGrades?: SupportedGrade[] | undefined;
+};
+
+/**
+ * BR-263: a farm_crops row as the repo returns it, with its crop type's `crop_master.image_key`
+ * joined in the same query (no per-row lookup). The response's `cropImageUrl` is a signed URL the
+ * SERVICE mints from `cropImageKey`; the repo never signs. Optional, like CropMasterRecord's
+ * `imageKey`, so a fake that knows nothing of images reads as "no image".
+ */
+export type FarmCropRecord = Omit<FarmCropResponse, 'cropImageUrl' | 'categorySlug' | 'categoryName'> & {
+  cropImageKey?: string | null | undefined;
+  /** BR-263 item 10: the crop type's category, joined in the same query; optional like cropImageKey. */
+  categorySlug?: string | null | undefined;
+  categoryName?: string | null | undefined;
+};
+
+/**
+ * BR-263 item 10: a crop_master row as the FARMER picker reads it, with its category's slug and
+ * name joined in the same query. Optional so a fake that knows nothing of categories reads as null.
+ */
+export type FarmerCropMasterRecord = CropMasterRecord & {
+  categorySlug?: string | null | undefined;
+  categoryName?: string | null | undefined;
+  /**
+   * BR-290 item 1: derived from the crop's growth pattern (`crop_growth_patterns.is_perennial`),
+   * false when it has none. Optional so a fake that knows nothing of it reads as false.
+   */
+  isPerennial?: boolean | undefined;
+};
+
+/** BR-266: one option value, from the seeded reference table or from a saved crop row. */
+export interface CropAttributeOptionRow {
+  kind: CropAttributeKind;
+  value: string;
+  /** True for a `crop_attribute_options` row: its casing wins over a crop row's (BR-266). */
+  fromSeed: boolean;
+}
 
 /** A crop_master row as the admin endpoints see it, before the growth stages are attached. */
 export type CropMasterAdminBase = CropMasterRecord & {
@@ -121,7 +165,7 @@ export interface FarmCropCursor {
 }
 
 export interface ListFarmCropsResult {
-  items: FarmCropResponse[];
+  items: FarmCropRecord[];
   next: FarmCropCursor | null;
 }
 
@@ -143,6 +187,8 @@ export interface UpdateCropMasterPatch {
   iconKey?: string | null | undefined;
   isActive?: boolean | undefined;
   gradeSystem?: string | null | undefined;
+  // BR-265: replaces the whole set (already de-duplicated and in canonical order).
+  supportedGrades?: SupportedGrade[] | undefined;
   durationDays?: string | null | undefined;
   storageTemp?: string | null | undefined;
   description?: string | null | undefined;
@@ -186,7 +232,7 @@ export interface CropsRepo {
   createFarmCrop(db: Executor, data: CreateFarmCropData): Promise<string>;
 
   /** Full farm_crops row (with crop_master display fields), owned by farmerId and not soft-deleted; else null. */
-  findFarmCrop(db: Executor, farmerId: string, farmCropId: string): Promise<FarmCropResponse | null>;
+  findFarmCrop(db: Executor, farmerId: string, farmCropId: string): Promise<FarmCropRecord | null>;
 
   listFarmCrops(db: Executor, args: ListFarmCropsArgs): Promise<ListFarmCropsResult>;
 
@@ -211,7 +257,8 @@ export interface CropsRepo {
   getPlotRotationHistory(db: Executor, plotId: string): Promise<PlotRotationHistoryResponse['history']>;
 
   // --- Admin crop taxonomy ---
-  listCropMaster(db: Executor, activeOnly: boolean): Promise<CropMasterRecord[]>;
+  /** The farmer crop picker's list; each row carries its category (BR-263 item 10). */
+  listCropMaster(db: Executor, activeOnly: boolean): Promise<FarmerCropMasterRecord[]>;
   /** Any crop_master row (active or not) by id — used both for admin reads and the create-time existence check. */
   findCropMaster(db: Executor, id: string): Promise<CropMasterRecord | null>;
   findCropMasterBySlug(db: Executor, slug: string): Promise<CropMasterRecord | null>;
@@ -243,6 +290,14 @@ export interface CropsRepo {
   listGrowthPatterns(db: Executor): Promise<CropGrowthPatternRecord[]>;
   /** True when `key` is an existing, active pattern (the only kind a crop may be saved with). */
   isActiveGrowthPattern(db: Executor, key: string): Promise<boolean>;
+
+  // --- BR-266: crop attribute options (reference data + values saved on crops) ---
+  /**
+   * Every option value of every kind, in ONE query: the seeded `crop_attribute_options` rows
+   * first, then the non-blank botanical_name / family / classification / variety of every
+   * non-deleted crop (oldest crop first), each trimmed. Not de-duplicated: the service merges.
+   */
+  listCropAttributeOptionRows(db: Executor): Promise<CropAttributeOptionRow[]>;
 }
 
 // ---------------------------------------------------------------------------
@@ -263,6 +318,8 @@ interface CropMasterRow {
   icon_key: string | null;
   is_active: boolean;
   grade_system: string | null;
+  /** BR-265: selected as `supported_grades::text[]` (pg does not parse an enum array by itself). */
+  supported_grades: string[];
   duration_days: string | null;
   storage_temp: string | null;
   description: string | null;
@@ -275,6 +332,14 @@ interface CropMasterRow {
 }
 
 /** BR-257: the same row plus the admin-only columns (selected only by CROP_MASTER_ADMIN_COLUMNS). */
+/** BR-263 item 10: the farmer picker's row, with the category joined in (LEFT JOIN: null if missing). */
+interface FarmerCropMasterRow extends CropMasterRow {
+  category_slug: string | null;
+  category_name: string | null;
+  /** BR-290 item 1: COALESCE(pattern.is_perennial, false). */
+  is_perennial: boolean;
+}
+
 interface CropMasterAdminRow extends CropMasterRow {
   family?: string | null;
   classification?: string | null;
@@ -292,6 +357,9 @@ interface FarmCropRow {
   crop_name: string;
   crop_name_ta: string | null;
   crop_icon_key: string | null;
+  crop_image_key: string | null;
+  category_slug: string | null;
+  category_name: string | null;
   status: FarmCropStatus;
   planted_on: string | null;
   expected_harvest_on: string | null;
@@ -336,6 +404,8 @@ function toCropMaster(row: CropMasterRow): CropMasterRecord {
     iconKey: row.icon_key,
     isActive: row.is_active,
     gradeSystem: row.grade_system,
+    // BR-265: canonical order and no repeats whatever was stored (e.g. written by hand).
+    supportedGrades: normaliseSupportedGrades((row.supported_grades ?? []) as SupportedGrade[]),
     durationDays: row.duration_days,
     storageTemp: row.storage_temp,
     description: row.description,
@@ -361,7 +431,7 @@ function toCropMasterAdmin(row: CropMasterAdminRow): CropMasterAdminBase {
   };
 }
 
-function toFarmCrop(row: FarmCropRow): FarmCropResponse {
+function toFarmCrop(row: FarmCropRow): FarmCropRecord {
   return {
     id: row.id,
     plotId: row.plot_id,
@@ -369,6 +439,9 @@ function toFarmCrop(row: FarmCropRow): FarmCropResponse {
     cropName: row.crop_name,
     cropNameTa: row.crop_name_ta,
     cropIconKey: row.crop_icon_key,
+    cropImageKey: row.crop_image_key,
+    categorySlug: row.category_slug,
+    categoryName: row.category_name,
     status: row.status,
     plantedOn: row.planted_on,
     expectedHarvestOn: row.expected_harvest_on,
@@ -401,7 +474,8 @@ function toFarmCrop(row: FarmCropRow): FarmCropResponse {
  * until the first edit (stamped by the generic app_touch_updated_at trigger).
  */
 const CROP_MASTER_COLUMNS =
-  'id, code, slug, name, name_ta, category_id, botanical_name, default_unit, season_months, shelf_life_days, icon_key, is_active, grade_system, duration_days, storage_temp, description, deactivation_reason, created_by, ' +
+  'id, code, slug, name, name_ta, category_id, botanical_name, default_unit, season_months, shelf_life_days, icon_key, is_active, grade_system, ' +
+  'supported_grades::text[] AS supported_grades, duration_days, storage_temp, description, deactivation_reason, created_by, ' +
   '(SELECT u.full_name FROM users u WHERE u.id = crop_master.created_by) AS created_by_name, created_at, updated_at, image_key';
 
 /**
@@ -412,13 +486,17 @@ const CROP_MASTER_ADMIN_COLUMNS = `${CROP_MASTER_COLUMNS}, family, classificatio
 
 /**
  * Joined to crop_master for the display fields the mobile crop screens
- * render (cropName/cropNameTa/cropIconKey) — never crop_master.hsn_code or a
- * bare category_id (crops.schema.ts's allow-list doctrine, same as BR-16's
- * catalog serializer).
+ * render (cropName/cropNameTa/cropIconKey, and BR-263's image_key, which the
+ * service signs into cropImageUrl) — never crop_master.hsn_code or a bare
+ * category_id (crops.schema.ts's allow-list doctrine, same as BR-16's catalog
+ * serializer). BR-263 item 10: the crop type's category slug and name come from a LEFT JOIN in
+ * this same query (no per-row lookup; a missing category reads as null, the crop is kept).
  */
 const FARM_CROP_SELECT = `
   SELECT fc.id, fc.plot_id, fc.crop_id AS crop_master_id,
          cm.name AS crop_name, cm.name_ta AS crop_name_ta, cm.icon_key AS crop_icon_key,
+         cm.image_key AS crop_image_key,
+         cat.slug AS category_slug, cat.name AS category_name,
          fc.status,
          fc.planted_on::text AS planted_on,
          fc.expected_harvest_on::text AS expected_harvest_on,
@@ -432,6 +510,7 @@ const FARM_CROP_SELECT = `
          (SELECT u.full_name FROM users u WHERE u.id = fc.created_by_admin_id) AS created_by_admin_name
     FROM farm_crops fc
     JOIN crop_master cm ON cm.id = fc.crop_id
+    LEFT JOIN categories cat ON cat.id = cm.category_id
 `;
 
 /**
@@ -479,6 +558,7 @@ const CROP_MASTER_PATCH_COLUMNS: Record<string, { column: string; cast?: string 
   iconKey: { column: 'icon_key' },
   isActive: { column: 'is_active' },
   gradeSystem: { column: 'grade_system' },
+  supportedGrades: { column: 'supported_grades', cast: '::produce_grade[]' },
   durationDays: { column: 'duration_days' },
   storageTemp: { column: 'storage_temp' },
   description: { column: 'description' },
@@ -645,13 +725,36 @@ export const cropsRepo: CropsRepo = {
   },
 
   async listCropMaster(db, activeOnly) {
-    const result = await db.query<CropMasterRow>(
-      `SELECT ${CROP_MASTER_COLUMNS}
+    // BR-263 item 10: the category is joined in this same query. A LATERAL subquery rather than a
+    // plain join so its columns cannot collide with CROP_MASTER_COLUMNS' unqualified names (id,
+    // slug, name, image_key ... exist on both tables); LEFT so a missing category keeps the crop.
+    //
+    // BR-290 item 1: `is_perennial` is derived from the crop's growth pattern the same way (LATERAL,
+    // so the pattern's name / is_active / created_at cannot collide either). Only the boolean is
+    // selected: growth_pattern_key and the other BR-257 admin fields stay off the farmer list.
+    const result = await db.query<FarmerCropMasterRow>(
+      `SELECT ${CROP_MASTER_COLUMNS}, cat.category_slug, cat.category_name,
+              COALESCE(gp.is_perennial, false) AS is_perennial
          FROM crop_master
+         LEFT JOIN LATERAL (
+           SELECT c.slug AS category_slug, c.name AS category_name
+             FROM categories c
+            WHERE c.id = crop_master.category_id
+         ) cat ON true
+         LEFT JOIN LATERAL (
+           SELECT p.is_perennial
+             FROM crop_growth_patterns p
+            WHERE p.key = crop_master.growth_pattern_key
+         ) gp ON true
         WHERE deleted_at IS NULL ${activeOnly ? 'AND is_active = true' : ''}
         ORDER BY name`,
     );
-    return result.rows.map(toCropMaster);
+    return result.rows.map((row) => ({
+      ...toCropMaster(row),
+      categorySlug: row.category_slug,
+      categoryName: row.category_name,
+      isPerennial: row.is_perennial,
+    }));
   },
 
   async findCropMaster(db, id) {
@@ -696,14 +799,14 @@ export const cropsRepo: CropsRepo = {
          default_unit, season_months, shelf_life_days, icon_key,
          grade_system, duration_days, storage_temp, description, created_by,
          family, classification, variety, suitable_zones, suitable_soils, notes,
-         image_key, growth_pattern_key
+         image_key, growth_pattern_key, supported_grades
        )
        VALUES (
          $1, $2, $3, $4, $5, $6,
          $7, $8::smallint[], $9, $10,
          $11, $12, $13, $14, $15,
          $16, $17, $18, $19::text[], $20::text[], $21,
-         $22, $23
+         $22, $23, $24::produce_grade[]
        )
        RETURNING ${CROP_MASTER_ADMIN_COLUMNS}`,
       [
@@ -730,6 +833,7 @@ export const cropsRepo: CropsRepo = {
         data.notes ?? null,
         data.imageKey ?? null,
         data.growthPatternKey ?? null,
+        data.supportedGrades ?? [],
       ],
     );
     return toCropMasterAdmin(result.rows[0]!);
@@ -852,5 +956,29 @@ export const cropsRepo: CropsRepo = {
   async isActiveGrowthPattern(db, key) {
     const result = await db.query(`SELECT 1 FROM crop_growth_patterns WHERE key = $1 AND is_active = true`, [key]);
     return (result.rowCount ?? 0) > 0;
+  },
+
+  async listCropAttributeOptionRows(db) {
+    // Seed rows first (src 0) so their casing wins in the service's merge; crop rows after, oldest
+    // first, so "first seen" is stable. Inactive crops count (their values are real); deleted do not.
+    const result = await db.query<{ kind: CropAttributeKind; value: string; from_seed: boolean }>(
+      `SELECT kind, value, from_seed
+         FROM (
+           SELECT kind, value, true AS from_seed, 0 AS src, created_at, NULL::uuid AS crop_id
+             FROM crop_attribute_options
+           UNION ALL
+           SELECT a.kind, btrim(a.value), false, 1, cm.created_at, cm.id
+             FROM crop_master cm
+            CROSS JOIN LATERAL (VALUES
+              ('BOTANICAL_NAME', cm.botanical_name),
+              ('FAMILY', cm.family),
+              ('CLASSIFICATION', cm.classification),
+              ('VARIETY', cm.variety)
+            ) AS a(kind, value)
+            WHERE cm.deleted_at IS NULL AND a.value IS NOT NULL AND btrim(a.value) <> ''
+         ) AS o
+        ORDER BY src, created_at, crop_id, kind, value`,
+    );
+    return result.rows.map((r) => ({ kind: r.kind, value: r.value, fromSeed: r.from_seed }));
   },
 };

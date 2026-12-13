@@ -373,7 +373,8 @@ describe('BR-263 crop type image (unit)', () => {
     };
     const svc = new ListingsService(repo as never, undefined, {} as Executor, undefined, createCropImageSigner(storage));
     const { items } = await svc.listGrowableCrops(aScope({ farmerId: IDS.farmer, roleCode: RoleCode.FARMER, level: ScopeLevel.OWN }));
-    expect(Object.keys(items[0]!).sort()).toEqual(['id', 'imageUrl', 'name', 'nameTa', 'slug']);
+    // BR-263 item 10 adds the crop category (null here: these fake rows carry none).
+    expect(Object.keys(items[0]!).sort()).toEqual(['categoryName', 'categorySlug', 'id', 'imageUrl', 'name', 'nameTa', 'slug']);
     expectSignedUrlFor(items[0]!.imageUrl, key);
     expect(items[1]!.imageUrl).toBeNull();
   });

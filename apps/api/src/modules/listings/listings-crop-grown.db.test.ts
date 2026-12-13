@@ -132,8 +132,9 @@ describeIfDatabase('BR-253: a farmer may list only a crop they grow (PostgreSQL,
 
       const items = await listingsRepo.listGrowableCrops(tx, farmerId, LISTABLE_FARM_CROP_STATUSES);
       expect(items).toHaveLength(1);
-      // BR-263: the repo also selects the crop image key (the service signs it; it never leaves the API).
-      expect(Object.keys(items[0]!).sort()).toEqual(['id', 'imageKey', 'name', 'nameTa', 'slug']);
+      // BR-263: the repo also selects the crop image key (the service signs it; it never leaves the API)
+      // and (item 10) the crop type's category slug and name.
+      expect(Object.keys(items[0]!).sort()).toEqual(['categoryName', 'categorySlug', 'id', 'imageKey', 'name', 'nameTa', 'slug']);
       expect(items[0]!.id).toBe(twice);
     });
   });

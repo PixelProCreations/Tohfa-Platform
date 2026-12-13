@@ -2,6 +2,15 @@ import { z } from 'zod';
 import { UPLOAD_MAX_BYTES, UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
 import { ALLOWED_MIME_TYPES } from '../../storage/imageProcessor.js';
 
+export const AUDIO_MIME_TYPES = ['audio/mp4', 'audio/x-m4a', 'audio/aac'] as const;
+export type AudioMimeType = (typeof AUDIO_MIME_TYPES)[number];
+
+export const SIGN_UPLOAD_MIME_TYPES = [...ALLOWED_MIME_TYPES, ...AUDIO_MIME_TYPES] as const;
+
+export function isAllowedAudioMimeType(mime: string): mime is AudioMimeType {
+  return (AUDIO_MIME_TYPES as readonly string[]).includes(mime);
+}
+
 export const UploadPurpose = {
   FARMER_DOCUMENT: 'FARMER_DOCUMENT',
   CERTIFICATE: 'CERTIFICATE',
@@ -31,6 +40,8 @@ export const UploadPurpose = {
   STAFF_PHOTO: 'STAFF_PHOTO',
   /** A file for a warehouse staff record (ID, address, bank proof ...), attached at create (BR-299). Always private. */
   STAFF_DOCUMENT: 'STAFF_DOCUMENT',
+  /** BR-269: a photo (cover or extra) of a learning article, uploaded by an admin. */
+  ARTICLE_IMAGE: 'ARTICLE_IMAGE',
 } as const;
 
 export type UploadPurpose = (typeof UploadPurpose)[keyof typeof UploadPurpose];
@@ -62,16 +73,31 @@ export function uploadPurposeOfStorageKey(storageKey: string): UploadPurpose | n
  * Purposes that may only carry an image (JPEG/PNG/WebP), never a PDF. Checked when signing, so a
  * wrong file type is refused before any bytes move.
  */
-export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([UploadPurpose.CROP_IMAGE]);
+export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
+  UploadPurpose.CROP_IMAGE,
+  UploadPurpose.ARTICLE_IMAGE,
+]);
+
+/**
+ * BR-272: purposes that may only carry an AAC/M4A voice note (AUDIO_MIME_TYPES).
+ */
+export const AUDIO_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
+  UploadPurpose.DIARY_VOICE_NOTE,
+]);
 
 /**
  * BR-263: purposes whose signing needs a permission BEYOND `upload.signed_url.create` (the route's
  * gate, granted to every role). The extra code is the one that guards what the upload will be
  * attached to, read from docs/rbac.json like any other check (resolveScope), never a role test:
- * a CROP_IMAGE can only become a crop type's image, which only `admin.crop_taxonomy.manage` may set.
+ * a CROP_IMAGE can only become a crop type's image, which only `admin.crop_taxonomy.manage` may set;
+ * an ARTICLE_IMAGE can only become a learning article's photo, which only `learning.admin.manage`
+ * may set (BR-269); a DIARY_VOICE_NOTE may only be recorded/attached by a user with
+ * `farmer.diary.create_own` (BR-272).
  */
 export const PURPOSE_SIGN_PERMISSION: Readonly<Partial<Record<UploadPurpose, string>>> = {
   [UploadPurpose.CROP_IMAGE]: 'admin.crop_taxonomy.manage',
+  [UploadPurpose.ARTICLE_IMAGE]: 'learning.admin.manage',
+  [UploadPurpose.DIARY_VOICE_NOTE]: 'farmer.diary.create_own',
 };
 
 export const signUploadBody = z.object({
@@ -97,10 +123,11 @@ export const signUploadBody = z.object({
     UploadPurpose.CROP_IMAGE,
     UploadPurpose.STAFF_PHOTO,
     UploadPurpose.STAFF_DOCUMENT,
+    UploadPurpose.ARTICLE_IMAGE,
   ]),
-  contentType: z.enum(ALLOWED_MIME_TYPES, {
+  contentType: z.enum(SIGN_UPLOAD_MIME_TYPES, {
     errorMap: () => ({
-      message: `contentType must be one of: ${ALLOWED_MIME_TYPES.join(', ')}`,
+      message: `contentType must be one of: ${SIGN_UPLOAD_MIME_TYPES.join(', ')}`,
     }),
   }),
   sizeBytes: z.number().int().min(1).max(UPLOAD_MAX_BYTES, {

@@ -18,6 +18,7 @@ const INLINE_CONTENT_TYPES: Readonly<Record<string, string>> = {
   gif: 'image/gif',
   heic: 'image/heic',
   heif: 'image/heif',
+  m4a: 'audio/mp4',
 };
 
 function inlineContentType(key: string): string | null {

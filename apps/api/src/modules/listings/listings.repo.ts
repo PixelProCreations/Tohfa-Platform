@@ -86,6 +86,9 @@ export interface GrowableCropRow {
   nameTa: string | null;
   /** BR-263: the crop type's image storage key; the service signs it, it never leaves the API. */
   imageKey: string | null;
+  /** BR-263 item 10: the crop type's category (LEFT JOIN, null if the row is missing). */
+  categorySlug: string | null;
+  categoryName: string | null;
 }
 
 export interface FairPriceLookup {
@@ -273,7 +276,8 @@ export const listingsRepo = {
   /**
    * BR-253: the crops this farmer grows (same definition as farmerGrowsCrop), each once,
    * restricted to active, non-deleted crop_master rows (the same filter as the full picker,
-   * crops.repo listCropMaster(activeOnly)). Selects only what the picker shows.
+   * crops.repo listCropMaster(activeOnly)). Selects only what the picker shows, including the
+   * crop type's category from a join in this same query (BR-263 item 10).
    */
   async listGrowableCrops(
     db: Executor,
@@ -281,8 +285,10 @@ export const listingsRepo = {
     statuses: readonly string[],
   ): Promise<GrowableCropRow[]> {
     const res = await db.query<GrowableCropRow>(
-      `SELECT cm.id, cm.slug, cm.name, cm.name_ta AS "nameTa", cm.image_key AS "imageKey"
+      `SELECT cm.id, cm.slug, cm.name, cm.name_ta AS "nameTa", cm.image_key AS "imageKey",
+              cat.slug AS "categorySlug", cat.name AS "categoryName"
          FROM crop_master cm
+         LEFT JOIN categories cat ON cat.id = cm.category_id
         WHERE cm.deleted_at IS NULL
           AND cm.is_active = true
           AND EXISTS (

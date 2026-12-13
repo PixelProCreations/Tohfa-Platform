@@ -140,6 +140,10 @@ const envSchema = z.object({
   EMAIL_FROM: z.string().email().optional(),
   EMAIL_FROM_NAME: z.string().min(1).default('TOHFA'),
   EMAIL_OTP_MAX_SENDS_PER_HOUR: intFromEnv(1, 100).default(3),
+  // BR-302: dev-only. When 'true', POST /farmers/me/email/otp also returns the code as `_mockCode`
+  // so a developer without a mail inbox can finish the flow. OFF unless set; refused in
+  // production below (same posture as SMS_PROVIDER=mock).
+  EMAIL_OTP_EXPOSE_DEV_CODE: z.enum(['true', 'false']).default('false').transform((v) => v === 'true'),
 
   CORS_ORIGINS: csv.default('http://localhost:4200'),
   LOG_LEVEL: z
@@ -176,6 +180,9 @@ function load(): Config {
     }
     if (value.SMS_PROVIDER === 'mock') {
       throw new Error('SMS_PROVIDER=mock is not allowed when NODE_ENV=production');
+    }
+    if (value.EMAIL_OTP_EXPOSE_DEV_CODE) {
+      throw new Error('EMAIL_OTP_EXPOSE_DEV_CODE=true is not allowed when NODE_ENV=production');
     }
   }
 

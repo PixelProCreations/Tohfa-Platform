@@ -262,6 +262,8 @@ export class ListingsService {
           name: row.name,
           nameTa: row.nameTa,
           imageUrl: await this.signCropImage(row.imageKey), // BR-263
+          categorySlug: row.categorySlug ?? null, // BR-263 item 10
+          categoryName: row.categoryName ?? null,
         })),
       ),
     };

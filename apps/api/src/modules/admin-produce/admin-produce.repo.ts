@@ -266,9 +266,11 @@ const BASE_JOINS = `
 `;
 
 /*
- * BR-255: a diary entry reaches the calendar through its crop record (diary_entries.farm_crop_id,
- * NOT NULL in 0021_farm_diary.sql), so it is scoped, filtered and soft-delete-checked exactly like
- * the crop's own events. The plot shown is the crop's plot.
+ * BR-255: a diary entry reaches the calendar through its crop record (diary_entries.farm_crop_id),
+ * so it is scoped, filtered and soft-delete-checked exactly like the crop's own events. The plot
+ * shown is the crop's plot. BR-271: since 0234 farm_crop_id is NULL for a FARM entry (work not
+ * about any crop); the INNER JOIN below drops those on purpose — this is a crop calendar. The
+ * record detail's diary count (`WHERE farm_crop_id = $1`) excludes them the same way.
  */
 const DIARY_JOINS = `
   FROM diary_entries de

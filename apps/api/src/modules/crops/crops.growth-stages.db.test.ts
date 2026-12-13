@@ -345,6 +345,9 @@ describeIfDatabase('BR-257 admin crop master (PostgreSQL)', () => {
           'id', 'code', 'slug', 'name', 'nameTa', 'categoryId', 'botanicalName', 'defaultUnit', 'seasonMonths', 'shelfLifeDays',
           'iconKey', 'isActive', 'gradeSystem', 'durationDays', 'storageTemp', 'description', 'deactivationReason', 'createdBy',
           'createdAt', 'updatedAt', 'imageUrl', // BR-263: the crop image (signed URL) reaches the farmer picker
+          'supportedGrades', // BR-265: the crop's sellable grades are on the CropMaster shape (farmer and admin)
+          'categorySlug', 'categoryName', // BR-263 item 10: the crop category, on the farmer picker only
+          'isPerennial', // BR-290 item 1: a derived boolean only; growthPatternKey itself stays admin-only
         ].sort(),
       );
     });

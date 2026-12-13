@@ -67,6 +67,7 @@ describeIfScratch('demo seed stage B over pre-existing pricing (scratch database
           notes: 'Pre-existing ceiling below the demo plan (stage B adaptation test)',
         },
         'test:demo-seed:stage-b-adapt:carrot-g3-ceiling',
+        { allowPastEffectiveDate: true },
       );
     }
 

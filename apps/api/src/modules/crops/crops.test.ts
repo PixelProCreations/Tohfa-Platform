@@ -24,6 +24,7 @@ import type {
   CreateFarmCropData,
   CropMasterRecord,
   CropsRepo,
+  FarmCropRecord,
   ListFarmCropsArgs,
   UpdateCropMasterPatch,
   UpdateFarmCropPatch,
@@ -166,7 +167,7 @@ function createFakeRepo() {
     updateFarmCropExecutors: [] as Executor[],
   };
 
-  const toResponse = (c: StoredFarmCrop): FarmCropResponse => {
+  const toResponse = (c: StoredFarmCrop): FarmCropRecord => {
     const cm = cropMaster.get(c.cropMasterId)!;
     return {
       id: c.id,
@@ -379,6 +380,10 @@ function createFakeRepo() {
     },
     async isActiveGrowthPattern() {
       return false;
+    },
+    // BR-266: attribute options are not exercised here (crops.attribute-options.test.ts covers them).
+    async listCropAttributeOptionRows() {
+      return [];
     },
   };
 
@@ -743,6 +748,7 @@ describe('crops — crop_master response shape', () => {
       createdAt: '2026-11-01T10:00:00.000Z',
       updatedAt: null,
       imageUrl: null, // BR-263: required on the published shape (signed URL or null)
+      supportedGrades: [], // BR-265: required on the published shape ([] when none)
     };
     const parsed = cropMasterResponse.parse(base);
     expect(parsed.createdAt).toBe('2026-11-01T10:00:00.000Z');

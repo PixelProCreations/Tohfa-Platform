@@ -105,10 +105,16 @@ import { farmDiaryRouter } from './modules/farm-diary/farm-diary.routes.js';
 import { adminDiaryTaxonomyRouter, adminFarmerDiaryRouter } from './modules/farm-diary/farm-diary.admin.routes.js';
 import { farmsRouter } from './modules/farms/farms.routes.js';
 import { cropsRouter } from './modules/crops/crops.routes.js';
-import { adminCropGrowthPatternsRouter, adminCropMasterRouter, adminFarmerCropsRouter } from './modules/crops/crops.admin.routes.js';
+import {
+  adminCropAttributeOptionsRouter,
+  adminCropGrowthPatternsRouter,
+  adminCropMasterRouter,
+  adminFarmerCropsRouter,
+} from './modules/crops/crops.admin.routes.js';
 import { adminProduceRouter } from './modules/admin-produce/admin-produce.routes.js';
 import { livestockRouter } from './modules/livestock/livestock.routes.js';
 import { livestockAdminRouter } from './modules/livestock/livestock.admin.routes.js';
+import { adminCatalogOptionsRouter, farmerCatalogOptionsRouter } from './modules/catalog-options/catalog-options.routes.js';
 import { farmAssetsRouter } from './modules/farm-assets/farm-assets.routes.js';
 import { adminFarmAssetsRouter } from './modules/farm-assets/farm-assets.admin.routes.js';
 import { farmerDocumentsRouter } from './modules/farmer-documents/farmer-documents.routes.js';
@@ -131,7 +137,7 @@ import {
   adminLearningRouter,
   farmerLearningRouter,
 } from './modules/learning-hub/learning-hub.routes.js';
-import { adminCommunitiesRouter } from './modules/communities/communities.routes.js';
+import { adminCommunitiesRouter, farmerCommunitiesRouter } from './modules/communities/communities.routes.js';
 import { adminQaRouter, farmerQaRouter } from './modules/qa-chat/qa-chat.routes.js';
 import {
   adminSupportTicketsRouter,
@@ -312,11 +318,15 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/farmers', router: adminFarmerCropsRouter },
   { prefix: '/v1/admin/crop-master', router: adminCropMasterRouter },
   { prefix: '/v1/admin/crop-growth-patterns', router: adminCropGrowthPatternsRouter },
+  { prefix: '/v1/admin/crop-attribute-options', router: adminCropAttributeOptionsRouter },
   { prefix: '/v1/admin/produce', router: adminProduceRouter },
   { prefix: '/v1/farmers/me', router: farmAssetsRouter },
   { prefix: '/v1/admin/farmers', router: adminFarmAssetsRouter },
   { prefix: '/v1/farmers/me/livestock', router: livestockRouter },
   { prefix: '/v1/admin/farmers', router: livestockAdminRouter },
+  // BR-274: admin-managed master lists for the farmer app dropdowns.
+  { prefix: '/v1/admin/catalog-options', router: adminCatalogOptionsRouter },
+  { prefix: '/v1/farmers/me', router: farmerCatalogOptionsRouter },
   { prefix: '/v1/farms', router: soilRouter },
   { prefix: '/v1/admin/farmers', router: adminFarmerSoilRouter },
   { prefix: '/v1/farms', router: pestRouter },
@@ -336,6 +346,7 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/farmers/me', router: farmerLearningRouter },
   { prefix: '/v1/admin', router: adminLearningRouter },
   { prefix: '/v1/admin/communities', router: adminCommunitiesRouter },
+  { prefix: '/v1/farmers/me', router: farmerCommunitiesRouter },
   { prefix: '/v1/farmers/me/qa', router: farmerQaRouter },
   { prefix: '/v1/admin/qa', router: adminQaRouter },
   { prefix: '/v1/farmers/me/learning/qa', router: farmerQaRouter },

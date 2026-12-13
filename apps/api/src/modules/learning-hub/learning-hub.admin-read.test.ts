@@ -454,6 +454,9 @@ describe('Learning Hub Admin Reads & Farmer Group Detail (Unit / Route Tests)', 
         category: 'Tea',
         memberCount: 5,
         isJoined: true,
+        // BR-270: the farmer group DTO always carries its community (null for a standalone group).
+        communityId: null,
+        communityName: null,
         createdAt: '2026-01-01T00:00:00Z',
         updatedAt: '2026-01-01T00:00:00Z',
       });

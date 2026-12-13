@@ -14,6 +14,7 @@
 import { z } from 'zod';
 
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Must be a date in YYYY-MM-DD format');
+const isoTime = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Must be a time in HH:MM 24-hour format');
 const isoMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Must be a month in YYYY-MM format');
 
 /** Taxonomy keys are admin-managed text PKs, e.g. `land_prep` / `land_prep.ploughing_tilling`. */
@@ -25,6 +26,15 @@ const taxonomyKey = z
   .regex(/^[a-z0-9_.]+$/, 'Keys use lowercase letters, digits, "_" and "."');
 
 export const workerPaymentStatuses = ['PENDING', 'PAID'] as const;
+
+/**
+ * BR-271: what a diary category's activities are logged against. CROP = a plot and a GROWING crop
+ * (BR-42b); FARM = farm-level work with no crop (fencing, repairs, livestock), plot optional.
+ * An ENTRY's kind is read from the entry itself (no crop = FARM), never from its category.
+ */
+export const diaryAppliesToValues = ['CROP', 'FARM'] as const;
+export const diaryAppliesTo = z.enum(diaryAppliesToValues);
+export type DiaryAppliesTo = z.infer<typeof diaryAppliesTo>;
 export type WorkerPaymentStatus = (typeof workerPaymentStatuses)[number];
 
 // ---------------------------------------------------------------------------
@@ -81,6 +91,12 @@ export const diaryWorkerInput = z
     hoursWorked: z.number().finite(),
     wageRatePaise: z.number().finite(),
     paymentStatus: z.enum(workerPaymentStatuses).default('PENDING'),
+    /**
+     * BR-273: optional link to a registered workforce worker (`workers.id`) on the entry's
+     * farmer's farm. Omitted or null = a typed worker, which never reaches payroll. The service
+     * checks ownership (422 on `body.workers.<i>.workerId`); the shape check is here.
+     */
+    workerId: z.string().uuid().nullable().optional(),
   })
   .strict();
 export type DiaryWorkerInput = z.infer<typeof diaryWorkerInput>;
@@ -99,20 +115,26 @@ export type DiaryWorkerInput = z.infer<typeof diaryWorkerInput>;
  * `farmCropId` is optional: when omitted the service attaches the plot's most
  * recently planted GROWING crop (BR-42b). When supplied it must itself be a
  * GROWING crop on that plot.
+ *
+ * BR-271: `plotId` is optional HERE because the category decides the entry's kind, which zod
+ * cannot see: the service requires it for a CROP category (422 naming `body.plotId`), and for a
+ * FARM category accepts it as an optional location and refuses any `farmCropId`.
  */
 export const createDiaryEntryBody = z
   .object({
-    plotId: z.string().uuid('plotId must be a UUID'),
+    plotId: z.string().uuid('plotId must be a UUID').optional(),
     farmCropId: z.string().uuid('farmCropId must be a UUID').optional(),
     categoryKey: taxonomyKey,
     subActivityKey: taxonomyKey,
     /** Optional in zod so a missing value reaches the service's BR-42c check. */
     minutes: z.number().int('minutes must be a whole number').max(1440).optional(),
+    /** Per-sub-activity structured details validated by the service (BR-267). */
     activityFields: z.record(z.unknown()).default({}),
     notes: z.string().max(2000).optional(),
     activityOn: isoDate.optional(),
-    voiceNoteKey: z.string().min(1).max(512).optional(),
-    voiceNoteDurationS: z.number().int().min(1).max(32767).optional(),
+    activityTime: isoTime.optional(),
+    /** BR-272: ID returned by POST /uploads/sign (purpose DIARY_VOICE_NOTE). */
+    voiceNoteUploadId: z.string().uuid('voiceNoteUploadId must be a UUID').optional(),
     workers: z.array(diaryWorkerInput).max(100).default([]),
   })
   .strict();
@@ -123,7 +145,8 @@ export type CreateDiaryEntryBody = z.infer<typeof createDiaryEntryBody>;
  *
  * `plotId` / `farmCropId` are NOT editable: moving an entry to a different
  * plot or crop cycle would re-attribute it to a different harvest, which is a
- * delete-and-recreate, not an edit. `workers`, when present, REPLACES the
+ * delete-and-recreate, not an edit. For the same reason its kind (BR-271: CROP
+ * or FARM) is not editable: a `categoryKey` of the other kind is 422. `workers`, when present, REPLACES the
  * whole workforce set (BR-44c); when absent the set is left untouched.
  * Nullable fields accept `null` to clear them.
  */
@@ -132,11 +155,13 @@ export const updateDiaryEntryBody = z
     categoryKey: taxonomyKey.optional(),
     subActivityKey: taxonomyKey.optional(),
     minutes: z.number().int('minutes must be a whole number').max(1440).optional(),
+    /** Per-sub-activity structured details validated by the service (BR-267). */
     activityFields: z.record(z.unknown()).optional(),
     notes: z.string().max(2000).nullable().optional(),
     activityOn: isoDate.optional(),
-    voiceNoteKey: z.string().min(1).max(512).nullable().optional(),
-    voiceNoteDurationS: z.number().int().min(1).max(32767).nullable().optional(),
+    activityTime: isoTime.nullable().optional(),
+    /** BR-272: UUID to attach/replace, or null to clear the entry's voice note. */
+    voiceNoteUploadId: z.string().uuid('voiceNoteUploadId must be a UUID').nullable().optional(),
     workers: z.array(diaryWorkerInput).max(100).optional(),
   })
   .strict()
@@ -150,6 +175,10 @@ export const listDiaryEntriesQuery = z
     month: isoMonth.optional(),
     plotId: z.string().uuid('plotId must be a UUID').optional(),
     categoryKey: taxonomyKey.optional(),
+    /** BR-271: one crop's entries only — never a FARM entry (they have no crop). */
+    farmCropId: z.string().uuid('farmCropId must be a UUID').optional(),
+    /** BR-271: CROP or FARM entries only; omitted = both. */
+    appliesTo: diaryAppliesTo.optional(),
     addedOnBehalf: z.enum(['true', 'false']).transform((v) => v === 'true').optional(),
     cursor: z.string().max(512).optional(),
     limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -193,6 +222,8 @@ export const createDiaryCategoryBody = z
     nameTa: z.string().trim().min(1).max(120).optional(),
     iconKey: z.string().trim().min(1).max(80).optional(),
     sortOrder: z.number().int().min(0).max(32767),
+    /** BR-271: omitted = CROP (the column default). */
+    appliesTo: diaryAppliesTo.optional(),
   })
   .strict();
 export type CreateDiaryCategoryBody = z.infer<typeof createDiaryCategoryBody>;
@@ -204,6 +235,8 @@ export const updateDiaryCategoryBody = z
     iconKey: z.string().trim().min(1).max(80).nullable().optional(),
     sortOrder: z.number().int().min(0).max(32767).optional(),
     isActive: z.boolean().optional(),
+    /** BR-271: changed only when sent. Entries already filed keep their own kind. */
+    appliesTo: diaryAppliesTo.optional(),
   })
   .strict()
   .refine((body) => Object.keys(body).length > 0, { message: 'At least one field must be supplied' });
@@ -253,6 +286,11 @@ export const createDiaryActivitiesBody = z
         name: z.string().trim().min(1).max(120),
         nameTa: z.string().trim().min(1).max(120).optional(),
         key: taxonomyKey.optional(),
+        /**
+         * BR-271: the kind of a NEW category (omitted = CROP). For an existing category it must
+         * match that category's kind when sent (422 otherwise); change it with PATCH.
+         */
+        appliesTo: diaryAppliesTo.optional(),
       })
       .strict(),
     activities: z
@@ -315,6 +353,8 @@ export const diaryCategoryResponse = z.object({
   iconKey: z.string().nullable(),
   sortOrder: z.number().int(),
   isActive: z.boolean(),
+  /** BR-271: CROP or FARM. */
+  appliesTo: diaryAppliesTo,
 });
 export type DiaryCategoryResponse = z.infer<typeof diaryCategoryResponse>;
 
@@ -380,6 +420,8 @@ export type CreateDiaryActivitiesResponse = z.infer<typeof createDiaryActivities
 
 export const diaryWorkerResponse = z.object({
   id: z.string().uuid(),
+  /** BR-273: the linked registered worker, or null for a typed worker. */
+  workerId: z.string().uuid().nullable(),
   name: z.string(),
   role: z.string().nullable(),
   hoursWorked: z.number(),
@@ -400,13 +442,21 @@ export type DiaryPhotoResponse = z.infer<typeof diaryPhotoResponse>;
 /** Fields shared by the list summary and the full entry. */
 const diaryEntryBase = z.object({
   id: z.string().uuid(),
-  plotId: z.string().uuid(),
-  farmCropId: z.string().uuid(),
+  /** BR-271: null for a FARM entry logged without a location; always set for a CROP entry. */
+  plotId: z.string().uuid().nullable(),
+  plotName: z.string().nullable(),
+  /** BR-271: null exactly when the entry is a FARM entry. */
+  farmCropId: z.string().uuid().nullable(),
+  /** The crop type's name (crop_master.name); null for a FARM entry. */
+  cropName: z.string().nullable(),
+  /** BR-271: CROP when the entry has a crop, FARM when it has none (read from the entry, not its category). */
+  appliesTo: diaryAppliesTo,
   categoryKey: z.string(),
   subActivityKey: z.string(),
   minutes: z.number().int(),
   notes: z.string().nullable(),
   activityOn: z.string(),
+  activityTime: z.string().nullable(),
   loggedAt: z.string(),
   /**
    * Integer paise, computed at read time as ROUND(SUM(hours_worked *
@@ -421,6 +471,7 @@ const diaryEntryBase = z.object({
 });
 
 export const diaryEntrySummaryResponse = diaryEntryBase.extend({
+  voiceNoteDurationS: z.number().int().nullable(),
   workerCount: z.number().int(),
   photoCount: z.number().int(),
 });
@@ -428,7 +479,7 @@ export type DiaryEntrySummaryResponse = z.infer<typeof diaryEntrySummaryResponse
 
 export const diaryEntryResponse = diaryEntryBase.extend({
   activityFields: z.record(z.unknown()),
-  voiceNoteKey: z.string().nullable(),
+  voiceNoteUrl: z.string().url().nullable(),
   voiceNoteDurationS: z.number().int().nullable(),
   workers: z.array(diaryWorkerResponse),
   photos: z.array(diaryPhotoResponse),

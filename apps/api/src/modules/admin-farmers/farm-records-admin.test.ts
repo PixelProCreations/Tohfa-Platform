@@ -255,7 +255,7 @@ describeIfDatabase('Admin on-behalf farm records HTTP (BR-237)', () => {
         farmCropId,
         categoryKey: diaryCategoryKey,
         subActivityKey: diarySubActivityKey,
-        activityFields: { depthCm: 20, method: 'TRACTOR' },
+        activityFields: { method: 'TRACTOR', labourCount: 2 },
         minutes: 60,
         notes: 'Logged by field agent',
         activityOn: '2026-10-03',
@@ -286,7 +286,7 @@ describeIfDatabase('Admin on-behalf farm records HTTP (BR-237)', () => {
         farmCropId,
         categoryKey: diaryCategoryKey,
         subActivityKey: diarySubActivityKey,
-        activityFields: { depthCm: 10, method: 'BULLOCK' },
+        activityFields: { method: 'BULLOCK', labourCount: 1 },
         minutes: 30,
         activityOn: '2026-10-04',
       });

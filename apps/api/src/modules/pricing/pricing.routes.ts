@@ -4,6 +4,7 @@ import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
 import { requirePermission } from '../../rbac/requirePermission.js';
 import {
+  bulkPreviewFairPricesBody,
   bulkUpsertFairPricesBody,
   fairPriceCreateSchema,
   getFairPriceHistoryQuery,
@@ -39,6 +40,19 @@ fairPricesRouter.post(
     const body = getValidated(req, 'body', fairPriceCreateSchema);
     const result = await pricingService.createFairPrice(actor, body, req.header('idempotency-key'));
     res.status(201).json(result);
+  }),
+);
+
+// POST /fair-prices/bulk/preview — Preview bulk fair price ceiling updates (Super Admin only, BR-281)
+fairPricesRouter.post(
+  '/bulk/preview',
+  requireAuth,
+  requirePermission('pricing.fair_price.bulk_update'),
+  validate({ body: bulkPreviewFairPricesBody }),
+  asyncHandler(async (req, res) => {
+    const body = getValidated(req, 'body', bulkPreviewFairPricesBody);
+    const result = await pricingService.previewBulkFairPrices(body);
+    res.json(result);
   }),
 );
 

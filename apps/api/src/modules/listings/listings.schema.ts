@@ -61,6 +61,9 @@ export const growableCrop = z.object({
   nameTa: z.string().nullable(),
   /** BR-263: the crop type's image, a short-lived signed URL (never the storage key), or null. */
   imageUrl: z.string().url().nullable(),
+  /** BR-263 item 10: the crop type's category (`categories.slug` / `.name`), null only if missing. */
+  categorySlug: z.string().nullable(),
+  categoryName: z.string().nullable(),
 });
 export type GrowableCrop = z.infer<typeof growableCrop>;
 

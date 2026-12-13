@@ -96,6 +96,12 @@ function createFakeRepo(state: FakeDbState): LearningHubRepo {
       return chipsFor(cropIds);
     },
 
+    // BR-269 article photos are exercised in learning-hub.article-images.test.ts; this fake
+    // stores none, so every article here reads with no photos.
+    async replaceArticleImages() {
+      return [];
+    },
+
     async findArticles(_db, { page, limit, language, tag, publishedOnly = true, reviewStatus }) {
       let list = Array.from(state.articles.values());
       if (publishedOnly) list = list.filter((a) => a.is_published);

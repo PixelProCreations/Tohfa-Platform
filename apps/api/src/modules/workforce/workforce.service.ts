@@ -18,6 +18,9 @@
  * the crop-hours summary AND the payout guard all call it; none of them does
  * its own arithmetic. No column holds a gross or net figure.
  *
+ * BR-273 — a registered worker's LINKED farm-diary labour (diary_entry_workers.worker_id, 0236)
+ * is part of that same function's gross for daily-pay workers; see computeWorkerPay.
+ *
  * BR-41d / BR-38 boundary — nothing here is callable from a job, schedules
  * anything, or writes a row the farmer did not explicitly submit in the same
  * request. The only server-supplied values are timestamps (`deleted_at`,
@@ -170,6 +173,13 @@ export interface PayAdvanceInput {
   amountPaise: number;
 }
 
+/** BR-273: one linked diary labour row (workforce.repo#DiaryLabourRow). */
+export interface PayDiaryLabourInput {
+  workerId: string;
+  workDate: string;
+  amountPaise: number;
+}
+
 export interface PayPayoutInput {
   workerId: string;
   periodStart: string;
@@ -177,7 +187,10 @@ export interface PayPayoutInput {
 }
 
 export interface WorkerPay {
+  /** Attendance (daily) or salary (monthly) gross PLUS diaryLabourPaise. */
   grossPaise: number;
+  /** BR-273: the linked diary labour included in grossPaise (0 for monthly workers). */
+  diaryLabourPaise: number;
   advancesPaise: number;
   /** grossPaise - advancesPaise. May be negative — see below. */
   netPayablePaise: number;
@@ -206,6 +219,16 @@ export interface WorkerPay {
  *
  * Uses the worker's CURRENT payRatePaise for every day in the period —
  * 0025 keeps no rate history (flagged in the stage-2 report).
+ *
+ * BR-273 — linked diary labour (`diaryLabour`, rows from
+ * workforce.repo#listDiaryLabourForWorkers: live entries only, each amount already
+ * round(hours * wage) in whole paise). For a DAILY worker, a row of this worker dated inside
+ * the period adds its amount to gross, EXCEPT on a date the worker is marked present in
+ * attendance (that day is already paid at payRatePaise: no double pay). Several rows on the
+ * same date all count. A MONTHLY worker's salary is not tied to days, so diary labour is not
+ * added (diaryLabourPaise = 0). Optional so the crop-hours summary (attendance-only cost) and
+ * older call sites keep their meaning; every PAY figure goes through payForWorkers, which
+ * always passes it.
  */
 export function computeWorkerPay(
   worker: PayWorkerInput,
@@ -214,23 +237,35 @@ export function computeWorkerPay(
   payouts: readonly PayPayoutInput[],
   periodStart: string,
   periodEnd: string,
+  diaryLabour: readonly PayDiaryLabourInput[] = [],
 ): WorkerPay {
   if (periodStart > periodEnd) {
     throw new Error(`computeWorkerPay: periodStart ${periodStart} is after periodEnd ${periodEnd}`);
   }
   const inPeriod = (date: string): boolean => date >= periodStart && date <= periodEnd;
 
-  let grossPaise: number;
+  let basePaise: number;
+  let diaryLabourPaise = 0;
   if (worker.payType === 'daily') {
-    const daysPresent = new Set(
+    const presentDates = new Set(
       attendance
         .filter((row) => row.workerId === worker.id && row.present && inPeriod(row.workDate))
         .map((row) => row.workDate),
-    ).size;
-    grossPaise = daysPresent * worker.payRatePaise;
+    );
+    basePaise = presentDates.size * worker.payRatePaise;
+    for (const row of diaryLabour) {
+      if (row.workerId !== worker.id || !inPeriod(row.workDate) || presentDates.has(row.workDate)) continue;
+      // Integer paise only (root CLAUDE.md §2.2): a fractional amount means a caller skipped the
+      // repo's rounding, and summing it would put a float into a pay figure.
+      if (!Number.isSafeInteger(row.amountPaise) || row.amountPaise < 0) {
+        throw new Error(`computeWorkerPay: diary labour amount ${row.amountPaise} is not a whole number of paise`);
+      }
+      diaryLabourPaise += row.amountPaise;
+    }
   } else {
-    grossPaise = monthlyGrossPaise(worker.payRatePaise, periodStart, periodEnd);
+    basePaise = monthlyGrossPaise(worker.payRatePaise, periodStart, periodEnd);
   }
+  const grossPaise = basePaise + diaryLabourPaise;
 
   const advancesPaise = advances
     .filter((row) => row.workerId === worker.id && inPeriod(row.givenOn))
@@ -242,6 +277,7 @@ export function computeWorkerPay(
 
   return {
     grossPaise,
+    diaryLabourPaise,
     advancesPaise,
     netPayablePaise: grossPaise - advancesPaise,
     paidStatus: paid ? 'paid' : 'pending',
@@ -345,14 +381,15 @@ export function createWorkforceService(deps: Partial<WorkforceServiceDeps> = {})
     periodEnd: string,
   ): Promise<Array<{ worker: Worker; pay: WorkerPay }>> {
     const ids = workers.map((w) => w.id);
-    const [attendance, advances, payouts] = await Promise.all([
+    const [attendance, advances, payouts, diaryLabour] = await Promise.all([
       repo.listAttendanceForWorkers(exec, ids, periodStart, periodEnd),
       repo.listAdvancesForWorkers(exec, ids, periodStart, periodEnd),
       repo.listPayoutsForWorkersAndPeriod(exec, ids, periodStart, periodEnd),
+      repo.listDiaryLabourForWorkers(exec, ids, periodStart, periodEnd), // BR-273
     ]);
     return workers.map((worker) => ({
       worker,
-      pay: computeWorkerPay(worker, attendance, advances, payouts, periodStart, periodEnd),
+      pay: computeWorkerPay(worker, attendance, advances, payouts, periodStart, periodEnd, diaryLabour),
     }));
   }
 
@@ -777,6 +814,7 @@ export function createWorkforceService(deps: Partial<WorkforceServiceDeps> = {})
             amountPaise: payout.amountPaise,
             paymentMethod: payout.paymentMethod,
             grossPaise: pay.grossPaise,
+            diaryLabourPaise: pay.diaryLabourPaise,
             advancesPaise: pay.advancesPaise,
             netPayablePaise: pay.netPayablePaise,
           },
@@ -828,6 +866,7 @@ export function createWorkforceService(deps: Partial<WorkforceServiceDeps> = {})
         workerId: worker.id,
         workerName: worker.name,
         grossPaise: pay.grossPaise,
+        diaryLabourPaise: pay.diaryLabourPaise,
         advancesPaise: pay.advancesPaise,
         netPayablePaise: pay.netPayablePaise,
         paidStatus: pay.paidStatus,
@@ -886,7 +925,9 @@ export function createWorkforceService(deps: Partial<WorkforceServiceDeps> = {})
       let costedDays = 0;
       for (const { worker, rows: workerRows } of byWorker.values()) {
         if (worker.payType !== 'daily') continue;
-        const pay = computeWorkerPay(worker, workerRows, [], [], firstDate, lastDate);
+        // Attendance-only on purpose: diary rows are not tagged to a farm crop's attendance, so
+        // BR-273 diary labour is not attributed to a planting here (no diary rows passed).
+        const pay = computeWorkerPay(worker, workerRows, [], [], firstDate, lastDate, []);
         totalCostPaise += pay.grossPaise;
         costedDays += pay.grossPaise / worker.payRatePaise;
       }

@@ -208,9 +208,10 @@ describe('BR-253: the Create Listing picker (listGrowableCrops)', () => {
 
     expect(result).toEqual({
       items: [
-        // BR-263: plus the crop image (null: these crops have none); still nothing about the plot or farm.
-        { id: CROP_ID, slug: 'carrot', name: 'Carrot', nameTa: 'கேரட்', imageUrl: null },
-        { id: '44444444-4444-4444-4444-444444444444', slug: 'tea', name: 'Tea', nameTa: null, imageUrl: null },
+        // BR-263: plus the crop image (null: these crops have none) and (item 10) the crop category
+        // (null: these fake rows carry none); still nothing about the plot or farm.
+        { id: CROP_ID, slug: 'carrot', name: 'Carrot', nameTa: 'கேரட்', imageUrl: null, categorySlug: null, categoryName: null },
+        { id: '44444444-4444-4444-4444-444444444444', slug: 'tea', name: 'Tea', nameTa: null, imageUrl: null, categorySlug: null, categoryName: null },
       ],
     });
     expect(h.calls.growable).toHaveLength(1);

@@ -3,10 +3,13 @@ import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { defaultBlobStorage, type BlobStorage } from '../../storage/blobStorage.js';
+import { CROP_IMAGE_READ_URL_TTL_MINUTES, resolveImageUpload } from '../crops/cropImage.js';
 import { uploadsRepo, type UploadsRepo } from '../uploads/uploads.repo.js';
 import { UploadPurpose, uploadPurposeOfStorageKey } from '../uploads/uploads.schema.js';
 import {
   learningHubRepo,
+  type ArticleImageRow,
+  type ArticleImageSet,
   type ArticleRow,
   type ArticleSummaryRow,
   type EnrollmentRow,
@@ -49,6 +52,7 @@ import type {
   UpdateTrainingBody,
   UpdateVideoBody,
 } from './learning-hub.schema.js';
+import { ARTICLE_EXTRA_IMAGES_MAX } from './learning-hub.schema.js';
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
 
@@ -58,9 +62,37 @@ export interface LearningHubServiceDeps {
   runTx: TransactionRunner;
   storage?: Pick<BlobStorage, 'generateReadUrl'>;
   uploads?: Pick<UploadsRepo, 'findById'>;
+  /**
+   * BR-269: where an article photo's bytes are checked (and, if they still carry EXIF, rewritten)
+   * when it is attached. Defaults to the process-wide storage, like `storage`.
+   */
+  imageStorage?: Pick<BlobStorage, 'download' | 'upload'>;
 }
 
 const GROUP_POST_MEDIA_READ_TTL_MINUTES = 15;
+
+/** BR-269: article photo URLs live exactly as long as a crop image URL (BR-263). */
+const ARTICLE_IMAGE_READ_URL_TTL_MINUTES = CROP_IMAGE_READ_URL_TTL_MINUTES;
+
+/** The article fields the row mappers fill; the signed photo URLs are added by the service. */
+type ArticleImageFields = Pick<LearningArticleResponse, 'coverImageUrl' | 'images'>;
+
+/** BR-269: an article's photos split into the cover and the extras (in display order). */
+function splitArticleImages(images: ArticleImageRow[] | undefined): { cover: ArticleImageRow | null; extras: ArticleImageRow[] } {
+  const sorted = [...(images ?? [])].sort((a, b) => a.sortOrder - b.sortOrder);
+  return { cover: sorted.find((i) => i.isCover) ?? null, extras: sorted.filter((i) => !i.isCover) };
+}
+
+/**
+ * BR-269: what the audit row records for an article. The photos are recorded by UPLOAD ID
+ * (`coverImageUploadId`, `imageUploadIds`), never as signed URLs (a short-lived credential) and
+ * never as the raw `images` join rows.
+ */
+function articleAuditView(row: ArticleRow): Record<string, unknown> {
+  const { images, ...rest } = row;
+  const { cover, extras } = splitArticleImages(images);
+  return { ...rest, coverImageUploadId: cover?.uploadId ?? null, imageUploadIds: extras.map((e) => e.uploadId) };
+}
 
 function mapReviewFields(row: {
   review_status?: ReviewStatus | undefined;
@@ -78,7 +110,7 @@ function mapReviewFields(row: {
   };
 }
 
-function mapArticle(row: ArticleRow): LearningArticleResponse {
+function mapArticle(row: ArticleRow): Omit<LearningArticleResponse, keyof ArticleImageFields> {
   return {
     id: row.id,
     title: row.title,
@@ -96,7 +128,7 @@ function mapArticle(row: ArticleRow): LearningArticleResponse {
   };
 }
 
-function mapArticleSummary(row: ArticleSummaryRow): LearningArticleSummaryResponse {
+function mapArticleSummary(row: ArticleSummaryRow): Omit<LearningArticleSummaryResponse, keyof ArticleImageFields> {
   return {
     id: row.id,
     title: row.title,
@@ -205,6 +237,19 @@ function mapGroup(row: GroupRow): LearningGroupResponse {
   return result;
 }
 
+/**
+ * BR-270: the farmer group item (farmer list, farmer detail, community detail). The farmer shape
+ * plus the group's community, always present: `communityId` (null for a standalone group) and
+ * `communityName` (null unless that community is active), so the app can show "part of X".
+ */
+export function mapFarmerGroup(row: GroupRow): LearningGroupResponse {
+  return {
+    ...mapGroup(row),
+    communityId: row.community_id ?? null,
+    communityName: row.community_name ?? null,
+  };
+}
+
 function mapAdminGroup(row: GroupRow): LearningGroupResponse {
   const result: LearningGroupResponse = {
     id: row.id,
@@ -284,6 +329,20 @@ function mapGroupPostComment(
   };
 }
 
+/**
+ * The before/after/changed fields of a review audit row. An article is recorded through
+ * `articleAuditView` (photos by upload id, BR-269), every other type as its row.
+ */
+function reviewAuditViews(
+  type: LearningContentType,
+  before: ArticleRow | VideoRow | TrainingRow | GroupRow,
+  updated: ArticleRow | VideoRow | TrainingRow | GroupRow,
+): { before: Record<string, unknown>; after: Record<string, unknown>; changedFields: string[] } {
+  const b = type === 'articles' ? articleAuditView(before as ArticleRow) : (before as unknown as Record<string, unknown>);
+  const a = type === 'articles' ? articleAuditView(updated as ArticleRow) : (updated as unknown as Record<string, unknown>);
+  return { before: b, after: a, changedFields: changedFields(b, a) };
+}
+
 export class LearningHubService {
   constructor(private readonly deps: LearningHubServiceDeps) {}
 
@@ -315,14 +374,103 @@ export class LearningHubService {
     return unique;
   }
 
+  // ── Article photos (BR-269) ────────────────────────────────────────────────
+
+  /**
+   * BR-269: signs an article's photos into short-lived read URLs. The cover becomes
+   * `coverImageUrl`; the extras become `images` in display order with a 0-based `sortOrder`
+   * among the extras and `id` = the upload id (what a PATCH sends back to keep the photo).
+   * The storage key never leaves this function.
+   */
+  private async signArticleImages(images: ArticleImageRow[] | undefined): Promise<ArticleImageFields> {
+    const storage = this.deps.storage ?? defaultBlobStorage;
+    const { cover, extras } = splitArticleImages(images);
+    const [coverImageUrl, urls] = await Promise.all([
+      cover === null ? Promise.resolve(null) : storage.generateReadUrl(cover.storageKey, ARTICLE_IMAGE_READ_URL_TTL_MINUTES),
+      Promise.all(extras.map((e) => storage.generateReadUrl(e.storageKey, ARTICLE_IMAGE_READ_URL_TTL_MINUTES))),
+    ]);
+    return {
+      coverImageUrl,
+      images: extras.map((e, i) => ({ id: e.uploadId, url: urls[i]!, sortOrder: i })),
+    };
+  }
+
+  private async toArticle(row: ArticleRow): Promise<LearningArticleResponse> {
+    return { ...mapArticle(row), ...(await this.signArticleImages(row.images)) };
+  }
+
+  private async toArticleSummary(row: ArticleSummaryRow): Promise<LearningArticleSummaryResponse> {
+    return { ...mapArticleSummary(row), ...(await this.signArticleImages(row.images)) };
+  }
+
+  /**
+   * BR-269: turns the request's `coverImageUploadId` / `imageUploadIds` into the photo set to
+   * store, or `undefined` when the request mentions neither (leave the photos alone).
+   *
+   * The RESULTING set is what is checked: an omitted field keeps its current value, so a PATCH
+   * that only sets the cover is checked against the extras already stored. The cover may not also
+   * be an extra; the extras are at most ARTICLE_EXTRA_IMAGES_MAX and never repeat (the schema
+   * says so too; repeated here so a caller that is not an HTTP request is held to it as well).
+   *
+   * An upload that is NOT already one of this article's photos must pass the BR-263 attach checks
+   * for purpose ARTICLE_IMAGE (the caller's own, image type, bytes present and really an image,
+   * EXIF stripped). A photo already on the article is kept without re-checking whose it is, so a
+   * second admin can reorder or keep photos a colleague attached.
+   */
+  private async resolveArticleImages(
+    tx: Executor,
+    scope: ResolvedScope,
+    current: ArticleImageRow[] | undefined,
+    request: { coverImageUploadId?: string | null | undefined; imageUploadIds?: string[] | undefined },
+  ): Promise<ArticleImageSet | undefined> {
+    if (request.coverImageUploadId === undefined && request.imageUploadIds === undefined) return undefined;
+
+    const { cover: currentCover, extras: currentExtras } = splitArticleImages(current);
+    const coverUploadId = request.coverImageUploadId !== undefined ? request.coverImageUploadId : (currentCover?.uploadId ?? null);
+    const extraUploadIds = request.imageUploadIds ?? currentExtras.map((e) => e.uploadId);
+
+    const refuse = (field: string, detail: string): AppError =>
+      new AppError('VALIDATION_FAILED', { detail, errors: { [`body.${field}`]: [detail] } });
+    if (extraUploadIds.length > ARTICLE_EXTRA_IMAGES_MAX) {
+      throw refuse('imageUploadIds', `At most ${ARTICLE_EXTRA_IMAGES_MAX} photos besides the cover.`);
+    }
+    if (new Set(extraUploadIds).size !== extraUploadIds.length) {
+      throw refuse('imageUploadIds', 'The same photo is listed twice.');
+    }
+    if (coverUploadId !== null && extraUploadIds.includes(coverUploadId)) {
+      // Report it on the field the request actually changed.
+      const field = request.imageUploadIds === undefined ? 'coverImageUploadId' : 'imageUploadIds';
+      throw refuse(field, 'The cover photo cannot also be one of the other photos.');
+    }
+
+    const attached = new Set((current ?? []).map((i) => i.uploadId));
+    const attachDeps = { uploads: this.deps.uploads ?? uploadsRepo, storage: this.deps.imageStorage ?? defaultBlobStorage };
+    if (request.coverImageUploadId !== undefined && request.coverImageUploadId !== null && !attached.has(request.coverImageUploadId)) {
+      await resolveImageUpload(tx, attachDeps, scope.userId, request.coverImageUploadId, {
+        purpose: UploadPurpose.ARTICLE_IMAGE,
+        field: 'coverImageUploadId',
+      });
+    }
+    for (const uploadId of request.imageUploadIds ?? []) {
+      if (attached.has(uploadId)) continue;
+      await resolveImageUpload(tx, attachDeps, scope.userId, uploadId, {
+        purpose: UploadPurpose.ARTICLE_IMAGE,
+        field: 'imageUploadIds',
+      });
+    }
+    return { coverUploadId, extraUploadIds };
+  }
+
   // ── Articles ───────────────────────────────────────────────────────────────
   async listArticles(query: ListArticlesQuery) {
+    // Farmer read: published only. The photos come in the same row (one query per page), so a
+    // farmer can never be handed the photos of an article they cannot read (BR-269).
     const { rows, total } = await this.deps.repo.findArticles(this.deps.db, {
       ...query,
       publishedOnly: true,
     });
     return {
-      items: rows.map(mapArticleSummary),
+      items: await Promise.all(rows.map((row) => this.toArticleSummary(row))),
       total,
       page: query.page,
       limit: query.limit,
@@ -334,7 +482,7 @@ export class LearningHubService {
     if (!row) {
       throw new AppError('NOT_FOUND', { detail: 'Learning article not found' });
     }
-    return mapArticle(row);
+    return this.toArticle(row);
   }
 
   async createArticle(scope: ResolvedScope, body: CreateArticleBody) {
@@ -342,19 +490,23 @@ export class LearningHubService {
       // Validated before the INSERT so a bad crop id costs one SELECT, not a
       // write that has to be rolled back.
       const cropIds = await this.resolveCropIds(tx, body.cropIds);
+      const imageSet = await this.resolveArticleImages(tx, scope, [], body);
       const created = await this.deps.repo.createArticle(tx, body);
-      const row = cropIds === undefined
+      let row = cropIds === undefined
         ? created
         : { ...created, crops: await this.deps.repo.replaceArticleCrops(tx, created.id, cropIds) };
+      if (imageSet !== undefined) {
+        row = { ...row, images: await this.deps.repo.replaceArticleImages(tx, created.id, imageSet) };
+      }
       await writeAuditLog(tx, {
         actorId: scope.userId,
         actorRole: scope.roleCode,
         actionCode: 'learning.article.create',
         entityType: 'learning_article',
         entityId: row.id,
-        after: row,
+        after: articleAuditView(row),
       });
-      return mapArticle(row);
+      return this.toArticle(row);
     });
   }
 
@@ -365,25 +517,32 @@ export class LearningHubService {
         throw new AppError('NOT_FOUND', { detail: 'Learning article not found' });
       }
       const cropIds = await this.resolveCropIds(tx, patch.cropIds);
+      const imageSet = await this.resolveArticleImages(tx, scope, before.images, patch);
       const updated = await this.deps.repo.updateArticle(tx, id, patch);
       if (!updated) {
         throw new AppError('NOT_FOUND', { detail: 'Learning article not found' });
       }
       // Omitted cropIds leaves the tags alone; `[]` clears them (BR-59r).
-      const after = cropIds === undefined
+      let after = cropIds === undefined
         ? updated
         : { ...updated, crops: await this.deps.repo.replaceArticleCrops(tx, id, cropIds) };
+      // Omitted photo fields leave the photos alone (BR-269).
+      if (imageSet !== undefined) {
+        after = { ...after, images: await this.deps.repo.replaceArticleImages(tx, id, imageSet) };
+      }
+      const beforeView = articleAuditView(before);
+      const afterView = articleAuditView(after);
       await writeAuditLog(tx, {
         actorId: scope.userId,
         actorRole: scope.roleCode,
         actionCode: 'learning.article.update',
         entityType: 'learning_article',
         entityId: after.id,
-        before,
-        after,
-        changedFields: changedFields(before as unknown as Record<string, unknown>, after as unknown as Record<string, unknown>),
+        before: beforeView,
+        after: afterView,
+        changedFields: changedFields(beforeView, afterView),
       });
-      return mapArticle(after);
+      return this.toArticle(after);
     });
   }
 
@@ -393,6 +552,8 @@ export class LearningHubService {
       if (!before) {
         throw new AppError('NOT_FOUND', { detail: 'Learning article not found' });
       }
+      // BR-269: the photo rows cascade with the article; the uploaded files are left to the
+      // upload cleanup.
       await this.deps.repo.deleteArticle(tx, id);
       await writeAuditLog(tx, {
         actorId: scope.userId,
@@ -400,7 +561,7 @@ export class LearningHubService {
         actionCode: 'learning.article.delete',
         entityType: 'learning_article',
         entityId: id,
-        before,
+        before: articleAuditView(before),
       });
     });
   }
@@ -642,7 +803,7 @@ export class LearningHubService {
       farmerId,
     });
     return {
-      items: rows.map(mapGroup),
+      items: rows.map(mapFarmerGroup),
       total,
       page: query.page,
       limit: query.limit,
@@ -797,7 +958,7 @@ export class LearningHubService {
       publishedOnly: false,
     });
     return {
-      items: rows.map(mapArticleSummary),
+      items: await Promise.all(rows.map((row) => this.toArticleSummary(row))),
       total,
       page: query.page,
       limit: query.limit,
@@ -809,7 +970,7 @@ export class LearningHubService {
     if (!row) {
       throw new AppError('NOT_FOUND', { detail: 'Learning article not found' });
     }
-    return mapArticle(row);
+    return this.toArticle(row);
   }
 
   async listAdminVideos(query: ListAdminVideosQuery) {
@@ -879,7 +1040,7 @@ export class LearningHubService {
     if (!row) {
       throw new AppError('NOT_FOUND', { detail: 'Learning group not found' });
     }
-    return mapGroup(row);
+    return mapFarmerGroup(row);
   }
 
   private mediaReadUrl(key: string): Promise<string> {
@@ -1159,12 +1320,10 @@ export class LearningHubService {
         actionCode: `learning.${singular}.submit_review`,
         entityType: `learning_${singular}`,
         entityId: id,
-        before,
-        after: updated,
-        changedFields: changedFields(before as unknown as Record<string, unknown>, updated as unknown as Record<string, unknown>),
+        ...reviewAuditViews(type, before, updated),
       });
 
-      if (type === 'articles') return mapArticle(updated as ArticleRow);
+      if (type === 'articles') return this.toArticle(updated as ArticleRow);
       if (type === 'videos') return mapVideo(updated as VideoRow);
       if (type === 'trainings') return mapAdminTraining(updated as TrainingRow);
       return mapAdminGroup(updated as GroupRow);
@@ -1200,12 +1359,10 @@ export class LearningHubService {
         actionCode: `learning.${singular}.review`,
         entityType: `learning_${singular}`,
         entityId: id,
-        before,
-        after: updated,
-        changedFields: changedFields(before as unknown as Record<string, unknown>, updated as unknown as Record<string, unknown>),
+        ...reviewAuditViews(type, before, updated),
       });
 
-      if (type === 'articles') return mapArticle(updated as ArticleRow);
+      if (type === 'articles') return this.toArticle(updated as ArticleRow);
       if (type === 'videos') return mapVideo(updated as VideoRow);
       if (type === 'trainings') return mapAdminTraining(updated as TrainingRow);
       return mapAdminGroup(updated as GroupRow);

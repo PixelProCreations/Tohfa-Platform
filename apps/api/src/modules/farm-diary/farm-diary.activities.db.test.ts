@@ -144,11 +144,11 @@ describeIfDatabase('BR-258: diary activities with optional crop links (PostgreSQ
       const lastSort = await count(tx, `SELECT COALESCE(max(sort_order), 0)::int AS n FROM diary_sub_activities WHERE category_key = 'land_prep'`);
 
       const byName = await admin.createActivities(adminScope(), {
-        category: { name: '  land   PREPARATION ' },
+        category: { name: '  land   PREP ' },
         activities: [{ name: 'Br258 Stone Picking' }],
         cropIds: [],
       });
-      expect(byName.category).toMatchObject({ key: 'land_prep', name: 'Land Preparation', created: false });
+      expect(byName.category).toMatchObject({ key: 'land_prep', name: 'Land Prep', created: false });
       expect(byName.activities[0]).toMatchObject({ key: 'land_prep.br258_stone_picking', sortOrder: lastSort + 1 });
 
       const byKey = await admin.createActivities(adminScope(), {
@@ -189,7 +189,7 @@ describeIfDatabase('BR-258: diary activities with optional crop links (PostgreSQ
 
       const cases = [
         { category: { key: 'land_prep', name: 'x' }, activities: [{ name: 'Br258 New One' }, { name: 'BR258 ODD KEY' }] }, // existing key land_prep.br258_odd_key
-        { category: { name: 'Land Preparation' }, activities: [{ name: ' br258   hand WEEDING ' }] }, // existing name, different key
+        { category: { name: 'Land Prep' }, activities: [{ name: ' br258   hand WEEDING ' }] }, // existing name, different key
         { category: { name }, activities: [{ name: 'Weeding' }, { name: 'WEEDING' }] }, // repeat in request, new category
       ];
       for (const body of cases) {
@@ -475,7 +475,8 @@ describeIfDatabase('BR-258: diary activities with optional crop links (PostgreSQ
       expect(Object.keys(taxonomy)).toEqual(['categories']);
       expect(taxonomy.categories.length).toBeGreaterThan(0);
       for (const category of taxonomy.categories) {
-        expect(Object.keys(category).sort()).toEqual(['iconKey', 'isActive', 'key', 'name', 'nameTa', 'sortOrder', 'subActivities']);
+        // BR-271 adds appliesTo to every category.
+        expect(Object.keys(category).sort()).toEqual(['appliesTo', 'iconKey', 'isActive', 'key', 'name', 'nameTa', 'sortOrder', 'subActivities']);
         for (const sub of category.subActivities) {
           expect(Object.keys(sub).sort()).toEqual(['categoryKey', 'cropIds', 'isActive', 'key', 'name', 'nameTa', 'sortOrder']);
         }

@@ -13,14 +13,18 @@
  *
  * Schema: db/migrations/0021_farm_diary.sql plus 0022_farm_diary_workforce.sql
  * (diary_entry_workers; diary_entries.labor_count dropped; is_active on both
- * taxonomy tables).
+ * taxonomy tables) and 0234_diary_farm_scope.sql (BR-271: categories carry
+ * applies_to CROP|FARM; plot_id / farm_crop_id are nullable — a FARM entry has
+ * no crop and maybe no plot, so every read of them must be null-safe).
  */
 import type { Executor } from '../../db/pool.js';
 import type { ScopedWhere } from '../../rbac/requirePermission.js';
+import { DEFAULT_VOICE_NOTE_MAX_SECONDS } from '../../storage/audioProbe.js';
 import type {
   AdminDiaryCategoriesSummaryResponse,
   CreateDiaryCategoryBody,
   CreateDiarySubActivityBody,
+  DiaryAppliesTo,
   DiaryCalendarResponse,
   DiaryCategoryResponse,
   DiaryEntryResponse,
@@ -31,11 +35,19 @@ import type {
   WorkerPaymentStatus,
 } from './farm-diary.schema.js';
 
+/** Internal diary entry record including storage key & upload FK (never serialized directly over HTTP). */
+export interface DiaryEntryRecord extends Omit<DiaryEntryResponse, 'voiceNoteUrl'> {
+  voiceNoteUploadId: string | null;
+  voiceNoteKey: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Domain inputs (already validated by the service)
 // ---------------------------------------------------------------------------
 
 export interface WorkerRowInput {
+  /** BR-273: a registered worker the service has already checked, or null for a typed worker. */
+  workerId: string | null;
   name: string;
   role: string | null;
   hoursWorked: number;
@@ -45,8 +57,10 @@ export interface WorkerRowInput {
 
 export interface CreateEntryData {
   farmerId: string;
-  plotId: string;
-  farmCropId: string;
+  /** BR-271: null only for a FARM entry logged without a location. */
+  plotId: string | null;
+  /** BR-271: null = a FARM entry. */
+  farmCropId: string | null;
   categoryKey: string;
   subActivityKey: string;
   activityFields: Record<string, unknown>;
@@ -54,6 +68,9 @@ export interface CreateEntryData {
   notes: string | null;
   /** YYYY-MM-DD; null lets the column default (current_date) apply. */
   activityOn: string | null;
+  /** HH:MM 24-hour local wall-clock time; null when omitted (BR-268). */
+  activityTime?: string | null | undefined;
+  voiceNoteUploadId: string | null;
   voiceNoteKey: string | null;
   voiceNoteDurationS: number | null;
   createdByAdminId?: string | null | undefined;
@@ -67,6 +84,8 @@ export interface UpdateEntryPatch {
   minutes?: number | undefined;
   notes?: string | null | undefined;
   activityOn?: string | undefined;
+  activityTime?: string | null | undefined;
+  voiceNoteUploadId?: string | null | undefined;
   voiceNoteKey?: string | null | undefined;
   voiceNoteDurationS?: number | null | undefined;
 }
@@ -78,6 +97,10 @@ export interface ListEntriesArgs {
   monthStart?: string | undefined;
   plotId?: string | undefined;
   categoryKey?: string | undefined;
+  /** BR-271: one crop's entries; a FARM entry (no crop) never matches. */
+  farmCropId?: string | undefined;
+  /** BR-271: CROP = entries with a crop, FARM = entries without one. */
+  appliesTo?: DiaryAppliesTo | undefined;
   addedOnBehalf?: boolean | undefined;
   cursor?: EntryCursor | undefined;
   limit: number;
@@ -113,6 +136,7 @@ export interface UpdateCategoryPatch {
   iconKey?: string | null | undefined;
   sortOrder?: number | undefined;
   isActive?: boolean | undefined;
+  appliesTo?: DiaryAppliesTo | undefined;
 }
 
 export interface UpdateSubActivityPatch {
@@ -145,17 +169,23 @@ export interface FarmDiaryRepo {
   listAllTaxonomy(db: Executor): Promise<TaxonomyRows>;
 
   /**
-   * BR-42a / BR-45b: true only when the sub-activity exists, belongs to the
-   * category, and BOTH rows are is_active. Reads the live table every time —
-   * the taxonomy is admin-managed, not a fixed seed.
+   * BR-42a / BR-45b / BR-271: the category's `applies_to` (CROP | FARM) when the sub-activity
+   * exists, belongs to the category, and BOTH rows are is_active; null otherwise. Reads the live
+   * tables every time — the taxonomy is admin-managed, not a fixed seed.
    */
-  isActiveSubActivityOfCategory(db: Executor, categoryKey: string, subActivityKey: string): Promise<boolean>;
+  findActiveSubActivityScope(db: Executor, categoryKey: string, subActivityKey: string): Promise<DiaryAppliesTo | null>;
 
   /**
    * Ownership is derived server-side — plots -> farms.farmer_id — never from a
    * client-supplied farmer id (BR-40).
    */
   isPlotOwnedByFarmer(db: Executor, plotId: string, farmerId: string): Promise<boolean>;
+  /**
+   * BR-273: the subset of `workerIds` that are live (not soft-deleted) registered workers on a
+   * live farm of `farmerId`. Anything else (another farmer's worker, a removed one, an id that
+   * does not exist) is simply absent from the result, so the caller cannot tell them apart.
+   */
+  findLinkableWorkerIds(db: Executor, farmerId: string, workerIds: readonly string[]): Promise<string[]>;
 
   /**
    * BR-42b: id of a farm_crops row in status GROWING on this plot. With
@@ -172,8 +202,14 @@ export interface FarmDiaryRepo {
    */
   replaceWorkers(db: Executor, entryId: string, workers: WorkerRowInput[]): Promise<void>;
 
-  /** Full entry (workers, photos, labour cost) owned by farmerId and not soft-deleted; else null. */
-  findEntry(db: Executor, farmerId: string, entryId: string): Promise<DiaryEntryResponse | null>;
+  /** Full entry record (including internal voice key/upload id) owned by farmerId and not soft-deleted; else null. */
+  findEntry(db: Executor, farmerId: string, entryId: string): Promise<DiaryEntryRecord | null>;
+
+  /** BR-272: configured max seconds from system_config (`diary.voice_note_max_seconds`, fallback 60). */
+  getVoiceNoteMaxSeconds(db: Executor): Promise<number>;
+
+  /** BR-272: true if `uploadId` is already attached to a diary entry (optionally excluding `excludeEntryId`). */
+  isVoiceNoteUploadAttached(db: Executor, uploadId: string, excludeEntryId?: string): Promise<boolean>;
 
   listEntries(db: Executor, args: ListEntriesArgs): Promise<ListEntriesResult>;
 
@@ -244,6 +280,7 @@ interface CategoryRow {
   icon_key: string | null;
   sort_order: number;
   is_active: boolean;
+  applies_to: DiaryAppliesTo;
 }
 
 interface SubActivityRow {
@@ -257,16 +294,20 @@ interface SubActivityRow {
 
 interface EntryRow {
   id: string;
-  plot_id: string;
-  farm_crop_id: string;
+  plot_id: string | null;
+  plot_name: string | null;
+  farm_crop_id: string | null;
+  crop_name: string | null;
   category_key: string;
   sub_activity_key: string;
   activity_fields: Record<string, unknown>;
   minutes: number;
   notes: string | null;
   activity_on: string;
+  activity_time: string | null;
   logged_at: Date;
   logged_at_cursor: string;
+  voice_note_upload_id: string | null;
   voice_note_key: string | null;
   voice_note_duration_s: number | null;
   created_at: Date;
@@ -280,6 +321,7 @@ interface EntryRow {
 
 interface WorkerRow {
   id: string;
+  worker_id: string | null;
   name: string;
   role: string | null;
   hours_worked: string;
@@ -303,6 +345,7 @@ function toCategory(row: CategoryRow): DiaryCategoryResponse {
     iconKey: row.icon_key,
     sortOrder: row.sort_order,
     isActive: row.is_active,
+    appliesTo: row.applies_to,
   };
 }
 
@@ -320,6 +363,7 @@ function toSubActivity(row: SubActivityRow): DiarySubActivityResponse {
 function toWorker(row: WorkerRow): DiaryWorkerResponse {
   return {
     id: row.id,
+    workerId: row.worker_id,
     name: row.name,
     role: row.role,
     // NUMERIC arrives as a string; hours are a quantity, not money, so a JS
@@ -344,12 +388,18 @@ function toSummary(row: EntryRow): DiaryEntrySummaryResponse {
   return {
     id: row.id,
     plotId: row.plot_id,
+    plotName: row.plot_name,
     farmCropId: row.farm_crop_id,
+    cropName: row.crop_name,
+    // BR-271: the entry's own kind (no crop = FARM), never its category's current applies_to —
+    // an admin may re-scope a category, and entries filed before keep what they are.
+    appliesTo: row.farm_crop_id === null ? 'FARM' : 'CROP',
     categoryKey: row.category_key,
     subActivityKey: row.sub_activity_key,
     minutes: row.minutes,
     notes: row.notes,
     activityOn: row.activity_on,
+    activityTime: row.activity_time,
     loggedAt: row.logged_at.toISOString(),
     totalLabourCostPaise: Number(row.total_labour_cost_paise),
     createdAt: row.created_at.toISOString(),
@@ -357,6 +407,7 @@ function toSummary(row: EntryRow): DiaryEntrySummaryResponse {
     createdByAdminId: row.created_by_admin_id,
     createdByAdminName: row.created_by_admin_name,
     addedOnBehalf: row.created_by_admin_id !== null,
+    voiceNoteDurationS: row.voice_note_upload_id !== null ? row.voice_note_duration_s : null,
     workerCount: Number(row.worker_count),
     photoCount: Number(row.photo_count),
   };
@@ -370,10 +421,16 @@ function toSummary(row: EntryRow): DiaryEntrySummaryResponse {
  */
 const ENTRY_SELECT = `
   SELECT e.id, e.plot_id, e.farm_crop_id, e.category_key, e.sub_activity_key,
+         -- BR-271: names by scalar subquery so a NULL plot / crop (FARM entry) yields NULL, never
+         -- drops the row. No deleted_at filter: a historic entry keeps naming its plot and crop.
+         (SELECT pl.name FROM plots pl WHERE pl.id = e.plot_id) AS plot_name,
+         (SELECT cm.name FROM farm_crops fc JOIN crop_master cm ON cm.id = fc.crop_id
+           WHERE fc.id = e.farm_crop_id) AS crop_name,
          e.activity_fields, e.minutes, e.notes, e.activity_on::text AS activity_on,
+         to_char(e.activity_time, 'HH24:MI') AS activity_time,
          e.logged_at,
          to_char(e.logged_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS logged_at_cursor,
-         e.voice_note_key, e.voice_note_duration_s, e.created_at, e.updated_at,
+         e.voice_note_upload_id, e.voice_note_key, e.voice_note_duration_s, e.created_at, e.updated_at,
          e.created_by_admin_id,
          (SELECT u.full_name FROM users u WHERE u.id = e.created_by_admin_id) AS created_by_admin_name,
          COALESCE((SELECT ROUND(SUM(w.hours_worked * w.wage_rate_paise))::bigint
@@ -384,7 +441,7 @@ const ENTRY_SELECT = `
     FROM diary_entries e
 `;
 
-const CATEGORY_COLUMNS = 'key, name, name_ta, icon_key, sort_order, is_active';
+const CATEGORY_COLUMNS = 'key, name, name_ta, icon_key, sort_order, is_active, applies_to';
 const SUB_ACTIVITY_COLUMNS = 'key, category_key, name, name_ta, sort_order, is_active';
 
 /**
@@ -413,6 +470,8 @@ const ENTRY_PATCH_COLUMNS: Record<string, { column: string; cast?: string }> = {
   minutes: { column: 'minutes' },
   notes: { column: 'notes' },
   activityOn: { column: 'activity_on', cast: '::date' },
+  activityTime: { column: 'activity_time', cast: '::time' },
+  voiceNoteUploadId: { column: 'voice_note_upload_id' },
   voiceNoteKey: { column: 'voice_note_key' },
   voiceNoteDurationS: { column: 'voice_note_duration_s' },
 };
@@ -423,6 +482,7 @@ const CATEGORY_PATCH_COLUMNS: Record<string, { column: string; cast?: string }> 
   iconKey: { column: 'icon_key' },
   sortOrder: { column: 'sort_order' },
   isActive: { column: 'is_active' },
+  appliesTo: { column: 'applies_to' },
 };
 
 const SUB_ACTIVITY_PATCH_COLUMNS: Record<string, { column: string; cast?: string }> = {
@@ -474,9 +534,9 @@ export const farmDiaryRepo: FarmDiaryRepo = {
     };
   },
 
-  async isActiveSubActivityOfCategory(db, categoryKey, subActivityKey) {
-    const result = await db.query<{ ok: boolean }>(
-      `SELECT true AS ok
+  async findActiveSubActivityScope(db, categoryKey, subActivityKey) {
+    const result = await db.query<{ applies_to: DiaryAppliesTo }>(
+      `SELECT c.applies_to
          FROM diary_sub_activities s
          JOIN diary_activity_categories c ON c.key = s.category_key
         WHERE s.key = $2 AND s.category_key = $1
@@ -484,7 +544,25 @@ export const farmDiaryRepo: FarmDiaryRepo = {
         LIMIT 1`,
       [categoryKey, subActivityKey],
     );
-    return result.rows.length > 0;
+    return result.rows[0]?.applies_to ?? null;
+  },
+
+  async findLinkableWorkerIds(db, farmerId, workerIds) {
+    if (workerIds.length === 0) return [];
+    // Same ownership path the workforce module uses (workers.farm_id -> farms.farmer_id,
+    // workforce.repo#findOwnedFarmId + findWorker): any of the farmer's farms, since a farmer is
+    // one operation that may hold several farms rows.
+    const result = await db.query<{ id: string }>(
+      `SELECT w.id
+         FROM workers w
+         JOIN farms f ON f.id = w.farm_id
+        WHERE w.id = ANY($1::uuid[])
+          AND f.farmer_id = $2
+          AND w.deleted_at IS NULL
+          AND f.deleted_at IS NULL`,
+      [[...workerIds], farmerId],
+    );
+    return result.rows.map((r) => r.id);
   },
 
   async isPlotOwnedByFarmer(db, plotId, farmerId) {
@@ -519,13 +597,38 @@ export const farmDiaryRepo: FarmDiaryRepo = {
     return result.rows[0]?.id ?? null;
   },
 
+  async getVoiceNoteMaxSeconds(db) {
+    const res = await db.query<{ value: unknown }>(
+      `SELECT value FROM system_config WHERE key = 'diary.voice_note_max_seconds' LIMIT 1`,
+    );
+    const val = res.rows[0]?.value;
+    const parsed =
+      typeof val === 'number' ? val : typeof val === 'string' && val.trim() !== '' ? Number(val) : NaN;
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_VOICE_NOTE_MAX_SECONDS;
+  },
+
+  async isVoiceNoteUploadAttached(db, uploadId, excludeEntryId) {
+    const params: unknown[] = [uploadId];
+    let excludeSql = '';
+    if (excludeEntryId !== undefined) {
+      params.push(excludeEntryId);
+      excludeSql = `AND id <> $2`;
+    }
+    const res = await db.query(
+      `SELECT 1 FROM diary_entries WHERE voice_note_upload_id = $1 ${excludeSql} LIMIT 1`,
+      params,
+    );
+    return (res.rowCount ?? 0) > 0;
+  },
+
   async createEntry(db, data) {
     const result = await db.query<{ id: string }>(
       `INSERT INTO diary_entries (
          farmer_id, plot_id, farm_crop_id, category_key, sub_activity_key,
-         activity_fields, minutes, notes, activity_on, voice_note_key, voice_note_duration_s, created_by_admin_id
+         activity_fields, minutes, notes, activity_on, activity_time,
+         voice_note_upload_id, voice_note_key, voice_note_duration_s, created_by_admin_id
        )
-       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, COALESCE($9::date, current_date), $10, $11, $12)
+       VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, COALESCE($9::date, current_date), $10::time, $11, $12, $13, $14)
        RETURNING id`,
       [
         data.farmerId,
@@ -537,6 +640,8 @@ export const farmDiaryRepo: FarmDiaryRepo = {
         data.minutes,
         data.notes,
         data.activityOn,
+        data.activityTime ?? null,
+        data.voiceNoteUploadId,
         data.voiceNoteKey,
         data.voiceNoteDurationS,
         data.createdByAdminId ?? null,
@@ -549,9 +654,9 @@ export const farmDiaryRepo: FarmDiaryRepo = {
     await db.query(`DELETE FROM diary_entry_workers WHERE diary_entry_id = $1`, [entryId]);
     for (const worker of workers) {
       await db.query(
-        `INSERT INTO diary_entry_workers (diary_entry_id, name, role, hours_worked, wage_rate_paise, payment_status)
-         VALUES ($1, $2, $3, $4, $5, $6)`,
-        [entryId, worker.name, worker.role, worker.hoursWorked, worker.wageRatePaise, worker.paymentStatus],
+        `INSERT INTO diary_entry_workers (diary_entry_id, worker_id, name, role, hours_worked, wage_rate_paise, payment_status)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [entryId, worker.workerId, worker.name, worker.role, worker.hoursWorked, worker.wageRatePaise, worker.paymentStatus],
       );
     }
   },
@@ -567,7 +672,7 @@ export const farmDiaryRepo: FarmDiaryRepo = {
     if (row === undefined) return null;
 
     const workers = await db.query<WorkerRow>(
-      `SELECT id, name, role, hours_worked::text AS hours_worked, wage_rate_paise, payment_status
+      `SELECT id, worker_id, name, role, hours_worked::text AS hours_worked, wage_rate_paise, payment_status
          FROM diary_entry_workers
         WHERE diary_entry_id = $1
         ORDER BY created_at, id`,
@@ -585,12 +690,16 @@ export const farmDiaryRepo: FarmDiaryRepo = {
     return {
       id: summary.id,
       plotId: summary.plotId,
+      plotName: summary.plotName,
       farmCropId: summary.farmCropId,
+      cropName: summary.cropName,
+      appliesTo: summary.appliesTo,
       categoryKey: summary.categoryKey,
       subActivityKey: summary.subActivityKey,
       minutes: summary.minutes,
       notes: summary.notes,
       activityOn: summary.activityOn,
+      activityTime: summary.activityTime,
       loggedAt: summary.loggedAt,
       totalLabourCostPaise: summary.totalLabourCostPaise,
       createdAt: summary.createdAt,
@@ -599,8 +708,10 @@ export const farmDiaryRepo: FarmDiaryRepo = {
       createdByAdminName: summary.createdByAdminName,
       addedOnBehalf: summary.addedOnBehalf,
       activityFields: row.activity_fields,
-      voiceNoteKey: row.voice_note_key,
-      voiceNoteDurationS: row.voice_note_duration_s,
+      // V8: legacy rows that only have a raw key without voice_note_upload_id are treated as no note.
+      voiceNoteUploadId: row.voice_note_upload_id,
+      voiceNoteKey: row.voice_note_upload_id !== null ? row.voice_note_key : null,
+      voiceNoteDurationS: row.voice_note_upload_id !== null ? row.voice_note_duration_s : null,
       workers: workers.rows.map(toWorker),
       photos: photos.rows.map(toPhoto),
     };
@@ -628,6 +739,14 @@ export const farmDiaryRepo: FarmDiaryRepo = {
     if (args.categoryKey !== undefined) {
       params.push(args.categoryKey);
       conditions.push(`e.category_key = $${params.length}`);
+    }
+    if (args.farmCropId !== undefined) {
+      // BR-271: equality never matches a NULL crop, so a per-crop list never shows a FARM entry.
+      params.push(args.farmCropId);
+      conditions.push(`e.farm_crop_id = $${params.length}`);
+    }
+    if (args.appliesTo !== undefined) {
+      conditions.push(args.appliesTo === 'FARM' ? 'e.farm_crop_id IS NULL' : 'e.farm_crop_id IS NOT NULL');
     }
     if (args.addedOnBehalf !== undefined) {
       conditions.push(args.addedOnBehalf ? 'e.created_by_admin_id IS NOT NULL' : 'e.created_by_admin_id IS NULL');
@@ -736,10 +855,10 @@ export const farmDiaryRepo: FarmDiaryRepo = {
 
   async createCategory(db, data) {
     const result = await db.query<CategoryRow>(
-      `INSERT INTO diary_activity_categories (key, name, name_ta, icon_key, sort_order)
-       VALUES ($1, $2, $3, $4, $5)
+      `INSERT INTO diary_activity_categories (key, name, name_ta, icon_key, sort_order, applies_to)
+       VALUES ($1, $2, $3, $4, $5, COALESCE($6::text, 'CROP'))
        RETURNING ${CATEGORY_COLUMNS}`,
-      [data.key, data.name, data.nameTa ?? null, data.iconKey ?? null, data.sortOrder],
+      [data.key, data.name, data.nameTa ?? null, data.iconKey ?? null, data.sortOrder, data.appliesTo ?? null],
     );
     return toCategory(result.rows[0]!);
   },
@@ -787,11 +906,11 @@ export const farmDiaryRepo: FarmDiaryRepo = {
 
   async listCategoriesWithCounts(db) {
     const itemsResult = await db.query<CategoryRow & { subActivityCount: number }>(
-      `SELECT c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active,
+      `SELECT c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active, c.applies_to,
               COUNT(s.key)::int AS "subActivityCount"
          FROM diary_activity_categories c
          LEFT JOIN diary_sub_activities s ON s.category_key = c.key
-        GROUP BY c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active
+        GROUP BY c.key, c.name, c.name_ta, c.icon_key, c.sort_order, c.is_active, c.applies_to
         ORDER BY c.sort_order ASC, c.key ASC`,
     );
 
@@ -823,6 +942,7 @@ export const farmDiaryRepo: FarmDiaryRepo = {
       iconKey: r.icon_key,
       sortOrder: Number(r.sort_order),
       isActive: Boolean(r.is_active),
+      appliesTo: r.applies_to,
       subActivityCount: Number(r.subActivityCount),
     }));
 

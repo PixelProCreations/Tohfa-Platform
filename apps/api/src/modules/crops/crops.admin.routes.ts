@@ -36,6 +36,8 @@ export const adminCropMasterRouter: Router = Router();
 export const adminFarmerCropsRouter: Router = Router();
 /** BR-264: mounted at /v1/admin/crop-growth-patterns (read-only reference data for the crop form). */
 export const adminCropGrowthPatternsRouter: Router = Router();
+/** BR-266: mounted at /v1/admin/crop-attribute-options (read-only option lists for the crop form). */
+export const adminCropAttributeOptionsRouter: Router = Router();
 
 const MANAGE = 'admin.crop_taxonomy.manage';
 
@@ -86,6 +88,20 @@ adminCropGrowthPatternsRouter.get(
   asyncHandler(async (req, res) => {
     const scope = requireScope(req.scope);
     res.json(await cropTaxonomyAdminService.listGrowthPatterns(scope));
+  }),
+);
+
+// GET /v1/admin/crop-attribute-options — BR-266: the crop form's botanical name / family /
+// classification / variety options (seeded values UNION values saved on crops). Same permission as
+// the crop form that uses them; no new code in docs/rbac.json. Read-only, no audit. A value typed
+// with "+ Add" is saved on the crop itself, so there is deliberately no write endpoint here.
+adminCropAttributeOptionsRouter.get(
+  '/',
+  requireAuth,
+  requirePermission(MANAGE),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    res.json(await cropTaxonomyAdminService.listAttributeOptions(scope));
   }),
 );
 

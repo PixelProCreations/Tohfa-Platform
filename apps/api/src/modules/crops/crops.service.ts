@@ -39,9 +39,11 @@ import {
 import {
   cropsRepo,
   type CropsRepo,
+  type CropAttributeOptionRow,
   type CropMasterAdminBase,
   type CropMasterRecord,
   type FarmCropCursor,
+  type FarmCropRecord,
   type OwnTemplateRow,
   type TemplateStageRow,
   type UpdateCropMasterPatch,
@@ -52,7 +54,8 @@ import {
   isLegacyGrowthStages,
   type AdminCropMasterResponse,
   type CreateCropMasterBody,
-  type CropMasterResponse,
+  type CropAttributeKind,
+  type CropAttributeOptionsResponse,
   type CreateFarmCropBody,
   type FarmCropResponse,
   type FarmCropStatus,
@@ -62,10 +65,12 @@ import {
   type LegacyGrowthStageInput,
   type ListAdminCropMasterResponse,
   type ListCropGrowthPatternsResponse,
-  type ListCropMasterResponse,
+  type FarmerCropMasterResponse,
+  type ListFarmerCropMasterResponse,
   type ListFarmCropsQuery,
   type ListFarmCropsResponse,
   type PlotRotationHistoryResponse,
+  type SupportedGrade,
   type UpdateCropMasterBody,
   type UpdateFarmCropBody,
 } from './crops.schema.js';
@@ -91,14 +96,75 @@ function signerFor(storage: CropsServiceDeps['storage'] | undefined): CropImageS
 
 /**
  * BR-263: a repo record -> its response shape. `imageKey` is dropped and `imageUrl` (signed) is
- * added, so the storage key can never reach a response by a spread.
+ * added, so the storage key can never reach a response by a spread. BR-265: `supportedGrades` is
+ * always answered (`[]` when the record has none).
  */
 async function withImageUrl<T extends CropMasterRecord>(
   record: T,
   sign: CropImageSigner,
-): Promise<Omit<T, 'imageKey'> & { imageUrl: string | null }> {
-  const { imageKey, ...rest } = record;
-  return { ...rest, imageUrl: await sign(imageKey) };
+): Promise<Omit<T, 'imageKey' | 'supportedGrades'> & { imageUrl: string | null; supportedGrades: SupportedGrade[] }> {
+  const { imageKey, supportedGrades, ...rest } = record;
+  return { ...rest, supportedGrades: supportedGrades ?? [], imageUrl: await sign(imageKey) };
+}
+
+/**
+ * BR-263: the ONE farm crop record -> response mapper. `cropImageKey` is dropped and
+ * `cropImageUrl` (signed by the same signer as crop master `imageUrl`) is added, so the storage
+ * key can never reach a response by a spread. Every farm crop response (farmer list / detail /
+ * create / update, admin on-behalf list / create / update) goes through here.
+ */
+async function toFarmCropResponse(record: FarmCropRecord, sign: CropImageSigner): Promise<FarmCropResponse> {
+  const { cropImageKey, categorySlug, categoryName, ...rest } = record;
+  // BR-263 item 10: always answered, null when the record carries no category.
+  return { ...rest, cropImageUrl: await sign(cropImageKey), categorySlug: categorySlug ?? null, categoryName: categoryName ?? null };
+}
+
+/**
+ * What an admin on-behalf crop write audits: the record without its image key. Neither the key
+ * (internal) nor the signed URL (a short-lived credential that differs on every read, so it would
+ * always show up as "changed") belongs in the audit trail; the picture is the crop type's, not
+ * something this write changed.
+ */
+function farmCropAuditView(record: FarmCropRecord): Omit<FarmCropRecord, 'cropImageKey' | 'categorySlug' | 'categoryName'> {
+  // BR-263 item 10: the crop type's category is reference data this write never changes either, so
+  // the audit before/after shape stays what it was.
+  const { cropImageKey: _cropImageKey, categorySlug: _categorySlug, categoryName: _categoryName, ...rest } = record;
+  return rest;
+}
+
+/** BR-266: which response list each `crop_attribute_options.kind` fills. */
+const ATTRIBUTE_LIST_OF: Record<CropAttributeKind, keyof CropAttributeOptionsResponse> = {
+  BOTANICAL_NAME: 'botanicalNames',
+  FAMILY: 'families',
+  CLASSIFICATION: 'classifications',
+  VARIETY: 'varieties',
+};
+
+/**
+ * BR-266: merge the option rows into the four lists. Per kind, values equal ignoring case appear
+ * once: a seed row's casing wins over any crop row's, otherwise the first one seen (the repo
+ * returns crop rows oldest crop first). Values are trimmed; a blank one is dropped. Each list is
+ * sorted ignoring case (plain code-point order of the lower-cased text, so it is deterministic and
+ * locale-independent).
+ */
+export function mergeCropAttributeOptions(rows: ReadonlyArray<CropAttributeOptionRow>): CropAttributeOptionsResponse {
+  const byKind = new Map<CropAttributeKind, Map<string, { value: string; fromSeed: boolean }>>();
+  for (const row of rows) {
+    const value = row.value.trim();
+    if (value === '') continue;
+    const seen = byKind.get(row.kind) ?? new Map<string, { value: string; fromSeed: boolean }>();
+    byKind.set(row.kind, seen);
+    const key = value.toLowerCase();
+    const existing = seen.get(key);
+    if (existing === undefined || (row.fromSeed && !existing.fromSeed)) seen.set(key, { value, fromSeed: row.fromSeed });
+  }
+  const out: CropAttributeOptionsResponse = { botanicalNames: [], families: [], classifications: [], varieties: [] };
+  for (const [kind, seen] of byKind) {
+    out[ATTRIBUTE_LIST_OF[kind]] = [...seen.entries()]
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+      .map(([, v]) => v.value);
+  }
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -171,7 +237,7 @@ function decodeCursor(raw: string): FarmCropCursor {
 // ---------------------------------------------------------------------------
 
 export interface CropsService {
-  listCropMaster(scope: ResolvedScope): Promise<ListCropMasterResponse>;
+  listCropMaster(scope: ResolvedScope): Promise<ListFarmerCropMasterResponse>;
   createFarmCrop(scope: ResolvedScope, plotId: string, body: CreateFarmCropBody): Promise<FarmCropResponse>;
   listFarmCrops(scope: ResolvedScope, plotId: string, query: ListFarmCropsQuery): Promise<ListFarmCropsResponse>;
   getFarmCrop(scope: ResolvedScope, farmCropId: string): Promise<FarmCropResponse>;
@@ -186,7 +252,7 @@ async function createFarmCropForFarmer(
   plotId: string,
   body: CreateFarmCropBody,
   createdByAdminId: string | null = null,
-): Promise<FarmCropResponse> {
+): Promise<FarmCropRecord> {
   const owned = await repo.isPlotOwnedByFarmer(tx, plotId, farmerId);
   if (!owned) throw plotNotFound(plotId);
 
@@ -207,6 +273,7 @@ async function listFarmCropsForFarmer(
   farmerId: string,
   plotId: string,
   query: ListFarmCropsQuery,
+  sign: CropImageSigner,
 ): Promise<ListFarmCropsResponse> {
   const owned = await repo.isPlotOwnedByFarmer(db, plotId, farmerId);
   if (!owned) return { items: [], page: { nextCursor: null, hasMore: false } };
@@ -220,7 +287,7 @@ async function listFarmCropsForFarmer(
     limit: query.limit,
   });
   return {
-    items,
+    items: await Promise.all(items.map((item) => toFarmCropResponse(item, sign))),
     page: { nextCursor: next === null ? null : encodeCursor(next), hasMore: next !== null },
   };
 }
@@ -242,7 +309,7 @@ export async function updateFarmCropForFarmer(
   farmCropId: string,
   body: UpdateFarmCropBody,
   expectedStatus?: FarmCropStatus,
-): Promise<{ before: FarmCropResponse; after: FarmCropResponse }> {
+): Promise<{ before: FarmCropRecord; after: FarmCropRecord }> {
   const before = await repo.findFarmCrop(tx, farmerId, farmCropId);
   if (before === null) throw farmCropNotFound(farmCropId);
   if (expectedStatus !== undefined && before.status !== expectedStatus) throw cropStatusChanged(farmCropId);
@@ -287,33 +354,42 @@ export function createCropsService(deps: Partial<CropsServiceDeps> = {}): CropsS
     async listCropMaster(scope) {
       ownFarmerId(scope);
       const rows = await repo.listCropMaster(db, true);
-      // A farmer picking a crop type has no need of which admin created it.
-      const items: CropMasterResponse[] = await Promise.all(
-        rows.map(({ createdByName: _createdByName, ...rest }) => withImageUrl(rest, sign)),
+      // A farmer picking a crop type has no need of which admin created it. BR-263 item 10: the
+      // category is always answered (null when the row carries none). BR-290 item 1: isPerennial
+      // is always a boolean (false when the row does not know), never absent.
+      const items: FarmerCropMasterResponse[] = await Promise.all(
+        rows.map(async ({ createdByName: _createdByName, categorySlug, categoryName, isPerennial, ...rest }) => ({
+          ...(await withImageUrl(rest, sign)),
+          categorySlug: categorySlug ?? null,
+          categoryName: categoryName ?? null,
+          isPerennial: isPerennial === true,
+        })),
       );
       return { items };
     },
 
     async createFarmCrop(scope, plotId, body) {
       const farmerId = ownFarmerId(scope);
-      return runTx((tx) => createFarmCropForFarmer(repo, tx, farmerId, plotId, body, null));
+      const created = await runTx((tx) => createFarmCropForFarmer(repo, tx, farmerId, plotId, body, null));
+      return toFarmCropResponse(created, sign);
     },
 
     async listFarmCrops(scope, plotId, query) {
       const farmerId = ownFarmerId(scope);
-      return listFarmCropsForFarmer(repo, db, farmerId, plotId, query);
+      return listFarmCropsForFarmer(repo, db, farmerId, plotId, query, sign);
     },
 
     async getFarmCrop(scope, farmCropId) {
       const farmerId = ownFarmerId(scope);
       const crop = await repo.findFarmCrop(db, farmerId, farmCropId);
       if (crop === null) throw farmCropNotFound(farmCropId);
-      return crop;
+      return toFarmCropResponse(crop, sign);
     },
 
     async updateFarmCrop(scope, farmCropId, body) {
       const farmerId = ownFarmerId(scope);
-      return runTx(async (tx) => (await updateFarmCropForFarmer(repo, tx, farmerId, farmCropId, body)).after);
+      const { after } = await runTx((tx) => updateFarmCropForFarmer(repo, tx, farmerId, farmCropId, body));
+      return toFarmCropResponse(after, sign);
     },
 
     async getPlotRotationHistory(scope, plotId) {
@@ -433,13 +509,19 @@ export function templateRowsToGrowthStages(rows: ReadonlyArray<OwnTemplateRow>):
  * The admin record WITH its growth stages but still holding `imageKey`, not a URL: this is what
  * the audit trail stores (a signed URL is a short-lived credential and must never be logged).
  */
-type AdminCropMasterRecord = CropMasterAdminBase & { growthPatternKey: string | null; growthStages: GrowthStageResponse[] };
+type AdminCropMasterRecord = CropMasterAdminBase & {
+  growthPatternKey: string | null;
+  supportedGrades: SupportedGrade[];
+  growthStages: GrowthStageResponse[];
+};
 
 function withGrowthStages(base: CropMasterAdminBase, templates: ReadonlyArray<OwnTemplateRow>): AdminCropMasterRecord {
   return {
     ...base,
     imageKey: base.imageKey ?? null,
     growthPatternKey: base.growthPatternKey ?? null,
+    // BR-265: always present, so the audit before/after carry it even for a row that predates it.
+    supportedGrades: base.supportedGrades ?? [],
     growthStages: templateRowsToGrowthStages(templates),
   };
 }
@@ -456,6 +538,8 @@ export interface CropTaxonomyAdminService {
   update(scope: ResolvedScope, id: string, body: UpdateCropMasterBody): Promise<AdminCropMasterResponse>;
   /** BR-264: the active growth patterns (reference data that pre-fills the crop form's stages). */
   listGrowthPatterns(scope: ResolvedScope): Promise<ListCropGrowthPatternsResponse>;
+  /** BR-266: the crop form's option lists (seeded values UNION values saved on crops). */
+  listAttributeOptions(scope: ResolvedScope): Promise<CropAttributeOptionsResponse>;
 }
 
 export function createCropTaxonomyAdminService(
@@ -634,6 +718,10 @@ export function createCropTaxonomyAdminService(
     async listGrowthPatterns(_scope) {
       return { items: await repo.listGrowthPatterns(db) };
     },
+
+    async listAttributeOptions(_scope) {
+      return mergeCropAttributeOptions(await repo.listCropAttributeOptionRows(db));
+    },
   };
 }
 
@@ -661,50 +749,55 @@ export interface AdminFarmerCropsService {
 }
 
 export function createAdminFarmerCropsService(
-  deps: Partial<Pick<CropsServiceDeps, 'repo' | 'db' | 'runTx'>> = {},
+  deps: Partial<Pick<CropsServiceDeps, 'repo' | 'db' | 'runTx' | 'storage'>> = {},
 ): AdminFarmerCropsService {
   const repo = deps.repo ?? cropsRepo;
   const db = deps.db ?? pool;
   const runTx: TransactionRunner = deps.runTx ?? withTransaction;
+  const sign = signerFor(deps.storage);
 
   return {
     async listFarmCrops(scope, farmerId, plotId, query) {
       await assertVisibleFarmer(db, scope, farmerId);
-      return listFarmCropsForFarmer(repo, db, farmerId, plotId, query);
+      return listFarmCropsForFarmer(repo, db, farmerId, plotId, query, sign);
     },
 
     async createFarmCrop(scope, farmerId, plotId, body) {
-      return runTx(async (tx) => {
+      const created = await runTx(async (tx) => {
         await assertVisibleFarmer(tx, scope, farmerId);
-        const created = await createFarmCropForFarmer(repo, tx, farmerId, plotId, body, scope.userId);
+        const row = await createFarmCropForFarmer(repo, tx, farmerId, plotId, body, scope.userId);
         await writeAuditLog(tx, {
           actorId: scope.userId,
           actorRole: scope.roleCode,
           actionCode: 'farmer.crops.admin_create',
           entityType: 'farm_crop',
-          entityId: created.id,
-          after: created,
+          entityId: row.id,
+          after: farmCropAuditView(row),
         });
-        return created;
+        return row;
       });
+      return toFarmCropResponse(created, sign);
     },
 
     async updateFarmCrop(scope, farmerId, farmCropId, body) {
-      return runTx(async (tx) => {
+      const updated = await runTx(async (tx) => {
         await assertVisibleFarmer(tx, scope, farmerId);
         const { before, after } = await updateFarmCropForFarmer(repo, tx, farmerId, farmCropId, body);
+        const beforeView = farmCropAuditView(before);
+        const afterView = farmCropAuditView(after);
         await writeAuditLog(tx, {
           actorId: scope.userId,
           actorRole: scope.roleCode,
           actionCode: 'farmer.crops.admin_update',
           entityType: 'farm_crop',
           entityId: after.id,
-          before,
-          after,
-          changedFields: changedFields(before, after),
+          before: beforeView,
+          after: afterView,
+          changedFields: changedFields(beforeView, afterView),
         });
         return after;
       });
+      return toFarmCropResponse(updated, sign);
     },
   };
 }

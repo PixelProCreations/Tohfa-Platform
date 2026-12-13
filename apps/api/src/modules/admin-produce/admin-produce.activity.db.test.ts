@@ -194,7 +194,7 @@ describeIfDatabase('BR-255: diary activities on the admin produce calendar (Post
       });
       expect(byId.get(ploughing)!.activity).toMatchObject({
         categoryKey: 'land_prep',
-        categoryName: 'Land Preparation',
+        categoryName: 'Land Prep',
         subActivityKey: 'land_prep.ploughing_tilling',
         subActivityName: 'Ploughing/Tilling',
       });

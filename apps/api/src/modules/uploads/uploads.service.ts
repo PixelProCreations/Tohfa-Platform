@@ -6,18 +6,27 @@ import { logger } from '../../logger.js';
 import { pool } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import { defaultBlobStorage, type BlobStorage } from '../../storage/blobStorage.js';
+import { maxVoiceNoteBytes } from '../../storage/audioProbe.js';
 import { isAllowedMimeType, sniffMimeType, stripExifAndGps } from '../../storage/imageProcessor.js';
 import { resolveScope } from '../../rbac/requirePermission.js';
+import { farmDiaryRepo } from '../farm-diary/farm-diary.repo.js';
 import { uploadsRepo, type UploadsRepo } from './uploads.repo.js';
 import {
+  AUDIO_MIME_TYPES,
+  AUDIO_ONLY_PURPOSES,
   IMAGE_ONLY_PURPOSES,
   PURPOSE_SIGN_PERMISSION,
+  type UploadPurpose,
+  isAllowedAudioMimeType,
   storageKeyPrefixFor,
   type SignUploadBody,
   type SignUploadResponse,
 } from './uploads.schema.js';
 
-function getExtension(mimeType: string, fileName?: string): string {
+function getExtension(purpose: UploadPurpose, mimeType: string, fileName?: string): string {
+  if (AUDIO_ONLY_PURPOSES.has(purpose)) {
+    return '.m4a';
+  }
   if (fileName !== undefined && fileName.length > 0) {
     const parsedExt = path.extname(fileName).toLowerCase();
     if (parsedExt.length > 0 && /^\.[a-z0-9]+$/.test(parsedExt)) {
@@ -67,20 +76,52 @@ export interface UploadsService {
   processAndSanitizeImage(key: string, buffer: Buffer): Promise<{ sanitizedBuffer: Buffer; mimeType: string }>;
 }
 
+export interface UploadsServiceOptions {
+  getVoiceNoteMaxSeconds?: () => Promise<number>;
+}
+
 export function createUploadsService(
   storage: BlobStorage = defaultBlobStorage,
   repo: UploadsRepo = uploadsRepo,
+  options: UploadsServiceOptions = {},
 ): UploadsService {
+  const getVoiceNoteMaxSeconds =
+    options.getVoiceNoteMaxSeconds ?? (() => farmDiaryRepo.getVoiceNoteMaxSeconds(pool));
+
   async function signUploadForOwner(
     ownership: UploadOwnership,
     input: SignUploadBody,
   ): Promise<SignUploadResponse> {
-    if (!isAllowedMimeType(input.contentType)) {
+    const isAudioMime = isAllowedAudioMimeType(input.contentType);
+    if (!isAllowedMimeType(input.contentType) && !isAudioMime) {
       throw new AppError('VALIDATION_FAILED', {
         status: 422,
         detail: `contentType '${input.contentType}' is not permitted.`,
       });
     }
+
+    if (AUDIO_ONLY_PURPOSES.has(input.purpose)) {
+      // BR-272 (V9): anonymous applicant uploads can never sign DIARY_VOICE_NOTE.
+      if (ownership.uploadedBy === undefined) {
+        throw new AppError('FORBIDDEN', {
+          detail: `Signing ${input.purpose} requires an authenticated farmer account.`,
+        });
+      }
+      if (!isAudioMime) {
+        const detail = `purpose ${input.purpose} accepts only AAC/M4A audio (${AUDIO_MIME_TYPES.join(', ')}).`;
+        throw new AppError('VALIDATION_FAILED', { detail, errors: { 'body.contentType': [detail] } });
+      }
+      const maxSeconds = await getVoiceNoteMaxSeconds();
+      const maxBytes = maxVoiceNoteBytes(maxSeconds);
+      if (input.sizeBytes > maxBytes) {
+        const detail = `Voice note size must not exceed ${maxBytes} bytes (${maxSeconds}s limit).`;
+        throw new AppError('VALIDATION_FAILED', { detail, errors: { 'body.sizeBytes': [detail] } });
+      }
+    } else if (isAudioMime) {
+      const detail = `contentType '${input.contentType}' is only permitted for audio upload purposes.`;
+      throw new AppError('VALIDATION_FAILED', { detail, errors: { 'body.contentType': [detail] } });
+    }
+
     // BR-263: an image-only purpose refuses a PDF here, before a target exists to PUT to.
     if (IMAGE_ONLY_PURPOSES.has(input.purpose) && !input.contentType.startsWith('image/')) {
       const detail = `purpose ${input.purpose} accepts only JPEG, PNG or WebP images.`;
@@ -88,7 +129,7 @@ export function createUploadsService(
     }
 
     // Generate server-side UUID storage key to prevent path traversal
-    const ext = getExtension(input.contentType, input.fileName);
+    const ext = getExtension(input.purpose, input.contentType, input.fileName);
     const uuid = crypto.randomUUID();
     const storageKey = `${storageKeyPrefixFor(input.purpose)}${uuid}${ext}`;
 

@@ -124,3 +124,45 @@ export const communityMembersListResponse = z.object({
   limit: z.number(),
 });
 export type CommunityMembersListResponse = z.infer<typeof communityMembersListResponse>;
+
+// ── Farmer read-only view (BR-270) ───────────────────────────────────────────
+
+/** Same paging as GET /farmers/me/learning/groups (listGroupsQuery). */
+export const listFarmerCommunitiesQuery = z
+  .object({
+    page: z.coerce.number().int().min(1).max(10000).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
+export type ListFarmerCommunitiesQuery = z.infer<typeof listFarmerCommunitiesQuery>;
+
+/**
+ * BR-270: what a farmer sees of a community. An allow-list: aggregate counts only, never a member
+ * identity, the moderation rules, the creator or any farm/zone data (BR-16).
+ */
+export const farmerCommunityResponse = z.object({
+  id: z.string().uuid(),
+  name: z.string(),
+  description: z.string().nullable(),
+  /** Published (non-archived) groups in the community. */
+  groupCount: z.number(),
+  /** Distinct farmers in at least one published group of the community. */
+  memberCount: z.number(),
+  /** The caller belongs to at least one published group of the community. */
+  isMember: z.boolean(),
+});
+export type FarmerCommunityResponse = z.infer<typeof farmerCommunityResponse>;
+
+export const farmerCommunitiesListResponse = z.object({
+  items: z.array(farmerCommunityResponse),
+  total: z.number(),
+  page: z.number(),
+  limit: z.number(),
+});
+export type FarmerCommunitiesListResponse = z.infer<typeof farmerCommunitiesListResponse>;
+
+/** BR-270: the community plus its published groups, each in the farmer group list item shape. */
+export const farmerCommunityDetailResponse = farmerCommunityResponse.extend({
+  groups: z.array(learningGroupResponse),
+});
+export type FarmerCommunityDetailResponse = z.infer<typeof farmerCommunityDetailResponse>;
