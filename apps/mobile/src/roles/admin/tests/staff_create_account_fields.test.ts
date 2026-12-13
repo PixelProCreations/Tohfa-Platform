@@ -79,14 +79,14 @@ describe('joining date picker', () => {
     expect(nextMonthDate('2028-01-31')).toBe('2028-02-29');
   });
 
-  it('BR-252: the date-of-birth calendar jumps a year at a time, clamping 29 Feb', () => {
+  it('BR-295: the date-of-birth calendar jumps a year at a time, clamping 29 Feb', () => {
     expect(previousYearDate('1990-05-17')).toBe('1989-05-17');
     expect(nextYearDate('1990-05-17')).toBe('1991-05-17');
     expect(nextYearDate('2028-02-29')).toBe('2029-02-28');
     expect(previousYearDate('2028-02-29')).toBe('2027-02-28');
   });
 
-  it('BR-252: the date-of-birth calendar stops at 1900-01 and at the month of today, and blocks days after today', () => {
+  it('BR-295: the date-of-birth calendar stops at 1900-01 and at the month of today, and blocks days after today', () => {
     expect(canGoPrevMonth('1900-01-15', '1900-01-01')).toBe(false);
     expect(canGoPrevMonth('1900-02-15', '1900-01-01')).toBe(true);
     expect(canGoNextMonth('2026-12-01', '2026-12-09')).toBe(false);
@@ -102,19 +102,19 @@ describe('joining date picker', () => {
   });
 });
 
-describe('BR-252: every input of the form is a real input (no "Not saved yet" rows)', () => {
+describe('BR-295: every input of the form is a real input (no "Not saved yet" rows)', () => {
   const source = fs.readFileSync(
     path.join(__dirname, '..', 'screens', 'warehouse', 'staff-attendance', 'CreateStaffAccountScreen.tsx'),
     'utf8',
   );
 
-  it('BR-252: the screen has no "not saved yet" rows and the createAccountFields module no longer lists unstored fields', () => {
+  it('BR-295: the screen has no "not saved yet" rows and the createAccountFields module no longer lists unstored fields', () => {
     expect(source).not.toMatch(/notStored\(/);
     expect(source).not.toContain('staffAccountCreate.notStored');
     expect(Object.keys(fieldsModule)).not.toContain('UNSTORED_FIELD_KEYS');
   });
 
-  it('BR-252: the formerly unstored selects open the option sheet and the date of birth opens the calendar', () => {
+  it('BR-295: the formerly unstored selects open the option sheet and the date of birth opens the calendar', () => {
     for (const key of [
       "select('status'",
       "select('warehouse'",
@@ -137,11 +137,21 @@ describe('BR-252: every input of the form is a real input (no "Not saved yet" ro
     expect(source).not.toMatch(/onChangeText=\{\(v\) => set\(\{ joinedOn/);
   });
 
-  // BR-263 replaced the old "not stored" note: the staff record now collects the number
+  // BR-298 replaced the old "not stored" note: the staff record now collects the number
   // (pinned in staff_record_id_proof.test.ts), as the login mode does.
-  it('BR-263: the staff record ID proof number is a real input, not a note', () => {
+  it('BR-298: the staff record ID proof number is a real input, not a note', () => {
     expect(source).not.toContain('staffAccountCreate.idProofNumberNote');
     expect(source).toMatch(/setDetails\(\{ idProofNumber: v \}\)/);
+  });
+
+  it('BR-295: the bank "confirm account number" field is masked like the account number above it', () => {
+    const field = (key: string) => {
+      const start = source.indexOf(`'staffAccess.create.${key}'`);
+      expect(start, key).toBeGreaterThan(-1);
+      return source.slice(start, source.indexOf('})}', start));
+    };
+    expect(field('accountNumber')).toMatch(/secure: true/);
+    expect(field('confirmAccount')).toMatch(/secure: true/);
   });
 
   it('every label used by the form has an English string', () => {
@@ -176,12 +186,12 @@ describe('Create account sends only what the create endpoints accept', () => {
     lastName: 'Devi',
     mobile: '9876543210',
     designation: 'Picker',
-    // BR-253: a login requires its login email; a staff record ignores it.
+    // BR-297: a login requires its login email; a staff record ignores it.
     login: { ...emptyLoginDetails(), email: 'asha@tohfa.in' },
     ...patch,
   });
 
-  // BR-253 changed this deliberately: the login email (required on this form) is now part of the body.
+  // BR-297 changed this deliberately: the login email (required on this form) is now part of the body.
   it('POST /admin/accounts gets role, fullName, mobile and the login email only (createAdminAccountBody is strict)', () => {
     const result = buildAccountRequest(filled({ access: 'login', role: 'TOHFA_ADMIN' }), undefined);
     expect(result.ok).toBe(true);
@@ -194,7 +204,7 @@ describe('Create account sends only what the create endpoints accept', () => {
   /**
    * Every detail key the form sends to createStaffBody (warehouse-staff.schema.ts). The API also
    * accepts maritalStatus, guardianName, nationality and idProofName, which the form no longer
-   * collects (BR-252); photoUploadId / documents (BR-264) are pinned in staff_record_uploads.test.ts.
+   * collects (BR-295); photoUploadId / documents (BR-299) are pinned in staff_record_uploads.test.ts.
    */
   const STAFF_BODY_KEYS = [
     'fullName', 'designation', 'phone', 'joinedOn', 'warehouseId', 'status',
@@ -211,7 +221,7 @@ describe('Create account sends only what the create endpoints accept', () => {
     expect(result.body.body.joinedOn).toBe('2026-12-09');
   });
 
-  it('BR-252: POST /admin/warehouse-staff carries every filled detail, and only keys createStaffBody accepts', () => {
+  it('BR-295: POST /admin/warehouse-staff carries every filled detail, and only keys createStaffBody accepts', () => {
     const result = buildAccountRequest(
       filled({
         access: 'no_login',
@@ -261,7 +271,7 @@ describe('Create account sends only what the create endpoints accept', () => {
     for (const value of Object.values(body)) expect(value).not.toBe('');
   });
 
-  it('BR-252: an invalid detail stops the request with inline field errors', () => {
+  it('BR-295: an invalid detail stops the request with inline field errors', () => {
     const result = buildAccountRequest(
       filled({ access: 'no_login', role: 'WAREHOUSE_STAFF', details: { ...emptyStaffDetails(), pinCode: '12', dateOfBirth: '2027-01-01' } }),
       WH,
@@ -281,7 +291,7 @@ describe('Create account sends only what the create endpoints accept', () => {
       '2026-12-09',
     );
     if (!result.ok || result.body.kind !== 'admin') throw new Error('expected an admin request');
-    // Only the login's own email (BR-253) is sent, never the staff details' one (BR-252).
+    // Only the login's own email (BR-297) is sent, never the staff details' one (BR-295).
     expect(Object.keys(result.body.body).sort()).toEqual(['email', 'fullName', 'mobile', 'role']);
     expect(result.body.body.email).toBe('asha@tohfa.in');
   });

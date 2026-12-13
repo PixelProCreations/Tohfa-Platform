@@ -23,6 +23,7 @@ import {
   ADMIN_ACCOUNTS_ROUTES,
   accountActions,
   activityGate,
+  accountDateText,
   auditLogParams,
   canOpenAdminAccountsRoute,
   detailToAdminAccountData,
@@ -34,6 +35,8 @@ import {
   statusLabelKey,
   toAdminAccountData,
 } from '../screens/dashboard/admin-accounts/adminAccountsFlowModel';
+import { formatAdminDay } from '../utils/datetime';
+import { ADMIN_NO_VALUE } from '../utils/noValue';
 import en from '../i18n/adminAccounts.en.json';
 import ta from '../i18n/adminAccounts.ta.json';
 
@@ -278,6 +281,14 @@ describe('detail helpers', () => {
   it("BR-109: the permission summary is the target's real grants from GET /roles, no invented rows", () => {
     expect(permissionSummary(['FARMER_ADMIN'], ROLES)).toEqual({ count: 3, modules: ['admin', 'role', 'zone'] });
     expect(permissionSummary(['UNKNOWN'], ROLES)).toEqual({ count: 0, modules: [] });
+  });
+
+  it('created / disabled dates use the admin IST date helper; missing or invalid is the dash, never the raw string', () => {
+    expect(accountDateText('2026-09-25T04:30:00Z')).toBe(formatAdminDay('2026-09-25T04:30:00Z'));
+    expect(accountDateText('2026-09-25T04:30:00Z')).not.toBe('');
+    expect(accountDateText(null)).toBe(ADMIN_NO_VALUE);
+    expect(accountDateText(undefined)).toBe(ADMIN_NO_VALUE);
+    expect(accountDateText('not-a-date')).toBe(ADMIN_NO_VALUE);
   });
 });
 

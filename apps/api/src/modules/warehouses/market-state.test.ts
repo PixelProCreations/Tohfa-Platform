@@ -1,5 +1,5 @@
 /**
- * BR-252: the one "is the market open now / when does it next change" function
+ * BR-296: the one "is the market open now / when does it next change" function
  * shared by the cart/checkout gate, the admin status read, the customer status
  * card and the schedule job. Pure — no database.
  */
@@ -28,21 +28,21 @@ function rule(over: Partial<MarketScheduleRule>): MarketScheduleRule {
   };
 }
 
-describe('BR-252: effective market state', () => {
-  it('BR-252a: open flag with no schedules is open with no next change', () => {
+describe('BR-296: effective market state', () => {
+  it('BR-296a: open flag with no schedules is open with no next change', () => {
     const s = resolveMarketState({ isMarketOpen: true, statusUpdatedAt: null }, [], at('2026-12-08T06:00:00Z'));
     expect(s).toEqual({ isOpen: true, nextChangeAt: null, nextChangeAction: null, source: 'MANUAL' });
     expect(marketMessageKey(s)).toBe('MARKET_OPEN');
   });
 
-  it('BR-252a: closed flag with no schedules is closed with no next change', () => {
+  it('BR-296a: closed flag with no schedules is closed with no next change', () => {
     const s = resolveMarketState({ isMarketOpen: false, statusUpdatedAt: longAgo }, [], at('2026-12-08T06:00:00Z'));
     expect(s.isOpen).toBe(false);
     expect(s.nextChangeAt).toBeNull();
     expect(marketMessageKey(s)).toBe('MARKET_CLOSED');
   });
 
-  it('BR-252b: a future scheduled close keeps the market open and reports the close instant in UTC', () => {
+  it('BR-296b: a future scheduled close keeps the market open and reports the close instant in UTC', () => {
     // 18:00 IST on 8 Dec = 12:30 UTC.
     const s = resolveMarketState(
       { isMarketOpen: true, statusUpdatedAt: null },
@@ -55,7 +55,7 @@ describe('BR-252: effective market state', () => {
     expect(marketMessageKey(s)).toBe('MARKET_CLOSING_SCHEDULED');
   });
 
-  it('BR-252c: the market is closed from the scheduled instant even before the job has run', () => {
+  it('BR-296c: the market is closed from the scheduled instant even before the job has run', () => {
     const s = resolveMarketState(
       { isMarketOpen: true, statusUpdatedAt: null },
       [rule({ mode: 'CLOSE', scheduleDate: '2026-12-08', scheduleTime: '18:00' })],
@@ -65,7 +65,7 @@ describe('BR-252: effective market state', () => {
     expect(s.source).toBe('SCHEDULE');
   });
 
-  it('BR-252d: a scheduled open after a scheduled close reports the reopening, then opens at that instant', () => {
+  it('BR-296d: a scheduled open after a scheduled close reports the reopening, then opens at that instant', () => {
     const rules = [
       rule({ mode: 'CLOSE', scheduleDate: '2026-12-08', scheduleTime: '18:00' }),
       rule({ mode: 'OPEN', scheduleDate: '2026-12-09', scheduleTime: '06:00' }),
@@ -82,7 +82,7 @@ describe('BR-252: effective market state', () => {
     expect(reopened.nextChangeAt).toBeNull();
   });
 
-  it('BR-252e: the IST date, not the UTC date, decides the day (UTC/IST boundary)', () => {
+  it('BR-296e: the IST date, not the UTC date, decides the day (UTC/IST boundary)', () => {
     // 00:15 IST on 9 Dec is 18:45 UTC on 8 Dec.
     expect(istWallClockToUtc('2026-12-09', '00:15').toISOString()).toBe('2026-12-08T18:45:00.000Z');
     expect(istDateOf(at('2026-12-08T18:45:00Z'))).toBe('2026-12-09');
@@ -96,7 +96,7 @@ describe('BR-252: effective market state', () => {
     expect(after.isOpen).toBe(false);
   });
 
-  it('BR-252f: a manual status change after a scheduled occurrence overrides it', () => {
+  it('BR-296f: a manual status change after a scheduled occurrence overrides it', () => {
     const r = rule({ mode: 'CLOSE', scheduleDate: '2026-12-08', scheduleTime: '18:00' });
     const s = resolveMarketState(
       { isMarketOpen: true, statusUpdatedAt: at('2026-12-08T13:00:00Z') },
@@ -107,7 +107,7 @@ describe('BR-252: effective market state', () => {
     expect(s.source).toBe('MANUAL');
   });
 
-  it('BR-252g: a recurring schedule saved after today\'s occurrence does not act retroactively', () => {
+  it('BR-296g: a recurring schedule saved after today\'s occurrence does not act retroactively', () => {
     const daily = rule({
       mode: 'CLOSE',
       scheduleDate: '2026-12-01',
@@ -121,7 +121,7 @@ describe('BR-252: effective market state', () => {
     expect(s.nextChangeAt?.toISOString()).toBe('2026-12-09T02:30:00.000Z');
   });
 
-  it('BR-252h: inactive schedules are ignored; WEEKLY and MONTHLY recur on the start date weekday / day of month', () => {
+  it('BR-296h: inactive schedules are ignored; WEEKLY and MONTHLY recur on the start date weekday / day of month', () => {
     const inactive = rule({ isActive: false, scheduleTime: '00:01' });
     expect(resolveMarketState({ isMarketOpen: true, statusUpdatedAt: null }, [inactive], at('2026-12-08T12:00:00Z')).isOpen).toBe(true);
 
@@ -136,7 +136,7 @@ describe('BR-252: effective market state', () => {
     expect(m.nextChangeAt?.toISOString()).toBe('2027-03-31T03:30:00.000Z');
   });
 
-  it('BR-252i: OPEN and CLOSE at the same instant resolve to CLOSE', () => {
+  it('BR-296i: OPEN and CLOSE at the same instant resolve to CLOSE', () => {
     const s = resolveMarketState(
       { isMarketOpen: true, statusUpdatedAt: null },
       [rule({ mode: 'OPEN' }), rule({ mode: 'CLOSE' })],
@@ -145,7 +145,7 @@ describe('BR-252: effective market state', () => {
     expect(s.isOpen).toBe(false);
   });
 
-  it('BR-252j: several warehouses are closed only if all are closed', () => {
+  it('BR-296j: several warehouses are closed only if all are closed', () => {
     const open = { isOpen: true, nextChangeAt: null, nextChangeAction: null, source: 'MANUAL' } as const;
     const closed = {
       isOpen: false,

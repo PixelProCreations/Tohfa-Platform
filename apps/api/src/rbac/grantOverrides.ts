@@ -1,5 +1,5 @@
 /**
- * BR-265: runtime overlay of in-app grant overrides on top of docs/rbac.json.
+ * BR-300: runtime overlay of in-app grant overrides on top of docs/rbac.json.
  *
  *   effective grant (permission, role) = valid DB override ?? rbac.json default
  *
@@ -11,20 +11,20 @@
  * (`refreshGrantOverrides`), so the very next request here uses the new grants. Other instances
  * pick the change up on their next version check, i.e. within `ttlMs` (RBAC_OVERRIDE_TTL_MS,
  * default 5 s). There is no cross-instance push (the app has no Redis pub/sub); that bounded
- * staleness is the documented limitation of BR-265.
+ * staleness is the documented limitation of BR-300.
  *
  * FAIL CLOSED.
  *  - `enableGrantOverrides` throws when the first load fails, so the server refuses to start.
  *  - When a due version check (or reload) fails, the request is refused with 503
  *    AUTHORIZATION_UNAVAILABLE. It never falls back to rbac.json, because a REMOVED grant only
  *    exists as an override: falling back would silently restore it.
- *  - A stored override that breaks the BR-265 policy (grantPolicy.ts) is ignored and logged: the
+ *  - A stored override that breaks the BR-300 policy (grantPolicy.ts) is ignored and logged: the
  *    rbac.json default applies, i.e. what the repo ships.
  *  - In production, a process that never enabled the overlay refuses every permission check (503):
  *    forgetting to wire it must not mean "removed grants are back".
  *
  * MODES. `static` (the default: unit tests, scripts) means "rbac.json only", exactly as before
- * BR-265. server.ts switches to `dynamic` with the PostgreSQL source before it listens.
+ * BR-300. server.ts switches to `dynamic` with the PostgreSQL source before it listens.
  */
 import type { RoleCode, ScopeLevel } from '@tohfa/shared-types';
 import { config } from '../config.js';
@@ -90,7 +90,7 @@ function buildOverrides(rows: readonly GrantOverrideRow[]): { overrides: Map<str
       ignored += 1;
       logger.error(
         { roleCode: row.roleCode, permissionCode: row.permissionCode, scope: row.scope, violation },
-        'BR-265: ignoring a stored grant override that breaks the grant policy; the rbac.json default applies',
+        'BR-300: ignoring a stored grant override that breaks the grant policy; the rbac.json default applies',
       );
       continue;
     }
@@ -129,7 +129,7 @@ export async function enableGrantOverrides(
     verifiedAt: startedAt,
     inflight: null,
   };
-  logger.info({ version: snapshot.version, overrides: overrides.size, ignored }, 'BR-265: grant overrides loaded');
+  logger.info({ version: snapshot.version, overrides: overrides.size, ignored }, 'BR-300: grant overrides loaded');
 }
 
 /** Back to rbac.json only. Tests. */
@@ -151,7 +151,7 @@ async function verify(current: DynamicState): Promise<void> {
     current.overrides = overrides;
     current.ignored = ignored;
     current.version = snapshot.version;
-    logger.info({ version: snapshot.version, overrides: overrides.size, ignored }, 'BR-265: grant overrides reloaded');
+    logger.info({ version: snapshot.version, overrides: overrides.size, ignored }, 'BR-300: grant overrides reloaded');
   }
   // Stamped with the time the check STARTED: conservative under a slow query.
   current.verifiedAt = startedAt;
@@ -191,7 +191,7 @@ export async function ensureGrantOverridesFresh(): Promise<void> {
   try {
     await current.inflight;
   } catch (error) {
-    logger.error({ err: error }, 'BR-265: grant overrides could not be verified; refusing (fail closed)');
+    logger.error({ err: error }, 'BR-300: grant overrides could not be verified; refusing (fail closed)');
     throw new AppError('AUTHORIZATION_UNAVAILABLE', {
       detail: 'Access rights could not be verified. Try again shortly.',
       cause: error,

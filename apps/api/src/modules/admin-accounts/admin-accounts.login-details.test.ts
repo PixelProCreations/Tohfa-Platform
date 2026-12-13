@@ -1,28 +1,28 @@
 /**
- * BR-253: the extra details of an admin LOGIN account (login email, alternate mobile, ID proof type
+ * BR-297: the extra details of an admin LOGIN account (login email, alternate mobile, ID proof type
  * and ID proof NUMBER, one emergency contact number) on both create paths, POST /admin/accounts and
  * POST /admin/sub-warehouse-admins, and in the detail read GET /admin/accounts/{id}.
  * The ID number is accepted in full, validated by type, and only its LAST 4 characters are kept
  * (as BR-33 / BR-53): it never reaches the repo, the database, an audit row or a response.
  *
- *  BR-253a  both strict create bodies accept the five fields (email trimmed + lower-cased, the ID
+ *  BR-297a  both strict create bodies accept the five fields (email trimmed + lower-cased, the ID
  *           number normalised, null accepted) and refuse malformed ones, blanks, unknown ID types, a
  *           name on the ID and a client-sent last 4
- *  BR-253b  an alternate mobile equal to the account mobile, an ID number without its type, or an ID
+ *  BR-297b  an alternate mobile equal to the account mobile, an ID number without its type, or an ID
  *           number of the wrong shape for its type is 422 on the field before any write
- *  BR-253h  the ID number rules per type (normalising, valid and invalid shapes)
- *  BR-253c  the email unique violation is 409 `ADMIN_EMAIL_TAKEN` on `body.email`; the mobile one
+ *  BR-297h  the ID number rules per type (normalising, valid and invalid shapes)
+ *  BR-297c  the email unique violation is 409 `ADMIN_EMAIL_TAKEN` on `body.email`; the mobile one
  *           stays 409 `CONFLICT` (mocked repo)
- *  BR-253d  the details reach the repo inside the create transaction with the ID number as its last
+ *  BR-297d  the details reach the repo inside the create transaction with the ID number as its last
  *           4 only, the response echoes them (last 4 only), the audit row names the fields and
  *           carries no value; nothing is written when none is sent
- *  BR-253e  PostgreSQL: both paths store the email lower-cased on users and the rest on
+ *  BR-297e  PostgreSQL: both paths store the email lower-cased on users and the rest on
  *           admin_profiles; the detail read returns them; a taken email (other case) is 409 and
  *           leaves nothing; a soft-deleted holder does not block it
- *  BR-253f  the database rejects a malformed alt mobile / emergency phone, an unknown ID type, a
+ *  BR-297f  the database rejects a malformed alt mobile / emergency phone, an unknown ID type, a
  *           last 4 that is not 4 upper-case letters or digits, and a last 4 without its type; the
  *           name-on-ID column is gone
- *  BR-253g  through the real router: 201 with every detail, the detail GET returns them, list rows
+ *  BR-297g  through the real router: 201 with every detail, the detail GET returns them, list rows
  *           gain no new field, a bad PAN, a name on the ID and an alt mobile equal to the mobile are
  *           422, the full ID number is never answered, a taken
  *           email is 409 problem+json
@@ -120,14 +120,14 @@ const recordingTx = (log: RecordedQuery[]): Executor =>
 // ---------------------------------------------------------------------------
 // 1. Request schemas
 // ---------------------------------------------------------------------------
-describe('admin login details: request schemas (BR-253a)', () => {
+describe('admin login details: request schemas (BR-297a)', () => {
   const schemas = [
     ['POST /admin/accounts', createAdminAccountBody, adminBody],
     ['POST /admin/sub-warehouse-admins', createSubAdminBody, subBody],
   ] as const;
 
   for (const [name, schema, base] of schemas) {
-    it(`BR-253a: ${name} accepts every detail, trims, lower-cases the email and accepts null`, () => {
+    it(`BR-297a: ${name} accepts every detail, trims, lower-cases the email and accepts null`, () => {
       const parsed = schema.parse(base(FULL)) as Record<string, unknown>;
       expect(parsed).toMatchObject({
         email: STORED.email,
@@ -145,7 +145,7 @@ describe('admin login details: request schemas (BR-253a)', () => {
       expect(schema.safeParse(base()).success).toBe(true);
     });
 
-    it(`BR-253a: ${name} refuses malformed, blank and over-long details, unknown ID types, a name on the ID and a client-sent last 4`, () => {
+    it(`BR-297a: ${name} refuses malformed, blank and over-long details, unknown ID types, a name on the ID and a client-sent last 4`, () => {
       for (const bad of [
         { email: '' },
         { email: '   ' },
@@ -175,7 +175,7 @@ describe('admin login details: request schemas (BR-253a)', () => {
     });
   }
 
-  it('BR-253a: the create responses and the detail carry the five details (nullable)', () => {
+  it('BR-297a: the create responses and the detail carry the five details (nullable)', () => {
     const created = { userId: NEW_USER, adminCode: 'ADM-007', fullName: 'A', role: 'TOHFA_ADMIN', status: 'ACTIVE', zoneIds: [], assignedAt: '2026-12-09T10:00:00.000Z' };
     expect(adminAccountCreated.safeParse({ ...created, ...STORED }).success).toBe(true);
     expect(adminAccountCreated.safeParse({ ...created, ...NONE }).success).toBe(true);
@@ -192,13 +192,13 @@ describe('admin login details: request schemas (BR-253a)', () => {
 // ---------------------------------------------------------------------------
 // 1b. The ID number rules (pure)
 // ---------------------------------------------------------------------------
-describe('admin login details: ID proof number rules (BR-253h)', () => {
-  it('BR-253h: the number is normalised by removing spaces and hyphens and upper-casing', () => {
+describe('admin login details: ID proof number rules (BR-297h)', () => {
+  it('BR-297h: the number is normalised by removing spaces and hyphens and upper-casing', () => {
     expect(normaliseIdProofNumber(' abcde 1234-f ')).toBe('ABCDE1234F');
     expect(normaliseIdProofNumber('2345-6789 0123')).toBe('234567890123');
   });
 
-  it('BR-253h: each type accepts exactly its own shape', () => {
+  it('BR-297h: each type accepts exactly its own shape', () => {
     const valid: Array<[string, string]> = [
       ['AADHAAR', '234567890123'],
       ['AADHAAR', '999999999999'],
@@ -335,9 +335,9 @@ const paths = [
   },
 ];
 
-describe('admin login details: services (BR-253b, BR-253c, BR-253d)', () => {
+describe('admin login details: services (BR-297b, BR-297c, BR-297d)', () => {
   for (const path of paths) {
-    it(`BR-253b: ${path.name}: an alternate mobile equal to the account mobile is 422 on body.altMobile before any write`, async () => {
+    it(`BR-297b: ${path.name}: an alternate mobile equal to the account mobile is 422 on body.altMobile before any write`, async () => {
       const login = fakeLoginDetails();
       const { promise, events, log } = path.run({ altMobile: MOBILE }, login.repo);
       const error = await caught(promise);
@@ -349,7 +349,7 @@ describe('admin login details: services (BR-253b, BR-253c, BR-253d)', () => {
       expect(auditInserts(log)).toEqual([]);
     });
 
-    it(`BR-253b: ${path.name}: an ID number without its type is 422 on body.idProofType before any write; a type alone is fine`, async () => {
+    it(`BR-297b: ${path.name}: an ID number without its type is 422 on body.idProofType before any write; a type alone is fine`, async () => {
       const login = fakeLoginDetails();
       const { promise, events } = path.run({ idProofNumber: FULL_NUMBER }, login.repo);
       const error = await caught(promise);
@@ -362,7 +362,7 @@ describe('admin login details: services (BR-253b, BR-253c, BR-253d)', () => {
       expect(await typeOnly.promise).toMatchObject({ idProofType: 'PASSPORT', idProofNumberLast4: null });
     });
 
-    it(`BR-253b: ${path.name}: an ID number of the wrong shape for its type is 422 on body.idProofNumber, never echoing it`, async () => {
+    it(`BR-297b: ${path.name}: an ID number of the wrong shape for its type is 422 on body.idProofNumber, never echoing it`, async () => {
       for (const [type, number] of [
         ['AADHAAR', '123412341234'],
         ['PAN', 'ABCD1234F'],
@@ -382,7 +382,7 @@ describe('admin login details: services (BR-253b, BR-253c, BR-253d)', () => {
       }
     });
 
-    it(`BR-253c: ${path.name}: a taken email is 409 ADMIN_EMAIL_TAKEN on body.email, never echoing it; a taken mobile stays CONFLICT`, async () => {
+    it(`BR-297c: ${path.name}: a taken email is 409 ADMIN_EMAIL_TAKEN on body.email, never echoing it; a taken mobile stays CONFLICT`, async () => {
       const taken = path.run(FULL, fakeLoginDetails(emailTaken()).repo);
       const error = await caught(taken.promise);
       expect(error.status).toBe(409);
@@ -397,13 +397,13 @@ describe('admin login details: services (BR-253b, BR-253c, BR-253d)', () => {
       expect(Object.keys(mobileError.errors ?? {})).toEqual(['body.mobile']);
     });
 
-    it(`BR-253c: ${path.name}: any other database error is not relabelled`, async () => {
+    it(`BR-297c: ${path.name}: any other database error is not relabelled`, async () => {
       const other = Object.assign(new Error('boom'), { code: '23514', constraint: 'admin_profiles_alt_mobile_check' });
       const { promise } = path.run(FULL, fakeLoginDetails(other).repo);
       expect(await promise.then(() => null, (e: unknown) => e)).toBe(other);
     });
 
-    it(`BR-253d: ${path.name}: the details are saved after the profile with the ID number as its last 4 only, echoed, and audited by NAME only`, async () => {
+    it(`BR-297d: ${path.name}: the details are saved after the profile with the ID number as its last 4 only, echoed, and audited by NAME only`, async () => {
       const login = fakeLoginDetails();
       const { promise, events, log } = path.run(FULL, login.repo);
       const created = await promise;
@@ -422,7 +422,7 @@ describe('admin login details: services (BR-253b, BR-253c, BR-253d)', () => {
       expect(audits[0]!.params).toContainEqual(DETAIL_NAMES);
     });
 
-    it(`BR-253d: ${path.name}: no detail sent -> nothing saved, the response carries nulls`, async () => {
+    it(`BR-297d: ${path.name}: no detail sent -> nothing saved, the response carries nulls`, async () => {
       const login = fakeLoginDetails();
       const { promise } = path.run({}, login.repo);
       const created = await promise;
@@ -470,7 +470,7 @@ describeIfDatabase('admin login details (PostgreSQL, rolled back)', () => {
     return resolveScope(actor, CREATE_PERMISSION_BY_ROLE.TOHFA_ADMIN)!;
   };
 
-  dbTest('BR-253e: POST /admin/accounts stores the email lower-cased on users, the rest on admin_profiles; the detail read returns them; the audit row names fields only', async () => {
+  dbTest('BR-297e: POST /admin/accounts stores the email lower-cased on users, the rest on admin_profiles; the detail read returns them; the audit row names fields only', async () => {
     await inRolledBackTx(async (tx) => {
       const actor = await aSuperAdmin(tx);
       const email = uniqueEmail();
@@ -506,7 +506,7 @@ describeIfDatabase('admin login details (PostgreSQL, rolled back)', () => {
     });
   });
 
-  dbTest('BR-253e: an account created without details reads back nulls', async () => {
+  dbTest('BR-297e: an account created without details reads back nulls', async () => {
     await inRolledBackTx(async (tx) => {
       const actor = await aSuperAdmin(tx);
       const created = await adminService(tx).create(scopesFor(actor), scopesFor(actor), createAdminAccountBody.parse({ role: 'TOHFA_ADMIN', fullName: 'Plain', mobile: randomMobile() }));
@@ -514,7 +514,7 @@ describeIfDatabase('admin login details (PostgreSQL, rolled back)', () => {
     });
   });
 
-  dbTest('BR-253e: POST /admin/sub-warehouse-admins stores and returns the same details', async () => {
+  dbTest('BR-297e: POST /admin/sub-warehouse-admins stores and returns the same details', async () => {
     await inRolledBackTx(async (tx) => {
       const actor = await aSuperAdmin(tx);
       const email = uniqueEmail();
@@ -529,7 +529,7 @@ describeIfDatabase('admin login details (PostgreSQL, rolled back)', () => {
     });
   });
 
-  dbTest('BR-253e: an email held by another live user (other case) is 409 ADMIN_EMAIL_TAKEN and nothing is kept; a soft-deleted holder does not block it', async () => {
+  dbTest('BR-297e: an email held by another live user (other case) is 409 ADMIN_EMAIL_TAKEN and nothing is kept; a soft-deleted holder does not block it', async () => {
     await inRolledBackTx(async (tx) => {
       const actor = await aSuperAdmin(tx);
       const email = uniqueEmail();
@@ -550,7 +550,7 @@ describeIfDatabase('admin login details (PostgreSQL, rolled back)', () => {
     });
   });
 
-  dbTest('BR-253f: the database rejects malformed phones, an unknown ID type, a malformed last 4 and a last 4 without its type; there is no name-on-ID column', async () => {
+  dbTest('BR-297f: the database rejects malformed phones, an unknown ID type, a malformed last 4 and a last 4 without its type; there is no name-on-ID column', async () => {
     await inRolledBackTx(async (tx) => {
       const actor = await aSuperAdmin(tx);
       const created = await adminService(tx).create(scopesFor(actor), scopesFor(actor), createAdminAccountBody.parse({ role: 'TOHFA_ADMIN', fullName: 'Db', mobile: randomMobile() }));
@@ -609,7 +609,7 @@ describeIfDatabase('admin login details routes (real app router, PostgreSQL)', (
     await pool.query(`DELETE FROM users WHERE id = $1`, [userId]);
   }
 
-  dbTest('BR-253g: 201 with every detail; the detail GET returns them with the ID number as its last 4 only; the list row gains no new field; a bad PAN, a name on the ID, equal alt mobile and a taken email are refused', async (h) => {
+  dbTest('BR-297g: 201 with every detail; the detail GET returns them with the ID number as its last 4 only; the list row gains no new field; a bad PAN, a name on the ID, equal alt mobile and a taken email are refused', async (h) => {
     const email = `br253.route.${newId().slice(0, 8)}@example.in`;
     const mobile = randomMobile();
     const body = { role: 'TOHFA_ADMIN', fullName: 'Route K', mobile, email: email.toUpperCase(), altMobile: randomMobile(), idProofType: 'PASSPORT', idProofNumber: 'z 1234-567', emergencyContactPhone: randomMobile() };

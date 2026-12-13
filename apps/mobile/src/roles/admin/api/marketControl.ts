@@ -1,5 +1,5 @@
 /**
- * Admin warehouse market open/close control API (BR-252; docs/openapi.yaml
+ * Admin warehouse market open/close control API (BR-296; docs/openapi.yaml
  * /admin/warehouses/{id}/market-status and /market-schedules, gated by
  * market.schedule.manage — Super Admin and TOHFA Admin only):
  * - GET    /v1/admin/warehouses/:id/market-status

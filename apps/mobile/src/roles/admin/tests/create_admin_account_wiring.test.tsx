@@ -476,7 +476,8 @@ describe('Manage (edit): only a Farmer Admin\'s zones can be saved', () => {
     expect(api.setFarmerAdminZones).toHaveBeenCalledTimes(1);
     expect(api.setFarmerAdminZones).toHaveBeenCalledWith(TARGET_ID, [ZONE_OOTY, ZONE_KOTA]);
     expect(onSuccess).toHaveBeenCalledWith(expect.objectContaining({ id: TARGET_ID, zoneIds: [ZONE_OOTY, ZONE_KOTA] }));
-    expect(onBack).toHaveBeenCalled();
+    // One navigation step: onSuccess moves the host's stack, so onBack must not pop it again.
+    expect(onBack).not.toHaveBeenCalled();
   });
 
   it('BR-113: an empty selection is refused locally with the reason and nothing is sent', async () => {

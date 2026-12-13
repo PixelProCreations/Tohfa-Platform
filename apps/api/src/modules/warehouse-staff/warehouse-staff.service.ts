@@ -10,20 +10,20 @@
  *   a re-mark (every change is kept by the trigger in migration 0057); a future day is 422; a
  *   deactivated staff member cannot be marked (409); a bulk mark is all-or-nothing.
  *
- * BR-252 (staff details): personal, contact, employment, bank and emergency details are written
+ * BR-295 (staff details): personal, contact, employment, bank and emergency details are written
  *   with the staff row in ONE transaction and read back only by the detail read. The bank account
  *   reaches the repo as its last 4 digits only. A date of birth after today (Asia/Kolkata) is 422.
  *   An employee id held by another ACTIVE row is 409 STAFF_EMPLOYEE_ID_TAKEN (partial unique index).
- * BR-263 (ID proof number): accepted in full, checked against its type (the body's, else the stored
+ * BR-298 (ID proof number): accepted in full, checked against its type (the body's, else the stored
  *   one), reduced to its last 4 characters HERE before any repo call. A type change without a new
  *   number clears the stored last 4 (a last 4 of another kind of document is meaningless).
- * BR-264 (photo and documents): each upload must be the actor's own, signed for STAFF_PHOTO /
+ * BR-299 (photo and documents): each upload must be the actor's own, signed for STAFF_PHOTO /
  *   STAFF_DOCUMENT, and present in storage; an image is re-encoded without EXIF/GPS, a document may
  *   also be a PDF (kept as is). Every check runs before the transaction opens, so a bad upload is a
  *   422 with nothing written. Keys never leave the service: responses carry 15-minute signed URLs.
  *
  * Audit images are MASKED: ids, staff code, warehouse id, work date and statuses only. Never the
- * name, phone, designation or a note, which are free text or personal data, and never a BR-252
+ * name, phone, designation or a note, which are free text or personal data, and never a BR-295
  * value: only the NAMES of the fields that were set or changed (`idProofNumber`, `photo`,
  * `documents` included: never a number, a storage key or an upload id).
  */
@@ -89,29 +89,29 @@ export interface WarehouseStaffServiceDeps {
   runTx: TransactionRunner;
   /** The clock; injected so "today" and "future" are testable. */
   now: () => Date;
-  /** BR-264: the upload lookup (ownership and purpose of a photo or document). */
+  /** BR-299: the upload lookup (ownership and purpose of a photo or document). */
   uploads?: Pick<UploadsRepo, 'findById'>;
-  /** BR-264: reads the uploaded bytes and signs the short-lived read URLs. */
+  /** BR-299: reads the uploaded bytes and signs the short-lived read URLs. */
   storage?: Pick<BlobStorage, 'download' | 'generateReadUrl'>;
-  /** BR-264 / BR-16: re-encodes an image without EXIF/GPS and writes it back under the same key. */
+  /** BR-299 / BR-16: re-encodes an image without EXIF/GPS and writes it back under the same key. */
   sanitizeImage?: UploadsService['processAndSanitizeImage'];
 }
 
 /**
- * BR-264: lifetime of a staff photo or document read URL. The same 15 minutes every other private
+ * BR-299: lifetime of a staff photo or document read URL. The same 15 minutes every other private
  * file read in this API uses (farmer photo BR-259, warehouse documents BR-105); the app re-reads the
  * detail whenever it shows it, so a short URL never strands it.
  */
 const STAFF_FILE_READ_URL_TTL_MINUTES = 15;
 
-/** BR-264: a resolved upload, ready to attach. */
+/** BR-299: a resolved upload, ready to attach. */
 interface ResolvedUpload {
   uploadId: string;
   storageKey: string;
   mimeType: string;
 }
 
-/** BR-264 unique indexes (migration 0228): one file can back one staff photo / one attachment. */
+/** BR-299 unique indexes (migration 0250): one file can back one staff photo / one attachment. */
 const PHOTO_KEY_INDEX = 'uq_warehouse_staff_photo_key';
 const ATTACHMENT_UPLOAD_INDEX = 'uq_warehouse_staff_attachments_upload';
 
@@ -137,7 +137,7 @@ async function mapPhotoTaken<T>(work: Promise<T>): Promise<T> {
   }
 }
 
-/** BR-263: audit and change names use the request's field names, never the storage ones. */
+/** BR-298: audit and change names use the request's field names, never the storage ones. */
 const AUDIT_FIELD_NAMES: Readonly<Record<string, string>> = { idProofNumberLast4: 'idProofNumber', photoKey: 'photo' };
 const auditName = (field: string): string => AUDIT_FIELD_NAMES[field] ?? field;
 
@@ -164,7 +164,7 @@ function failValidation(errors: Record<string, string[]>): never {
   throw new AppError('VALIDATION_FAILED', { detail: 'One or more fields are invalid.', errors });
 }
 
-/** The partial unique index of migration 0215: one ACTIVE holder per employee id, case-insensitively. */
+/** The partial unique index of migration 0246: one ACTIVE holder per employee id, case-insensitively. */
 const EMPLOYEE_ID_INDEX = 'uq_warehouse_staff_employee_id_active';
 
 /** Re-throws the employee-id unique violation as a 409; every other error passes through untouched. */
@@ -333,7 +333,7 @@ export function createWarehouseStaffService(
     if (date > today()) failValidation({ [path]: ['Attendance cannot be marked for a future date.'] });
   }
 
-  /** BR-252: a birth date after today (Asia/Kolkata). Input validation, checked before any write. */
+  /** BR-295: a birth date after today (Asia/Kolkata). Input validation, checked before any write. */
   function assertBirthDateNotFuture(dateOfBirth: string | null | undefined): void {
     if (typeof dateOfBirth === 'string' && dateOfBirth > today()) {
       failValidation({ 'body.dateOfBirth': ['Date of birth cannot be in the future.'] });
@@ -347,7 +347,7 @@ export function createWarehouseStaffService(
     return detail;
   }
 
-  /** BR-264: storage keys become 15-minute signed URLs; a key never reaches a response. */
+  /** BR-299: storage keys become 15-minute signed URLs; a key never reaches a response. */
   async function toDetailResponse(record: StaffDetailRecord): Promise<StaffDetailResponse> {
     const { photoKey, attachments, ...rest } = record;
     const sign = (key: string): Promise<string> => storage.generateReadUrl(key, STAFF_FILE_READ_URL_TTL_MINUTES);
@@ -365,7 +365,7 @@ export function createWarehouseStaffService(
   }
 
   /**
-   * BR-263: an ID number needs a type and must have that type's shape. Messages never echo the number.
+   * BR-298: an ID number needs a type and must have that type's shape. Messages never echo the number.
    * Returns the last 4 characters: the only part that goes any further.
    */
   function idProofLast4(type: StaffDetailRecord['idProofType'], number: string): string {
@@ -375,7 +375,7 @@ export function createWarehouseStaffService(
   }
 
   /**
-   * BR-264: one upload checked for use as a staff photo (images only) or document (image or PDF).
+   * BR-299: one upload checked for use as a staff photo (images only) or document (image or PDF).
    * Every failure is a 422 on `field`. An image is re-encoded without EXIF/GPS and written back.
    */
   async function resolveUpload(
@@ -483,9 +483,9 @@ export function createWarehouseStaffService(
       const warehouseId = targetWarehouse(scope, body.warehouseId);
       assertBirthDateNotFuture(body.dateOfBirth);
       const profile = Object.fromEntries(staffProfileFieldNames.map((field) => [field, body[field] ?? null])) as StaffProfile;
-      // BR-263: the full number goes no further than this line.
+      // BR-298: the full number goes no further than this line.
       const idProofNumberLast4 = body.idProofNumber == null ? null : idProofLast4(profile.idProofType, body.idProofNumber);
-      // BR-264: every upload is checked (and an image sanitised) before the transaction opens.
+      // BR-299: every upload is checked (and an image sanitised) before the transaction opens.
       const photo = body.photoUploadId == null ? null : await resolveUpload(scope, body.photoUploadId, UploadPurpose.STAFF_PHOTO, 'body.photoUploadId');
       const documents: Array<ResolvedUpload & { docType: StaffAttachmentDocType }> = [];
       for (const [index, document] of (body.documents ?? []).entries()) {
@@ -526,7 +526,7 @@ export function createWarehouseStaffService(
         }
         const { bankAccount, emergencyContact } = body;
         if (bankAccount !== undefined && bankAccount !== null) {
-          // Only the last 4 digits ever leave this function (BR-252, as BR-53 for farmers).
+          // Only the last 4 digits ever leave this function (BR-295, as BR-53 for farmers).
           await repo.insertStaffBankAccount(tx, created.id, {
             accountHolderName: bankAccount.accountHolderName,
             bankName: bankAccount.bankName,
@@ -589,7 +589,7 @@ export function createWarehouseStaffService(
 
     async updateStaff(scope, id, body) {
       assertBirthDateNotFuture(body.dateOfBirth);
-      // BR-264: checked (and sanitised) before the transaction, as on create.
+      // BR-299: checked (and sanitised) before the transaction, as on create.
       const photo =
         body.photoUploadId == null ? body.photoUploadId : await resolveUpload(scope, body.photoUploadId, UploadPurpose.STAFF_PHOTO, 'body.photoUploadId');
       return runTx(async (tx) => {
@@ -608,7 +608,7 @@ export function createWarehouseStaffService(
           const value = body[field];
           if (value !== undefined && value !== current[field]) Object.assign(patch, { [field]: value });
         }
-        // BR-263: a new number is checked against the body's type, else the stored one.
+        // BR-298: a new number is checked against the body's type, else the stored one.
         const idProofType = body.idProofType !== undefined ? body.idProofType : current.idProofType;
         let last4: string | null | undefined;
         if (body.idProofNumber !== undefined) {
@@ -618,7 +618,7 @@ export function createWarehouseStaffService(
           last4 = null;
         }
         if (last4 !== undefined && last4 !== current.idProofNumberLast4) patch.idProofNumberLast4 = last4;
-        // BR-264: undefined leaves the photo, null removes it, an upload sets or replaces it.
+        // BR-299: undefined leaves the photo, null removes it, an upload sets or replaces it.
         if (photo !== undefined) {
           const photoKey = photo === null ? null : photo.storageKey;
           if (photoKey !== current.photoKey) patch.photoKey = photoKey;

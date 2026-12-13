@@ -533,7 +533,7 @@ export function DashboardScreen({
   // its widget, never the dashboard. Pull-to-refresh bumps `widgetReloadKey`
   // to re-run them; the AbortController drops a superseded or unmounted load.
   const [widgetReloadKey, setWidgetReloadKey] = useState<number>(0);
-  // BR-252: market open/closed card; its own fetch, poll and flip timer (useMarketStatus).
+  // BR-296: market open/closed card; its own fetch, poll and flip timer (useMarketStatus).
   const market = useMarketStatus(widgetReloadKey);
   const [auditState, setAuditState] = useState<WidgetState<FarmerAuditSummary | null>>({ kind: 'loading' });
   const [certState, setCertState] = useState<WidgetState<Certification[]>>({ kind: 'loading' });
@@ -705,7 +705,7 @@ export function DashboardScreen({
   // Null when nothing is respondable: the alert card is then not rendered at all.
   const urgentCounterOffer = counterOfferAlert(counterOfferListings, nowMs);
 
-  // BR-252: null while loading, on error, or when open with nothing scheduled.
+  // BR-296: null while loading, on error, or when open with nothing scheduled.
   const marketModel = marketStatusCard(market.state.kind === 'ready' ? market.state.data : null, market.nowMs);
   const marketText = marketModel === null ? null : marketCardText(marketModel);
 
@@ -821,7 +821,7 @@ export function DashboardScreen({
           {/* Animated Google-style Day/Night Weather Card */}
           <FarmerHomeWeatherCard weather={weather} onNavigateToWeather={onNavigateToWeather} />
 
-          {/* BR-252: market closed / scheduled close, set by the Super Admin's Market Control. */}
+          {/* BR-296: market closed / scheduled close, set by the Super Admin's Market Control. */}
           {marketModel !== null && marketText !== null ? (
             <View
               style={[styles.alertCard, marketModel.kind === 'CLOSED' ? { backgroundColor: P.palePinkBg } : null]}

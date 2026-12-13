@@ -1,5 +1,5 @@
 /**
- * roles/admin/api/roles.ts (GET /roles, BR-109; PUT / DELETE grant overrides, BR-265) and api/adminAccounts.ts
+ * roles/admin/api/roles.ts (GET /roles, BR-109; PUT / DELETE grant overrides, BR-300) and api/adminAccounts.ts
  * (POST /admin/accounts, BR-112). Shell client is mocked (same pattern as api_subAdmins.test.ts).
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -33,7 +33,7 @@ describe('roles/admin/api/roles.ts', () => {
     expect(requestMock.mock.calls[0]![0]).toBe('/roles/MAIN%20WH');
   });
 
-  it('BR-265: PUT /roles/{code}/permissions sends exactly the grants, with no Idempotency-Key', async () => {
+  it('BR-300: PUT /roles/{code}/permissions sends exactly the grants, with no Idempotency-Key', async () => {
     requestMock.mockResolvedValue({});
     await updateRolePermissions('MAIN_WH_ADMIN', { grants: [{ permissionCode: 'report.export', scope: 'none' }] });
     const [p, init] = requestMock.mock.calls[0]!;
@@ -43,7 +43,7 @@ describe('roles/admin/api/roles.ts', () => {
     expect(init?.idempotencyKey).toBeUndefined();
   });
 
-  it('BR-265: DELETE /roles/{code}/permissions/overrides returns the role the server answers with', async () => {
+  it('BR-300: DELETE /roles/{code}/permissions/overrides returns the role the server answers with', async () => {
     requestMock.mockResolvedValue({ code: 'TOHFA_ADMIN' });
     const role = await resetRoleOverrides('TOHFA ADMIN');
     const [p, init] = requestMock.mock.calls[0]!;

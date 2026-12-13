@@ -960,6 +960,7 @@
   "admin.documentPreview.openFailed.body": "இந்தச் சாதனத்தில் உள்ள எந்தச் செயலியாலும் இந்தக் கோப்பைத் திறக்க முடியவில்லை.",
   "admin.audits.generateReport.generate": "அறிக்கையை உருவாக்கு",
   "admin.audits.generateReport.generating": "உருவாக்கப்படுகிறது...",
+  "admin.error.STAFF_EMPLOYEE_ID_TAKEN": "செயலில் உள்ள மற்றொரு பணியாளருக்கு ஏற்கனவே இந்தப் பணியாளர் அடையாள எண் (Employee ID) உள்ளது.",
   "admin.error.ADMIN_EMAIL_TAKEN": "இந்த மின்னஞ்சல் ஏற்கனவே மற்றொரு நிர்வாகி கணக்கில் பயன்படுத்தப்படுகிறது.",
   "admin.error.ROLE_LOCKED": "இந்தப் பங்கின் அனுமதிகளைச் செயலியில் மாற்ற முடியாது.",
   "admin.error.ROLE_GRANT_NOT_ALLOWED": "இவற்றில் சில அனுமதிகளை இந்தப் பங்குக்கு வழங்க முடியாது. எதுவும் சேமிக்கப்படவில்லை.",

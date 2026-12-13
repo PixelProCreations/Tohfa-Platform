@@ -59,11 +59,20 @@ describe('adminErrorKey', () => {
     }
   });
 
-  it('BR-265: the grant-editing codes map to their own keys, with a Tamil string that differs', () => {
+  it('BR-300: the grant-editing codes map to their own keys, with a Tamil string that differs', () => {
     const tamil = ta as Record<string, string>;
     for (const code of ['ROLE_LOCKED', 'ROLE_GRANT_NOT_ALLOWED', 'AUTHORIZATION_UNAVAILABLE']) {
       const key = `admin.error.${code}`;
       expect(adminErrorKey(problem(code))).toBe(key);
+      expect(tamil[key], key).toBeTypeOf('string');
+      expect(tamil[key], key).not.toBe(catalogue[key]);
+    }
+  });
+
+  it('BR-295 / BR-297: the staff and admin-account conflict codes have a Tamil string that differs', () => {
+    const tamil = ta as Record<string, string>;
+    for (const key of ['admin.error.STAFF_EMPLOYEE_ID_TAKEN', 'admin.error.ADMIN_EMAIL_TAKEN']) {
+      expect(catalogue[key], key).toBeTruthy();
       expect(tamil[key], key).toBeTypeOf('string');
       expect(tamil[key], key).not.toBe(catalogue[key]);
     }

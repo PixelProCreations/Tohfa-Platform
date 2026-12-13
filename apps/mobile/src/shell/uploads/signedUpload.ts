@@ -28,7 +28,7 @@ export type UploadPurpose =
   | 'WORKER_ID_PROOF'
   | 'AUDIT_REPORT'
   | 'WAREHOUSE_DOCUMENT'
-  /** BR-264: a staff record's photo / documents (admin Create account, no login). */
+  /** BR-299: a staff record's photo / documents (admin Create account, no login). */
   | 'STAFF_PHOTO'
   | 'STAFF_DOCUMENT';
 

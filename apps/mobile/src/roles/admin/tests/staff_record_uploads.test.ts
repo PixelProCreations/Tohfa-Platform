@@ -1,5 +1,5 @@
 /**
- * BR-264 on the client: the staff record's photo and document uploads on the
+ * BR-299 on the client: the staff record's photo and document uploads on the
  * Create account form (screens/warehouse/staff-attendance/staffUploads.ts).
  *
  * Each row picks a file, signs it (POST /uploads/sign, purpose STAFF_PHOTO or
@@ -62,13 +62,13 @@ const recordForm = (patch: Partial<AccountForm> = {}): AccountForm => ({
   ...patch,
 });
 
-describe('BR-264: slots, purposes and content types', () => {
-  it('BR-264: the photo signs as STAFF_PHOTO and every document as STAFF_DOCUMENT', () => {
+describe('BR-299: slots, purposes and content types', () => {
+  it('BR-299: the photo signs as STAFF_PHOTO and every document as STAFF_DOCUMENT', () => {
     expect(staffUploadPurpose('photo')).toBe('STAFF_PHOTO');
     for (const docType of STAFF_DOCUMENT_TYPES) expect(staffUploadPurpose(docType)).toBe('STAFF_DOCUMENT');
   });
 
-  it('BR-264: the photo takes JPEG / PNG / WebP only; documents also take PDF', () => {
+  it('BR-299: the photo takes JPEG / PNG / WebP only; documents also take PDF', () => {
     expect(normaliseStaffUploadType('photo', 'image/JPG', null)).toBe('image/jpeg');
     expect(normaliseStaffUploadType('photo', null, 'me.webp')).toBe('image/webp');
     expect(normaliseStaffUploadType('photo', 'application/pdf', 'x.pdf')).toBeNull();
@@ -79,7 +79,17 @@ describe('BR-264: slots, purposes and content types', () => {
     expect(normaliseStaffUploadType('OTHER', 'application/zip', 'a.zip')).toBeNull();
   });
 
-  it('BR-264: the Documents card maps each design row onto one server document type, once', () => {
+  it('BR-299: a generic MIME type (application/octet-stream) falls back to the file extension', () => {
+    expect(normaliseStaffUploadType('ID_PROOF', 'application/octet-stream', 'aadhaar.pdf')).toBe('application/pdf');
+    expect(normaliseStaffUploadType('photo', 'application/octet-stream', 'me.JPG')).toBe('image/jpeg');
+    expect(normaliseStaffUploadType('photo', 'binary/octet-stream', 'scan.pdf')).toBeNull();
+    expect(normaliseStaffUploadType('OTHER', 'application/octet-stream', 'a.zip')).toBeNull();
+    expect(normaliseStaffUploadType('OTHER', 'application/octet-stream', null)).toBeNull();
+    // A specific type the server refuses is still refused, whatever the extension says.
+    expect(normaliseStaffUploadType('photo', 'image/heic', 'x.jpg')).toBeNull();
+  });
+
+  it('BR-299: the Documents card maps each design row onto one server document type, once', () => {
     expect(STAFF_DOCUMENT_ROWS.map((r) => r.docType)).toEqual([
       'ID_PROOF',
       'ADDRESS_PROOF',
@@ -94,8 +104,8 @@ describe('BR-264: slots, purposes and content types', () => {
   });
 });
 
-describe('BR-264: slot state transitions', () => {
-  it('BR-264: a slot goes empty -> uploading -> uploaded, and Remove empties it', () => {
+describe('BR-299: slot state transitions', () => {
+  it('BR-299: a slot goes empty -> uploading -> uploaded, and Remove empties it', () => {
     let u = emptyStaffUploads();
     expect(u.photo).toEqual({ status: 'empty' });
     u = uploadStarted(u, 'photo', 7, 'me.jpg');
@@ -108,14 +118,14 @@ describe('BR-264: slot state transitions', () => {
     expect(u.photo).toEqual({ status: 'empty' });
   });
 
-  it('BR-264: a failure keeps no upload id and carries the message to show', () => {
+  it('BR-299: a failure keeps no upload id and carries the message to show', () => {
     let u = uploadStarted(emptyStaffUploads(), 'BANK_PROOF', 1, 'cheque.pdf');
     u = uploadFailed(u, 'BANK_PROOF', 1, 'staffAccountCreate.upload.error.failed');
     expect(u.BANK_PROOF).toEqual({ status: 'failed', fileName: 'cheque.pdf', errorKey: 'staffAccountCreate.upload.error.failed' });
     expect(buildStaffUploadsPayload(u)).toEqual({});
   });
 
-  it('BR-264: a late result of a removed or replaced upload is ignored', () => {
+  it('BR-299: a late result of a removed or replaced upload is ignored', () => {
     let u = uploadStarted(emptyStaffUploads(), 'photo', 1, 'a.jpg');
     u = uploadRemoved(u, 'photo');
     expect(uploadSucceeded(u, 'photo', 1, U1).photo).toEqual({ status: 'empty' });
@@ -125,12 +135,12 @@ describe('BR-264: slot state transitions', () => {
   });
 });
 
-describe('BR-264: the create body', () => {
-  it('BR-264: nothing uploaded sends neither photoUploadId nor documents', () => {
+describe('BR-299: the create body', () => {
+  it('BR-299: nothing uploaded sends neither photoUploadId nor documents', () => {
     expect(buildStaffUploadsPayload(emptyStaffUploads())).toEqual({});
   });
 
-  it('BR-264: only finished uploads are sent, one entry per document type', () => {
+  it('BR-299: only finished uploads are sent, one entry per document type', () => {
     let u = uploaded(emptyStaffUploads(), 'photo', U1);
     u = uploaded(u, 'BANK_PROOF', U2);
     u = uploaded(u, 'ID_PROOF', U3);
@@ -144,7 +154,7 @@ describe('BR-264: the create body', () => {
     });
   });
 
-  it('BR-264: POST /admin/warehouse-staff carries the ids; a login never does', () => {
+  it('BR-299: POST /admin/warehouse-staff carries the ids; a login never does', () => {
     let u = uploaded(emptyStaffUploads(), 'photo', U1);
     u = uploaded(u, 'EDUCATION', U2);
     const record = buildAccountRequest(recordForm({ uploads: u }), WH, TODAY);
@@ -162,7 +172,7 @@ describe('BR-264: the create body', () => {
     expect(Object.keys(login.body.body)).not.toContain('documents');
   });
 
-  it('BR-264: the form cannot be sent while an upload is still in progress', () => {
+  it('BR-299: the form cannot be sent while an upload is still in progress', () => {
     const u = uploadStarted(emptyStaffUploads(), 'photo', 1, 'a.jpg');
     expect(buildAccountRequest(recordForm({ uploads: u }), WH, TODAY)).toEqual({
       ok: false,
@@ -171,13 +181,13 @@ describe('BR-264: the create body', () => {
   });
 });
 
-describe('BR-264: server errors land on the row they name', () => {
+describe('BR-299: server errors land on the row they name', () => {
   const sent = [
     { docType: 'ID_PROOF' as const, uploadId: U3 },
     { docType: 'BANK_PROOF' as const, uploadId: U2 },
   ];
 
-  it('BR-264: body paths map to slots through the documents that were sent', () => {
+  it('BR-299: body paths map to slots through the documents that were sent', () => {
     expect(staffUploadSlotOfApiPath('body.photoUploadId', sent)).toBe('photo');
     expect(staffUploadSlotOfApiPath('body.documents.1.uploadId', sent)).toBe('BANK_PROOF');
     expect(staffUploadSlotOfApiPath('body.documents.0.docType', sent)).toBe('ID_PROOF');
@@ -185,7 +195,7 @@ describe('BR-264: server errors land on the row they name', () => {
     expect(staffUploadSlotOfApiPath('body.email', sent)).toBeNull();
   });
 
-  it('BR-264: 422 marks the row invalid, 409 marks it as attached elsewhere, other codes mark nothing', () => {
+  it('BR-299: 422 marks the row invalid, 409 marks it as attached elsewhere, other codes mark nothing', () => {
     expect(staffUploadServerErrors('VALIDATION_FAILED', { 'body.photoUploadId': ['x'], 'body.documents.1.uploadId': ['x'] }, sent)).toEqual({
       photo: 'staffAccountCreate.upload.error.invalid',
       BANK_PROOF: 'staffAccountCreate.upload.error.invalid',
@@ -197,7 +207,7 @@ describe('BR-264: server errors land on the row they name', () => {
     expect(staffUploadServerErrors('FORBIDDEN', undefined, sent)).toEqual({});
   });
 
-  it('BR-264: a refused upload is dropped from the form so it is not sent again', () => {
+  it('BR-299: a refused upload is dropped from the form so it is not sent again', () => {
     let u = uploaded(emptyStaffUploads(), 'photo', U1);
     u = uploaded(u, 'OTHER', U2);
     u = withServerUploadErrors(u, { photo: 'staffAccountCreate.upload.error.inUse' });
@@ -207,7 +217,7 @@ describe('BR-264: server errors land on the row they name', () => {
   });
 });
 
-describe('BR-264: pick and upload', () => {
+describe('BR-299: pick and upload', () => {
   const bytes = new Uint8Array([1, 2, 3]);
   const deps = (patch: Partial<StaffUploadDeps> = {}): StaffUploadDeps => ({
     pick: vi.fn(async () => ({ kind: 'picked' as const, file: { uri: 'file:///a.jpg', type: 'image/jpeg', name: 'a.jpg', size: 3 } })),
@@ -216,14 +226,14 @@ describe('BR-264: pick and upload', () => {
     ...patch,
   });
 
-  it('BR-264: a picked photo is signed as STAFF_PHOTO with its real size and type, and resolves with the upload id', async () => {
+  it('BR-299: a picked photo is signed as STAFF_PHOTO with its real size and type, and resolves with the upload id', async () => {
     const d = deps();
     await expect(pickAndUploadStaffFile('photo', d)).resolves.toEqual({ kind: 'uploaded', uploadId: U1, fileName: 'a.jpg' });
     expect(d.pick).toHaveBeenCalledWith('photo');
     expect(d.upload).toHaveBeenCalledWith({ purpose: 'STAFF_PHOTO', contentType: 'image/jpeg', sizeBytes: 3, fileName: 'a.jpg', data: bytes });
   });
 
-  it('BR-264: a document uses the document picker and STAFF_DOCUMENT', async () => {
+  it('BR-299: a document uses the document picker and STAFF_DOCUMENT', async () => {
     const d = deps({
       pick: vi.fn(async () => ({ kind: 'picked' as const, file: { uri: 'file:///c.pdf', type: 'application/pdf', name: null, size: null } })),
     });
@@ -233,7 +243,7 @@ describe('BR-264: pick and upload', () => {
     expect(d.upload).toHaveBeenCalledWith(expect.objectContaining({ purpose: 'STAFF_DOCUMENT', contentType: 'application/pdf' }));
   });
 
-  it('BR-264: cancel, a refused type, an empty or oversized file and a failed upload never report success', async () => {
+  it('BR-299: cancel, a refused type, an empty or oversized file and a failed upload never report success', async () => {
     await expect(pickAndUploadStaffFile('photo', deps({ pick: vi.fn(async () => ({ kind: 'cancelled' as const })) }))).resolves.toEqual({ kind: 'cancelled' });
     const pdfAsPhoto = deps({
       pick: vi.fn(async () => ({ kind: 'picked' as const, file: { uri: 'u', type: 'application/pdf', name: 'a.pdf', size: 3 } })),
@@ -254,14 +264,14 @@ describe('BR-264: pick and upload', () => {
   });
 });
 
-describe('BR-264: the screen and its strings', () => {
+describe('BR-299: the screen and its strings', () => {
   const source = fs.readFileSync(
     path.join(__dirname, '..', 'screens', 'warehouse', 'staff-attendance', 'CreateStaffAccountScreen.tsx'),
     'utf8',
   );
   const pure = fs.readFileSync(path.join(__dirname, '..', 'screens', 'warehouse', 'staff-attendance', 'staffUploads.ts'), 'utf8');
 
-  it('BR-264: the "uploads unavailable" notes are gone and the pure module imports no native code', () => {
+  it('BR-299: the "uploads unavailable" notes are gone and the pure module imports no native code', () => {
     expect(source).not.toContain('uploadsUnavailable');
     expect(Object.keys(enCreate)).not.toContain('staffAccountCreate.uploadsUnavailable');
     expect(Object.keys(taCreate)).not.toContain('staffAccountCreate.uploadsUnavailable');
@@ -269,11 +279,11 @@ describe('BR-264: the screen and its strings', () => {
     expect(pure).not.toMatch(/@react-native-documents/);
   });
 
-  it('BR-264: submit is disabled while an upload is in progress', () => {
+  it('BR-299: submit is disabled while an upload is in progress', () => {
     expect(source).toMatch(/disabled=\{create\.isPending \|\| uploading\}/);
   });
 
-  it('BR-264: every upload string exists in English and in a different Tamil string', () => {
+  it('BR-299: every upload string exists in English and in a different Tamil string', () => {
     const en = enCreate as Record<string, string>;
     const ta = taCreate as Record<string, string>;
     const keys = Object.keys(en).filter((k) => k.startsWith('staffAccountCreate.upload.'));
@@ -285,15 +295,15 @@ describe('BR-264: the screen and its strings', () => {
   });
 });
 
-describe('BR-264: Staff Detail photo and documents', () => {
-  it('BR-264: only a real signed URL is loaded or opened', () => {
+describe('BR-299: Staff Detail photo and documents', () => {
+  it('BR-299: only a real signed URL is loaded or opened', () => {
     expect(staffFileUri('https://cdn.example/x?sig=1')).toBe('https://cdn.example/x?sig=1');
     expect(staffFileUri('staff/abc.jpg')).toBeNull();
     expect(staffFileUri(null)).toBeNull();
     expect(staffFileUri('')).toBeNull();
   });
 
-  it('BR-264: each stored document is listed with its type label, in the server order', () => {
+  it('BR-299: each stored document is listed with its type label, in the server order', () => {
     expect(
       staffDocumentRows([
         { id: 'd1', docType: 'BANK_PROOF', fileUrl: 'https://x/1' },
@@ -306,7 +316,7 @@ describe('BR-264: Staff Detail photo and documents', () => {
     expect(staffDocumentRows(undefined)).toEqual([]);
   });
 
-  it('BR-264: a document opens with a FRESH signed URL from a new detail read, never the one loaded with the screen', async () => {
+  it('BR-299: a document opens with a FRESH signed URL from a new detail read, never the one loaded with the screen', async () => {
     const reread = vi.fn(async (_signal?: AbortSignal) => ({
       documents: [
         { id: 'd1', fileUrl: 'http://localhost:3000/storage/staff_document/a.pdf?expires=new&sig=2', mimeType: 'application/pdf' },
@@ -323,14 +333,14 @@ describe('BR-264: Staff Detail photo and documents', () => {
     expect(reread).toHaveBeenCalledTimes(2);
   });
 
-  it('BR-264: a document that is gone or has no loadable URL resolves to null (the screen says so), a failed read rejects', async () => {
+  it('BR-299: a document that is gone or has no loadable URL resolves to null (the screen says so), a failed read rejects', async () => {
     const reread = async () => ({ documents: [{ id: 'd1', fileUrl: 'staff_document/a.pdf', mimeType: 'application/pdf' }] });
     await expect(freshStaffDocumentUrl(reread, 'd1')).resolves.toBeNull();
     await expect(freshStaffDocumentUrl(reread, 'missing')).resolves.toBeNull();
     await expect(freshStaffDocumentUrl(async () => Promise.reject(new Error('offline')), 'd1')).rejects.toThrow('offline');
   });
 
-  it('BR-264: Staff Detail opens documents in the in-app viewer, not by handing the URL to another app', () => {
+  it('BR-299: Staff Detail opens documents in the in-app viewer, not by handing the URL to another app', () => {
     const src = fs.readFileSync(
       path.resolve(__dirname, '../screens/warehouse/staff-attendance/StaffDetailScreen.tsx'),
       'utf8',
@@ -341,7 +351,7 @@ describe('BR-264: Staff Detail photo and documents', () => {
     expect(src).toMatch(/preview\.viewer/);
   });
 
-  it('BR-264: onUploadStart runs only once a usable file was picked', async () => {
+  it('BR-299: onUploadStart runs only once a usable file was picked', async () => {
     const onStart = vi.fn();
     const ok: StaffUploadDeps = {
       pick: vi.fn(async () => ({ kind: 'picked' as const, file: { uri: 'u', type: 'image/png', name: 'p.png', size: 3 } })),

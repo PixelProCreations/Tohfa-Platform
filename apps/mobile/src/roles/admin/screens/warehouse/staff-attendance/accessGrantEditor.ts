@@ -1,5 +1,5 @@
 /**
- * BR-265: the pure logic of the Assign Access grant editor. Kept out of the
+ * BR-300: the pure logic of the Assign Access grant editor. Kept out of the
  * screen so it is tested in plain Node (../../../tests/staff_access_grant_editor.test.ts).
  *
  * Everything is derived from GET /roles. Each role's grants carry their
@@ -27,7 +27,7 @@ export type EditorMode = 'none' | 'noPermission' | 'locked' | 'edit';
 
 /**
  * Edit only when the viewer holds role.permission.edit AND the server says the
- * role is `editable` (SUPER_ADMIN, FARMER and CUSTOMER are locked, BR-265 item 3).
+ * role is `editable` (SUPER_ADMIN, FARMER and CUSTOMER are locked, BR-300 item 3).
  */
 export function editorMode(can: PermissionCheck, role: RoleDefinitionDto | undefined): EditorMode {
   if (role === undefined) return 'none';
@@ -64,7 +64,7 @@ export type GrantCheck = GrantViolationReason | 'ROLE_LOCKED' | 'UNKNOWN_ROLE';
 
 /**
  * Null when `roleCode` may hold `permissionCode` at `scope`; otherwise the
- * first BR-265 rule it breaks, in the server's order. The default and `none`
+ * first BR-300 rule it breaks, in the server's order. The default and `none`
  * are always allowed for an editable role.
  */
 export function checkGrant(
@@ -226,7 +226,7 @@ export function moduleToggle(mod: GrantModule, on: boolean): Record<string, Gran
 }
 
 /**
- * The PUT body (patch-style, BR-265 item 6): only rows that differ from the
+ * The PUT body (patch-style, BR-300 item 6): only rows that differ from the
  * server, ordered by code. Null when there is nothing to save.
  */
 export function grantDraftBody(roles: readonly RoleDefinitionDto[], roleCode: string, draft: GrantDraft): UpdateRolePermissionsBody | null {

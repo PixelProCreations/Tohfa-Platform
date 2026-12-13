@@ -25,7 +25,7 @@
  * one `zoneId`; every other role must not send one.
  *
  * The body is strict: role, fullName, mobile (E.164), zoneId, plus the
- * optional login details of BR-253: email (login email, server trims and
+ * optional login details of BR-297: email (login email, server trims and
  * lower-cases), altMobile (E.164, never equal to mobile), idProofType,
  * idProofNumber (needs idProofType; the server checks its shape for the type,
  * keeps only the last 4 characters and discards the rest, so the full number
@@ -46,12 +46,12 @@ import { adminGet, adminPost, adminPut } from './http';
 export const ADMIN_ACCOUNT_ROLES = ['SUPER_ADMIN', 'TOHFA_ADMIN', 'FARMER_ADMIN', 'MAIN_WH_ADMIN'] as const;
 export type AdminAccountRole = (typeof ADMIN_ACCOUNT_ROLES)[number];
 
-/** docs/openapi.yaml ID proof types a login account may record (BR-253; the same list as a staff record). */
+/** docs/openapi.yaml ID proof types a login account may record (BR-297; the same list as a staff record). */
 export const ADMIN_ID_PROOF_TYPES = ['AADHAAR', 'PAN', 'DRIVING_LICENSE', 'VOTER_ID', 'PASSPORT'] as const;
 export type AdminIdProofType = (typeof ADMIN_ID_PROOF_TYPES)[number];
 
 /**
- * BR-253: the ID proof number formats the server accepts, per type, checked
+ * BR-297: the ID proof number formats the server accepts, per type, checked
  * AFTER normaliseIdProofNumber. Must match the server's validation exactly.
  */
 export const ADMIN_ID_PROOF_NUMBER_PATTERNS: Readonly<Record<AdminIdProofType, RegExp>> = {
@@ -74,7 +74,7 @@ export function normaliseIdProofNumber(raw: string): string {
 export const ADMIN_ID_PROOF_LAST4_PATTERN = /^[A-Z0-9]{4}$/;
 
 /**
- * BR-253: the optional login details both login create bodies accept. Each key
+ * BR-297: the optional login details both login create bodies accept. Each key
  * is sent only when it has a value. idProofNumber is the full normalised
  * number; the server stores only its last 4 characters.
  */
@@ -145,10 +145,10 @@ export interface AdminAccountCreatedDto extends Partial<AdminLoginDetailsDto> {
 export const ADMIN_MOBILE_PATTERN = /^\+[1-9][0-9]{7,14}$/;
 /** API validation limit, not a business threshold. */
 export const ADMIN_NAME_MAX = 120;
-/** API validation limits of the BR-253 login details, not business thresholds. */
+/** API validation limits of the BR-297 login details, not business thresholds. */
 export const ADMIN_EMAIL_MAX = 254;
 
-/** 409 code of a login email already used by another account (BR-253). */
+/** 409 code of a login email already used by another account (BR-297). */
 export const ADMIN_EMAIL_TAKEN = 'ADMIN_EMAIL_TAKEN';
 
 /** 401, 403, 409 (mobile taken: CONFLICT; email taken: ADMIN_EMAIL_TAKEN), 422, 500. */
@@ -266,7 +266,7 @@ export function listAdminAccounts(params: ListAdminAccountsParams = {}, signal?:
 
 /**
  * docs/openapi.yaml `AdminAccountDetail`. No mobile and no credential, ever.
- * The BR-253 login details (altMobile, idProofType, idProofNumberLast4,
+ * The BR-297 login details (altMobile, idProofType, idProofNumberLast4,
  * emergencyContactPhone) are optional here only so an older server that
  * omits them still parses; the list rows never carry them.
  */

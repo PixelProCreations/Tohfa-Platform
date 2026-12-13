@@ -1,5 +1,5 @@
 /**
- * Super Admin home "Market Control" card (BR-252).
+ * Super Admin home "Market Control" card (BR-296).
  *
  * ONE global control over every active warehouse: the badge summarizes each
  * warehouse's EFFECTIVE market state (manual flag plus due schedules, the same
@@ -87,6 +87,8 @@ export function MarketControlCard({ can, onOpenSchedule }: MarketControlCardProp
   const groups = data ? groupUpcomingSchedules(data.schedules, new Date()) : [];
   const badge = status && status !== 'NONE' ? { label: t(MARKET_STATUS_LABEL_KEY[status]), tone: BADGE_TONE[status] } : null;
   const loadFailed = canManage && overview.isError;
+  // Some warehouses did not load (the rest are shown): name them, with the same retry.
+  const failedNames = data && data.failedWarehouses.length > 0 ? data.failedWarehouses.map((w) => w.name).join(', ') : null;
   const toggleDisabled = !canManage || action === null || setAll.isPending;
   const reasonError = closeReasonError(reason);
 
@@ -153,6 +155,18 @@ export function MarketControlCard({ can, onOpenSchedule }: MarketControlCardProp
           accessibilityRole="button"
         >
           <Text style={styles.errorText}>{t('marketControl.status.loadError')}</Text>
+          <RefreshIcon size={14} color={adminColors.brandDeep} />
+          <Text style={styles.retryText}>{t('marketControl.retry')}</Text>
+        </TouchableOpacity>
+      ) : null}
+      {failedNames !== null ? (
+        <TouchableOpacity
+          style={styles.retryRow}
+          onPress={() => void overview.refetch()}
+          activeOpacity={0.7}
+          accessibilityRole="button"
+        >
+          <Text style={styles.errorText}>{t('marketControl.status.partialLoadError', { names: failedNames })}</Text>
           <RefreshIcon size={14} color={adminColors.brandDeep} />
           <Text style={styles.retryText}>{t('marketControl.retry')}</Text>
         </TouchableOpacity>
@@ -227,7 +241,7 @@ export function MarketControlCard({ can, onOpenSchedule }: MarketControlCardProp
         })}
       </View>
 
-      {/* Close: a reason is required by the API (BR-252). */}
+      {/* Close: a reason is required by the API (BR-296). */}
       <Modal visible={closeOpen} transparent animationType="fade" onRequestClose={() => setCloseOpen(false)}>
         <View style={styles.overlay}>
           <View style={styles.sheet}>

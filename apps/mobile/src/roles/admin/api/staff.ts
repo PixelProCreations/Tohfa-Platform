@@ -9,7 +9,7 @@
  * Shapes mirror apps/api/src/modules/warehouse-staff/warehouse-staff.schema.ts.
  * A staff member is NOT a user (no login): there is no staff type (driver /
  * warehouse), no vehicle and no delivery figures, so this module carries none
- * of them. The BR-252 details (personal, contact, employment, bank, emergency
+ * of them. The BR-295 details (personal, contact, employment, bank, emergency
  * contact; a contact email, not a login) are optional on create and returned
  * only by the detail read.
  *
@@ -44,12 +44,12 @@ export interface StaffDto {
   updatedAt: string | null;
 }
 
-// ─── BR-252: personal, contact, employment, bank and emergency details ───────
+// ─── BR-295: personal, contact, employment, bank and emergency details ───────
 // Enum values mirror warehouse-staff.schema.ts; they are request values and
 // display lookups only. The ID proof NUMBER is sent in full and only its last 4
-// characters are stored and returned (BR-263). The server still accepts marital
+// characters are stored and returned (BR-298). The server still accepts marital
 // status, guardian name, nationality and a name on the ID proof, but this app
-// no longer collects them (BR-252), so they are absent from these types.
+// no longer collects them (BR-295), so they are absent from these types.
 
 export const STAFF_GENDERS = ['MALE', 'FEMALE', 'OTHER'] as const;
 export type StaffGender = (typeof STAFF_GENDERS)[number];
@@ -67,7 +67,7 @@ export type StaffBankAccountType = (typeof STAFF_BANK_ACCOUNT_TYPES)[number];
 export const STAFF_EMERGENCY_RELATIONSHIPS = ['SPOUSE', 'PARENT', 'SIBLING', 'CHILD', 'FRIEND', 'OTHER'] as const;
 export type StaffEmergencyRelationship = (typeof STAFF_EMERGENCY_RELATIONSHIPS)[number];
 
-/** The BR-252 scalars of a create body: each optional, never sent as ''. */
+/** The BR-295 scalars of a create body: each optional, never sent as ''. */
 export interface StaffProfileFields {
   /** YYYY-MM-DD, not before 1900-01-01, not after today (IST). */
   dateOfBirth?: string;
@@ -84,7 +84,7 @@ export interface StaffProfileFields {
   pinCode?: string;
   idProofType?: StaffIdProofType;
   /**
-   * BR-263: the full number, normalised (normaliseIdProofNumber) and matching
+   * BR-298: the full number, normalised (normaliseIdProofNumber) and matching
    * its type's pattern; needs idProofType. The server keeps the last 4 only.
    */
   idProofNumber?: string;
@@ -113,7 +113,7 @@ export interface CreateStaffEmergencyContact {
   address?: string;
 }
 
-/** API validation limits (warehouse-staff.schema.ts, BR-252), not business thresholds. */
+/** API validation limits (warehouse-staff.schema.ts, BR-295), not business thresholds. */
 export const STAFF_PROFILE_LIMITS = {
   email: 254,
   addressLine: 300,
@@ -136,7 +136,7 @@ export const STAFF_EMPLOYEE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$/;
 export const STAFF_ACCOUNT_NUMBER_PATTERN = /^[0-9]{9,18}$/;
 export const STAFF_IFSC_PATTERN = /^[A-Z]{4}0[A-Z0-9]{6}$/;
 
-/** BR-264: the document types a staff record can carry, one upload each (warehouse-staff.schema.ts). */
+/** BR-299: the document types a staff record can carry, one upload each (warehouse-staff.schema.ts). */
 export const STAFF_DOCUMENT_TYPES = [
   'ID_PROOF',
   'ADDRESS_PROOF',
@@ -149,7 +149,7 @@ export const STAFF_DOCUMENT_TYPES = [
 ] as const;
 export type StaffDocumentType = (typeof STAFF_DOCUMENT_TYPES)[number];
 
-/** BR-264: one STAFF_DOCUMENT upload (the caller's own) for one document type. */
+/** BR-299: one STAFF_DOCUMENT upload (the caller's own) for one document type. */
 export interface StaffDocumentInput {
   docType: StaffDocumentType;
   uploadId: string;
@@ -170,13 +170,13 @@ export interface CreateStaffBody extends StaffProfileFields {
   status?: StaffStatus;
   bankAccount?: CreateStaffBankAccount;
   emergencyContact?: CreateStaffEmergencyContact;
-  /** BR-264: the caller's own STAFF_PHOTO upload. */
+  /** BR-299: the caller's own STAFF_PHOTO upload. */
   photoUploadId?: string;
-  /** BR-264: at most one per document type, each upload once. Create-only. */
+  /** BR-299: at most one per document type, each upload once. Create-only. */
   documents?: StaffDocumentInput[];
 }
 
-/** The BR-252 scalars of a PATCH: null clears one. */
+/** The BR-295 scalars of a PATCH: null clears one. */
 export type UpdateStaffProfileFields = { [K in keyof StaffProfileFields]?: StaffProfileFields[K] | null };
 
 /** docs/openapi.yaml `WarehouseStaffUpdate`: at least one field. */
@@ -187,11 +187,11 @@ export interface UpdateStaffBody extends UpdateStaffProfileFields {
   phone?: string | null;
   joinedOn?: string;
   status?: StaffStatus;
-  /** BR-264: a new STAFF_PHOTO upload sets or replaces the photo; null removes it. */
+  /** BR-299: a new STAFF_PHOTO upload sets or replaces the photo; null removes it. */
   photoUploadId?: string | null;
 }
 
-/** BR-264: a stored file of a staff record; `fileUrl` is a short-lived signed read URL. */
+/** BR-299: a stored file of a staff record; `fileUrl` is a short-lived signed read URL. */
 export interface StaffDocumentDto {
   id: string;
   docType: StaffDocumentType;
@@ -214,14 +214,14 @@ export interface StaffDetailDto extends StaffDto {
   city: string | null;
   pinCode: string | null;
   idProofType: StaffIdProofType | null;
-  /** BR-263: the last 4 characters only; the full number is never returned. */
+  /** BR-298: the last 4 characters only; the full number is never returned. */
   idProofNumberLast4: string | null;
   employeeId: string | null;
   employmentType: StaffEmploymentType | null;
   department: string | null;
-  /** BR-264: a short-lived signed read URL of the photo, or null. */
+  /** BR-299: a short-lived signed read URL of the photo, or null. */
   photoUrl: string | null;
-  /** BR-264: the record's files, oldest first. */
+  /** BR-299: the record's files, oldest first. */
   documents: StaffDocumentDto[];
   bankAccount: {
     accountHolderName: string;
@@ -294,7 +294,7 @@ export function listStaff(params: ListStaffParams = {}, signal?: AbortSignal): P
   );
 }
 
-/** The detail read: the BR-252 details are on this one, never on list rows. */
+/** The detail read: the BR-295 details are on this one, never on list rows. */
 export function getStaff(id: string, signal?: AbortSignal): Promise<StaffDetailDto> {
   return adminGet<StaffDetailDto>(staffPath(id), undefined, signal);
 }

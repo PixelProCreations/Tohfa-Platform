@@ -1,17 +1,17 @@
 /**
- * Role definitions and in-app grant editing (docs/openapi.yaml `/roles`, BR-109, BR-265):
+ * Role definitions and in-app grant editing (docs/openapi.yaml `/roles`, BR-109, BR-300):
  *   GET    /roles                              role.definition.view  (SA/TOHFA all; FARMER_ADMIN, MAIN, SUB view; FARMER, CUSTOMER 403)
  *   GET    /roles/{code}                       role.definition.view  (404 for an unknown code)
  *   PUT    /roles/{code}/permissions           role.permission.edit  (SUPER_ADMIN only)
  *   DELETE /roles/{code}/permissions/overrides role.permission.edit  (SUPER_ADMIN only)
  *
- * The rows come from the roles / role_permissions tables. Since BR-265 a Super
+ * The rows come from the roles / role_permissions tables. Since BR-300 a Super
  * Admin may override a role's docs/rbac.json grants in-app: the PUT is
  * patch-style (listed permissions are set, `none` removes one, the rest are
  * unchanged; a grant set back to its default stops being an override), and the
  * DELETE restores every override of the role to its default. Both answer with
  * the role as GET /roles/{code}. Neither moves money, so neither takes an
- * Idempotency-Key; replaying the same PUT writes nothing (BR-265 rule 7).
+ * Idempotency-Key; replaying the same PUT writes nothing (BR-300 rule 7).
  *
  * No UI imports, so any admin area can reuse it.
  */
@@ -29,9 +29,9 @@ export interface RolePermissionGrantDto {
   scope: Exclude<GrantScope, 'none'>;
   /** The predicate of a `conditional` grant; null otherwise. */
   predicate: string | null;
-  /** BR-265: true when this scope was set in-app and differs from docs/rbac.json. */
+  /** BR-300: true when this scope was set in-app and differs from docs/rbac.json. */
   isOverride: boolean;
-  /** BR-265: the docs/rbac.json grant (what a reset restores). */
+  /** BR-300: the docs/rbac.json grant (what a reset restores). */
   defaultScope: GrantScope;
 }
 
@@ -54,9 +54,9 @@ export interface RoleDefinitionDto {
   summary: string | null;
   /** Granted permissions only, ordered by code. */
   permissions: RolePermissionGrantDto[];
-  /** BR-265: false for the locked roles (SUPER_ADMIN, FARMER, CUSTOMER). */
+  /** BR-300: false for the locked roles (SUPER_ADMIN, FARMER, CUSTOMER). */
   editable: boolean;
-  /** BR-265: every in-app override of this role, ordered by permission code. */
+  /** BR-300: every in-app override of this role, ordered by permission code. */
   overrides: RoleGrantOverrideDto[];
 }
 
@@ -69,7 +69,7 @@ export interface UpdateRolePermissionsBody {
   grants: { permissionCode: string; scope: GrantScope }[];
 }
 
-/** docs/openapi.yaml `Problem.meta.violations` of ROLE_GRANT_NOT_ALLOWED (BR-265 item 4). */
+/** docs/openapi.yaml `Problem.meta.violations` of ROLE_GRANT_NOT_ALLOWED (BR-300 item 4). */
 export type GrantViolationReason =
   | 'SUPER_ADMIN_ONLY'
   | 'CONDITIONAL_NOT_DEFAULT'
@@ -109,12 +109,12 @@ function rolePath(code: string): string {
   return `${BASE}/${encodeURIComponent(code)}`;
 }
 
-/** BR-265: set the listed grants of an editable role (patch-style); answers with the role after the change. */
+/** BR-300: set the listed grants of an editable role (patch-style); answers with the role after the change. */
 export function updateRolePermissions(code: string, body: UpdateRolePermissionsBody): Promise<RoleDefinitionDto> {
   return adminPut<RoleDefinitionDto>(`${rolePath(code)}/permissions`, body);
 }
 
-/** BR-265: restore every override of the role to its docs/rbac.json default; answers with the role. */
+/** BR-300: restore every override of the role to its docs/rbac.json default; answers with the role. */
 export function resetRoleOverrides(code: string): Promise<RoleDefinitionDto> {
   return adminDelete<RoleDefinitionDto>(`${rolePath(code)}/permissions/overrides`);
 }

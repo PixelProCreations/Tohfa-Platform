@@ -109,11 +109,11 @@ export interface AccountForm {
   role: ApplicationRole | null;
   /** A Farmer Admin's one zone (GET /admin/zones), sent only for that role (BR-112). */
   zoneId: string | null;
-  /** BR-252 details: sent only on a staff record (no login). */
+  /** BR-295 details: sent only on a staff record (no login). */
   details: StaffDetailsForm;
-  /** BR-253 details: sent only with an application login. */
+  /** BR-297 details: sent only with an application login. */
   login: LoginDetailsForm;
-  /** BR-264 photo / document uploads: sent only on a staff record (no login). */
+  /** BR-299 photo / document uploads: sent only on a staff record (no login). */
   uploads: StaffUploads;
 }
 
@@ -134,7 +134,7 @@ export function emptyAccountForm(today: string): AccountForm {
   };
 }
 
-/** First and last name; neither mode has a middle name (BR-252, BR-253). */
+/** First and last name; neither mode has a middle name (BR-295, BR-297). */
 export function fullNameOf(form: Pick<AccountForm, 'firstName' | 'lastName'>): string {
   return [form.firstName, form.lastName]
     .map((part) => part.trim())
@@ -156,17 +156,17 @@ export type AccountRequestResult =
  * The request the form sends. A login goes to POST /admin/accounts, or to
  * POST /admin/sub-warehouse-admins for a Sub Warehouse Admin (which needs a
  * warehouse). A record without a login goes to POST /admin/warehouse-staff
- * through the same body builder as the Add Staff form, plus the BR-252 details
+ * through the same body builder as the Add Staff form, plus the BR-295 details
  * (validated first; any invalid one stops the request with field errors), the
- * BR-263 ID proof number, and the BR-264 photo / document upload ids (only
+ * BR-298 ID proof number, and the BR-299 photo / document upload ids (only
  * finished uploads; the request is refused while one is still uploading).
  *
- * The login endpoints create no warehouse_staff record, so the BR-252 details
+ * The login endpoints create no warehouse_staff record, so the BR-295 details
  * are never sent with a login (the screen hides them). A login sends instead
- * its BR-253 details (loginAccountDetails.ts): the required login email and
+ * its BR-297 details (loginAccountDetails.ts): the required login email and
  * the optional alternate mobile, ID proof type, name on ID and emergency
  * number, each validated first and omitted when empty. Both modes' fullName is
- * first + last name (no middle name, BR-252 / BR-253). FARMER_ADMIN needs its one zone (BR-112), picked from
+ * first + last name (no middle name, BR-295 / BR-297). FARMER_ADMIN needs its one zone (BR-112), picked from
  * GET /admin/zones; no other role ever sends one.
  *
  * `today` is the Asia/Kolkata date a birth date may not be after.
@@ -195,7 +195,7 @@ export function buildAccountRequest(
     if (!result.ok) return result;
     const fieldErrors = validateStaffDetails(form.details, today);
     if (Object.keys(fieldErrors).length > 0) return { ok: false, errorKey: 'staffAccountCreate.error.fixFields', fieldErrors };
-    // BR-264: never send while a file is still uploading (its id is not known yet).
+    // BR-299: never send while a file is still uploading (its id is not known yet).
     if (isAnyUploading(form.uploads)) return { ok: false, errorKey: 'staffAccountCreate.upload.error.pending' };
     return {
       ok: true,
@@ -208,7 +208,7 @@ export function buildAccountRequest(
   if (mobile === null) return { ok: false, errorKey: 'staffAccess.create.error.mobile' };
   const role = form.role;
   const zoneId = form.zoneId ?? '';
-  // Zone and warehouse first, as before BR-253; then the login details, all at once with field errors.
+  // Zone and warehouse first, as before BR-297; then the login details, all at once with field errors.
   if (role === 'FARMER_ADMIN' && zoneId === '') return { ok: false, errorKey: 'staffAccess.create.error.zone' };
   if (role === 'SUB_WH_ADMIN' && warehouseId === undefined) return { ok: false, errorKey: 'staff.form.error.warehouse' };
   const fieldErrors = validateLoginDetails(form.login, form.mobile);
@@ -224,8 +224,8 @@ export function buildAccountRequest(
 
 /**
  * Inline errors for a failed create, read with the paths of the endpoint the
- * form sent to: a login's body.email / body.altMobile are its BR-253 fields,
- * a staff record's body.email / body.altPhone are its BR-252 ones.
+ * form sent to: a login's body.email / body.altMobile are its BR-297 fields,
+ * a staff record's body.email / body.altPhone are its BR-295 ones.
  */
 export function accountServerFieldErrors(
   access: AccountAccess,

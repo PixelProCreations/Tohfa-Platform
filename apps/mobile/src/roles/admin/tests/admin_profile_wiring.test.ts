@@ -15,6 +15,7 @@ import { en } from '../i18n';
 import adminProfileEn from '../i18n/adminProfile.en.json';
 import adminProfileTa from '../i18n/adminProfile.ta.json';
 import {
+  accountStatusDotTone,
   adminPasswordChangeMessage,
   adminPasswordFormMessage,
   adminProfileBackTarget,
@@ -155,6 +156,34 @@ describe('AdminProfileScreen carries no fake success', () => {
 
   it('no hex colours in the screen', () => {
     expect(PROFILE_SRC).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
+  });
+});
+
+describe('the status dot follows the account status (PR #206 review)', () => {
+  it('BR-67: green only for ACTIVE; PENDING warns, DISABLED is danger, an unknown status is neutral', () => {
+    expect(accountStatusDotTone('ACTIVE')).toBe('success');
+    expect(accountStatusDotTone('PENDING')).toBe('warning');
+    expect(accountStatusDotTone('DISABLED')).toBe('danger');
+    expect(accountStatusDotTone(undefined)).toBe('neutral');
+  });
+
+  it('the screen no longer draws an always-green dot', () => {
+    expect(PROFILE_SRC).not.toContain('statusDotGreen');
+    expect(PROFILE_SRC).toMatch(/accountStatusDotTone\(me\?\.status\)/);
+  });
+});
+
+describe('warehouse Settings logout dialog is translated (PR #206 review)', () => {
+  const SETTINGS_SRC = read('warehouse/profile-settings/SettingsScreen.tsx');
+
+  it('uses the settings.logout.* catalogue keys, no hard-coded English', () => {
+    expect(SETTINGS_SRC).not.toContain('title="Logout?"');
+    expect(SETTINGS_SRC).not.toContain('confirmLabel="Logout"');
+    expect(SETTINGS_SRC).not.toContain('Are you sure you want to sign out');
+    expect(SETTINGS_SRC).not.toContain('title="Logout"');
+    for (const key of ['settings.row.logout', 'settings.logout.title', 'settings.logout.message', 'settings.logout.confirm']) {
+      expect(SETTINGS_SRC, key).toContain(`t('${key}')`);
+    }
   });
 });
 

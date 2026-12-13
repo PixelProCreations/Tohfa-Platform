@@ -1,5 +1,5 @@
 /**
- * BR-265: what the Assign Access screen does with the answer of a grant write
+ * BR-300: what the Assign Access screen does with the answer of a grant write
  * (PUT /roles/{code}/permissions, DELETE /roles/{code}/permissions/overrides).
  *
  *   - Success: the role the server answers with replaces the cached one at
@@ -29,10 +29,10 @@ function problem(code: string, status: number): ApiError {
   return new ApiError({ type: 'about:blank', title: 'x', status, code } as Problem);
 }
 
-describe('BR-265 the saved role comes from the server answer', () => {
+describe('BR-300 the saved role comes from the server answer', () => {
   const before: RoleListDto = { items: [role('SUPER_ADMIN', { editable: false }), role('TOHFA_ADMIN'), role('MAIN_WH_ADMIN')] };
 
-  it('BR-265: replaces only the answered role, in place, keeping the order', () => {
+  it('BR-300: replaces only the answered role, in place, keeping the order', () => {
     const saved = role('TOHFA_ADMIN', {
       overrides: [{ permissionCode: 'inventory.view', scope: 'none', defaultScope: 'all', updatedBy: null, updatedAt: null }],
     });
@@ -44,20 +44,20 @@ describe('BR-265 the saved role comes from the server answer', () => {
     expect(before.items[1]!.overrides).toEqual([]);
   });
 
-  it('BR-265: a role the list does not hold yet, or no list at all, is left to the refetch', () => {
+  it('BR-300: a role the list does not hold yet, or no list at all, is left to the refetch', () => {
     expect(withRole(before, role('NEW_ROLE'))).toBe(before);
     expect(withRole(undefined, role('TOHFA_ADMIN'))).toBeUndefined();
   });
 });
 
-describe('BR-265 grant write errors', () => {
-  it('BR-265a: ROLE_LOCKED, BR-265c: ROLE_GRANT_NOT_ALLOWED and BR-265j: AUTHORIZATION_UNAVAILABLE use the admin error catalogue', () => {
+describe('BR-300 grant write errors', () => {
+  it('BR-300a: ROLE_LOCKED, BR-300c: ROLE_GRANT_NOT_ALLOWED and BR-300j: AUTHORIZATION_UNAVAILABLE use the admin error catalogue', () => {
     expect(grantWriteErrorKey(problem('ROLE_LOCKED', 409))).toBe('admin.error.ROLE_LOCKED');
     expect(grantWriteErrorKey(problem('ROLE_GRANT_NOT_ALLOWED', 422))).toBe('admin.error.ROLE_GRANT_NOT_ALLOWED');
     expect(grantWriteErrorKey(problem('AUTHORIZATION_UNAVAILABLE', 503))).toBe('admin.error.AUTHORIZATION_UNAVAILABLE');
   });
 
-  it('BR-265o / BR-265b: 403, 404 and 422 VALIDATION_FAILED say what they mean on this screen', () => {
+  it('BR-300o / BR-300b: 403, 404 and 422 VALIDATION_FAILED say what they mean on this screen', () => {
     expect(grantWriteErrorKey(problem('FORBIDDEN', 403))).toBe('staffAccounts.assign.error.FORBIDDEN');
     expect(grantWriteErrorKey(problem('NOT_FOUND', 404))).toBe('staffAccounts.assign.error.NOT_FOUND');
     expect(grantWriteErrorKey(problem('VALIDATION_FAILED', 422))).toBe('staffAccounts.assign.error.VALIDATION_FAILED');

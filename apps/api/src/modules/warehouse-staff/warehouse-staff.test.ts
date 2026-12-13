@@ -134,9 +134,9 @@ describe('warehouse staff schemas', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BR-252: personal, contact, employment, bank and emergency details
+// BR-295: personal, contact, employment, bank and emergency details
 // ---------------------------------------------------------------------------
-/** Every BR-252 scalar. The values carry "Secret"/digits the audit assertions look for. */
+/** Every BR-295 scalar. The values carry "Secret"/digits the audit assertions look for. */
 const FULL_PROFILE = {
   dateOfBirth: '1990-05-17',
   gender: 'FEMALE',
@@ -173,14 +173,14 @@ const FULL_EMERGENCY = {
   altPhone: '+919822233355',
   address: '14 Hiddenroad, Coonoor',
 } as const;
-/** Values that must never appear in an audit row (BR-252: field names only). */
+/** Values that must never appear in an audit row (BR-295: field names only). */
 const PII_VALUES = [
   '1990-05-17', 'Guardian', 'Secretname', '9811100022', 'staff.person', 'Secretlane', '643001', 'Idname', 'Secretperson',
   'EMP/01', '123456789012', '9012', 'SBIN0001234', 'Holder', '9822233344', '9822233355', 'Hiddenroad', 'Dispatch',
 ];
 
-describe('BR-252 warehouse staff details schemas', () => {
-  it('BR-252a: createStaffBody accepts every personal, contact, employment, bank and emergency field, trims, lower-cases the email and upper-cases the IFSC, and accepts null for every optional', () => {
+describe('BR-295 warehouse staff details schemas', () => {
+  it('BR-295a: createStaffBody accepts every personal, contact, employment, bank and emergency field, trims, lower-cases the email and upper-cases the IFSC, and accepts null for every optional', () => {
     const full = createStaffBody.parse({ ...validStaff, ...FULL_PROFILE, bankAccount: FULL_BANK, emergencyContact: FULL_EMERGENCY });
     expect(full.email).toBe('staff.person@example.com');
     expect(full.bankAccount?.ifsc).toBe('SBIN0001234');
@@ -212,7 +212,7 @@ describe('BR-252 warehouse staff details schemas', () => {
     expect(createStaffBody.safeParse({ ...validStaff, dateOfBirth: '1900-01-01' }).success).toBe(true);
   });
 
-  it('BR-252a: createStaffBody rejects bad enums, impossible or pre-1900 dates, a bad PIN, email, phone or employee id, blank or over-long text, a client-sent last 4, and unknown nested fields', () => {
+  it('BR-295a: createStaffBody rejects bad enums, impossible or pre-1900 dates, a bad PIN, email, phone or employee id, blank or over-long text, a client-sent last 4, and unknown nested fields', () => {
     const bank = (patch: Record<string, unknown>) => ({ bankAccount: { ...FULL_BANK, ...patch } });
     const contact = (patch: Record<string, unknown>) => ({ emergencyContact: { ...FULL_EMERGENCY, ...patch } });
     for (const bad of [
@@ -238,7 +238,7 @@ describe('BR-252 warehouse staff details schemas', () => {
     }
   });
 
-  it('BR-252b: updateStaffBody takes the same scalars, null clears each, and bank, emergency contact and a client-sent last 4 are not accepted on PATCH', () => {
+  it('BR-295b: updateStaffBody takes the same scalars, null clears each, and bank, emergency contact and a client-sent last 4 are not accepted on PATCH', () => {
     expect(updateStaffBody.safeParse(FULL_PROFILE).success).toBe(true);
     for (const key of Object.keys(FULL_PROFILE)) {
       expect(updateStaffBody.safeParse({ [key]: null }).success, key).toBe(true);
@@ -251,9 +251,9 @@ describe('BR-252 warehouse staff details schemas', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BR-252 service rules with a mocked repo (no database)
+// BR-295 service rules with a mocked repo (no database)
 // ---------------------------------------------------------------------------
-describe('BR-252 warehouse staff details service (mocked repo)', () => {
+describe('BR-295 warehouse staff details service (mocked repo)', () => {
   /** A repo whose every method fails unless the test provides it: proves which SQL a path reaches. */
   const mockRepo = (impl: Partial<Record<string, (...args: unknown[]) => unknown>>) =>
     new Proxy({} as WarehouseStaffRepo, {
@@ -273,7 +273,7 @@ describe('BR-252 warehouse staff details service (mocked repo)', () => {
     joinedOn: '2026-01-15', status: 'INACTIVE' as const, createdAt: new Date().toISOString(), updatedAt: null,
   };
 
-  it('BR-252c: a date of birth after today (Asia/Kolkata) is 422 on create and on PATCH and nothing is written; today itself is accepted', async () => {
+  it('BR-295c: a date of birth after today (Asia/Kolkata) is 422 on create and on PATCH and nothing is written; today itself is accepted', async () => {
     const svc = unitSvc({});
     const create = await rejects(svc.createStaff(unitScope, createStaffBody.parse({ ...validStaff, warehouseId: newId(), dateOfBirth: '2026-03-12' })));
     expect(create.code).toBe('VALIDATION_FAILED');
@@ -292,7 +292,7 @@ describe('BR-252 warehouse staff details service (mocked repo)', () => {
     expect(inserted).toMatchObject({ dateOfBirth: '2026-03-11' });
   });
 
-  it('BR-252d: the active employee-id unique index violation is 409 STAFF_EMPLOYEE_ID_TAKEN on create, on PATCH and on reactivation', async () => {
+  it('BR-295d: the active employee-id unique index violation is 409 STAFF_EMPLOYEE_ID_TAKEN on create, on PATCH and on reactivation', async () => {
     const taken = Object.assign(new Error('duplicate key'), { code: '23505', constraint: 'uq_warehouse_staff_employee_id_active' });
     const create = unitSvc({ activeWarehouseExists: async () => true, insertStaff: async () => { throw taken; } });
     const created = await rejects(create.createStaff(unitScope, createStaffBody.parse({ ...validStaff, warehouseId: newId(), employeeId: 'EMP-1' })));
@@ -313,7 +313,7 @@ describe('BR-252 warehouse staff details service (mocked repo)', () => {
     await expect(otherSvc.createStaff(unitScope, createStaffBody.parse({ ...validStaff, warehouseId: newId() }))).rejects.toBe(other);
   });
 
-  it('BR-252e: the bank account is handed to the repo as the last 4 digits only, never the full number', async () => {
+  it('BR-295e: the bank account is handed to the repo as the last 4 digits only, never the full number', async () => {
     let bankInput: Record<string, unknown> | undefined;
     const svc = unitSvc({
       activeWarehouseExists: async () => true,
@@ -328,10 +328,10 @@ describe('BR-252 warehouse staff details service (mocked repo)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// BR-263 (staff ID proof number, last 4 kept) and BR-264 (photo and documents uploaded at create)
+// BR-298 (staff ID proof number, last 4 kept) and BR-299 (photo and documents uploaded at create)
 // with a mocked repo, a fake upload lookup and a fake blob storage (no database)
 // ---------------------------------------------------------------------------
-describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', () => {
+describe('BR-298 / BR-299 staff ID number, photo and documents (mocked repo)', () => {
   type Impl = Partial<Record<string, (...args: unknown[]) => unknown>>;
   const mockRepo = (impl: Impl) =>
     new Proxy({} as WarehouseStaffRepo, {
@@ -401,8 +401,8 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     ...staffRecord, idProofType: null, idProofNumberLast4: null, photoKey: null, attachments: [], ...extra,
   });
 
-  // ---- BR-263 -------------------------------------------------------------
-  it('BR-263a: create and PATCH bodies take idProofNumber (at most 40 characters, normalised: spaces and hyphens removed, upper case) or null; a client-sent idProofNumberLast4 is 422', () => {
+  // ---- BR-298 -------------------------------------------------------------
+  it('BR-298a: create and PATCH bodies take idProofNumber (at most 40 characters, normalised: spaces and hyphens removed, upper case) or null; a client-sent idProofNumberLast4 is 422', () => {
     expect(createStaffBody.parse({ ...validStaff, idProofType: 'AADHAAR', idProofNumber: AADHAAR }).idProofNumber).toBe(AADHAAR_NORMALISED);
     expect(createStaffBody.parse({ ...validStaff, idProofType: 'PAN', idProofNumber: 'abcde 1234-f' }).idProofNumber).toBe('ABCDE1234F');
     expect(createStaffBody.parse({ ...validStaff, idProofNumber: null }).idProofNumber).toBeNull();
@@ -414,7 +414,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     }
   });
 
-  it('BR-263b: on create a number without its type is 422 on body.idProofType, a number of the wrong shape is 422 on body.idProofNumber, nothing is written and the number is never echoed', async () => {
+  it('BR-298b: on create a number without its type is 422 on body.idProofType, a number of the wrong shape is 422 on body.idProofNumber, nothing is written and the number is never echoed', async () => {
     const { svc } = world({});
     const noType = await rejects(svc.createStaff(scope, createStaffBody.parse({ ...validStaff, warehouseId: newId(), idProofNumber: AADHAAR })));
     expect(noType.code).toBe('VALIDATION_FAILED');
@@ -425,7 +425,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     expect(JSON.stringify({ detail: wrongShape.detail, errors: wrongShape.errors })).not.toContain(AADHAAR_NORMALISED);
   });
 
-  it('BR-263c: on create only the last 4 characters reach the repo; the full number is in no query, audit row or response, and the audit row names idProofNumber only', async () => {
+  it('BR-298c: on create only the last 4 characters reach the repo; the full number is in no query, audit row or response, and the audit row names idProofNumber only', async () => {
     let inserted: Record<string, unknown> | undefined;
     const w = world({
       activeWarehouseExists: async () => true,
@@ -442,7 +442,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     expect(JSON.stringify(res)).not.toContain(AADHAAR_NORMALISED);
   });
 
-  it('BR-263d: PATCH validates a number against the body type or else the stored one, keeps the last 4 only, clears it on null or on a type change without a number, and a replay writes nothing', async () => {
+  it('BR-298d: PATCH validates a number against the body type or else the stored one, keeps the last 4 only, clears it on null or on a type change without a number, and a replay writes nothing', async () => {
     const run = async (stored: { idProofType: string | null; idProofNumberLast4: string | null }, body: Record<string, unknown>) => {
       let patch: Record<string, unknown> | undefined;
       const w = world({
@@ -486,7 +486,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     expect((await run({ idProofType: 'AADHAAR', idProofNumberLast4: '0123' }, { idProofType: 'AADHAAR' })).patch).toBeUndefined();
   });
 
-  it('BR-263e: the detail response carries idProofNumberLast4 and never the number; the list row gains no field', async () => {
+  it('BR-298e: the detail response carries idProofNumberLast4 and never the number; the list row gains no field', async () => {
     expect(Object.keys(staffDetailResponse.shape)).toContain('idProofNumberLast4');
     expect(Object.keys(staffDetailResponse.shape)).not.toContain('idProofNumber');
     expect(Object.keys(staffResponse.shape)).not.toContain('idProofNumberLast4');
@@ -495,8 +495,8 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     expect(detail).toMatchObject({ idProofType: 'PAN', idProofNumberLast4: '234F' });
   });
 
-  // ---- BR-264 -------------------------------------------------------------
-  it('BR-264b: create takes photoUploadId (uuid or null) and up to 8 documents, each doc type and each upload at most once; PATCH takes photoUploadId but no documents', () => {
+  // ---- BR-299 -------------------------------------------------------------
+  it('BR-299b: create takes photoUploadId (uuid or null) and up to 8 documents, each doc type and each upload at most once; PATCH takes photoUploadId but no documents', () => {
     const docTypes = ['ID_PROOF', 'ADDRESS_PROOF', 'BANK_PROOF', 'APPOINTMENT_LETTER', 'EMPLOYMENT_AGREEMENT', 'EDUCATION', 'EXPERIENCE', 'OTHER'];
     const all = docTypes.map((docType) => ({ docType, uploadId: newId() }));
     expect(createStaffBody.safeParse({ ...validStaff, photoUploadId: newId(), documents: all }).success).toBe(true);
@@ -522,7 +522,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     expect(updateStaffBody.safeParse({ documents: [{ docType: 'OTHER', uploadId: newId() }] }).success).toBe(false);
   });
 
-  it('BR-264c: a photo upload that is unknown, someone else\'s, signed for another purpose, not yet uploaded, not an image or unreadable is 422 on body.photoUploadId before any database write', async () => {
+  it('BR-299c: a photo upload that is unknown, someone else\'s, signed for another purpose, not yet uploaded, not an image or unreadable is 422 on body.photoUploadId before any database write', async () => {
     const cases: Array<[string, FakeUpload | null]> = [
       ['unknown', null],
       ['someone else', upload('staff_photo', JPEG, otherUser)],
@@ -544,7 +544,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     }
   });
 
-  it('BR-264d: a valid photo is re-sanitised (EXIF/GPS stripped), its key reaches the repo, the response carries a 15-minute signed photoUrl and never the key, and the audit row says "photo" only', async () => {
+  it('BR-299d: a valid photo is re-sanitised (EXIF/GPS stripped), its key reaches the repo, the response carries a 15-minute signed photoUrl and never the key, and the audit row says "photo" only', async () => {
     const photo = upload('staff_photo', JPEG);
     let inserted: Record<string, unknown> | undefined;
     const w = world({
@@ -565,7 +565,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     expect(JSON.stringify(auditParams)).not.toContain(photo.id);
   });
 
-  it('BR-264e: each document must be the actor\'s own STAFF_DOCUMENT upload that arrived and is an image (re-sanitised) or a PDF (kept as is); a failure is 422 on body.documents.<index>.uploadId before any write', async () => {
+  it('BR-299e: each document must be the actor\'s own STAFF_DOCUMENT upload that arrived and is an image (re-sanitised) or a PDF (kept as is); a failure is 422 on body.documents.<index>.uploadId before any write', async () => {
     const good = upload('staff_document', PDF);
     for (const [label, bad] of [
       ['unknown', null],
@@ -586,7 +586,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     }
   });
 
-  it('BR-264f: documents are attached in the create transaction with their sniffed type; the response lists them with signed 15-minute URLs and no key; the audit row says "documents" and carries no upload id or key', async () => {
+  it('BR-299f: documents are attached in the create transaction with their sniffed type; the response lists them with signed 15-minute URLs and no key; the audit row says "documents" and carries no upload id or key', async () => {
     const pdf = upload('staff_document', PDF);
     const image = upload('staff_document', JPEG);
     const photo = upload('staff_photo', JPEG);
@@ -623,7 +623,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     for (const secret of [pdf.id, pdf.key, image.id, image.key, photo.id, photo.key]) expect(auditParams).not.toContain(secret);
   });
 
-  it('BR-264g: an upload already attached to another staff record is 409 CONFLICT on its field (photo or document)', async () => {
+  it('BR-299g: an upload already attached to another staff record is 409 CONFLICT on its field (photo or document)', async () => {
     const taken = (constraint: string) => Object.assign(new Error('duplicate key'), { code: '23505', constraint });
     const doc = upload('staff_document', PDF);
     const docSvc = world({
@@ -643,7 +643,7 @@ describe('BR-263 / BR-264 staff ID number, photo and documents (mocked repo)', (
     expect(Object.keys(photoError.errors ?? {})).toEqual(['body.photoUploadId']);
   });
 
-  it('BR-264h: PATCH photoUploadId sets or replaces the photo (validated as on create), null removes it, omitted leaves it, the same photo again writes nothing; the audit row says "photo" only', async () => {
+  it('BR-299h: PATCH photoUploadId sets or replaces the photo (validated as on create), null removes it, omitted leaves it, the same photo again writes nothing; the audit row says "photo" only', async () => {
     const oldPhoto = upload('staff_photo', JPEG);
     const newPhoto = upload('staff_photo', JPEG);
     const run = async (storedKey: string | null, body: Record<string, unknown>) => {
@@ -1256,13 +1256,13 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
     });
   });
 
-  // ---- BR-252 --------------------------------------------------------------
+  // ---- BR-295 --------------------------------------------------------------
   /** A run-unique employee id, so rows already in the database never collide with the test. */
   const empId = (): string => `T${newId().replace(/-/g, '').slice(0, 12)}`;
   const fullBody = (warehouseId: string, fullName: string, employeeId = empId()) =>
     createStaffBody.parse({ ...validStaff, fullName, warehouseId, ...FULL_PROFILE, employeeId, bankAccount: FULL_BANK, emergencyContact: FULL_EMERGENCY });
 
-  dbIt('BR-252f: create stores every detail plus the bank account (last 4 only, number NULL) and the emergency contact in one transaction, the detail read returns them all, and the one audit row names the provided sections without any value', async () => {
+  dbIt('BR-295f: create stores every detail plus the bank account (last 4 only, number NULL) and the emergency contact in one transaction, the detail read returns them all, and the one audit row names the provided sections without any value', async () => {
     await inRolledBackTx(async (w) => {
       const employeeId = empId();
       const created = await w.svc.createStaff(w.main(), fullBody(w.whA, 'Lakshmi Secretname', employeeId));
@@ -1299,7 +1299,7 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
     });
   });
 
-  dbIt('BR-252g: when the bank account or emergency contact insert fails, the staff row and its audit row roll back with it', async () => {
+  dbIt('BR-295g: when the bank account or emergency contact insert fails, the staff row and its audit row roll back with it', async () => {
     await inRolledBackTx(async (w) => {
       for (const failing of ['insertStaffBankAccount', 'insertStaffEmergencyContact'] as const) {
         const repo = { ...warehouseStaffRepo, [failing]: async () => { throw new Error(`${failing} failed`); } };
@@ -1331,7 +1331,7 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
     });
   });
 
-  dbIt('BR-252h: an employee id is unique case-insensitively across warehouses among ACTIVE staff: a duplicate is 409 on create and PATCH, it is free again after deactivation, and reactivating the old holder is 409', async () => {
+  dbIt('BR-295h: an employee id is unique case-insensitively across warehouses among ACTIVE staff: a duplicate is 409 on create and PATCH, it is free again after deactivation, and reactivating the old holder is 409', async () => {
     await inRolledBackTx(async (w) => {
       const id = empId();
       const first = await w.svc.createStaff(w.main(), createStaffBody.parse({ ...validStaff, warehouseId: w.whA, employeeId: id }));
@@ -1354,7 +1354,7 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
     });
   });
 
-  dbIt('BR-252i: PATCH sets, changes and clears the new scalars, audits changed field names only, a repeat is a no-op, and the list rows carry no new field', async () => {
+  dbIt('BR-295i: PATCH sets, changes and clears the new scalars, audits changed field names only, a repeat is a no-op, and the list rows carry no new field', async () => {
     await inRolledBackTx(async (w) => {
       const staff = await addStaff(w, w.whA, 'Patch Person');
       const set = await w.svc.updateStaff(w.main(), staff.id, updateStaffBody.parse({ dateOfBirth: '1985-01-02', email: 'New.Mail@Example.com', pinCode: '643002', bloodGroup: 'AB_NEG' }));
@@ -1377,7 +1377,7 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
     });
   });
 
-  dbIt('BR-252j: the database itself rejects a pre-1900 date of birth, an unknown enum, a malformed PIN, email or employee id, a blank text and a non-4-digit last4', async () => {
+  dbIt('BR-295j: the database itself rejects a pre-1900 date of birth, an unknown enum, a malformed PIN, email or employee id, a blank text and a non-4-digit last4', async () => {
     await inRolledBackTx(async (w) => {
       const staff = await addStaff(w, w.whA, 'Db Person');
       const refused = async (sql: string, params: unknown[]): Promise<void> => {
@@ -1412,7 +1412,7 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
     });
   });
 
-  /** BR-264 against the real tables: real uploads rows and repo SQL, fake bytes and signer. */
+  /** BR-299 against the real tables: real uploads rows and repo SQL, fake bytes and signer. */
   const filesSvc = (w: World, bytes: Map<string, Buffer>) => {
     let savepoints = 0;
     return createWarehouseStaffService({
@@ -1452,7 +1452,7 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
   const JPEG_BYTES = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46]);
   const PDF_BYTES = Buffer.from('%PDF-1.4 staff');
 
-  dbIt('BR-263f: the ID number is stored as its last 4 only (no column holds the full number), PATCH keeps or clears it, and the database rejects a malformed last 4 or a last 4 without its type', async () => {
+  dbIt('BR-298f: the ID number is stored as its last 4 only (no column holds the full number), PATCH keeps or clears it, and the database rejects a malformed last 4 or a last 4 without its type', async () => {
     await inRolledBackTx(async (w) => {
       const created = await w.svc.createStaff(w.main(), createStaffBody.parse({ ...validStaff, warehouseId: w.whA, fullName: 'Id Person', idProofType: 'AADHAAR', idProofNumber: '2345 6789 0123' }));
       expect(created.idProofNumberLast4).toBe('0123');
@@ -1478,7 +1478,7 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
     });
   });
 
-  dbIt('BR-264i: photo and documents are stored in the create transaction (attachment rows with the sniffed type), read back as signed URLs, an upload attached twice is 409, a failure rolls everything back, and PATCH null removes the photo', async () => {
+  dbIt('BR-299i: photo and documents are stored in the create transaction (attachment rows with the sniffed type), read back as signed URLs, an upload attached twice is 409, a failure rolls everything back, and PATCH null removes the photo', async () => {
     await inRolledBackTx(async (w) => {
       const bytes = new Map<string, Buffer>();
       const svc = filesSvc(w, bytes);
@@ -1905,7 +1905,7 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
     expect(audit.rows[0]!.leaked).toBe('0');
   });
 
-  httpIt('BR-252k: through the real router, POST with every detail is 201 and the detail GET returns them all with the account number as last 4 only; the list row gains nothing; a future birth date or an id proof number is 422; a duplicate employee id (other case) is 409 problem+json', async () => {
+  httpIt('BR-295k: through the real router, POST with every detail is 201 and the detail GET returns them all with the account number as last 4 only; the list row gains nothing; a future birth date or an id proof number is 422; a duplicate employee id (other case) is 409 problem+json', async () => {
     const employeeId = `E${Date.now()}`;
     const body = { ...FULL_PROFILE, employeeId, warehouseId: coonoorId, fullName: `${tag} Full`, designation: tag, joinedOn: '2026-01-15', bankAccount: FULL_BANK, emergencyContact: FULL_EMERGENCY };
     const created = await request(server).post('/v1/admin/warehouse-staff').set('Authorization', auth('superAdmin')).send(body);
@@ -1935,7 +1935,7 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
     expect(future.status).toBe(422);
     expect(future.body.code).toBe('VALIDATION_FAILED');
     expect(future.body.errors).toHaveProperty(['body.dateOfBirth']);
-    // BR-263: an Aadhaar number cannot start with 1, so this one is refused on its field, never echoed.
+    // BR-298: an Aadhaar number cannot start with 1, so this one is refused on its field, never echoed.
     const idNumber = await request(server).post('/v1/admin/warehouse-staff').set('Authorization', auth('superAdmin')).send({ ...body, employeeId: undefined, idProofNumber: '1234 5678 9012' });
     expect(idNumber.status).toBe(422);
     expect(idNumber.body.errors).toHaveProperty(['body.idProofNumber']);

@@ -84,9 +84,9 @@ export const ErrorCode = {
   EMAIL_DELIVERY_FAILED: 'EMAIL_DELIVERY_FAILED',
   /** A second audit was scheduled for a quarter that already has one. */
   AUDIT_QUARTER_TAKEN: 'AUDIT_QUARTER_TAKEN',
-  /** Another ACTIVE warehouse staff member already holds that employee id, case-insensitively (BR-252). */
+  /** Another ACTIVE warehouse staff member already holds that employee id, case-insensitively (BR-295). */
   STAFF_EMPLOYEE_ID_TAKEN: 'STAFF_EMPLOYEE_ID_TAKEN',
-  /** Another live user account already holds that email address, case-insensitively (BR-253). */
+  /** Another live user account already holds that email address, case-insensitively (BR-297). */
   ADMIN_EMAIL_TAKEN: 'ADMIN_EMAIL_TAKEN',
   /** A rating/audit category score falls outside its allowed range. */
   SCORE_OUT_OF_RANGE: 'SCORE_OUT_OF_RANGE',
@@ -154,11 +154,11 @@ export const ErrorCode = {
   APPLICATION_DOCUMENTS_NOT_VERIFIED: 'APPLICATION_DOCUMENTS_NOT_VERIFIED',
   /** A farmer application cannot be approved: a land location's FMB review is not VERIFIED (BR-214, BR-216). HTTP 409; `meta.blockers` names each one. */
   APPLICATION_FMB_NOT_VERIFIED: 'APPLICATION_FMB_NOT_VERIFIED',
-  /** The role's grants cannot be edited in-app: SUPER_ADMIN (no lockout, no self-raise), FARMER and CUSTOMER (BR-16, BR-36) (BR-265). HTTP 409. */
+  /** The role's grants cannot be edited in-app: SUPER_ADMIN (no lockout, no self-raise), FARMER and CUSTOMER (BR-16, BR-36) (BR-300). HTTP 409. */
   ROLE_LOCKED: 'ROLE_LOCKED',
-  /** A requested grant is over the BR-265 privilege ceiling (Super-Admin-only permission, new or dropped `conditional`, a scope no role holds, a warehouse/zone role raised to `all`). HTTP 422; `meta.violations` names each one. */
+  /** A requested grant is over the BR-300 privilege ceiling (Super-Admin-only permission, new or dropped `conditional`, a scope no role holds, a warehouse/zone role raised to `all`). HTTP 422; `meta.violations` names each one. */
   ROLE_GRANT_NOT_ALLOWED: 'ROLE_GRANT_NOT_ALLOWED',
-  /** The in-app grant overrides could not be verified, so the request is refused rather than authorised against possibly stale grants (BR-265, fail closed). HTTP 503. */
+  /** The in-app grant overrides could not be verified, so the request is refused rather than authorised against possibly stale grants (BR-300, fail closed). HTTP 503. */
   AUTHORIZATION_UNAVAILABLE: 'AUTHORIZATION_UNAVAILABLE',
 } as const;
 

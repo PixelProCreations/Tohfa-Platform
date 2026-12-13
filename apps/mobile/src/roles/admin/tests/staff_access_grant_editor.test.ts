@@ -1,10 +1,10 @@
 /**
- * BR-265: the Assign Access grant editor. Every decision the screen makes is a
+ * BR-300: the Assign Access grant editor. Every decision the screen makes is a
  * pure helper in accessGrantEditor.ts, tested here in plain Node (render tests
  * cannot run in this vitest setup):
  *   - who may edit (role.permission.edit AND the role is `editable`);
  *   - the defaults of every role, derived from GET /roles alone;
- *   - the privilege ceiling (BR-265 item 4), mirrored so the screen never offers
+ *   - the privilege ceiling (BR-300 item 4), mirrored so the screen never offers
  *     a choice the server would refuse with ROLE_GRANT_NOT_ALLOWED;
  *   - the local draft and the patch-style PUT body built from it;
  *   - override / changed flags and the module switch;
@@ -109,19 +109,19 @@ const ROLES: RoleDefinitionDto[] = [
 const allow = () => true;
 const deny = () => false;
 
-describe('BR-265 who may edit', () => {
-  it('BR-265: edits only with role.permission.edit and an editable role', () => {
+describe('BR-300 who may edit', () => {
+  it('BR-300: edits only with role.permission.edit and an editable role', () => {
     const ta = ROLES[1]!;
     expect(editorMode((code) => code === ROLE_PERMISSION_EDIT, ta)).toBe('edit');
     expect(ROLE_PERMISSION_EDIT).toBe('role.permission.edit');
   });
 
-  it('BR-265: a locked role is read-only even for the editor', () => {
+  it('BR-300: a locked role is read-only even for the editor', () => {
     expect(editorMode(allow, ROLES[0]!)).toBe('locked');
     expect(editorMode(allow, ROLES[4]!)).toBe('locked');
   });
 
-  it('BR-265: a viewer without role.permission.edit is read-only, whatever the role', () => {
+  it('BR-300: a viewer without role.permission.edit is read-only, whatever the role', () => {
     expect(editorMode(deny, ROLES[1]!)).toBe('noPermission');
     expect(editorMode(deny, ROLES[0]!)).toBe('noPermission');
   });
@@ -131,7 +131,7 @@ describe('BR-265 who may edit', () => {
   });
 });
 
-describe('BR-265 defaults derived from GET /roles', () => {
+describe('BR-300 defaults derived from GET /roles', () => {
   it('a granted row carries its default; a removal override carries it in overrides; anything else is none', () => {
     expect(defaultScopeOf(ROLES, 'TOHFA_ADMIN', 'listing.approve')).toBe('conditional');
     expect(defaultScopeOf(ROLES, 'TOHFA_ADMIN', 'inventory.view')).toBe('all');
@@ -140,39 +140,39 @@ describe('BR-265 defaults derived from GET /roles', () => {
   });
 });
 
-describe('BR-265 privilege ceiling, mirrored from apps/api/src/rbac/grantPolicy.ts', () => {
-  it('BR-265g: the default and none are always allowed', () => {
+describe('BR-300 privilege ceiling, mirrored from apps/api/src/rbac/grantPolicy.ts', () => {
+  it('BR-300g: the default and none are always allowed', () => {
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'listing.approve', 'conditional')).toBeNull();
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'listing.approve', 'none')).toBeNull();
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'pricing.ceiling.set', 'none')).toBeNull();
   });
 
-  it('BR-265c: SUPER_ADMIN_ONLY - a permission only the editors hold is never granted', () => {
+  it('BR-300c: SUPER_ADMIN_ONLY - a permission only the editors hold is never granted', () => {
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'pricing.ceiling.set', 'all')).toBe('SUPER_ADMIN_ONLY');
     expect(checkGrant(ROLES, 'MAIN_WH_ADMIN', 'role.permission.edit', 'all')).toBe('SUPER_ADMIN_ONLY');
   });
 
-  it('BR-265d: PREDICATE_MUST_STAY - a conditional default stays conditional or none', () => {
+  it('BR-300d: PREDICATE_MUST_STAY - a conditional default stays conditional or none', () => {
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'listing.approve', 'all')).toBe('PREDICATE_MUST_STAY');
   });
 
-  it('BR-265e: CONDITIONAL_NOT_DEFAULT and SCOPE_NOT_IN_USE', () => {
+  it('BR-300e: CONDITIONAL_NOT_DEFAULT and SCOPE_NOT_IN_USE', () => {
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'inventory.view', 'conditional')).toBe('CONDITIONAL_NOT_DEFAULT');
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'report.export', 'own')).toBe('SCOPE_NOT_IN_USE');
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'report.export', 'view')).toBeNull();
   });
 
-  it('BR-265f: DIMENSION_ESCAPE - a warehouse-confined role is not raised to all', () => {
+  it('BR-300f: DIMENSION_ESCAPE - a warehouse-confined role is not raised to all', () => {
     expect(checkGrant(ROLES, 'SUB_WH_ADMIN', 'inventory.view', 'all')).toBe('DIMENSION_ESCAPE');
     expect(checkGrant(ROLES, 'TOHFA_ADMIN', 'report.export', 'all')).toBeNull();
   });
 
-  it('BR-265a: a locked role allows nothing', () => {
+  it('BR-300a: a locked role allows nothing', () => {
     expect(checkGrant(ROLES, 'SUPER_ADMIN', 'report.export', 'none')).toBe('ROLE_LOCKED');
   });
 });
 
-describe('BR-265 editor rows', () => {
+describe('BR-300 editor rows', () => {
   const modules = grantEditorModules(ROLES, 'TOHFA_ADMIN', {});
   const row = (code: string) => modules.flatMap((m) => m.rows).find((r) => r.code === code)!;
 
@@ -205,7 +205,7 @@ describe('BR-265 editor rows', () => {
   });
 });
 
-describe('BR-265 draft and PUT body (patch-style)', () => {
+describe('BR-300 draft and PUT body (patch-style)', () => {
   it('only rows that differ from the server are sent, ordered by code', () => {
     let draft = setDraftScope(ROLES, 'TOHFA_ADMIN', {}, 'report.export', 'view');
     draft = setDraftScope(ROLES, 'TOHFA_ADMIN', draft, 'farmer.profile.view_all', 'none');
@@ -231,7 +231,7 @@ describe('BR-265 draft and PUT body (patch-style)', () => {
   });
 });
 
-describe('BR-265 module switch', () => {
+describe('BR-300 module switch', () => {
   it('off removes every grant in the module', () => {
     const mod = grantEditorModules(ROLES, 'MAIN_WH_ADMIN', {}).find((m) => m.module === INVENTORY)!;
     expect(mod.on).toBe(true);
@@ -252,7 +252,7 @@ describe('BR-265 module switch', () => {
   });
 });
 
-describe('BR-265 ROLE_GRANT_NOT_ALLOWED violations', () => {
+describe('BR-300 ROLE_GRANT_NOT_ALLOWED violations', () => {
   function notAllowed(meta: Record<string, unknown>): ApiError {
     return new ApiError({ type: 'about:blank', title: 'x', status: 422, code: 'ROLE_GRANT_NOT_ALLOWED', meta } as Problem);
   }
@@ -278,7 +278,7 @@ describe('BR-265 ROLE_GRANT_NOT_ALLOWED violations', () => {
   });
 });
 
-describe('BR-265 strings', () => {
+describe('BR-300 strings', () => {
   it('the error codes have admin messages in English and Tamil, and the Tamil differs', () => {
     const e = en as Record<string, string>;
     const t = ta as Record<string, string>;

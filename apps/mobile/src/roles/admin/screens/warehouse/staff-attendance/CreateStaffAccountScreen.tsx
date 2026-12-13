@@ -11,12 +11,12 @@
  * checks again (BR-28).
  *
  * A staff record (no login) carries: first and last name, mobile, designation,
- * joining date, status, warehouse and the BR-252 details (personal, contact,
+ * joining date, status, warehouse and the BR-295 details (personal, contact,
  * ID proof type, employment, bank account, emergency contact). The personal
- * fields BR-252 dropped from this form (see staffDetailsValidation.ts) are not
+ * fields BR-295 dropped from this form (see staffDetailsValidation.ts) are not
  * collected or sent. The ID proof NUMBER is an input as on the login path:
- * the full number is sent and the server keeps its last 4 characters (BR-263).
- * The photo, the bank proof and the documents are real uploads (BR-264): each
+ * the full number is sent and the server keeps its last 4 characters (BR-298).
+ * The photo, the bank proof and the documents are real uploads (BR-299): each
  * row picks a file and uploads it at once (POST /uploads/sign, STAFF_PHOTO /
  * STAFF_DOCUMENT), shows uploading / uploaded / failed with Retry and Remove,
  * and only finished uploads are sent (staffUploads.ts); Create is disabled
@@ -25,7 +25,7 @@
  * upload row it names.
  *
  * A login creates an admin account and NO staff record, and both login bodies
- * are strict, so a login shows only what they store (BR-253): first and last
+ * are strict, so a login shows only what they store (BR-297): first and last
  * name, mobile, a REQUIRED login email, and the optional alternate mobile, ID
  * proof type and number (last 4 kept) and ONE emergency number,
  * checked by loginAccountDetails before sending. The staff-only sections
@@ -128,7 +128,7 @@ export interface CreateStaffAccountScreenProps extends WarehouseScreenBaseProps 
 
 const STATUS_OPTIONS: readonly StaffStatus[] = ['ACTIVE', 'INACTIVE'];
 
-/** The BR-252 enum selects, by the option-label kind they use. */
+/** The BR-295 enum selects, by the option-label kind they use. */
 type DetailSelect = OptionKind;
 type SelectField = 'role' | 'status' | 'warehouse' | 'zone' | DetailSelect;
 
@@ -245,7 +245,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
   const setLogin = (patch: Partial<LoginDetailsForm>) => setForm((prev) => ({ ...prev, login: { ...prev.login, ...patch } }));
   const login = form.login;
 
-  // BR-264: each pick gets a token, so a late result of a removed or replaced upload is ignored.
+  // BR-299: each pick gets a token, so a late result of a removed or replaced upload is ignored.
   const uploadToken = useRef(0);
   const setUploads = (change: (uploads: StaffUploads) => StaffUploads) => setForm((prev) => ({ ...prev, uploads: change(prev.uploads) }));
   const uploading = isRecord && isAnyUploading(form.uploads);
@@ -277,7 +277,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     setDateTarget('dateOfBirth');
   };
 
-  // The date of birth is bounded by 1900-01-01 and today (BR-252); the joining date is not.
+  // The date of birth is bounded by 1900-01-01 and today (BR-295); the joining date is not.
   const dobBounded = dateTarget === 'dateOfBirth';
   const bounded = (date: string) => (dobBounded ? clampDate(date, STAFF_MIN_DATE_OF_BIRTH, today) : date);
   const prevAllowed = !dobBounded || canGoPrevMonth(pickerDate, STAFF_MIN_DATE_OF_BIRTH);
@@ -299,7 +299,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     setFieldErrors({});
     // Server paths are read for the endpoint this request goes to (login vs staff record).
     const access = form.access;
-    // BR-264: the documents as sent, so body.documents.<i> errors land on the right row.
+    // BR-299: the documents as sent, so body.documents.<i> errors land on the right row.
     const sentDocuments = result.body.kind === 'staff' ? result.body.body.documents : undefined;
     create.mutate(result.body, {
       onSuccess: (code) => {
@@ -393,7 +393,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     </View>
   );
 
-  /** One upload's state, as text: never "uploaded" unless the upload finished (BR-264). */
+  /** One upload's state, as text: never "uploaded" unless the upload finished (BR-299). */
   const uploadStatusText = (slot: StaffUploadSlot): string => {
     const state = form.uploads[slot];
     if (state.status === 'uploading') return t('staffAccountCreate.upload.uploading', { name: state.fileName });
@@ -402,7 +402,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     return t('staffAccountCreate.upload.notUploaded');
   };
 
-  /** BR-264: pick + upload at once, with uploading / uploaded / failed state, Retry and Remove. */
+  /** BR-299: pick + upload at once, with uploading / uploaded / failed state, Retry and Remove. */
   const uploadControl = (slot: StaffUploadSlot, labelKey: TranslationKey) => {
     const state = form.uploads[slot];
     const busy = state.status === 'uploading';
@@ -496,7 +496,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
     </TouchableOpacity>
   );
 
-  /** An optional BR-252 enum select with its inline error and a Clear action once set. */
+  /** An optional BR-295 enum select with its inline error and a Clear action once set. */
   const detailSelect = (
     kind: DetailSelect,
     labelKey: TranslationKey,
@@ -591,7 +591,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
           setDetails({ bloodGroup }),
         );
       case 'idProofType':
-        // One ID type select; a login keeps its own value (BR-253), a staff record its BR-252 one.
+        // One ID type select; a login keeps its own value (BR-297), a staff record its BR-295 one.
         return isRecord
           ? sheetFor('staffAccess.create.idProofType', STAFF_ID_PROOF_TYPES, details.idProofType, (v) => optionLabel('idProofType', v), (idProofType) => {
               setDetails({ idProofType });
@@ -660,7 +660,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
           'staffAccess.create.personal',
           'staffAccess.create.personalSub',
           <>
-            {/* A login has no photo upload row (BR-253); a staff record uploads one (BR-264). */}
+            {/* A login has no photo upload row (BR-297); a staff record uploads one (BR-299). */}
             {isRecord
               ? field(
                   'staffAccess.create.photo',
@@ -762,7 +762,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
                 () => setDetails({ idProofType: null }),
                 'staffAccess.create.idProofTypeHelp',
               )}
-              {/* BR-263: the full number is sent; the server keeps only its last 4 characters. */}
+              {/* BR-298: the full number is sent; the server keeps only its last 4 characters. */}
               {textField(
                 'staffAccountCreate.idProofNumber',
                 'optional',
@@ -772,7 +772,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
                 { autoCapitalize: 'characters', maxLength: ADMIN_ID_PROOF_NUMBER_INPUT_MAX },
                 'staffAccountCreate.idProofNumberLast4Note',
               )}
-              {/* BR-264: the ID_PROOF document slot (the Documents card shows its state only). */}
+              {/* BR-299: the ID_PROOF document slot (the Documents card shows its state only). */}
               {field('staffAccountCreate.upload.idProofDocument', 'optional', uploadControl('ID_PROOF', 'staffAccountCreate.upload.idProofDocument'), 'staffAccountCreate.upload.documentHelp')}
             </>
           ) : (
@@ -786,7 +786,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
                 () => setLogin({ idProofType: null }),
                 'staffAccess.create.idProofTypeHelp',
               )}
-              {/* BR-253: the full number is sent; the server keeps only its last 4 characters. */}
+              {/* BR-297: the full number is sent; the server keeps only its last 4 characters. */}
               {textField(
                 'staffAccountCreate.idProofNumber',
                 'optional',
@@ -800,7 +800,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
           ),
         )}
 
-        {/* A login has no bank details and no bank-proof upload row (BR-253): the card is not drawn. */}
+        {/* A login has no bank details and no bank-proof upload row (BR-297): the card is not drawn. */}
         {isRecord
           ? card(
               '4',
@@ -825,7 +825,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
                   details.bank.confirmAccountNumber,
                   (v) => setBank({ confirmAccountNumber: v }),
                   'bank.confirmAccountNumber',
-                  { keyboardType: 'number-pad' },
+                  { keyboardType: 'number-pad', secure: true },
                 )}
                 {textField(
                   'staffAccess.create.ifsc',
@@ -843,7 +843,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
                 {detailSelect('accountType', 'staffAccess.create.accountType', 'optional', details.bank.accountType, 'bank.accountType', () =>
                   setBank({ accountType: null }),
                 )}
-                {/* BR-264: the BANK_PROOF document slot (the Documents card shows its state only). */}
+                {/* BR-299: the BANK_PROOF document slot (the Documents card shows its state only). */}
                 {field('staffAccess.create.bankProofUpload', 'optional', uploadControl('BANK_PROOF', 'staffAccess.create.bankProofUpload'), 'staffAccountCreate.upload.documentHelp')}
               </>,
             )
@@ -927,7 +927,7 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
               'staffAccess.create.appRoleHelp',
             )}
             {zoneField}
-            {/* BR-253: the client requires a login email (the API takes it as optional for other callers). */}
+            {/* BR-297: the client requires a login email (the API takes it as optional for other callers). */}
             {form.access === 'login'
               ? textField('staffAccountCreate.loginEmail', 'required', login.email, (v) => setLogin({ email: v }), 'login.email', {
                   keyboardType: 'email-address',
@@ -971,14 +971,14 @@ export function CreateStaffAccountScreen({ scope, can, onBack, onSave }: CreateS
               })}
             </>
           ) : (
-            // A login keeps one optional emergency number, nothing else (BR-253).
+            // A login keeps one optional emergency number, nothing else (BR-297).
             textField('staffAccountCreate.emergencyPhone', 'optional', login.emergencyPhone, (v) => setLogin({ emergencyPhone: v }), 'login.emergencyPhone', {
               keyboardType: 'phone-pad',
             })
           ),
         )}
 
-        {/* No document uploads exist for a login at all (BR-253): the section is not drawn. */}
+        {/* No document uploads exist for a login at all (BR-297): the section is not drawn. */}
         {isRecord
           ? card(
               '9',

@@ -38,6 +38,7 @@
   "farmer.auth.login.title": "உள்நுழைவு",
   "farmer.auth.otp.attemptsRemaining": "{{count}} முயற்சிகள் மீதமுள்ளன",
   "farmer.auth.otp.changeMobile": "மொபைல் எண்ணை மாற்றவும்",
+  "farmer.auth.otp.checkNumber": "அலைபேசி எண்ணைச் சரிபார்க்கவும். இந்த எண்ணுக்கு TOHFA கணக்கு எதுவும் கிடைக்கவில்லை.",
   "farmer.auth.otp.lockedSubtitle": "பல தவறான முயற்சிகள். புதிய குறியீட்டைக் கேட்கவும்.",
   "farmer.auth.otp.lockedTitle": "OTP சவால் பூட்டப்பட்டது",
   "farmer.auth.otp.noAccount": "இந்த அலைபேசி எண்ணுக்கு TOHFA கணக்கு இல்லை. TOHFA-வுக்குப் புதியவரா? தொடங்க விவசாயியாக விண்ணப்பிக்கவும்.",

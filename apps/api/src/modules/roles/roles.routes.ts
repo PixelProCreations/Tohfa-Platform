@@ -1,5 +1,5 @@
 /**
- * Role definitions (BR-109) and in-app grant editing (BR-265). Wiring only:
+ * Role definitions (BR-109) and in-app grant editing (BR-300). Wiring only:
  * requireAuth -> requirePermission -> validate -> handler.
  *
  * Mounted by app.ts at /v1/roles. Reads need `role.definition.view`; the two write routes need

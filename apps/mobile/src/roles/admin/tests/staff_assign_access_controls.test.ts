@@ -8,7 +8,7 @@
  * touchable backdrop as the PARENT of the menu, the pattern OptionSheetModal
  * replaced on Create account.
  *
- * Since BR-265 the server has the write (role.permission.edit), so the screen
+ * Since BR-300 the server has the write (role.permission.edit), so the screen
  * has a real Save; its rules are tested in staff_access_grant_editor.test.ts.
  *
  * Pure helpers are tested here; the screen is checked by source (render tests
@@ -93,7 +93,7 @@ describe('Assign & Access screen wiring', () => {
   });
 
   it('never fakes a save: Save confirms, then sends the draft with the PUT mutation, and never just closes', () => {
-    // BR-265 replaced "no Save at all" (there was no write route) with a real one.
+    // BR-300 replaced "no Save at all" (there was no write route) with a real one.
     // The old dead button's key is still never drawn.
     expect(source).not.toContain("t('staffAccess.assign.save')");
     expect(source).not.toMatch(/disabled onPress=\{onBack\}/);
@@ -108,7 +108,7 @@ describe('Assign & Access screen wiring', () => {
     expect(source).not.toMatch(/save\.mutate\([^]*?\);\s*setDraft\(\{\}\)/);
   });
 
-  it('BR-265: edits only in edit mode; a locked role or a viewer without the permission stays read-only with a note', () => {
+  it('BR-300: edits only in edit mode; a locked role or a viewer without the permission stays read-only with a note', () => {
     expect(source).toContain('editorMode(can, selected)');
     expect(source).toContain("mode === 'edit'");
     expect(source).toContain("'staffAccounts.assign.readOnly.locked'");

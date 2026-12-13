@@ -5,8 +5,8 @@
 // docs/rbac.json is the single source of truth for authorization. This script
 // projects it into the database so the permission list is never written twice.
 // Nobody hand-edits these two tables; if the DB and the file disagree, the file
-// wins — EXCEPT for a role_permissions row marked `is_override` (BR-265,
-// migration 0229): a grant a Super Admin changed in-app. Such a row is never
+// wins — EXCEPT for a role_permissions row marked `is_override` (BR-300,
+// migration 0251): a grant a Super Admin changed in-app. Such a row is never
 // overwritten here and is reported, not counted, by --check. An UNMARKED row
 // that disagrees with rbac.json is still drift and is still repaired.
 //
@@ -112,7 +112,7 @@ function buildDesired(rbac) {
 // -----------------------------------------------------------------------------
 // Read current state
 // -----------------------------------------------------------------------------
-/** BR-265: true once migration 0229 has added role_permissions.is_override. */
+/** BR-300: true once migration 0251 has added role_permissions.is_override. */
 async function hasOverrideColumn(client) {
   const result = await client.query(`
     SELECT EXISTS (
@@ -168,7 +168,7 @@ function diff(desired, actual) {
   const grantAdds = [];
   const grantUpdates = [];
   const grantDeletes = [];
-  /** BR-265: marked in-app overrides that differ from rbac.json. Intended; never "fixed". */
+  /** BR-300: marked in-app overrides that differ from rbac.json. Intended; never "fixed". */
   const grantOverrides = [];
 
   for (const [code, want] of desired.permissions) {
@@ -331,7 +331,7 @@ async function main() {
       for (const k of d.grantOverrides) {
         const have = actual.grants.get(k);
         const want = desired.grants.get(k);
-        log(`  = override (BR-265, intended) ${label(k)}: rbac.json ${want.scope} -> db ${have.scope}`);
+        log(`  = override (BR-300, intended) ${label(k)}: rbac.json ${want.scope} -> db ${have.scope}`);
       }
     };
     const drifted =
@@ -346,7 +346,7 @@ async function main() {
       if (drifted === 0) {
         console.log(
           `rbac: in sync — ${desired.permissions.size} permissions, ${desired.grants.size} grants` +
-            ` (${d.grantOverrides.length} in-app override(s), BR-265).`,
+            ` (${d.grantOverrides.length} in-app override(s), BR-300).`,
         );
         printOverrides(console.log);
         process.exit(0);
@@ -384,7 +384,7 @@ async function main() {
       `rbac synced from docs/rbac.json v${rbac.version ?? '?'}: ` +
         `${result.permissions} permissions, ${result.grants} grants ` +
         `(removed ${result.deletedPermissions} permission(s), ${result.deletedGrants} stale grant(s); ` +
-        `kept ${d.grantOverrides.length} in-app override(s), BR-265).`,
+        `kept ${d.grantOverrides.length} in-app override(s), BR-300).`,
     );
   } catch (err) {
     await client.query('ROLLBACK').catch(() => {});

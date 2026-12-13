@@ -6,7 +6,7 @@
  * caller lacks it. SUB_WH_ADMIN is refused 422 (BR-112a: POST /admin/sub-warehouse-admins owns it).
  * A FARMER_ADMIN names exactly one live, active zone. The account is created exactly as BR-81a does
  * (ACTIVE, no password; the forgot-password flow sets one): no credential is generated or returned.
- * The optional BR-253 login details (email, alternate mobile, ID proof, emergency number) are checked
+ * The optional BR-297 login details (email, alternate mobile, ID proof, emergency number) are checked
  * before any write and stored in the same transaction (admin-login-details.ts); the audit row names
  * the details provided, never a value.
  *
@@ -64,7 +64,7 @@ export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise
 
 export interface AdminAccountsServiceDeps {
   repo: AdminAccountsRepo;
-  /** BR-253 login details of a created account (users.email + admin_profiles). */
+  /** BR-297 login details of a created account (users.email + admin_profiles). */
   loginDetailsRepo: AdminLoginDetailsRepo;
   transaction: TransactionRunner;
   /** Reject access tokens issued before now for this user. Called only after commit. */
@@ -260,9 +260,9 @@ export function createAdminAccountsService(deps: Partial<AdminAccountsServiceDep
       if (role !== RoleCode.FARMER_ADMIN && zoneId !== null) {
         throw invalidField('body.zoneId', 'Only a Farmer Admin is bound to a zone.');
       }
-      // BR-253: cross-field checks on the login details, before any write.
+      // BR-297: cross-field checks on the login details, before any write.
       assertLoginDetails(body.mobile, body);
-      // The full ID number stops here: only its last 4 go on (BR-253).
+      // The full ID number stops here: only its last 4 go on (BR-297).
       const details = loginDetailsOf(body);
       const detailFields = providedLoginDetailFields(details);
 
@@ -299,7 +299,7 @@ export function createAdminAccountsService(deps: Partial<AdminAccountsServiceDep
         const zoneIds = zoneId === null ? [] : [zoneId];
 
         // Masked image: role, zones and admin code only, never the name or the mobile (as BR-81e).
-        // BR-253: the login details provided are named in changedFields, never their values.
+        // BR-297: the login details provided are named in changedFields, never their values.
         await writeAuditLog(tx, {
           actorId: createScope.userId,
           actorRole: createScope.roleCode,

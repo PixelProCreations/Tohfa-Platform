@@ -1,6 +1,6 @@
 -- =============================================================================
--- 0229_role_permission_overrides.sql
--- BR-265 (owner decision 2026-12-10): role grants become editable from the Super Admin
+-- 0251_role_permission_overrides.sql
+-- BR-300 (owner decision 2026-12-10): role grants become editable from the Super Admin
 -- "Assign access" screen. The DATABASE OVERRIDES THE FILE: docs/rbac.json stays the default and the
 -- spec of what ships; a grant a Super Admin changes in-app is stored here, marked as an override,
 -- and enforced at runtime on top of rbac.json.
@@ -20,34 +20,47 @@
 
 -- +migrate Up
 
-ALTER TABLE role_permissions
-    ADD COLUMN is_override boolean NOT NULL DEFAULT false,
-    ADD COLUMN override_by uuid REFERENCES users (id),
-    ADD COLUMN override_at timestamptz,
-    ADD CONSTRAINT role_permissions_override_stamp_chk
-        CHECK ((is_override AND override_at IS NOT NULL)
-            OR (NOT is_override AND override_by IS NULL AND override_at IS NULL));
+-- Re-runnable on purpose: this file was renumbered (it was 0229_role_permission_overrides). A database that applied the old
+-- name records a different schema_migrations key and runs this file again, so every statement
+-- here is a no-op when its object already exists.
 
-CREATE INDEX idx_role_permissions_override ON role_permissions (role_id) WHERE is_override;
-CREATE INDEX idx_role_permissions_override_by ON role_permissions (override_by) WHERE override_by IS NOT NULL;
+ALTER TABLE role_permissions
+    ADD COLUMN IF NOT EXISTS is_override boolean NOT NULL DEFAULT false,
+    ADD COLUMN IF NOT EXISTS override_by uuid REFERENCES users (id),
+    ADD COLUMN IF NOT EXISTS override_at timestamptz;
+
+DO $$
+BEGIN
+    IF NOT EXISTS (SELECT 1 FROM pg_constraint
+                    WHERE conname = 'role_permissions_override_stamp_chk' AND conrelid = 'role_permissions'::regclass) THEN
+        ALTER TABLE role_permissions ADD CONSTRAINT role_permissions_override_stamp_chk
+            CHECK ((is_override AND override_at IS NOT NULL)
+            OR (NOT is_override AND override_by IS NULL AND override_at IS NULL));
+    END IF;
+END
+$$;
+
+CREATE INDEX IF NOT EXISTS idx_role_permissions_override ON role_permissions (role_id) WHERE is_override;
+CREATE INDEX IF NOT EXISTS idx_role_permissions_override_by ON role_permissions (override_by) WHERE override_by IS NOT NULL;
 
 COMMENT ON COLUMN role_permissions.is_override IS
-    'BR-265: true when scope was set in-app by a Super Admin and differs from docs/rbac.json. Enforced at '
+    'BR-300: true when scope was set in-app by a Super Admin and differs from docs/rbac.json. Enforced at '
     'runtime over the file default; never overwritten by db/seed/002_permissions.js; reported, not failed, '
-    'by pnpm rbac:check (unless the override breaks the BR-265 policy).';
-COMMENT ON COLUMN role_permissions.override_by IS 'BR-265: the Super Admin who set the override.';
-COMMENT ON COLUMN role_permissions.override_at IS 'BR-265: when the override was set.';
+    'by pnpm rbac:check (unless the override breaks the BR-300 policy).';
+COMMENT ON COLUMN role_permissions.override_by IS 'BR-300: the Super Admin who set the override.';
+COMMENT ON COLUMN role_permissions.override_at IS 'BR-300: when the override was set.';
 
-CREATE TABLE rbac_override_version (
+CREATE TABLE IF NOT EXISTS rbac_override_version (
     singleton   boolean     PRIMARY KEY DEFAULT true CHECK (singleton),
     version     bigint      NOT NULL DEFAULT 0 CHECK (version >= 0),
     updated_at  timestamptz NOT NULL DEFAULT now()
 );
 
-INSERT INTO rbac_override_version (singleton, version) VALUES (true, 0);
+INSERT INTO rbac_override_version (singleton, version) VALUES (true, 0)
+ON CONFLICT (singleton) DO NOTHING;
 
 COMMENT ON TABLE rbac_override_version IS
-    'BR-265: one row. Bumped in the same transaction as every role_permissions override change, so every '
+    'BR-300: one row. Bumped in the same transaction as every role_permissions override change, so every '
     'API instance can tell (by comparing versions) that it must reload its in-process override cache.';
 
 -- +migrate Down

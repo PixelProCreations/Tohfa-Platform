@@ -15,7 +15,7 @@ export interface MarketStatusWidget {
 }
 
 /**
- * BR-252: the farmer dashboard's market status, refetched
+ * BR-296: the farmer dashboard's market status, refetched
  *   - on mount and whenever `reloadKey` changes (pull-to-refresh);
  *   - on app foreground (AppState 'active');
  *   - every MARKET_STATUS_POLL_MS (a technical interval, not a business rule);

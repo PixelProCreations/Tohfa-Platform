@@ -1092,7 +1092,7 @@ export function SuperAdminDashboardScreen({
             ))}
           </OverviewCardsGrid>
 
-          {/* ─── Market Control Card (BR-252): one global control over every active warehouse ─── */}
+          {/* ─── Market Control Card (BR-296): one global control over every active warehouse ─── */}
           <MarketControlCard
             can={activeCan}
             onOpenSchedule={(edit) => {

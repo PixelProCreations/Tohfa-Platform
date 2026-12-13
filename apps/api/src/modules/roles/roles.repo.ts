@@ -1,9 +1,9 @@
 /**
- * Role definitions (BR-109) and in-app grant editing (BR-265). SQL only.
+ * Role definitions (BR-109) and in-app grant editing (BR-300). SQL only.
  *
  * Reads the `roles`, `permissions` and `role_permissions` tables that db/seed/002_permissions.js
  * syncs from docs/rbac.json. A grant of `none` is an explicit row in role_permissions; it is
- * filtered out of the granted list. Since BR-265 a row may be an in-app override
+ * filtered out of the granted list. Since BR-300 a row may be an in-app override
  * (`is_override`); its `scope` is then the effective, overriding value.
  */
 import type { Executor } from '../../db/pool.js';
@@ -52,18 +52,18 @@ export interface RolesRepo {
   listRoles(db: Executor, code?: string): Promise<RoleRow[]>;
   /** Granted (non-`none`) permissions of every role (or of `code`), ordered by permission code. */
   listGrants(db: Executor, code?: string): Promise<GrantRow[]>;
-  /** BR-265: in-app overrides of every role (or of `code`), removals included, by permission code. */
+  /** BR-300: in-app overrides of every role (or of `code`), removals included, by permission code. */
   listOverrides(db: Executor, code?: string): Promise<OverrideRow[]>;
   /**
-   * BR-265: lock the role row (FOR UPDATE) for the rest of the caller's transaction, so two edits
+   * BR-300: lock the role row (FOR UPDATE) for the rest of the caller's transaction, so two edits
    * of one role are serialized. Null when the role does not exist.
    */
   lockRole(db: Executor, code: string): Promise<{ id: string } | null>;
-  /** BR-265: every role_permissions row of the role, `none` included. */
+  /** BR-300: every role_permissions row of the role, `none` included. */
   listRoleGrantState(db: Executor, roleId: string): Promise<GrantStateRow[]>;
-  /** BR-265: set one grant of a role (insert when the seed never wrote the row). */
+  /** BR-300: set one grant of a role (insert when the seed never wrote the row). */
   writeGrant(db: Executor, input: WriteGrantInput): Promise<void>;
-  /** BR-265: bump rbac_override_version, in the same transaction as the grant writes. */
+  /** BR-300: bump rbac_override_version, in the same transaction as the grant writes. */
   bumpOverrideVersion(db: Executor): Promise<void>;
 }
 

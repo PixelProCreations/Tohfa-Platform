@@ -133,7 +133,7 @@ export function useStaffDetail(scope: WarehouseScope, staffId: string | undefine
   const member = useMemo(() => (query.data === undefined ? undefined : toStaffMember(query.data, nameOf)), [query.data, nameOf]);
   return {
     member,
-    /** The detail read itself: carries the BR-252 details the list rows do not. */
+    /** The detail read itself: carries the BR-295 details the list rows do not. */
     detailDto: query.data,
     isLoading: on && query.isPending,
     error: query.error,
@@ -281,7 +281,7 @@ export function useRoleDefinitions(enabled: boolean) {
 }
 
 /**
- * BR-265: save a role's grant draft (PUT /roles/{code}/permissions) or reset
+ * BR-300: save a role's grant draft (PUT /roles/{code}/permissions) or reset
  * it to its defaults (DELETE /roles/{code}/permissions/overrides).
  *
  * On success the role the server answers with replaces the cached one at once

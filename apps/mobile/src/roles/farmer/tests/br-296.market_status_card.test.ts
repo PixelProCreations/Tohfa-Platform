@@ -1,5 +1,5 @@
 /**
- * BR-252 (amended 2026-12-08: the card moved from the customer Home to the farmer dashboard).
+ * BR-296 (amended 2026-12-08: the card moved from the customer Home to the farmer dashboard).
  * The farmer dashboard shows the market closed / scheduled close-or-reopen state from
  * GET /farmers/me/market-status, with the date/time in IST. No reason text. Pure helpers,
  * plain Node (render tests cannot run in this package).
@@ -33,17 +33,17 @@ function text(s: MarketStatus | null | undefined, now = NOW) {
 
 afterEach(() => setLocale('en'));
 
-describe('BR-252 farmer market status card', () => {
-  it('BR-252: open with no scheduled change shows no card', () => {
+describe('BR-296 farmer market status card', () => {
+  it('BR-296: open with no scheduled change shows no card', () => {
     expect(marketStatusCard(status({}), NOW)).toBeNull();
   });
 
-  it('BR-252: no data (loading or error) shows no card', () => {
+  it('BR-296: no data (loading or error) shows no card', () => {
     expect(marketStatusCard(undefined, NOW)).toBeNull();
     expect(marketStatusCard(null, NOW)).toBeNull();
   });
 
-  it('BR-252: open with a scheduled close shows a CLOSING card with the IST date and time', () => {
+  it('BR-296: open with a scheduled close shows a CLOSING card with the IST date and time', () => {
     const card = text(status({ nextChangeAt: BOUNDARY, nextChangeAction: 'CLOSE', messageKey: 'MARKET_CLOSING_SCHEDULED' }));
     expect(card?.kind).toBe('CLOSING');
     expect(card?.title).toBe('Market closes on 9 Dec 2026 at 12:15 AM');
@@ -51,7 +51,7 @@ describe('BR-252 farmer market status card', () => {
     expect(card?.accessibilityLabel).toContain('9 Dec 2026');
   });
 
-  it('BR-252: closed with a scheduled reopen shows a CLOSED card with the farmer note and the reopen line', () => {
+  it('BR-296: closed with a scheduled reopen shows a CLOSED card with the farmer note and the reopen line', () => {
     const card = text(
       status({ isOpen: false, nextChangeAt: BOUNDARY, nextChangeAction: 'OPEN', messageKey: 'MARKET_REOPENING_SCHEDULED' }),
     );
@@ -65,14 +65,14 @@ describe('BR-252 farmer market status card', () => {
     expect(card?.accessibilityLabel).toContain('Reopens on 9 Dec 2026 at 12:15 AM');
   });
 
-  it('BR-252: closed with no scheduled reopen shows a CLOSED card without a reopen line', () => {
+  it('BR-296: closed with no scheduled reopen shows a CLOSED card without a reopen line', () => {
     const card = text(status({ isOpen: false, messageKey: 'MARKET_CLOSED' }));
     expect(card?.kind).toBe('CLOSED');
     expect(card?.title).toBe('Market is closed');
     expect(card?.lines.some((l) => l.startsWith('Reopens'))).toBe(false);
   });
 
-  it('BR-252: the client clock passing nextChangeAt flips the state before the refetch lands', () => {
+  it('BR-296: the client clock passing nextChangeAt flips the state before the refetch lands', () => {
     const at = Date.parse(BOUNDARY);
     const closing = status({ nextChangeAt: BOUNDARY, nextChangeAction: 'CLOSE' });
     expect(marketStatusCard(closing, at - 1)?.kind).toBe('CLOSING');
@@ -83,20 +83,20 @@ describe('BR-252 farmer market status card', () => {
     expect(marketStatusCard(reopening, at)).toBeNull();
   });
 
-  it('BR-252: an unparseable nextChangeAt is ignored, never shown', () => {
+  it('BR-296: an unparseable nextChangeAt is ignored, never shown', () => {
     const card = text(status({ isOpen: false, nextChangeAt: 'garbage', nextChangeAction: 'OPEN' }));
     expect(card?.kind).toBe('CLOSED');
     expect(card?.lines.some((l) => l.includes('NaN') || l.startsWith('Reopens'))).toBe(false);
     expect(marketStatusCard(status({ nextChangeAt: 'garbage', nextChangeAction: 'CLOSE' }), NOW)).toBeNull();
   });
 
-  it('BR-252: UTC/IST boundary -- 2026-12-08T18:45:00Z is 9 Dec 2026, 12:15 AM IST', () => {
+  it('BR-296: UTC/IST boundary -- 2026-12-08T18:45:00Z is 9 Dec 2026, 12:15 AM IST', () => {
     expect(istMoment(Date.parse(BOUNDARY))).toEqual({ day: 9, monthIndex: 11, year: 2026, hour12: 12, minute: '15', pm: false });
     expect(istMoment(Date.parse('2026-12-08T06:30:00Z'))).toMatchObject({ hour12: 12, minute: '00', pm: true });
     expect(istMoment(Date.parse('2026-12-08T13:35:00Z'))).toMatchObject({ hour12: 7, minute: '05', pm: true });
   });
 
-  it('BR-252: the card carries no reason text and no warehouse data', () => {
+  it('BR-296: the card carries no reason text and no warehouse data', () => {
     const raw = {
       ...status({ isOpen: false, nextChangeAt: BOUNDARY, nextChangeAction: 'OPEN' }),
       reason: 'Flooding at Ooty hub',
@@ -107,7 +107,7 @@ describe('BR-252 farmer market status card', () => {
     expect(card).not.toContain('11111111');
   });
 
-  it('BR-252: renders Tamil text (including the month and time) in the ta locale', () => {
+  it('BR-296: renders Tamil text (including the month and time) in the ta locale', () => {
     setLocale('ta');
     const taMap = ta as Record<string, string>;
     const card = text(status({ isOpen: false, nextChangeAt: BOUNDARY, nextChangeAction: 'OPEN' }));
@@ -120,8 +120,8 @@ describe('BR-252 farmer market status card', () => {
   });
 });
 
-describe('BR-252 farmer market status refetch scheduling', () => {
-  it('BR-252: ms until nextChangeAt, null when none, past, or beyond the horizon', () => {
+describe('BR-296 farmer market status refetch scheduling', () => {
+  it('BR-296: ms until nextChangeAt, null when none, past, or beyond the horizon', () => {
     const at = Date.parse(BOUNDARY);
     const s = status({ nextChangeAt: BOUNDARY, nextChangeAction: 'CLOSE' });
     expect(msUntilMarketChange(s, NOW)).toBe(at - NOW);
@@ -133,7 +133,7 @@ describe('BR-252 farmer market status refetch scheduling', () => {
     expect(msUntilMarketChange(status({ nextChangeAt: 'garbage', nextChangeAction: 'CLOSE' }), NOW)).toBeNull();
   });
 
-  it('BR-252: the horizon is at most 24h (inside the setTimeout 32-bit limit); poll every 5 min; small flip buffer', () => {
+  it('BR-296: the horizon is at most 24h (inside the setTimeout 32-bit limit); poll every 5 min; small flip buffer', () => {
     expect(MARKET_FLIP_REFETCH_HORIZON_MS).toBeLessThanOrEqual(24 * 60 * 60 * 1000);
     expect(MARKET_FLIP_REFETCH_HORIZON_MS).toBeLessThan(2 ** 31 - 1);
     expect(MARKET_STATUS_POLL_MS).toBe(5 * 60 * 1000);
@@ -141,8 +141,8 @@ describe('BR-252 farmer market status refetch scheduling', () => {
   });
 });
 
-describe('BR-252 farmer i18n', () => {
-  it('BR-252: every market key exists in en and ta, and the Tamil differs from the English', () => {
+describe('BR-296 farmer i18n', () => {
+  it('BR-296: every market key exists in en and ta, and the Tamil differs from the English', () => {
     const enMap = en as Record<string, string>;
     const taMap = ta as Record<string, string>;
     expect(MARKET_STATUS_KEYS.length).toBeGreaterThan(0);

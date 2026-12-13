@@ -12,7 +12,7 @@
  * edit / deactivate / status action.
  *
  * The create body is `fullName`, `mobile` (E.164) and `warehouseId`, plus
- * the optional BR-253 login details (email, altMobile, idProofType,
+ * the optional BR-297 login details (email, altMobile, idProofType,
  * idProofNumber, emergencyContactPhone; see api/adminAccounts.ts), each sent
  * only when it has a value. The server body is strict, so nothing else is
  * ever sent. The server keeps only the ID number's last 4 characters. A taken email is 409
@@ -48,7 +48,7 @@ export interface SubAdminDto {
   assignedAt: string;
 }
 
-/** The POST answer: the same row, with the generated admin code and the BR-253 login details. */
+/** The POST answer: the same row, with the generated admin code and the BR-297 login details. */
 export interface CreatedSubAdminDto extends SubAdminDto, Partial<AdminLoginDetailsDto> {
   adminCode: string;
 }
@@ -112,7 +112,7 @@ export async function listAllSubAdmins(
 
 /**
  * Creates one SUB_WH_ADMIN bound to one warehouse. Only the documented fields
- * are sent: the three required ones and each BR-253 login detail that has a value.
+ * are sent: the three required ones and each BR-297 login detail that has a value.
  */
 export function createSubAdmin(body: CreateSubAdminBody, signal?: AbortSignal): Promise<CreatedSubAdminDto> {
   const payload: CreateSubAdminBody = { fullName: body.fullName, mobile: body.mobile, warehouseId: body.warehouseId };

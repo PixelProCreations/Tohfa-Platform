@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { changedFields, writeAuditLog } from '../../audit/auditLog.js';
+import { type AuditActorType, changedFields, writeAuditLog } from '../../audit/auditLog.js';
 import { requireAuth } from '../../auth/requireAuth.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
@@ -72,19 +72,19 @@ export type UpdateMarketScheduleBody = z.infer<typeof updateMarketScheduleBody>;
 
 export interface MarketStatusView {
   warehouseId: string;
-  /** BR-252: the EFFECTIVE state (manual flag + due schedules), not the raw flag. */
+  /** BR-296: the EFFECTIVE state (manual flag + due schedules), not the raw flag. */
   isMarketOpen: boolean;
   marketOpenTime: string | null;
   marketCloseTime: string | null;
   reason: string | null;
   updatedAt: string | null;
-  /** BR-252: when `isMarketOpen` next flips per the active schedules (UTC ISO), or null. */
+  /** BR-296: when `isMarketOpen` next flips per the active schedules (UTC ISO), or null. */
   nextChangeAt: string | null;
   nextChangeAction: 'OPEN' | 'CLOSE' | null;
 }
 
 /**
- * BR-252: what a customer is told about the market. Allow-list, not a trimmed
+ * BR-296: what a customer is told about the market. Allow-list, not a trimmed
  * admin view: no warehouse id, no reason text, no actor — adding a field to the
  * admin view cannot leak it here (BR-16 style).
  */
@@ -126,7 +126,7 @@ export function marketClosedError(warehouseId: string): AppError {
 }
 
 /**
- * BR-252: the cart/checkout gate. Uses the same `resolveMarketState` as the
+ * BR-296: the cart/checkout gate. Uses the same `resolveMarketState` as the
  * customer card and the admin read, so a due schedule closes checkout at the
  * scheduled instant even if the schedule job has not run yet. An unknown or
  * deleted warehouse is closed.
@@ -169,7 +169,7 @@ async function loadActiveScheduleRules(db: Executor, warehouseIds: readonly stri
   return out;
 }
 
-/** BR-252: effective state of every given (live) warehouse; missing ids are absent from the map. */
+/** BR-296: effective state of every given (live) warehouse; missing ids are absent from the map. */
 async function loadEffectiveMarketStates(
   db: Executor,
   warehouseIds: readonly string[],
@@ -215,7 +215,7 @@ function toCustomerView(state: EffectiveMarketState): CustomerMarketStatusView {
 }
 
 /**
- * BR-252: the allow-listed view for one warehouse (404 if it is unknown or
+ * BR-296: the allow-listed view for one warehouse (404 if it is unknown or
  * deleted), or, with no warehouse, for all active warehouses combined.
  */
 async function marketStatusViewFor(warehouseId: string | null, now: Date): Promise<CustomerMarketStatusView> {
@@ -233,7 +233,7 @@ async function marketStatusViewFor(warehouseId: string | null, now: Date): Promi
   return toCustomerView(combineMarketStates([...states.values()]));
 }
 
-/** BR-252: a ONE_TIME (or CUSTOM, which fires once) schedule must be in the future. */
+/** BR-296: a ONE_TIME (or CUSTOM, which fires once) schedule must be in the future. */
 function assertScheduleNotPast(
   s: { repeatRule: string; scheduleDate: string; scheduleTime: string; isActive: boolean },
   now: Date,
@@ -313,6 +313,8 @@ async function loadMarketStatus(db: Executor, warehouseId: string): Promise<Admi
 export interface MarketActor {
   userId: string | null;
   roleCode?: string | undefined;
+  /** Audit actor kind; omitted means USER. The schedule job passes 'JOB' (auditLog.ts). */
+  actorType?: AuditActorType | undefined;
 }
 
 const SCHEDULE_COLUMNS = `id, warehouse_id, mode, schedule_date::text AS schedule_date, schedule_time, repeat_rule, is_active, notes, created_by, created_at, updated_at`;
@@ -326,7 +328,7 @@ export const warehouseMarketService = {
   },
 
   /**
-   * BR-252: the customer home card. Which warehouse: an explicit `warehouseId`
+   * BR-296: the customer home card. Which warehouse: an explicit `warehouseId`
    * (the app's chosen market), else the warehouse of the customer's active cart
    * (what `POST /cart/items` and checkout gate on), else the customer's
    * preferred warehouse; with none of these the market is reported closed only
@@ -357,7 +359,7 @@ export const warehouseMarketService = {
   },
 
   /**
-   * BR-252 (amended 2026-12-08): the farmer dashboard card. Same allow-listed
+   * BR-296 (amended 2026-12-08): the farmer dashboard card. Same allow-listed
    * view as the customer read. Which warehouse: an explicit `warehouseId`, else
    * the warehouse of the farmer's zone (`farmers.zone_id -> zones.warehouse_id`,
    * the linkage the FARMER_ADMIN zone scope and audits already use), else all
@@ -394,7 +396,7 @@ export const warehouseMarketService = {
 
   /**
    * `scope` is an admin's resolved scope, or the schedule job's system actor
-   * (`userId: null`: there is no system row in `users`, and both
+   * (`userId: null`, `actorType: 'JOB'`: there is no system row in `users`, and both
    * `market_status_updated_by` and `audit_log.actor_id` reference it).
    */
   async setStatus(scope: MarketActor, warehouseId: string, body: UpdateMarketStatusBody): Promise<AdminMarketStatusView> {
@@ -437,6 +439,7 @@ export const warehouseMarketService = {
 
       await writeAuditLog(tx, {
         actorId: scope.userId,
+        ...(scope.actorType === undefined ? {} : { actorType: scope.actorType }),
         ...(scope.roleCode === undefined ? {} : { actorRole: scope.roleCode }),
         actionCode: 'warehouse.market_status.update',
         entityType: 'warehouse',
@@ -597,7 +600,7 @@ export const warehouseMarketService = {
 };
 
 /**
- * BR-244 / BR-252: persists what `resolveMarketState` already says. For every
+ * BR-244 / BR-296: persists what `resolveMarketState` already says. For every
  * warehouse with an active schedule, if the effective state (flag + due
  * schedules, the same function the cart gate and the customer card use)
  * differs from the stored `is_market_open`, it is written through
@@ -629,7 +632,7 @@ export async function executeDueMarketSchedules(
     const state = states.get(f.id);
     if (state === undefined || state.source !== 'SCHEDULE' || state.isOpen === f.is_market_open) continue;
     const mode = state.isOpen ? 'OPEN' : 'CLOSE';
-    await warehouseMarketService.setStatus({ userId: null }, f.id, {
+    await warehouseMarketService.setStatus({ userId: null, actorType: 'JOB' }, f.id, {
       isMarketOpen: state.isOpen,
       reason: `Scheduled ${mode}`,
     });
@@ -660,7 +663,7 @@ warehouseMarketPublicRouter.get(
 );
 
 /**
- * BR-252: GET /v1/market/status. Authenticated so the customer's cart /
+ * BR-296: GET /v1/market/status. Authenticated so the customer's cart /
  * preferred warehouse can be resolved; `catalog.browse` because the card is
  * part of browsing the shop (CUSTOMER all, staff view, FARMER none -> 403).
  */
@@ -678,7 +681,7 @@ customerMarketRouter.get(
 );
 
 /**
- * BR-252 (amended 2026-12-08): GET /v1/farmers/me/market-status, the farmer
+ * BR-296 (amended 2026-12-08): GET /v1/farmers/me/market-status, the farmer
  * dashboard card. A separate farmer-scoped route + code rather than widening
  * `catalog.browse` (which would also let a farmer browse the customer catalog)
  * or branching on role inside `GET /market/status`: an account holding both

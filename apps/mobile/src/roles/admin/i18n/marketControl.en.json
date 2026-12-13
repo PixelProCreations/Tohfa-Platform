@@ -3,6 +3,7 @@
   "marketControl.status.closed": "Closed",
   "marketControl.status.partial": "Partially open",
   "marketControl.status.loadError": "Could not load market status.",
+  "marketControl.status.partialLoadError": "Could not load the market status of: {{names}}.",
   "marketControl.retry": "Retry",
   "marketControl.open": "Open Market",
   "marketControl.scope": "Applies to all {{count}} active warehouses.",

@@ -1,5 +1,5 @@
 /**
- * BR-252 on the client: the Create account form's staff details
+ * BR-295 on the client: the Create account form's staff details
  * (screens/warehouse/staff-attendance/staffDetailsValidation.ts).
  *
  * The server (warehouse-staff.schema.ts) is the authority; these tests pin
@@ -7,9 +7,9 @@
  * holds exactly what POST /admin/warehouse-staff accepts: trimmed values,
  * empty optional fields omitted (never ''), email lower-cased, IFSC
  * upper-cased, no confirm-account field, the ID proof number only once typed
- * (normalised, BR-263), and the bank / emergency objects only once started.
+ * (normalised, BR-298), and the bank / emergency objects only once started.
  * Middle name, marital status, guardian, nationality and the name on the ID
- * are no longer collected (BR-252).
+ * are no longer collected (BR-295).
  */
 import { describe, expect, it } from 'vitest';
 import en from '../i18n/en.json';
@@ -59,21 +59,21 @@ const fullEmergency = {
   address: '',
 };
 
-describe('BR-252: an untouched form sends no detail at all', () => {
-  it('BR-252: empty details validate and produce an empty payload (no "" values, no bank or emergency object)', () => {
+describe('BR-295: an untouched form sends no detail at all', () => {
+  it('BR-295: empty details validate and produce an empty payload (no "" values, no bank or emergency object)', () => {
     expect(validateStaffDetails(details(), TODAY)).toEqual({});
     expect(buildStaffDetailsPayload(details())).toEqual({});
   });
 
-  it('BR-252: whitespace-only text counts as empty and is omitted, never sent as ""', () => {
+  it('BR-295: whitespace-only text counts as empty and is omitted, never sent as ""', () => {
     const d = details({ addressLine: '   ', state: ' ', department: '\t', city: '  ', idProofNumber: ' - ' });
     expect(validateStaffDetails(d, TODAY)).toEqual({});
     expect(buildStaffDetailsPayload(d)).toEqual({});
   });
 });
 
-describe('BR-252: scalar fields', () => {
-  it('BR-252: every scalar is sent trimmed, email lower-cased, phone normalised like the primary mobile', () => {
+describe('BR-295: scalar fields', () => {
+  it('BR-295: every scalar is sent trimmed, email lower-cased, phone normalised like the primary mobile', () => {
     const d = details({
       dateOfBirth: '1990-05-17',
       gender: 'FEMALE',
@@ -113,7 +113,7 @@ describe('BR-252: scalar fields', () => {
     });
   });
 
-  it('BR-252: the payload never carries a confirm-account field, nor an id proof number that was not typed', () => {
+  it('BR-295: the payload never carries a confirm-account field, nor an id proof number that was not typed', () => {
     const payload = buildStaffDetailsPayload(details({ idProofType: 'PAN', bank: { ...fullBank } }));
     expect(Object.keys(payload)).not.toContain('idProofNumber');
     expect(Object.keys(payload.bankAccount ?? {})).not.toContain('confirmAccountNumber');
@@ -122,7 +122,7 @@ describe('BR-252: scalar fields', () => {
     );
   });
 
-  it('BR-252: date of birth must be a real date, not before 1900-01-01 and not after today (IST)', () => {
+  it('BR-295: date of birth must be a real date, not before 1900-01-01 and not after today (IST)', () => {
     expect(validateStaffDetails(details({ dateOfBirth: '1899-12-31' }), TODAY)).toEqual({ dateOfBirth: 'staffAccountCreate.error.dobTooEarly' });
     expect(validateStaffDetails(details({ dateOfBirth: '2026-12-10' }), TODAY)).toEqual({ dateOfBirth: 'staffAccountCreate.error.dobFuture' });
     expect(validateStaffDetails(details({ dateOfBirth: '2026-02-30' }), TODAY)).toEqual({ dateOfBirth: 'staffAccountCreate.error.dobInvalid' });
@@ -130,7 +130,7 @@ describe('BR-252: scalar fields', () => {
     expect(validateStaffDetails(details({ dateOfBirth: TODAY }), TODAY)).toEqual({});
   });
 
-  it('BR-252: email, alternate mobile, PIN code and employee id follow the server patterns', () => {
+  it('BR-295: email, alternate mobile, PIN code and employee id follow the server patterns', () => {
     expect(validateStaffDetails(details({ email: 'not-an-email' }), TODAY)).toEqual({ email: 'staffAccountCreate.error.email' });
     expect(validateStaffDetails(details({ email: `${'a'.repeat(250)}@x.in` }), TODAY)).toEqual({ email: 'staffAccountCreate.error.email' });
     expect(validateStaffDetails(details({ altPhone: '12345' }), TODAY)).toEqual({ altPhone: 'staffAccountCreate.error.phone' });
@@ -143,7 +143,7 @@ describe('BR-252: scalar fields', () => {
     expect(validateStaffDetails(details({ employeeId: 'a/b_c-1' }), TODAY)).toEqual({});
   });
 
-  it('BR-252: text longer than the server limit is refused', () => {
+  it('BR-295: text longer than the server limit is refused', () => {
     expect(validateStaffDetails(details({ addressLine: 'a'.repeat(301) }), TODAY)).toEqual({ addressLine: 'staffAccountCreate.error.tooLong' });
     expect(validateStaffDetails(details({ state: 's'.repeat(81) }), TODAY)).toEqual({ state: 'staffAccountCreate.error.tooLong' });
     expect(validateStaffDetails(details({ district: 'd'.repeat(81) }), TODAY)).toEqual({ district: 'staffAccountCreate.error.tooLong' });
@@ -153,8 +153,8 @@ describe('BR-252: scalar fields', () => {
   });
 });
 
-describe('BR-252: bank account is all-or-nothing', () => {
-  it('BR-252: a complete bank section is sent with IFSC upper-cased and the account number only once', () => {
+describe('BR-295: bank account is all-or-nothing', () => {
+  it('BR-295: a complete bank section is sent with IFSC upper-cased and the account number only once', () => {
     const d = details({ bank: { ...fullBank } });
     expect(validateStaffDetails(d, TODAY)).toEqual({});
     expect(buildStaffDetailsPayload(d).bankAccount).toEqual({
@@ -167,7 +167,7 @@ describe('BR-252: bank account is all-or-nothing', () => {
     });
   });
 
-  it('BR-252: starting the bank section makes every bank field required', () => {
+  it('BR-295: starting the bank section makes every bank field required', () => {
     const errors = validateStaffDetails(details({ bank: { ...emptyStaffDetails().bank, bankName: 'SBI' } }), TODAY);
     expect(errors).toEqual({
       'bank.accountHolderName': 'staffAccountCreate.error.required',
@@ -179,12 +179,12 @@ describe('BR-252: bank account is all-or-nothing', () => {
     });
   });
 
-  it('BR-252: picking only an account type also starts the section', () => {
+  it('BR-295: picking only an account type also starts the section', () => {
     const errors = validateStaffDetails(details({ bank: { ...emptyStaffDetails().bank, accountType: 'CURRENT' } }), TODAY);
     expect(errors['bank.bankName']).toBe('staffAccountCreate.error.required');
   });
 
-  it('BR-252: account number must be 9-18 digits, the confirmation must match, IFSC must be valid', () => {
+  it('BR-295: account number must be 9-18 digits, the confirmation must match, IFSC must be valid', () => {
     expect(validateStaffDetails(details({ bank: { ...fullBank, accountNumber: '12345678', confirmAccountNumber: '12345678' } }), TODAY)).toEqual({
       'bank.accountNumber': 'staffAccountCreate.error.accountNumber',
     });
@@ -198,14 +198,14 @@ describe('BR-252: bank account is all-or-nothing', () => {
   });
 });
 
-describe('BR-252: emergency contact is all-or-nothing', () => {
-  it('BR-252: name, relationship and phone are sent; empty optional alt phone and address are omitted', () => {
+describe('BR-295: emergency contact is all-or-nothing', () => {
+  it('BR-295: name, relationship and phone are sent; empty optional alt phone and address are omitted', () => {
     const d = details({ emergency: { ...fullEmergency } });
     expect(validateStaffDetails(d, TODAY)).toEqual({});
     expect(buildStaffDetailsPayload(d).emergencyContact).toEqual({ name: 'Ravi', relationship: 'SPOUSE', phone: '9876543210' });
   });
 
-  it('BR-252: optional alt phone and address are sent when given', () => {
+  it('BR-295: optional alt phone and address are sent when given', () => {
     const d = details({ emergency: { ...fullEmergency, altPhone: '+91 98765 00000', address: ' Coonoor ' } });
     expect(buildStaffDetailsPayload(d).emergencyContact).toEqual({
       name: 'Ravi',
@@ -216,7 +216,7 @@ describe('BR-252: emergency contact is all-or-nothing', () => {
     });
   });
 
-  it('BR-252: once started, name, relationship and phone are required', () => {
+  it('BR-295: once started, name, relationship and phone are required', () => {
     const errors = validateStaffDetails(details({ emergency: { ...emptyStaffDetails().emergency, address: 'Coonoor' } }), TODAY);
     expect(errors).toEqual({
       'emergency.name': 'staffAccountCreate.error.required',
@@ -225,7 +225,7 @@ describe('BR-252: emergency contact is all-or-nothing', () => {
     });
   });
 
-  it('BR-252: emergency phones follow the phone pattern and the address limit', () => {
+  it('BR-295: emergency phones follow the phone pattern and the address limit', () => {
     expect(validateStaffDetails(details({ emergency: { ...fullEmergency, phone: '123' } }), TODAY)).toEqual({
       'emergency.phone': 'staffAccountCreate.error.phone',
     });
@@ -238,7 +238,7 @@ describe('BR-252: emergency contact is all-or-nothing', () => {
   });
 });
 
-describe('BR-252: server errors land on the right field', () => {
+describe('BR-295: server errors land on the right field', () => {
   it('maps API field paths (with or without the body. prefix) to form fields', () => {
     expect(formFieldOfApiPath('body.bankAccount.ifsc')).toBe('bank.ifsc');
     expect(formFieldOfApiPath('bankAccount.accountNumber')).toBe('bank.accountNumber');
@@ -248,13 +248,13 @@ describe('BR-252: server errors land on the right field', () => {
     expect(formFieldOfApiPath('mobile')).toBe('mobile');
     expect(formFieldOfApiPath('zoneId')).toBe('zone');
     expect(formFieldOfApiPath('warehouseId')).toBe('warehouse');
-    // BR-263: the staff record now has an ID number field.
+    // BR-298: the staff record now has an ID number field.
     expect(formFieldOfApiPath('idProofNumber')).toBe('idProofNumber');
     expect(formFieldOfApiPath('idProofName')).toBeNull();
     expect(formFieldOfApiPath('(root)')).toBeNull();
   });
 
-  it('BR-252: 422 VALIDATION_FAILED details become inline errors on the matching fields', () => {
+  it('BR-295: 422 VALIDATION_FAILED details become inline errors on the matching fields', () => {
     expect(
       serverFieldErrors('VALIDATION_FAILED', {
         'body.bankAccount.ifsc': ['Must be an 11-character IFSC'],
@@ -264,7 +264,7 @@ describe('BR-252: server errors land on the right field', () => {
     ).toEqual({ 'bank.ifsc': 'staffAccountCreate.error.serverInvalid', pinCode: 'staffAccountCreate.error.serverInvalid' });
   });
 
-  it('BR-252: 409 STAFF_EMPLOYEE_ID_TAKEN is shown on Employee ID', () => {
+  it('BR-295: 409 STAFF_EMPLOYEE_ID_TAKEN is shown on Employee ID', () => {
     expect(serverFieldErrors('STAFF_EMPLOYEE_ID_TAKEN', { 'body.employeeId': ['in use'] })).toEqual({
       employeeId: 'staffAccountCreate.error.employeeIdTaken',
     });
@@ -276,7 +276,7 @@ describe('BR-252: server errors land on the right field', () => {
   });
 });
 
-describe('BR-252: option lists and labels', () => {
+describe('BR-295: option lists and labels', () => {
   const lists = {
     gender: STAFF_GENDERS,
     preferredLanguage: STAFF_LANGUAGES,
@@ -302,7 +302,7 @@ describe('BR-252: option lists and labels', () => {
   });
 });
 
-describe('BR-252: the detail screen rows', () => {
+describe('BR-295: the detail screen rows', () => {
   it('shows each stored detail, the bank account with its last 4 digits only, and skips empty ones', () => {
     const rows = staffProfileRows({
       dateOfBirth: '1990-05-17',

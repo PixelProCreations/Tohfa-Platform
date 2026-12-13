@@ -27,6 +27,18 @@ function isAdminRoleCode(code: unknown): code is AdminRoleCode {
   return typeof code === 'string' && Object.prototype.hasOwnProperty.call(ADMIN_ROLE_LABEL, code);
 }
 
+// ─── Account status (GET /auth/me status) ───────────────────────────────────
+
+export type AccountStatusDotTone = 'success' | 'warning' | 'danger' | 'neutral';
+
+/** The status dot's tone: green only for an ACTIVE account, never assumed. */
+export function accountStatusDotTone(status: 'PENDING' | 'ACTIVE' | 'DISABLED' | undefined): AccountStatusDotTone {
+  if (status === 'ACTIVE') return 'success';
+  if (status === 'PENDING') return 'warning';
+  if (status === 'DISABLED') return 'danger';
+  return 'neutral';
+}
+
 // ─── Password (POST /auth/me/change-password) ───────────────────────────────
 
 /** The one rule the server applies to the new password: its length. */

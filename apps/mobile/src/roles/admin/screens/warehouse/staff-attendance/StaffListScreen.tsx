@@ -16,7 +16,10 @@
  *   the old designation-substring "role" guesses: floor staff or one admin
  *   role. A picked warehouse lists only that warehouse's floor staff (an admin
  *   account has no warehouse binding).
- * - "Create Account" docked button shown only when can('staff.account.create').
+ * - "Create Account" docked button shown only with a code the route it opens
+ *   accepts (canOpenCreateStaffAccount: admin.staff.manage or any
+ *   admin.<role>.create). It used to check 'staff.account.create', which is not
+ *   in docs/rbac.json, so it never rendered.
  * - Attendance column not yet available from the API — shown as `—` (spec gap).
  */
 import React, { useMemo, useState } from 'react';
@@ -55,6 +58,7 @@ import {
   type StaffAccountTone,
   type StaffAccountTypeFilter,
 } from './staffAccountsMerge';
+import { canOpenCreateStaffAccount } from './mappers';
 import { useAdminAccountsDirectory, useStaffList, useStaffWarehouses } from './useStaffData';
 import type { AdminAccountData } from '../../dashboard/CreateAdminAccountScreen';
 import type { StaffMember, StaffStatus, WarehouseScreenBaseProps } from './types';
@@ -135,7 +139,7 @@ export function StaffListScreen({
     setWarehouseFilter('ALL');
   };
 
-  const canCreate = can('staff.account.create');
+  const canCreate = canOpenCreateStaffAccount(can);
 
   return (
     <WalletScreen

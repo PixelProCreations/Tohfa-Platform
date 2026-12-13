@@ -1,6 +1,6 @@
 /**
  * The real dependencies of ../screens/warehouse/staff-attendance/staffUploads.ts
- * (BR-264): a gallery picker for the staff photo, a document picker for the
+ * (BR-299): a gallery picker for the staff photo, a document picker for the
  * staff documents, the file read, and POST /uploads/sign + upload.
  *
  * The admin role's own copy of the native calls: the farmer role has similar

@@ -2686,14 +2686,14 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 **Rule.**
 1. `GET /roles` and `GET /roles/{code}` read the `roles`, `permissions` and `role_permissions` tables (synced from `docs/rbac.json` by the seed), never a copy in code. Each role carries its code, name, hierarchy level, scope dimension, summary and its granted permissions with their scope and, for `conditional`, the predicate. A grant of `none` is omitted.
 2. An unknown role code is 404.
-3. Role definitions are not warehouse, zone or farmer rows: every role holding `role.definition.view` (SA/TA `all`; FA/MW/SW `view`) reads the same list. There is no write route here other than BR-265's grant editing (`role.permission.edit`, SUPER_ADMIN only); since BR-265 each grant also says whether it is an in-app override and its `docs/rbac.json` default.
+3. Role definitions are not warehouse, zone or farmer rows: every role holding `role.definition.view` (SA/TA `all`; FA/MW/SW `view`) reads the same list. There is no write route here other than BR-300's grant editing (`role.permission.edit`, SUPER_ADMIN only); since BR-300 each grant also says whether it is an in-app override and its `docs/rbac.json` default.
 
 **Failure mode if unenforced.** An admin screen shows grants that differ from what the server enforces, or a farmer or customer reads the platform's authorization map.
 
 **Test contract.** (`apps/api/src/modules/roles/roles.test.ts`)
 - `BR-109a` The response is built from the permission tables (a changed grant row changes the response) and omits `none` grants.
 - `BR-109b` An unknown code is 404.
-- `BR-109c` Permission wiring: 401 without a token; 403 for FARMER and CUSTOMER; GET only, plus the two BR-265 write routes.
+- `BR-109c` Permission wiring: 401 without a token; 403 for FARMER and CUSTOMER; GET only, plus the two BR-300 write routes.
 
 ---
 
@@ -4176,6 +4176,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 3. **Password login is unchanged.** `POST /auth/login` for an account with no password stays 401 `UNAUTHENTICATED` with the same detail as an unknown mobile or a wrong password, so the response never reveals that an account exists or has no password. The mobile Login screen shows, for every `UNAUTHENTICATED`, a message that also points to OTP sign-in.
 4. **Client routing.** Whenever the mobile app resolves a signed-in account from `/auth/me` (after an OTP verify, on session restore from Splash, after a social login) and `hasPassword` is `false`, it opens Create Password before any role shell. The screen has no back or skip control; it starts a fresh back stack, so Android back leaves the app instead of reaching the shell, and the next cold start (Splash, same `/auth/me`) opens it again. When `hasPassword` is `true`, or absent (an older server), the account goes straight to its role route. After a successful set the app reloads `/auth/me` and continues through the normal role routing.
 5. **Unknown number.** `POST /auth/otp/verify` for a mobile with no account answers `{ verified: true, mobile, purpose }` with no tokens (unchanged). The OTP screen shows that no account uses this number and does not call `/auth/me`; no account is created.
+6. **Unknown number at send (owner decision 2026-12-11).** The login OTP send for farmer/admin tells the user to check the number; the customer OTP endpoint (BR-142.3/BR-153g) stays uniform. `POST /auth/otp/send` with `purpose: LOGIN` for a mobile with no account and no live farmer application is 404 `NOT_FOUND`, detail "Please check the mobile number. No TOHFA account was found for it.", before any challenge is created or SMS sent; a number with a live farmer application still gets its OTP; other purposes are unchanged. This deliberately differs from item 3 and BR-153g (no account-existence answer): the farmer/admin send now reveals whether a number is registered, accepted by the owner. `POST /auth/customer/otp/send` is not affected.
 
 **Failure mode if unenforced.** An account created without a password (farmer onboarding, an admin-created Sub Warehouse Admin, an OAuth-created customer) can never use password sign-in unless the user discovers forgot-password; or a set-password endpoint without the "no password yet" check lets anyone holding a stolen access token replace the password without knowing the old one (account takeover).
 
@@ -4188,6 +4189,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-142f` Client: Create Password sends the password once, then reloads `/auth/me` and navigates to the role route; mismatched entries send nothing; the screen renders no back control.
 - `BR-142g` Client: an OTP verify that returns no tokens shows the no-account message and never calls `/auth/me`.
 - `BR-142h` Client: a password login refused with `UNAUTHENTICATED` shows the message that points to OTP sign-in.
+- `BR-142i` `sendOtp` with `purpose: LOGIN` for an unknown mobile (no account, no live farmer application) is 404 `NOT_FOUND` with the item 6 detail and creates no challenge; a live farmer application is still sent an OTP; `REGISTRATION` is unaffected.
 
 ---
 
@@ -5036,18 +5038,18 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-262e` One `auth.session.switch_role` audit row naming the new role and the previous roles.
 - `BR-262f` (app) `canSwitchAccount` is true only for FARMER + CUSTOMER; `switchTargetFor` gives the other side; the switch stores tokens, remembers the entry, clears caches, and routes to the new side's home; a failed switch changes nothing locally.
 
-### BR-252 — Warehouse staff personal, contact, employment, bank and emergency details
+### BR-295 — Warehouse staff personal, contact, employment, bank and emergency details
 
 | | |
 |---|---|
 | **Source** | Owner/user decision 2026-12-09: every input of the Super Admin mobile "Create account" form for warehouse staff must be persisted. Extends BR-83 (roster, masking, scope) and follows BR-53 (bank account: last 4 digits only) |
 | **Status** | DERIVED — awaiting owner sign-off (field set, enums, employee-id uniqueness, DOB visibility, PII retention; see *Open contradictions* #39) |
-| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `GET /admin/warehouse-staff/{id}`, `PATCH /admin/warehouse-staff/{id}`); `db/migrations/0215_warehouse_staff_profile_details.sql` |
+| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `GET /admin/warehouse-staff/{id}`, `PATCH /admin/warehouse-staff/{id}`); `db/migrations/0246_warehouse_staff_profile_details.sql` |
 | **Scope** | Track 1 |
 
 **Rule.**
 1. `POST /admin/warehouse-staff` additionally accepts, all optional and nullable (omitted or `null` is stored NULL; strings are trimmed and a blank or whitespace-only string is 422, never stored as `''`): `dateOfBirth` (a real `YYYY-MM-DD` date, not before 1900-01-01, not after today in Asia/Kolkata), `gender` (MALE, FEMALE, OTHER), `maritalStatus` (SINGLE, MARRIED, DIVORCED, WIDOWED), `guardianName` (1-120), `nationality` (1-60), `preferredLanguage` (`en`, `ta`: the app locales), `bloodGroup` (A_POS, A_NEG, B_POS, B_NEG, AB_POS, AB_NEG, O_POS, O_NEG), `altPhone` (same format as `phone`), `email` (at most 254, valid, stored lower-cased, NOT unique), `addressLine` (1-300), `state`, `district`, `city` (1-80 each), `pinCode` (`^[1-9][0-9]{5}$`), `idProofType` (AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT), `idProofName` (1-120, the name printed on the ID), `employeeId` (`^[A-Za-z0-9][A-Za-z0-9/_-]{0,29}$`), `employmentType` (FULL_TIME, PART_TIME, CONTRACT, TEMPORARY), `department` (1-80, free text: no department taxonomy is configured), and two nested objects: `bankAccount` {`accountHolderName`, `bankName`, `branchName` (1-120), `accountNumber` (9-18 digits), `ifsc` (upper-cased, `^[A-Z]{4}0[A-Z0-9]{6}$`), `accountType` (SAVINGS, CURRENT)} and `emergencyContact` {`name` (1-120), `relationship` (SPOUSE, PARENT, SIBLING, CHILD, FRIEND, OTHER), `phone`, optional `altPhone`, optional `address` (1-300)}. Invalid values are 422 `VALIDATION_FAILED` with per-field `errors`.
-2. **ID number: see BR-263** (amended 2026-12-10 by owner/user request). Until then no ID number was accepted. Now `idProofNumber` is accepted on create and `PATCH`, validated against `idProofType`, and only its LAST 4 characters are stored and answered (`idProofNumberLast4`); a client-sent `idProofNumberLast4` is still an unknown key (422). Full or encrypted storage remains an open owner question.
+2. **ID number: see BR-298** (amended 2026-12-10 by owner/user request). Until then no ID number was accepted. Now `idProofNumber` is accepted on create and `PATCH`, validated against `idProofType`, and only its LAST 4 characters are stored and answered (`idProofNumberLast4`); a client-sent `idProofNumberLast4` is still an unknown key (422). Full or encrypted storage remains an open owner question.
 3. **Bank account: last 4 digits only.** As BR-53 for farmers, the create path stores `account_number_last4` and writes `account_number` NULL; the service hands the repo the last 4 digits only, and no response of the create/detail/patch path carries more than `accountNumberLast4`. The number is never logged.
 4. **Employee id** is unique case-insensitively among ACTIVE staff across all warehouses (partial unique index on `lower(employee_id)`); a deactivated holder frees it. A duplicate on create, on `PATCH`, or on reactivating a former holder is 409 `STAFF_EMPLOYEE_ID_TAKEN`.
 5. The staff row, the optional bank account, the optional emergency contact and ONE `staff.create` audit row are written in a single transaction: if any insert fails nothing is kept. The audit row carries the masked BR-83 image plus `changedFields` naming the details provided (e.g. `dateOfBirth`, `bankAccount`), never a value.
@@ -5057,32 +5059,32 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Failure mode if unenforced.** The form's inputs are silently dropped; a full bank account number or a government ID number is stored and later leaks; personal data appears in the staff list or an audit row; two active staff share an employee id; a failed bank insert leaves a half-created staff member.
 
 **Test contract.** (`apps/api/src/modules/warehouse-staff/warehouse-staff.test.ts`)
-- `BR-252a` Create body: every field and enum value accepted, trimming, email lower-cased, IFSC upper-cased, `null` accepted; bad enums, pre-1900 / impossible dates, PIN, email, phones, employee id, blank and over-long text, a client-sent `idProofNumberLast4`, unknown nested keys rejected (the `idProofNumber` cases moved to BR-263a).
-- `BR-252b` Update body takes the same scalars, `null` clears each; bank, emergency contact and a client-sent `idProofNumberLast4` are not accepted on `PATCH`.
-- `BR-252c` A date of birth after today (Asia/Kolkata) is 422 on create and `PATCH` before any write; today is accepted (mocked repo).
-- `BR-252d` The employee-id unique violation is 409 `STAFF_EMPLOYEE_ID_TAKEN` on create, `PATCH` and reactivation; other unique violations are not relabelled (mocked repo).
-- `BR-252e` The repo receives the bank account with the last 4 digits only (mocked repo).
-- `BR-252f` Create stores every detail, the bank account (`account_number` NULL, last 4 kept) and the emergency contact; the detail read returns them; one audit row with field names and no value.
-- `BR-252g` A failing bank-account or emergency-contact insert rolls back the staff row and its audit row.
-- `BR-252h` Employee id: duplicate (other case, other warehouse) 409 on create and `PATCH`; INACTIVE rows not compared; free after deactivation; reactivating the old holder 409.
-- `BR-252i` `PATCH` sets, changes and clears the scalars, audits changed names only, a repeat is a no-op; list rows carry no new field.
-- `BR-252j` The database rejects a pre-1900 DOB, unknown enums, malformed PIN / email / phone / employee id, blank or over-long text and a non-4-digit last4.
-- `BR-252k` Through the real router: 201 with every detail, detail GET returns them with last 4 only, list row unchanged, future DOB and an Aadhaar number of the wrong shape (BR-263, on `body.idProofNumber`, not echoed) 422, duplicate employee id 409 `problem+json`.
+- `BR-295a` Create body: every field and enum value accepted, trimming, email lower-cased, IFSC upper-cased, `null` accepted; bad enums, pre-1900 / impossible dates, PIN, email, phones, employee id, blank and over-long text, a client-sent `idProofNumberLast4`, unknown nested keys rejected (the `idProofNumber` cases moved to BR-298a).
+- `BR-295b` Update body takes the same scalars, `null` clears each; bank, emergency contact and a client-sent `idProofNumberLast4` are not accepted on `PATCH`.
+- `BR-295c` A date of birth after today (Asia/Kolkata) is 422 on create and `PATCH` before any write; today is accepted (mocked repo).
+- `BR-295d` The employee-id unique violation is 409 `STAFF_EMPLOYEE_ID_TAKEN` on create, `PATCH` and reactivation; other unique violations are not relabelled (mocked repo).
+- `BR-295e` The repo receives the bank account with the last 4 digits only (mocked repo).
+- `BR-295f` Create stores every detail, the bank account (`account_number` NULL, last 4 kept) and the emergency contact; the detail read returns them; one audit row with field names and no value.
+- `BR-295g` A failing bank-account or emergency-contact insert rolls back the staff row and its audit row.
+- `BR-295h` Employee id: duplicate (other case, other warehouse) 409 on create and `PATCH`; INACTIVE rows not compared; free after deactivation; reactivating the old holder 409.
+- `BR-295i` `PATCH` sets, changes and clears the scalars, audits changed names only, a repeat is a no-op; list rows carry no new field.
+- `BR-295j` The database rejects a pre-1900 DOB, unknown enums, malformed PIN / email / phone / employee id, blank or over-long text and a non-4-digit last4.
+- `BR-295k` Through the real router: 201 with every detail, detail GET returns them with last 4 only, list row unchanged, future DOB and an Aadhaar number of the wrong shape (BR-298, on `body.idProofNumber`, not echoed) 422, duplicate employee id 409 `problem+json`.
 
-### BR-253 — Admin login account details: login email, alternate mobile, ID proof type and number (last 4 kept), one emergency number
+### BR-297 — Admin login account details: login email, alternate mobile, ID proof type and number (last 4 kept), one emergency number
 
 | | |
 |---|---|
-| **Source** | Owner/user request 2026-12-09: in the Super Admin mobile "Create account" form, the "Application login" mode drops the middle name and the document uploads, and adds an alternate number, an email for login, the ID proof, and ONE emergency contact number. Follow-up the same day: the ID proof NAME was dropped and the ID proof NUMBER collected instead, stored as its last 4 only (BR-33 / BR-53 pattern). Follows BR-252 (staff details) for the ID line, BR-112 / BR-81 for the account itself |
+| **Source** | Owner/user request 2026-12-09: in the Super Admin mobile "Create account" form, the "Application login" mode drops the middle name and the document uploads, and adds an alternate number, an email for login, the ID proof, and ONE emergency contact number. Follow-up the same day: the ID proof NAME was dropped and the ID proof NUMBER collected instead, stored as its last 4 only (BR-33 / BR-53 pattern). Follows BR-295 (staff details) for the ID line, BR-112 / BR-81 for the account itself |
 | **Status** | DERIVED — awaiting owner sign-off (field set, who reads them, the ID-number question and what "email for login" should mean; see *Open contradictions* #40) |
-| **Layer** | Server-side, `apps/api/src/modules/admin-accounts/admin-login-details.ts`, used by `POST /admin/accounts` (admin-accounts) and `POST /admin/sub-warehouse-admins` (warehouse-ops sub-admins); read by `GET /admin/accounts/{id}`; `db/migrations/0216_admin_login_account_details.sql`, `0217_admin_login_id_proof_number.sql` |
+| **Layer** | Server-side, `apps/api/src/modules/admin-accounts/admin-login-details.ts`, used by `POST /admin/accounts` (admin-accounts) and `POST /admin/sub-warehouse-admins` (warehouse-ops sub-admins); read by `GET /admin/accounts/{id}`; `db/migrations/0247_admin_login_account_details.sql`, `0248_admin_login_id_proof_number.sql` |
 | **Scope** | Track 1 |
 
 **Rule.**
 1. Both create bodies (still strict) additionally accept, all optional and nullable (omitted or `null` is stored NULL; strings are trimmed; a blank string is 422, never stored as `''`): `email` (at most 254, valid, stored lower-cased), `altMobile` (E.164, same pattern as `mobile`), `idProofType` (AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT), `idProofNumber` (the full number, at most 40 characters as typed; see item 4), `emergencyContactPhone` (E.164). There is no name-on-ID field (an `idProofName` key is 422). Invalid values are 422 `VALIDATION_FAILED` with per-field `errors`. The API keeps `email` optional because other callers (the older Create Admin screen) do not send it; the mobile "Application login" form requires it.
 2. Before any write: an `altMobile` equal to `mobile` is 422 on `body.altMobile`; an `idProofNumber` without `idProofType` is 422 on `body.idProofType` (a type without a number is allowed); a number of the wrong shape for its type is 422 on `body.idProofNumber`. No message echoes the number.
 3. **Email uniqueness.** The email is stored on `users.email`. The existing partial unique index `uq_users_email_live` makes it unique case-insensitively among live (not soft-deleted) users of every type (customers included); a DISABLED account keeps its email. A violation is 409 `ADMIN_EMAIL_TAKEN` on `body.email`; the address is never echoed. A taken mobile stays 409 `CONFLICT` on `body.mobile`.
-4. **ID proof number: collected, LAST 4 kept** (user decision 2026-12-09, following BR-33 `aadhaar_last4` and BR-53 `account_number_last4`, which keep the last 4 and no token or encrypted copy). The number is normalised (spaces and hyphens removed, upper case) and must match its type: AADHAAR `^[2-9][0-9]{11}$`, PAN `^[A-Z]{5}[0-9]{4}[A-Z]$`, DRIVING_LICENSE `^[A-Z0-9]{10,20}$`, VOTER_ID `^[A-Z]{3}[0-9]{7}$`, PASSPORT `^[A-Z][0-9]{7}$` (format only: no Aadhaar checksum, no issuer lookup). The service keeps its last 4 characters (`admin_profiles.id_proof_number_last4`, CHECK `^[A-Z0-9]{4}$`, needs a type) and discards the rest before any repo call: the full number is never stored, logged, written to an audit row or returned; responses carry `idProofNumberLast4` only. Full or encrypted storage is an open owner question. The staff record follows the same rule since 2026-12-10 (BR-263).
+4. **ID proof number: collected, LAST 4 kept** (user decision 2026-12-09, following BR-33 `aadhaar_last4` and BR-53 `account_number_last4`, which keep the last 4 and no token or encrypted copy). The number is normalised (spaces and hyphens removed, upper case) and must match its type: AADHAAR `^[2-9][0-9]{11}$`, PAN `^[A-Z]{5}[0-9]{4}[A-Z]$`, DRIVING_LICENSE `^[A-Z0-9]{10,20}$`, VOTER_ID `^[A-Z]{3}[0-9]{7}$`, PASSPORT `^[A-Z][0-9]{7}$` (format only: no Aadhaar checksum, no issuer lookup). The service keeps its last 4 characters (`admin_profiles.id_proof_number_last4`, CHECK `^[A-Z0-9]{4}$`, needs a type) and discards the rest before any repo call: the full number is never stored, logged, written to an audit row or returned; responses carry `idProofNumberLast4` only. Full or encrypted storage is an open owner question. The staff record follows the same rule since 2026-12-10 (BR-298).
 5. **Emergency contact** for a login account is ONE number: no name, relationship, alternate number or address.
 6. The account, the admin profile, the details, the role assignment and ONE create audit row are one transaction; if any write fails nothing is kept. The audit image is unchanged (role, zone/warehouse, admin code) and `changedFields` names the details provided (e.g. `email`, `altMobile`), never a value.
 7. Reads: the create responses echo the details as stored; `GET /admin/accounts/{id}` returns them (gated as before: `admin.staff.list_view` or `role.definition.view`); list rows gain no field (`GET /admin/accounts` keeps only the `email` it already had; `GET /admin/sub-warehouse-admins` has none).
@@ -5091,27 +5093,27 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Failure mode if unenforced.** The login form's inputs are silently dropped; two live accounts share an email; an ID number is stored and later leaks; the details appear in a list or an audit row; a failed write leaves a half-created admin.
 
 **Test contract.** (`apps/api/src/modules/admin-accounts/admin-accounts.login-details.test.ts`)
-- `BR-253a` Both create bodies accept every detail and ID type, trim, lower-case the email, normalise the ID number and accept `null`; blank, malformed, over-long values, unknown ID types, `idProofName`, a client-sent `idProofNumberLast4` and other unknown keys are rejected; responses and the detail carry the five fields (`idProofNumberLast4`).
-- `BR-253b` Alt mobile equal to the mobile, an ID number without its type, or an ID number of the wrong shape for its type is 422 on the field before any write, never echoing the number; a type alone is accepted (both paths, mocked repo).
-- `BR-253h` The ID number rules per type: normalising, and valid and invalid shapes for each type.
-- `BR-253c` The email unique violation is 409 `ADMIN_EMAIL_TAKEN` on `body.email` without echoing it; a taken mobile stays `CONFLICT`; other errors are not relabelled (both paths).
-- `BR-253d` The details are saved inside the create transaction with the ID number as its last 4 only (the full number is not in the repo call, the SQL, the audit row or the response), echoed, and audited by name only; nothing is saved when none is sent (both paths).
-- `BR-253e` PostgreSQL: both paths store the email lower-cased and the rest on `admin_profiles` (last 4 only; no column of the account holds the full number); the detail read returns them; an email held by another live user in another case is 409 and leaves nothing; a soft-deleted holder does not block it.
-- `BR-253f` The database rejects malformed phones, an unknown ID type, a last 4 that is not 4 upper-case letters or digits, and a last 4 without its type; there is no `id_proof_name` column.
-- `BR-253g` Through the real router: 201 with every detail and last 4 only, detail GET the same, list row unchanged, a bad PAN (not echoed), `idProofName` and equal alt mobile 422, taken email 409 `problem+json` on both create paths.
+- `BR-297a` Both create bodies accept every detail and ID type, trim, lower-case the email, normalise the ID number and accept `null`; blank, malformed, over-long values, unknown ID types, `idProofName`, a client-sent `idProofNumberLast4` and other unknown keys are rejected; responses and the detail carry the five fields (`idProofNumberLast4`).
+- `BR-297b` Alt mobile equal to the mobile, an ID number without its type, or an ID number of the wrong shape for its type is 422 on the field before any write, never echoing the number; a type alone is accepted (both paths, mocked repo).
+- `BR-297h` The ID number rules per type: normalising, and valid and invalid shapes for each type.
+- `BR-297c` The email unique violation is 409 `ADMIN_EMAIL_TAKEN` on `body.email` without echoing it; a taken mobile stays `CONFLICT`; other errors are not relabelled (both paths).
+- `BR-297d` The details are saved inside the create transaction with the ID number as its last 4 only (the full number is not in the repo call, the SQL, the audit row or the response), echoed, and audited by name only; nothing is saved when none is sent (both paths).
+- `BR-297e` PostgreSQL: both paths store the email lower-cased and the rest on `admin_profiles` (last 4 only; no column of the account holds the full number); the detail read returns them; an email held by another live user in another case is 409 and leaves nothing; a soft-deleted holder does not block it.
+- `BR-297f` The database rejects malformed phones, an unknown ID type, a last 4 that is not 4 upper-case letters or digits, and a last 4 without its type; there is no `id_proof_name` column.
+- `BR-297g` Through the real router: 201 with every detail and last 4 only, detail GET the same, list row unchanged, a bad PAN (not echoed), `idProofName` and equal alt mobile 422, taken email 409 `problem+json` on both create paths.
 
-### BR-263 — Warehouse staff ID proof number: collected in full, LAST 4 kept
+### BR-298 — Warehouse staff ID proof number: collected in full, LAST 4 kept
 
 | | |
 |---|---|
-| **Source** | Owner/user request 2026-12-10: Create account form, 'No application access' mode. The staff record (BR-252) collects the ID proof NUMBER as the admin login account already does (BR-253), replacing BR-252 item 2 ("no ID number is accepted") |
-| **Status** | DERIVED — awaiting owner sign-off (last-4-only storage, as BR-253; full or encrypted storage is the open question of *Open contradictions* #40) |
-| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `PATCH /admin/warehouse-staff/{id}`, `GET /admin/warehouse-staff/{id}`), reusing the BR-253 helpers of `apps/api/src/modules/admin-accounts/admin-login-details.ts`; `db/migrations/0227_warehouse_staff_id_proof_number.sql` |
+| **Source** | Owner/user request 2026-12-10: Create account form, 'No application access' mode. The staff record (BR-295) collects the ID proof NUMBER as the admin login account already does (BR-297), replacing BR-295 item 2 ("no ID number is accepted") |
+| **Status** | DERIVED — awaiting owner sign-off (last-4-only storage, as BR-297; full or encrypted storage is the open question of *Open contradictions* #40) |
+| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `PATCH /admin/warehouse-staff/{id}`, `GET /admin/warehouse-staff/{id}`), reusing the BR-297 helpers of `apps/api/src/modules/admin-accounts/admin-login-details.ts`; `db/migrations/0249_warehouse_staff_id_proof_number.sql` |
 | **Scope** | Track 1 |
 
 **Rule.**
-1. `POST /admin/warehouse-staff` and `PATCH /admin/warehouse-staff/{id}` accept `idProofNumber` (string or `null`, optional): the full number as typed, at most 40 characters, normalised (spaces and hyphens removed, upper case) to letters and digits only. It is the same field as BR-253. A client-sent `idProofNumberLast4` is an unknown key (422).
-2. **Create.** A number without `idProofType` is 422 on `body.idProofType`; a number of the wrong shape for its type is 422 on `body.idProofNumber` (the BR-253 item 4 patterns: AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT; format only). No message echoes the number. Both checks run before any write.
+1. `POST /admin/warehouse-staff` and `PATCH /admin/warehouse-staff/{id}` accept `idProofNumber` (string or `null`, optional): the full number as typed, at most 40 characters, normalised (spaces and hyphens removed, upper case) to letters and digits only. It is the same field as BR-297. A client-sent `idProofNumberLast4` is an unknown key (422).
+2. **Create.** A number without `idProofType` is 422 on `body.idProofType`; a number of the wrong shape for its type is 422 on `body.idProofNumber` (the BR-297 item 4 patterns: AADHAAR, PAN, DRIVING_LICENSE, VOTER_ID, PASSPORT; format only). No message echoes the number. Both checks run before any write.
 3. **Only the last 4 characters go past the service.** They are stored in `warehouse_staff.id_proof_number_last4` (CHECK `^[A-Z0-9]{4}$`, and a last 4 needs a type); the full number never reaches the repo, the SQL, a log, an audit row or a response.
 4. **PATCH.** The type a number is checked against is the body's `idProofType` when present, else the stored one (no type anywhere, or a body that clears the type while sending a number: 422 on `body.idProofType`). `idProofNumber: null` clears the last 4. A `PATCH` that changes or clears `idProofType` without sending a number clears the stored last 4 (a last 4 of another kind of document is meaningless). Sending the same number again is a no-op (no write, no audit row).
 5. **Audit.** The create audit row's `changedFields` adds `idProofNumber` when one was given; a `PATCH` that changes the last 4 lists `idProofNumber`. Field names only, never a value.
@@ -5121,20 +5123,20 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Failure mode if unenforced.** A full government ID number is stored and later leaks; a last 4 survives a change of ID type and is shown against the wrong document; the number appears in an audit row or an error message.
 
 **Test contract.** (`apps/api/src/modules/warehouse-staff/warehouse-staff.test.ts`)
-- `BR-263a` Create and `PATCH` bodies accept `idProofNumber` (normalised) or `null`; over-long, non-alphanumeric, empty and non-string values and a client-sent `idProofNumberLast4` are rejected.
-- `BR-263b` Create: a number without a type is 422 on `body.idProofType`, a wrong shape 422 on `body.idProofNumber`, before any write, never echoing the number (mocked repo).
-- `BR-263c` Create: the repo receives the last 4 only; the full number is in no query, audit row or response; the audit row names `idProofNumber` (mocked repo).
-- `BR-263d` `PATCH`: body type else stored type; no type 422; last 4 only; `null` clears; a type change or clear without a number clears the last 4; a replay writes nothing (mocked repo).
-- `BR-263e` The detail response carries `idProofNumberLast4` and no `idProofNumber`; the list row has neither.
-- `BR-252k` (real router, PostgreSQL) covers the wrong-shape 422 on `body.idProofNumber` without echoing it.
+- `BR-298a` Create and `PATCH` bodies accept `idProofNumber` (normalised) or `null`; over-long, non-alphanumeric, empty and non-string values and a client-sent `idProofNumberLast4` are rejected.
+- `BR-298b` Create: a number without a type is 422 on `body.idProofType`, a wrong shape 422 on `body.idProofNumber`, before any write, never echoing the number (mocked repo).
+- `BR-298c` Create: the repo receives the last 4 only; the full number is in no query, audit row or response; the audit row names `idProofNumber` (mocked repo).
+- `BR-298d` `PATCH`: body type else stored type; no type 422; last 4 only; `null` clears; a type change or clear without a number clears the last 4; a replay writes nothing (mocked repo).
+- `BR-298e` The detail response carries `idProofNumberLast4` and no `idProofNumber`; the list row has neither.
+- `BR-295k` (real router, PostgreSQL) covers the wrong-shape 422 on `body.idProofNumber` without echoing it.
 
-### BR-264 — Warehouse staff photo and documents are uploaded files, checked, sanitised and kept private
+### BR-299 — Warehouse staff photo and documents are uploaded files, checked, sanitised and kept private
 
 | | |
 |---|---|
 | **Source** | Owner/user request 2026-12-10: Create account form, 'No application access' mode. The staff record carries a photo and the staff member's documents, picked in the same form. Follows BR-259 (farmer profile photo: own upload, purpose, EXIF/GPS stripped, signed URL) and BR-105 (warehouse documents: upload id in the body, one file backs one record) |
 | **Status** | DERIVED — awaiting owner sign-off (document types, create-only documents, who may read them) |
-| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `PATCH /admin/warehouse-staff/{id}`, `GET /admin/warehouse-staff/{id}`) and `apps/api/src/modules/uploads/` (purposes `STAFF_PHOTO`, `STAFF_DOCUMENT`); `db/migrations/0228_warehouse_staff_photo_and_attachments.sql` |
+| **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/` (`POST /admin/warehouse-staff`, `PATCH /admin/warehouse-staff/{id}`, `GET /admin/warehouse-staff/{id}`) and `apps/api/src/modules/uploads/` (purposes `STAFF_PHOTO`, `STAFF_DOCUMENT`); `db/migrations/0250_warehouse_staff_photo_and_attachments.sql` |
 | **Scope** | Track 1 |
 
 **Rule.**
@@ -5151,17 +5153,17 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Failure mode if unenforced.** A staff photo carries GPS or camera EXIF; a public URL to a staff member's ID document; one admin attaches another user's upload, or an arbitrary file disguised as an image; a file backs two people's records; a failed attachment leaves a half-created staff member; a storage key or upload id leaks into an audit row.
 
 **Test contract.** (`apps/api/src/modules/uploads/uploads.test.ts`, `apps/api/src/modules/warehouse-staff/warehouse-staff.test.ts`)
-- `BR-264a` `STAFF_PHOTO` and `STAFF_DOCUMENT` are signable, recorded private against the signer, and their key prefix reads back as the purpose.
-- `BR-264b` Create body: `photoUploadId` uuid or `null`; up to 8 documents; a repeated doc type or upload, a 9th item, an unknown doc type, a non-uuid, extra keys and `null` rejected; `PATCH` takes `photoUploadId` and no `documents`.
-- `BR-264c` A photo upload that is unknown, another user's, a system upload, of another purpose, not uploaded, a PDF or undecodable is 422 on `body.photoUploadId` with nothing written (mocked repo).
-- `BR-264d` A valid photo is sanitised, its key reaches the repo, the response carries a 15-minute signed `photoUrl` and no key, the audit row says `photo` without key or id.
-- `BR-264e` A document that is unknown, another user's, a `STAFF_PHOTO`, not uploaded or neither image nor PDF is 422 on `body.documents.<i>.uploadId` with nothing written.
-- `BR-264f` Documents are attached with their sniffed type (image sanitised, PDF kept), listed with signed 15-minute URLs and no key; the audit row says `photo`, `documents` with no key or upload id.
-- `BR-264g` An upload already attached elsewhere is 409 `CONFLICT` on `body.documents.<i>.uploadId` / `body.photoUploadId`.
-- `BR-264h` `PATCH` `photoUploadId` sets or replaces (validated), `null` removes, omitted leaves, the same photo is a no-op; audit names `photo` only.
-- `BR-264` (client, `apps/mobile/src/roles/admin/tests/staff_record_uploads.test.ts`) A document opens with a fresh signed URL from a new detail read; a gone or unloadable document resolves to "no document"; a failed read rejects; Staff Detail uses the in-app viewer, not `Linking`.
+- `BR-299a` `STAFF_PHOTO` and `STAFF_DOCUMENT` are signable, recorded private against the signer, and their key prefix reads back as the purpose.
+- `BR-299b` Create body: `photoUploadId` uuid or `null`; up to 8 documents; a repeated doc type or upload, a 9th item, an unknown doc type, a non-uuid, extra keys and `null` rejected; `PATCH` takes `photoUploadId` and no `documents`.
+- `BR-299c` A photo upload that is unknown, another user's, a system upload, of another purpose, not uploaded, a PDF or undecodable is 422 on `body.photoUploadId` with nothing written (mocked repo).
+- `BR-299d` A valid photo is sanitised, its key reaches the repo, the response carries a 15-minute signed `photoUrl` and no key, the audit row says `photo` without key or id.
+- `BR-299e` A document that is unknown, another user's, a `STAFF_PHOTO`, not uploaded or neither image nor PDF is 422 on `body.documents.<i>.uploadId` with nothing written.
+- `BR-299f` Documents are attached with their sniffed type (image sanitised, PDF kept), listed with signed 15-minute URLs and no key; the audit row says `photo`, `documents` with no key or upload id.
+- `BR-299g` An upload already attached elsewhere is 409 `CONFLICT` on `body.documents.<i>.uploadId` / `body.photoUploadId`.
+- `BR-299h` `PATCH` `photoUploadId` sets or replaces (validated), `null` removes, omitted leaves, the same photo is a no-op; audit names `photo` only.
+- `BR-299` (client, `apps/mobile/src/roles/admin/tests/staff_record_uploads.test.ts`) A document opens with a fresh signed URL from a new detail read; a gone or unloadable document resolves to "no document"; a failed read rejects; Staff Detail uses the in-app viewer, not `Linking`.
 
-### BR-252 — Market open/close is one effective state shared by checkout, the admin card and the farmer dashboard card; schedules are IST wall-clock, compared in UTC
+### BR-296 — Market open/close is one effective state shared by checkout, the admin card and the farmer dashboard card; schedules are IST wall-clock, compared in UTC
 
 | | |
 |---|---|
@@ -5180,21 +5182,21 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** The customer is told the market closes at 18:00 yet can still check out at 18:00:40 (or for hours if the job is down); the admin card shows "open" while checkout refuses; a schedule saved for an already-passed time silently closes the market; an admin's internal closure note reaches customers.
 
-**Test contract.** `apps/api/src/modules/warehouses/market-state.test.ts` (`BR-252a`..`BR-252j`), `apps/api/src/modules/warehouses/market-status.farmer.test.ts` (`BR-252` HTTP, amendment: 401, CUSTOMER 403, FARMER 200 with only the four keys, the farmer's zone warehouse closed -> closed while another warehouse's closure does not affect it, no-zone fallback closed only when every warehouse is closed, explicit `warehouseId` wins / unknown 404 / malformed 422), `apps/api/src/rbac/rbac.test.ts` (`farmer.market_status.view_own` rows), `apps/api/src/modules/warehouses/market-status.customer.test.ts` (`BR-252` HTTP: 401/403, allow-listed keys with no reason/warehouse id, scheduled reopening as `nextChangeAt`, past one-off refused 422, due schedule closes card and cart gate before the job runs, job persists once, warehouse resolution); `apps/api/src/modules/warehouses/market-control.test.ts` (BR-243 admin toggle/schedules/audit). App side `apps/mobile/src/roles/admin/tests/market_control_model.test.ts`, `apps/mobile/src/roles/farmer/tests/br-252.market_status_card.test.ts` (moved from the customer role by the 2026-12-08 amendment).
-- `BR-252a` Flag alone decides when no schedule is due; no next change without schedules.
-- `BR-252b`/`c` A scheduled close is reported as `nextChangeAt`, and the market is closed from that instant.
-- `BR-252d` A scheduled reopening after a close is reported, then takes effect at its instant.
-- `BR-252e` IST day boundary: 00:15 IST on 9 Dec is 18:45 UTC on 8 Dec.
-- `BR-252f` A manual change after an occurrence overrides it; `BR-252g` a recurring schedule saved after today's occurrence is not retroactive.
-- `BR-252h` Inactive schedules ignored; WEEKLY/MONTHLY recurrence; `BR-252i` same-instant tie closes; `BR-252j` all-warehouses combination.
+**Test contract.** `apps/api/src/modules/warehouses/market-state.test.ts` (`BR-296a`..`BR-296j`), `apps/api/src/modules/warehouses/market-status.farmer.test.ts` (`BR-296` HTTP, amendment: 401, CUSTOMER 403, FARMER 200 with only the four keys, the farmer's zone warehouse closed -> closed while another warehouse's closure does not affect it, no-zone fallback closed only when every warehouse is closed, explicit `warehouseId` wins / unknown 404 / malformed 422), `apps/api/src/rbac/rbac.test.ts` (`farmer.market_status.view_own` rows), `apps/api/src/modules/warehouses/market-status.customer.test.ts` (`BR-296` HTTP: 401/403, allow-listed keys with no reason/warehouse id, scheduled reopening as `nextChangeAt`, past one-off refused 422, due schedule closes card and cart gate before the job runs, job persists once, warehouse resolution); `apps/api/src/modules/warehouses/market-control.test.ts` (BR-243 admin toggle/schedules/audit). App side `apps/mobile/src/roles/admin/tests/market_control_model.test.ts`, `apps/mobile/src/roles/farmer/tests/br-296.market_status_card.test.ts` (moved from the customer role by the 2026-12-08 amendment).
+- `BR-296a` Flag alone decides when no schedule is due; no next change without schedules.
+- `BR-296b`/`c` A scheduled close is reported as `nextChangeAt`, and the market is closed from that instant.
+- `BR-296d` A scheduled reopening after a close is reported, then takes effect at its instant.
+- `BR-296e` IST day boundary: 00:15 IST on 9 Dec is 18:45 UTC on 8 Dec.
+- `BR-296f` A manual change after an occurrence overrides it; `BR-296g` a recurring schedule saved after today's occurrence is not retroactive.
+- `BR-296h` Inactive schedules ignored; WEEKLY/MONTHLY recurrence; `BR-296i` same-instant tie closes; `BR-296j` all-warehouses combination.
 
-### BR-265 — Super Admin edits role grants in-app; the database overrides docs/rbac.json, within a privilege ceiling
+### BR-300 — Super Admin edits role grants in-app; the database overrides docs/rbac.json, within a privilege ceiling
 
 | | |
 |---|---|
 | **Source** | Owner decision 2026-12-10: role grants are editable from the Super Admin "Assign access" screen, and **the database overrides the file** (`docs/rbac.json` stays the default and the spec of what ships). Matrix §10 `Edit role permissions` (`role.permission.edit`, SA only) |
 | **Status** | DERIVED — **awaiting owner sign-off** (locked roles, the privilege ceiling items 4a–4e, PATCH body semantics, `RBAC_OVERRIDE_TTL_MS` default of 5 s, fail-closed 503) |
-| **Layer** | Server-side: `apps/api/src/rbac/grantPolicy.ts` (policy), `apps/api/src/rbac/grantOverrides.ts` (runtime overlay + cache), `apps/api/src/rbac/requirePermission.ts`, `apps/api/src/modules/roles/` (`PUT /roles/{code}/permissions`, `DELETE /roles/{code}/permissions/overrides`, `GET /roles[/{code}]`), `apps/api/src/server.ts`; `db/migrations/0229_role_permission_overrides.sql`; `db/seed/002_permissions.js`; `scripts/check-rbac-drift.ts` |
+| **Layer** | Server-side: `apps/api/src/rbac/grantPolicy.ts` (policy), `apps/api/src/rbac/grantOverrides.ts` (runtime overlay + cache), `apps/api/src/rbac/requirePermission.ts`, `apps/api/src/modules/roles/` (`PUT /roles/{code}/permissions`, `DELETE /roles/{code}/permissions/overrides`, `GET /roles[/{code}]`), `apps/api/src/server.ts`; `db/migrations/0251_role_permission_overrides.sql`; `db/seed/002_permissions.js`; `scripts/check-rbac-drift.ts` |
 | **Scope** | Track 1 (API; the mobile screen follows) |
 
 **Rule.**
@@ -5218,20 +5220,20 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Failure mode if unenforced.** A Super Admin removes their own `role.permission.edit` and nobody can edit grants again; an admin UI quietly hands a Farmer Admin the fair price ceiling, `all` on approving their own listing, or a Sub Warehouse Admin every warehouse; a removed grant keeps working because the server reads only the file, or comes back when the cache cannot be refreshed; a seed run silently undoes the owner's change; a grant change with no audit trail.
 
 **Test contract.** `apps/api/src/rbac/grantOverrides.test.ts`, `apps/api/src/modules/roles/roles.permissions.test.ts`, `apps/api/src/rbac/grantOverrides.scripts.db.test.ts`.
-- `BR-265a` Locked roles derived from rbac.json; 409 `ROLE_LOCKED`; `role.permission.edit` cannot be removed from SUPER_ADMIN.
-- `BR-265b` Unknown role 404, unknown permission 422; body validation (scope enum, duplicates, empty, extra keys).
-- `BR-265c`–`f` Ceiling items 4a–4e, table-driven over rbac.json; `BR-265g` the default is always legal.
-- `BR-265h` Overlay: static mode = rbac.json; valid overrides apply, invalid ones are ignored.
-- `BR-265i` Version check after the TTL, reload only on change; immediate reload after a save.
-- `BR-265j` Fail closed: 503 when unverifiable; enabling fails when the first load fails.
-- `BR-265k` The next request after a save uses the new grants (403 -> 200 on grant, 200 -> 403 on removal), unit and PostgreSQL.
-- `BR-265l` One transaction: writes, version bump and one audit row with the same client, rolled back together; cache refreshed only after commit; refresh failure does not fail the save.
-- `BR-265m` Idempotent replay writes and audits nothing; a value equal to the default clears the override.
-- `BR-265n` Reset restores defaults, audited once; second reset is a no-op.
-- `BR-265o` Only SUPER_ADMIN reaches the write routes (401 / 403 for every other role).
-- `BR-265p` Two edits of one role are serialized by the row lock.
-- `BR-265q` A seed re-run keeps a marked override and repairs unmarked drift.
-- `BR-265r` `rbac:check` passes with a marked legal override, fails an unmarked mismatch and an illegal override.
+- `BR-300a` Locked roles derived from rbac.json; 409 `ROLE_LOCKED`; `role.permission.edit` cannot be removed from SUPER_ADMIN.
+- `BR-300b` Unknown role 404, unknown permission 422; body validation (scope enum, duplicates, empty, extra keys).
+- `BR-300c`–`f` Ceiling items 4a–4e, table-driven over rbac.json; `BR-300g` the default is always legal.
+- `BR-300h` Overlay: static mode = rbac.json; valid overrides apply, invalid ones are ignored.
+- `BR-300i` Version check after the TTL, reload only on change; immediate reload after a save.
+- `BR-300j` Fail closed: 503 when unverifiable; enabling fails when the first load fails.
+- `BR-300k` The next request after a save uses the new grants (403 -> 200 on grant, 200 -> 403 on removal), unit and PostgreSQL.
+- `BR-300l` One transaction: writes, version bump and one audit row with the same client, rolled back together; cache refreshed only after commit; refresh failure does not fail the save.
+- `BR-300m` Idempotent replay writes and audits nothing; a value equal to the default clears the override.
+- `BR-300n` Reset restores defaults, audited once; second reset is a no-op.
+- `BR-300o` Only SUPER_ADMIN reaches the write routes (401 / 403 for every other role).
+- `BR-300p` Two edits of one role are serialized by the row lock.
+- `BR-300q` A seed re-run keeps a marked override and repairs unmarked drift.
+- `BR-300r` `rbac:check` passes with a marked legal override, fails an unmarked mismatch and an illegal override.
 
 ## Open contradictions — DO NOT GUESS
 
@@ -5272,8 +5274,8 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | 36 | Manual farmer rating edit (BR-06, BR-04, BR-35) | Reqs 6.1 (via rbac.json `conflicts`): SUPER_ADMIN all, TOHFA_ADMIN all, FARMER_ADMIN own zone | Not separately stated | `farmer.rating.edit` reinstated 2026-11-09 by owner decision ("Edit Rating: super admin and tohfa admin can edit"): SUPER_ADMIN and TOHFA_ADMIN `all`, every other role `none` (reqs 6.1's FARMER_ADMIN own-zone grant is NOT restored). Status: reinstated by owner decision, details open. No endpoint exists yet; the mobile Save is not wired. UNDECIDED, none of it implemented or assumed: (a) which values are editable (the 10 category scores, the overall score, or something else); (b) whether a reason is mandatory; (c) whether each edit is audit-logged (BR-35); (d) how an edit interacts with the rating computed from completed INTERNAL audits (BR-04/BR-06): whether it overrides the computed rating, and for how long | requires owner decision (a to d) |
 | 37 | Produce calendar permission scope (BR-142 vs rbac.json description) | produce.calendar.view_consolidated description says "across all farmers" | Docs / BR-108a scope confinement | The permission description in docs/rbac.json says "across all farmers" (matrix §3), but the admin screens show farmer names and the endpoint scope follows BR-108a (owner decision: Farmer Admin sees only farmers in its own assigned zones; Sub WH Admin only its warehouse's zones; Main WH, Tohfa Admin and Super Admin see all). Farmer and Customer roles have no grant (403). The rbac.json description text is left unchanged | **Resolved 2026-11-10** (owner decision, P1 of the Produce Calendar API prompt: scope follows the BR-108a pattern) |
 | 38 | First-password creation scope (BR-142 vs BR-81a, BR-112c) | Not stated | Not stated | The owner's rule (2026-11-10) speaks of first-time users. Implemented for every account whose `/auth/me` says `hasPassword: false`, whatever its role and however it signed in: OTP, session restore, or a social login of an OAuth-only account. BR-81a and BR-112c say an admin created with no password "signs in only after the forgot-password flow"; `POST /auth/otp/verify` (unchanged, pre-existing) already issues tokens to any existing account for an OTP challenge, so such an admin can now sign in by OTP and is sent to Create Password. Setting the first password reuses `auth.password.change_own` (granted to every role) instead of a new permission code, and revokes no session. The password policy is the existing one (10 to 128 characters, no complexity rule) | requires owner confirmation (whether admins and OAuth-only accounts should be routed to Create Password, whether OTP sign-in should be allowed for admin roles at all, and the password policy) |
-| 39 | Warehouse staff personal details (BR-252) | Not stated | Not stated | Implemented defaults pending owner sign-off: (a) NO staff government ID number is stored (only type and name on the ID): should one be stored, and if so masked like Aadhaar (BR-33)? (b) date of birth and every other detail are visible in the detail read to anyone with `admin.staff.list_view` (SA, TA, Main) — should it be narrower? (c) personal data stays on the row after deactivation (soft delete keeps everything): what retention / erasure applies? (d) the older follow-up routes still store a full bank account number (`POST`/`PUT .../bank-account`) and a plaintext `document_number` (`POST .../documents`), unlike BR-53 / BR-33 | requires owner decision |
-| 40 | Admin login account details (BR-253) | Not stated | Not stated | Implemented defaults pending owner sign-off: (a) the user chose to collect the admin's ID proof NUMBER (and dropped the name on the ID); only its last 4 characters are stored and shown, as BR-33 / BR-53 do, the full number is validated by type and discarded: owner to confirm whether full storage, encrypted storage, or no storage at all is required, and whether format-only validation (no Aadhaar checksum) is enough; (b) "email for login": the email is stored (unique among live users, lower-cased) but sign-in and password reset stay by mobile + SMS OTP; should `POST /auth/login` / `POST /auth/forgot-password` accept an email, and must the email first be verified (an OTP to the address, as BR-160 does for customers)? (c) the details are visible in `GET /admin/accounts/{id}` to every holder of `admin.staff.list_view` or `role.definition.view`: narrower? (d) should the emergency number be refused when equal to the account's own mobile? (e) the API keeps `email` optional (older callers); should it be required for every admin login? | requires owner decision |
+| 39 | Warehouse staff personal details (BR-295) | Not stated | Not stated | Implemented defaults pending owner sign-off: (a) NO staff government ID number is stored (only type and name on the ID): should one be stored, and if so masked like Aadhaar (BR-33)? (b) date of birth and every other detail are visible in the detail read to anyone with `admin.staff.list_view` (SA, TA, Main) — should it be narrower? (c) personal data stays on the row after deactivation (soft delete keeps everything): what retention / erasure applies? (d) the older follow-up routes still store a full bank account number (`POST`/`PUT .../bank-account`) and a plaintext `document_number` (`POST .../documents`), unlike BR-53 / BR-33 | requires owner decision |
+| 40 | Admin login account details (BR-297) | Not stated | Not stated | Implemented defaults pending owner sign-off: (a) the user chose to collect the admin's ID proof NUMBER (and dropped the name on the ID); only its last 4 characters are stored and shown, as BR-33 / BR-53 do, the full number is validated by type and discarded: owner to confirm whether full storage, encrypted storage, or no storage at all is required, and whether format-only validation (no Aadhaar checksum) is enough; (b) "email for login": the email is stored (unique among live users, lower-cased) but sign-in and password reset stay by mobile + SMS OTP; should `POST /auth/login` / `POST /auth/forgot-password` accept an email, and must the email first be verified (an OTP to the address, as BR-160 does for customers)? (c) the details are visible in `GET /admin/accounts/{id}` to every holder of `admin.staff.list_view` or `role.definition.view`: narrower? (d) should the emergency number be refused when equal to the account's own mobile? (e) the API keeps `email` optional (older callers); should it be required for every admin login? | requires owner decision |
 
 ---
 

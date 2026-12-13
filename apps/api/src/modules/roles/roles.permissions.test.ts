@@ -1,5 +1,5 @@
 /**
- * BR-265: Super Admin edits role grants in-app (`PUT /roles/{code}/permissions`,
+ * BR-300: Super Admin edits role grants in-app (`PUT /roles/{code}/permissions`,
  * `DELETE /roles/{code}/permissions/overrides`). The edits are DB overrides of docs/rbac.json.
  *
  * Layers:
@@ -167,8 +167,8 @@ async function caught(promise: Promise<unknown>): Promise<AppError> {
   return error as AppError;
 }
 
-describe('BR-265 request body', () => {
-  it('BR-265b: scope must be a ScopeLevel; codes must be unique; the list may not be empty; no extra keys', () => {
+describe('BR-300 request body', () => {
+  it('BR-300b: scope must be a ScopeLevel; codes must be unique; the list may not be empty; no extra keys', () => {
     expect(updateRolePermissionsBody.safeParse({ grants: [{ permissionCode: 'a.b', scope: 'all' }] }).success).toBe(true);
     expect(updateRolePermissionsBody.safeParse({ grants: [{ permissionCode: 'a.b', scope: 'none' }] }).success).toBe(true);
     expect(updateRolePermissionsBody.safeParse({ grants: [{ permissionCode: 'a.b', scope: 'everything' }] }).success).toBe(false);
@@ -186,8 +186,8 @@ describe('BR-265 request body', () => {
   });
 });
 
-describe('BR-265 roles service (fake repo)', () => {
-  it('BR-265a: SUPER_ADMIN, FARMER and CUSTOMER are locked: 409 ROLE_LOCKED, nothing written, no audit', async () => {
+describe('BR-300 roles service (fake repo)', () => {
+  it('BR-300a: SUPER_ADMIN, FARMER and CUSTOMER are locked: 409 ROLE_LOCKED, nothing written, no audit', async () => {
     const { service, state, audits } = harness();
     for (const locked of ['SUPER_ADMIN', 'FARMER', 'CUSTOMER']) {
       const error = await caught(
@@ -202,7 +202,7 @@ describe('BR-265 roles service (fake repo)', () => {
     expect(state.grants.get('SUPER_ADMIN|role.permission.edit')?.scope).toBe('all');
   });
 
-  it('BR-265b: an unknown role is 404; an unknown permission is 422 on body.grants.<i>.permissionCode', async () => {
+  it('BR-300b: an unknown role is 404; an unknown permission is 422 on body.grants.<i>.permissionCode', async () => {
     const { service, state } = harness();
     expect((await caught(service.updatePermissions(saScope, 'NOPE', { grants: [{ permissionCode: GRANTABLE, scope: 'all' }] }))).status).toBe(404);
     expect((await caught(service.resetPermissions(saScope, 'NOPE'))).status).toBe(404);
@@ -220,7 +220,7 @@ describe('BR-265 roles service (fake repo)', () => {
     expect(state.writes).toEqual([]);
   });
 
-  it('BR-265c..f: a grant over the privilege ceiling is 422 ROLE_GRANT_NOT_ALLOWED naming each entry; nothing is written', async () => {
+  it('BR-300c..f: a grant over the privilege ceiling is 422 ROLE_GRANT_NOT_ALLOWED naming each entry; nothing is written', async () => {
     const { service, state, audits } = harness();
     const error = await caught(
       service.updatePermissions(saScope, 'TOHFA_ADMIN', {
@@ -249,7 +249,7 @@ describe('BR-265 roles service (fake repo)', () => {
     expect(fa.meta?.['violations']).toEqual([{ permissionCode: 'listing.approve', scope: 'all', reason: 'PREDICATE_MUST_STAY' }]);
   });
 
-  it('BR-265l: a change writes the grants, bumps the version and ONE audit row inside the transaction, then refreshes the cache after commit', async () => {
+  it('BR-300l: a change writes the grants, bumps the version and ONE audit row inside the transaction, then refreshes the cache after commit', async () => {
     const { service, state, audits, onGrantsChanged } = harness();
     const result = await service.updatePermissions(saScope, 'MAIN_WH_ADMIN', {
       grants: [
@@ -304,7 +304,7 @@ describe('BR-265 roles service (fake repo)', () => {
     );
   });
 
-  it('BR-265m: saving the same grants again is a no-op: no write, no version bump, no audit, no refresh', async () => {
+  it('BR-300m: saving the same grants again is a no-op: no write, no version bump, no audit, no refresh', async () => {
     const { service, state, audits, onGrantsChanged } = harness();
     const body = { grants: [{ permissionCode: GRANTABLE, scope: 'all' as const }] };
     await service.updatePermissions(saScope, 'MAIN_WH_ADMIN', body);
@@ -321,7 +321,7 @@ describe('BR-265 roles service (fake repo)', () => {
     expect(audits).toHaveLength(1);
   });
 
-  it('BR-265m: setting a grant back to its rbac.json default clears the override flag', async () => {
+  it('BR-300m: setting a grant back to its rbac.json default clears the override flag', async () => {
     const { service, state } = harness();
     await service.updatePermissions(saScope, 'MAIN_WH_ADMIN', { grants: [{ permissionCode: GRANTABLE, scope: 'all' }] });
     const back = await service.updatePermissions(saScope, 'MAIN_WH_ADMIN', { grants: [{ permissionCode: GRANTABLE, scope: 'none' }] });
@@ -329,14 +329,14 @@ describe('BR-265 roles service (fake repo)', () => {
     expect(back.overrides).toEqual([]);
   });
 
-  it('BR-265d: a conditional default kept as conditional keeps its predicate', async () => {
+  it('BR-300d: a conditional default kept as conditional keeps its predicate', async () => {
     const { service, state } = harness();
     await service.updatePermissions(saScope, 'FARMER_ADMIN', { grants: [{ permissionCode: 'listing.approve', scope: 'none' }] });
     await service.updatePermissions(saScope, 'FARMER_ADMIN', { grants: [{ permissionCode: 'listing.approve', scope: 'conditional' }] });
     expect(state.writes.at(-1)).toMatchObject({ scope: 'conditional', predicate: 'NOT_OWN_LISTING', isOverride: false });
   });
 
-  it('BR-265n: reset restores every override of the role to its default, audited once; a second reset is a no-op', async () => {
+  it('BR-300n: reset restores every override of the role to its default, audited once; a second reset is a no-op', async () => {
     const { service, state, audits, onGrantsChanged } = harness();
     await service.updatePermissions(saScope, 'MAIN_WH_ADMIN', {
       grants: [
@@ -358,7 +358,7 @@ describe('BR-265 roles service (fake repo)', () => {
     expect(onGrantsChanged).toHaveBeenCalledTimes(2);
   });
 
-  it('BR-265l: a failed cache refresh after commit does not report the committed save as failed', async () => {
+  it('BR-300l: a failed cache refresh after commit does not report the committed save as failed', async () => {
     const { repo } = fakeRepo();
     const service = createRolesService({
       repo,
@@ -374,7 +374,7 @@ describe('BR-265 roles service (fake repo)', () => {
   });
 });
 
-describe('BR-265 roles router', () => {
+describe('BR-300 roles router', () => {
   let server: Server;
   const token = (roles: Array<{ code: RoleCode; warehouseId?: string; zoneId?: string }>, extra: { farmerId?: string; customerId?: string } = {}): string =>
     `Bearer ${signAccessToken({ sub: IDS.userSuperAdmin, roles, farmerId: extra.farmerId ?? null, customerId: extra.customerId ?? null })}`;
@@ -387,12 +387,12 @@ describe('BR-265 roles router', () => {
     await new Promise<void>((resolve) => server.close(() => resolve()));
   });
 
-  it('BR-265o: both write routes are 401 without a token', async () => {
+  it('BR-300o: both write routes are 401 without a token', async () => {
     expect((await request(server).put('/v1/roles/MAIN_WH_ADMIN/permissions').send(body)).status).toBe(401);
     expect((await request(server).delete('/v1/roles/MAIN_WH_ADMIN/permissions/overrides')).status).toBe(401);
   });
 
-  it('BR-265o: only SUPER_ADMIN holds role.permission.edit: every other role is 403 before any SQL', async () => {
+  it('BR-300o: only SUPER_ADMIN holds role.permission.edit: every other role is 403 before any SQL', async () => {
     for (const auth of [
       token([{ code: RoleCode.TOHFA_ADMIN }]),
       token([{ code: RoleCode.FARMER_ADMIN, zoneId: IDS.zoneNorth }]),
@@ -408,7 +408,7 @@ describe('BR-265 roles router', () => {
     }
   });
 
-  it('BR-265b: an invalid body is 422 before the service runs', async () => {
+  it('BR-300b: an invalid body is 422 before the service runs', async () => {
     const sa = token([{ code: RoleCode.SUPER_ADMIN }]);
     const res = await request(server)
       .put('/v1/roles/MAIN_WH_ADMIN/permissions')
@@ -419,11 +419,11 @@ describe('BR-265 roles router', () => {
   });
 });
 
-describeIfDatabase('BR-265 roles grants (PostgreSQL, rolled back)', () => {
+describeIfDatabase('BR-300 roles grants (PostgreSQL, rolled back)', () => {
   let pool: pg.Pool;
 
   beforeAll(async () => {
-    expect(await databaseReady('rbac_override_version'), 'the database is reachable and migrated (0229)').toBe(true);
+    expect(await databaseReady('rbac_override_version'), 'the database is reachable and migrated (0251)').toBe(true);
     ({ pool } = await import('../../db/pool.js'));
   });
   afterEach(() => {
@@ -469,9 +469,9 @@ describeIfDatabase('BR-265 roles grants (PostgreSQL, rolled back)', () => {
     Number((await tx.query<{ n: string }>(`SELECT count(*) AS n FROM audit_log WHERE actor_id = $1 AND action_code LIKE 'role.permission.%'`, [actor])).rows[0]!.n);
   const version = async (tx: Executor) => (await tx.query<{ v: string }>('SELECT version::text AS v FROM rbac_override_version')).rows[0]!.v;
 
-  it('BR-265l (PostgreSQL): the override is stored with who/when, the version bumps, the audit row is in the same transaction', async () => {
+  it('BR-300l (PostgreSQL): the override is stored with who/when, the version bumps, the audit row is in the same transaction', async () => {
     await inRollback(async (tx) => {
-      const actor = await insertUser(tx, 'ADMIN', 'BR-265 Super Admin');
+      const actor = await insertUser(tx, 'ADMIN', 'BR-300 Super Admin');
       const service = createRolesService({ repo: rolesRepo, db: tx, transaction: savepoint(tx), onGrantsChanged: async () => {} });
       const v0 = await version(tx);
       const result = await service.updatePermissions(aScope({ ...saScope, userId: actor }), 'MAIN_WH_ADMIN', {
@@ -498,9 +498,9 @@ describeIfDatabase('BR-265 roles grants (PostgreSQL, rolled back)', () => {
     });
   });
 
-  it('BR-265l (PostgreSQL): when the transaction fails after the audit insert, the grants AND the audit row roll back together', async () => {
+  it('BR-300l (PostgreSQL): when the transaction fails after the audit insert, the grants AND the audit row roll back together', async () => {
     await inRollback(async (tx) => {
-      const actor = await insertUser(tx, 'ADMIN', 'BR-265 Super Admin');
+      const actor = await insertUser(tx, 'ADMIN', 'BR-300 Super Admin');
       const service = createRolesService({
         repo: rolesRepo,
         db: tx,
@@ -519,7 +519,7 @@ describeIfDatabase('BR-265 roles grants (PostgreSQL, rolled back)', () => {
     });
   });
 
-  it('BR-265p (PostgreSQL): edits of one role are serialized by a row lock on the role', async () => {
+  it('BR-300p (PostgreSQL): edits of one role are serialized by a row lock on the role', async () => {
     const a = await pool.connect();
     const b = await pool.connect();
     try {
@@ -540,9 +540,9 @@ describeIfDatabase('BR-265 roles grants (PostgreSQL, rolled back)', () => {
     }
   });
 
-  it('BR-265k (PostgreSQL): after a save, the very next authorization check of the affected role uses the new grants', async () => {
+  it('BR-300k (PostgreSQL): after a save, the very next authorization check of the affected role uses the new grants', async () => {
     await inRollback(async (tx) => {
-      const actor = await insertUser(tx, 'ADMIN', 'BR-265 Super Admin');
+      const actor = await insertUser(tx, 'ADMIN', 'BR-300 Super Admin');
       await enableGrantOverrides(pgGrantOverrideSource(tx), { ttlMs: 60_000 });
       const service = createRolesService({ repo: rolesRepo, db: tx, transaction: savepoint(tx), onGrantsChanged: refreshGrantOverrides });
 
@@ -570,7 +570,7 @@ describeIfDatabase('BR-265 roles grants (PostgreSQL, rolled back)', () => {
     });
   });
 
-  it('BR-265a (PostgreSQL): a locked role is refused before any lock or write', async () => {
+  it('BR-300a (PostgreSQL): a locked role is refused before any lock or write', async () => {
     await inRollback(async (tx) => {
       const service = createRolesService({ repo: rolesRepo, db: tx, transaction: savepoint(tx), onGrantsChanged: async () => {} });
       const error = await caught(

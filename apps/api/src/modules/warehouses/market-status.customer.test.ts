@@ -1,5 +1,5 @@
 /**
- * BR-252: GET /v1/market/status — the customer home "market closed / closes at"
+ * BR-296: GET /v1/market/status — the customer home "market closed / closes at"
  * card. Reason-free, farm-free (BR-16), computed by the same function as the
  * cart/checkout gate so the card and the gate never disagree.
  */
@@ -25,7 +25,7 @@ function istTime(instant: Date): string {
 
 const ALLOWED_KEYS = ['isOpen', 'messageKey', 'nextChangeAction', 'nextChangeAt'];
 
-describeIfDatabase('BR-252: customer market status', () => {
+describeIfDatabase('BR-296: customer market status', () => {
   let server: Server;
   let ready = false;
 
@@ -54,10 +54,10 @@ describeIfDatabase('BR-252: customer market status', () => {
     server = createApp().listen(0);
 
     for (const [id, name, type] of [
-      [adminId, 'SA BR-252', 'ADMIN'],
-      [customerUserId, 'Customer BR-252', 'CUSTOMER'],
-      [looseCustomerUserId, 'Loose Customer BR-252', 'CUSTOMER'],
-      [farmerUserId, 'Farmer BR-252', 'FARMER'],
+      [adminId, 'SA BR-296', 'ADMIN'],
+      [customerUserId, 'Customer BR-296', 'CUSTOMER'],
+      [looseCustomerUserId, 'Loose Customer BR-296', 'CUSTOMER'],
+      [farmerUserId, 'Farmer BR-296', 'FARMER'],
     ] as const) {
       await pool.query(
         `INSERT INTO users (id, full_name, mobile, user_type, status) VALUES ($1, $2, $3, $4, 'ACTIVE')`,
@@ -66,7 +66,7 @@ describeIfDatabase('BR-252: customer market status', () => {
     }
     await pool.query(
       `INSERT INTO warehouses (id, code, name, type, city, is_active, is_market_open)
-       VALUES ($1, $2, 'BR-252 Hub', 'MAIN', 'Ooty', true, true)`,
+       VALUES ($1, $2, 'BR-296 Hub', 'MAIN', 'Ooty', true, true)`,
       [warehouseId, `WH-252-${warehouseId.slice(0, 6)}`],
     );
     await pool.query(
@@ -79,7 +79,7 @@ describeIfDatabase('BR-252: customer market status', () => {
       `CUS-${looseCustomerId.slice(0, 6)}`,
     ]);
 
-    // Stock so a cart add would succeed if the market were open (BR-252f).
+    // Stock so a cart add would succeed if the market were open (BR-296f).
     await pool.query(
       `INSERT INTO farmers (id, user_id, tohfa_farmer_id, kyc_status, application_status)
        VALUES ($1, $2, $3, 'VERIFIED', 'APPROVED')`,
@@ -88,7 +88,7 @@ describeIfDatabase('BR-252: customer market status', () => {
     const cat = await pool.query<{ id: string }>(`SELECT id FROM categories ORDER BY created_at LIMIT 1`);
     await pool.query(
       `INSERT INTO crop_master (id, code, slug, name, category_id, default_unit, is_active)
-       VALUES ($1, $2, $3, 'BR-252 Greens', $4, 'kg', true)`,
+       VALUES ($1, $2, $3, 'BR-296 Greens', $4, 'kg', true)`,
       [cropId, `CRP-${cropId.slice(0, 4)}`, `br252-${cropId.slice(0, 6)}`, cat.rows[0]!.id],
     );
     await pool.query(
@@ -126,7 +126,7 @@ describeIfDatabase('BR-252: customer market status', () => {
     }
   });
 
-  it('BR-252: no token is 401; a FARMER session is 403', async (ctx) => {
+  it('BR-296: no token is 401; a FARMER session is 403', async (ctx) => {
     if (!ready) return ctx.skip();
     expect((await request(server).get('/v1/market/status')).status).toBe(401);
     const farmer = await request(server)
@@ -135,7 +135,7 @@ describeIfDatabase('BR-252: customer market status', () => {
     expect(farmer.status).toBe(403);
   });
 
-  it('BR-252: reports the preferred warehouse closed, with only the allow-listed keys (no reason, no admin or farm data)', async (ctx) => {
+  it('BR-296: reports the preferred warehouse closed, with only the allow-listed keys (no reason, no admin or farm data)', async (ctx) => {
     if (!ready) return ctx.skip();
     const sa = token(adminId, RoleCode.SUPER_ADMIN);
     const customer = token(customerUserId, RoleCode.CUSTOMER, customerId);
@@ -159,7 +159,7 @@ describeIfDatabase('BR-252: customer market status', () => {
     expect(JSON.stringify(closed.body)).not.toContain(warehouseId);
   });
 
-  it('BR-252: a scheduled reopening is reported as nextChangeAt (UTC ISO) + OPEN; a past ONE_TIME schedule is refused', async (ctx) => {
+  it('BR-296: a scheduled reopening is reported as nextChangeAt (UTC ISO) + OPEN; a past ONE_TIME schedule is refused', async (ctx) => {
     if (!ready) return ctx.skip();
     const sa = token(adminId, RoleCode.SUPER_ADMIN);
     const customer = token(customerUserId, RoleCode.CUSTOMER, customerId);
@@ -167,7 +167,7 @@ describeIfDatabase('BR-252: customer market status', () => {
     await request(server)
       .post(`/v1/admin/warehouses/${warehouseId}/market-status`)
       .set('Authorization', `Bearer ${sa}`)
-      .send({ isMarketOpen: false, reason: 'Closed for BR-252' });
+      .send({ isMarketOpen: false, reason: 'Closed for BR-296' });
 
     const past = new Date(Date.now() - 60 * 60_000);
     const refused = await request(server)
@@ -202,7 +202,7 @@ describeIfDatabase('BR-252: customer market status', () => {
     expect(admin.body.nextChangeAction).toBe('OPEN');
   });
 
-  it('BR-252: a scheduled close that is due closes the card AND the cart gate before the job has run; the job then persists it once', async (ctx) => {
+  it('BR-296: a scheduled close that is due closes the card AND the cart gate before the job has run; the job then persists it once', async (ctx) => {
     if (!ready) return ctx.skip();
     const sa = token(adminId, RoleCode.SUPER_ADMIN);
     const customer = token(customerUserId, RoleCode.CUSTOMER, customerId);
@@ -254,6 +254,13 @@ describeIfDatabase('BR-252: customer market status', () => {
       [warehouseId],
     );
     expect(audit.rows[0]?.n).toBe(1);
+    // auditLog.ts: background jobs record actor_type 'JOB', never the 'USER' default.
+    const actorTypes = await pool.query<{ actor_type: string }>(
+      `SELECT actor_type::text AS actor_type FROM audit_log
+        WHERE entity_id = $1 AND action_code = 'warehouse.market_status.update' AND actor_id IS NULL`,
+      [warehouseId],
+    );
+    expect(actorTypes.rows.map((r) => r.actor_type)).toEqual(['JOB']);
     await executeDueMarketSchedules(new Date());
     const auditAfter = await pool.query<{ n: number }>(
       `SELECT COUNT(*)::int AS n FROM audit_log
@@ -270,7 +277,7 @@ describeIfDatabase('BR-252: customer market status', () => {
       .send({ isMarketOpen: true });
   });
 
-  it('BR-252: an explicit warehouseId wins; a customer with no cart or preferred warehouse gets the all-warehouses answer', async (ctx) => {
+  it('BR-296: an explicit warehouseId wins; a customer with no cart or preferred warehouse gets the all-warehouses answer', async (ctx) => {
     if (!ready) return ctx.skip();
     const loose = token(looseCustomerUserId, RoleCode.CUSTOMER, looseCustomerId);
     const res = await request(server).get('/v1/market/status').set('Authorization', `Bearer ${loose}`);

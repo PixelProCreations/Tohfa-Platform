@@ -1,5 +1,5 @@
 /**
- * BR-264 on the client: the photo and document uploads of a staff record (the
+ * BR-299 on the client: the photo and document uploads of a staff record (the
  * "No application access" path of the Create account form).
  *
  * Pure and dependency-injected (no React, no native imports) so all of it runs
@@ -97,7 +97,14 @@ const DEFAULT_EXTENSION: Readonly<Record<StaffUploadContentType, string>> = {
 };
 
 /**
- * The picker's MIME type (or, when it gives none, the file extension) mapped
+ * MIME types a picker reports when it does not know the file's type. They say
+ * nothing, so the extension decides (a PDF from some file providers arrives as
+ * application/octet-stream and would otherwise be refused).
+ */
+const GENERIC_TYPES: ReadonlySet<string> = new Set(['application/octet-stream', 'binary/octet-stream']);
+
+/**
+ * The picker's MIME type (or, when it gives none or only a generic one, the file extension) mapped
  * onto what the slot accepts: images for the photo, images or PDF for a
  * document. Null for anything the server would refuse (HEIC is refused, not
  * relabelled).
@@ -107,7 +114,8 @@ export function normaliseStaffUploadType(
   type: string | null | undefined,
   fileName: string | null | undefined,
 ): StaffUploadContentType | null {
-  const fromType = type ? (TYPE_ALIASES[type.toLowerCase()] ?? null) : undefined;
+  const lowered = type ? type.toLowerCase() : '';
+  const fromType = lowered !== '' && !GENERIC_TYPES.has(lowered) ? (TYPE_ALIASES[lowered] ?? null) : undefined;
   const ext = (fileName ?? '').split('.').pop()?.toLowerCase() ?? '';
   const resolved = fromType === undefined ? (EXTENSION_TYPES[ext] ?? null) : fromType;
   if (resolved === null) return null;
@@ -180,7 +188,7 @@ export interface StaffUploadsPayload {
   documents?: StaffDocumentInput[];
 }
 
-/** The BR-264 part of the create body: finished uploads only, documents in type order, each type once. */
+/** The BR-299 part of the create body: finished uploads only, documents in type order, each type once. */
 export function buildStaffUploadsPayload(uploads: StaffUploads): StaffUploadsPayload {
   const out: StaffUploadsPayload = {};
   const photo = uploads.photo;

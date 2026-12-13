@@ -207,7 +207,7 @@ async function buildMe(repo: AuthRepo, db: Executor, userId: string, actor?: Act
     }
   }
 
-  // BR-auth: flat permission codes the user's roles are granted. BR-265: the EFFECTIVE grant
+  // BR-auth: flat permission codes the user's roles are granted. BR-300: the EFFECTIVE grant
   // (an in-app override when one is loaded, else docs/rbac.json), so a removed grant disappears
   // from the client's permission list exactly when the server starts refusing it.
   const rbac = loadRbac();
@@ -337,8 +337,10 @@ export function createAuthService(
       if (options?.requireAccountForLogin && input.purpose === 'LOGIN' && user === null) {
         const liveApp = await findLiveApplicationByMobile(input.mobile);
         if (liveApp === null) {
+          // BR-142 item 6 (owner decision 2026-12-11): this farmer/admin login send deliberately
+          // tells the user to check the number. The customer send (BR-153g) stays uniform.
           throw new AppError('NOT_FOUND', {
-            detail: 'There is no TOHFA account for this mobile number.',
+            detail: 'Please check the mobile number. No TOHFA account was found for it.',
           });
         }
       }

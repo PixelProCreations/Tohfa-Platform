@@ -38,6 +38,7 @@
   "farmer.auth.login.title": "Sign in to TOHFA",
   "farmer.auth.otp.attemptsRemaining": "{{count}} attempts remaining",
   "farmer.auth.otp.changeMobile": "Change mobile number",
+  "farmer.auth.otp.checkNumber": "Please check the mobile number. No TOHFA account was found for it.",
   "farmer.auth.otp.lockedSubtitle": "Too many failed attempts. Please request a new verification code.",
   "farmer.auth.otp.lockedTitle": "OTP Challenge Locked",
   "farmer.auth.otp.noAccount": "There is no TOHFA account for this mobile number. New to TOHFA? Apply as a farmer to get started.",

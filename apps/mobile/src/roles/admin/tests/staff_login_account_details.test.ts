@@ -1,5 +1,5 @@
 /**
- * BR-253: the "Application login" mode of the Create account form
+ * BR-297: the "Application login" mode of the Create account form
  * (screens/warehouse/staff-attendance/loginAccountDetails.ts, accessMappers.ts,
  * CreateStaffAccountScreen.tsx), the login create clients (api/adminAccounts.ts,
  * api/subAdmins.ts) and the admin account detail rows.
@@ -8,7 +8,7 @@
  * form), and optionally an alternate mobile, ID proof type, ID proof number
  * (sent normalised; the server keeps only its last 4 characters) and one
  * emergency number. There is no "name on ID" in this mode. The "No application
- * access" (staff record, BR-252) mode is unchanged and is pinned here too.
+ * access" (staff record, BR-295) mode is unchanged and is pinned here too.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as fs from 'node:fs';
@@ -77,17 +77,17 @@ const loginForm = (patch: Partial<AccountForm> = {}): AccountForm => ({
   ...patch,
 });
 
-/** Every key the two login create bodies accept (BR-112, BR-81, BR-253). */
+/** Every key the two login create bodies accept (BR-112, BR-81, BR-297). */
 const ADMIN_BODY_KEYS = ['role', 'fullName', 'mobile', 'zoneId', 'email', 'altMobile', 'idProofType', 'idProofNumber', 'emergencyContactPhone'];
 const SUB_BODY_KEYS = ['fullName', 'mobile', 'warehouseId', 'email', 'altMobile', 'idProofType', 'idProofNumber', 'emergencyContactPhone'];
 
-describe('BR-253: login details validation', () => {
-  it('BR-253: the login email is required on this form', () => {
+describe('BR-297: login details validation', () => {
+  it('BR-297: the login email is required on this form', () => {
     expect(validateLoginDetails(login({ email: '' }), '9876543210')).toEqual({ 'login.email': 'staffAccountCreate.error.loginEmailRequired' });
     expect(validateLoginDetails(login({ email: '   ' }), '9876543210')).toEqual({ 'login.email': 'staffAccountCreate.error.loginEmailRequired' });
   });
 
-  it('BR-253: the login email must look like an address and fit 254 characters', () => {
+  it('BR-297: the login email must look like an address and fit 254 characters', () => {
     expect(validateLoginDetails(login({ email: 'asha@tohfa' }), '9876543210')).toEqual({ 'login.email': 'staffAccountCreate.error.email' });
     expect(validateLoginDetails(login({ email: 'asha tohfa.in' }), '9876543210')).toEqual({ 'login.email': 'staffAccountCreate.error.email' });
     const long = `${'a'.repeat(245)}@tohfa.in`; // 254 characters
@@ -97,7 +97,7 @@ describe('BR-253: login details validation', () => {
     expect(validateLoginDetails(login({ email: ' Asha@Tohfa.in ' }), '9876543210')).toEqual({});
   });
 
-  it('BR-253: the alternate mobile is optional, accepts 10 digits or E.164, and nothing else', () => {
+  it('BR-297: the alternate mobile is optional, accepts 10 digits or E.164, and nothing else', () => {
     expect(validateLoginDetails(login({ altMobile: '' }), '9876543210')).toEqual({});
     expect(validateLoginDetails(login({ altMobile: '98765-11111' }), '9876543210')).toEqual({});
     expect(validateLoginDetails(login({ altMobile: '+447700900123' }), '9876543210')).toEqual({});
@@ -106,7 +106,7 @@ describe('BR-253: login details validation', () => {
     }
   });
 
-  it("BR-253: the alternate mobile may not be the account's own mobile, compared after normalising both", () => {
+  it("BR-297: the alternate mobile may not be the account's own mobile, compared after normalising both", () => {
     const same = { 'login.altMobile': 'staffAccountCreate.error.altMobileSame' };
     expect(validateLoginDetails(login({ altMobile: '9876543210' }), '9876543210')).toEqual(same);
     expect(validateLoginDetails(login({ altMobile: '+919876543210' }), '98765 43210')).toEqual(same);
@@ -115,7 +115,7 @@ describe('BR-253: login details validation', () => {
     expect(validateLoginDetails(login({ altMobile: '9876543210' }), '123')).toEqual({});
   });
 
-  it('BR-253: the emergency number is optional, normalised like the mobile, and may equal it', () => {
+  it('BR-297: the emergency number is optional, normalised like the mobile, and may equal it', () => {
     expect(validateLoginDetails(login({ emergencyPhone: '' }), '9876543210')).toEqual({});
     expect(validateLoginDetails(login({ emergencyPhone: '9876543210' }), '9876543210')).toEqual({});
     expect(validateLoginDetails(login({ emergencyPhone: '12345' }), '9876543210')).toEqual({
@@ -123,7 +123,7 @@ describe('BR-253: login details validation', () => {
     });
   });
 
-  it('BR-253: an ID number needs an ID type (the server answers 422 at body.idProofType); a type alone is fine', () => {
+  it('BR-297: an ID number needs an ID type (the server answers 422 at body.idProofType); a type alone is fine', () => {
     expect(validateLoginDetails(login({ idProofNumber: '234567890123' }), '9876543210')).toEqual({
       'login.idProofType': 'staffAccountCreate.error.idProofTypeNeeded',
     });
@@ -132,7 +132,7 @@ describe('BR-253: login details validation', () => {
     expect(validateLoginDetails(login({ idProofNumber: ' - - ' }), '9876543210')).toEqual({});
   });
 
-  it('BR-253: the ID number is normalised like the server: spaces and hyphens removed, upper-cased', () => {
+  it('BR-297: the ID number is normalised like the server: spaces and hyphens removed, upper-cased', () => {
     expect(normaliseIdProofNumber(' 2345 6789-0123 ')).toBe('234567890123');
     expect(normaliseIdProofNumber('abcde-1234 f')).toBe('ABCDE1234F');
     expect(normaliseIdProofNumber('')).toBe('');
@@ -153,7 +153,7 @@ describe('BR-253: login details validation', () => {
     PASSPORT: ['12345678', 'AB234567', 'A123456', 'A12345678'],
   };
 
-  it('BR-253: a well-formed number for each ID type passes, after normalising', () => {
+  it('BR-297: a well-formed number for each ID type passes, after normalising', () => {
     for (const [type, numbers] of Object.entries(VALID)) {
       for (const n of numbers) {
         expect(validateLoginDetails(login({ idProofType: type as LoginDetailsForm['idProofType'], idProofNumber: n }), '9876543210'), `${type} ${n}`).toEqual({});
@@ -161,7 +161,7 @@ describe('BR-253: login details validation', () => {
     }
   });
 
-  it('BR-253: a malformed number is refused on the number field with the message for its type', () => {
+  it('BR-297: a malformed number is refused on the number field with the message for its type', () => {
     for (const [type, numbers] of Object.entries(INVALID)) {
       for (const n of numbers) {
         expect(validateLoginDetails(login({ idProofType: type as LoginDetailsForm['idProofType'], idProofNumber: n }), '9876543210'), `${type} ${n}`).toEqual({
@@ -171,7 +171,7 @@ describe('BR-253: login details validation', () => {
     }
   });
 
-  it('BR-253: the number formats are exactly the server patterns', () => {
+  it('BR-297: the number formats are exactly the server patterns', () => {
     expect(ADMIN_ID_PROOF_NUMBER_PATTERNS).toEqual({
       AADHAAR: /^[2-9][0-9]{11}$/,
       PAN: /^[A-Z]{5}[0-9]{4}[A-Z]$/,
@@ -181,7 +181,7 @@ describe('BR-253: login details validation', () => {
     });
   });
 
-  it('BR-253: a number valid for one type is refused under another', () => {
+  it('BR-297: a number valid for one type is refused under another', () => {
     expect(validateLoginDetails(login({ idProofType: 'AADHAAR', idProofNumber: 'ABCDE1234F' }), '9876543210')).toEqual({
       'login.idProofNumber': 'staffAccountCreate.error.idNumber.AADHAAR',
     });
@@ -190,7 +190,7 @@ describe('BR-253: login details validation', () => {
     });
   });
 
-  it('BR-253: every problem is reported at once', () => {
+  it('BR-297: every problem is reported at once', () => {
     expect(
       validateLoginDetails({ email: '', altMobile: '1', idProofType: null, idProofNumber: 'A1234567', emergencyPhone: '2' }, '9876543210'),
     ).toEqual({
@@ -202,8 +202,8 @@ describe('BR-253: login details validation', () => {
   });
 });
 
-describe('BR-253: login details payload', () => {
-  it('BR-253: trims, lower-cases the email and sends phones as E.164', () => {
+describe('BR-297: login details payload', () => {
+  it('BR-297: trims, lower-cases the email and sends phones as E.164', () => {
     expect(buildLoginDetailsPayload(FULL_LOGIN)).toEqual({
       email: 'asha.devi@tohfa.in',
       altMobile: '+919876511111',
@@ -213,7 +213,7 @@ describe('BR-253: login details payload', () => {
     });
   });
 
-  it('BR-253: sends the full normalised ID number (the server keeps the last 4), never a name on ID', () => {
+  it('BR-297: sends the full normalised ID number (the server keeps the last 4), never a name on ID', () => {
     const body = buildLoginDetailsPayload(login({ idProofType: 'AADHAAR', idProofNumber: ' 2345-6789 0123 ' }));
     expect(body).toEqual({ email: 'asha@tohfa.in', idProofType: 'AADHAAR', idProofNumber: '234567890123' });
     expect(Object.keys(body)).not.toContain('idProofName');
@@ -221,14 +221,14 @@ describe('BR-253: login details payload', () => {
     expect(buildLoginDetailsPayload(login({ idProofType: 'PAN' }))).toEqual({ email: 'asha@tohfa.in', idProofType: 'PAN' });
   });
 
-  it('BR-253: omits every empty optional field, never sending an empty string', () => {
+  it('BR-297: omits every empty optional field, never sending an empty string', () => {
     expect(buildLoginDetailsPayload(login())).toEqual({ email: 'asha@tohfa.in' });
     expect(buildLoginDetailsPayload({ ...emptyLoginDetails(), altMobile: '  ', idProofNumber: ' - ', emergencyPhone: '' })).toEqual({});
   });
 });
 
-describe('BR-253: the login request the form sends', () => {
-  it('BR-253: a Tohfa Admin login sends role, first + last name, mobile and every filled detail, and nothing else', () => {
+describe('BR-297: the login request the form sends', () => {
+  it('BR-297: a Tohfa Admin login sends role, first + last name, mobile and every filled detail, and nothing else', () => {
     const result = buildAccountRequest(loginForm({ role: 'TOHFA_ADMIN', login: FULL_LOGIN }), undefined, '2026-12-09');
     expect(result).toEqual({
       ok: true,
@@ -248,28 +248,28 @@ describe('BR-253: the login request the form sends', () => {
     });
   });
 
-  it('BR-253: a Farmer Admin login sends its one zone plus the details', () => {
+  it('BR-297: a Farmer Admin login sends its one zone plus the details', () => {
     const result = buildAccountRequest(loginForm({ role: 'FARMER_ADMIN', zoneId: ZONE, login: FULL_LOGIN }), undefined, '2026-12-09');
     if (!result.ok || result.body.kind !== 'admin') throw new Error('expected an admin request');
     expect(Object.keys(result.body.body).sort()).toEqual([...ADMIN_BODY_KEYS].sort());
     expect(result.body.body.zoneId).toBe(ZONE);
   });
 
-  it('BR-253: a Sub Warehouse Admin login sends its warehouse plus the details, to the sub-admin endpoint', () => {
+  it('BR-297: a Sub Warehouse Admin login sends its warehouse plus the details, to the sub-admin endpoint', () => {
     const result = buildAccountRequest(loginForm({ role: 'SUB_WH_ADMIN', login: FULL_LOGIN }), WH, '2026-12-09');
     if (!result.ok || result.body.kind !== 'subAdmin') throw new Error('expected a sub-admin request');
     expect(Object.keys(result.body.body).sort()).toEqual([...SUB_BODY_KEYS].sort());
     expect(result.body.body).toMatchObject({ fullName: 'Asha Devi', warehouseId: WH, email: 'asha.devi@tohfa.in' });
   });
 
-  // BR-252 removed the middle name from the form altogether; a login name stays first + last.
-  it('BR-253: a login name is first + last name', () => {
+  // BR-295 removed the middle name from the form altogether; a login name stays first + last.
+  it('BR-297: a login name is first + last name', () => {
     const result = buildAccountRequest(loginForm({ role: 'MAIN_WH_ADMIN' }), undefined, '2026-12-09');
     if (!result.ok || result.body.kind !== 'admin') throw new Error('expected an admin request');
     expect(result.body.body.fullName).toBe('Asha Devi');
   });
 
-  it('BR-253: empty optional details are omitted, and no name-on-ID key is ever sent', () => {
+  it('BR-297: empty optional details are omitted, and no name-on-ID key is ever sent', () => {
     for (const role of ['SUPER_ADMIN', 'TOHFA_ADMIN', 'MAIN_WH_ADMIN', 'FARMER_ADMIN', 'SUB_WH_ADMIN'] as const) {
       for (const details of [login(), FULL_LOGIN]) {
         const result = buildAccountRequest(loginForm({ role, zoneId: ZONE, login: details }), WH, '2026-12-09');
@@ -283,7 +283,7 @@ describe('BR-253: the login request the form sends', () => {
     }
   });
 
-  it('BR-253: invalid details stop the request with field errors', () => {
+  it('BR-297: invalid details stop the request with field errors', () => {
     expect(
       buildAccountRequest(loginForm({ role: 'TOHFA_ADMIN', login: login({ email: '', altMobile: '9876543210' }) }), undefined, '2026-12-09'),
     ).toEqual({
@@ -296,7 +296,7 @@ describe('BR-253: the login request the form sends', () => {
     });
   });
 
-  it('BR-253: the zone and warehouse checks still come first', () => {
+  it('BR-297: the zone and warehouse checks still come first', () => {
     const noEmail = login({ email: '' });
     expect(buildAccountRequest(loginForm({ role: 'FARMER_ADMIN', login: noEmail }), undefined)).toEqual({
       ok: false,
@@ -308,7 +308,7 @@ describe('BR-253: the login request the form sends', () => {
     });
   });
 
-  it('BR-252: the staff record (no application access) never gets the login details; its name is first + last', () => {
+  it('BR-295: the staff record (no application access) never gets the login details; its name is first + last', () => {
     const result = buildAccountRequest(
       loginForm({ access: 'no_login', role: 'WAREHOUSE_STAFF', designation: 'Picker', login: { ...FULL_LOGIN, email: '' } }),
       WH,
@@ -332,22 +332,22 @@ describe('BR-253: the login request the form sends', () => {
   });
 });
 
-describe('BR-253: server errors on the login fields', () => {
-  it('BR-253: 409 ADMIN_EMAIL_TAKEN is shown on the login email', () => {
+describe('BR-297: server errors on the login fields', () => {
+  it('BR-297: 409 ADMIN_EMAIL_TAKEN is shown on the login email', () => {
     expect(loginServerFieldErrors('ADMIN_EMAIL_TAKEN', { 'body.email': ['Already in use.'] })).toEqual({
       'login.email': 'staffAccountCreate.error.emailTaken',
     });
     expect(loginServerFieldErrors('ADMIN_EMAIL_TAKEN', undefined)).toEqual({ 'login.email': 'staffAccountCreate.error.emailTaken' });
   });
 
-  it('BR-253: 409 CONFLICT at body.mobile is shown on the mobile; another CONFLICT names no field', () => {
+  it('BR-297: 409 CONFLICT at body.mobile is shown on the mobile; another CONFLICT names no field', () => {
     expect(loginServerFieldErrors('CONFLICT', { 'body.mobile': ['Already registered.'] })).toEqual({
       mobile: 'staffAccountCreate.error.mobileTaken',
     });
     expect(loginServerFieldErrors('CONFLICT', undefined)).toEqual({});
   });
 
-  it('BR-253: 422 paths land on their login fields', () => {
+  it('BR-297: 422 paths land on their login fields', () => {
     expect(
       loginServerFieldErrors('VALIDATION_FAILED', {
         'body.email': ['bad'],
@@ -376,7 +376,7 @@ describe('BR-253: server errors on the login fields', () => {
     expect(loginServerFieldErrors('FORBIDDEN', undefined)).toEqual({});
   });
 
-  it('BR-253: paths are read for the mode the form sent (body.email is the staff email on a staff record)', () => {
+  it('BR-297: paths are read for the mode the form sent (body.email is the staff email on a staff record)', () => {
     const errors = { 'body.email': ['bad'], 'body.altPhone': ['bad'], 'body.altMobile': ['bad'] };
     expect(accountServerFieldErrors('login', 'VALIDATION_FAILED', errors)).toEqual({
       'login.email': 'staffAccountCreate.error.serverInvalid',
@@ -392,10 +392,10 @@ describe('BR-253: server errors on the login fields', () => {
   });
 });
 
-describe('BR-253: login create clients', () => {
+describe('BR-297: login create clients', () => {
   beforeEach(() => requestMock.mockReset());
 
-  it('BR-253: POST /admin/accounts sends each login detail that has a value, and never an empty one', async () => {
+  it('BR-297: POST /admin/accounts sends each login detail that has a value, and never an empty one', async () => {
     requestMock.mockResolvedValue({});
     await createAdminAccount({
       role: 'TOHFA_ADMIN',
@@ -418,7 +418,7 @@ describe('BR-253: login create clients', () => {
     });
   });
 
-  it('BR-253: POST /admin/sub-warehouse-admins sends the same details and drops unknown keys', async () => {
+  it('BR-297: POST /admin/sub-warehouse-admins sends the same details and drops unknown keys', async () => {
     requestMock.mockResolvedValue({});
     const extra = {
       fullName: 'Arun',
@@ -438,13 +438,13 @@ describe('BR-253: login create clients', () => {
     });
   });
 
-  it('BR-253: both endpoints document 409 ADMIN_EMAIL_TAKEN', () => {
+  it('BR-297: both endpoints document 409 ADMIN_EMAIL_TAKEN', () => {
     expect(ADMIN_ERROR_CODES).toContain('ADMIN_EMAIL_TAKEN');
     expect(SUB_ERROR_CODES).toContain('ADMIN_EMAIL_TAKEN');
   });
 });
 
-describe('BR-253: admin account detail rows', () => {
+describe('BR-297: admin account detail rows', () => {
   const base: AdminAccountDetailDto = {
     id: 'u-1',
     fullName: 'Meena V',
@@ -460,7 +460,7 @@ describe('BR-253: admin account detail rows', () => {
     disabledReason: null,
   };
 
-  it('BR-253: shows the stored login details read-only, ID type by its label and the ID number masked to its last 4', () => {
+  it('BR-297: shows the stored login details read-only, ID type by its label and the ID number masked to its last 4', () => {
     expect(
       accountLoginDetailRows({
         ...base,
@@ -477,12 +477,12 @@ describe('BR-253: admin account detail rows', () => {
     ]);
   });
 
-  it('BR-253: skips details the account does not have (null, missing or blank)', () => {
+  it('BR-297: skips details the account does not have (null, missing or blank)', () => {
     expect(accountLoginDetailRows(base)).toEqual([]);
     expect(accountLoginDetailRows({ ...base, altMobile: null, idProofType: null, idProofNumberLast4: null, emergencyContactPhone: null })).toEqual([]);
   });
 
-  it('BR-253: the masked ID number shows only the stored last 4, and nothing for a missing or malformed tail', () => {
+  it('BR-297: the masked ID number shows only the stored last 4, and nothing for a missing or malformed tail', () => {
     expect(maskedIdNumber('1234')).toBe('XXXXXXXX1234');
     expect(maskedIdNumber('234F')).toBe('XXXXXXXX234F');
     for (const bad of [null, undefined, '', '123', '12345', 'ab12']) expect(maskedIdNumber(bad), String(bad)).toBeNull();
@@ -493,13 +493,13 @@ describe('BR-253: admin account detail rows', () => {
   });
 });
 
-describe('BR-253: the Create account screen in login mode', () => {
+describe('BR-297: the Create account screen in login mode', () => {
   const source = fs.readFileSync(
     path.join(__dirname, '..', 'screens', 'warehouse', 'staff-attendance', 'CreateStaffAccountScreen.tsx'),
     'utf8',
   );
 
-  it('BR-253: the login email, alternate mobile, ID number and emergency number are real inputs; there is no name on ID', () => {
+  it('BR-297: the login email, alternate mobile, ID number and emergency number are real inputs; there is no name on ID', () => {
     expect(source).toMatch(/textField\('staffAccountCreate\.loginEmail', 'required', login\.email[\s\S]{0,200}keyboardType: 'email-address',\s*autoCapitalize: 'none'/);
     expect(source).toMatch(/'login\.altMobile', \{\s*keyboardType: 'phone-pad'/);
     expect(source).toMatch(/'login\.emergencyPhone', \{\s*keyboardType: 'phone-pad'/);
@@ -511,13 +511,13 @@ describe('BR-253: the Create account screen in login mode', () => {
     expect(source).toMatch(/detailSelect\(\s*'idProofType',[\s\S]{0,120}login\.idProofType/);
   });
 
-  it('BR-253: photo, bank card and document uploads are drawn for a staff record only', () => {
+  it('BR-297: photo, bank card and document uploads are drawn for a staff record only', () => {
     expect(source).toMatch(/\{isRecord\s*\? field\(\s*'staffAccess\.create\.photo'/);
     expect(source).toMatch(/\{isRecord\s*\? card\(\s*'4',\s*'staffAccess\.create\.bank'/);
     expect(source).toMatch(/\{isRecord\s*\? card\(\s*'9',\s*'staffAccess\.create\.documents'/);
   });
 
-  it('BR-253: the obsolete "login saves nothing" notes and the blue info callouts are gone', () => {
+  it('BR-297: the obsolete "login saves nothing" notes and the blue info callouts are gone', () => {
     for (const key of [
       'staffAccountCreate.recordOnlyNote',
       'staffAccountCreate.loginHiddenNote',
@@ -532,11 +532,11 @@ describe('BR-253: the Create account screen in login mode', () => {
     // No blue info box of the callout style is left on the form (error banners stay).
     expect(source).not.toMatch(/\bcallout\(/);
     expect(source).not.toContain('adminColors.info.');
-    // BR-263: the staff record now collects the number too (staff_record_id_proof.test.ts); no "not stored" note is left.
+    // BR-298: the staff record now collects the number too (staff_record_id_proof.test.ts); no "not stored" note is left.
     expect(source).not.toContain('staffAccountCreate.idProofNumberNote');
   });
 
-  it('BR-253: the new strings exist in English and Tamil, and the Tamil is not a copy of the English', () => {
+  it('BR-297: the new strings exist in English and Tamil, and the Tamil is not a copy of the English', () => {
     const pairs: [Record<string, string>, Record<string, string>, string[]][] = [
       [
         enCreate,

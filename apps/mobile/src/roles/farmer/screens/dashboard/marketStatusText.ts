@@ -1,5 +1,5 @@
 /**
- * BR-252: the farmer dashboard market card's text, from the pure model in
+ * BR-296: the farmer dashboard market card's text, from the pure model in
  * dashboardWidgets.ts. Kept out of DashboardScreen.tsx (and free of React /
  * react-native) so the English and Tamil output unit-tests in plain Node.
  */
@@ -7,7 +7,7 @@ import { shortMonthKey } from '../../api/audits';
 import { t, type TranslationKey } from '../../../../i18n/farmer';
 import type { IstMoment, MarketCardModel } from './dashboardWidgets';
 
-/** Every catalogue key the card uses (the BR-252 i18n test checks en + ta for each). */
+/** Every catalogue key the card uses (the BR-296 i18n test checks en + ta for each). */
 export const MARKET_STATUS_KEYS = [
   'farmer.dashboard.market.closedTitle',
   'farmer.dashboard.market.closedBody',

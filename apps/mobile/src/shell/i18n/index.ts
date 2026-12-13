@@ -45,6 +45,7 @@ const CATALOG = {
   'shell.error.noAdminRole': 'This account has no admin role.',
   'shell.error.requestFailed': 'Something went wrong. Please try again.',
   'shell.error.noAccount': 'That number has no account yet. Please register first.',
+  'shell.error.checkNumber': 'Please check the mobile number. No TOHFA account was found for it.',
 } as const;
 
 export type ShellStringKey = keyof typeof CATALOG;

@@ -57,7 +57,7 @@ const mobile = z.string().regex(/^\+[1-9][0-9]{7,14}$/, 'Must be a valid E.164 m
 /**
  * Strict: no password, status or admin code can be sent. `zoneId` is optional in the
  * schema on purpose: whether it is required or refused depends on the role, which the service
- * answers with a field-level 422 (BR-112b). The BR-253 login details (email, alternate mobile, ID
+ * answers with a field-level 422 (BR-112b). The BR-297 login details (email, alternate mobile, ID
  * proof type and number, emergency contact number) are optional and nullable; only the last 4
  * characters of the ID number are kept.
  */
@@ -156,7 +156,7 @@ export const adminAccountDetail = z.object({
   disabledAt: z.string().datetime().nullable(),
   disabledBy: z.string().uuid().nullable(),
   disabledReason: z.string().nullable(),
-  /** BR-253: the login details (email is above). Detail read only; the list rows never carry them. */
+  /** BR-297: the login details (email is above). Detail read only; the list rows never carry them. */
   altMobile: adminLoginDetailsResponseFields.altMobile,
   idProofType: adminLoginDetailsResponseFields.idProofType,
   idProofNumberLast4: adminLoginDetailsResponseFields.idProofNumberLast4,

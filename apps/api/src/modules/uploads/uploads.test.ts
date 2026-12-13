@@ -149,8 +149,8 @@ describe('Uploads Module & BR-16 Privacy Test Contract', () => {
     });
   });
 
-  describe('BR-264: staff photo and staff document uploads', () => {
-    it('BR-264a: STAFF_PHOTO and STAFF_DOCUMENT are signable, recorded PRIVATE against the signing admin, and their key prefix reads back as the purpose', async () => {
+  describe('BR-299: staff photo and staff document uploads', () => {
+    it('BR-299a: STAFF_PHOTO and STAFF_DOCUMENT are signable, recorded PRIVATE against the signing admin, and their key prefix reads back as the purpose', async () => {
       for (const [purpose, contentType] of [
         ['STAFF_PHOTO', 'image/jpeg'],
         ['STAFF_DOCUMENT', 'application/pdf'],
