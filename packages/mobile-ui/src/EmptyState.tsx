@@ -347,6 +347,7 @@ export const EmptyState: React.FC<EmptyStateProps> = ({
         style={[
           styles.compactContainer,
           {
+            alignItems: message || action ? 'flex-start' : 'center',
             paddingVertical: theme.spacing.md,
             paddingHorizontal: theme.spacing.lg,
             borderRadius: theme.radius.lg ?? theme.radius.cardMin,
