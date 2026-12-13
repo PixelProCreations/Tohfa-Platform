@@ -24,6 +24,7 @@ import {
   type CropImageErrorKind,
   type CropImageState,
   type PickedCropImage,
+  type UploadCropImageOutcome,
 } from './cropImageUpload';
 
 export interface CropImageController {
@@ -38,8 +39,15 @@ export interface CropImageController {
   saveField: () => string | null | undefined;
 }
 
-/** `initialUrl` is the crop's current signed image URL when editing, else undefined. */
-export function useCropImage(initialUrl: string | null | undefined): CropImageController {
+/**
+ * `initialUrl` is the crop's current signed image URL when editing, else undefined.
+ * `uploadImage` defaults to the CROP_IMAGE upload; a learning article's cover
+ * (BR-269) passes its ARTICLE_IMAGE upload and reuses the rest unchanged.
+ */
+export function useCropImage(
+  initialUrl: string | null | undefined,
+  uploadImage: (file: PickedCropImage, onProgress?: (pct: number) => void) => Promise<UploadCropImageOutcome> = uploadCropImage,
+): CropImageController {
   const [hadImageOnOpen] = React.useState(() => initialCropImageState(initialUrl).kind === 'existing');
   const [state, dispatch] = useReducer(cropImageReducer, initialUrl, initialCropImageState);
   // Re-entrancy guard: a second tap while the picker is open must not start a second upload.
@@ -47,10 +55,10 @@ export function useCropImage(initialUrl: string | null | undefined): CropImageCo
 
   const upload = useCallback(async (file: PickedCropImage) => {
     dispatch({ type: 'uploadStarted', file });
-    const out = await uploadCropImage(file, (pct) => dispatch({ type: 'progress', pct }));
+    const out = await uploadImage(file, (pct) => dispatch({ type: 'progress', pct }));
     if (out.kind === 'uploaded') dispatch({ type: 'uploadSucceeded', uploadId: out.uploadId });
     else dispatch({ type: 'uploadFailed', error: out.error });
-  }, []);
+  }, [uploadImage]);
 
   const pickAndUpload = useCallback(() => {
     if (busy.current) return;

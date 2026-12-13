@@ -1,17 +1,20 @@
 /**
  * Pure decisions behind the Add / Edit Crop Type form (the Crops tab design of
  * the Farm Records "Add record" screen, docs/antigravity/08a-farm-records-fields.md
- * section 5): option lists, the season to months mapping, the editable growth
+ * section 5): option lists, the supported grades, the season to months mapping, the editable growth
  * stage list a growth pattern fills (BR-264), the required-field check and the
  * exact bodies sent to POST / PATCH /admin/crop-master. No React, no
  * react-native, so it is unit-tested in plain Node (tests/cropFormLogic.test.ts).
  */
+import { CROP_SUPPORTED_GRADES } from '../../api/produce';
 import type {
   CreateCropMasterBody,
+  CropAttributeOptionsDto,
   CropGrowthPatternDto,
   CropGrowthStageDto,
   CropGrowthStageInput,
   CropMasterDto,
+  CropSupportedGrade,
   UpdateCropMasterBody,
 } from '../../api/produce';
 
@@ -19,25 +22,29 @@ import type {
 // Option lists, as the design draws them
 // ---------------------------------------------------------------------------
 
-export const FORM_CATEGORIES = ['Vegetable', 'Fruit', 'Spice', 'Others'] as const;
-export type FormCategory = (typeof FORM_CATEGORIES)[number];
-
-/** The seeded catalog slug each category chip means (db/seed/001_reference.sql). "Others" has none seeded. */
-const FORM_CATEGORY_SLUG: Record<FormCategory, string> = {
-  Vegetable: 'vegetables',
-  Fruit: 'fruits',
-  Spice: 'spices',
-  Others: 'others',
-};
-
-export const SCIENTIFIC_NAME_OPTIONS = ['Daucus carota', 'Solanum lycopersicum', 'Phaseolus vulgaris', 'Brassica oleracea'];
-export const FAMILY_OPTIONS = ['Apiaceae', 'Solanaceae', 'Fabaceae', 'Brassicaceae'];
-export const CLASSIFICATION_OPTIONS = ['Root Crop', 'Fruiting Vegetable', 'Legume', 'Leafy Vegetable'];
-export const VARIETY_OPTIONS = ['Ooty Carrot', 'Nantes', 'Pusa Kesar', 'Roma'];
 /** Zones are reference data an API should supply; the design starts the list empty and lets the admin "+ Add". */
 export const ZONE_OPTIONS: string[] = [];
 export const SOIL_OPTIONS = ['Loam', 'Black Clay', 'Forest Loam'];
-export const GRADE_OPTIONS = ['Grade (G1)', 'Grade (G2)', 'Grade (G3)', 'Not Mentions'];
+
+/** The Botanical & classification dropdowns, each fed by one list of GET /admin/crop-attribute-options. */
+export type AttributeField = 'scientificName' | 'family' | 'classification' | 'variety';
+
+const ATTRIBUTE_LIST: Record<AttributeField, keyof CropAttributeOptionsDto> = {
+  scientificName: 'botanicalNames',
+  family: 'families',
+  classification: 'classifications',
+  variety: 'varieties',
+};
+
+/**
+ * The server's options for one Botanical & classification field. Loading, failed or a malformed list gives [] (the
+ * dropdown then still offers the crop's own value and "+ Add"); blanks and non-strings are dropped, the order kept.
+ */
+export function attributeOptionsFor(data: Partial<CropAttributeOptionsDto> | null | undefined, field: AttributeField): string[] {
+  const raw: unknown = data?.[ATTRIBUTE_LIST[field]];
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.filter((v): v is string => typeof v === 'string' && v.trim() !== ''))];
+}
 
 /** Longest text each field may carry (crops.schema.ts createCropMasterBody). */
 export const CROP_FIELD_MAX = {
@@ -47,9 +54,7 @@ export const CROP_FIELD_MAX = {
   family: 120,
   classification: 120,
   variety: 120,
-  gradeSystem: 120,
   description: 2000,
-  notes: 2000,
   listItem: 80,
   listItems: 20,
 } as const;
@@ -58,33 +63,63 @@ export const CROP_FIELD_MAX = {
 // Category
 // ---------------------------------------------------------------------------
 
-interface CatalogCategoryLite {
+/** One entry of GET /catalog/categories as the form reads it (the server sends only active categories). */
+export interface CatalogCategoryLite {
   id: string;
   slug: string;
+  name: string;
+  sortOrder?: number | null | undefined;
 }
+
+/** One choice of the category field. `inCatalog` is false only for an edited crop's own, no longer listed category. */
+export interface CategoryChoice {
+  id: string;
+  /** null for the kept current category, which the catalog no longer lists. */
+  slug: string | null;
+  /** The server's name; '' for the kept current category when its name is unknown. */
+  name: string;
+  inCatalog: boolean;
+}
+
+/** The current category of an edited crop: kept selectable even when the catalog no longer lists it. */
+export interface KeptCategory {
+  id: string;
+  name?: string | null | undefined;
+}
+
+const orderOf = (c: CatalogCategoryLite): number =>
+  typeof c.sortOrder === 'number' && Number.isFinite(c.sortOrder) ? c.sortOrder : Number.MAX_SAFE_INTEGER;
 
 /**
- * The categories the form offers: Vegetable, Fruit and Spice always (as the old
- * form did), "Others" only when the catalog really has a matching category, so
- * the chip can never resolve to nothing.
+ * The categories the form offers: EVERY category GET /catalog/categories returns (owner: the choices come from the
+ * real list, never a fixed set), ordered by sortOrder then name, malformed or repeated entries dropped. An edited
+ * crop's current category stays selectable when the list lacks it (inactive / removed), at the end, so Edit never
+ * forces a category change. Not loaded (undefined) gives only that kept category, if any.
  */
-export function offeredCategories(catalog: readonly CatalogCategoryLite[] | undefined): FormCategory[] {
-  const hasOthers = (catalog ?? []).some((c) => c.slug === FORM_CATEGORY_SLUG.Others);
-  return FORM_CATEGORIES.filter((c) => c !== 'Others' || hasOthers);
-}
-
-/** The catalog id of a chosen category, or `fallbackId` when none is chosen (an edited crop in a category the chips do not cover). */
-export function resolveCategoryId(
-  category: FormCategory | undefined,
+export function offeredCategories(
   catalog: readonly CatalogCategoryLite[] | undefined,
-  fallbackId: string | undefined,
-): string | undefined {
-  if (category === undefined) return fallbackId;
-  return (catalog ?? []).find((c) => c.slug === FORM_CATEGORY_SLUG[category])?.id;
+  keep?: KeptCategory | undefined,
+): CategoryChoice[] {
+  const seen = new Set<string>();
+  const valid = (Array.isArray(catalog) ? catalog : []).filter((c): c is CatalogCategoryLite => {
+    if (c === null || typeof c !== 'object' || !nonBlank(c.id) || seen.has(c.id)) return false;
+    seen.add(c.id);
+    return true;
+  });
+  const choices: CategoryChoice[] = valid
+    .map((c, i) => ({ c, i }))
+    .sort((a, b) => orderOf(a.c) - orderOf(b.c) || text(a.c.name).localeCompare(text(b.c.name)) || a.i - b.i)
+    .map(({ c }) => ({ id: c.id, slug: nonBlank(c.slug) ? c.slug : null, name: text(c.name), inCatalog: true }));
+  if (keep !== undefined && nonBlank(keep.id) && !seen.has(keep.id)) {
+    choices.push({ id: keep.id, slug: null, name: text(keep.name), inCatalog: false });
+  }
+  return choices;
 }
 
-export function formCategoryForSlug(slug: string | undefined): FormCategory | undefined {
-  return FORM_CATEGORIES.find((c) => FORM_CATEGORY_SLUG[c] === slug);
+/** The id to send for the chosen category: the choice itself when the field offers it, otherwise undefined. */
+export function resolveCategoryId(categoryId: string | undefined, choices: readonly CategoryChoice[]): string | undefined {
+  if (categoryId === undefined) return undefined;
+  return choices.some((c) => c.id === categoryId) ? categoryId : undefined;
 }
 
 // ---------------------------------------------------------------------------
@@ -273,7 +308,7 @@ export function validateStages(rows: readonly StageRow[]): StageProblem | undefi
 }
 
 // ---------------------------------------------------------------------------
-// Expected harvest days / grades
+// Expected harvest days / supported grades
 // ---------------------------------------------------------------------------
 
 /** "<n> days" for a typed number of days; undefined when blank or 0. */
@@ -288,16 +323,20 @@ export function harvestDaysFromText(text: string | null | undefined): string {
   return m && daysOf(m[1]) > 0 ? String(daysOf(m[1])) : '';
 }
 
-/** Grades supported chips joined as stored: "Grade (G1), Grade (G2)". */
-export function gradeSystemFromChips(chips: readonly string[]): string {
-  return chips.map((c) => c.trim()).filter((c) => c !== '').join(', ');
+/** The grades the "Grades supported" dropdown offers: the fixed set, canonical order. There is no "+ Add". */
+export const GRADE_OPTIONS: readonly CropSupportedGrade[] = CROP_SUPPORTED_GRADES;
+
+export function isSupportedGrade(v: unknown): v is CropSupportedGrade {
+  return typeof v === 'string' && (CROP_SUPPORTED_GRADES as readonly string[]).includes(v);
 }
 
-export function gradeChipsFromText(text: string | null | undefined): string[] {
-  return (text ?? '')
-    .split(',')
-    .map((c) => c.trim())
-    .filter((c) => c !== '');
+/**
+ * The grades as stored and sent: known values only (an unknown value or REJECT is dropped), no repeats, in the
+ * canonical GRADE_1, GRADE_2, GRADE_3 order whatever order they were picked in.
+ */
+export function canonicalGrades(grades: readonly unknown[] | null | undefined): CropSupportedGrade[] {
+  const have = new Set((Array.isArray(grades) ? grades : []).filter(isSupportedGrade));
+  return CROP_SUPPORTED_GRADES.filter((g) => have.has(g));
 }
 
 // ---------------------------------------------------------------------------
@@ -307,7 +346,8 @@ export function gradeChipsFromText(text: string | null | undefined): string[] {
 export interface CropFormValues {
   name: string;
   localName: string;
-  category: FormCategory | undefined;
+  /** The chosen catalog category's id (what the body sends); undefined until one is picked. */
+  categoryId: string | undefined;
   description: string;
   scientificName: string;
   family: string;
@@ -317,19 +357,19 @@ export interface CropFormValues {
   zones: string[];
   soils: string[];
   harvestDays: string;
-  grades: string[];
+  /** The supported grades as enum values, in the order picked (labels are display only). */
+  grades: CropSupportedGrade[];
   /** BR-264: the crop's own stage list, in order. */
   stages: StageRow[];
   /** BR-264: the pattern last picked; null when none. */
   growthPatternKey: string | null;
-  notes: string;
 }
 
 export function emptyCropForm(): CropFormValues {
   return {
     name: '',
     localName: '',
-    category: undefined,
+    categoryId: undefined,
     description: '',
     scientificName: '',
     family: '',
@@ -342,7 +382,6 @@ export function emptyCropForm(): CropFormValues {
     grades: [],
     stages: [],
     growthPatternKey: null,
-    notes: '',
   };
 }
 
@@ -351,7 +390,6 @@ export interface CropFormSource {
   name: string;
   tamilName: string | null;
   categoryId: string;
-  category: FormCategory | undefined;
   master?: CropMasterDto | undefined;
 }
 
@@ -366,7 +404,8 @@ export function cropFormFromSource(crop: CropFormSource): CropFormValues {
   return {
     name: crop.name,
     localName: text(crop.tamilName),
-    category: crop.category,
+    // The crop's real category, whichever it is (Grains, Dry Goods, ... included): the field preselects it.
+    categoryId: nonBlank(crop.categoryId) ? crop.categoryId : undefined,
     description: text(m?.description),
     scientificName: text(m?.botanicalName),
     family: text(m?.family),
@@ -376,10 +415,9 @@ export function cropFormFromSource(crop: CropFormSource): CropFormValues {
     zones: list(m?.suitableZones),
     soils: list(m?.suitableSoils),
     harvestDays: harvestDaysFromText(m?.durationDays),
-    grades: gradeChipsFromText(m?.gradeSystem),
+    grades: canonicalGrades(m?.supportedGrades),
     stages: stageRowsFromDto(m?.growthStages),
     growthPatternKey: nonBlank(patternKey) ? patternKey : null,
-    notes: text(m?.notes),
   };
 }
 
@@ -440,15 +478,14 @@ export function buildCreateBody(form: CropFormValues, categoryId: string): Creat
   if (form.season !== '') body.seasonMonths = seasonMonthsFor(form.season);
   const duration = harvestDaysText(form.harvestDays);
   if (duration !== undefined) body.durationDays = duration;
-  const grades = gradeSystemFromChips(form.grades);
-  if (grades !== '') body.gradeSystem = grades;
+  const grades = canonicalGrades(form.grades);
+  if (grades.length > 0) body.supportedGrades = grades;
   if (form.description.trim() !== '') body.description = form.description.trim();
   if (form.family.trim() !== '') body.family = form.family.trim();
   if (form.classification.trim() !== '') body.classification = form.classification.trim();
   if (form.variety.trim() !== '') body.variety = form.variety.trim();
   if (form.zones.length > 0) body.suitableZones = [...form.zones];
   if (form.soils.length > 0) body.suitableSoils = [...form.soils];
-  if (form.notes.trim() !== '') body.notes = form.notes.trim();
   const stages = growthStagesBody(form.stages);
   if (stages.length > 0) body.growthStages = stages;
   if (form.growthPatternKey !== null && form.growthPatternKey !== '') body.growthPatternKey = form.growthPatternKey;
@@ -461,6 +498,7 @@ const sameList = (a: readonly string[], b: readonly string[]) => a.length === b.
  * The PATCH /admin/crop-master/{id} body: ONLY the fields that differ from what
  * the crop had when the form opened. {} means nothing changed (the caller must
  * not send an empty PATCH). A cleared optional field is sent as null.
+ * The form has no Notes field (owner, 12/9), so `notes` is never sent and a crop's stored notes stay as they are.
  */
 export function buildUpdateBody(
   form: CropFormValues,
@@ -480,8 +518,9 @@ export function buildUpdateBody(
   if (botanical !== undefined) body.botanicalName = botanical;
   if (form.season !== original.season) body.seasonMonths = form.season === '' ? null : seasonMonthsFor(form.season);
   if (form.harvestDays.trim() !== original.harvestDays.trim()) body.durationDays = harvestDaysText(form.harvestDays) ?? null;
-  const grades = gradeSystemFromChips(form.grades);
-  if (grades !== gradeSystemFromChips(original.grades)) body.gradeSystem = grades === '' ? null : grades;
+  // The whole set replaces the stored one, so it is sent only when the set (not the pick order) changed; [] clears it.
+  const grades = canonicalGrades(form.grades);
+  if (!sameList(grades, canonicalGrades(original.grades))) body.supportedGrades = grades;
   const description = nullable(form.description, original.description);
   if (description !== undefined) body.description = description;
   const family = nullable(form.family, original.family);
@@ -492,8 +531,6 @@ export function buildUpdateBody(
   if (variety !== undefined) body.variety = variety;
   if (!sameList(form.zones, original.zones)) body.suitableZones = form.zones.length === 0 ? null : [...form.zones];
   if (!sameList(form.soils, original.soils)) body.suitableSoils = form.soils.length === 0 ? null : [...form.soils];
-  const notes = nullable(form.notes, original.notes);
-  if (notes !== undefined) body.notes = notes;
   // The whole list is sent when what would be stored differs (name / nameTa / days, in order); row ids never count.
   const stages = growthStagesBody(form.stages);
   const was = growthStagesBody(original.stages);

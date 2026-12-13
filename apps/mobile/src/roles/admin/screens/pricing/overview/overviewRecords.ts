@@ -42,7 +42,7 @@ export function toPricingRecords(
       id: ceiling.id,
       product: ceiling.cropName ?? ADMIN_NO_VALUE,
       grade: gradeLabel(ceiling.grade),
-      category: ADMIN_NO_VALUE,
+      category: ceiling.category?.name ?? retail?.category?.name ?? ADMIN_NO_VALUE,
       badge: badgeFor(retail, ceiling),
       ceiling: moneyText(ceiling.ceilingPrice),
       retailPrice: moneyText(retail?.retailPrice ?? null),

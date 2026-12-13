@@ -9,6 +9,7 @@
  *   POST   /admin/crop-master                  admin.crop_taxonomy.manage
  *   PATCH  /admin/crop-master/{id}             admin.crop_taxonomy.manage (isActive=false deactivates)
  *   GET    /admin/crop-growth-patterns         admin.crop_taxonomy.manage (BR-264)
+ *   GET    /admin/crop-attribute-options       admin.crop_taxonomy.manage: botanical name / family / classification / variety lists
  *   GET    /admin/diary/categories             admin.diary_taxonomy.manage (BR-256): every category with its sub-activities, inactive included
  *   PATCH  /admin/diary/categories/{key}       admin.diary_taxonomy.manage (BR-45): name / nameTa / isActive (Diary card Edit)
  *   PATCH  /admin/diary/sub-activities/{key}   admin.diary_taxonomy.manage (BR-45): name / isActive / cropIds (replaces the set)
@@ -83,10 +84,12 @@ export interface ProduceCalendarEventDto {
   stage: { code: string; name: string } | null;
   record: {
     id: string;
-    crop: { id: string; name: string };
+    /** Null for a FARM diary entry (livestock / farm maintenance): it grows no crop. */
+    crop: { id: string; name: string } | null;
     farmer: { id: string; name: string };
     zone: { id: string; name: string } | null;
-    plot: { id: string; name: string };
+    /** Null for a FARM diary entry that covers the whole farm rather than one field. */
+    plot: { id: string; name: string } | null;
   };
   /** Optional on the wire (older servers omit it); toProduceCalendarEvent turns a missing one into null. */
   activity?: ProduceEventActivityDto | null | undefined;
@@ -154,9 +157,48 @@ export function getProduceFilterOptions(signal?: AbortSignal): Promise<ProduceFi
   return adminGet<ProduceFilterOptionsDto>('/admin/produce/filter-options', undefined, signal);
 }
 
+/** Detail returned by GET /admin/produce/records/:id. */
+export interface ProduceRecordDetailDto {
+  id: string;
+  crop: { id: string; name: string; botanicalName: string | null };
+  variety: string | null;
+  farmer: { id: string; tohfaFarmerId: string; name: string };
+  farm: { id: string; name: string };
+  zone: { id: string; code: string; name: string } | null;
+  plot: {
+    id: string;
+    name: string;
+    areaAcres: number | null;
+    soilType: string | null;
+    irrigationType: string | null;
+    sunExposure: string | null;
+  };
+  status: 'PLANNED' | 'GROWING' | 'HARVESTED' | 'FAILED';
+  plantedOn: string | null;
+  expectedHarvestOn: string | null;
+  actualHarvestOn: string | null;
+  expectedYieldKg: number | null;
+  actualYieldKg: number | null;
+  related: {
+    diaryEntryCount: number;
+    inputLogCount: number;
+  };
+}
+
+export function getProduceRecordDetail(id: string, signal?: AbortSignal): Promise<ProduceRecordDetailDto> {
+  return adminGet<ProduceRecordDetailDto>(`/admin/produce/records/${encodeURIComponent(id)}`, undefined, signal);
+}
+
 // ---------------------------------------------------------------------------
 // Crop taxonomy (crop_master)
 // ---------------------------------------------------------------------------
+
+/**
+ * The grades a crop can be marked as supporting, in canonical order. REJECT is a QA outcome, never a grade a crop is
+ * sold in, so the contract does not allow it here.
+ */
+export const CROP_SUPPORTED_GRADES = ['GRADE_1', 'GRADE_2', 'GRADE_3'] as const;
+export type CropSupportedGrade = (typeof CROP_SUPPORTED_GRADES)[number];
 
 export interface CropMasterDto {
   id: string;
@@ -178,7 +220,10 @@ export interface CropMasterDto {
    * gradeSystem .. description are in docs/openapi.yaml CropMaster; family ..
    * growthStages come from the admin crop-master endpoints only.
    */
+  /** DEPRECATED free text, superseded by supportedGrades. Read-only here (older rows); the form never sends it. */
   gradeSystem?: string | null | undefined;
+  /** The grades this crop is sold in, canonical order (GRADE_1, GRADE_2, GRADE_3); [] when none. Never REJECT. */
+  supportedGrades?: CropSupportedGrade[] | null | undefined;
   durationDays?: string | null | undefined;
   storageTemp?: string | null | undefined;
   description?: string | null | undefined;
@@ -266,12 +311,24 @@ export interface CropMasterListDto {
   items: CropMasterDto[];
 }
 
+/**
+ * GET /admin/crop-attribute-options: the values the Botanical & classification dropdowns offer, each list sorted and
+ * de-duplicated by the server, including every value already saved on a crop (so a "+ Add" value shows up next time).
+ */
+export interface CropAttributeOptionsDto {
+  botanicalNames: string[];
+  families: string[];
+  classifications: string[];
+  varieties: string[];
+}
+
 /** Fields the Add / Edit Crop Type form sends beyond name / category; see the CropMasterCreateRequest contract. */
 export interface CropMasterDetailFields {
   botanicalName?: string | undefined;
   seasonMonths?: number[] | undefined;
   durationDays?: string | undefined;
-  gradeSystem?: string | undefined;
+  /** The grades supported, canonical order; omitted when none. (The deprecated gradeSystem text is never sent.) */
+  supportedGrades?: CropSupportedGrade[] | undefined;
   description?: string | undefined;
   family?: string | undefined;
   classification?: string | undefined;
@@ -302,7 +359,8 @@ export interface UpdateCropMasterBody {
   botanicalName?: string | null | undefined;
   seasonMonths?: number[] | null | undefined;
   durationDays?: string | null | undefined;
-  gradeSystem?: string | null | undefined;
+  /** Present replaces the whole set ([] clears it); absent leaves it. The deprecated gradeSystem text is never sent. */
+  supportedGrades?: CropSupportedGrade[] | undefined;
   description?: string | null | undefined;
   family?: string | null | undefined;
   classification?: string | null | undefined;
@@ -330,6 +388,11 @@ export function listCropGrowthPatterns(signal?: AbortSignal): Promise<CropGrowth
   return adminGet<CropGrowthPatternListDto>('/admin/crop-growth-patterns', undefined, signal);
 }
 
+/** The Botanical & classification dropdown values (admin.crop_taxonomy.manage). */
+export function getCropAttributeOptions(signal?: AbortSignal): Promise<CropAttributeOptionsDto> {
+  return adminGet<CropAttributeOptionsDto>('/admin/crop-attribute-options', undefined, signal);
+}
+
 export function createCropMaster(body: CreateCropMasterBody): Promise<CropMasterDto> {
   // An allow-list, so a stray form field never reaches the strict server schema. Empty values are left out.
   const allowed: CreateCropMasterBody = { name: body.name, categoryId: body.categoryId };
@@ -337,12 +400,12 @@ export function createCropMaster(body: CreateCropMasterBody): Promise<CropMaster
   if (body.nameTa !== undefined && body.nameTa !== '') allowed.nameTa = body.nameTa;
   if (body.imageUploadId !== undefined && body.imageUploadId !== '') allowed.imageUploadId = body.imageUploadId;
   if (body.growthPatternKey !== undefined && body.growthPatternKey !== '') allowed.growthPatternKey = body.growthPatternKey;
-  const text = ['botanicalName', 'durationDays', 'gradeSystem', 'description', 'family', 'classification', 'variety', 'notes'] as const;
+  const text = ['botanicalName', 'durationDays', 'description', 'family', 'classification', 'variety', 'notes'] as const;
   for (const key of text) {
     const value = body[key];
     if (value !== undefined && value !== '') allowed[key] = value;
   }
-  const lists = ['seasonMonths', 'suitableZones', 'suitableSoils', 'growthStages'] as const;
+  const lists = ['seasonMonths', 'supportedGrades', 'suitableZones', 'suitableSoils', 'growthStages'] as const;
   for (const key of lists) {
     const value = body[key];
     if (value !== undefined && value.length > 0) Object.assign(allowed, { [key]: value });
@@ -358,6 +421,8 @@ export interface CatalogCategoryDto {
   id: string;
   name: string;
   slug: string;
+  /** The Category schema's display order (the server already sorts by it, then name); optional in the contract. */
+  sortOrder?: number | undefined;
 }
 
 export function listCatalogCategories(signal?: AbortSignal): Promise<{ items: CatalogCategoryDto[] }> {
@@ -368,6 +433,9 @@ export function listCatalogCategories(signal?: AbortSignal): Promise<{ items: Ca
 // Farm diary taxonomy (admin)
 // ---------------------------------------------------------------------------
 
+/** CROP: logged against one field and one growing crop. FARM: livestock / farm maintenance, no crop. */
+export type DiaryAppliesTo = 'CROP' | 'FARM';
+
 export interface DiaryCategoryDto {
   key: string;
   name: string;
@@ -375,6 +443,8 @@ export interface DiaryCategoryDto {
   iconKey: string | null;
   sortOrder: number;
   isActive: boolean;
+  /** Optional: a server older than FARM diary entries omits it (treat as CROP). */
+  appliesTo?: DiaryAppliesTo | undefined;
 }
 
 export interface DiarySubActivityDto {
@@ -560,6 +630,8 @@ export const produceKeys = {
   filterOptions: () => adminKeys.scoped(PRODUCE_MODULE, undefined, { resource: 'filterOptions' }),
   cropMaster: () => adminKeys.scoped(CROP_TAXONOMY_MODULE, undefined, { resource: 'list' }),
   growthPatterns: () => adminKeys.scoped(CROP_TAXONOMY_MODULE, undefined, { resource: 'growthPatterns' }),
+  // Under the crop taxonomy module, so a crop create / update (CROP_INVALIDATES) refetches it with the new value.
+  attributeOptions: () => adminKeys.scoped(CROP_TAXONOMY_MODULE, undefined, { resource: 'attributeOptions' }),
   categories: () => adminKeys.scoped(CROP_TAXONOMY_MODULE, undefined, { resource: 'categories' }),
   platformEvents: () => adminKeys.scoped(PLATFORM_EVENTS_MODULE, undefined, { resource: 'list' }),
   diaryCategories: () => adminKeys.scoped(DIARY_TAXONOMY_MODULE, undefined, { resource: 'categories' }),

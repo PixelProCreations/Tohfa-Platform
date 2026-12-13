@@ -1,6 +1,7 @@
 /**
  * W5 (brief 07) client wrappers: what goes on the wire for the farmer's
- * payouts, the produce record list, and a farmer's farm assets / livestock.
+ * payouts, the produce record list, and a farmer's livestock. (A farmer's farm
+ * assets are no longer read by the admin client: owner decision 2026-12-11.)
  * The shell client is mocked, so these pin paths and query strings only.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -14,7 +15,7 @@ vi.mock('../../../shell/api/client', async (importOriginal) => {
 import { request } from '../../../shell/api/client';
 import { listFarmerPayouts, farmerPayoutsKey } from '../api/w5FarmerPayouts';
 import { listProduceRecords, produceRecordListKey } from '../api/w5ProduceRecords';
-import { listAdminFarmerAnimals, listAdminFarmerAssets } from '../api/w5FarmRecords';
+import { listAdminFarmerAnimals } from '../api/w5FarmRecords';
 import { PAYOUTS_MODULE } from '../api/payoutsHooks';
 
 const requestMock = vi.mocked(request);
@@ -62,12 +63,7 @@ describe('produce record list (GET /admin/produce/records)', () => {
   });
 });
 
-describe('farm assets and livestock (admin read-only)', () => {
-  it('GETs the farmer farm-assets list', async () => {
-    await listAdminFarmerAssets(FARMER, undefined);
-    expect(lastPath()).toBe(`/admin/farmers/${FARMER}/farm-assets`);
-  });
-
+describe('livestock (admin read-only)', () => {
   it('GETs the farmer herd', async () => {
     await listAdminFarmerAnimals(FARMER);
     expect(lastPath()).toBe(`/admin/farmers/${FARMER}/livestock/animals`);

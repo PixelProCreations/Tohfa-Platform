@@ -94,6 +94,7 @@ import {
 import { FinanceBusinessOverviewScreen } from './FinanceBusinessOverviewScreen';
 import { NotificationsFlow } from '../warehouse/notifications/NotificationsFlow';
 import { PricingFlow } from '../pricing/PricingFlow';
+import { ListingsFlow } from '../listings/ListingsFlow';
 import { ProduceControlFlow } from '../produce';
 import { PurchaseSalesOrdersScreen } from '../sales/PurchaseSalesOrdersScreen';
 import { CustomersManagementFlow } from '../customers-management';
@@ -199,6 +200,7 @@ export function SuperAdminDashboardScreen({
     | 'inputs_pest'
     | 'purchase_orders'
     | 'pricing_flow'
+    | 'listings'
     | 'community'
     | 'zone_management'
     | 'reports'
@@ -399,9 +401,16 @@ export function SuperAdminDashboardScreen({
       <PricingFlow
         can={activeCan}
         onBack={() => setActiveSubScreen(null)}
-        onNavigateToListingApproval={() => setActiveSubScreen('work_queue')}
+        onNavigateToListingApproval={() => setActiveSubScreen('listings')}
       />
     );
+  }
+
+  // "Listings Queue" on the Market & Pricing home opens the listing approval
+  // queue its label names (it used to open the Work Queue task list). No
+  // warehouseId: Super Admin sees every warehouse, as on the Tohfa host.
+  if (activeSubScreen === 'listings') {
+    return <ListingsFlow can={activeCan} onBack={() => setActiveSubScreen('pricing_flow')} />;
   }
 
   if (activeSubScreen === 'community') {

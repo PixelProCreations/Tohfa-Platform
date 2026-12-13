@@ -16,12 +16,12 @@ import { fromPaise, isMoney, parseMoney, toPaise, type Money } from '@tohfa/shar
 import { formatPaise, parseRupeesToPaise } from '../money/paise';
 import type { CreateRetailPriceBody, FairPriceCreateBody, FairPriceDto, RetailPriceDto } from './pricing';
 import type {
-  BulkCeilingDraftRow,
   CeilingComparison,
   CeilingHistoryRowView,
   CeilingWindowStatus,
   FairPriceRowView,
   MarkupBreakdownView,
+  PricingCategoryRef,
   PricingHomeKpisView,
   RetailDraftCheck,
   FairPriceFormValues,
@@ -82,6 +82,17 @@ function textOrNull(value: string | null | undefined): string | null {
   return typeof value === 'string' ? value : null;
 }
 
+function categoryOrNull(
+  id: string | null | undefined,
+  slug: string | null | undefined,
+  name: string | null | undefined,
+): PricingCategoryRef | null {
+  if (typeof id === 'string' && id.length > 0 && typeof name === 'string' && name.length > 0) {
+    return { id, slug: typeof slug === 'string' ? slug : null, name };
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // Fair price ceilings
 // ---------------------------------------------------------------------------
@@ -101,7 +112,9 @@ export function toFairPriceRow(dto: FairPriceDto, today: string): FairPriceRowVi
     windowStatus: ceilingWindowStatus(dto.effectiveFrom, effectiveTo, today),
     setById: textOrNull(dto.setBy),
     notes: textOrNull(dto.notes),
-    category: null,
+    category: categoryOrNull(dto.categoryId, dto.categorySlug, dto.categoryName),
+    ...(dto.imageUrl !== undefined ? { imageUrl: dto.imageUrl } : {}),
+    ...(dto.iconKey !== undefined ? { iconKey: dto.iconKey } : {}),
     setByName: null,
     lastUpdatedAt: null,
     recentChanges: null,
@@ -164,7 +177,7 @@ export function toRetailPriceRow(dto: RetailPriceDto): RetailPriceRowView {
     effectiveFrom: dto.effectiveFrom,
     effectiveTo: textOrNull(dto.effectiveTo),
     ceilingComparison: compareToCeiling(retailPrice, ceilingPrice),
-    category: null,
+    category: categoryOrNull(dto.categoryId, dto.categorySlug, dto.categoryName),
     reviewStatus: null,
     actionNote: null,
   };
@@ -243,62 +256,6 @@ export function buildFairPriceBody(form: FairPriceFormValues): FairPriceCreateBo
     ...(form.frequency === undefined ? {} : { frequency: form.frequency }),
     ...(notes === undefined || notes === '' ? {} : { notes }),
   };
-}
-
-/**
- * `percent` is a percentage, not money: the arithmetic is on integer paise and
- * the result is rounded to the nearest paisa, so a bulk +5% can never drift the
- * way `price * 1.05` on a float would. Never negative.
- */
-export function applyPercentToPaise(paise: number, percent: number): number {
-  return Math.max(0, Math.round((paise * (100 + percent)) / 100));
-}
-
-/** `ceiling` after `percent`; null stays null (an unreadable ceiling is never guessed). */
-export function applyPercentToCeiling(ceiling: Money | null, percent: number): Money | null {
-  return ceiling === null ? null : fromPaise(applyPercentToPaise(toPaise(ceiling), percent));
-}
-
-/**
- * The selected ceilings with the percentage applied, ready for the bulk list.
- * Every loaded row is returned so the screen can draw the unselected ones too.
- */
-export function toBulkDraftRows(
-  rows: readonly FairPriceRowView[],
-  selectedIds: readonly string[],
-  percent: number,
-): BulkCeilingDraftRow[] {
-  const selected = new Set(selectedIds);
-  return rows.map((row) => ({
-    row,
-    selected: selected.has(row.id),
-    proposedCeiling: applyPercentToCeiling(row.ceilingPrice, percent),
-  }));
-}
-
-/**
- * The POST /fair-prices/bulk items for the selected rows, or null when nothing
- * is selected or a selected row has no readable ceiling to change (sending a
- * guessed amount would move a farmer's price on a guess).
- */
-export function buildBulkFairPriceItems(
-  drafts: readonly BulkCeilingDraftRow[],
-  effectiveFrom: string,
-): FairPriceCreateBody[] | null {
-  const chosen = drafts.filter((d) => d.selected);
-  if (chosen.length === 0) return null;
-  const items: FairPriceCreateBody[] = [];
-  for (const draft of chosen) {
-    if (draft.proposedCeiling === null) return null;
-    items.push({
-      cropId: draft.row.cropId,
-      grade: draft.row.grade,
-      ceilingPrice: draft.proposedCeiling,
-      effectiveFrom,
-      ...(draft.row.frequency === null ? {} : { frequency: draft.row.frequency }),
-    });
-  }
-  return items;
 }
 
 // ---------------------------------------------------------------------------

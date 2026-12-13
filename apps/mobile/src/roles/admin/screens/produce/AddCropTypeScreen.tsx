@@ -15,8 +15,15 @@
  *
  * The Section 1 "Upload Crop Image" control is wired (BR-263, ./CropImageField.tsx): sign + PUT as
  * CROP_IMAGE, then Save sends imageUploadId. It is the form's only upload: the owner removed the notes-row
- * image and document buttons (12/8), so no crop document is uploaded.
+ * image and document buttons (12/8), so no crop document is uploaded. The owner then removed the Notes box
+ * itself (12/9): the form neither shows nor sends notes, so an edited crop keeps whatever notes it had.
+ * Scientific name / family / classification / variety options come from GET /admin/crop-attribute-options
+ * (every value already saved on a crop), plus "+ Add"; a typed value is saved on the crop, so the server offers
+ * it next time. "Grades supported" is the fixed GRADE_1..GRADE_3 set (labels from i18n), with no "+ Add".
  * Suitable zone / soil option lists are the design's hard-coded ones, plus "+ Add".
+ * Crop category (owner, 12/10): every category GET /catalog/categories returns, in its sortOrder, never a fixed set
+ * (the old Vegetable / Fruit / Spice / Others chips could not reach Grains, Herbs & Greens or Dry Goods). The form
+ * holds the category id; an edited crop's own category stays selectable even when the list no longer has it.
  */
 import React, { useState } from 'react';
 import {
@@ -39,8 +46,14 @@ import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, admi
 import type { Can } from '../../permissions/can';
 import { getLocale, t, type TranslationKey } from '../../i18n';
 import { adminErrorKey } from '../../api/errors';
-import { useCatalogCategories, useCreateCropMaster, useCropGrowthPatterns, useUpdateCropMaster } from '../../api/produceHooks';
-import type { CropGrowthPatternDto } from '../../api/produce';
+import {
+  useCatalogCategories,
+  useCreateCropMaster,
+  useCropAttributeOptions,
+  useCropGrowthPatterns,
+  useUpdateCropMaster,
+} from '../../api/produceHooks';
+import type { CropGrowthPatternDto, CropSupportedGrade } from '../../api/produce';
 import { AdminConfirmDialog } from '../../components/AdminConfirmDialog';
 import { ChevronDownIcon, ChevronUpIcon, TrashIcon } from '../../components/AdminIcons';
 import { BackArrowIcon } from './produceIcons';
@@ -49,25 +62,22 @@ import type { CropTypeItem } from './CropDataScreen';
 import { CropImageField, useCropImage } from './CropImageField';
 import { isCropImageUploadIdRejected } from './cropImageUpload';
 import {
-  CLASSIFICATION_OPTIONS,
   CROP_FIELD_MAX,
-  FAMILY_OPTIONS,
   GRADE_OPTIONS,
-  SCIENTIFIC_NAME_OPTIONS,
   SEASON_OPTIONS,
   SOIL_OPTIONS,
   STAGE_LIMITS,
-  VARIETY_OPTIONS,
   ZONE_OPTIONS,
   addStage,
   applyPattern,
+  attributeOptionsFor,
   buildCreateBody,
   buildUpdateBody,
   cropFormFromSource,
   emptyCropForm,
   firstMissingRequired,
-  gradeSystemFromChips,
   hasAnyStageDays,
+  isSupportedGrade,
   moveStage,
   offeredCategories,
   removeStage,
@@ -77,8 +87,9 @@ import {
   setStageDays,
   stageTotal,
   validateStages,
+  type AttributeField,
+  type CategoryChoice,
   type CropFormValues,
-  type FormCategory,
   type RequiredField,
   type SeasonLabel,
   type StageProblem,
@@ -104,21 +115,41 @@ type SelectKey =
   | 'grade'
   | 'growthPattern';
 
-const BASE_OPTIONS: Record<Exclude<SelectKey, 'category' | 'season' | 'growthPattern'>, readonly string[]> = {
-  scientificName: SCIENTIFIC_NAME_OPTIONS,
-  family: FAMILY_OPTIONS,
-  classification: CLASSIFICATION_OPTIONS,
-  variety: VARIETY_OPTIONS,
+/** The fixed option lists; the Botanical & classification lists come from the server (useCropAttributeOptions). */
+const BASE_OPTIONS: Record<'zone' | 'soil' | 'grade', readonly string[]> = {
   zone: ZONE_OPTIONS,
   soil: SOIL_OPTIONS,
   grade: GRADE_OPTIONS,
 };
 
-const CATEGORY_LABEL: Record<FormCategory, TranslationKey> = {
-  Vegetable: 'produce.category.Vegetable',
-  Fruit: 'produce.category.Fruit',
-  Spice: 'produce.category.Spice',
-  Others: 'produce.category.Others',
+const isAttributeField = (key: SelectKey): key is AttributeField =>
+  key === 'scientificName' || key === 'family' || key === 'classification' || key === 'variety';
+
+/** What a supported grade reads as; the form holds the enum value. */
+const GRADE_LABEL: Record<CropSupportedGrade, TranslationKey> = {
+  GRADE_1: 'produce.addCrop.grade.GRADE_1',
+  GRADE_2: 'produce.addCrop.grade.GRADE_2',
+  GRADE_3: 'produce.addCrop.grade.GRADE_3',
+};
+const gradeLabel = (grade: string): string => (isSupportedGrade(grade) ? t(GRADE_LABEL[grade]) : grade);
+
+/**
+ * The i18n label of each seeded catalog slug (db/seed); any other category reads as its own server name, so a
+ * category the server adds later is offered without an app change. A Map, so no slug can hit an Object prototype key.
+ */
+const CATEGORY_LABEL = new Map<string, TranslationKey>([
+  ['vegetables', 'produce.category.Vegetable'],
+  ['fruits', 'produce.category.Fruit'],
+  ['grains', 'produce.category.Grains'],
+  ['spices', 'produce.category.Spice'],
+  ['herbs-greens', 'produce.category.HerbsGreens'],
+  ['dry-goods', 'produce.category.DryGoods'],
+]);
+const categoryLabel = (c: CategoryChoice): string => {
+  const key = c.slug === null ? undefined : CATEGORY_LABEL.get(c.slug);
+  if (key !== undefined) return t(key);
+  // The kept current category of an edited crop may have no known name (the catalog no longer lists it).
+  return c.name.trim() !== '' ? c.name : t('produce.addCrop.categoryInactive');
 };
 
 const SEASON_LABEL: Record<SeasonLabel, TranslationKey> = {
@@ -147,15 +178,13 @@ const ADD_MAX: Record<SelectKey, number> = {
   season: CROP_FIELD_MAX.name,
   zone: CROP_FIELD_MAX.listItem,
   soil: CROP_FIELD_MAX.listItem,
+  // Never shown: the grades are a fixed set and a growth pattern is server reference data, so neither has "+ Add".
   grade: CROP_FIELD_MAX.listItem,
-  // Never shown: a growth pattern is server reference data, so its select has no "+ Add".
   growthPattern: CROP_FIELD_MAX.listItem,
 };
 
 const LIST_OF: Partial<Record<SelectKey, ListKey>> = { zone: 'zones', soil: 'soils', grade: 'grades' };
 
-/** Notes carries the design's "Up to 300 characters." hint. */
-const NOTES_MAX = 300;
 const STAGE_DIGITS = 4;
 
 const REQUIRED_LABEL: Record<Exclude<RequiredField, 'name'>, TranslationKey> = {
@@ -191,7 +220,8 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
   const [form, setForm] = useState<CropFormValues>(() => original ?? emptyCropForm());
   const set = <K extends keyof CropFormValues>(key: K, value: CropFormValues[K]) => setForm((f) => ({ ...f, [key]: value }));
 
-  // Options the admin added with "+ Add", plus any stored value the design's lists do not include.
+  // Options the admin added with "+ Add", plus the edited crop's own values, so they stay selectable even while the
+  // server's option lists load or when that request fails. (Grades are a fixed set, so they have no extras.)
   const [extraOptions, setExtraOptions] = useState<Partial<Record<SelectKey, string[]>>>(() => {
     if (!original) return {};
     return {
@@ -201,7 +231,6 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
       variety: original.variety ? [original.variety] : [],
       zone: original.zones,
       soil: original.soils,
-      grade: original.grades,
     };
   });
   // The dropdown of a multi-value field shows the last option picked; the chips are the chosen set.
@@ -215,6 +244,8 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
   const categories = useCatalogCategories({ enabled: canManage });
   // Loading or failed: the picker simply offers nothing; the rest of the form is not blocked.
   const growthPatterns = useCropGrowthPatterns({ enabled: canManage });
+  // Same rule: while loading or failed the four dropdowns offer only the crop's own value and "+ Add".
+  const attributeOptions = useCropAttributeOptions({ enabled: canManage });
   const patternList = growthPatterns.data?.items ?? [];
   const locale = getLocale();
   const patternLabel = (p: CropGrowthPatternDto) => localizedTaxonomyName(p.name, p.nameTa, locale);
@@ -227,6 +258,12 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
   // BR-263: the crop image; Save waits while it uploads.
   const image = useCropImage(crop?.imageUrl ?? crop?.master?.imageUrl);
   const catalog = categories.data?.items;
+  // Without the permission the query is disabled, so it would read as loading forever; the field just offers nothing.
+  const categoryStatus: 'ready' | 'loading' | 'error' =
+    !canManage || catalog !== undefined ? 'ready' : categories.isError ? 'error' : 'loading';
+  // Every real category (owner), plus an edited crop's own category when the list lacks it, so Edit can keep it.
+  const categoryChoices = offeredCategories(catalog, crop ? { id: crop.categoryId, name: crop.categoryName } : undefined);
+  const categoryChoice = (id: string | undefined) => (id === undefined ? undefined : categoryChoices.find((c) => c.id === id));
 
   const finish = () => {
     const title = isEditing ? t('produce.addCrop.updated') : t('produce.addCrop.registered');
@@ -241,13 +278,19 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
     );
 
   const optionsFor = (key: SelectKey): string[] => {
-    if (key === 'category') return offeredCategories(catalog);
+    if (key === 'category') return categoryChoices.map((c) => c.id);
     if (key === 'season') return [...SEASON_OPTIONS];
     if (key === 'growthPattern') return patternList.map((p) => p.key);
-    return [...new Set([...BASE_OPTIONS[key], ...(extraOptions[key] ?? [])])];
+    const base = isAttributeField(key) ? attributeOptionsFor(attributeOptions.data, key) : BASE_OPTIONS[key];
+    return [...new Set([...base, ...(extraOptions[key] ?? [])])];
   };
 
   const addToList = (listKey: ListKey, value: string) => {
+    if (listKey === 'grades') {
+      // A fixed set of three: never more than the list limit, and only a real grade is held.
+      if (isSupportedGrade(value) && !form.grades.includes(value)) set('grades', [...form.grades, value]);
+      return;
+    }
     const current = form[listKey];
     if (current.includes(value)) return;
     if (current.length >= CROP_FIELD_MAX.listItems) {
@@ -256,11 +299,10 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
     }
     set(listKey, [...current, value]);
   };
-  const removeFromList = (listKey: ListKey, value: string) =>
-    set(
-      listKey,
-      form[listKey].filter((x) => x !== value),
-    );
+  const removeFromList = (listKey: ListKey, value: string) => {
+    if (listKey === 'grades') set('grades', form.grades.filter((x) => x !== value));
+    else set(listKey, form[listKey].filter((x) => x !== value));
+  };
 
   const choose = (key: SelectKey, value: string) => {
     const listKey = LIST_OF[key];
@@ -277,7 +319,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
       else setForm((f) => applyPattern(f, pattern));
       return;
     }
-    if (key === 'category') set('category', value as FormCategory);
+    if (key === 'category') set('categoryId', value);
     else if (key === 'season') set('season', value as SeasonLabel);
     else set(key as 'scientificName' | 'family' | 'classification' | 'variety', value);
   };
@@ -289,22 +331,23 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
       Alert.alert(t('produce.permissionDenied.title'), t('produce.permissionDenied.cropTaxonomy'));
       return;
     }
-    const missing = firstMissingRequired(form, form.category !== undefined || crop !== undefined, original);
+    const categoryId = resolveCategoryId(form.categoryId, categoryChoices);
+    const missing = firstMissingRequired(form, categoryId !== undefined, original);
     if (missing === 'name') {
       Alert.alert(t('produce.required.title'), t('produce.required.cropName'));
+      return;
+    }
+    // The list has not loaded (or failed), so there was nothing to pick: say so rather than "category is required".
+    if (missing === 'category' && categoryStatus !== 'ready') {
+      Alert.alert(t('produce.error.title'), t('produce.error.categoryUnavailable'));
       return;
     }
     if (missing !== undefined) {
       Alert.alert(t('produce.required.title'), t('produce.required.field', { field: t(REQUIRED_LABEL[missing]) }));
       return;
     }
-    const categoryId = resolveCategoryId(form.category, catalog, crop?.categoryId);
     if (categoryId === undefined) {
       Alert.alert(t('produce.error.title'), t('produce.error.categoryUnavailable'));
-      return;
-    }
-    if (gradeSystemFromChips(form.grades).length > CROP_FIELD_MAX.gradeSystem) {
-      Alert.alert(t('produce.required.title'), t('produce.addCrop.gradesTooLong'));
       return;
     }
     // BR-264: the server's stage-list checks, here first so the admin sees a clear message instead of a 422.
@@ -342,6 +385,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
     value,
     optionLabel = (o) => o,
     allowAdd = true,
+    disabled = false,
   }: {
     fieldKey: SelectKey;
     label: string;
@@ -350,9 +394,11 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
     value: string;
     optionLabel?: (option: string) => string;
     allowAdd?: boolean;
+    /** The options are not available (still loading, or failed): the box shows the placeholder and does not open. */
+    disabled?: boolean;
   }) => {
     const listKey = LIST_OF[fieldKey];
-    const chips = listKey ? form[listKey] : [];
+    const chips: readonly string[] = listKey ? form[listKey] : [];
     return (
       <>
         <Text style={styles.fieldLabel}>
@@ -373,8 +419,10 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
                 onSelect: (option) => choose(fieldKey, option),
               })
             }
+            disabled={disabled}
             activeOpacity={0.75}
             accessibilityRole="button"
+            accessibilityState={{ disabled }}
             accessibilityLabel={label}
           >
             <Text style={value ? styles.dropdownValue : styles.dropdownPlaceholder} numberOfLines={1}>
@@ -417,7 +465,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
                 style={styles.removableTag}
                 onPress={() => removeFromList(listKey, chip)}
               >
-                <Text style={styles.removableTagText}>{chip}</Text>
+                <Text style={styles.removableTagText}>{optionLabel(chip)}</Text>
                 <Text style={styles.removableTagClose}>✕</Text>
               </TouchableOpacity>
             ))}
@@ -427,7 +475,8 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
     );
   };
 
-  const categoryShown = form.category !== undefined ? t(CATEGORY_LABEL[form.category]) : (crop?.categoryName ?? '');
+  const chosenCategory = categoryChoice(form.categoryId);
+  const categoryShown = chosenCategory ? categoryLabel(chosenCategory) : '';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -473,11 +522,34 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
               fieldKey: 'category',
               label: t('produce.addCrop.cropCategory'),
               required: true,
-              placeholder: t('produce.addCrop.categoryPlaceholder'),
+              placeholder:
+                categoryStatus === 'loading' ? t('produce.addCrop.categoryLoading') : t('produce.addCrop.categoryPlaceholder'),
               value: categoryShown,
-              optionLabel: (o) => t(CATEGORY_LABEL[o as FormCategory]),
+              optionLabel: (id) => {
+                const c = categoryChoice(id);
+                return c ? categoryLabel(c) : id;
+              },
+              // A category must be a real catalog id, so a typed one has no meaning.
               allowAdd: false,
+              disabled: categoryStatus !== 'ready',
             })}
+            {/* The list failed: the standard error line + Retry; only a Save that needs a category is blocked. */}
+            {categoryStatus === 'error' ? (
+              <View style={styles.categoryErrorRow}>
+                <Text testID="addCrop.category.error" style={[styles.helperText, styles.categoryErrorText]}>
+                  {t('produce.addCrop.categoryLoadFailed')}
+                </Text>
+                <TouchableOpacity
+                  testID="addCrop.category.retry"
+                  style={styles.uploadInnerBtn}
+                  onPress={() => void categories.refetch()}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                >
+                  <Text style={styles.categoryRetryText}>{t('produce.addCrop.categoryRetry')}</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
 
             <Text style={styles.fieldLabel}>{t('produce.addCrop.localName')}</Text>
             <TextInput
@@ -589,7 +661,10 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
               fieldKey: 'grade',
               label: t('produce.addCrop.grades'),
               placeholder: t('produce.addCrop.gradesPlaceholder'),
-              value: lastPicked.grade ?? '',
+              value: lastPicked.grade ? gradeLabel(lastPicked.grade) : '',
+              optionLabel: gradeLabel,
+              // The grades are the fixed GRADE_1..GRADE_3 set the server accepts, so a typed one has no meaning.
+              allowAdd: false,
             })}
           </View>
 
@@ -707,21 +782,6 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
             </View>
           </View>
 
-          <View style={styles.formCard}>
-            <Text style={styles.fieldLabel}>{t('produce.addCrop.notes')}</Text>
-            <TextInput
-              testID="addCrop.input.notes"
-              style={styles.textArea}
-              value={form.notes}
-              onChangeText={(v) => set('notes', v)}
-              multiline
-              numberOfLines={3}
-              placeholder={t('produce.addCrop.notesPlaceholder')}
-              placeholderTextColor={adminColors.placeholder}
-              maxLength={NOTES_MAX}
-            />
-          </View>
-
           <View style={styles.btnRow}>
             <TouchableOpacity
               testID="addCrop.save"
@@ -795,10 +855,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
                 testID="addCrop.addConfirm"
                 style={[styles.primarySolidBtn, styles.flexOne]}
                 onPress={() => {
-                  // Grades are stored joined with ", ", so a comma inside one would split it on the way back.
-                  const cleaned = (addPrompt?.key === 'grade' ? newOptionText.replace(/,/g, ' ') : newOptionText)
-                    .replace(/\s+/g, ' ')
-                    .trim();
+                  const cleaned = newOptionText.replace(/\s+/g, ' ').trim();
                   if (!cleaned) return;
                   addPrompt?.onApply(cleaned);
                   setAddPrompt(null);
@@ -1023,6 +1080,29 @@ const styles = StyleSheet.create({
   // A hint that sits between a section title and its card needs the title-to-card gap below it.
   helperTextBeforeCard: {
     marginBottom: adminSpacing.sm,
+  },
+  // The crop image field's error line + Retry pattern (CropImageField), under the category picker. The row owns the
+  // sm gap, so the message and its button share one centre line.
+  categoryErrorRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: adminSpacing.sm,
+    marginTop: adminSpacing.sm,
+  },
+  // The helper line's type, in the admin danger colour (as the crop image error).
+  categoryErrorText: {
+    flex: 1,
+    marginTop: 0,
+    color: adminColors.danger.text,
+  },
+  // The uploadInnerBtnText look, with the body line height so the 12px text never sits in caption's 14px line.
+  categoryRetryText: {
+    ...adminType.caption,
+    fontSize: 12,
+    lineHeight: adminType.body.lineHeight,
+    fontWeight: '700',
+    color: adminColors.brandDeep,
   },
   dashedUploadBox: {
     borderWidth: 1.5,

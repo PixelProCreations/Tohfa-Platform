@@ -23,7 +23,7 @@ export const categoriesStyles = StyleSheet.create({
   segmentBtnActive: { backgroundColor: adminColors.brand },
   segmentBtnText: { ...adminType.rowTitle, color: adminColors.ink },
   segmentBtnTextActive: { color: adminColors.onBrand },
-  cardSubtitle3: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
+  cardSubtitle3: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
   cardActionBtn: { marginTop: adminSpacing.smMd, alignSelf: 'flex-start' },
   detailCard: {
     backgroundColor: adminColors.card,
@@ -38,7 +38,7 @@ export const categoriesStyles = StyleSheet.create({
   specKey: { ...adminType.body, color: adminColors.muted },
   specValBold: { ...adminType.rowTitle, color: adminColors.ink, flexShrink: 1, textAlign: 'right', marginLeft: adminSpacing.md },
   dottedDivider: { height: 1, borderWidth: 1, borderColor: adminColors.border, borderStyle: 'dashed', marginVertical: adminSpacing.xs / 2 },
-  sheetFootnote: { ...adminType.rowMeta, color: adminColors.muted, marginVertical: adminSpacing.md },
+  sheetFootnote: { ...adminType.readableMeta, color: adminColors.muted, marginVertical: adminSpacing.md },
   sheetCloseBtn: {
     borderWidth: 1,
     borderColor: adminColors.border,

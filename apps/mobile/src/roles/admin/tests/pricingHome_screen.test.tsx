@@ -10,6 +10,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
+import type * as ListingsHooksModule from '../api/listingsHooks';
 import { PRICING_HOME_KPIS_UNAVAILABLE, type RetailPriceRowView } from '../api/pricingTypes';
 
 vi.mock('react-native', () => ({
@@ -36,7 +37,16 @@ vi.mock('react-native-svg', () => ({
   Rect: 'Rect',
 }));
 
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  Icon: 'Icon',
+  buildThemeForRole: () => ({ colors: { primary: '#E8562A' } }),
+  ThemeProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  EmptyState: ({ title, message }: { title?: string; message?: string }) =>
+    React.createElement('View', null, title ?? '', message ?? ''),
+  SkeletonScreen: ({ label }: { label?: string }) => React.createElement('View', null, label ?? 'Loading'),
+}));
 
 const hooks = vi.hoisted(() => ({
   useFairPriceList: vi.fn(),
@@ -46,6 +56,13 @@ const hooks = vi.hoisted(() => ({
   usePricingHomeKpis: vi.fn(),
 }));
 vi.mock('../api/pricingHooks', () => hooks);
+// The Super Admin "Pending Listing Reviews" card reads the listing queue
+// (covered by ./pricingHome_pendingListings.test.tsx); stubbed here so this
+// file needs no QueryClient.
+vi.mock('../api/listingsHooks', async (importOriginal) => ({
+  ...(await importOriginal<typeof ListingsHooksModule>()),
+  usePendingListingCount: () => null,
+}));
 
 import { MarketPricingHomeScreen } from '../screens/dashboard/MarketPricingHomeScreen';
 import { toFairPriceRow, toRetailPriceRow, todayInIndia } from '../api/pricingMappers';

@@ -8,12 +8,14 @@
  * Mounted only while open (the caller decides), so the closed sheet adds no
  * text to the screen.
  */
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { Modal, Pressable, Text, TouchableOpacity, View } from 'react-native';
 import { PRICING_GRADES } from '../../../api/pricing';
+import { useCatalogCategories } from '../../../api/produceHooks';
 import { t } from '../../../i18n';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { adminColors } from '../../../theme';
+import { offeredCategories } from '../../produce/cropFormLogic';
 import { ChevronDownIcon } from './PricingIcons';
 import { ALL_GRADES, gradeChoiceLabel, INITIAL_RETAIL_FILTERS, type GradeChoice, type RetailFilterValues } from './retailPricingLogic';
 import { frameStyles as styles } from './pricingFrameStyles';
@@ -29,7 +31,16 @@ export interface RetailFilterSheetProps {
 
 export function RetailFilterSheet({ values, onApply, onClose }: RetailFilterSheetProps) {
   const [draftGrade, setDraftGrade] = useState<GradeChoice>(values.grade);
+  const [draftCategoryId, setDraftCategoryId] = useState<string | undefined>(values.categoryId);
   const [gradeOpen, setGradeOpen] = useState(false);
+  const [categoryOpen, setCategoryOpen] = useState(false);
+  const categoriesQuery = useCatalogCategories({ enabled: true });
+  const categoryChoices = useMemo(
+    () => offeredCategories(categoriesQuery.data?.items),
+    [categoriesQuery.data?.items],
+  );
+  const selectedCategoryLabel =
+    categoryChoices.find((c) => c.id === draftCategoryId)?.name ?? t('pricingRetail.filter.all');
 
   return (
     <Modal visible transparent animationType="slide" onRequestClose={onClose}>
@@ -70,27 +81,78 @@ export function RetailFilterSheet({ values, onApply, onClose }: RetailFilterShee
             </View>
           ) : null}
 
-          {/* No category or review status on a retail price: the design's dropdowns, disabled. */}
-          {(['category', 'status'] as const).map((field) => (
-            <React.Fragment key={field}>
-              <Text style={styles.filterFieldLabel}>{t(`pricingRetail.filter.${field}`)}</Text>
+          {/* Live Category dropdown from /catalog/categories (BR-280). */}
+          <Text style={styles.filterFieldLabel}>{t('pricingRetail.filter.category')}</Text>
+          <TouchableOpacity
+            style={styles.dropdownBox}
+            onPress={() => {
+              setCategoryOpen(!categoryOpen);
+              setGradeOpen(false);
+            }}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+            testID="pricingRetail.filter.categoryBox"
+          >
+            <Text style={styles.dropdownSelectedText}>{selectedCategoryLabel}</Text>
+            <ChevronDownIcon size={18} color={adminColors.ink} />
+          </TouchableOpacity>
+          {categoryOpen ? (
+            <View style={styles.dropdownMenu}>
               <TouchableOpacity
-                style={[styles.dropdownBox, retailStyles.disabled]}
-                disabled
-                accessibilityRole="button"
-                accessibilityState={{ disabled: true }}
-                testID={`pricingRetail.filter.${field}Box`}
+                style={[styles.dropdownOption, !draftCategoryId && styles.dropdownOptionSelected]}
+                onPress={() => {
+                  setDraftCategoryId(undefined);
+                  setCategoryOpen(false);
+                }}
+                activeOpacity={0.7}
+                testID="pricingRetail.filter.category.ALL"
               >
-                <Text style={styles.dropdownSelectedText}>{ADMIN_NO_VALUE}</Text>
-                <ChevronDownIcon size={18} color={adminColors.ink} />
+                <Text style={[styles.dropdownOptionText, !draftCategoryId && styles.dropdownOptionTextSelected]}>
+                  {t('pricingRetail.filter.all')}
+                </Text>
               </TouchableOpacity>
-            </React.Fragment>
-          ))}
+              {categoryChoices.map((cat) => {
+                const selected = draftCategoryId === cat.id;
+                return (
+                  <TouchableOpacity
+                    key={cat.id}
+                    style={[styles.dropdownOption, selected && styles.dropdownOptionSelected]}
+                    onPress={() => {
+                      setDraftCategoryId(cat.id);
+                      setCategoryOpen(false);
+                    }}
+                    activeOpacity={0.7}
+                    testID={`pricingRetail.filter.category.${cat.id}`}
+                  >
+                    <Text style={[styles.dropdownOptionText, selected && styles.dropdownOptionTextSelected]}>{cat.name}</Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          ) : null}
+
+          {/* No review status on a retail price: the design's Status dropdown, disabled. */}
+          <Text style={styles.filterFieldLabel}>{t('pricingRetail.filter.status')}</Text>
+          <TouchableOpacity
+            style={[styles.dropdownBox, retailStyles.disabled]}
+            disabled
+            accessibilityRole="button"
+            accessibilityState={{ disabled: true }}
+            testID="pricingRetail.filter.statusBox"
+          >
+            <Text style={styles.dropdownSelectedText}>{ADMIN_NO_VALUE}</Text>
+            <ChevronDownIcon size={18} color={adminColors.ink} />
+          </TouchableOpacity>
 
           <View style={styles.sheetActionsRow}>
             <TouchableOpacity
               style={styles.pillBtn}
-              onPress={() => onApply({ grade: draftGrade })}
+              onPress={() =>
+                onApply({
+                  grade: draftGrade,
+                  ...(draftCategoryId ? { categoryId: draftCategoryId } : {}),
+                })
+              }
               activeOpacity={0.8}
               testID="pricingRetail.filter.apply"
             >

@@ -15,7 +15,7 @@ export const retailStyles = StyleSheet.create({
   badgeNoValueText: { color: adminColors.muted },
   badgeRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xs },
   /** The design's action note line under the prices. */
-  actionNote: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
+  actionNote: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xs / 2 },
   /** The design's red-bordered "Action required" card, used here for a price above its ceiling. */
   dangerCard: {
     backgroundColor: adminColors.card,
@@ -80,8 +80,8 @@ export const retailStyles = StyleSheet.create({
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.smMd,
   },
-  drawerTextInput: { ...adminType.rowTitle, color: adminColors.ink, paddingVertical: 0 },
-  hintText: { ...adminType.rowMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
+  drawerTextInput: { ...adminType.readableBody, color: adminColors.ink, paddingVertical: 0 },
+  hintText: { ...adminType.readableMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
   saveBtnDisabled: {
     marginTop: adminSpacing.md,
     backgroundColor: adminColors.dashboard.track,
@@ -90,5 +90,5 @@ export const retailStyles = StyleSheet.create({
     alignItems: 'center',
   },
   saveBtnDisabledText: { ...adminType.rowTitle, color: adminColors.muted },
-  saveNote: { ...adminType.rowMeta, color: adminColors.muted, marginTop: adminSpacing.xsSm },
+  saveNote: { ...adminType.readableMeta, color: adminColors.muted, marginTop: adminSpacing.xsSm },
 });

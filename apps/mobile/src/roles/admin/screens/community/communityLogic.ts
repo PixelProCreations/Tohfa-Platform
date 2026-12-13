@@ -796,6 +796,18 @@ export interface ArticleFormInput {
    * alone); an array, even an empty one, is the complete set to store.
    */
   cropIds?: readonly string[] | undefined;
+  /** BR-269. Undefined = send nothing (unchanged); null = clear the cover (update only); an id = set it. */
+  coverImageUploadId?: string | null | undefined;
+  /** BR-269. Undefined = send nothing (unchanged); an array, even [], is the complete ordered set. */
+  imageUploadIds?: readonly string[] | undefined;
+}
+
+/** The BR-269 photo fragment of an article body: each field absent unless the form chose to send it. */
+function articlePhotoFields(input: ArticleFormInput): { coverImageUploadId?: string | null; imageUploadIds?: string[] } {
+  return {
+    ...(input.coverImageUploadId === undefined ? {} : { coverImageUploadId: input.coverImageUploadId }),
+    ...(input.imageUploadIds === undefined ? {} : { imageUploadIds: [...input.imageUploadIds] }),
+  };
 }
 
 /** The `cropIds` fragment of a request body: absent unless the form chose to send it. */
@@ -831,6 +843,7 @@ export function buildArticleBody(input: ArticleFormInput): BuiltBody<CreateLearn
       tag: category.slice(0, 80),
       isPublished: true,
       ...cropIdsField(input.cropIds),
+      ...articlePhotoFields(input),
     },
   };
 }

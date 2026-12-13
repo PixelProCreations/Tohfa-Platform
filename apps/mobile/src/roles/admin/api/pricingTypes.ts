@@ -36,6 +36,13 @@ export interface CeilingComparison {
   difference: Money;
 }
 
+/** Category metadata joined from `crop_master -> categories` (BR-280). */
+export interface PricingCategoryRef {
+  id: string;
+  slug: string | null;
+  name: string;
+}
+
 /** One card of the fair price ceiling list, and its details sheet. */
 export interface FairPriceRowView {
   id: string;
@@ -54,8 +61,12 @@ export interface FairPriceRowView {
   setById: string | null;
   /** Free-text notes; the closest the API has to the design's "reason". */
   notes: string | null;
-  /** Not in the API: no category on a ceiling. */
-  category: null;
+  /** Crop category joined by the server (BR-280); null if absent. */
+  category: PricingCategoryRef | null;
+  /** Optional crop thumbnail URL (D15). */
+  imageUrl?: string | null | undefined;
+  /** Optional crop icon key (D15). */
+  iconKey?: string | null | undefined;
   /** Not in the API: setBy is a uuid only. */
   setByName: null;
   /** Not in the API: no updated/created timestamp on a ceiling. */
@@ -111,8 +122,8 @@ export interface RetailPriceRowView {
   effectiveTo: string | null;
   /** Retail vs ceiling in paise; null when either is unknown. */
   ceilingComparison: CeilingComparison | null;
-  /** Not in the API: no category on a retail price. */
-  category: null;
+  /** Crop category joined by the server (BR-280); null if absent. */
+  category: PricingCategoryRef | null;
   /**
    * Not in the API: the design's "Action required" / "Review needed" / "No
    * retail price" / "Compliant" statuses have no source or rule.
@@ -177,18 +188,6 @@ export interface FairPriceFormValues {
 }
 
 /**
- * One row of the Bulk Price Update list: a live ceiling, whether it is
- * selected, and what the percentage would make it (integer paise, display
- * only — the server stores what is sent and enforces BR-08).
- */
-export interface BulkCeilingDraftRow {
-  row: FairPriceRowView;
-  selected: boolean;
-  /** The ceiling the batch would send for this row; null when the row has no readable ceiling. */
-  proposedCeiling: Money | null;
-}
-
-/**
  * The Market & Pricing home KPIs (Tohfa and Farmer Admin layouts).
  *
  * There is still no dashboard endpoint. What a `number | null` field holds is
@@ -228,7 +227,11 @@ export interface PricingHomeKpisView {
   recentChanges7d: number | null;
   /** Ceiling windows in force today (GET /fair-prices). */
   activeFairPrices: number | null;
-  /** Not in the API: no category model (owner decision D6), as categoriesAndGrades. */
+  /**
+   * Not derived from the pricing lists. The Farmer Admin card "Product
+   * Categories" no longer reads this: it counts GET /catalog/categories itself
+   * (home/HomeSections ProductCategoriesCard), the list its target screen shows.
+   */
   productCategories: null;
   /**
    * Not in the API: an all-crop change feed would need GET

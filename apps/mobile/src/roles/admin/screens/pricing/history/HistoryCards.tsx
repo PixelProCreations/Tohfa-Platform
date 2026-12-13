@@ -45,6 +45,11 @@ export function HistoryCard({ row, onPress }: { row: CeilingHistoryRowView; onPr
       </View>
       <Text style={styles.cardSubtitle1}>{changeLine(row)}</Text>
       <Text style={styles.cardSubtitle2}>{t('pricingCeiling.history.changedByLine', { name: noValue() })}</Text>
+      {row.notes !== null && row.notes.trim() !== '' ? (
+        <Text style={styles.cardSubtitle2} testID={`pricingHistory.card.${row.id}.notes`}>
+          {`${t('pricingCeiling.details.notes')}: ${row.notes}`}
+        </Text>
+      ) : null}
     </TouchableOpacity>
   );
 }

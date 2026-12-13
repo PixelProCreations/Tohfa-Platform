@@ -32,12 +32,13 @@ import { AdminCalendarPickerModal } from '../../components/AdminCalendarPickerMo
 import type { Can } from '../../permissions/can';
 import { useProduceRecordList } from '../../api/produceHooks';
 import type { ProduceRecordStatus, ProduceRecordSummaryDto } from '../../api/w5ProduceRecords';
-import { useAdminFarmerAnimals, useAdminFarmerAssets, type AnimalDto, type FarmAssetDto } from '../../api/w5FarmRecords';
+import { useAdminFarmerAnimals, type AnimalDto } from '../../api/w5FarmRecords';
 import { formatAdminDay } from '../../utils/datetime';
 import { t } from '../../i18n';
 import { AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 
-export type FarmRecordSubTab = 'Diary' | 'Plant & Crops' | 'Livestock' | 'Assets';
+// No Assets sub-tab: owner decision 2026-12-11 removed a farmer's assets from the admin Farm Records view.
+export type FarmRecordSubTab = 'Diary' | 'Plant & Crops' | 'Livestock';
 
 export const CROP_GROWTH_STAGES = [
   'Seeding',
@@ -95,23 +96,6 @@ interface DiaryListItem {
   date: string;
   plot: string;
   timeSpent: string;
-}
-
-interface AssetRecordItem {
-  id: string;
-  name: string;
-  code: string;
-  category: string;
-  plot: string;
-  purchasedDate: string;
-  lastService: string;
-  serviceInterval: string;
-  nextServiceDue: string;
-  source?: string | undefined;
-  serviceOverdue?: boolean | undefined;
-  /** No lifecycle (active / retired) is sent for an asset. */
-  status: string;
-  notes: string;
 }
 
 const ANIMAL_END_OUTCOMES = ['Sold', 'Transferred', 'Culled', 'Deceased'] as const;
@@ -177,25 +161,6 @@ function toLivestockItem(a: AnimalDto): LivestockRecordItem {
   };
 }
 
-/** A farm asset (openapi FarmAsset) as a card. The asset has no code and no lifecycle status. */
-function toAssetItem(a: FarmAssetDto): AssetRecordItem {
-  return {
-    id: a.id,
-    name: a.name,
-    code: ADMIN_NO_VALUE,
-    category: t(`wiringFarmers.records.assetCategory.${a.category}`),
-    plot: ADMIN_NO_VALUE,
-    purchasedDate: dayOrDash(a.purchasedOn),
-    lastService: dayOrDash(a.lastServicedOn),
-    serviceInterval:
-      a.serviceIntervalDays === null ? ADMIN_NO_VALUE : t('wiringFarmers.records.days', { count: a.serviceIntervalDays }),
-    nextServiceDue: dayOrDash(a.nextServiceDueOn),
-    serviceOverdue: a.status === 'OVERDUE',
-    status: ADMIN_NO_VALUE,
-    notes: a.notes ?? ADMIN_NO_VALUE,
-  };
-}
-
 export interface FarmRecordsSectionProps {
   /** The farmer's UUID; without it nothing is fetched and every tab says "not loaded". */
   farmerId?: string | undefined;
@@ -209,13 +174,13 @@ export interface FarmRecordsSectionProps {
  * A farmer's farm records, read-only from the API:
  *   - Plant & Crops: GET /admin/produce/records?farmerId= (produce.calendar.view_consolidated)
  *   - Livestock:     GET /admin/farmers/{id}/livestock/animals (admin.livestock.view_all)
- *   - Assets:        GET /admin/farmers/{id}/farm-assets (admin.assets.view_all)
  *   - Diary:         no admin endpoint exists, so the tab says "not loaded", never "none".
  * No admin write exists for any of them. The stage / harvest / production /
- * end-of-life / service / retire sheets open exactly as the design draws them;
+ * end-of-life sheets open exactly as the design draws them;
  * only each one's final confirm is disabled (R3), with a "saving isn't available
  * yet" note, and nothing reports a save. The Add / Edit record forms were removed
- * (owner decision 2026-12-08).
+ * (owner decision 2026-12-08). A farmer's assets are not shown here at all
+ * (owner decision 2026-12-11).
  */
 export function FarmRecordsSection({
   farmerId,
@@ -230,14 +195,11 @@ export function FarmRecordsSection({
 
   const canCrops = can?.('produce.calendar.view_consolidated') ?? false;
   const canLivestock = can?.('admin.livestock.view_all') ?? false;
-  const canAssets = can?.('admin.assets.view_all') ?? false;
   const cropQuery = useProduceRecordList({ farmerId }, { enabled: farmerId !== undefined && canCrops });
   const animalQuery = useAdminFarmerAnimals(farmerId, { enabled: canLivestock });
-  const assetQuery = useAdminFarmerAssets(farmerId, { enabled: canAssets });
 
   const crops = useMemo(() => cropQuery.items.map(toCropItem), [cropQuery.items]);
   const livestockList = useMemo(() => (animalQuery.animals ?? []).map(toLivestockItem), [animalQuery.animals]);
-  const assetsList = useMemo(() => assetQuery.items.map(toAssetItem), [assetQuery.items]);
   // No admin diary endpoint exists.
   const diaryList: DiaryListItem[] = [];
 
@@ -280,21 +242,15 @@ export function FarmRecordsSection({
   const [endDateInput, setEndDateInput] = useState('');
   const [endReasonInput, setEndReasonInput] = useState('');
 
-  // Assets state & modals
-  const [serviceModalAsset, setServiceModalAsset] = useState<AssetRecordItem | null>(null);
-  const [serviceDateInput, setServiceDateInput] = useState('');
-  const [serviceNoteInput, setServiceNoteInput] = useState('');
-  const [retireModalAsset, setRetireModalAsset] = useState<AssetRecordItem | null>(null);
-  const [retireReasonInput, setRetireReasonInput] = useState('');
   const [calendarTarget, setCalendarTarget] = useState<
-    'harvest' | 'prod' | 'end' | 'service' | null
+    'harvest' | 'prod' | 'end' | null
   >(null);
 
-  const subTabs: FarmRecordSubTab[] = ['Diary', 'Plant & Crops', 'Livestock', 'Assets'];
+  const subTabs: FarmRecordSubTab[] = ['Diary', 'Plant & Crops', 'Livestock'];
 
   return (
     <View style={styles.container}>
-      {/* 4 Secondary Sub-Tabs (Increased Size & Pill Styling) */}
+      {/* 3 Secondary Sub-Tabs (Increased Size & Pill Styling) */}
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -618,102 +574,6 @@ export function FarmRecordsSection({
                     activeOpacity={0.7}
                   >
                     <Text style={styles.dangerOutlineBtnText}>End record</Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
-            );
-          })))}
-        </View>
-      )}
-
-      {/* ═══════════════════════════════════════════════════
-          4. ASSETS TAB (Image 4)
-      ═════════════════════════════════════════════════════ */}
-      {activeSubTab === 'Assets' && (
-        <View style={styles.tabContent}>
-          {/* Paged and with no server total: a count is shown only once every page is loaded. */}
-          <Text style={styles.resultsCount}>
-            {assetQuery.firstPage === undefined || assetQuery.hasMore
-              ? ADMIN_NO_VALUE
-              : t('wiringFarmers.records.assetCount', { count: assetsList.length })}
-          </Text>
-
-          {tabState(assetQuery, canAssets) ?? (assetsList.length === 0 ? (
-            <View style={styles.emptyWrap}>
-              <Text style={styles.emptyTitle}>No farm assets</Text>
-              <Text style={styles.emptySubtitle}>Equipment and machinery records will appear here.</Text>
-            </View>
-          ) : (
-            assetsList.map((asset) => {
-            const isRetired = false;
-            return (
-              <View key={asset.id} style={styles.recordCard}>
-                <View style={styles.cardHeaderRow}>
-                  <Text style={styles.cardHeaderTitle}>{asset.name}</Text>
-                  <View style={{ flexDirection: 'row', gap: 4 }}>
-                    <View style={isRetired ? styles.farmersOwnBadge : styles.greenBadge}>
-                      <Text style={isRetired ? styles.farmersOwnBadgeText : styles.greenBadgeText}>
-                        {asset.status}
-                      </Text>
-                    </View>
-                    {!isRetired && asset.serviceOverdue ? (
-                      <View style={styles.redBadge}>
-                        <Text style={styles.redBadgeText}>Service overdue</Text>
-                      </View>
-                    ) : null}
-                  </View>
-                </View>
-                <Text style={styles.cropPlotCode}>
-                  {asset.code} · {asset.category}
-                </Text>
-
-                <View style={styles.infoTwoColGrid}>
-                  <View style={styles.infoGridCol}>
-                    <Text style={styles.infoLabel}>Purchased</Text>
-                    <Text style={styles.infoValue}>{asset.purchasedDate}</Text>
-
-                    <Text style={styles.infoLabel}>Service every</Text>
-                    <Text style={styles.infoValue}>{asset.serviceInterval}</Text>
-
-                    {asset.source ? (
-                      <>
-                        <Text style={styles.infoLabel}>Source</Text>
-                        <Text style={styles.infoValue}>{asset.source}</Text>
-                      </>
-                    ) : null}
-                  </View>
-                  <View style={styles.infoGridCol}>
-                    <Text style={styles.infoLabel}>Last service</Text>
-                    <Text style={styles.infoValue}>{asset.lastService}</Text>
-
-                    <Text style={styles.infoLabel}>Next service due</Text>
-                    <Text style={styles.infoValue}>{asset.nextServiceDue}</Text>
-                  </View>
-                </View>
-
-                <View style={styles.threeBtnsRow}>
-                  <TouchableOpacity
-                    testID="farmrec.asset.recordService"
-                    style={styles.outlineActionBtnFlex}
-                    onPress={() => {
-                      setServiceDateInput('');
-                      setServiceNoteInput('');
-                      setServiceModalAsset(asset);
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.outlineActionBtnText}>Record service</Text>
-                  </TouchableOpacity>
-                  <TouchableOpacity
-                    testID="farmrec.asset.retire"
-                    style={styles.dangerOutlineBtnFlex}
-                    onPress={() => {
-                      setRetireReasonInput('');
-                      setRetireModalAsset(asset);
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.dangerOutlineBtnText}>Retire</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -1215,166 +1075,6 @@ export function FarmRecordsSection({
         </View>
       </Modal>
 
-      {/* ─── MODAL 5: RECORD SERVICE (ASSETS - Admin Theme) ─── */}
-      <Modal
-        visible={serviceModalAsset !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setServiceModalAsset(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <Pressable style={styles.modalBackdropTouch} onPress={() => setServiceModalAsset(null)} />
-          <View style={styles.sheetCard}>
-            <View style={styles.sheetHeaderRow}>
-              <Text style={styles.sheetTitle}>Record service</Text>
-              <TouchableOpacity
-                style={styles.sheetCloseBtn}
-                onPress={() => setServiceModalAsset(null)}
-                activeOpacity={0.7}
-              >
-                <CloseIcon size={16} color={adminColors.ink} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.contextBanner}>
-              <UserPlusIcon size={15} color={adminColors.onBrand} />
-              <Text style={styles.contextBannerText}>
-                Adding for {farmerName} ({farmerCode})
-              </Text>
-            </View>
-
-            <View style={styles.summaryPairCard}>
-              <View style={styles.summaryPairCol}>
-                <Text style={styles.summaryPairLabel}>Asset</Text>
-                <Text style={styles.summaryPairValue}>{serviceModalAsset?.name ?? ''}</Text>
-              </View>
-            </View>
-
-            <Text style={styles.sheetFieldLabel}>Service date (required)</Text>
-            <View style={[styles.sheetDropdownBox, styles.sheetDropdownBoxActive]}>
-              <TextInput
-                style={styles.sheetTextInputFlex}
-                value={serviceDateInput}
-                onChangeText={setServiceDateInput}
-                placeholder="dd-mm-yyyy"
-                placeholderTextColor={adminColors.placeholder}
-              />
-              <TouchableOpacity
-                onPress={() => setCalendarTarget('service')}
-                hitSlop={8}
-                accessibilityRole="button"
-                accessibilityLabel="Pick service date"
-              >
-                <CalendarIcon size={18} color={adminColors.muted} />
-              </TouchableOpacity>
-            </View>
-
-            <Text style={[styles.sheetFieldLabel, { marginTop: adminSpacing.sm }]}>Note</Text>
-            <TextInput
-              style={styles.sheetTextArea}
-              value={serviceNoteInput}
-              onChangeText={setServiceNoteInput}
-              multiline
-              numberOfLines={3}
-              placeholder="Optional service notes..."
-              placeholderTextColor={adminColors.placeholder}
-            />
-
-            <View style={[styles.sheetActionRow, { marginTop: adminSpacing.lg }]}>
-              <TouchableOpacity
-                style={styles.sheetCancelBtn}
-                onPress={() => setServiceModalAsset(null)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.sheetCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="farmrec.service.confirm"
-                style={[styles.sheetPrimaryBtn, styles.actionUnavailable]}
-                disabled
-                accessibilityRole="button"
-                accessibilityState={{ disabled: true }}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.sheetPrimaryBtnText}>Record</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.unavailableNote}>{t('wiringFarmers.records.saveUnavailable')}</Text>
-          </View>
-        </View>
-      </Modal>
-
-      {/* ─── MODAL 6: RETIRE ASSET (ASSETS - Admin Theme) ─── */}
-      <Modal
-        visible={retireModalAsset !== null}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setRetireModalAsset(null)}
-      >
-        <View style={styles.modalBackdrop}>
-          <Pressable style={styles.modalBackdropTouch} onPress={() => setRetireModalAsset(null)} />
-          <View style={styles.sheetCard}>
-            <View style={styles.sheetHeaderRow}>
-              <Text style={styles.sheetTitle}>
-                Retire {retireModalAsset?.name ?? 'Asset'}?
-              </Text>
-              <TouchableOpacity
-                style={styles.sheetCloseBtn}
-                onPress={() => setRetireModalAsset(null)}
-                activeOpacity={0.7}
-              >
-                <CloseIcon size={16} color={adminColors.ink} />
-              </TouchableOpacity>
-            </View>
-
-            <View style={styles.contextBanner}>
-              <PencilMiniIcon size={14} color={adminColors.onBrand} />
-              <Text style={styles.contextBannerText}>
-                Editing for {farmerName} ({farmerCode})
-              </Text>
-            </View>
-
-            <Text style={styles.sheetFieldLabel}>Reason (required)</Text>
-            <TextInput
-              style={styles.sheetTextArea}
-              value={retireReasonInput}
-              onChangeText={setRetireReasonInput}
-              multiline
-              numberOfLines={3}
-              placeholder="Enter reason for retiring this asset..."
-              placeholderTextColor={adminColors.placeholder}
-            />
-
-            <View style={styles.sheetHintBanner}>
-              <Text style={styles.sheetHintText}>
-                The asset is kept in the history but can no longer be edited or serviced.
-              </Text>
-            </View>
-
-            <View style={styles.sheetActionRow}>
-              <TouchableOpacity
-                style={styles.sheetCancelBtn}
-                onPress={() => setRetireModalAsset(null)}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.sheetCancelBtnText}>Cancel</Text>
-              </TouchableOpacity>
-              <TouchableOpacity
-                testID="farmrec.retire.confirm"
-                style={[styles.sheetDangerOutlineBtn, styles.actionUnavailable]}
-                disabled
-                accessibilityRole="button"
-                accessibilityState={{ disabled: true }}
-                activeOpacity={0.8}
-              >
-                <Text style={styles.sheetDangerOutlineBtnText}>Retire</Text>
-              </TouchableOpacity>
-            </View>
-            <Text style={styles.unavailableNote}>{t('wiringFarmers.records.saveUnavailable')}</Text>
-          </View>
-        </View>
-      </Modal>
-
       <AdminCalendarPickerModal
         visible={calendarTarget !== null}
         value={
@@ -1382,15 +1082,12 @@ export function FarmRecordsSection({
             ? harvestDateInput
             : calendarTarget === 'prod'
             ? prodDateInput
-            : calendarTarget === 'end'
-            ? endDateInput
-            : serviceDateInput
+            : endDateInput
         }
         onSelect={(d) => {
           if (calendarTarget === 'harvest') setHarvestDateInput(d);
           else if (calendarTarget === 'prod') setProdDateInput(d);
           else if (calendarTarget === 'end') setEndDateInput(d);
-          else if (calendarTarget === 'service') setServiceDateInput(d);
         }}
         onClose={() => setCalendarTarget(null)}
       />
@@ -1512,20 +1209,6 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontWeight: '700',
     color: adminColors.brandDeep,
-  },
-  farmersOwnBadge: {
-    backgroundColor: adminColors.canvas,
-    borderRadius: adminRadius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 2,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-  },
-  farmersOwnBadgeText: {
-    ...adminType.caption,
-    fontSize: 10,
-    fontWeight: '600',
-    color: adminColors.muted,
   },
   blueBadge: {
     backgroundColor: adminColors.info.bg,

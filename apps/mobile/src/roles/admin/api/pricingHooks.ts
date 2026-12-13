@@ -14,6 +14,7 @@
  * reply moves the price once.
  */
 import { useEffect, useMemo, useRef } from 'react';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import {
   bulkUpsertFairPrices,
   createFairPrice,
@@ -21,7 +22,11 @@ import {
   getFairPriceHistory,
   listFairPrices,
   listRetailPrices,
+  previewBulkFairPrices,
   type BulkFairPriceResult,
+  type BulkFairPriceUpsertPayload,
+  type BulkPreviewRequest,
+  type BulkPreviewResponseDto,
   type CreateRetailPriceBody,
   type FairPriceCreateBody,
   type FairPriceDto,
@@ -50,6 +55,7 @@ function keepDto(dto: FairPriceDto): FairPriceDto {
 
 export interface FairPriceListFilters {
   cropId?: string | undefined;
+  categoryId?: string | undefined;
   grade?: PricingGrade | undefined;
   /** YYYY-MM-DD; the server defaults to today. */
   effectiveOn?: string | undefined;
@@ -105,6 +111,7 @@ export function useFairPriceHistory(
 
 export interface RetailPriceListFilters {
   cropId?: string | undefined;
+  categoryId?: string | undefined;
   grade?: PricingGrade | undefined;
 }
 
@@ -304,11 +311,33 @@ export function useCreateFairPrice(options: PricingHookOptions = {}): LiveFairPr
   );
 }
 
+/** Preview bulk fair price updates (POST /fair-prices/bulk/preview, BR-281). */
+export function useBulkFairPricePreview(
+  warehouseId: string | undefined,
+  request: BulkPreviewRequest | null,
+  options: PricingHookOptions = {},
+) {
+  const enabled = (options.enabled ?? true) && request !== null;
+  return useQuery<BulkPreviewResponseDto>({
+    queryKey: pricingKeys.bulkPreview(warehouseId, request),
+    queryFn: ({ signal }) => previewBulkFairPrices(request!, signal),
+    enabled,
+    placeholderData: keepPreviousData,
+  });
+}
+
 export interface LiveBulkFairPriceWrite {
-  run: (items: readonly FairPriceCreateBody[], onDone?: (result: BulkFairPriceResult) => void) => void;
+  run: (
+    payload: readonly FairPriceCreateBody[] | BulkFairPriceUpsertPayload,
+    onDone?: (result: BulkFairPriceResult) => void,
+  ) => void;
+  mutateAsync: (
+    payload: readonly FairPriceCreateBody[] | BulkFairPriceUpsertPayload,
+  ) => Promise<BulkFairPriceResult>;
   isPending: boolean;
   error: unknown;
   finish: () => void;
+  reset: () => void;
 }
 
 /**
@@ -319,25 +348,31 @@ export interface LiveBulkFairPriceWrite {
 export function useBulkFairPriceUpdate(options: PricingHookOptions = {}): LiveBulkFairPriceWrite {
   const enabled = options.enabled ?? true;
   const keys = useIdempotencyKey();
-  const mutation = useAdminMutation<readonly FairPriceCreateBody[], BulkFairPriceResult>({
-    mutationFn: (items) => (enabled ? bulkUpsertFairPrices(items, keys.keyFor(items)) : fairWriteNotPermitted()),
+  const mutation = useAdminMutation<readonly FairPriceCreateBody[] | BulkFairPriceUpsertPayload, BulkFairPriceResult>({
+    mutationFn: (payload) => (enabled ? bulkUpsertFairPrices(payload, keys.keyFor(payload)) : fairWriteNotPermitted()),
     invalidates: [adminKeys.module(PRICING_FAIR_MODULE)],
   });
-  const { mutate, isPending, error, reset } = mutation;
+  const { mutate, mutateAsync, isPending, error, reset } = mutation;
   return useMemo(
     () => ({
-      run: (items: readonly FairPriceCreateBody[], onDone?: (result: BulkFairPriceResult) => void) => {
+      run: (
+        payload: readonly FairPriceCreateBody[] | BulkFairPriceUpsertPayload,
+        onDone?: (result: BulkFairPriceResult) => void,
+      ) => {
         if (isPending) return;
-        if (onDone === undefined) mutate(items);
-        else mutate(items, { onSuccess: (result) => onDone(result) });
+        if (onDone === undefined) mutate(payload);
+        else mutate(payload, { onSuccess: (result) => onDone(result) });
       },
+      mutateAsync: (payload: readonly FairPriceCreateBody[] | BulkFairPriceUpsertPayload) =>
+        mutateAsync(payload),
       isPending,
       error,
       finish: () => {
         keys.reset();
         reset();
       },
+      reset,
     }),
-    [mutate, isPending, error, reset, keys],
+    [mutate, mutateAsync, isPending, error, reset, keys],
   );
 }

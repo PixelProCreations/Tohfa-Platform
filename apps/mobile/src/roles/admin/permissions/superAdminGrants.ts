@@ -2,6 +2,7 @@
 export const SUPER_ADMIN_PERMISSIONS: readonly string[] = [
   'admin.account.disable',
   'admin.assets.view_all',
+  'admin.catalog_options.manage',
   'admin.crop_taxonomy.manage',
   'admin.decision.override',
   'admin.diary_taxonomy.manage',

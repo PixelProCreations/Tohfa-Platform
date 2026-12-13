@@ -19,7 +19,7 @@ export const homeStyles = StyleSheet.create({
   scrollPad: {
     paddingHorizontal: adminSpacing.lg,
     paddingTop: adminSpacing.lg,
-    paddingBottom: adminSpacing.xxl,
+    paddingBottom: adminSpacing.xl,
   },
   backButton: {
     padding: adminSpacing.xs,
@@ -99,13 +99,13 @@ export const homeStyles = StyleSheet.create({
     marginBottom: adminSpacing.xs,
   },
   rowTitle: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
     flex: 1,
     marginRight: adminSpacing.sm,
   },
   rowSubtitle: {
-    ...adminType.rowMeta,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   badge: {
@@ -114,7 +114,7 @@ export const homeStyles = StyleSheet.create({
     paddingVertical: adminSpacing.xs / 2,
   },
   badgeText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
   },
   viewHistoryOutlineBtn: {
     borderWidth: 1,
@@ -151,7 +151,7 @@ export const homeStyles = StyleSheet.create({
     ...adminShadow.sm,
   },
   quickCardLabel: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.ink,
     textAlign: 'center',
   },
@@ -167,7 +167,7 @@ export const homeStyles = StyleSheet.create({
   saScrollPad: {
     paddingHorizontal: adminSpacing.lg,
     paddingTop: adminSpacing.md,
-    paddingBottom: adminSpacing.xxxl * 2,
+    paddingBottom: adminSpacing.xl,
   },
   saKpiGrid: {
     marginBottom: adminSpacing.md,
@@ -185,26 +185,37 @@ export const homeStyles = StyleSheet.create({
     color: adminColors.ink,
   },
   saKpiSub: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
     marginTop: adminSpacing.xs,
   },
+  // The two actions share one row (owner 2026-12-11). minHeight, not height, so a
+  // longer Tamil label can wrap to two lines without being clipped.
+  saActionRow: {
+    flexDirection: 'row',
+    gap: adminSpacing.smMd,
+    marginBottom: adminSpacing.lg,
+  },
   saPrimaryBtn: {
+    flex: 1,
     backgroundColor: adminColors.brand,
-    height: ADMIN_BUTTON_HEIGHT,
+    minHeight: ADMIN_BUTTON_HEIGHT,
+    paddingHorizontal: adminSpacing.sm,
     borderRadius: adminRadius.lg,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: adminSpacing.smMd,
     ...adminShadow.sm,
   },
   saPrimaryBtnText: {
     ...adminType.rowTitle,
     color: adminColors.onBrand,
+    textAlign: 'center',
   },
   saSecondaryBtn: {
+    flex: 1,
     backgroundColor: adminColors.card,
-    height: ADMIN_BUTTON_HEIGHT,
+    minHeight: ADMIN_BUTTON_HEIGHT,
+    paddingHorizontal: adminSpacing.sm,
     borderRadius: adminRadius.lg,
     borderWidth: 1.5,
     borderColor: adminColors.brand,
@@ -212,11 +223,12 @@ export const homeStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     gap: adminSpacing.sm,
-    marginBottom: adminSpacing.lg,
   },
   saSecondaryBtnText: {
     ...adminType.rowTitle,
     color: adminColors.brand,
+    flexShrink: 1,
+    textAlign: 'center',
   },
   saSectionHeaderRow: {
     flexDirection: 'row',
@@ -232,18 +244,23 @@ export const homeStyles = StyleSheet.create({
     ...adminType.rowTitle,
     color: adminColors.brand,
   },
-  saRecentCardItem: {
+  saRecentCardContainer: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.lg,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingVertical: adminSpacing.md,
     paddingHorizontal: adminSpacing.md,
-    marginBottom: adminSpacing.smMd,
+    ...adminShadow.sm,
+  },
+  saRecentCardItem: {
+    paddingVertical: adminSpacing.md,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    ...adminShadow.sm,
+  },
+  saRecentCardItemDivider: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    borderBottomColor: adminColors.border,
   },
   saBadgeBoxSuccess: {
     backgroundColor: adminColors.success.bg,
@@ -265,22 +282,22 @@ export const homeStyles = StyleSheet.create({
     flex: 1.2,
   },
   saCropName: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
   },
   saCropGrade: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   saPriceCol: {
     flex: 1.1,
   },
   saPriceCurrent: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
   },
   saPriceOld: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
     textDecorationLine: 'line-through',
   },
@@ -291,11 +308,11 @@ export const homeStyles = StyleSheet.create({
    * direction to colour.
    */
   saPriceOldUnknown: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   saPillUnknownText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.muted,
   },
   saBadgeCol: {
@@ -303,40 +320,39 @@ export const homeStyles = StyleSheet.create({
     alignItems: 'center',
   },
   saPillSuccessText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.success.text,
   },
   saPillDangerText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.danger.text,
   },
   saPillSubDanger: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.danger.text,
-    marginTop: 2,
+    marginTop: adminSpacing.xs / 2,
   },
   saDateCol: {
     flex: 1.2,
     alignItems: 'flex-end',
   },
   saDatePrimary: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.ink,
   },
   saDateSecondary: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   saQuickHeaderRow: {
-    marginTop: adminSpacing.xl,
-    marginBottom: adminSpacing.md,
+    marginTop: adminSpacing.md,
+    marginBottom: adminSpacing.sm,
   },
   saQuickGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    rowGap: 10,
-    marginBottom: adminSpacing.md,
+    rowGap: adminSpacing.smMd,
   },
   saQuickCard: {
     width: '48.5%',
@@ -353,7 +369,7 @@ export const homeStyles = StyleSheet.create({
     marginBottom: adminSpacing.xs,
   },
   saQuickLabel: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.ink,
     textAlign: 'center',
   },
@@ -388,7 +404,7 @@ export const homeStyles = StyleSheet.create({
     marginVertical: adminSpacing.xs,
   },
   activeStatusText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.success.text,
   },
   recentPriceCard: {
@@ -407,7 +423,7 @@ export const homeStyles = StyleSheet.create({
     marginBottom: adminSpacing.xs,
   },
   recentPriceCropTitle: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
   },
   activePill: {
@@ -417,7 +433,7 @@ export const homeStyles = StyleSheet.create({
     paddingVertical: adminSpacing.xs / 2,
   },
   activePillText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.success.text,
   },
 });

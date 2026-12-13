@@ -8,20 +8,22 @@ const postMock = vi.hoisted(() => vi.fn());
 vi.mock('../api/http', () => ({ adminGet: vi.fn(), adminPost: postMock, adminPatch: vi.fn(), adminDelete: vi.fn() }));
 
 import {
+  GRADE_OPTIONS,
   STAGE_LIMITS,
   addStage,
   applyPattern,
+  attributeOptionsFor,
   buildCreateBody,
   buildUpdateBody,
   cropFormFromSource,
   emptyCropForm,
+  canonicalGrades,
   firstMissingRequired,
-  gradeChipsFromText,
-  gradeSystemFromChips,
   growthStagesBody,
   harvestDaysFromText,
   harvestDaysText,
   hasAnyStageDays,
+  isSupportedGrade,
   moveStage,
   offeredCategories,
   removeStage,
@@ -42,7 +44,7 @@ import { createCropMaster, type CropGrowthPatternDto } from '../api/produce';
 const filled = (over: Partial<CropFormValues> = {}): CropFormValues => ({
   ...emptyCropForm(),
   name: 'Carrot',
-  category: 'Vegetable',
+  categoryId: 'cat-veg',
   scientificName: 'Daucus carota',
   family: 'Apiaceae',
   classification: 'Root Crop',
@@ -199,7 +201,7 @@ describe('BR-264: growth pattern and the editable stage list', () => {
   });
 });
 
-describe('harvest days, grades', () => {
+describe('harvest days, supported grades, attribute options', () => {
   it('writes and reads "<n> days"', () => {
     expect(harvestDaysText('90')).toBe('90 days');
     expect(harvestDaysText('')).toBeUndefined();
@@ -208,27 +210,115 @@ describe('harvest days, grades', () => {
     expect(harvestDaysFromText('90 - 120 days')).toBe('');
     expect(harvestDaysFromText(null)).toBe('');
   });
-  it('joins and splits grades with ", "', () => {
-    expect(gradeSystemFromChips(['Grade (G1)', ' Grade (G2) '])).toBe('Grade (G1), Grade (G2)');
-    expect(gradeChipsFromText('Grade (G1), Grade (G2)')).toEqual(['Grade (G1)', 'Grade (G2)']);
-    expect(gradeChipsFromText(null)).toEqual([]);
+  it('BR-265: offers exactly the three real grades, in canonical order, and never REJECT or the old text options', () => {
+    expect([...GRADE_OPTIONS]).toEqual(['GRADE_1', 'GRADE_2', 'GRADE_3']);
+    expect(isSupportedGrade('GRADE_2')).toBe(true);
+    for (const bad of ['REJECT', 'Grade (G1)', 'Not Mentions', '', null, 3]) expect(isSupportedGrade(bad), String(bad)).toBe(false);
+  });
+  it('BR-265: canonicalGrades puts the set in GRADE_1, GRADE_2, GRADE_3 order, drops repeats and unknown values', () => {
+    expect(canonicalGrades(['GRADE_3', 'GRADE_1', 'GRADE_2'])).toEqual(['GRADE_1', 'GRADE_2', 'GRADE_3']);
+    expect(canonicalGrades(['GRADE_2', 'GRADE_2', 'REJECT', 'Grade (G1)'])).toEqual(['GRADE_2']);
+    expect(canonicalGrades(null)).toEqual([]);
+    expect(canonicalGrades(undefined)).toEqual([]);
+    expect(canonicalGrades('GRADE_1' as never)).toEqual([]);
+  });
+  it('BR-266: attributeOptionsFor maps each field to its server list, and gives [] while loading or for a malformed list', () => {
+    const data = {
+      botanicalNames: ['Daucus carota', 'Solanum lycopersicum'],
+      families: ['Apiaceae', ' ', 'Apiaceae'],
+      classifications: ['Root Crop'],
+      varieties: ['Nantes', 7 as never, 'Roma'],
+    };
+    expect(attributeOptionsFor(data, 'scientificName')).toEqual(['Daucus carota', 'Solanum lycopersicum']);
+    expect(attributeOptionsFor(data, 'family')).toEqual(['Apiaceae']);
+    expect(attributeOptionsFor(data, 'classification')).toEqual(['Root Crop']);
+    expect(attributeOptionsFor(data, 'variety')).toEqual(['Nantes', 'Roma']);
+    expect(attributeOptionsFor(undefined, 'family')).toEqual([]);
+    expect(attributeOptionsFor({ families: 'Apiaceae' as never }, 'family')).toEqual([]);
   });
 });
 
-describe('category', () => {
-  const cat = [
-    { id: '1', slug: 'vegetables' },
-    { id: '2', slug: 'fruits' },
+describe('category: every real catalog category (owner 12/10), never a fixed list', () => {
+  // GET /catalog/categories as the seed has it, deliberately out of order: the form sorts by sortOrder, then name.
+  const SIX = [
+    { id: 'id-dry', slug: 'dry-goods', name: 'Dry Goods', sortOrder: 6 },
+    { id: 'id-grain', slug: 'grains', name: 'Grains', sortOrder: 3 },
+    { id: 'id-veg', slug: 'vegetables', name: 'Vegetables', sortOrder: 1 },
+    { id: 'id-herb', slug: 'herbs-greens', name: 'Herbs & Greens', sortOrder: 5 },
+    { id: 'id-fruit', slug: 'fruits', name: 'Fruits', sortOrder: 2 },
+    { id: 'id-spice', slug: 'spices', name: 'Spices', sortOrder: 4 },
   ];
-  it('offers Others only when the catalog has it', () => {
-    expect(offeredCategories(cat)).toEqual(['Vegetable', 'Fruit', 'Spice']);
-    expect(offeredCategories([...cat, { id: '9', slug: 'others' }])).toEqual(['Vegetable', 'Fruit', 'Spice', 'Others']);
-    expect(offeredCategories(undefined)).toEqual(['Vegetable', 'Fruit', 'Spice']);
+
+  it('offers all six active categories, in sortOrder, each with its own id, slug and name', () => {
+    const offered = offeredCategories(SIX);
+    expect(offered.map((c) => c.slug)).toEqual(['vegetables', 'fruits', 'grains', 'spices', 'herbs-greens', 'dry-goods']);
+    expect(offered.map((c) => c.id)).toEqual(['id-veg', 'id-fruit', 'id-grain', 'id-spice', 'id-herb', 'id-dry']);
+    expect(offered.map((c) => c.name)).toEqual(['Vegetables', 'Fruits', 'Grains', 'Spices', 'Herbs & Greens', 'Dry Goods']);
+    expect(offered.every((c) => c.inCatalog)).toBe(true);
   });
-  it('resolves to a catalog id, or the fallback when none is chosen', () => {
-    expect(resolveCategoryId('Fruit', cat, 'x')).toBe('2');
-    expect(resolveCategoryId('Spice', cat, 'x')).toBeUndefined();
-    expect(resolveCategoryId(undefined, cat, 'x')).toBe('x');
+
+  it('offers no "Others" (the catalog has none) and adds nothing the catalog does not have', () => {
+    const offered = offeredCategories(SIX);
+    expect(offered).toHaveLength(6);
+    expect(offered.some((c) => c.slug === 'others' || c.name === 'Others')).toBe(false);
+    expect(offeredCategories(undefined)).toEqual([]);
+    expect(offeredCategories([])).toEqual([]);
+  });
+
+  it('a category the server adds later is offered too; equal sortOrder falls back to the name; no sortOrder goes last', () => {
+    const offered = offeredCategories([
+      { id: 'b', slug: 'pulses', name: 'Pulses', sortOrder: 2 },
+      { id: 'n', slug: 'nuts', name: 'Nuts' },
+      { id: 'a', slug: 'fruits', name: 'Fruits', sortOrder: 2 },
+      { id: 'v', slug: 'vegetables', name: 'Vegetables', sortOrder: 1 },
+    ]);
+    expect(offered.map((c) => c.id)).toEqual(['v', 'a', 'b', 'n']);
+  });
+
+  it('drops malformed and repeated entries without throwing', () => {
+    const offered = offeredCategories([
+      null as never,
+      { id: '', slug: 'x', name: 'X' },
+      { id: 'id-veg', slug: 'vegetables', name: 'Vegetables', sortOrder: 1 },
+      { id: 'id-veg', slug: 'vegetables', name: 'Vegetables again', sortOrder: 1 },
+    ]);
+    expect(offered.map((c) => c.name)).toEqual(['Vegetables']);
+  });
+
+  it('an edited crop whose category is inactive / missing from the list keeps its current id selectable', () => {
+    const offered = offeredCategories(SIX, { id: 'id-retired', name: 'Millets' });
+    expect(offered).toHaveLength(7);
+    expect(offered[6]).toEqual({ id: 'id-retired', slug: null, name: 'Millets', inCatalog: false });
+    expect(resolveCategoryId('id-retired', offered)).toBe('id-retired');
+    // Its name may be unknown (the list that named it no longer has it): the screen then shows a generic label.
+    expect(offeredCategories(SIX, { id: 'id-retired', name: undefined })[6]!.name).toBe('');
+    // While the list loads, the kept category is the only choice, so an edit can still save.
+    expect(offeredCategories(undefined, { id: 'id-retired', name: 'Millets' }).map((c) => c.id)).toEqual(['id-retired']);
+  });
+
+  it('a kept category that IS in the list is not repeated', () => {
+    expect(offeredCategories(SIX, { id: 'id-dry', name: 'Dry Goods' }).filter((c) => c.id === 'id-dry')).toHaveLength(1);
+  });
+
+  it('resolves only an id the field offers', () => {
+    const offered = offeredCategories(SIX);
+    expect(resolveCategoryId('id-grain', offered)).toBe('id-grain');
+    expect(resolveCategoryId('id-unknown', offered)).toBeUndefined();
+    expect(resolveCategoryId(undefined, offered)).toBeUndefined();
+  });
+
+  it('selecting Grains puts its catalog id in the create body (shape unchanged: categoryId uuid)', () => {
+    const offered = offeredCategories(SIX);
+    const form = filled({ categoryId: 'id-grain' });
+    const id = resolveCategoryId(form.categoryId, offered)!;
+    expect(buildCreateBody(form, id)).toMatchObject({ name: 'Carrot', categoryId: 'id-grain' });
+  });
+
+  it('edit of a Dry Goods crop preselects Dry Goods; PATCH sends categoryId only when it changed', () => {
+    const original = cropFormFromSource({ name: 'Dried figs', tamilName: null, categoryId: 'id-dry' });
+    expect(original.categoryId).toBe('id-dry');
+    expect(buildUpdateBody({ ...original }, original, 'id-dry', 'id-dry')).toEqual({});
+    expect(buildUpdateBody({ ...original, categoryId: 'id-fruit' }, original, 'id-fruit', 'id-dry')).toEqual({ categoryId: 'id-fruit' });
   });
 });
 
@@ -253,7 +343,7 @@ describe('request bodies', () => {
   it('create sends the contract body, leaving blanks out', () => {
     expect(
       buildCreateBody(
-        filled({ localName: 'கேரட்', harvestDays: '90', grades: ['Grade (G1)'], zones: ['Ooty'], soils: ['Loam'], notes: ' n ', description: 'd' }),
+        filled({ localName: 'கேரட்', harvestDays: '90', grades: ['GRADE_3', 'GRADE_1'], zones: ['Ooty'], soils: ['Loam'], description: 'd' }),
         'cat',
       ),
     ).toEqual({
@@ -263,16 +353,31 @@ describe('request bodies', () => {
       botanicalName: 'Daucus carota',
       seasonMonths: [11, 12, 1, 2, 3],
       durationDays: '90 days',
-      gradeSystem: 'Grade (G1)',
+      // Canonical order whatever order the chips were picked in; the deprecated gradeSystem text is never sent.
+      supportedGrades: ['GRADE_1', 'GRADE_3'],
       description: 'd',
       family: 'Apiaceae',
       classification: 'Root Crop',
       variety: 'Nantes',
       suitableZones: ['Ooty'],
       suitableSoils: ['Loam'],
-      notes: 'n',
     });
     expect(buildCreateBody(filled(), 'cat')).not.toHaveProperty('growthStages');
+    // No grades picked: the field is left out, not sent as [].
+    expect(buildCreateBody(filled(), 'cat')).not.toHaveProperty('supportedGrades');
+  });
+
+  it('BR-265: the form has no notes, and neither the create nor the update body ever carries notes or gradeSystem', () => {
+    expect(emptyCropForm()).not.toHaveProperty('notes');
+    const create = buildCreateBody(filled({ grades: ['GRADE_1'] }), 'cat');
+    expect(create).not.toHaveProperty('notes');
+    expect(create).not.toHaveProperty('gradeSystem');
+    const original = cropFormFromSource(source);
+    expect(original).not.toHaveProperty('notes');
+    const update = buildUpdateBody({ ...original, name: 'T2', grades: [] }, original, 'c1', 'c1');
+    expect(update).toEqual({ name: 'T2', supportedGrades: [] });
+    expect(update).not.toHaveProperty('notes');
+    expect(update).not.toHaveProperty('gradeSystem');
   });
 
   it('BR-257k: the form has no code, and the create body has no slug (the server derives it from the name)', () => {
@@ -299,6 +404,7 @@ describe('request bodies', () => {
       nameTa: '',
       family: '',
       variety: 'V',
+      supportedGrades: ['GRADE_1', 'GRADE_2'],
       suitableZones: [],
       suitableSoils: ['Loam'],
       // BR-264: the app sends the custom stage shape now.
@@ -309,9 +415,17 @@ describe('request bodies', () => {
       name: 'n',
       categoryId: 'c',
       variety: 'V',
+      supportedGrades: ['GRADE_1', 'GRADE_2'],
       suitableSoils: ['Loam'],
       growthStages: [{ name: 'Seeding', days: 3 }],
     });
+  });
+
+  it('BR-265: the API wrapper drops an empty supportedGrades and never forwards the deprecated gradeSystem', async () => {
+    postMock.mockReset();
+    postMock.mockResolvedValue({});
+    await createCropMaster({ name: 'n', categoryId: 'c', supportedGrades: [], gradeSystem: 'Grade (G1)' } as never);
+    expect(postMock).toHaveBeenLastCalledWith('/admin/crop-master', { name: 'n', categoryId: 'c' });
   });
 
   it('BR-264f: the API wrapper passes growthPatternKey through and drops an empty one', async () => {
@@ -346,7 +460,6 @@ describe('request bodies', () => {
     name: 'Tomato',
     tamilName: 'தக்காளி',
     categoryId: 'c1',
-    category: 'Vegetable' as const,
     master: {
       id: 'x',
       slug: 'tomato',
@@ -360,7 +473,10 @@ describe('request bodies', () => {
       iconKey: null,
       isActive: true,
       durationDays: '90 days',
+      // A legacy row still carries the old text; the form reads only supportedGrades.
       gradeSystem: 'Grade (G1)',
+      supportedGrades: ['GRADE_1'] as ('GRADE_1' | 'GRADE_2' | 'GRADE_3')[],
+      notes: 'Stake the plants',
       family: 'Solanaceae',
       growthStages: [{ stageCode: 'seeding' as const, name: 'Seeding', nameTa: null, days: 5 }],
     },
@@ -411,6 +527,26 @@ describe('request bodies', () => {
   it('edit with nothing changed gives an empty body', () => {
     const original = cropFormFromSource(source);
     expect(buildUpdateBody({ ...original }, original, 'c1', 'c1')).toEqual({});
+  });
+
+  it('BR-265: edit loads the stored supportedGrades (not the legacy gradeSystem text), canonical order', () => {
+    expect(cropFormFromSource(source).grades).toEqual(['GRADE_1']);
+    const unordered = { ...source, master: { ...source.master, supportedGrades: ['GRADE_3', 'GRADE_1', 'REJECT'] as never } };
+    expect(cropFormFromSource(unordered).grades).toEqual(['GRADE_1', 'GRADE_3']);
+    const legacyOnly = { ...source, master: { ...source.master, supportedGrades: undefined } };
+    expect(cropFormFromSource(legacyOnly).grades).toEqual([]);
+  });
+
+  it('BR-265: edit sends supportedGrades (the whole set, canonical order) only when the set changed', () => {
+    const original = cropFormFromSource(source);
+    expect(buildUpdateBody({ ...original, grades: ['GRADE_3', 'GRADE_1'] }, original, 'c1', 'c1')).toEqual({
+      supportedGrades: ['GRADE_1', 'GRADE_3'],
+    });
+    // Same set picked again in another order: nothing changed.
+    const two = cropFormFromSource({ ...source, master: { ...source.master, supportedGrades: ['GRADE_1', 'GRADE_2'] } });
+    expect(buildUpdateBody({ ...two, grades: ['GRADE_2', 'GRADE_1'] }, two, 'c1', 'c1')).toEqual({});
+    // Removing every grade clears the set with [] (not null: the contract replaces the set).
+    expect(buildUpdateBody({ ...original, grades: [] }, original, 'c1', 'c1')).toEqual({ supportedGrades: [] });
   });
 
   it('edit gives only what changed; cleared text is null; clearing all stages is []', () => {

@@ -45,6 +45,7 @@ const hooks = vi.hoisted(() => ({
   useCreateCropMaster: vi.fn(),
   useUpdateCropMaster: vi.fn(),
   useCropGrowthPatterns: vi.fn(),
+  useCropAttributeOptions: vi.fn(),
 }));
 vi.mock('../api/produceHooks', () => hooks);
 
@@ -134,7 +135,7 @@ async function mount(crop?: CropTypeItem): Promise<renderer.ReactTestRenderer> {
 /** The required (*) fields, so Save reaches the stage checks. */
 async function fillRequired(tree: renderer.ReactTestRenderer): Promise<void> {
   await type(tree, 'addCrop.input.name', 'Onion');
-  await pick(tree, 'category', 'Vegetable');
+  await pick(tree, 'category', 'cat-veg');
   await pick(tree, 'scientificName', 'Daucus carota');
   await pick(tree, 'family', 'Apiaceae');
   await pick(tree, 'classification', 'Root Crop');
@@ -149,6 +150,11 @@ beforeEach(() => {
   hooks.useCreateCropMaster.mockReturnValue({ mutate: createMutate, isPending: false });
   hooks.useUpdateCropMaster.mockReturnValue({ mutate: updateMutate, isPending: false });
   hooks.useCropGrowthPatterns.mockReturnValue({ data: { items: PATTERNS }, isLoading: false, isError: false });
+  hooks.useCropAttributeOptions.mockReturnValue({
+    data: { botanicalNames: ['Daucus carota'], families: ['Apiaceae'], classifications: ['Root Crop'], varieties: ['Nantes'] },
+    isLoading: false,
+    isError: false,
+  });
 });
 
 describe('BR-264: the Growth pattern picker', () => {

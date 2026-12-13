@@ -16,6 +16,7 @@ import type { FairPriceRowView } from '../api/pricingTypes';
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+  Image: 'Image',
   Modal: 'Modal',
   Platform: { OS: 'ios', select: (obj: Record<string, unknown>) => obj['ios'] ?? obj['default'] },
   RefreshControl: 'RefreshControl',
@@ -37,7 +38,16 @@ vi.mock('react-native-svg', () => ({
   Rect: 'Rect',
 }));
 
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar', SafeAreaView: 'SafeAreaView' }));
+vi.mock('@tohfa/mobile-ui', () => ({
+  ScreenStatusBar: 'ScreenStatusBar',
+  SafeAreaView: 'SafeAreaView',
+  Icon: 'Icon',
+  buildThemeForRole: () => ({ colors: { primary: '#E8562A' } }),
+  ThemeProvider: ({ children }: { children?: React.ReactNode }) => children ?? null,
+  EmptyState: ({ title, message }: { title?: string; message?: string }) =>
+    React.createElement('View', null, title ?? '', message ?? ''),
+  SkeletonScreen: ({ label }: { label?: string }) => React.createElement('View', null, label ?? 'Loading'),
+}));
 
 const hooks = vi.hoisted(() => ({
   useFairPriceList: vi.fn(),
@@ -46,6 +56,10 @@ const hooks = vi.hoisted(() => ({
   useCreateRetailPrice: vi.fn(),
 }));
 vi.mock('../api/pricingHooks', () => hooks);
+vi.mock('../api/produceHooks', () => ({
+  useCatalogCategories: () => ({ data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() }),
+  useCropMasterList: () => ({ data: { items: [] }, isLoading: false, error: null, refetch: vi.fn() }),
+}));
 
 import { FairPriceCeilingScreen } from '../screens/dashboard/FairPriceCeilingScreen';
 import { toFairPriceRow } from '../api/pricingMappers';
@@ -197,12 +211,21 @@ describe('fair price ceilings: permissions fail closed', () => {
     expect(options).toEqual({ enabled: true });
   });
 
-  it('owner decision: no Update a Price / Bulk Update / edit action, even for a Super Admin', async () => {
+  // Deliberate change, recorded 2026-12-11 (brief 20 F10): this test used to say "no Update a Price
+  // / Bulk Update / edit action, even for a Super Admin". That was the decision when it was written
+  // (8e523f52, 2026-11-16). The owner's design of record (origin/Superadmin-main) then gave the
+  // Super Admin a management view with "Set ceiling" and "Bulk update" (SuperAdminCeilingView,
+  // routed by pricing.fair_price.set; in git HEAD since 6d888ef8, 2026-12-03), and brief 18 / 20
+  // build the bulk wizard on that entry. The test never ran after that change (the mobile-ui mock
+  // crashed the file until brief 20 F10), so it was never updated. The rule it still guards is
+  // kept below unchanged for a reader without the write permissions; the Super Admin case now
+  // asserts the design-of-record actions instead.
+  it('owner decision: a reader without pricing.fair_price.set gets no Update a Price / Bulk Update / edit action', async () => {
     hooks.useFairPriceList.mockReturnValue(cursorList({ items: rows() }));
     const onUpdatePrice = vi.fn();
     const onBulkUpdate = vi.fn();
     const tree = await mount(
-      <FairPriceCeilingScreen onBack={() => undefined} can={superAdmin} onUpdatePrice={onUpdatePrice} onBulkUpdate={onBulkUpdate} />,
+      <FairPriceCeilingScreen onBack={() => undefined} can={viewerWithRetail} onUpdatePrice={onUpdatePrice} onBulkUpdate={onBulkUpdate} />,
     );
     await press(tree, 'pricingCeiling.card.fp-1.view');
     const text = allText(tree);
@@ -221,6 +244,21 @@ describe('fair price ceilings: permissions fail closed', () => {
     }
     expect(onUpdatePrice).not.toHaveBeenCalled();
     expect(onBulkUpdate).not.toHaveBeenCalled();
+  });
+
+  it('Super Admin (pricing.fair_price.set + bulk_update) gets the design-of-record management view: Bulk update and Set ceiling reach their handlers', async () => {
+    hooks.useFairPriceList.mockReturnValue(cursorList({ items: rows() }));
+    const onUpdatePrice = vi.fn();
+    const onBulkUpdate = vi.fn();
+    const tree = await mount(
+      <FairPriceCeilingScreen onBack={() => undefined} can={superAdmin} onUpdatePrice={onUpdatePrice} onBulkUpdate={onBulkUpdate} />,
+    );
+    // The read-only card list is not what a Super Admin sees.
+    expect(byTestId(tree, 'pricingCeiling.card.fp-1.view')).toHaveLength(0);
+    await press(tree, 'pricingCeiling.sa.bulkUpdateBtn');
+    expect(onBulkUpdate).toHaveBeenCalledTimes(1);
+    await press(tree, 'pricingCeiling.sa.setCeilingBtn');
+    expect(onUpdatePrice).toHaveBeenCalledTimes(1);
   });
 });
 

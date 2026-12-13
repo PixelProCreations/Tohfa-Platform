@@ -33,6 +33,7 @@ vi.mock('react-native', () => ({
   Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
   ScrollView: 'ScrollView',
+  StatusBar: 'StatusBar',
   StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s, absoluteFill: {} },
   Text: 'Text',
   TextInput: 'TextInput',

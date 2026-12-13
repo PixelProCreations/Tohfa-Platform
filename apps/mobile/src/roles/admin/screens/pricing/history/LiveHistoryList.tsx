@@ -54,6 +54,7 @@ export function LiveHistoryList({ frame, warehouseId, crop, searchText, onSearch
             visible={filterOpen}
             applied={filters}
             showDate={false}
+            showCategory={false}
             unavailableFields={[t('pricingCeiling.filter.status')]}
             onApply={(next) => {
               setFilters(next);

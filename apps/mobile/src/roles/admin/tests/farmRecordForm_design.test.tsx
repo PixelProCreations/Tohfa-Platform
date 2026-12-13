@@ -4,7 +4,9 @@
  * the tabs ... we decide the server operation after this."
  *
  * Pins: the four restored files exist; Farm Data shows one extra CTA per tab that calls
- * onNavigateToFarmRecordForm with the right tab and leaves the existing CTAs alone; the form
+ * onNavigateToFarmRecordForm with the right tab and leaves the existing CTAs alone. On Plants, Livestock and
+ * Assets that CTA (+ Plant a Crop / + Register Animal / + Register Asset) sits below the tab's master-list + Add
+ * (catalogOptions_tabs pins the list flow); owner 2026-12-10: both stay; the form
  * with saveEnabled={false} renders every field, shows each Save disabled with the "not
  * available" note and never calls a mutation; the flow opens the form and Back returns to Farm
  * Data on the SAME tab; the new keys exist in en and ta.
@@ -69,6 +71,12 @@ const hooks = vi.hoisted(() => ({
   useUpdateAdminFarmAsset: vi.fn(),
 }));
 vi.mock('../api/produceHooks', () => hooks);
+const catalogHooks = vi.hoisted(() => ({
+  useCatalogOptionList: vi.fn(),
+  useCreateCatalogOption: vi.fn(),
+  useUpdateCatalogOption: vi.fn(),
+}));
+vi.mock('../api/catalogOptionsHooks', () => catalogHooks);
 vi.mock('../api/farmerHooks', () => ({ useFarmerList: hooks.useFarmerList }));
 vi.mock('../api/adminFarmRecordsHooks', () => ({
   useCreateAdminAnimal: hooks.useCreateAdminAnimal,
@@ -97,6 +105,7 @@ const ALL_PERMISSIONS = ['admin.crop_taxonomy.manage', 'admin.diary_taxonomy.man
 const mutation = { mutate: vi.fn(), isPending: false };
 
 const NEW_KEYS = ['produce.cta.addDiaryEntry', 'produce.cta.plantCrop', 'produce.cta.registerAnimal', 'produce.cta.registerAsset'] as const;
+const CATALOG = 'admin.catalog_options.manage';
 
 function textOf(node: ReactTestInstance): string[] {
   return node
@@ -156,6 +165,9 @@ beforeEach(() => {
   hooks.useDiaryCategoryList.mockReturnValue({ data: { categories: [] }, isLoading: false, isError: false });
   hooks.useProduceFilterOptions.mockReturnValue({ data: { zones: [], crops: [] } });
   hooks.useFarmerList.mockReturnValue({ items: [] });
+  catalogHooks.useCatalogOptionList.mockReturnValue({ data: { items: [] }, isLoading: false, isError: false, refetch: vi.fn() });
+  catalogHooks.useCreateCatalogOption.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
+  catalogHooks.useUpdateCatalogOption.mockReturnValue({ mutateAsync: vi.fn(), isPending: false });
   for (const h of [hooks.useCreateAdminAnimal, hooks.useCreateAdminDiaryEntry, hooks.useCreateAdminFarmAsset, hooks.useUpdateAdminFarmAsset]) {
     h.mockReturnValue(mutation);
   }
@@ -198,6 +210,34 @@ describe('Farm Data: the extra CTA on each tab opens the form on that tab', () =
     { segment: 'assets', testID: 'cropData.cta.registerAsset', labelKey: 'produce.cta.registerAsset', tab: 'Assets' },
   ];
 
+  it.each(CASES.slice(1))(
+    '$segment with admin.catalog_options.manage: master-list + Add first (opens the list form), then $testID (opens the form on $tab)',
+    async ({ segment, testID, tab }) => {
+      const onForm = vi.fn();
+      let tree!: renderer.ReactTestRenderer;
+      await act(async () => {
+        tree = renderer.create(
+          <CropDataScreen
+            can={makeCan([...ALL_PERMISSIONS, CATALOG])}
+            initialSegment={segment}
+            onBack={() => undefined}
+            onNavigateToCreateEvent={() => undefined}
+            onNavigateToFarmRecordForm={onForm}
+          />,
+        );
+      });
+      const [bar] = byTestId(tree, 'cropData.bottomBar');
+      const buttons = bar!.findAll((n) => (n.type as unknown) === 'TouchableOpacity');
+      expect(buttons.map((b) => b.props.testID)).toEqual(['cropData.cta.addCatalogOption', testID]);
+      await press(buttons[0]);
+      expect(byTestId(tree, 'catalogForm.name')).toHaveLength(1);
+      expect(onForm).not.toHaveBeenCalled();
+      await press(byTestId(tree, testID)[0]);
+      expect(onForm).toHaveBeenCalledTimes(1);
+      expect(onForm).toHaveBeenCalledWith(tab);
+    },
+  );
+
   it.each(CASES)('$segment shows its CTA and tapping it calls the handler with $tab', async ({ segment, testID, labelKey, tab }) => {
     const onForm = vi.fn();
     const tree = await mountScreen(onForm, segment);
@@ -230,17 +270,22 @@ describe('Farm Data: the extra CTA on each tab opens the form on that tab', () =
     expect(onForm).not.toHaveBeenCalled();
   });
 
-  it('Livestock and Assets keep their placeholder line', async () => {
+  it('Livestock and Assets show the no-access line (no list permission here) and keep their Farm Records CTA', async () => {
     const live = await mountScreen(vi.fn(), 'livestock');
-    expect(byTestId(live, 'cropData.livestockPlaceholder')).toHaveLength(1);
+    expect(byTestId(live, 'cropData.livestockPlaceholder')).toHaveLength(0);
+    expect(byTestId(live, 'catalog.noAccess')).toHaveLength(1);
+    expect(byTestId(live, 'cropData.cta.registerAnimal')).toHaveLength(1);
     const assets = await mountScreen(vi.fn(), 'assets');
-    expect(byTestId(assets, 'cropData.assetsPlaceholder')).toHaveLength(1);
+    expect(byTestId(assets, 'cropData.assetsPlaceholder')).toHaveLength(0);
+    expect(byTestId(assets, 'catalog.noAccess')).toHaveLength(1);
+    expect(byTestId(assets, 'cropData.cta.registerAsset')).toHaveLength(1);
   });
 
-  it('Platform Events is unchanged: only Create Event, none of the four new CTAs', async () => {
+  it('Platform Events is unchanged: only Create Event, none of the four new CTAs and no master-list + Add', async () => {
     const tree = await mountScreen(vi.fn(), 'platform_events');
     expect(allText(tree)).toContain(en['produce.cta.createEvent']);
     for (const c of CASES) expect(byTestId(tree, c.testID)).toHaveLength(0);
+    expect(byTestId(tree, 'cropData.cta.addCatalogOption')).toHaveLength(0);
   });
 
   it('the Diary and Plants CTAs need the same permission they had before the split', async () => {
@@ -272,7 +317,9 @@ describe('Farm Data: the extra CTA on each tab opens the form on that tab', () =
       );
     });
     expect(byTestId(plants, 'cropData.cta.plantCrop')).toHaveLength(0);
-    expect(byTestId(plants, 'cropData.plantsPlaceholder')).toHaveLength(1);
+    // + Add Plant Type needs admin.catalog_options.manage; crop and diary rights do not grant it.
+    expect(byTestId(plants, 'cropData.cta.addCatalogOption')).toHaveLength(0);
+    expect(byTestId(plants, 'catalog.noAccess')).toHaveLength(1);
   });
 });
 
@@ -397,6 +444,7 @@ describe('ProduceControlFlow: Farm Data -> Farm Records form -> back to the same
     await press(byTestId(tree, ctaId)[0]);
     // The form is on screen, on the right tab, with saving off.
     expect(byTestId(tree, 'cropData.tab.diary_activity')).toHaveLength(0);
+    expect(tree.root.findByType(AdminAddFarmRecordScreen).props.initialTab).toBe(formTab);
     const expectedSave = { Diary: 'farmrec.add.diary.save', Plant: 'farmrec.add.plant.save', Livestock: 'x', Assets: 'farmrec.add.assets.save' }[formTab];
     if (formTab === 'Livestock') expect(allText(tree)).toContain('Step 1: Basic Information');
     // The Diary Save is real and this admin holds admin.diary_taxonomy.manage, so it is on and carries no note.
@@ -409,6 +457,26 @@ describe('ProduceControlFlow: Farm Data -> Farm Records form -> back to the same
     const back = tree.root.findAll((n) => typeof n.type === 'string' && n.props.accessibilityLabel === 'Back');
     await press(back[0]);
     expect(selectedPills(tree)).toEqual([`cropData.tab.${segment}`]);
+  });
+
+  it('with admin.catalog_options.manage too, each shortcut still opens the form beside the master-list + Add', async () => {
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(<ProduceControlFlow can={makeCan([...ALL_PERMISSIONS, CATALOG])} initialScreen="cropData" onBack={() => undefined} />);
+    });
+    for (const [segment, ctaId, formTab] of [
+      ['plants', 'cropData.cta.plantCrop', 'Plant'],
+      ['livestock', 'cropData.cta.registerAnimal', 'Livestock'],
+      ['assets', 'cropData.cta.registerAsset', 'Assets'],
+    ] as const) {
+      await press(byTestId(tree, `cropData.tab.${segment}`)[0]);
+      expect(byTestId(tree, 'cropData.cta.addCatalogOption')).toHaveLength(1);
+      await press(byTestId(tree, ctaId)[0]);
+      expect(tree.root.findByType(AdminAddFarmRecordScreen).props.initialTab).toBe(formTab);
+      const back = tree.root.findAll((n) => typeof n.type === 'string' && n.props.accessibilityLabel === 'Back');
+      await press(back[0]);
+      expect(selectedPills(tree)).toEqual([`cropData.tab.${segment}`]);
+    }
   });
 
   it('the Android hardware back from the form also returns to Farm Data on the same tab', async () => {

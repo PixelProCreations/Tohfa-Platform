@@ -1,8 +1,16 @@
 /**
- * Farm Data, formerly Crop Data (M4-S28a Crops, M4-S28b Diary, M4-S28c Platform Events;
- * Plants, Livestock and Assets are empty placeholders for now, each with a CTA into the Farm Records form).
+ * Farm Data, formerly Crop Data (M4-S28a Crops, M4-S28b Diary, M4-S28c Platform Events; Plants, Livestock and
+ * Assets are the admin-managed master lists that fill the farmer app's dropdowns).
  *
  * Data:
+ *  - Plants / Livestock / Assets: GET /admin/catalog-options (admin.catalog_options.manage), one
+ *    CatalogOptionListSection per tab: Plants = PLANT_TYPE; Livestock = LIVESTOCK_SPECIES with a drill-in to a
+ *    species' LIVESTOCK_BREED list; Assets = TOOL / EQUIPMENT / MACHINERY / FUEL_TYPE behind CatalogKindSwitch.
+ *    The bottom "+ Add ..." CTA opens CatalogOptionForm for the list on screen. Below it the bar keeps the older
+ *    shortcut into the design-only Farm Records form (+ Plant a Crop / + Register Animal / + Register Asset), with
+ *    its own unchanged conditions: owner, 2026-12-10, both stay. Without the list permission the tab shows a
+ *    no-access line instead of the list (the shortcut still follows its own conditions). Above the tab pills each
+ *    of these tabs shows the Crops-style KPI row (CatalogKpiCards), counted from the same lists, same gate.
  *  - Crop types: GET /admin/crop-master (admin.crop_taxonomy.manage), category
  *    names from GET /catalog/categories; Activate / Deactivate is PATCH isActive.
  *  - Diary activity: GET /admin/diary/categories (admin.diary_taxonomy.manage,
@@ -47,7 +55,10 @@ import {
 } from '../../api/produceHooks';
 import { OverviewCardsGrid, OverviewDashboardCard } from '../../components/OverviewDashboardCard';
 import type { AddRecordTab } from '../farmers/AdminAddFarmRecordScreen';
+import { CatalogKpiCards } from './CatalogKpiCards';
+import { CatalogKindSwitch, CatalogOptionListSection } from './CatalogOptionListSection';
 import { CropCategoryFilterSheet } from './CropCategoryFilterSheet';
+import { CATALOG_ADD_LABEL, catalogScopeFor, type AssetCatalogKind, type CatalogParent, type CatalogTab } from './catalogOptionLogic';
 import { DiaryCategoryCard } from './DiaryCategoryCard';
 import { DiaryRetireConfirm } from './DiaryRetireConfirm';
 import { BackArrowIcon, CloseIcon, FilterSlidersIcon, SearchIcon } from './produceIcons';
@@ -72,8 +83,8 @@ import {
 export type CropDataSegment = 'crop_types' | 'plants' | 'diary_activity' | 'livestock' | 'assets' | 'platform_events';
 
 /**
- * The pill row, left to right. Plants, Livestock and Assets are placeholders until their lists exist. Plants and
- * Crops were one "Plant & Crops" tab; the owner split them. Crops keeps the old segment key, crop_types.
+ * The pill row, left to right. Plants and Crops were one "Plant & Crops" tab; the owner split them. Crops keeps the
+ * old segment key, crop_types.
  */
 const TAB_ORDER: ReadonlyArray<{ segment: CropDataSegment; label: TranslationKey }> = [
   { segment: 'diary_activity', label: 'produce.cropData.tab.diary' },
@@ -174,14 +185,27 @@ export function CropDataScreen({
   const canManageCropTaxonomy = can('admin.crop_taxonomy.manage');
   const canManageDiaryTaxonomy = can('admin.diary_taxonomy.manage');
   const canManagePlatformEvents = can('platform.event.manage');
+  const canManageCatalogOptions = can('admin.catalog_options.manage');
+
+  // Plants / Livestock / Assets: which master list is on screen. The Assets kind and the opened species survive a
+  // tab switch, so coming back shows the same list; the add form does not.
+  const catalogTab: CatalogTab | null =
+    selectedSegment === 'plants' || selectedSegment === 'livestock' || selectedSegment === 'assets' ? selectedSegment : null;
+  const [assetKind, setAssetKind] = useState<AssetCatalogKind>('TOOL');
+  const [species, setSpecies] = useState<CatalogParent | null>(null);
+  const [catalogAddOpen, setCatalogAddOpen] = useState(false);
+  const catalogScope = catalogTab === null ? undefined : catalogScopeFor(catalogTab, assetKind, species);
 
   // The fixed bottom bar's measured height. The list's last card must clear the bar, whose height depends on font
   // scale and padding, so a fixed number is not enough: the spacer follows the real height instead.
   const [bottomBarHeight, setBottomBarHeight] = useState(DEFAULT_BOTTOM_CLEARANCE);
   // Mirrors the CTA conditions in the bar below. A tab with no CTA leaves the bar empty (just padding), which must
   // not shrink the spacer, so it falls back to the default.
+  // Plants / Livestock / Assets may stack two CTAs (master-list add, then the Farm Records shortcut); the measured
+  // height covers both.
   const hasBottomCta =
     (selectedSegment === 'crop_types' && canManageCropTaxonomy) ||
+    (catalogTab !== null && canManageCatalogOptions) ||
     (selectedSegment === 'plants' && canManageCropTaxonomy && onNavigateToFarmRecordForm !== undefined) ||
     (selectedSegment === 'diary_activity' && canManageDiaryTaxonomy && onNavigateToFarmRecordForm !== undefined) ||
     ((selectedSegment === 'livestock' || selectedSegment === 'assets') && onNavigateToFarmRecordForm !== undefined) ||
@@ -198,6 +222,7 @@ export function CropDataScreen({
 
   const setSelectedSegment = (segment: CropDataSegment) => {
     setSelectedSegmentState(segment);
+    setCatalogAddOpen(false);
     onSegmentChange?.(segment);
   };
 
@@ -312,9 +337,9 @@ export function CropDataScreen({
   const filteredDiary = diaryRows(diaryCategories, locale, searchQuery);
   const filteredEvents = (events.data?.items ?? []).filter((e) => matchesSearch(searchQuery, e.title, e.id));
 
-  // Plants, Livestock and Assets have no list yet, so they have nothing to count.
+  // Plants, Livestock and Assets count their own list (CatalogOptionListSection), under its heading.
   const countLabel =
-    selectedSegment === 'plants' || selectedSegment === 'livestock' || selectedSegment === 'assets'
+    catalogTab !== null
       ? undefined
       : selectedSegment === 'crop_types'
         ? t('produce.cropData.count.types', { count: crops.data ? filteredCrops.length : PRODUCE_DASH })
@@ -400,6 +425,9 @@ export function CropDataScreen({
           </OverviewCardsGrid>
         )}
 
+        {/* Plants / Livestock / Assets: the same row, counted from the master list on screen. Same gate as the list. */}
+        {catalogScope !== undefined && canManageCatalogOptions && <CatalogKpiCards scope={catalogScope} style={styles.kpiGrid} />}
+
         <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subTabBar}>
           {TAB_ORDER.map(({ segment, label }) => {
             const isActive = selectedSegment === segment;
@@ -418,6 +446,16 @@ export function CropDataScreen({
             );
           })}
         </ScrollView>
+
+        {catalogTab === 'assets' && canManageCatalogOptions && (
+          <CatalogKindSwitch
+            selected={assetKind}
+            onSelect={(kind) => {
+              setAssetKind(kind);
+              setCatalogAddOpen(false);
+            }}
+          />
+        )}
 
         <View style={styles.searchBar}>
           <SearchIcon size={18} color={adminColors.muted} />
@@ -465,23 +503,28 @@ export function CropDataScreen({
 
         {countLabel !== undefined && <Text style={styles.countLabel}>{countLabel}</Text>}
 
-        {selectedSegment === 'plants' && (
-          <Text style={[styles.stateHint, styles.placeholderBlock]} testID="cropData.plantsPlaceholder">
-            {t('produce.cropData.plants.empty')}
-          </Text>
-        )}
-
-        {selectedSegment === 'livestock' && (
-          <Text style={[styles.stateHint, styles.placeholderBlock]} testID="cropData.livestockPlaceholder">
-            {t('produce.cropData.livestock.empty')}
-          </Text>
-        )}
-
-        {selectedSegment === 'assets' && (
-          <Text style={[styles.stateHint, styles.placeholderBlock]} testID="cropData.assetsPlaceholder">
-            {t('produce.cropData.assets.empty')}
-          </Text>
-        )}
+        {catalogScope !== undefined &&
+          (canManageCatalogOptions ? (
+            <CatalogOptionListSection
+              scope={catalogScope}
+              searchQuery={searchQuery}
+              locale={locale}
+              addOpen={catalogAddOpen}
+              onCloseAdd={() => setCatalogAddOpen(false)}
+              onOpenBreeds={(next) => {
+                setCatalogAddOpen(false);
+                setSpecies(next);
+              }}
+              onBackToSpecies={() => {
+                setCatalogAddOpen(false);
+                setSpecies(null);
+              }}
+            />
+          ) : (
+            <Text style={[styles.stateHint, styles.placeholderBlock]} testID="catalog.noAccess">
+              {t('produce.catalog.noAccess')}
+            </Text>
+          ))}
 
         {selectedSegment === 'crop_types' && (
           <View style={styles.listContainer}>
@@ -685,6 +728,18 @@ export function CropDataScreen({
             <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.addCropType')}</Text>
           </TouchableOpacity>
         )}
+        {catalogScope !== undefined && canManageCatalogOptions && (
+          <TouchableOpacity
+            testID="cropData.cta.addCatalogOption"
+            style={styles.ctaPrimaryBtn}
+            onPress={() => setCatalogAddOpen(true)}
+            activeOpacity={0.8}
+            accessibilityRole="button"
+          >
+            <Text style={styles.ctaPrimaryBtnText}>{t(CATALOG_ADD_LABEL[catalogScope.kind])}</Text>
+          </TouchableOpacity>
+        )}
+        {/* The Farm Records shortcuts sit below the master-list add, with the conditions they always had. */}
         {selectedSegment === 'plants' && canManageCropTaxonomy && onNavigateToFarmRecordForm && (
           <TouchableOpacity
             testID="cropData.cta.plantCrop"
@@ -957,7 +1012,7 @@ const styles = StyleSheet.create({
   pillButtonDanger: { borderColor: adminColors.danger.border },
   pillButtonDangerText: { ...adminType.caption, color: adminColors.danger.text },
   stateHint: { ...adminType.caption, fontSize: adminType.body.fontSize, lineHeight: adminType.body.lineHeight, color: adminColors.muted, marginBottom: adminSpacing.sm },
-  // Plants / Livestock / Assets have no list yet; the hint gets the room an empty list would take.
+  // The no-access line on Plants / Livestock / Assets gets the room an empty list would take.
   placeholderBlock: { paddingVertical: adminSpacing.xl, paddingHorizontal: adminSpacing.md },
   bottomBar: {
     position: 'absolute',
@@ -969,6 +1024,8 @@ const styles = StyleSheet.create({
     borderTopColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.sm,
+    // Plants / Livestock / Assets stack two CTAs; a lone CTA is unaffected.
+    gap: adminSpacing.sm,
   },
   ctaPrimaryBtn: {
     flexDirection: 'row',

@@ -12,7 +12,7 @@ import type {
   ProduceEventActivityDto,
   ProduceEventType,
 } from '../../api/produce';
-import type { TranslationKey } from '../../i18n';
+import { t, type TranslationKey } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 
 /** The one placeholder for a value the backend does not supply yet. */
@@ -115,7 +115,10 @@ export function produceEventTitle(item: ProduceCalendarEventDto, locale: string)
 
 /** A calendar card's meta line: Crop · Farmer · Zone · Plot, prefixed with the diary category for ACTIVITY. */
 export function produceEventMeta(item: ProduceCalendarEventDto, locale: string): string {
-  const parts = [item.record.crop.name, item.record.farmer.name, item.record.zone?.name ?? PRODUCE_DASH, item.record.plot.name];
+  // A FARM diary entry (livestock / farm maintenance) has no crop, and its field is optional (null = whole farm).
+  const crop = item.record.crop?.name ?? t('produce.activity.farm');
+  const plot = item.record.plot?.name ?? t('produce.activity.wholeFarm');
+  const parts = [crop, item.record.farmer.name, item.record.zone?.name ?? PRODUCE_DASH, plot];
   const activity = activityOf(item);
   if (activity !== null) parts.unshift(localizedTaxonomyName(activity.categoryName, activity.categoryNameTa, locale));
   return parts.join(PRODUCE_META_SEPARATOR);
@@ -397,6 +400,47 @@ export function eventKpis(list: PlatformEventListDto, today: string): EventKpis 
     published,
     draft: list.items.length - published,
   };
+}
+
+export function produceEventTypeKey(eventType: ProduceEventType): TranslationKey {
+  const key = Object.prototype.hasOwnProperty.call(EVENT_TITLE_KEY, eventType) ? EVENT_TITLE_KEY[eventType] : undefined;
+  return key ?? 'produce.event.other';
+}
+
+export function formatEventDuration(minutes: number): string {
+  if (!Number.isFinite(minutes) || minutes <= 0) return '';
+  if (minutes < 60) return `${Math.round(minutes)}m`;
+  const hrs = Math.floor(minutes / 60);
+  const rem = Math.round(minutes % 60);
+  return rem === 0 ? `${hrs}h` : `${hrs}h ${rem}m`;
+}
+
+export function formatActivityFieldLabel(key: string): string {
+  const spaced = key
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  if (spaced === '') return key;
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+export function formatActivityFieldValue(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed === '' ? null : trimmed;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? String(value) : null;
+  }
+  if (typeof value === 'boolean') {
+    return value ? 'Yes' : 'No';
+  }
+  if (Array.isArray(value)) {
+    const parts = value.map(formatActivityFieldValue).filter((v): v is string => v !== null);
+    return parts.length > 0 ? parts.join(', ') : null;
+  }
+  return null;
 }
 
 export function countText(n: number | null | undefined): string {

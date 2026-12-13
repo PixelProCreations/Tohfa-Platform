@@ -5,8 +5,9 @@
  * old combined Plant & Crops pill is split into Plants and Crops (owner: "we can
  * give separate tabs for plants and crops instead"); the default tab is Crops
  * (the old Crop Types segment, still keyed crop_types); each pill switches the
- * content; Plants, Livestock and Assets are empty placeholders with no list (this
- * mount supplies no Farm Records handler, so no CTA); the old segmented bar is gone; the screen and the
+ * content; Plants, Livestock and Assets show their master list (catalogOptions_tabs pins the list itself; this
+ * mount does not hold admin.catalog_options.manage, so they show the no-access line and no CTA) and the old
+ * placeholder lines are gone; the old segmented bar is gone; the screen and the
  * calendar quick-action tile read "Farm Data" (English) and the Tamil string;
  * the new keys exist in both catalogues.
  */
@@ -77,13 +78,18 @@ const NEW_KEYS = [
   'produce.cropData.tab.diary',
   'produce.cropData.tab.plants',
   'produce.cropData.tab.crops',
-  'produce.cropData.plants.empty',
   'produce.cropData.tab.livestock',
   'produce.cropData.tab.assets',
   'produce.cropData.tab.events',
-  'produce.cropData.livestock.empty',
-  'produce.cropData.assets.empty',
+  'produce.catalog.noAccess',
+  'produce.catalog.add.PLANT_TYPE',
+  'produce.catalog.add.LIVESTOCK_SPECIES',
+  'produce.catalog.add.TOOL',
 ] as const;
+
+/** The placeholder lines the master lists replaced. */
+const REMOVED_PLACEHOLDER_KEYS = ['produce.cropData.plants.empty', 'produce.cropData.livestock.empty', 'produce.cropData.assets.empty'] as const;
+const PLACEHOLDER_TEXTS = ['Plant records will be managed here.', 'Livestock lists will be managed here.', 'Asset lists will be managed here.'];
 
 function textOf(node: ReactTestInstance): string[] {
   return node
@@ -194,30 +200,69 @@ describe('Farm Data tab row', () => {
     expect(allText(tree)).toContain(en['produce.cta.addCropType']);
   });
 
-  it('Livestock and Assets show only a placeholder: no list, no CTA', async () => {
+  it('Livestock and Assets show their master-list section (no-access line here): no crop list, no CTA, no placeholder', async () => {
     const tree = await mount();
     await pressPill(tree, 'livestock');
-    expect(byTestId(tree, 'cropData.livestockPlaceholder')).toHaveLength(1);
-    expect(allText(tree)).toContain('Livestock lists will be managed here.');
+    expect(byTestId(tree, 'catalog.noAccess')).toHaveLength(1);
+    expect(byTestId(tree, 'cropData.livestockPlaceholder')).toHaveLength(0);
+    for (const text of PLACEHOLDER_TEXTS) expect(allText(tree)).not.toContain(text);
     for (const cta of ['produce.cta.addCropType', 'produce.cta.createEvent'] as const) {
       expect(allText(tree)).not.toContain(en[cta]);
     }
+    expect(byTestId(tree, 'cropData.cta.addCatalogOption')).toHaveLength(0);
     expect(allText(tree)).not.toContain('Tomato');
 
     await pressPill(tree, 'assets');
-    expect(byTestId(tree, 'cropData.assetsPlaceholder')).toHaveLength(1);
-    expect(byTestId(tree, 'cropData.livestockPlaceholder')).toHaveLength(0);
-    expect(allText(tree)).toContain('Asset lists will be managed here.');
+    expect(byTestId(tree, 'catalog.noAccess')).toHaveLength(1);
+    expect(byTestId(tree, 'cropData.assetsPlaceholder')).toHaveLength(0);
+    for (const text of PLACEHOLDER_TEXTS) expect(allText(tree)).not.toContain(text);
     for (const cta of ['produce.cta.addCropType', 'produce.cta.createEvent'] as const) {
       expect(allText(tree)).not.toContain(en[cta]);
     }
+    expect(byTestId(tree, 'cropData.cta.addCatalogOption')).toHaveLength(0);
   });
 
-  it('Plants shows only the search box and its placeholder: no list, no count, no KPIs, no filter', async () => {
+  it('with the Farm Records handler, each of Plants / Livestock / Assets shows its old shortcut CTA beside its master-list section', async () => {
+    const onForm = vi.fn();
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <CropDataScreen
+          can={makeCan(ALL_PERMISSIONS)}
+          initialSegment="crop_types"
+          onBack={() => undefined}
+          onNavigateToAddCropType={() => undefined}
+          onNavigateToCreateEvent={() => undefined}
+          onNavigateToFarmRecordForm={onForm}
+        />,
+      );
+    });
+    const cases = [
+      ['plants', 'cropData.cta.plantCrop', 'produce.cta.plantCrop', 'Plant'],
+      ['livestock', 'cropData.cta.registerAnimal', 'produce.cta.registerAnimal', 'Livestock'],
+      ['assets', 'cropData.cta.registerAsset', 'produce.cta.registerAsset', 'Assets'],
+    ] as const;
+    for (const [segment, id, key, formTab] of cases) {
+      await pressPill(tree, segment);
+      expect(byTestId(tree, 'catalog.noAccess'), segment).toHaveLength(1);
+      const [cta] = byTestId(tree, id);
+      expect(cta, `${segment} ${id}`).toBeDefined();
+      expect(textOf(cta!).join('')).toBe(en[key]);
+      for (const [, otherId] of cases) if (otherId !== id) expect(byTestId(tree, otherId)).toHaveLength(0);
+      await act(async () => {
+        (cta!.props.onPress as () => void)();
+      });
+      expect(onForm).toHaveBeenLastCalledWith(formTab);
+    }
+    expect(onForm).toHaveBeenCalledTimes(3);
+  });
+
+  it('Plants shows only the search box and its master-list section: no crop list, no crop count, no KPIs, no filter', async () => {
     const tree = await mount();
     await pressPill(tree, 'plants');
-    expect(byTestId(tree, 'cropData.plantsPlaceholder')).toHaveLength(1);
-    expect(allText(tree)).toContain('Plant records will be managed here.');
+    expect(byTestId(tree, 'catalog.noAccess')).toHaveLength(1);
+    expect(byTestId(tree, 'cropData.plantsPlaceholder')).toHaveLength(0);
+    for (const text of PLACEHOLDER_TEXTS) expect(allText(tree)).not.toContain(text);
     expect(byTestId(tree, 'cropData.filterButton')).toHaveLength(0);
     expect(allText(tree)).not.toContain('Tomato');
     // The KPI card re-cases its title, so compare case-insensitively.
@@ -235,13 +280,15 @@ describe('Farm Data tab row', () => {
     expect(byTestId(tree, 'cropData.assetsPlaceholder')).toHaveLength(0);
   });
 
-  it('Crops shows the crop types content (KPIs, list, filter) and not the Plants placeholder', async () => {
+  it('Crops shows the crop types content (KPIs, list, filter) and not the master-list section', async () => {
     const tree = await mount('crop_types');
     expect(allText(tree)).toContain('Tomato');
     expect(allText(tree).toLowerCase()).toContain(en['produce.kpi.crop.total'].toLowerCase());
     expect(allText(tree)).toContain(t('produce.cropData.count.types', { count: 1 }));
     expect(byTestId(tree, 'cropData.filterButton')).toHaveLength(1);
     expect(byTestId(tree, 'cropData.plantsPlaceholder')).toHaveLength(0);
+    expect(byTestId(tree, 'catalog.noAccess')).toHaveLength(0);
+    expect(byTestId(tree, 'catalog.heading')).toHaveLength(0);
   });
 
   it('keeps the filter button on Crops only', async () => {
@@ -287,15 +334,27 @@ describe('Farm Data new keys', () => {
     expect((ta as Record<string, string>)[key]).toBeTruthy();
   });
 
-  it('the Plants and Crops labels and the Plants placeholder read as specified in English and Tamil', () => {
+  it('the Plants and Crops labels read as specified in English and Tamil', () => {
     const enMap = en as Record<string, string>;
     const taMap = ta as Record<string, string>;
     expect(enMap['produce.cropData.tab.plants']).toBe('Plants');
     expect(enMap['produce.cropData.tab.crops']).toBe('Crops');
-    expect(enMap['produce.cropData.plants.empty']).toBe('Plant records will be managed here.');
     expect(taMap['produce.cropData.tab.plants']).toBe('தாவரங்கள்');
     expect(taMap['produce.cropData.tab.crops']).toBe('பயிர்கள்');
-    expect(taMap['produce.cropData.plants.empty']).toBe('தாவர பதிவுகள் இங்கே நிர்வகிக்கப்படும்.');
+  });
+
+  it.each([
+    ['produce.cta.plantCrop', '+ Plant a Crop', '+ பயிர் நடவு செய்'],
+    ['produce.cta.registerAnimal', '+ Register Animal', '+ கால்நடையைப் பதிவு செய்'],
+    ['produce.cta.registerAsset', '+ Register Asset', '+ சொத்தைப் பதிவு செய்'],
+  ] as const)('the restored Farm Records shortcut key %s reads exactly as before in English and Tamil', (key, enText, taText) => {
+    expect((en as Record<string, string>)[key]).toBe(enText);
+    expect((ta as Record<string, string>)[key]).toBe(taText);
+  });
+
+  it.each(REMOVED_PLACEHOLDER_KEYS)('the replaced placeholder key %s is gone from both catalogues', (key) => {
+    expect((en as Record<string, string>)[key]).toBeUndefined();
+    expect((ta as Record<string, string>)[key]).toBeUndefined();
   });
 
   it('the Tamil pill row shows the two new Tamil labels', async () => {

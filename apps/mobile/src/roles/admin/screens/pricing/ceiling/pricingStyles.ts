@@ -61,7 +61,7 @@ export const styles = StyleSheet.create({
     color: adminColors.onBrand,
   },
   headerSubtitle: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminOverlay.headerText,
     marginTop: adminSpacing.xs,
   },
@@ -81,7 +81,7 @@ export const styles = StyleSheet.create({
   scrollPad: {
     paddingHorizontal: adminSpacing.lg,
     paddingTop: adminSpacing.lg,
-    paddingBottom: adminSpacing.xxxl,
+    paddingBottom: adminSpacing.xl,
   },
 
   // Search bar
@@ -89,7 +89,7 @@ export const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.full,
+    borderRadius: adminRadius.md,
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.sm,
     borderWidth: 1,
@@ -100,7 +100,7 @@ export const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     marginHorizontal: adminSpacing.sm,
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
     paddingVertical: 0,
   },
@@ -110,7 +110,7 @@ export const styles = StyleSheet.create({
 
   // Counts, sections, lists
   recordCountText: {
-    ...adminType.rowMeta,
+    ...adminType.readableMeta,
     color: adminColors.muted,
     marginBottom: adminSpacing.sm,
   },
@@ -162,12 +162,12 @@ export const styles = StyleSheet.create({
     marginRight: adminSpacing.sm,
   },
   cardSubtitle1: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.muted,
     marginTop: adminSpacing.xs,
   },
   cardSubtitle2: {
-    ...adminType.rowMeta,
+    ...adminType.readableMeta,
     color: adminColors.muted,
     marginTop: adminSpacing.xs,
   },
@@ -177,7 +177,7 @@ export const styles = StyleSheet.create({
     borderRadius: adminRadius.full,
   },
   badgeText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
   },
   priceColsRow: {
     flexDirection: 'row',
@@ -188,12 +188,12 @@ export const styles = StyleSheet.create({
     flex: 1,
   },
   priceColLabel: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.muted,
     marginBottom: adminSpacing.xs / 2,
   },
   priceColValue: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
   },
   cardActionsRow: {
@@ -317,11 +317,11 @@ export const styles = StyleSheet.create({
     backgroundColor: adminColors.canvas,
   },
   dropdownSelectedText: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   dropdownHint: {
-    ...adminType.rowMeta,
+    ...adminType.readableMeta,
     color: adminColors.muted,
   },
   dropdownMenu: {
@@ -342,7 +342,7 @@ export const styles = StyleSheet.create({
     backgroundColor: adminColors.muted,
   },
   dropdownOptionText: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   dropdownOptionTextSelected: {
@@ -361,12 +361,12 @@ export const styles = StyleSheet.create({
   },
   dateTextInput: {
     flex: 1,
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
     paddingVertical: 0,
   },
   fieldError: {
-    ...adminType.rowMeta,
+    ...adminType.readableMeta,
     color: adminColors.danger.text,
     marginTop: adminSpacing.xs,
   },
@@ -416,12 +416,12 @@ export const styles = StyleSheet.create({
     color: adminColors.ink,
   },
   saKpiLabel: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.muted,
     marginTop: adminSpacing.xs / 2,
   },
   saFilterCountText: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
     marginBottom: adminSpacing.sm,
   },
@@ -443,7 +443,7 @@ export const styles = StyleSheet.create({
     paddingVertical: adminSpacing.sm,
   },
   saFilterBoxText: {
-    ...adminType.caption,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   saCropCard: {
@@ -464,14 +464,42 @@ export const styles = StyleSheet.create({
     borderBottomColor: adminColors.border,
     marginBottom: adminSpacing.sm,
   },
+  saCropHeaderLeft: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: adminSpacing.sm,
+    marginRight: adminSpacing.sm,
+  },
+  saCropThumbWrap: {
+    width: adminSpacing.xxl + adminSpacing.xs,
+    height: adminSpacing.xxl + adminSpacing.xs,
+    borderRadius: adminRadius.sm,
+    backgroundColor: adminColors.brandTint,
+    alignItems: 'center',
+    justifyContent: 'center',
+    overflow: 'hidden',
+  },
+  saCropThumbFallback: {
+    ...adminType.readableLabel,
+    color: adminColors.brandDeep,
+  },
+  saCropHeaderText: {
+    flex: 1,
+  },
+  saCropCategoryText: {
+    ...adminType.readableLabel,
+    color: adminColors.brandDeep,
+    marginTop: adminSpacing.xs / 2,
+  },
   saCropTitle: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
   },
   saCropGradeSub: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
-    marginTop: 1,
+    marginTop: adminSpacing.xs / 2,
   },
   saCropGradesRow: {
     flexDirection: 'row',
@@ -485,19 +513,24 @@ export const styles = StyleSheet.create({
     borderRightColor: adminColors.border,
     paddingRight: adminSpacing.sm,
   },
+  // Columns after the first need room after the divider line; the first stays
+  // flush with the crop name above it (owner: grade columns looked glued together).
+  saGradeColNotFirst: {
+    paddingLeft: adminSpacing.md,
+  },
   saBadgeColRight: {
     paddingLeft: adminSpacing.sm,
     alignItems: 'flex-end',
     justifyContent: 'center',
   },
   saGradeColLabel: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.muted,
   },
   saGradeColPrice: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
-    marginTop: 2,
+    marginTop: adminSpacing.xs / 2,
   },
   saFreqBadgeWeekly: {
     backgroundColor: adminColors.success.bg,
@@ -506,7 +539,7 @@ export const styles = StyleSheet.create({
     paddingVertical: adminSpacing.xs / 2,
   },
   saFreqTextWeekly: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.success.text,
   },
   saFreqBadgeDaily: {
@@ -516,8 +549,19 @@ export const styles = StyleSheet.create({
     paddingVertical: adminSpacing.xs / 2,
   },
   saFreqTextDaily: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.purple.text,
+  },
+  // The same pill on the danger tokens: the retail list's "Above ceiling" flag (CropGradeCard).
+  saBadgeDanger: {
+    backgroundColor: adminColors.danger.bg,
+    borderRadius: adminRadius.full,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs / 2,
+  },
+  saBadgeDangerText: {
+    ...adminType.readableLabel,
+    color: adminColors.danger.text,
   },
   saBottomBar: {
     backgroundColor: adminColors.card,
@@ -553,7 +597,7 @@ export const styles = StyleSheet.create({
     alignItems: 'center',
   },
   faCardTitle: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
   },
   faActivePill: {
@@ -563,11 +607,11 @@ export const styles = StyleSheet.create({
     paddingVertical: adminSpacing.xs / 2,
   },
   faActivePillText: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.success.text,
   },
   faCardSubtitle: {
-    ...adminType.caption,
+    ...adminType.readableMeta,
     color: adminColors.muted,
     marginTop: adminSpacing.xs,
   },
@@ -580,12 +624,36 @@ export const styles = StyleSheet.create({
     flex: 1,
   },
   faPriceColLabel: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.muted,
   },
   faPriceColValue: {
-    ...adminType.rowTitle,
+    ...adminType.readableValue,
     color: adminColors.ink,
-    marginTop: 2,
+    marginTop: adminSpacing.xs / 2,
+  },
+  historyCategoryRow: {
+    flexDirection: 'row',
+    gap: adminSpacing.xs,
+    paddingBottom: adminSpacing.sm,
+  },
+  historyCategoryChip: {
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
+    borderRadius: adminRadius.full,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    backgroundColor: adminColors.card,
+  },
+  historyCategoryChipActive: {
+    backgroundColor: adminColors.brand,
+    borderColor: adminColors.brand,
+  },
+  historyCategoryChipText: {
+    ...adminType.readableLabel,
+    color: adminColors.ink,
+  },
+  historyCategoryChipTextActive: {
+    color: adminColors.onBrand,
   },
 });

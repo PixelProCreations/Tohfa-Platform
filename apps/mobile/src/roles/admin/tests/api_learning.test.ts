@@ -56,6 +56,7 @@ import {
   updateLearningGroup,
   updateLearningTraining,
   updateLearningVideo,
+  type LearningArticleDto,
 } from '../api/learning';
 import { hasKey } from '../i18n';
 
@@ -110,6 +111,45 @@ describe('roles/admin/api/learning.ts (HTTP contract, BR-59)', () => {
       await deleteLearningArticle(ID);
       expect(lastCall().path).toBe(`/admin/learning/articles/${ID}`);
       expect(lastCall().init?.method).toBe('DELETE');
+    });
+
+    it('BR-269: create and update carry coverImageUploadId / imageUploadIds as given (null clears the cover, [] clears the photos)', async () => {
+      await createLearningArticle({
+        title: 'T',
+        content: 'C',
+        readTime: '4 min',
+        author: 'A',
+        tag: 'soil',
+        coverImageUploadId: 'up-cover',
+        imageUploadIds: ['up-1', 'up-2'],
+      });
+      expect(lastCall().init?.body).toMatchObject({ coverImageUploadId: 'up-cover', imageUploadIds: ['up-1', 'up-2'] });
+
+      await updateLearningArticle(ID, { coverImageUploadId: null, imageUploadIds: [] });
+      expect(lastCall().init?.method).toBe('PATCH');
+      expect(lastCall().init?.body).toEqual({ coverImageUploadId: null, imageUploadIds: [] });
+    });
+
+    it('BR-269: an article read is typed with coverImageUrl and the ordered extra images', async () => {
+      const dto = {
+        id: ID,
+        title: 'T',
+        content: 'C',
+        readTime: '4 min',
+        author: 'A',
+        tag: 'soil',
+        language: 'en',
+        isPublished: true,
+        crops: [],
+        createdAt: '2026-12-01T00:00:00.000Z',
+        updatedAt: '2026-12-01T00:00:00.000Z',
+        coverImageUrl: 'https://s/c.jpg',
+        images: [{ id: 'img-1', url: 'https://s/1.jpg', sortOrder: 1 }],
+      } satisfies LearningArticleDto;
+      requestMock.mockResolvedValueOnce(dto);
+      const read = await getLearningArticle(ID);
+      expect(read.coverImageUrl).toBe('https://s/c.jpg');
+      expect(read.images?.[0]).toEqual({ id: 'img-1', url: 'https://s/1.jpg', sortOrder: 1 });
     });
 
     it('no learning write sends an Idempotency-Key: none of them moves money', async () => {

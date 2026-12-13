@@ -6,7 +6,8 @@
  * raised only the font size, so 12px Poppins sat in a 14px line. Pinned here, for all four sections:
  *   - every field label keeps lg above and sm below AND a line box taller than its glyphs (line height >= 1.3 x size (the body token ratio));
  *   - a helper line is separated from the next label by the next label's lg margin, with no negative margin anywhere;
- *   - the multiline boxes (description, notes) have a roomy minHeight from the token scale and token paddings;
+ *   - the multiline box (description) has a roomy minHeight from the token scale and token paddings (the Notes box
+ *     was removed by the owner 12/9);
  *   - the Section 1 crop image box spans the card and keeps its helper sm below. (The notes-row image and
  *     document upload buttons were removed by the owner 12/8; the Section 1 control is the only upload, BR-263.)
  * StyleSheet.create is the identity here, so a node's style prop holds the real style objects.
@@ -45,6 +46,7 @@ const hooks = vi.hoisted(() => ({
   useCreateCropMaster: vi.fn(),
   useUpdateCropMaster: vi.fn(),
   useCropGrowthPatterns: vi.fn(),
+  useCropAttributeOptions: vi.fn(),
 }));
 vi.mock('../api/produceHooks', () => hooks);
 
@@ -113,6 +115,11 @@ beforeEach(() => {
   hooks.useCreateCropMaster.mockReturnValue(mutation);
   hooks.useUpdateCropMaster.mockReturnValue(mutation);
   hooks.useCropGrowthPatterns.mockReturnValue({ data: { items: PATTERNS }, isLoading: false, isError: false });
+  hooks.useCropAttributeOptions.mockReturnValue({
+    data: { botanicalNames: [], families: [], classifications: [], varieties: [] },
+    isLoading: false,
+    isError: false,
+  });
 });
 
 describe('Section 1: Crop category sits clear of the Crop Name box and its picker', () => {
@@ -146,10 +153,10 @@ describe('every label, helper line and picker text has a line box taller than it
     const tree = await mount();
     const labelStyle = labelAbove(byTestId(tree, 'addCrop.input.name')).props.style;
     const labels = tree.root.findAll((n) => (n.type as unknown) === 'Text' && n.props.style === labelStyle);
-    // name, category, local name, description, 4 botanical, 5 growing, growth pattern, notes. BR-264: a new crop
-    // starts with no stage rows (they come from the picked pattern), so the old 7 fixed stage labels are not counted;
-    // the stage rows' labels are pinned in the BR-264 block below.
-    expect(labels.length).toBeGreaterThanOrEqual(15);
+    // name, category, local name, description, 4 botanical, 5 growing, growth pattern (the Notes label went with its
+    // box, owner 12/9). BR-264: a new crop starts with no stage rows (they come from the picked pattern), so the old 7
+    // fixed stage labels are not counted; the stage rows' labels are pinned in the BR-264 block below.
+    expect(labels.length).toBeGreaterThanOrEqual(14);
     expectLineBoxFitsGlyphs(labelStyle, 'field label');
     expectLineBoxFitsGlyphs(textNode(tree, t('produce.addCrop.stagesHint')).props.style, 'stages helper');
     expectLineBoxFitsGlyphs(textNode(tree, t('produce.addCrop.categoryPlaceholder')).props.style, 'picker placeholder');
@@ -176,7 +183,7 @@ describe('Section 1: Crop Description has air above and a roomy box', () => {
     expect(flat(label.props.style).marginBottom).toBe(adminSpacing.sm);
   });
 
-  it.each(['addCrop.input.description', 'addCrop.input.notes'])('%s: minHeight from the token scale, token paddings, text starts at the top', async (id) => {
+  it.each(['addCrop.input.description'])('%s: minHeight from the token scale, token paddings, text starts at the top', async (id) => {
     const tree = await mount();
     const s = flat(byTestId(tree, id).props.style);
     expect(s.height).toBeUndefined();
@@ -185,6 +192,19 @@ describe('Section 1: Crop Description has air above and a roomy box', () => {
     expect(s.paddingHorizontal).toBe(adminSpacing.sm);
     expect(s.textAlignVertical).toBe('top');
     expectLineBoxFitsGlyphs(s, id);
+  });
+});
+
+describe('the Notes box is gone (owner 12/9)', () => {
+  it('no notes input, so the stages card is the last card before Save / Cancel', async () => {
+    const tree = await mount();
+    expect(tree.root.findAll((n) => typeof n.type === 'string' && n.props.testID === 'addCrop.input.notes')).toHaveLength(0);
+    const total = byTestId(tree, 'addCrop.total');
+    const stagesCard = total.parent!.parent!;
+    const btnRow = byTestId(tree, 'addCrop.save').parent!;
+    // The button row follows the stages card directly and keeps its own md top margin.
+    expect(sibling(stagesCard, 1)).toBe(btnRow);
+    expect(flat(btnRow.props.style).marginTop).toBe(adminSpacing.md);
   });
 });
 
@@ -244,8 +264,8 @@ describe('BR-264: the growth pattern picker and the editable stage rows keep the
       expect(flat(label.props.style).marginBottom).toBe(adminSpacing.sm);
       expect(flat(rowView.props.style).marginTop).toBeUndefined();
     }
-    // name, category, local name, description, 4 botanical, 5 growing, growth pattern, 3 stages, notes
-    expect(tree.root.findAll((n) => (n.type as unknown) === 'Text' && n.props.style === nameLabelStyle).length).toBeGreaterThanOrEqual(18);
+    // name, category, local name, description, 4 botanical, 5 growing, growth pattern, 3 stages (no Notes, owner 12/9)
+    expect(tree.root.findAll((n) => (n.type as unknown) === 'Text' && n.props.style === nameLabelStyle).length).toBeGreaterThanOrEqual(17);
   });
 
   it('stage inputs use the form input style (minHeight, no fixed height)', async () => {

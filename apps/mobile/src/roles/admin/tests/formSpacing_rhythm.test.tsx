@@ -11,7 +11,7 @@
  *   - buttons in one row (Save Crop / Cancel, Back / Next) share one top edge and one height, and a lone Save /
  *     Next starts the same distance below its card as a row does.
  * Also: the Farm Data crop card's line 1 shows the server crop code (CRP-001), not the slug; the Plants /
- * Livestock / Assets placeholders have padding; no hex colour in the changed style blocks.
+ * Livestock / Assets no-access lines (which replaced their placeholders) have padding; no hex colour in the changed style blocks.
  * StyleSheet.create is the identity here, so a node's style prop holds the real style objects.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -54,6 +54,7 @@ const hooks = vi.hoisted(() => ({
   usePlatformEventList: vi.fn(),
   useUpdateCropMaster: vi.fn(),
   useCropGrowthPatterns: vi.fn(),
+  useCropAttributeOptions: vi.fn(),
   useCreateAdminAnimal: vi.fn(),
   useCreateAdminDiaryEntry: vi.fn(),
   useCreateAdminFarmAsset: vi.fn(),
@@ -133,6 +134,11 @@ beforeEach(() => {
   hooks.usePlatformEventList.mockReturnValue({ data: { items: [] }, isLoading: false, isError: false });
   hooks.useDiaryCategoryList.mockReturnValue({ data: { categories: [] }, isLoading: false, isError: false });
   hooks.useCropGrowthPatterns.mockReturnValue({ data: { items: [] }, isLoading: false, isError: false });
+  hooks.useCropAttributeOptions.mockReturnValue({
+    data: { botanicalNames: [], families: [], classifications: [], varieties: [] },
+    isLoading: false,
+    isError: false,
+  });
   for (const h of [
     hooks.useCreateCropMaster,
     hooks.useCreateDiaryActivities,
@@ -167,7 +173,8 @@ describe('Add / Edit Crop Type: CreateEventScreen field rhythm', () => {
     const tree = await mount();
     const nameInput = byTestId(tree, 'addCrop.input.name');
     const cards = expectCardsOpenWithLabel(tree, nameInput.parent!.props.style, sibling(nameInput, -1).props.style, 'crop form');
-    expect(cards).toBe(5);
+    // Sections 1-4; the fifth (Notes) card was removed by the owner 12/9.
+    expect(cards).toBe(4);
   });
 
   it('the stages helper sits sm under its section title and sm above its card (the Crop Code helper was removed, BR-257k)', async () => {
@@ -335,9 +342,12 @@ describe('Farm Data crop card and placeholders', () => {
     expect(lines).not.toContain('avocado · Avocado');
   });
 
-  it.each(['plants', 'livestock', 'assets'] as const)('the %s placeholder has comfortable padding', async (segment) => {
+  // The placeholders were replaced by the master lists; this mount lacks admin.catalog_options.manage, so the
+  // tab shows the no-access line in the same padded block (catalogOptions_spacing pins the list and its form).
+  it.each(['plants', 'livestock', 'assets'] as const)('the %s no-access line (which replaced the placeholder) has comfortable padding', async (segment) => {
     const tree = await mount(segment);
-    const s = flat(byTestId(tree, `cropData.${segment}Placeholder`).props.style);
+    expect(tree.root.findAll((n) => typeof n.type === 'string' && n.props.testID === `cropData.${segment}Placeholder`)).toHaveLength(0);
+    const s = flat(byTestId(tree, 'catalog.noAccess').props.style);
     expect(num(s.paddingVertical)).toBeGreaterThanOrEqual(adminSpacing.lg);
     expect(num(s.paddingHorizontal)).toBeGreaterThanOrEqual(adminSpacing.sm);
   });

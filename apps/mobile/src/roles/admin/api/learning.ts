@@ -100,6 +100,17 @@ export interface LearningCropRef {
 }
 
 /**
+ * BR-269: one of an article's extra photos (not the cover). `url` is a
+ * short-lived signed read URL: show it, never store it. `id` is what an edit
+ * sends back in `imageUploadIds` to keep the photo.
+ */
+export interface LearningArticleImageDto {
+  id: string;
+  url: string;
+  sortOrder: number;
+}
+
+/**
  * docs/openapi.yaml LearningArticleSummary: one row of the admin article list.
  * Carries the snippet only — the body comes from the detail read (BR-59f).
  */
@@ -116,6 +127,13 @@ export interface LearningArticleSummaryDto extends LearningReviewFields {
   isPublished: boolean;
   /** BR-59r. Always present, ordered by name, `[]` when untagged. */
   crops: LearningCropRef[];
+  /**
+   * BR-269: the cover photo's signed read URL, null when there is none.
+   * Optional because a server from before BR-269 omits it: absent = no cover.
+   */
+  coverImageUrl?: string | null;
+  /** BR-269: the extra photos (cover excluded), ordered. Optional as coverImageUrl: absent = none. */
+  images?: LearningArticleImageDto[];
   createdAt: string;
   updatedAt: string;
 }
@@ -268,6 +286,17 @@ export interface CreateLearningArticleBody {
    * soft-deleted id is 422 VALIDATION_FAILED.
    */
   cropIds?: string[];
+  /**
+   * BR-269: the cover, as the `id` of an ARTICLE_IMAGE upload. On an update,
+   * OMITTED leaves the cover unchanged and null removes it.
+   */
+  coverImageUploadId?: string | null;
+  /**
+   * BR-269: the complete ordered set of extra photos (max 6, no duplicates,
+   * never the cover's id). On an update, OMITTED leaves them unchanged and `[]`
+   * removes them all.
+   */
+  imageUploadIds?: string[];
 }
 
 /** docs/openapi.yaml UpdateLearningArticleRequest: every field optional, same bounds. */

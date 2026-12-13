@@ -3,10 +3,12 @@
  * main view of ProduceControlFlow. Data: GET /admin/produce/{records,calendar,
  * calendar/events,filter-options}, all behind produce.calendar.view_consolidated.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   Modal,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
@@ -20,7 +22,14 @@ import type { Can } from '../../permissions/can';
 import { getLocale, t, type TranslationKey } from '../../i18n';
 import { todayInIndia } from '../../api/pricingMappers';
 import { useFarmerList } from '../../api/farmerHooks';
-import type { ProduceCalendarEventDto, ProduceEventType, ProduceFilters } from '../../api/produce';
+import { getAdminDiaryEntry, type AdminDiaryEntryDetailDto } from '../../api/adminFarmRecords';
+import {
+  getProduceRecordDetail,
+  type ProduceCalendarEventDto,
+  type ProduceEventType,
+  type ProduceFilters,
+  type ProduceRecordDetailDto,
+} from '../../api/produce';
 import {
   useProduceCalendar,
   useProduceCalendarEvents,
@@ -46,11 +55,15 @@ import {
   countText,
   dayMarks,
   dayParam,
+  formatActivityFieldLabel,
+  formatActivityFieldValue,
+  formatEventDuration,
+  localizedTaxonomyName,
   monthCells,
   monthParam,
   nextOption,
-  produceEventMeta,
   produceEventTitle,
+  produceEventTypeKey,
   shiftMonth,
   yearMonthOf,
 } from './produceLogic';
@@ -80,13 +93,16 @@ const WEEKDAY_KEYS: readonly TranslationKey[] = [
   'produce.weekday.sun',
 ];
 
-/** Farm diary activity: purple, the one admin semantic tone the other three markers do not use. */
-const ACTIVITY_DOT_COLOR = adminColors.purple.text;
+/** Bright, high-contrast semantic marker colours so dots stand out cleanly on day cells. */
+const PLANTING_DOT_COLOR = adminColors.platform.info;
+const GROWTH_STAGE_DOT_COLOR = adminColors.brand;
+const HARVEST_DOT_COLOR = adminColors.platform.success;
+const ACTIVITY_DOT_COLOR = adminColors.platform.purple;
 
 function eventDotColor(type: ProduceEventType): string {
-  if (type === 'PLANTING') return adminColors.info.text;
-  if (type === 'HARVEST') return adminColors.success.text;
-  if (type === 'GROWTH_STAGE') return adminColors.brandDeep;
+  if (type === 'PLANTING') return PLANTING_DOT_COLOR;
+  if (type === 'HARVEST') return HARVEST_DOT_COLOR;
+  if (type === 'GROWTH_STAGE') return GROWTH_STAGE_DOT_COLOR;
   if (type === 'ACTIVITY') return ACTIVITY_DOT_COLOR;
   // A type a newer server sends that this build does not know: neutral, never a guess.
   return adminColors.muted;
@@ -112,6 +128,9 @@ export function ProduceCalendarView({
   const today = useMemo(() => todayInIndia(), []);
   const [ym, setYm] = useState(() => yearMonthOf(today));
   const [selectedDay, setSelectedDay] = useState<number>(() => Number(today.slice(8, 10)));
+  const [showDayModal, setShowDayModal] = useState(false);
+  const [recordDetailsById, setRecordDetailsById] = useState<Record<string, ProduceRecordDetailDto>>({});
+  const [diaryDetailsById, setDiaryDetailsById] = useState<Record<string, AdminDiaryEntryDetailDto>>({});
   const [showFiltersModal, setShowFiltersModal] = useState(false);
   const [searchTxt, setSearchTxt] = useState('');
   const [zoneId, setZoneId] = useState<string | undefined>(undefined);
@@ -179,6 +198,50 @@ export function ProduceCalendarView({
   const openQuick = (target: (() => void) | undefined) => {
     if (target) target();
   };
+
+  const recordById = useMemo(() => {
+    const map = new Map<string, (typeof records.items)[number]>();
+    for (const r of records.items) map.set(r.id, r);
+    return map;
+  }, [records.items]);
+
+  // Fetch richer record & diary details when the air-floating day popup is open;
+  // failures are ignored silently so permission limits or mocked test runners never break.
+  useEffect(() => {
+    if (!showDayModal || !canView || events.items.length === 0) return undefined;
+    const controller = new AbortController();
+
+    const missingRecordIds = Array.from(new Set(events.items.map((item) => item.record.id))).filter(
+      (id) => !recordDetailsById[id],
+    );
+    for (const recordId of missingRecordIds) {
+      getProduceRecordDetail(recordId, controller.signal)
+        .then((detail) => {
+          if (controller.signal.aborted || !detail || typeof detail !== 'object' || !('id' in detail)) return;
+          setRecordDetailsById((prev) => (prev[recordId] ? prev : { ...prev, [recordId]: detail }));
+        })
+        .catch(() => undefined);
+    }
+
+    if (canPickFarmer) {
+      const missingActivities = events.items
+        .filter((item) => item.eventType === 'ACTIVITY' && item.activity?.id && !diaryDetailsById[item.activity.id])
+        .map((item) => ({ farmerId: item.record.farmer.id, entryId: item.activity!.id }));
+      const seenEntry = new Set<string>();
+      for (const { farmerId, entryId } of missingActivities) {
+        if (seenEntry.has(entryId)) continue;
+        seenEntry.add(entryId);
+        getAdminDiaryEntry(farmerId, entryId, controller.signal)
+          .then((detail) => {
+            if (controller.signal.aborted || !detail || typeof detail !== 'object' || !('id' in detail)) return;
+            setDiaryDetailsById((prev) => (prev[entryId] ? prev : { ...prev, [entryId]: detail }));
+          })
+          .catch(() => undefined);
+      }
+    }
+
+    return () => controller.abort();
+  }, [showDayModal, canView, canPickFarmer, events.items, recordDetailsById, diaryDetailsById]);
 
   return (
     <SafeAreaView style={styles.container}>
@@ -265,31 +328,39 @@ export function ProduceCalendarView({
           <View style={styles.calendarGrid}>
             {cells.map((day, cIdx) => {
               if (day === null) {
-                return <View key={`empty-${cIdx}`} style={styles.calendarEmptyCell} />;
+                return (
+                  <View key={`empty-${cIdx}`} style={styles.calendarCellSlot}>
+                    <View style={styles.calendarEmptyCell} />
+                  </View>
+                );
               }
               const iso = dayParam(ym, day);
               const marks = dayMarks(calendar.data, iso);
               const isSelected = selectedDay === day;
               const isToday = iso === today;
               return (
-                <TouchableOpacity
-                  key={`day-${day}`}
-                  style={[
-                    styles.calendarDayCell,
-                    isSelected && styles.calendarDayCellSelected,
-                    isToday && styles.calendarDayCellToday,
-                  ]}
-                  onPress={() => setSelectedDay(day)}
-                  activeOpacity={0.7}
-                >
-                  <Text style={[styles.calendarDayNumber, isSelected && styles.calendarDayNumberSelected]}>{day}</Text>
-                  <View style={styles.dayDotsRow}>
-                    {marks.planting && <View style={[styles.calendarDot, { backgroundColor: adminColors.info.text }]} />}
-                    {marks.growthStage && <View style={[styles.calendarDot, { backgroundColor: adminColors.brandDeep }]} />}
-                    {marks.harvest && <View style={[styles.calendarDot, { backgroundColor: adminColors.success.text }]} />}
-                    {marks.activity && <View style={[styles.calendarDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />}
-                  </View>
-                </TouchableOpacity>
+                <View key={`day-${day}`} style={styles.calendarCellSlot}>
+                  <TouchableOpacity
+                    style={[
+                      styles.calendarDayCell,
+                      isSelected && styles.calendarDayCellSelected,
+                      isToday && styles.calendarDayCellToday,
+                    ]}
+                    onPress={() => {
+                      setSelectedDay(day);
+                      setShowDayModal(true);
+                    }}
+                    activeOpacity={0.7}
+                  >
+                    <Text style={[styles.calendarDayNumber, isSelected && styles.calendarDayNumberSelected]}>{day}</Text>
+                    <View style={styles.dayDotsRow}>
+                      {marks.planting && <View style={[styles.calendarDot, { backgroundColor: PLANTING_DOT_COLOR }]} />}
+                      {marks.growthStage && <View style={[styles.calendarDot, { backgroundColor: GROWTH_STAGE_DOT_COLOR }]} />}
+                      {marks.harvest && <View style={[styles.calendarDot, { backgroundColor: HARVEST_DOT_COLOR }]} />}
+                      {marks.activity && <View style={[styles.calendarDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />}
+                    </View>
+                  </TouchableOpacity>
+                </View>
               );
             })}
           </View>
@@ -297,11 +368,11 @@ export function ProduceCalendarView({
 
         <View style={styles.legendRow}>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: adminColors.info.text }]} />
+            <View style={[styles.legendDot, { backgroundColor: PLANTING_DOT_COLOR }]} />
             <Text style={styles.legendText}>{t('produce.legend.planting')}</Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: adminColors.brandDeep }]} />
+            <View style={[styles.legendDot, { backgroundColor: GROWTH_STAGE_DOT_COLOR }]} />
             <Text style={styles.legendText}>{t('produce.legend.growthStage')}</Text>
           </View>
           <View style={styles.legendItem}>
@@ -309,7 +380,7 @@ export function ProduceCalendarView({
             <Text style={styles.legendText}>{t('produce.legend.expectedHarvest')}</Text>
           </View>
           <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: adminColors.success.text }]} />
+            <View style={[styles.legendDot, { backgroundColor: HARVEST_DOT_COLOR }]} />
             <Text style={styles.legendText}>{t('produce.legend.pastHarvest')}</Text>
           </View>
           <View style={styles.legendItem}>
@@ -336,25 +407,6 @@ export function ProduceCalendarView({
             <FilterSlidersIcon size={20} color={adminColors.brand} />
           </TouchableOpacity>
         </View>
-
-        <Text style={styles.dateSectionHeader}>{formatProduceDate(selectedIso)}</Text>
-
-        {events.items.map((item, idx) => (
-          <View key={`${item.record.id}-${item.eventType}-${idx}`} style={styles.activityCard}>
-            <View style={styles.activityTopRow}>
-              <View style={styles.activityTitleWrap}>
-                <View style={[styles.activityDot, { backgroundColor: eventDotColor(item.eventType) }]} />
-                <Text style={styles.activityTitle}>{eventTitleText(item)}</Text>
-              </View>
-              <ProduceStatusBadge label={t('produce.event.recorded')} tone="success" />
-            </View>
-            <Text style={styles.activityMeta}>{produceEventMeta(item, getLocale())}</Text>
-            <Text style={styles.activityDate}>{formatProduceDate(item.date)}</Text>
-          </View>
-        ))}
-        {!events.isLoading && events.items.length === 0 && (
-          <Text style={styles.activityMeta}>{canView ? t('produce.calendar.noEvents') : PRODUCE_DASH}</Text>
-        )}
 
         <Text style={styles.explanatoryFootnote}>{t('produce.calendar.footnote')}</Text>
 
@@ -387,12 +439,257 @@ export function ProduceCalendarView({
             <Text style={styles.quickActionLabel}>{t('produce.quick.cropData')}</Text>
           </TouchableOpacity>
         </View>
-
-        <View style={styles.bottomSpacer} />
       </ScrollView>
+
+      <Modal visible={showDayModal} transparent animationType="fade" onRequestClose={() => setShowDayModal(false)}>
+        <View style={styles.dayModalOverlay}>
+          <Pressable style={styles.dayModalBackdrop} onPress={() => setShowDayModal(false)} />
+          <View style={styles.dayModalCard}>
+            <View style={styles.dayModalHeader}>
+              <View style={styles.dayModalHeaderLeft}>
+                <Text style={styles.filterModalTitle}>{formatProduceDate(selectedIso)}</Text>
+                {events.items.length > 0 && (
+                  <Text style={styles.dayModalCountSubtitle}>
+                    {events.items.length === 1
+                      ? t('produce.calendar.eventSingle')
+                      : t('produce.calendar.eventsCount', { count: events.items.length })}
+                  </Text>
+                )}
+              </View>
+              <TouchableOpacity
+                onPress={() => setShowDayModal(false)}
+                activeOpacity={0.7}
+                accessibilityLabel={t('produce.close')}
+                style={styles.modalCloseBtn}
+              >
+                <CloseIcon size={20} color={adminColors.muted} />
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView
+              style={styles.dayModalScroll}
+              contentContainerStyle={styles.dayModalScrollContent}
+              showsVerticalScrollIndicator
+              nestedScrollEnabled
+            >
+              {events.isLoading && events.items.length === 0 ? (
+                <View style={styles.dayModalStateWrap}>
+                  <ActivityIndicator size="small" color={adminColors.brand} />
+                </View>
+              ) : events.items.length === 0 ? (
+                <View style={styles.dayModalStateWrap}>
+                  <Text style={styles.dayModalEmptyText}>
+                    {canView ? t('produce.calendar.noEvents') : PRODUCE_DASH}
+                  </Text>
+                </View>
+              ) : (
+                <>
+                  {events.items.map((item, idx) => {
+                    const locale = getLocale();
+                    const recSummary = recordById.get(item.record.id);
+                    const recDetail = recordDetailsById[item.record.id];
+                    const diaryDetail = item.activity?.id ? diaryDetailsById[item.activity.id] : undefined;
+                    const rec = recDetail ?? recSummary;
+
+                    const cropName = item.record.crop?.name ?? t('produce.activity.farm');
+                    const cropExtraParts = [
+                      rec?.variety,
+                      rec?.crop.botanicalName,
+                    ].filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+                    const cropText =
+                      item.record.crop && cropExtraParts.length > 0
+                        ? `${cropName} · ${cropExtraParts.join(' · ')}`
+                        : cropName;
+
+                    const farmerText = rec?.farmer.tohfaFarmerId
+                      ? `${item.record.farmer.name} (${rec.farmer.tohfaFarmerId})`
+                      : item.record.farmer.name;
+
+                    const plotBase = item.record.plot?.name ?? t('produce.activity.wholeFarm');
+                    const plotParts = [
+                      rec?.farm.name,
+                      rec?.plot.areaAcres !== null && rec?.plot.areaAcres !== undefined
+                        ? `${plotBase} (${t('produce.detail.acresUnit', { count: rec.plot.areaAcres })})`
+                        : plotBase,
+                    ].filter((v): v is string => typeof v === 'string' && v.trim() !== '');
+                    const farmPlotText = item.record.plot ? plotParts.join(' · ') : plotBase;
+
+                    const zoneText = item.record.zone?.name
+                      ? rec?.zone?.code
+                        ? `${item.record.zone.name} (${rec.zone.code})`
+                        : item.record.zone.name
+                      : null;
+
+                    const timeDurationParts = diaryDetail
+                      ? [
+                          diaryDetail.activityTime?.trim() || null,
+                          formatEventDuration(diaryDetail.minutes) || null,
+                        ].filter((v): v is string => Boolean(v))
+                      : [];
+
+                    const mediaParts = diaryDetail
+                      ? [
+                          diaryDetail.workers.length > 0
+                            ? `${diaryDetail.workers.length} ${t('produce.detail.workers').toLowerCase()}`
+                            : null,
+                          diaryDetail.photos.length > 0
+                            ? `${diaryDetail.photos.length} ${t('produce.detail.photos').toLowerCase()}`
+                            : null,
+                          diaryDetail.voiceNoteDurationS !== null && diaryDetail.voiceNoteDurationS > 0
+                            ? `${diaryDetail.voiceNoteDurationS}s ${t('produce.detail.voiceNote').toLowerCase()}`
+                            : null,
+                        ].filter((v): v is string => Boolean(v))
+                      : [];
+
+                    const soilIrrigationParts = recDetail
+                      ? [recDetail.plot.soilType, recDetail.plot.irrigationType, recDetail.plot.sunExposure].filter(
+                          (v): v is string => typeof v === 'string' && v.trim() !== '',
+                        )
+                      : [];
+
+                    const detailRows: { label: string; value: string }[] = [
+                      { label: t('produce.detail.crop'), value: cropText },
+                      ...(item.activity
+                        ? [
+                            {
+                              label: t('produce.detail.category'),
+                              value: localizedTaxonomyName(
+                                item.activity.categoryName,
+                                item.activity.categoryNameTa,
+                                locale,
+                              ),
+                            },
+                          ]
+                        : []),
+                      ...(item.stage
+                        ? [
+                            {
+                              label: t('produce.detail.stage'),
+                              value: `${item.stage.name} (${item.stage.code})`,
+                            },
+                          ]
+                        : []),
+                      { label: t('produce.detail.farmer'), value: farmerText },
+                      { label: t('produce.detail.farm'), value: farmPlotText },
+                      ...(zoneText ? [{ label: t('produce.detail.zone'), value: zoneText }] : []),
+                      ...(rec?.status ? [{ label: t('produce.detail.status'), value: rec.status }] : []),
+                      ...(rec?.plantedOn
+                        ? [{ label: t('produce.detail.planted'), value: formatProduceDate(rec.plantedOn) }]
+                        : []),
+                      ...(rec?.expectedHarvestOn
+                        ? [{ label: t('produce.detail.expectedHarvest'), value: formatProduceDate(rec.expectedHarvestOn) }]
+                        : []),
+                      ...(rec?.actualHarvestOn
+                        ? [{ label: t('produce.detail.actualHarvest'), value: formatProduceDate(rec.actualHarvestOn) }]
+                        : []),
+                      ...(rec?.expectedYieldKg !== null && rec?.expectedYieldKg !== undefined
+                        ? [
+                            {
+                              label: t('produce.detail.expectedYield'),
+                              value: t('produce.detail.kgUnit', { count: rec.expectedYieldKg }),
+                            },
+                          ]
+                        : []),
+                      ...(rec?.actualYieldKg !== null && rec?.actualYieldKg !== undefined
+                        ? [
+                            {
+                              label: t('produce.detail.actualYield'),
+                              value: t('produce.detail.kgUnit', { count: rec.actualYieldKg }),
+                            },
+                          ]
+                        : []),
+                      ...(soilIrrigationParts.length > 0
+                        ? [{ label: t('produce.detail.soil'), value: soilIrrigationParts.join(' · ') }]
+                        : []),
+                      ...(recDetail
+                        ? [
+                            {
+                              label: t('produce.detail.relatedLogs'),
+                              value: `${recDetail.related.diaryEntryCount} diary · ${recDetail.related.inputLogCount} inputs`,
+                            },
+                          ]
+                        : []),
+                      ...(timeDurationParts.length > 0
+                        ? [{ label: t('produce.detail.timeDuration'), value: timeDurationParts.join(' · ') }]
+                        : []),
+                      ...(mediaParts.length > 0
+                        ? [{ label: t('produce.detail.activityDetails'), value: mediaParts.join(' · ') }]
+                        : []),
+                      ...(diaryDetail?.addedOnBehalf && diaryDetail.createdByAdminName
+                        ? [{ label: t('produce.detail.loggedBy'), value: diaryDetail.createdByAdminName }]
+                        : []),
+                    ];
+
+                    const activityFieldEntries = diaryDetail?.activityFields
+                      ? Object.entries(diaryDetail.activityFields)
+                          .map(([k, val]) => {
+                            const formatted = formatActivityFieldValue(val);
+                            return formatted ? { key: k, label: formatActivityFieldLabel(k), value: formatted } : null;
+                          })
+                          .filter((x): x is { key: string; label: string; value: string } => x !== null)
+                      : [];
+
+                    return (
+                      <View key={`${item.record.id}-${item.eventType}-${idx}`} style={styles.activityCard}>
+                        <View style={styles.activityTopRow}>
+                          <View style={styles.activityTitleWrap}>
+                            <View style={[styles.activityDot, { backgroundColor: eventDotColor(item.eventType) }]} />
+                            <Text style={styles.activityTitle}>{eventTitleText(item)}</Text>
+                          </View>
+                          <ProduceStatusBadge label={t('produce.event.recorded')} tone="success" />
+                        </View>
+
+                        <View style={styles.cardEventTypeRow}>
+                          <Text style={[styles.cardTypeTag, { color: eventDotColor(item.eventType) }]}>
+                            {t(produceEventTypeKey(item.eventType))}
+                          </Text>
+                          <Text style={styles.activityDate}>{formatProduceDate(item.date)}</Text>
+                        </View>
+
+                        <View style={styles.cardDivider} />
+
+                        <View style={styles.detailGrid}>
+                          {detailRows.map((row) => (
+                            <View key={row.label} style={styles.detailRow}>
+                              <Text style={styles.detailLabel}>{row.label}</Text>
+                              <Text style={styles.detailValue}>{row.value}</Text>
+                            </View>
+                          ))}
+                        </View>
+
+                        {activityFieldEntries.length > 0 && (
+                          <View style={styles.activityFieldsBox}>
+                            {activityFieldEntries.map((entry) => (
+                              <View key={entry.key} style={styles.detailRow}>
+                                <Text style={styles.detailLabel}>{entry.label}</Text>
+                                <Text style={styles.detailValue}>{entry.value}</Text>
+                              </View>
+                            ))}
+                          </View>
+                        )}
+                      </View>
+                    );
+                  })}
+                  {events.hasMore && (
+                    <TouchableOpacity
+                      style={styles.dayModalLoadMoreBtn}
+                      onPress={() => events.loadMore()}
+                      disabled={events.isLoading}
+                      activeOpacity={0.75}
+                    >
+                      <Text style={styles.dayModalLoadMoreText}>{t('stockShared.loadMore')}</Text>
+                    </TouchableOpacity>
+                  )}
+                </>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
 
       <Modal visible={showFiltersModal} transparent animationType="slide" onRequestClose={closeFilters}>
         <View style={styles.modalOverlay}>
+          <Pressable style={styles.modalBackdropHit} onPress={closeFilters} />
           <View style={styles.filterCard}>
             <View style={styles.filterModalHeader}>
               <Text style={styles.filterModalTitle}>{t('produce.filters.title')}</Text>
@@ -554,8 +851,8 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   scrollContent: {
     paddingHorizontal: adminSpacing.lg,
-    paddingTop: adminSpacing.md,
-    paddingBottom: adminSpacing.xl,
+    paddingTop: adminSpacing.lg,
+    paddingBottom: adminSpacing.xxl,
   },
   overviewCard: {
     backgroundColor: adminColors.card,
@@ -563,7 +860,7 @@ const styles = StyleSheet.create({
     padding: adminSpacing.lg,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.lg,
+    marginBottom: adminSpacing.xl,
     ...adminShadow.sm,
   },
   overviewTitle: {
@@ -602,7 +899,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginVertical: adminSpacing.sm,
+    marginTop: adminSpacing.xs,
+    marginBottom: adminSpacing.md,
     paddingHorizontal: adminSpacing.xs,
   },
   monthNavBtn: {
@@ -626,12 +924,12 @@ const styles = StyleSheet.create({
   calendarContainer: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.lg,
-    padding: adminSpacing.sm,
+    padding: adminSpacing.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.sm,
+    marginBottom: adminSpacing.md,
   },
-  weekHeadersRow: { flexDirection: 'row', marginBottom: adminSpacing.xsSm },
+  weekHeadersRow: { flexDirection: 'row', marginBottom: adminSpacing.sm },
   weekHeaderCell: {
     flex: 1,
     textAlign: 'center',
@@ -642,15 +940,15 @@ const styles = StyleSheet.create({
     color: adminColors.brandDeep,
   },
   calendarGrid: { flexDirection: 'row', flexWrap: 'wrap' },
-  calendarEmptyCell: { width: '14.28%', height: 48 },
+  calendarCellSlot: { width: '14.28%', padding: 3 },
+  calendarEmptyCell: { width: '100%', height: 48 },
   calendarDayCell: {
-    width: '14.28%',
+    width: '100%',
     height: 48,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 10,
     backgroundColor: adminColors.card,
-    marginVertical: 2,
     borderWidth: 1,
     borderColor: adminColors.border,
   },
@@ -664,32 +962,33 @@ const styles = StyleSheet.create({
     color: adminColors.ink,
   },
   calendarDayNumberSelected: { color: adminColors.brand, fontWeight: '800' },
-  dayDotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 2, minHeight: 8 },
-  calendarDot: { width: 5, height: 5, borderRadius: 3 },
+  dayDotsRow: { flexDirection: 'row', alignItems: 'center', gap: 3, marginTop: 3, minHeight: 8 },
+  calendarDot: { width: 6, height: 6, borderRadius: 3 },
   legendRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'space-between',
+    justifyContent: 'flex-start',
     flexWrap: 'wrap',
-    paddingHorizontal: 2,
-    rowGap: 6,
+    paddingHorizontal: adminSpacing.xs,
+    columnGap: adminSpacing.md,
+    rowGap: adminSpacing.sm,
     marginTop: adminSpacing.xs,
-    marginBottom: adminSpacing.md,
+    marginBottom: adminSpacing.lg,
   },
-  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 5 },
-  legendDot: { width: 7, height: 7, borderRadius: 4 },
+  legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  legendDot: { width: 8, height: 8, borderRadius: 4 },
   legendRing: {
-    width: 8.5,
-    height: 8.5,
+    width: 9,
+    height: 9,
     borderRadius: 4.5,
-    borderWidth: 1.8,
-    borderColor: adminColors.success.text,
+    borderWidth: 2,
+    borderColor: HARVEST_DOT_COLOR,
     backgroundColor: 'transparent',
   },
   legendText: {
     ...adminType.body,
-    fontSize: 11.5,
-    lineHeight: 16,
+    fontSize: 12,
+    lineHeight: 17,
     fontWeight: '500',
     color: adminColors.muted,
   },
@@ -701,8 +1000,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
-    height: 46,
-    marginBottom: adminSpacing.md,
+    height: 48,
+    marginBottom: adminSpacing.lg,
     gap: adminSpacing.xs,
   },
   searchInput: {
@@ -713,53 +1012,12 @@ const styles = StyleSheet.create({
     color: adminColors.ink,
   },
   filterTouchBtn: { padding: adminSpacing.xs },
-  dateSectionHeader: {
-    ...adminType.sectionHead,
-    fontSize: 16,
-    lineHeight: 22,
-    fontWeight: '800',
-    color: adminColors.brandDeep,
-    marginTop: adminSpacing.sm,
-    marginBottom: adminSpacing.sm,
-  },
-  activityCard: {
-    backgroundColor: adminColors.card,
-    borderRadius: adminRadius.xl,
-    padding: adminSpacing.md,
-    borderWidth: 1,
-    borderColor: adminColors.border,
-    marginBottom: adminSpacing.sm,
-  },
-  activityTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
-  activityTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.sm },
-  activityDot: { width: 8, height: 8, borderRadius: 4 },
-  activityTitle: {
-    ...adminType.rowTitle,
-    fontSize: 15,
-    lineHeight: 20,
-    fontWeight: '800',
-    color: adminColors.ink,
-  },
-  activityMeta: {
-    ...adminType.body,
-    fontSize: 13,
-    lineHeight: 18,
-    color: adminColors.muted,
-    marginTop: 4,
-  },
-  activityDate: {
-    ...adminType.body,
-    fontSize: 12,
-    lineHeight: 17,
-    color: adminColors.muted,
-    marginTop: 2,
-  },
   explanatoryFootnote: {
     ...adminType.body,
     fontSize: 12,
     lineHeight: 18,
     color: adminColors.muted,
-    marginVertical: adminSpacing.md,
+    marginBottom: adminSpacing.xl,
   },
   quickActionsSectionHeader: {
     ...adminType.sectionHead,
@@ -767,9 +1025,14 @@ const styles = StyleSheet.create({
     lineHeight: 22,
     fontWeight: '800',
     color: adminColors.brandDeep,
-    marginBottom: adminSpacing.sm,
+    marginBottom: adminSpacing.md,
   },
-  quickActionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: adminSpacing.sm },
+  quickActionsGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    rowGap: adminSpacing.md,
+  },
   quickActionTile: {
     width: '48%',
     backgroundColor: adminColors.card,
@@ -792,8 +1055,160 @@ const styles = StyleSheet.create({
     color: adminColors.ink,
     textAlign: 'center',
   },
-  bottomSpacer: { height: 70 },
   modalOverlay: { flex: 1, backgroundColor: adminOverlay.scrim, justifyContent: 'flex-end' },
+  modalBackdropHit: { flex: 1 },
+  modalCloseBtn: { padding: adminSpacing.xs },
+  dayModalOverlay: {
+    flex: 1,
+    backgroundColor: adminOverlay.scrim,
+    justifyContent: 'center',
+    alignItems: 'center',
+    paddingHorizontal: adminSpacing.lg,
+    paddingVertical: adminSpacing.xxl,
+  },
+  dayModalBackdrop: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+  },
+  dayModalCard: {
+    width: '100%',
+    maxHeight: '82%',
+    backgroundColor: adminColors.card,
+    borderRadius: 24,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    paddingHorizontal: adminSpacing.lg,
+    paddingTop: adminSpacing.lg,
+    paddingBottom: adminSpacing.lg,
+    ...adminShadow.lg,
+  },
+  dayModalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: adminSpacing.md,
+  },
+  dayModalHeaderLeft: { flex: 1, paddingRight: adminSpacing.sm },
+  dayModalCountSubtitle: {
+    ...adminType.body,
+    fontSize: 12.5,
+    lineHeight: 17,
+    color: adminColors.muted,
+    marginTop: 2,
+  },
+  dayModalScroll: { flexGrow: 0 },
+  dayModalScrollContent: { paddingBottom: adminSpacing.xs },
+  dayModalStateWrap: {
+    paddingVertical: adminSpacing.xl,
+    alignItems: 'center',
+  },
+  dayModalEmptyText: {
+    ...adminType.body,
+    fontSize: 13.5,
+    lineHeight: 19,
+    color: adminColors.muted,
+    textAlign: 'center',
+  },
+  dayModalLoadMoreBtn: {
+    marginTop: adminSpacing.sm,
+    paddingVertical: adminSpacing.sm,
+    borderRadius: adminRadius.lg,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    alignItems: 'center',
+    backgroundColor: adminColors.canvas,
+  },
+  dayModalLoadMoreText: {
+    ...adminType.rowTitle,
+    fontSize: 13,
+    lineHeight: 18,
+    fontWeight: '700',
+    color: adminColors.brand,
+  },
+  activityCard: {
+    backgroundColor: adminColors.canvas,
+    borderRadius: adminRadius.xl,
+    padding: adminSpacing.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    marginBottom: adminSpacing.md,
+  },
+  activityTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  activityTitleWrap: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.sm, flex: 1, paddingRight: adminSpacing.sm },
+  activityDot: { width: 9, height: 9, borderRadius: 4.5 },
+  activityTitle: {
+    ...adminType.rowTitle,
+    fontSize: 15,
+    lineHeight: 20,
+    fontWeight: '800',
+    color: adminColors.ink,
+    flexShrink: 1,
+  },
+  activityMeta: {
+    ...adminType.body,
+    fontSize: 13,
+    lineHeight: 18,
+    color: adminColors.muted,
+    marginTop: 2,
+  },
+  cardEventTypeRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginTop: adminSpacing.xs,
+  },
+  cardTypeTag: {
+    ...adminType.caption,
+    fontSize: 11.5,
+    lineHeight: 16,
+    fontWeight: '700',
+  },
+  activityDate: {
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 17,
+    color: adminColors.muted,
+  },
+  cardDivider: {
+    height: 1,
+    borderBottomWidth: 1,
+    borderBottomColor: adminColors.border,
+    borderStyle: 'dashed',
+    marginVertical: adminSpacing.sm,
+  },
+  detailGrid: { gap: adminSpacing.xs },
+  activityFieldsBox: {
+    marginTop: adminSpacing.sm,
+    paddingTop: adminSpacing.sm,
+    borderTopWidth: 1,
+    borderTopColor: adminColors.border,
+    gap: adminSpacing.xs,
+  },
+  detailRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'flex-start',
+    gap: adminSpacing.md,
+  },
+  detailLabel: {
+    ...adminType.body,
+    fontSize: 12,
+    lineHeight: 17,
+    fontWeight: '600',
+    color: adminColors.muted,
+  },
+  detailValue: {
+    ...adminType.body,
+    fontSize: 12.5,
+    lineHeight: 17,
+    fontWeight: '700',
+    color: adminColors.ink,
+    flex: 1,
+    textAlign: 'right',
+  },
   filterCard: {
     backgroundColor: adminColors.card,
     borderTopLeftRadius: 24,

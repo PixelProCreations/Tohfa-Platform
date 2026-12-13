@@ -18,6 +18,7 @@ import {
   createDiarySubActivity,
   createPlatformEvent,
   deletePlatformEvent,
+  getCropAttributeOptions,
   getProduceCalendar,
   getProduceFilterOptions,
   listCatalogCategories,
@@ -111,6 +112,14 @@ export function useCropMasterList(options: ProduceHookOptions = {}) {
 /** BR-264: the growth patterns the Add / Edit Crop Type form fills its stage list from (admin.crop_taxonomy.manage). */
 export function useCropGrowthPatterns(options: ProduceHookOptions = {}) {
   return useAdminQuery(produceKeys.growthPatterns(), (signal) => listCropGrowthPatterns(signal), options);
+}
+
+/**
+ * The Add / Edit Crop Type form's scientific name / family / classification / variety options (admin.crop_taxonomy.manage).
+ * Keyed under the crop taxonomy module, so saving a crop refetches it and a value typed with "+ Add" is offered next time.
+ */
+export function useCropAttributeOptions(options: ProduceHookOptions = {}) {
+  return useAdminQuery(produceKeys.attributeOptions(), (signal) => getCropAttributeOptions(signal), options);
 }
 
 export function useCatalogCategories(options: ProduceHookOptions = {}) {

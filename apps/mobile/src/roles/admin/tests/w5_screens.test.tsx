@@ -60,7 +60,6 @@ const hooks = vi.hoisted(() => ({
   useProduceRecordList: vi.fn(),
   useProduceFilterOptions: vi.fn(),
   useAdminFarmerAnimals: vi.fn(),
-  useAdminFarmerAssets: vi.fn(),
   useCreateDiaryActivities: vi.fn(),
   useCatalogCategories: vi.fn(),
   useCropMasterList: vi.fn(),
@@ -77,7 +76,6 @@ vi.mock('../api/farmerHooks', () => ({
 vi.mock('../api/w5FarmerPayouts', () => ({ useFarmerPayoutList: hooks.useFarmerPayoutList }));
 vi.mock('../api/w5FarmRecords', () => ({
   useAdminFarmerAnimals: hooks.useAdminFarmerAnimals,
-  useAdminFarmerAssets: hooks.useAdminFarmerAssets,
 }));
 vi.mock('../api/adminFarmRecordsHooks', () => ({
   useCreateAdminAnimal: hooks.useCreateAdminAnimal,
@@ -158,7 +156,6 @@ beforeEach(() => {
   hooks.useProduceRecordList.mockReturnValue(LIST_IDLE);
   hooks.useProduceFilterOptions.mockReturnValue({ data: undefined, isPending: false, error: null });
   hooks.useAdminFarmerAnimals.mockReturnValue({ animals: undefined, isLoading: false, error: null, refresh: vi.fn() });
-  hooks.useAdminFarmerAssets.mockReturnValue(LIST_IDLE);
   // Idle react-query shapes: no data yet, nothing pending, so the screens render their empty state.
   hooks.useCreateDiaryActivities.mockReturnValue({ mutate: vi.fn(), isPending: false, error: null });
   hooks.useCatalogCategories.mockReturnValue({ data: undefined, isPending: false, error: null });

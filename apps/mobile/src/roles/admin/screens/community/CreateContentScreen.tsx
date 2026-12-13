@@ -23,13 +23,17 @@ import { adminErrorKey } from '../../api/errors';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { useCreateLearningArticle, useUpdateLearningArticle } from '../../api/learningHooks';
 import { useCreateAdminAnnouncement } from '../../api/announcementsHooks';
-import type { LearningArticleSummaryDto, LearningCropRef } from '../../api/learning';
+import type { LearningArticleImageDto, LearningArticleSummaryDto, LearningCropRef } from '../../api/learning';
 import { useMyAdminAccount } from '../../api/profileHooks';
 import { buildArticleBody, buildArticleUpdateBody, canManageLearning } from './communityLogic';
 import { ANNOUNCEMENT_AUDIENCES, buildAnnouncementBody, canPublishAnnouncement } from './announcementLogic';
 import { EditItemGate, type EditTarget } from './EditItemGate';
 import { CropPicker } from './CropPicker';
 import { useCropPicker } from './useCropPicker';
+import { UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
+import { useCropImage } from '../produce/CropImageField';
+import { ArticleCoverField, ArticleGalleryField, useArticleGallery, type ArticlePhotosLook } from './ArticlePhotosField';
+import { ARTICLE_EXTRA_IMAGES_MAX, isArticleImageUploadIdRejected, uploadArticleImage } from './articleImageUpload';
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -174,8 +178,10 @@ export interface CreateContentScreenProps {
  *   - Submit for Review: an unsaved item has no id to submit. It is available
  *     from the saved item (ContentItemDetailScreen), where the review workflow
  *     (BR-59t) lives; review is its own axis and never gates Publish here.
- *   - Attachments: there is no upload endpoint and an article has no
- *     attachment field.
+ *   - PDF attachments: an article holds photos only. Its photos (BR-269), a
+ *     cover and up to six more, are live in the Attachments section and are
+ *     sent as `coverImageUploadId` / `imageUploadIds` (an edit sends them only
+ *     when they changed).
  *
  * The Announcement type is a different request (BR-213): Publish POSTs
  * /admin/announcements with target SYSTEM_WIDE, needs
@@ -185,7 +191,7 @@ export interface CreateContentScreenProps {
  * audiences are drawn, disabled, with a note.
  *
  * Only the fields an article has are sent (title, summary, body, category, read
- * time, author, related crops (BR-59r)); farming type, conditions, precautions, references and
+ * time, author, related crops (BR-59r), photos (BR-269)); farming type, conditions, precautions, references and
  * visibility have no field and are not claimed as saved. A video is its own
  * screen (AddVideoScreen). There is no training form in this designed screen.
  */
@@ -202,6 +208,8 @@ export function CreateContentScreen({ editing, ...props }: CreateContentScreenPr
               id: content.dto.id,
               author: content.dto.author,
               crops: content.dto.crops,
+              coverImageUrl: content.dto.coverImageUrl ?? null,
+              images: content.dto.images ?? [],
               initialData: articleInitialData(content.dto),
             }}
           />
@@ -215,7 +223,17 @@ export function CreateContentScreen({ editing, ...props }: CreateContentScreenPr
 
 interface CreateContentFormProps extends Omit<CreateContentScreenProps, 'editing'> {
   /** Set only once the item being edited is in hand. */
-  edit?: { id: string; author: string; crops: LearningCropRef[]; initialData: CreateContentInitialData } | undefined;
+  edit?:
+    | {
+        id: string;
+        author: string;
+        crops: LearningCropRef[];
+        /** BR-269: the stored photos, shown as thumbnails; absent on an older server = none. */
+        coverImageUrl: string | null;
+        images: LearningArticleImageDto[];
+        initialData: CreateContentInitialData;
+      }
+    | undefined;
 }
 
 function CreateContentForm({
@@ -287,6 +305,10 @@ function CreateContentForm({
   const create = useCreateLearningArticle();
   const update = useUpdateLearningArticle();
   const announce = useCreateAdminAnnouncement();
+  // BR-269: the cover reuses the crop image control's state, uploading as ARTICLE_IMAGE.
+  const cover = useCropImage(edit?.coverImageUrl, uploadArticleImage);
+  const gallery = useArticleGallery(edit?.images, edit !== undefined);
+  const photosUploading = cover.isUploading || gallery.isUploading;
   // The author is the signed-in administrator, fetched; never a typed or assumed name.
   const me = useMyAdminAccount({ enabled: allowed });
   const [readTime, setReadTime] = useState(initialData?.readTime ?? '');
@@ -296,7 +318,8 @@ function CreateContentForm({
   const saveError = create.error ?? update.error ?? announce.error;
   // An announcement needs its own permission; an article waits for the learning one.
   const mayPublish = isAnnouncement ? canPublishAnnouncement(can) : allowed;
-  const publishDisabled = !mayPublish || isSaving;
+  // An article cannot be saved mid-upload: the photo's id is not known yet. An announcement has no photos.
+  const publishDisabled = !mayPublish || isSaving || (!isAnnouncement && photosUploading);
 
   const handlePublishAnnouncement = () => {
     const built = buildAnnouncementBody({
@@ -327,6 +350,13 @@ function CreateContentForm({
       handlePublishAnnouncement();
       return;
     }
+    // BR-269: a photo that failed to upload is either retried or removed, never dropped silently.
+    if (gallery.hasFailed) {
+      setFormErrorKey('community.photos.error.resolveFailed');
+      return;
+    }
+    const coverImageUploadId = cover.saveField();
+    const imageUploadIds = gallery.saveField();
     if (edit !== undefined) {
       // The stored author stays: the person editing is not the author.
       const builtUpdate = buildArticleUpdateBody({
@@ -337,6 +367,8 @@ function CreateContentForm({
         readTime,
         author: edit.author,
         cropIds: cropPicker.cropIdsForUpdate,
+        coverImageUploadId,
+        imageUploadIds,
       });
       if (!builtUpdate.ok) {
         setFormErrorKey(builtUpdate.errorKey);
@@ -364,6 +396,8 @@ function CreateContentForm({
       readTime,
       author: me.authorName,
       cropIds: cropPicker.cropIdsForCreate,
+      coverImageUploadId,
+      imageUploadIds,
     });
     if (!built.ok) {
       setFormErrorKey(built.errorKey);
@@ -678,16 +712,14 @@ function CreateContentForm({
             {/* 3 · Attachments */}
             <Text style={[styles.sectionHeader, { marginTop: 22 }]}>3 · Attachments</Text>
 
-            <TouchableOpacity
-              style={[styles.addAttachmentBtn, styles.actionUnavailable]}
-              disabled
-              activeOpacity={0.75}
-              accessibilityRole="button"
-              accessibilityState={{ disabled: true }}
-              testID="community.createContent.attachments"
-            >
-              <Text style={styles.addAttachmentBtnText}>Add images or PDF documents</Text>
-            </TouchableOpacity>
+            {/* BR-269: a cover and up to six more photos, uploaded as ARTICLE_IMAGE. */}
+            <Text style={styles.fieldLabel}>{t('community.photos.cover.label')}</Text>
+            <ArticleCoverField cover={cover} enabled={allowed} look={photosLook} />
+            <Text style={styles.fieldLabel}>{t('community.photos.extra.label')}</Text>
+            <ArticleGalleryField gallery={gallery} enabled={allowed} look={photosLook} />
+            <Text style={styles.helperText}>
+              {t('community.photos.hint', { maxMb: UPLOAD_MAX_MEBIBYTES, max: ARTICLE_EXTRA_IMAGES_MAX })}
+            </Text>
             <Text style={styles.helperText}>{t('community.gap.content.attachments')}</Text>
 
             {/* 4 · Publishing settings */}
@@ -729,7 +761,7 @@ function CreateContentForm({
         ) : null}
         {saveError !== null && saveError !== undefined ? (
           <Text style={styles.formError} testID="community.createContent.error">
-            {t(adminErrorKey(saveError))}
+            {t(isArticleImageUploadIdRejected(saveError) ? 'community.photos.error.rejected' : adminErrorKey(saveError))}
           </Text>
         ) : null}
       </ScrollView>
@@ -1313,3 +1345,11 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
 });
+
+/** The Attachments section's own styles, lent to the photo controls so they look like the rest of the form. */
+const photosLook: ArticlePhotosLook = {
+  button: styles.addAttachmentBtn,
+  buttonText: styles.addAttachmentBtnText,
+  helper: styles.helperText,
+  unavailable: styles.actionUnavailable,
+};

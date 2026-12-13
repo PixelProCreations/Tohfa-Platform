@@ -18,7 +18,7 @@
 import { errorCodes, isErrorWithCode, keepLocalCopy, pick, types } from '@react-native-documents/picker';
 import { UPLOAD_MAX_BYTES } from '@tohfa/shared-types';
 import { ApiError } from '../../../../shell/api/client';
-import { uploadSignedFile } from '../../../../shell/uploads/signedUpload';
+import { uploadSignedFile, type UploadPurpose } from '../../../../shell/uploads/signedUpload';
 
 /** The only content types the server signs for CROP_IMAGE. Not a threshold: the contract's allow-list. */
 export type CropImageContentType = 'image/jpeg' | 'image/png' | 'image/webp';
@@ -117,7 +117,20 @@ export function isCropImageUploadIdRejected(err: unknown): boolean {
 }
 
 /** Signs and PUTs the picked image as CROP_IMAGE. Never throws: a failure comes back classified. */
-export async function uploadCropImage(
+export function uploadCropImage(file: PickedCropImage, onProgress?: (pct: number) => void): Promise<UploadCropImageOutcome> {
+  return uploadPickedImageAs('CROP_IMAGE', file, onProgress);
+}
+
+/**
+ * The image purposes that share this pick / size / classify pipeline: the crop
+ * image (BR-263) and a learning article's photos (BR-269). Both sign the same
+ * three content types under the same shared size limit.
+ */
+export type PickedImagePurpose = Extract<UploadPurpose, 'CROP_IMAGE' | 'ARTICLE_IMAGE'>;
+
+/** Signs and PUTs a picked image under `purpose`. Never throws: a failure comes back classified. */
+export async function uploadPickedImageAs(
+  purpose: PickedImagePurpose,
   file: PickedCropImage,
   onProgress?: (pct: number) => void,
 ): Promise<UploadCropImageOutcome> {
@@ -134,7 +147,7 @@ export async function uploadCropImage(
   if (bytes.length > UPLOAD_MAX_BYTES) return { kind: 'error', error: 'tooLarge' };
   try {
     const target = await uploadSignedFile(
-      { purpose: 'CROP_IMAGE', contentType: file.contentType, sizeBytes: bytes.length, fileName: file.name, data: bytes },
+      { purpose, contentType: file.contentType, sizeBytes: bytes.length, fileName: file.name, data: bytes },
       onProgress ? { onProgress: (pct) => onProgress(pct) } : {},
     );
     return { kind: 'uploaded', uploadId: target.id };

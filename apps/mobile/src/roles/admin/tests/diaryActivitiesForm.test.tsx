@@ -11,6 +11,8 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
+import fs from 'node:fs';
+import path from 'node:path';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
 import type { Problem } from '@tohfa/shared-types';
 
@@ -56,6 +58,11 @@ const hooks = vi.hoisted(() => ({
   useUpdateAdminFarmAsset: vi.fn(),
 }));
 vi.mock('../api/produceHooks', () => hooks);
+vi.mock('../api/catalogOptionsHooks', () => ({
+  useCatalogOptionList: () => ({ data: { items: [] }, isLoading: false, isError: false, refetch: () => undefined }),
+  useCreateCatalogOption: () => ({ mutateAsync: () => Promise.resolve({}), isPending: false }),
+  useUpdateCatalogOption: () => ({ mutateAsync: () => Promise.resolve({}), isPending: false }),
+}));
 vi.mock('../api/farmerHooks', () => ({ useFarmerList: hooks.useFarmerList }));
 vi.mock('../api/adminFarmRecordsHooks', () => ({
   useCreateAdminAnimal: hooks.useCreateAdminAnimal,
@@ -464,5 +471,20 @@ describe('ProduceControlFlow passes canManageDiary from can()', () => {
     await press(byTestId(tree, 'cropData.tab.plants')[0]);
     await press(byTestId(tree, 'cropData.cta.plantCrop')[0]);
     expect(tree.root.findByType(AdminAddFarmRecordScreen).props.canManageDiary).toBe(false);
+  });
+
+  it('the same holds for an admin who also manages the master lists: + Plant a Crop still opens the form, canManageDiary from can()', async () => {
+    let tree!: renderer.ReactTestRenderer;
+    await act(async () => {
+      tree = renderer.create(
+        <ProduceControlFlow can={makeCan(['admin.crop_taxonomy.manage', 'admin.catalog_options.manage'])} initialScreen="cropData" onBack={() => undefined} />,
+      );
+    });
+    await press(byTestId(tree, 'cropData.tab.plants')[0]);
+    expect(byTestId(tree, 'cropData.cta.addCatalogOption')).toHaveLength(1);
+    await press(byTestId(tree, 'cropData.cta.plantCrop')[0]);
+    expect(tree.root.findByType(AdminAddFarmRecordScreen).props.canManageDiary).toBe(false);
+    const src = fs.readFileSync(path.resolve(__dirname, '../screens/produce/ProduceControlFlow.tsx'), 'utf8');
+    expect(src).toContain("canManageDiary={can('admin.diary_taxonomy.manage')}");
   });
 });

@@ -114,9 +114,7 @@
   "wiringFarmers.records.guard.ended.already": "This animal is already marked {{outcome}}.",
   "wiringFarmers.records.cropCount": "{{count}} crops",
   "wiringFarmers.records.livestockCount": "{{count}} livestock",
-  "wiringFarmers.records.assetCount": "{{count}} assets",
   "wiringFarmers.records.harvestKg": "{{kg}} kg ({{date}})",
-  "wiringFarmers.records.days": "{{count}} days",
   "wiringFarmers.records.species.CATTLE": "Cattle",
   "wiringFarmers.records.species.BUFFALO": "Buffalo",
   "wiringFarmers.records.species.GOAT": "Goat",
@@ -129,9 +127,6 @@
   "wiringFarmers.records.lifecycle.TRANSFERRED": "Transferred",
   "wiringFarmers.records.lifecycle.CULLED": "Culled",
   "wiringFarmers.records.lifecycle.DECEASED": "Deceased",
-  "wiringFarmers.records.assetCategory.TOOL": "Tool",
-  "wiringFarmers.records.assetCategory.EQUIPMENT": "Equipment",
-  "wiringFarmers.records.assetCategory.MACHINERY": "Machinery",
   "wiringFarmers.detailTab.farmerRecords": "Farmer Records",
   "wiringFarmers.detailTab.payout": "Payout"
 }

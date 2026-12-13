@@ -19,9 +19,8 @@
  *
  * Idempotency: the spec declares a required Idempotency-Key on POST
  * /retail-prices, POST /fair-prices and POST /fair-prices/bulk, so the client
- * always sends one. As of this writing the pricing route does not read it
- * (pricing.routes.ts has no idempotency handling); sending it costs nothing
- * and is correct once the server honours it.
+ * always sends one and the server enforces idempotent replay and conflict
+ * detection (pricing.service.ts).
  *
  * No UI imports, so any admin area can reuse it.
  */
@@ -37,6 +36,9 @@ import { adminGet, adminPost } from './http';
 export const PRICING_GRADES = ['GRADE_1', 'GRADE_2', 'GRADE_3', 'REJECT'] as const;
 export type PricingGrade = (typeof PRICING_GRADES)[number];
 
+export const SELLABLE_PRICING_GRADES = ['GRADE_1', 'GRADE_2', 'GRADE_3'] as const;
+export type SellablePricingGrade = (typeof SELLABLE_PRICING_GRADES)[number];
+
 /** BR-08: how often a ceiling is meant to be reviewed; stored, not enforced. */
 export const FAIR_PRICE_FREQUENCIES = ['DAILY', 'WEEKLY'] as const;
 export type FairPriceFrequency = (typeof FAIR_PRICE_FREQUENCIES)[number];
@@ -46,6 +48,11 @@ export interface FairPriceDto {
   id: string;
   cropId: string;
   cropName?: string | undefined;
+  categoryId?: string | null | undefined;
+  categorySlug?: string | null | undefined;
+  categoryName?: string | null | undefined;
+  iconKey?: string | null | undefined;
+  imageUrl?: string | null | undefined;
   grade: PricingGrade;
   ceilingPrice: Money | string;
   frequency?: FairPriceFrequency | undefined;
@@ -75,12 +82,101 @@ export interface FairPriceCreateBody {
   effectiveFrom: string;
   /** At most 300 characters. */
   notes?: string | undefined;
+  basisFairPriceId?: string | null | undefined;
+  source?: 'PERCENT' | 'MANUAL' | undefined;
+}
+
+export type BulkFairPriceMode = 'PERCENT' | 'MANUAL';
+
+export interface BulkPreviewRequest {
+  effectiveFrom: string;
+  mode: BulkFairPriceMode;
+  percentHundredths?: number | undefined;
+  filter?:
+    | {
+        categoryIds?: string[] | undefined;
+        cropIds?: string[] | undefined;
+        grades?: SellablePricingGrade[] | undefined;
+      }
+    | undefined;
+  overrides?:
+    | Array<{
+        cropId: string;
+        grade: SellablePricingGrade;
+        ceilingPrice: Money | string;
+      }>
+    | undefined;
+}
+
+export type BulkPreviewRowStatus =
+  | 'READY'
+  | 'UNCHANGED'
+  | 'NO_BASIS'
+  | 'SAME_DATE_EXISTS'
+  | 'SCHEDULED_CONFLICT'
+  | 'NOT_CHANGED_IN_MANUAL';
+
+export interface BulkPreviewRowDto {
+  cropId: string;
+  cropName: string;
+  cropNameTa?: string | null | undefined;
+  iconKey?: string | null | undefined;
+  imageUrl?: string | null | undefined;
+  categoryId: string;
+  categorySlug: string;
+  categoryName: string;
+  grade: SellablePricingGrade;
+  basisFairPriceId: string | null;
+  currentCeiling: Money | null;
+  currentEffectiveFrom: string | null;
+  proposedCeiling: Money | null;
+  changeHundredths: number | null;
+  source: BulkFairPriceMode | null;
+  status: BulkPreviewRowStatus;
+  scheduledFrom: string | null;
+  warnings: {
+    retailAbove: Array<{
+      retailPriceId: string;
+      price: Money;
+      effectiveFrom?: string;
+      effectiveTo?: string | null;
+    }>;
+    listingsAbove: number;
+    customerPriceFollows: boolean;
+  };
+}
+
+export interface BulkPreviewResponseDto {
+  effectiveFrom: string;
+  mode: BulkFairPriceMode;
+  percentHundredths: number | null;
+  config: {
+    roundingPaise: number;
+    maxIncreasePct: number;
+    maxDecreasePct: number;
+  };
+  rows: BulkPreviewRowDto[];
+  summary: {
+    ready: number;
+    unchanged: number;
+    blocked: number;
+    noBasis: number;
+  };
+}
+
+export interface BulkFairPriceUpsertPayload {
+  mode?: BulkFairPriceMode | undefined;
+  percentHundredths?: number | undefined;
+  note?: string | undefined;
+  items: readonly FairPriceCreateBody[];
 }
 
 /** docs/openapi.yaml: the 200 body of POST /fair-prices/bulk. */
 export interface BulkFairPriceResult {
+  batchId?: string | undefined;
   applied: number;
   items: FairPriceDto[];
+  affectedRetailPrices?: RetailPriceDto[] | undefined;
 }
 
 /** docs/openapi.yaml `RetailPrice`. */
@@ -88,6 +184,9 @@ export interface RetailPriceDto {
   id: string;
   cropId: string;
   cropName?: string | undefined;
+  categoryId?: string | null | undefined;
+  categorySlug?: string | null | undefined;
+  categoryName?: string | null | undefined;
   grade: PricingGrade;
   price: Money | string;
   /** The ceiling in force for the crop and grade (BR-09). */
@@ -102,6 +201,7 @@ export type RetailPricePage = Page<RetailPriceDto>;
 
 export interface ListFairPricesParams {
   cropId?: string | undefined;
+  categoryId?: string | undefined;
   grade?: PricingGrade | undefined;
   /** YYYY-MM-DD; the server defaults to today (Asia/Kolkata). */
   effectiveOn?: string | undefined;
@@ -124,6 +224,7 @@ export interface FairPriceHistoryParams {
 
 export interface ListRetailPricesParams {
   cropId?: string | undefined;
+  categoryId?: string | undefined;
   grade?: PricingGrade | undefined;
   cursor?: string | undefined;
   limit?: number | undefined;
@@ -166,6 +267,7 @@ export function listFairPrices(params: ListFairPricesParams = {}, signal?: Abort
     '/fair-prices',
     {
       cropId: params.cropId,
+      categoryId: params.categoryId,
       grade: params.grade,
       effectiveOn: params.effectiveOn,
       cursor: params.cursor,
@@ -195,9 +297,23 @@ export function getFairPriceHistory(params: FairPriceHistoryParams, signal?: Abo
 export function listRetailPrices(params: ListRetailPricesParams = {}, signal?: AbortSignal): Promise<RetailPricePage> {
   return adminGet<RetailPricePage>(
     '/retail-prices',
-    { cropId: params.cropId, grade: params.grade, cursor: params.cursor, limit: params.limit },
+    {
+      cropId: params.cropId,
+      categoryId: params.categoryId,
+      grade: params.grade,
+      cursor: params.cursor,
+      limit: params.limit,
+    },
     signal,
   );
+}
+
+/** Preview bulk fair price ceiling updates (POST /fair-prices/bulk/preview, BR-281). */
+export function previewBulkFairPrices(
+  body: BulkPreviewRequest,
+  signal?: AbortSignal,
+): Promise<BulkPreviewResponseDto> {
+  return adminPost<BulkPreviewResponseDto>('/fair-prices/bulk/preview', body, { signal });
 }
 
 /**
@@ -225,10 +341,11 @@ export function createFairPrice(body: FairPriceCreateBody, idempotencyKey: strin
  * in `Problem.errors`. BR-08: SUPER_ADMIN only (pricing.fair_price.bulk_update).
  */
 export function bulkUpsertFairPrices(
-  items: readonly FairPriceCreateBody[],
+  payload: readonly FairPriceCreateBody[] | BulkFairPriceUpsertPayload,
   idempotencyKey: string,
 ): Promise<BulkFairPriceResult> {
-  return adminPost<BulkFairPriceResult>('/fair-prices/bulk', { items }, { idempotencyKey });
+  const body = Array.isArray(payload) ? { items: payload } : payload;
+  return adminPost<BulkFairPriceResult>('/fair-prices/bulk', body, { idempotencyKey });
 }
 
 export interface PriceAboveCeilingDetails {

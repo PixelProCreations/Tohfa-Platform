@@ -12,7 +12,9 @@
  */
 import React from 'react';
 import { Text, TouchableOpacity, View } from 'react-native';
+import { usePendingListingCount } from '../../../api/listingsHooks';
 import { useRetailPriceList } from '../../../api/pricingHooks';
+import { useCatalogCategories } from '../../../api/produceHooks';
 import { RECENT_CHANGE_WINDOW_DAYS } from '../../../api/pricingMappers';
 import type { FairPriceRowView, PricingHomeKpisView, RetailPriceRowView } from '../../../api/pricingTypes';
 import { OverviewCardsGrid, OverviewDashboardCard } from '../../../components';
@@ -38,6 +40,7 @@ import {
   HOME_OVERVIEW_ROWS,
   HOME_QUICK_ACTIONS,
   kpiValueText,
+  loadedCount,
   type HomeQuickAction,
   type HomeTarget,
 } from './pricingHomeLogic';
@@ -59,6 +62,54 @@ export function HomeKpiGrid({ access, navigate, kpis }: { access: PricingAccess;
         />
       ))}
     </OverviewCardsGrid>
+  );
+}
+
+/**
+ * Super Admin layout "Pending Listing Reviews / Awaiting review": listings in
+ * PENDING_APPROVAL, the set the Listing Approval Queue shows, counted by the
+ * server (GET /admin/listings `summary.pending`). Its own component so the
+ * queue is only requested where this card is drawn, and only with
+ * listing.queue.view_pending. Tapping opens the queue.
+ */
+export function PendingListingReviewsCard({
+  warehouseId,
+  canView,
+  onPress,
+}: {
+  warehouseId: string | undefined;
+  canView: boolean;
+  onPress?: (() => void) | undefined;
+}) {
+  const pending = usePendingListingCount(warehouseId, { enabled: canView });
+  return (
+    <OverviewDashboardCard
+      value={kpiValueText(pending)}
+      title={t('pricingCeiling.sa.kpiPendingReviews')}
+      subtitle={t('pricingCeiling.sa.subPendingReviews')}
+      icon="clipboard"
+      tone="warning"
+      preserveCase
+      onPress={onPress}
+    />
+  );
+}
+
+/**
+ * Farmer Admin layout "Product Categories": how many categories its target
+ * screen (Categories & Grades) lists, from the same GET /catalog/categories
+ * and behind the same read code that screen uses (pricing.fair_price.view).
+ */
+export function ProductCategoriesCard({ canView, onPress }: { canView: boolean; onPress?: (() => void) | undefined }) {
+  const categories = useCatalogCategories({ enabled: canView });
+  const count = canView ? loadedCount(categories.data?.items, categories.error) : null;
+  return (
+    <OverviewDashboardCard
+      value={kpiValueText(count)}
+      title={t('pricingCeiling.fa.kpiProductCategories')}
+      icon="inventory"
+      onPress={onPress}
+    />
   );
 }
 
@@ -197,9 +248,13 @@ export function SaRecentChangesSection({
     );
   }
   return (
-    <>
-      {rows.map((row) => (
-        <View key={row.id} style={styles.saRecentCardItem} testID={`pricingHome.sa.recentChange.${row.id}`}>
+    <View style={styles.saRecentCardContainer}>
+      {rows.map((row, idx) => (
+        <View
+          key={row.id}
+          style={[styles.saRecentCardItem, idx < rows.length - 1 && styles.saRecentCardItemDivider]}
+          testID={`pricingHome.sa.recentChange.${row.id}`}
+        >
           <View style={styles.saCropInfoCol}>
             <Text style={styles.saCropName}>{row.cropName ?? noValue()}</Text>
             <Text style={styles.saCropGrade}>{gradeLabel(row.grade)}</Text>
@@ -216,7 +271,7 @@ export function SaRecentChangesSection({
           </View>
         </View>
       ))}
-    </>
+    </View>
   );
 }
 

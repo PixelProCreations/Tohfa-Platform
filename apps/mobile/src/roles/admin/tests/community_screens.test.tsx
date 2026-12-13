@@ -803,11 +803,13 @@ describe('community writes', () => {
       expect(textOf(tree.toJSON())).toContain(en['community.gap.author.unknown']);
     });
 
-    it('keeps Submit for Review and the attachment picker visible, disabled, and sending nothing', () => {
+    it('keeps Submit for Review visible, disabled, and sending nothing; the old attachment button is now the BR-269 photo controls', () => {
       const writes = resetWrites();
       const tree = renderTree(create());
       expectUnavailable(tree, 'community.createContent.submitForReview');
-      expectUnavailable(tree, 'community.createContent.attachments');
+      // BR-269: photos are live (see community_articlePhotos.test.tsx); only PDFs remain unsupported, and the note says so.
+      expect(tree.root.findAllByProps({ testID: 'community.createContent.attachments' })).toHaveLength(0);
+      expect(tree.root.findAllByProps({ testID: 'community.photos.add' }).length).toBeGreaterThan(0);
       const text = textOf(tree.toJSON());
       expect(text).toContain('Submit for Review');
       expect(text).toContain(en['community.gap.content.review']);

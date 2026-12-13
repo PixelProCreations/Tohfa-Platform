@@ -15,13 +15,18 @@ import React from 'react';
 import renderer, { act, type ReactTestInstance } from 'react-test-renderer';
 
 vi.mock('react-native', () => ({
+  ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: () => undefined },
-  Modal: () => null,
+  Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) => (visible ? children : null),
   Pressable: 'Pressable',
   SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   StatusBar: 'StatusBar',
-  StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s },
+  StyleSheet: {
+    create: (s: Record<string, unknown>) => s,
+    flatten: (s: unknown) => s,
+    absoluteFillObject: { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 },
+  },
   Platform: { OS: 'ios', select: (obj: Record<string, unknown>) => obj['ios'] ?? obj['default'] },
   Dimensions: { get: () => ({ width: 360, height: 800 }) },
   Text: 'Text',
@@ -50,7 +55,15 @@ vi.mock('../api/produceHooks', () => hooks);
 vi.mock('../api/farmerHooks', () => ({
   useFarmerList: () => ({ items: [], isLoading: false, error: null }),
 }));
+vi.mock('../api/produce', async (importOriginal) => {
+  const actual = await importOriginal<typeof ProduceModule>();
+  return { ...actual, getProduceRecordDetail: vi.fn(async () => null) };
+});
+vi.mock('../api/adminFarmRecords', () => ({
+  getAdminDiaryEntry: vi.fn(async () => null),
+}));
 
+import type * as ProduceModule from '../api/produce';
 import { ProduceCalendarView } from '../screens/produce/ProduceCalendarView';
 import { makeCan } from '../permissions/can';
 import { setLocale } from '../i18n';
@@ -111,11 +124,17 @@ afterEach(() => {
   setLocale('en');
 });
 
-async function mount(): Promise<renderer.ReactTestRenderer> {
+async function mount(openToday = false): Promise<renderer.ReactTestRenderer> {
   let tree!: renderer.ReactTestRenderer;
   await act(async () => {
     tree = renderer.create(<ProduceCalendarView can={can} onBack={() => undefined} onOpenCropData={() => undefined} />);
   });
+  if (openToday) {
+    const cell = dayCell(tree, TODAY_DAY);
+    await act(async () => {
+      cell.props.onPress();
+    });
+  }
   return tree;
 }
 
@@ -134,14 +153,19 @@ function onlyText(tree: renderer.ReactTestRenderer, text: string): ReactTestInst
   return nodes[0]!;
 }
 
-/** The marker dot colours drawn in the grid cell for day `day`. */
-function dayDotColours(tree: renderer.ReactTestRenderer, day: string): unknown[] {
-  const cell = tree.root.find(
+function dayCell(tree: renderer.ReactTestRenderer, day: string): ReactTestInstance {
+  return tree.root.find(
     (n) =>
       (n.type as unknown) === 'TouchableOpacity' &&
       n.findAll((c) => (c.type as unknown) === 'Text' && c.children[0] === day).length === 1 &&
-      flat(n.props.style).width === '14.28%',
+      Boolean(n.parent) &&
+      flat(n.parent!.props.style).width === '14.28%',
   );
+}
+
+/** The marker dot colours drawn in the grid cell for day `day`. */
+function dayDotColours(tree: renderer.ReactTestRenderer, day: string): unknown[] {
+  const cell = dayCell(tree, day);
   const dotsRow = cell.findAll((n) => (n.type as unknown) === 'View')[0]!;
   return dotsRow.children.map((c) => flat((c as ReactTestInstance).props.style).backgroundColor);
 }
@@ -157,7 +181,7 @@ function cards(tree: renderer.ReactTestRenderer) {
     const texts = card
       .findAll((n) => (n.type as unknown) === 'Text')
       .map((n) => n.children.filter((c): c is string => typeof c === 'string').join(''));
-    const titleDot = card.findAll((n) => (n.type as unknown) === 'View' && flat(n.props.style).width === 8)[0];
+    const titleDot = card.findAll((n) => (n.type as unknown) === 'View' && flat(n.props.style).width === 9)[0];
     return { texts, dotColour: titleDot ? flat(titleDot.props.style).backgroundColor : undefined };
   });
 }
@@ -166,25 +190,27 @@ describe('Produce Calendar: farm activity markers', () => {
   it('a day with ACTIVITY events gets its own dot, in a colour no other marker uses', async () => {
     setData({ days: [{ date: TODAY, planting: 0, growthStage: 0, harvest: 0, activity: 3 }] });
     const tree = await mount();
-    expect(dayDotColours(tree, TODAY_DAY)).toEqual([adminColors.purple.text]);
-    expect([adminColors.info.text, adminColors.brandDeep, adminColors.success.text]).not.toContain(adminColors.purple.text);
+    expect(dayDotColours(tree, TODAY_DAY)).toEqual([adminColors.platform.purple]);
+    expect([adminColors.platform.info, adminColors.brand, adminColors.platform.success]).not.toContain(
+      adminColors.platform.purple,
+    );
   });
 
   it('activity sits after the original three markers; the original three are unchanged', async () => {
     setData({ days: [{ date: TODAY, planting: 1, growthStage: 1, harvest: 1, activity: 1 }] });
     const tree = await mount();
     expect(dayDotColours(tree, TODAY_DAY)).toEqual([
-      adminColors.info.text,
-      adminColors.brandDeep,
-      adminColors.success.text,
-      adminColors.purple.text,
+      adminColors.platform.info,
+      adminColors.brand,
+      adminColors.platform.success,
+      adminColors.platform.purple,
     ]);
   });
 
   it('an older server with no activity count draws no activity dot', async () => {
     setData({ days: [{ date: TODAY, planting: 1, growthStage: 0, harvest: 0 }] });
     const tree = await mount();
-    expect(dayDotColours(tree, TODAY_DAY)).toEqual([adminColors.info.text]);
+    expect(dayDotColours(tree, TODAY_DAY)).toEqual([adminColors.platform.info]);
   });
 });
 
@@ -207,67 +233,103 @@ describe('Produce Calendar: legend', () => {
     const plantingDot = flat((planting.children[0] as ReactTestInstance).props.style);
     const activityDot = flat((activity.children[0] as ReactTestInstance).props.style);
     expect({ ...activityDot, backgroundColor: undefined }).toEqual({ ...plantingDot, backgroundColor: undefined });
-    expect(activityDot.backgroundColor).toBe(adminColors.purple.text);
+    expect(activityDot.backgroundColor).toBe(adminColors.platform.purple);
     expect((activity.children[1] as ReactTestInstance).props.style).toEqual(
       (planting.children[1] as ReactTestInstance).props.style,
     );
   });
 });
 
-describe('Produce Calendar: day list', () => {
-  it('an ACTIVITY card is titled with the sub-activity and its meta is prefixed with the category (English)', async () => {
+describe('Produce Calendar: day popup', () => {
+  it('does not render day entries inline below the calendar; tapping a day opens them in a centered floating popup with details', async () => {
+    setData({ items: [ev('ACTIVITY', { activity: ACTIVITY })] });
+    const closed = await mount(false);
+    expect(cards(closed)).toHaveLength(0);
+    const opened = await mount(true);
+    expect(cards(opened)).toHaveLength(1);
+    const overlay = opened.root.find(
+      (n) => (n.type as unknown) === 'View' && flat(n.props.style).justifyContent === 'center' && flat(n.props.style).alignItems === 'center',
+    );
+    const floatingCard = overlay.find(
+      (n) => (n.type as unknown) === 'View' && flat(n.props.style).borderRadius === 24,
+    );
+    expect(flat(floatingCard.props.style).maxHeight).toBe('82%');
+    const cardTexts = cards(opened)[0]!.texts;
+    expect(cardTexts).toContain('Category');
+    expect(cardTexts).toContain('Land Preparation');
+    expect(cardTexts).toContain('Crop');
+    expect(cardTexts).toContain('Carrot');
+    expect(cardTexts).toContain('Farmer');
+    expect(cardTexts).toContain('Ravi');
+    expect(cardTexts).toContain('Zone');
+    expect(cardTexts).toContain('Ooty');
+  });
+
+  it('an ACTIVITY card shows the sub-activity title, localized category and detail rows without a repeated summary line or notes (English)', async () => {
     setData({ items: [ev('ACTIVITY', { activity: ACTIVITY }), ev('ACTIVITY', { activity: WEED })] });
-    const tree = await mount();
+    const tree = await mount(true);
     const [first, second] = cards(tree);
-    expect(first!.texts).toEqual(['Ploughing/Tilling', 'Recorded', 'Land Preparation · Carrot · Ravi · Ooty · Plot A', expect.any(String)]);
-    expect(first!.dotColour).toBe(adminColors.purple.text);
-    expect(second!.texts.slice(0, 3)).toEqual(['Weeding', 'Recorded', 'Weed Management · Carrot · Ravi · Ooty · Plot A']);
+    expect(first!.texts.slice(0, 2)).toEqual(['Ploughing/Tilling', 'Recorded']);
+    expect(first!.texts).not.toContain('Land Preparation · Carrot · Ravi · Ooty · Plot A');
+    expect(first!.texts).not.toContain('Notes');
+    expect(first!.texts).toContain('Land Preparation');
+    expect(first!.dotColour).toBe(adminColors.platform.purple);
+    expect(second!.texts.slice(0, 2)).toEqual(['Weeding', 'Recorded']);
+    expect(second!.texts).toContain('Weed Management');
   });
 
   it('in Tamil the card uses the Tamil sub-activity and category names, falling back to English', async () => {
     setLocale('ta');
     setData({ items: [ev('ACTIVITY', { activity: ACTIVITY }), ev('ACTIVITY', { activity: WEED })] });
-    const tree = await mount();
+    const tree = await mount(true);
     const [first, second] = cards(tree);
     expect(first!.texts[0]).toBe('உழவு');
-    expect(first!.texts[2]).toBe('நில தயாரிப்பு · Carrot · Ravi · Ooty · Plot A');
+    expect(first!.texts).toContain('நில தயாரிப்பு');
+    expect(first!.texts).toContain('Carrot');
     expect(second!.texts[0]).toBe('Weeding');
-    expect(second!.texts[2]).toBe('Weed Management · Carrot · Ravi · Ooty · Plot A');
+    expect(second!.texts).toContain('Weed Management');
   });
 
-  it('the three original types render exactly as before', async () => {
+  it('the three original types render with bright marker colours', async () => {
     setData({ items: [ev('PLANTING'), ev('GROWTH_STAGE', { stage: { code: 'FLOWERING', name: 'Flowering' } }), ev('HARVEST')] });
-    const tree = await mount();
+    const tree = await mount(true);
     const got = cards(tree);
-    expect(got.map((c) => c.texts.slice(0, 3))).toEqual([
-      ['Planting', 'Recorded', 'Carrot · Ravi · Ooty · Plot A'],
-      ['Crop development', 'Recorded', 'Carrot · Ravi · Ooty · Plot A'],
-      ['Harvest', 'Recorded', 'Carrot · Ravi · Ooty · Plot A'],
+    expect(got.map((c) => c.texts.slice(0, 2))).toEqual([
+      ['Planting', 'Recorded'],
+      ['Crop development', 'Recorded'],
+      ['Harvest', 'Recorded'],
     ]);
-    expect(got.map((c) => c.dotColour)).toEqual([adminColors.info.text, adminColors.brandDeep, adminColors.success.text]);
+    expect(got[1]!.texts).toContain('Flowering (FLOWERING)');
+    expect(got.map((c) => c.dotColour)).toEqual([
+      adminColors.platform.info,
+      adminColors.brand,
+      adminColors.platform.success,
+    ]);
   });
 
   it('an item with no activity field at all (older server) still renders the original card', async () => {
     const { activity: _drop, ...noField } = ev('HARVEST');
     void _drop;
     setData({ items: [noField] });
-    const tree = await mount();
-    expect(cards(tree).map((c) => c.texts.slice(0, 3))).toEqual([['Harvest', 'Recorded', 'Carrot · Ravi · Ooty · Plot A']]);
+    const tree = await mount(true);
+    const [card] = cards(tree);
+    expect(card!.texts.slice(0, 2)).toEqual(['Harvest', 'Recorded']);
+    expect(card!.texts).toContain('Carrot');
   });
 
   it('an unknown eventType renders a neutral title and dot instead of crashing', async () => {
     setData({ items: [ev('SOMETHING_NEW')] });
-    const tree = await mount();
+    const tree = await mount(true);
     const [card] = cards(tree);
-    expect(card!.texts.slice(0, 3)).toEqual(['Event', 'Recorded', 'Carrot · Ravi · Ooty · Plot A']);
+    expect(card!.texts.slice(0, 2)).toEqual(['Event', 'Recorded']);
     expect(card!.dotColour).toBe(adminColors.muted);
   });
 
   it('an ACTIVITY item with no activity object degrades to the neutral "Farm activity" title', async () => {
     setData({ items: [ev('ACTIVITY', { activity: null })] });
-    const tree = await mount();
+    const tree = await mount(true);
     const [card] = cards(tree);
-    expect(card!.texts.slice(0, 3)).toEqual(['Farm activity', 'Recorded', 'Carrot · Ravi · Ooty · Plot A']);
-    expect(card!.dotColour).toBe(adminColors.purple.text);
+    expect(card!.texts.slice(0, 2)).toEqual(['Farm activity', 'Recorded']);
+    expect(card!.dotColour).toBe(adminColors.platform.purple);
   });
 });

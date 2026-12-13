@@ -77,7 +77,36 @@ export interface AdminListingDto {
   routedAway?: boolean | undefined;
 }
 
-export type AdminListingPage = Page<AdminListingDto>;
+/**
+ * openapi `AdminListingQueueSummary`: counts the server takes over the WHOLE
+ * filter (status, crop, zone, caller's scope), not over the page it returned.
+ */
+export interface AdminListingQueueSummary {
+  total: number;
+  pending: number;
+  counterOffered: number;
+  approved: number;
+  rejected: number;
+  expired: number;
+}
+
+/** GET /admin/listings 200: `{ items, summary, page }`. `summary` is optional here so an older server cannot crash the read. */
+export type AdminListingPage = Page<AdminListingDto> & { summary?: AdminListingQueueSummary | undefined };
+
+/**
+ * How many listings await approval, read from the queue page's
+ * `summary.pending`. The server counts it over the whole filter, so the first
+ * page alone is enough: nothing is paged through just to count.
+ *
+ * null is the dash: no page yet, a failed request (even with an older page
+ * still cached), or a count that is not a whole non-negative number. A real 0
+ * from the server is 0.
+ */
+export function pendingListingCount(page: AdminListingPage | undefined, error: unknown): number | null {
+  if (error) return null;
+  const pending = page?.summary?.pending;
+  return typeof pending === 'number' && Number.isInteger(pending) && pending >= 0 ? pending : null;
+}
 
 export interface ListAdminListingsParams {
   status?: ListingQueueStatus | undefined;
