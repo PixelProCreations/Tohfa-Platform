@@ -276,7 +276,22 @@ function LiveDetailRoute({ base, warehouseId, customer, customerId, navigate }: 
       onNavigateToPurchases={() => navigate('PurchaseHistory')}
       onNavigateToWallet={() => navigate('CustomerWallet')}
       onNavigateToIssues={() => navigate('CustomerIssues')}
-      onNavigateToNewSale={() => navigate('NewSale')}
+      onNavigateToNewSale={() =>
+        navigate(
+          'NewSale',
+          live.customer === undefined
+            ? undefined
+            : {
+                customer: {
+                  id: live.customer.id,
+                  code: live.customer.code,
+                  name: live.customer.name,
+                  mobileMasked: live.customer.mobileMasked,
+                  piiMasked: live.customer.piiMasked,
+                },
+              },
+        )
+      }
       onNavigateToCashTopUp={() => navigate('CashTopUp')}
     />
   );

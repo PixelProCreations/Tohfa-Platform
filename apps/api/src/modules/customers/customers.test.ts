@@ -34,6 +34,7 @@ import {
 import type { CustomerListRow, CustomerRow, CustomersRepo, MessageRow, TicketRow } from './customers.repo.js';
 import { createCustomersRouter, customersRouter } from './customers.routes.js';
 import {
+  adminCustomerDashboardResponseSchema,
   adminCustomerDetailSchema,
   adminCustomerIssueSchema,
   adminCustomerListResponseSchema,
@@ -134,7 +135,16 @@ function stubRepo(overrides: Partial<CustomersRepo> = {}): CustomersRepo {
   return {
     readActiveWindowDays: vi.fn(async () => 90),
     listCustomers: vi.fn(async () => ({ rows: [aListRow()], hasMore: false })),
-    summarize: vi.fn(async () => ({ total: 1, active: 1, new: 0 })),
+    summarize: vi.fn(async () => ({ total: 1, active: 1, new: 0, individual: 1, business: 0 })),
+    dashboard: vi.fn(async () => ({
+      total: 3,
+      individual: 2,
+      business: 1,
+      detailsPending: 1,
+      newRegistrations: 2,
+      recentOrders: 4,
+      registrationsTrend: [{ label: 'Sun 13', startDate: '2026-12-13', endDate: '2026-12-13', count: 2 }],
+    })),
     findCustomer: vi.fn(async () => aCustomerRow()),
     isVisible: vi.fn(async () => true),
     listAddresses: vi.fn(async () => [
@@ -352,14 +362,73 @@ describe('customers service: list and detail (BR-91, BR-92, BR-98)', () => {
   });
 
   it('BR-91: the list hands the repo the resolved access (confined + masked for own) and returns the repo summary', async () => {
-    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 7, active: 4, new: 2 })) });
+    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 7, active: 4, new: 2, individual: 5, business: 2 })) });
     const res = await service(repo).list(subOoty(), { limit: 20, q: 'lak', status: 'ACTIVE' });
     expect(repo.listCustomers).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ access: { warehouseIds: [OOTY], denyAll: false, masked: true }, q: 'lak', status: 'ACTIVE', limit: 20, windowDays: 90 }),
     );
     expect(repo.summarize).toHaveBeenCalledWith(expect.anything(), { warehouseIds: [OOTY], denyAll: false, masked: true }, 90);
-    expect(res.summary).toEqual({ total: 7, active: 4, new: 2 });
+    expect(res.summary).toEqual({ total: 7, active: 4, new: 2, individual: 5, business: 2 });
+  });
+
+  it('BR-91: dashboard forwards resolved access and period, returning validated counts and trend', async () => {
+    const repo = stubRepo();
+    const res = await service(repo).dashboard(subOoty(), 'last30Days');
+    expect(adminCustomerDashboardResponseSchema.parse(res)).toEqual(res);
+    expect(repo.dashboard).toHaveBeenCalledWith(
+      expect.anything(),
+      { warehouseIds: [OOTY], denyAll: false, masked: true },
+      'last30Days',
+    );
+    expect(res).toMatchObject({
+      period: 'last30Days',
+      total: 3,
+      individual: 2,
+      business: 1,
+      detailsPending: 1,
+      newRegistrations: 2,
+      recentOrders: 4,
+    });
+  });
+
+  it('update allows verifying GSTIN only with gstScope and a non-empty GSTIN', async () => {
+    const repo = stubRepo({
+      getCustomerById: vi.fn(async () =>
+        aCustomerRow({ customerType: 'B2B', businessName: 'Mari hotel', gstin: '33AABCT1332L1ZZ', gstVerified: false }),
+      ),
+    });
+    const noGst = await rejection(
+      service(repo).update(superAll('customer.profile.edit'), null, IDS.customer, { gstVerified: true }),
+    );
+    expect(noGst.status).toBe(403);
+
+    const noGstinRepo = stubRepo({
+      getCustomerById: vi.fn(async () =>
+        aCustomerRow({ customerType: 'B2B', businessName: 'Mari hotel', gstin: null, gstVerified: false }),
+      ),
+    });
+    const missingGstin = await rejection(
+      service(noGstinRepo).update(
+        superAll('customer.profile.edit'),
+        superAll('customer.gst_details.manage'),
+        IDS.customer,
+        { gstVerified: true },
+      ),
+    );
+    expect(missingGstin.status).toBe(422);
+
+    await service(repo).update(
+      superAll('customer.profile.edit'),
+      superAll('customer.gst_details.manage'),
+      IDS.customer,
+      { gstVerified: true },
+    );
+    expect(repo.updateCustomer).toHaveBeenCalledWith(
+      expect.anything(),
+      IDS.customer,
+      expect.objectContaining({ gstVerified: true }),
+    );
   });
 
   it('list pagination: hasMore yields an opaque nextCursor naming the last row; the cursor is decoded for the next call', async () => {
@@ -723,6 +792,7 @@ describe('customers routes: route table', () => {
     expect(routeTable()).toEqual([
       { path: '/', method: 'GET' },
       { path: '/', method: 'POST' },
+      { path: '/dashboard', method: 'GET' },
       { path: '/:customerId', method: 'GET' },
       { path: '/:customerId', method: 'PATCH' },
       { path: '/:customerId/purchases', method: 'GET' },
@@ -774,6 +844,7 @@ describe('customers routes: permission matrix (real middleware, stub service)', 
   const c = IDS.customer;
   const reads = [
     `/v1/admin/customers`,
+    `/v1/admin/customers/dashboard`,
     `/v1/admin/customers/${c}`,
     `/v1/admin/customers/${c}/purchases`,
     `/v1/admin/customers/${c}/orders`,
@@ -836,5 +907,12 @@ describe('customers routes: permission matrix (real middleware, stub service)', 
   it('a malformed customer id is 422, not 404 or 500', async () => {
     const res = await request(server).get('/v1/admin/customers/not-a-uuid').set('Authorization', tokens.SUPER_ADMIN);
     expect(res.status).toBe(422);
+  });
+
+  it('dashboard rejects an invalid period with 422 and defaults to thisWeek', async () => {
+    const bad = await request(server).get('/v1/admin/customers/dashboard').query({ period: 'yesterday' }).set('Authorization', tokens.SUPER_ADMIN);
+    expect(bad.status).toBe(422);
+    const ok = await request(server).get('/v1/admin/customers/dashboard').query({ period: 'allTime' }).set('Authorization', tokens.SUPER_ADMIN);
+    expect(ok.status).toBe(200);
   });
 });

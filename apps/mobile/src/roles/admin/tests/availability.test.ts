@@ -9,7 +9,7 @@
  * have a live API (issues, activity, documents, transfers, stock counts, stock
  * adjustments, the order invoice) are offered on the view permission that API
  * enforces, as Staff is on `admin.staff.list_view` (docs/rbac.json grants it
- * MAIN_WH_ADMIN own and SUB_WH_ADMIN none): real permission rules, not
+ * MAIN_WH_ADMIN own and, since BR-84 (2026-12-11), SUB_WH_ADMIN own): real permission rules, not
  * no-API hides. The grants used here are the ones generated from rbac.json
  * (demoGrants.ts).
  */
@@ -91,13 +91,13 @@ describe('staff', () => {
     const perm = rbac.permissions.find((p) => p.code === STAFF_AREA_CODE);
     expect(STAFF_AREA_CODE).toBe('admin.staff.list_view');
     expect(perm).toBeDefined();
-    expect(perm?.grants?.['SUB_WH_ADMIN']).toBe('none');
+    expect(perm?.grants?.['SUB_WH_ADMIN']).toBe('own');
     expect(perm?.grants?.['MAIN_WH_ADMIN']).toBe('own');
   });
 
-  it('is unavailable for a Sub admin (rbac grants SUB_WH_ADMIN none)', () => {
-    expect(DEMO_ROLE_PERMISSIONS.SUB_WH_ADMIN).not.toContain(STAFF_AREA_CODE);
-    expect(isAreaAvailable('staff', subCan)).toBe(false);
+  it('BR-84r: is available for a Sub admin (rbac grants SUB_WH_ADMIN own: its warehouse)', () => {
+    expect(DEMO_ROLE_PERMISSIONS.SUB_WH_ADMIN).toContain(STAFF_AREA_CODE);
+    expect(isAreaAvailable('staff', subCan)).toBe(true);
   });
 
   it('is available for a Main admin (rbac grants MAIN_WH_ADMIN own)', () => {

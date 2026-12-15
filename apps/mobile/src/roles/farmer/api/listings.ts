@@ -92,6 +92,8 @@ export interface ListingCropChoice {
   slug: string;
   /** Already localized for display (crop_master `nameTa` in Tamil when present). */
   displayName: string;
+  /** BR-263: the crop type's picture (signed URL, short-lived) for step 2's card; null/absent when it has none. */
+  imageUrl?: string | null;
 }
 
 export interface CreateListingInput {

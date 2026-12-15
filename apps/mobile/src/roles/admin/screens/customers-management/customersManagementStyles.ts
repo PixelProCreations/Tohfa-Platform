@@ -103,6 +103,9 @@ export const customersManagementStyles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
   },
+  progressRows: {
+    gap: adminSpacing.smMd,
+  },
   progressRow: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -110,7 +113,7 @@ export const customersManagementStyles = StyleSheet.create({
   },
   progressLabel: {
     ...adminType.rowTitle,
-    width: adminSpacing.pageMargin,
+    width: adminSpacing.pageMargin + adminSpacing.md,
     fontWeight: '600',
     color: adminColors.ink,
   },
@@ -121,9 +124,14 @@ export const customersManagementStyles = StyleSheet.create({
     backgroundColor: adminColors.border,
     overflow: 'hidden',
   },
+  progressFill: {
+    height: '100%',
+    borderRadius: TRACK_HEIGHT / 2,
+    backgroundColor: adminColors.brand,
+  },
   progressValue: {
     ...adminType.sectionHead,
-    width: adminSpacing.input,
+    minWidth: adminSpacing.xl,
     textAlign: 'right',
     color: adminColors.ink,
   },

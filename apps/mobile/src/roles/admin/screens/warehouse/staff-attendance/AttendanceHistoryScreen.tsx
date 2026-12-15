@@ -5,7 +5,7 @@
  *                   the KPI tiles are the response's exact counts over every matching row.
  *   Group by Staff  GET /admin/staff-attendance/summary?from&to   per-member counts.
  *
- * Gate: admin.staff.attendance.view (SUB none). The ranges are computed from
+ * Gate: admin.staff.attendance.view (SUB own: its warehouse, BR-84). The ranges are computed from
  * today's Asia/Kolkata date on the real clock (Today, last 7 days, last 30
  * days, this month), never from fixed demo dates. Opened from Staff Detail, the
  * view is narrowed to that member (`staffId`). Search applies to the By Staff

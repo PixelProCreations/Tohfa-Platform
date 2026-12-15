@@ -322,12 +322,15 @@ export function toIncomingShipment(po: PurchaseOrderDto | PurchaseOrderDetailDto
   const detail = po as PurchaseOrderDetailDto;
   const receipts = ctx.receipts;
   const status = shipmentStatusOf(po, receipts);
+  // The order itself names the crop (the API joins crop_master onto every purchase order read), so a shipment
+  // with no receipt yet still shows "Onion"; a receipt's name is only the fallback.
   const named = receipts?.find((r) => text(r.cropName) !== undefined);
+  const cropName = text(po.cropName) ?? text(named?.cropName);
   return {
     purchaseOrderId: po.id,
     code: po.poNumber,
-    produce: receivingCropLabel(named?.cropName, po.poNumber),
-    cropName: text(named?.cropName),
+    produce: receivingCropLabel(cropName, po.poNumber),
+    cropName,
     grade: po.grade === undefined ? '' : gradeLabel(po.grade),
     apiGrade: po.grade,
     expectedGrams: grams(po.quantityKg),

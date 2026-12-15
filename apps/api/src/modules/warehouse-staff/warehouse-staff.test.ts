@@ -3,9 +3,10 @@
  *
  * BR-83 = the staff roster: one warehouse each, not users, warehouse-scoped (another warehouse's
  *         id is 404), soft deactivation, masked audit rows, staff reads on admin.staff.list_view.
- *         A Sub Warehouse Admin cannot list staff, so it gets 403 on EVERY staff and attendance
- *         route (owner decision 2026-10-11); confinement to one warehouse is tested with a Main
- *         admin that has an assigned warehouse.
+ *         Since the owner instruction of 2026-12-11 (overturning the 2026-10-11 decision; sign-off
+ *         pending) a Sub Warehouse Admin lists, reads and takes attendance for its OWN warehouse
+ *         (BR-84r) and only for today (BR-84q); it still gets 403 on every staff write and on the
+ *         bank / document / emergency-contact reads.
  * BR-84 = daily attendance: one row per staff member per Asia/Kolkata day updated in place, every
  *         change kept (append-only history), future day 422, deactivated staff 409, bulk is
  *         all-or-nothing, exact summary counts, role matrix.
@@ -27,7 +28,7 @@ import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { aScope, describeIfDatabase, IDS, newId } from '../../test/factories.js';
 import { ensureStandardUsers, insertUser, requireDatabaseTables } from '../../test/dbFixtures.js';
-import { warehouseStaffRepo, type WarehouseStaffRepo } from './warehouse-staff.repo.js';
+import { warehouseStaffRepo, type AttendanceRecord, type WarehouseStaffRepo } from './warehouse-staff.repo.js';
 import {
   attendanceSummaryQuery,
   bulkAttendanceBody,
@@ -40,6 +41,34 @@ import {
   updateStaffBody,
 } from './warehouse-staff.schema.js';
 import { createWarehouseStaffService } from './warehouse-staff.service.js';
+import { loadRbac } from '../../rbac/loadRbac.js';
+
+const CORRECT = 'admin.staff.attendance.correct';
+
+/**
+ * BR-84q: the mark routes resolve `admin.staff.attendance.correct` for the same actor and hand it to
+ * the service (null when the actor does not hold it). This resolves it from docs/rbac.json for the
+ * scope's role exactly as the route does, so a Main or Super scope may change a past day and a Sub
+ * scope may not, without every older test spelling the second scope out.
+ */
+function correctionScopeFor(scope: ResolvedScope): ResolvedScope | null {
+  const level = loadRbac().grantFor(CORRECT, scope.roleCode);
+  return level === ScopeLevel.NONE ? null : { ...scope, level, permission: CORRECT };
+}
+
+type StaffService = ReturnType<typeof createWarehouseStaffService>;
+type RouteLikeService = Omit<StaffService, 'markAttendance' | 'markAttendanceBulk'> & {
+  markAttendance(scope: ResolvedScope, staffId: string, date: string, body: Parameters<StaffService['markAttendance']>[3], correct?: ResolvedScope | null): ReturnType<StaffService['markAttendance']>;
+  markAttendanceBulk(scope: ResolvedScope, date: string, body: Parameters<StaffService['markAttendanceBulk']>[2], correct?: ResolvedScope | null): ReturnType<StaffService['markAttendanceBulk']>;
+};
+
+function routeLike(svc: StaffService): RouteLikeService {
+  return {
+    ...svc,
+    markAttendance: (scope, staffId, date, body, correct = correctionScopeFor(scope)) => svc.markAttendance(scope, staffId, date, body, correct),
+    markAttendanceBulk: (scope, date, body, correct = correctionScopeFor(scope)) => svc.markAttendanceBulk(scope, date, body, correct),
+  };
+}
 
 // ===========================================================================
 // 1. Schemas
@@ -324,6 +353,186 @@ describe('BR-295 warehouse staff details service (mocked repo)', () => {
     await svc.createStaff(unitScope, createStaffBody.parse({ ...validStaff, warehouseId: newId(), bankAccount: FULL_BANK }));
     expect(bankInput).toEqual({ accountHolderName: 'Holder Secretname', bankName: 'State Bank of India', accountNumberLast4: '9012', ifsc: 'SBIN0001234', branchName: 'Ooty Main', accountType: 'SAVINGS' });
     expect(JSON.stringify(bankInput)).not.toContain('123456789012');
+  });
+});
+6
+// ---------------------------------------------------------------------------
+// BR-84q: a Sub Warehouse Admin marks TODAY only (no database: the refusal happens before any SQL)
+// ---------------------------------------------------------------------------
+describe('BR-84q today-only marking without admin.staff.attendance.correct (mocked repo)', () => {
+  const noRepo = new Proxy({} as WarehouseStaffRepo, {
+    get: (_target, prop: string) => () => { throw new Error(`repo.${prop} must not be called`); },
+  });
+  let transactions = 0;
+  const svc = createWarehouseStaffService({
+    repo: noRepo,
+    db: {} as Executor,
+    runTx: async () => { transactions += 1; throw new Error('no transaction may open'); },
+    now: () => NOW, // 2026-03-11 in Asia/Kolkata
+  });
+  const sub = aScope({ level: ScopeLevel.OWN, roleCode: RoleCode.SUB_WH_ADMIN, warehouseIds: [newId()], permission: 'admin.staff.attendance.mark' });
+
+  it('BR-84q: a past day is 403 ATTENDANCE_PAST_DAY_LOCKED for a single mark and for a bulk mark, before any SQL and with no transaction', async () => {
+    for (const day of ['2026-03-10', '2020-01-01']) {
+      const one = await rejects(svc.markAttendance(sub, newId(), day, { status: 'PRESENT' }, null));
+      expect(one.code).toBe('ATTENDANCE_PAST_DAY_LOCKED');
+      expect(one.status).toBe(403);
+      const bulk = await rejects(svc.markAttendanceBulk(sub, day, { entries: [{ staffId: newId(), status: 'ABSENT' }] }, null));
+      expect(bulk.code).toBe('ATTENDANCE_PAST_DAY_LOCKED');
+      expect(bulk.status).toBe(403);
+    }
+    expect(transactions).toBe(0);
+  });
+
+  it('BR-84q: a scope for any OTHER permission does not unlock a past day (only admin.staff.attendance.correct does)', async () => {
+    const wrong = { ...sub, permission: 'admin.staff.attendance.mark' };
+    expect((await rejects(svc.markAttendance(sub, newId(), '2026-03-10', { status: 'PRESENT' }, wrong))).code).toBe('ATTENDANCE_PAST_DAY_LOCKED');
+  });
+
+  it('BR-84q: a future day stays 422 (validation first), and today is not refused by the past-day rule', async () => {
+    expect((await rejects(svc.markAttendance(sub, newId(), '2026-03-12', { status: 'PRESENT' }, null))).code).toBe('VALIDATION_FAILED');
+    // Today reaches the transaction (which this fake refuses): the past-day rule let it through.
+    await expect(svc.markAttendance(sub, newId(), TODAY, { status: 'PRESENT' }, null)).rejects.toThrow('no transaction may open');
+    await expect(svc.markAttendanceBulk(sub, TODAY, { entries: [{ staffId: newId(), status: 'PRESENT' }] }, null)).rejects.toThrow('no transaction may open');
+  });
+
+  it('BR-84q: the correction grant follows docs/rbac.json: Super and Main hold it, Sub and Tohfa do not', () => {
+    const rbac = loadRbac();
+    expect(rbac.grantFor(CORRECT, RoleCode.SUPER_ADMIN)).toBe(ScopeLevel.ALL);
+    expect(rbac.grantFor(CORRECT, RoleCode.MAIN_WH_ADMIN)).toBe(ScopeLevel.OWN);
+    expect(rbac.grantFor(CORRECT, RoleCode.SUB_WH_ADMIN)).toBe(ScopeLevel.NONE);
+    expect(rbac.grantFor(CORRECT, RoleCode.TOHFA_ADMIN)).toBe(ScopeLevel.NONE);
+    expect(rbac.grantFor('admin.staff.attendance.mark', RoleCode.SUB_WH_ADMIN)).toBe(ScopeLevel.OWN);
+    expect(rbac.grantFor('admin.staff.manage', RoleCode.SUB_WH_ADMIN)).toBe(ScopeLevel.NONE);
+  });
+});
+
+// ---------------------------------------------------------------------------
+9// BR-84t: without admin.staff.attendance.correct an already-recorded fact of TODAY cannot be changed
+// (user instruction 2026-12-11: "for sub warehouse admin can't do attendance correction"). A first
+// mark and filling in a missing check-in / check-out are day-flow, not corrections.
+// ---------------------------------------------------------------------------
+describe('BR-84t correction lock without admin.staff.attendance.correct (mocked repo)', () => {
+  const W = newId();
+  const T = (hhmm: string): string => new Date(`${TODAY}T${hhmm}:00+05:30`).toISOString();
+  type Values = { status: 'PRESENT' | 'ABSENT' | 'LEAVE'; checkIn: string | null; checkOut: string | null; note: string | null };
+
+  /** One staff member of warehouse W with an in-memory day row; counts every write. */
+  function world(initial: Values | null) {
+    const staffId = newId();
+    let row: AttendanceRecord | null = null;
+    const writes = { insert: 0, update: 0, audit: 0 };
+    const record = (values: Values): AttendanceRecord => ({
+      id: row?.id ?? newId(), staffId, staffCode: 'STF-0001', staffName: 'X', designation: 'Loader', warehouseId: W,
+      workDate: TODAY, markedBy: newId(), createdAt: NOW.toISOString(), updatedAt: null, ...values,
+    });
+    if (initial !== null) row = record(initial);
+    const repo = new Proxy({} as WarehouseStaffRepo, {
+      get: (_target, prop: string) => {
+        const impl: Record<string, (...args: never[]) => unknown> = {
+          findStaffById: async (_db: unknown, _scope: unknown, id: string) =>
+            id === staffId ? { id, staffCode: 'STF-0001', warehouseId: W, fullName: 'X', designation: 'Loader', phone: null, joinedOn: '2026-01-15', status: 'ACTIVE', createdAt: NOW.toISOString(), updatedAt: null } : null,
+          findAttendanceForUpdate: async () => row,
+          insertAttendance: async (_db: unknown, input: Values) => { writes.insert += 1; row = record(input); return row; },
+          updateAttendance: async (_db: unknown, _id: string, values: Values) => { writes.update += 1; row = { ...record(values), updatedAt: NOW.toISOString() }; return row; },
+        };
+        const fn = impl[prop];
+        if (fn === undefined) return () => { throw new Error(`repo.${prop} must not be called`); };
+        return fn;
+      },
+    });
+    const tx = { query: async () => { writes.audit += 1; return { rows: [{ id: newId() }], rowCount: 1 }; } } as unknown as Executor;
+    const svc = createWarehouseStaffService({ repo, db: tx, runTx: async (fn) => fn(tx), now: () => NOW });
+    return { svc, staffId, writes, row: () => row };
+  }
+  const sub = aScope({ level: ScopeLevel.OWN, roleCode: RoleCode.SUB_WH_ADMIN, warehouseIds: [W], permission: 'admin.staff.attendance.mark' });
+  const mainScope = aScope({ level: ScopeLevel.OWN, roleCode: RoleCode.MAIN_WH_ADMIN, warehouseIds: [W], permission: 'admin.staff.attendance.mark' });
+  const mainCorrect = { ...mainScope, permission: CORRECT };
+  const saScope = aScope({ level: ScopeLevel.ALL, roleCode: RoleCode.SUPER_ADMIN, permission: 'admin.staff.attendance.mark' });
+  const saCorrect = { ...saScope, permission: CORRECT };
+
+  it('BR-84t: a Sub Warehouse Admin first-marks today (PRESENT or ABSENT, with or without a check-in): 201, one row, one audit row', async () => {
+    for (const body of [{ status: 'PRESENT' as const }, { status: 'ABSENT' as const }, { status: 'PRESENT' as const, checkIn: T('09:00') }]) {
+      const w = world(null);
+      const res = await w.svc.markAttendance(sub, w.staffId, TODAY, body, null);
+      expect(res.created).toBe(true);
+      expect(w.writes).toEqual({ insert: 1, update: 0, audit: 1 });
+    }
+  });
+
+  it('BR-84t: a Sub Warehouse Admin checks in on a PRESENT row with no times, then checks out (filling a missing time is day-flow, not a correction)', async () => {
+    const w = world({ status: 'PRESENT', checkIn: null, checkOut: null, note: null });
+    const inRes = await w.svc.markAttendance(sub, w.staffId, TODAY, { status: 'PRESENT', checkIn: T('09:00') }, null);
+    expect(inRes.attendance).toMatchObject({ status: 'PRESENT', checkIn: T('09:00'), checkOut: null });
+    const outRes = await w.svc.markAttendance(sub, w.staffId, TODAY, { status: 'PRESENT', checkIn: T('09:00'), checkOut: T('18:00') }, null);
+    expect(outRes.attendance).toMatchObject({ checkIn: T('09:00'), checkOut: T('18:00') });
+    expect(w.writes).toEqual({ insert: 0, update: 2, audit: 2 });
+    // Adding a note to a row that has none is also allowed (nothing recorded is overwritten).
+    await w.svc.markAttendance(sub, w.staffId, TODAY, { status: 'PRESENT', checkIn: T('09:00'), checkOut: T('18:00'), note: 'Left early' }, null);
+    expect(w.writes.update).toBe(3);
+  });
+
+  it('BR-84t: a Sub Warehouse Admin changing the status of a marked row is 403 ATTENDANCE_CORRECTION_LOCKED, with no update and no audit row', async () => {
+    const cases: Array<[Values['status'], Values['status']]> = [['PRESENT', 'ABSENT'], ['ABSENT', 'PRESENT'], ['LEAVE', 'PRESENT'], ['LEAVE', 'ABSENT'], ['PRESENT', 'LEAVE'], ['ABSENT', 'LEAVE']];
+    for (const [from, to] of cases) {
+      const w = world({ status: from, checkIn: null, checkOut: null, note: null });
+      const err = await rejects(w.svc.markAttendance(sub, w.staffId, TODAY, { status: to }, null));
+      expect(err.code, `${from} -> ${to}`).toBe('ATTENDANCE_CORRECTION_LOCKED');
+      expect(err.status).toBe(403);
+      expect(w.writes).toEqual({ insert: 0, update: 0, audit: 0 });
+      expect(w.row()?.status).toBe(from);
+    }
+  });
+
+  it('BR-84t: a Sub Warehouse Admin overwriting or clearing an already-set check-in, check-out or note is 403 ATTENDANCE_CORRECTION_LOCKED and writes nothing', async () => {
+    const set: Values = { status: 'PRESENT', checkIn: T('09:00'), checkOut: T('18:00'), note: 'On time' };
+    const attempts = [
+      { status: 'PRESENT' as const, checkIn: T('08:00'), checkOut: T('18:00'), note: 'On time' }, // check-in overwritten
+      { status: 'PRESENT' as const, checkIn: T('09:00'), checkOut: T('19:00'), note: 'On time' }, // check-out overwritten
+      { status: 'PRESENT' as const, checkIn: T('09:00'), note: 'On time' }, // check-out cleared
+      { status: 'PRESENT' as const, note: 'On time' }, // both times cleared
+      { status: 'PRESENT' as const, checkIn: T('09:00'), checkOut: T('18:00'), note: 'Late' }, // note overwritten
+      { status: 'PRESENT' as const, checkIn: T('09:00'), checkOut: T('18:00') }, // note cleared
+    ];
+    for (const body of attempts) {
+      const w = world(set);
+      const err = await rejects(w.svc.markAttendance(sub, w.staffId, TODAY, body, null));
+      expect(err.code, JSON.stringify(body)).toBe('ATTENDANCE_CORRECTION_LOCKED');
+      expect(w.writes).toEqual({ insert: 0, update: 0, audit: 0 });
+    }
+    // A check-in set without a check-out: replacing the check-in is still a correction.
+    const w = world({ status: 'PRESENT', checkIn: T('09:00'), checkOut: null, note: null });
+    expect((await rejects(w.svc.markAttendance(sub, w.staffId, TODAY, { status: 'PRESENT', checkIn: T('09:30') }, null))).code).toBe('ATTENDANCE_CORRECTION_LOCKED');
+  });
+
+  it('BR-84t: an identical replay by a Sub Warehouse Admin is a 200 no-op (no update, no audit row), never a 403', async () => {
+    const values: Values = { status: 'PRESENT', checkIn: T('09:00'), checkOut: T('18:00'), note: 'On time' };
+    const w = world(values);
+    const res = await w.svc.markAttendance(sub, w.staffId, TODAY, { status: 'PRESENT', checkIn: T('09:00'), checkOut: T('18:00'), note: 'On time' }, null);
+    expect(res.created).toBe(false);
+    expect(w.writes).toEqual({ insert: 0, update: 0, audit: 0 });
+    const bulk = await w.svc.markAttendanceBulk(sub, TODAY, { entries: [{ staffId: w.staffId, status: 'PRESENT', checkIn: T('09:00'), checkOut: T('18:00'), note: 'On time' }] }, null);
+    expect(bulk).toMatchObject({ created: 0, updated: 0, unchanged: 1 });
+  });
+
+  it('BR-84t: a Sub bulk mark that would change an already-marked row is refused with 403 ATTENDANCE_CORRECTION_LOCKED', async () => {
+    const w = world({ status: 'ABSENT', checkIn: null, checkOut: null, note: null });
+    const err = await rejects(w.svc.markAttendanceBulk(sub, TODAY, { entries: [{ staffId: w.staffId, status: 'PRESENT' }] }, null));
+    expect(err.code).toBe('ATTENDANCE_CORRECTION_LOCKED');
+    expect(w.writes.update).toBe(0);
+  });
+
+  it('BR-84t: Main and Super Admin (holding admin.staff.attendance.correct) still correct today; a scope for another permission or one not reaching the warehouse does not unlock it', async () => {
+    for (const [scope, correct] of [[mainScope, mainCorrect], [saScope, saCorrect]] as const) {
+      const w = world({ status: 'PRESENT', checkIn: T('09:00'), checkOut: T('18:00'), note: null });
+      expect((await w.svc.markAttendance(scope, w.staffId, TODAY, { status: 'ABSENT' }, correct)).attendance.status).toBe('ABSENT');
+      expect((await w.svc.markAttendanceBulk(scope, TODAY, { entries: [{ staffId: w.staffId, status: 'LEAVE' }] }, correct)).updated).toBe(1);
+    }
+    const w = world({ status: 'PRESENT', checkIn: null, checkOut: null, note: null });
+    expect((await rejects(w.svc.markAttendance(sub, w.staffId, TODAY, { status: 'ABSENT' }, { ...sub }))).code).toBe('ATTENDANCE_CORRECTION_LOCKED');
+    const elsewhere = { ...mainCorrect, warehouseIds: [newId()] };
+    expect((await rejects(w.svc.markAttendance(mainScope, w.staffId, TODAY, { status: 'ABSENT' }, elsewhere))).code).toBe('ATTENDANCE_CORRECTION_LOCKED');
+    expect(w.writes.update).toBe(0);
   });
 });
 
@@ -696,16 +905,17 @@ interface World {
   whA: string;
   whB: string;
   adminId: string;
-  svc: ReturnType<typeof createWarehouseStaffService>;
+  svc: RouteLikeService;
   /**
    * Scopes: a Main admin confined to warehouse A (an assigned warehouse), a Main admin with no
-   * warehouse (all four, confirmed by the owner 2026-10-11), the Super Admin. A Sub Warehouse
-   * Admin has no staff or attendance grant at all (owner decision 2026-10-11, BR-83), so the
-   * warehouse-confinement cases are expressed with a confined Main admin.
+   * warehouse (all four, confirmed by the owner 2026-10-11), the Super Admin, and (BR-84q, owner
+   * instruction 2026-12-11) a Sub Warehouse Admin of warehouse A, which reads and marks its own
+   * warehouse only and only today.
    */
   mainA: (permission?: string) => ResolvedScope;
   main: (permission?: string) => ResolvedScope;
   sa: (permission?: string) => ResolvedScope;
+  subA: (permission?: string) => ResolvedScope;
 }
 
 async function inRolledBackTx(fn: (world: World) => Promise<void>): Promise<void> {
@@ -733,7 +943,7 @@ async function inRolledBackTx(fn: (world: World) => Promise<void>): Promise<void
         throw error;
       }
     };
-    const svc = createWarehouseStaffService({ repo: warehouseStaffRepo, db: tx, runTx, now: () => NOW });
+    const svc = routeLike(createWarehouseStaffService({ repo: warehouseStaffRepo, db: tx, runTx, now: () => NOW }));
     await fn({
       tx,
       whA,
@@ -746,6 +956,8 @@ async function inRolledBackTx(fn: (world: World) => Promise<void>): Promise<void
         aScope({ level: ScopeLevel.OWN, roleCode: RoleCode.MAIN_WH_ADMIN, permission, userId: adminId }),
       sa: (permission = 'admin.staff.manage') =>
         aScope({ level: ScopeLevel.ALL, roleCode: RoleCode.SUPER_ADMIN, permission, userId: adminId }),
+      subA: (permission = 'admin.staff.attendance.mark') =>
+        aScope({ level: ScopeLevel.OWN, roleCode: RoleCode.SUB_WH_ADMIN, warehouseIds: [whA], permission, userId: adminId }),
     });
     throw new RollbackFixture();
   }).catch((error: unknown) => {
@@ -1036,6 +1248,135 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
       expect((await rejects(w.svc.markAttendanceBulk(w.mainA(), '2026-03-12', { entries: [{ staffId: staff.id, status: 'LEAVE' }] }))).code).toBe('VALIDATION_FAILED');
       // A date no later than today in the past is fine.
       expect((await w.svc.markAttendance(w.mainA(), staff.id, '2020-01-01', { status: 'LEAVE' })).created).toBe(true);
+    });
+  });
+
+  // A Sub correcting TODAY (a status change) was allowed here until the user instruction of
+  // 2026-12-11 ("sub warehouse admin can't do attendance correction"); that is now BR-84t below.
+  dbIt('BR-84q: a Sub Warehouse Admin marks its own warehouse TODAY (create, replay) but a past day is 403 ATTENDANCE_PAST_DAY_LOCKED, single or bulk, with nothing written; Main and Super still correct past days', async () => {
+    await inRolledBackTx(async (w) => {
+      const staff = await addStaff(w, w.whA, 'Sub Today');
+      const first = await w.svc.markAttendance(w.subA(), staff.id, TODAY, { status: 'PRESENT' });
+      expect(first.created).toBe(true);
+      expect(first.attendance).toMatchObject({ warehouseId: w.whA, workDate: TODAY, status: 'PRESENT' });
+      expect((await w.svc.markAttendance(w.subA(), staff.id, TODAY, { status: 'PRESENT' })).attendance.updatedAt).toBeNull();
+      const bulkToday = await w.svc.markAttendanceBulk(w.subA(), TODAY, { entries: [{ staffId: staff.id, status: 'PRESENT' }] });
+      expect(bulkToday).toMatchObject({ updated: 0, created: 0, unchanged: 1 });
+
+      const before = await count(w.tx, `SELECT 1 FROM staff_attendance WHERE staff_id = $1`, [staff.id]);
+      const audits = (await auditRows(w.tx, first.attendance.id)).length;
+      for (const day of ['2026-03-10', '2026-01-01']) {
+        const one = await rejects(w.svc.markAttendance(w.subA(), staff.id, day, { status: 'PRESENT' }));
+        expect(one.code).toBe('ATTENDANCE_PAST_DAY_LOCKED');
+        expect(one.status).toBe(403);
+        const bulk = await rejects(w.svc.markAttendanceBulk(w.subA(), day, { entries: [{ staffId: staff.id, status: 'PRESENT' }] }));
+        expect(bulk.code).toBe('ATTENDANCE_PAST_DAY_LOCKED');
+      }
+      expect(await count(w.tx, `SELECT 1 FROM staff_attendance WHERE staff_id = $1`, [staff.id])).toBe(before);
+      expect(await auditRows(w.tx, first.attendance.id)).toHaveLength(audits);
+      // A future day is still 422 for Sub.
+      expect((await rejects(w.svc.markAttendance(w.subA(), staff.id, '2026-03-12', { status: 'PRESENT' }))).code).toBe('VALIDATION_FAILED');
+      // Unchanged for the roles that hold admin.staff.attendance.correct.
+      expect((await w.svc.markAttendance(w.mainA(), staff.id, '2026-03-10', { status: 'PRESENT' })).created).toBe(true);
+      expect((await w.svc.markAttendance(w.main('admin.staff.attendance.mark'), staff.id, '2026-03-09', { status: 'PRESENT' })).created).toBe(true);
+      expect((await w.svc.markAttendance(w.sa('admin.staff.attendance.mark'), staff.id, '2026-03-10', { status: 'ABSENT' })).created).toBe(false);
+    });
+  });
+
+  dbIt('BR-84t: a Sub Warehouse Admin first-marks, checks in and checks out TODAY, but changing a recorded status, time or note is 403 ATTENDANCE_CORRECTION_LOCKED with no row, history or audit change; an identical replay is a no-op; a bulk touching a marked row is refused whole; Main and Super still correct', async () => {
+    await inRolledBackTx(async (w) => {
+      const at = (hhmm: string): string => new Date(`${TODAY}T${hhmm}:00+05:30`).toISOString();
+      const a = await addStaff(w, w.whA, 'Sub Flow A');
+      const b = await addStaff(w, w.whA, 'Sub Flow B');
+      const fresh = await addStaff(w, w.whA, 'Sub Flow Fresh');
+      // Day-flow: first mark, then the missing check-in, then the missing check-out.
+      const first = await w.svc.markAttendance(w.subA(), a.id, TODAY, { status: 'PRESENT' });
+      expect(first.created).toBe(true);
+      expect((await w.svc.markAttendance(w.subA(), a.id, TODAY, { status: 'PRESENT', checkIn: at('09:00') })).attendance.checkIn).toBe(at('09:00'));
+      const out = await w.svc.markAttendance(w.subA(), a.id, TODAY, { status: 'PRESENT', checkIn: at('09:00'), checkOut: at('18:00') });
+      expect(out.attendance).toMatchObject({ status: 'PRESENT', checkIn: at('09:00'), checkOut: at('18:00') });
+      expect((await w.svc.markAttendance(w.subA(), b.id, TODAY, { status: 'ABSENT' })).created).toBe(true);
+
+      const snapshot = async (): Promise<string> =>
+        JSON.stringify({
+          rows: (await w.tx.query(`SELECT staff_id, status, check_in, check_out, note, updated_at FROM staff_attendance WHERE staff_id = ANY($1::uuid[]) ORDER BY staff_id`, [[a.id, b.id, fresh.id]])).rows,
+          history: await count(w.tx, `SELECT 1 FROM staff_attendance_history WHERE staff_id = ANY($1::uuid[])`, [[a.id, b.id, fresh.id]]),
+          audit: await count(w.tx, `SELECT 1 FROM audit_log WHERE action_code = 'staff.attendance.mark' AND actor_id = $1`, [w.adminId]),
+        });
+      const before = await snapshot();
+      for (const [staffId, body] of [
+        [a.id, { status: 'ABSENT' }],
+        [b.id, { status: 'PRESENT' }],
+        [b.id, { status: 'LEAVE' }],
+        [a.id, { status: 'PRESENT', checkIn: at('08:30'), checkOut: at('18:00') }],
+        [a.id, { status: 'PRESENT', checkIn: at('09:00'), checkOut: at('19:00') }],
+        [a.id, { status: 'PRESENT', checkIn: at('09:00') }],
+        [a.id, { status: 'PRESENT' }],
+      ] as const) {
+        const err = await rejects(w.svc.markAttendance(w.subA(), staffId, TODAY, body));
+        expect(err.code, JSON.stringify(body)).toBe('ATTENDANCE_CORRECTION_LOCKED');
+        expect(err.status).toBe(403);
+      }
+      // Bulk: the unmarked entry first, then one that changes a marked row; neither is kept.
+      const bulk = await rejects(w.svc.markAttendanceBulk(w.subA(), TODAY, { entries: [{ staffId: fresh.id, status: 'PRESENT' }, { staffId: b.id, status: 'PRESENT' }] }));
+      expect(bulk.code).toBe('ATTENDANCE_CORRECTION_LOCKED');
+      expect(await snapshot()).toBe(before);
+
+      // An identical replay (single and bulk) is a no-op, never a 403.
+      expect((await w.svc.markAttendance(w.subA(), a.id, TODAY, { status: 'PRESENT', checkIn: at('09:00'), checkOut: at('18:00') })).created).toBe(false);
+      expect(await w.svc.markAttendanceBulk(w.subA(), TODAY, { entries: [{ staffId: b.id, status: 'ABSENT' }] })).toMatchObject({ created: 0, updated: 0, unchanged: 1 });
+      expect(await snapshot()).toBe(before);
+      // "Mark unmarked as Present" touches only the unmarked member and is allowed.
+      expect(await w.svc.markAttendanceBulk(w.subA(), TODAY, { entries: [{ staffId: fresh.id, status: 'PRESENT' }] })).toMatchObject({ created: 1 });
+
+      // Main and Super Admin hold admin.staff.attendance.correct and still correct today.
+      expect((await w.svc.markAttendance(w.mainA(), b.id, TODAY, { status: 'PRESENT' })).attendance.status).toBe('PRESENT');
+      expect((await w.svc.markAttendance(w.sa('admin.staff.attendance.mark'), a.id, TODAY, { status: 'ABSENT' })).attendance).toMatchObject({ status: 'ABSENT', checkIn: null, checkOut: null });
+      expect(await w.svc.markAttendanceBulk(w.main('admin.staff.attendance.mark'), TODAY, { entries: [{ staffId: fresh.id, status: 'LEAVE' }] })).toMatchObject({ updated: 1 });
+    });
+  });
+
+  dbIt('BR-84r: a Sub Warehouse Admin sees nothing of another warehouse: the roster, roll call, attendance list and summary hold its own warehouse only, another warehouse\'s staff is 404 on detail, mark and history, another warehouse id as a filter is 404, and a bulk mark naming one foreign staff member writes nothing', async () => {
+    await inRolledBackTx(async (w) => {
+      const mine = await addStaff(w, w.whA, 'Sub Mine');
+      const theirs = await addStaff(w, w.whB, 'Sub Theirs');
+      await w.svc.markAttendance(w.main('admin.staff.attendance.mark'), theirs.id, TODAY, { status: 'PRESENT' });
+      await w.svc.markAttendance(w.main('admin.staff.attendance.mark'), theirs.id, '2026-03-09', { status: 'PRESENT' });
+      await w.svc.markAttendance(w.subA(), mine.id, TODAY, { status: 'ABSENT' });
+
+      const roster = await w.svc.listStaff(w.subA('admin.staff.list_view'), listStaffQuery.parse({ limit: 100 }));
+      expect(roster.items.map((s) => s.id)).toContain(mine.id);
+      expect(roster.items.every((s) => s.warehouseId === w.whA)).toBe(true);
+      expect((await w.svc.listStaff(w.subA('admin.staff.list_view'), listStaffQuery.parse({ q: 'Sub Theirs' }))).items).toEqual([]);
+      expect((await rejects(w.svc.listStaff(w.subA('admin.staff.list_view'), listStaffQuery.parse({ warehouseId: w.whB })))).code).toBe('NOT_FOUND');
+      expect((await w.svc.getStaff(w.subA('admin.staff.list_view'), mine.id)).id).toBe(mine.id);
+      expect((await rejects(w.svc.getStaff(w.subA('admin.staff.list_view'), theirs.id))).status).toBe(404);
+
+      const view = w.subA('admin.staff.attendance.view');
+      const roll = await w.svc.rollCall(view, { date: TODAY });
+      expect(roll.items.every((r) => r.warehouseId === w.whA)).toBe(true);
+      expect(roll.items.map((r) => r.staffId)).toContain(mine.id);
+      expect(roll.items.map((r) => r.staffId)).not.toContain(theirs.id);
+      expect((await rejects(w.svc.rollCall(view, { date: TODAY, warehouseId: w.whB }))).code).toBe('NOT_FOUND');
+      const list = await w.svc.listAttendance(view, listAttendanceQuery.parse({ limit: 100 }));
+      expect(list.items.every((a) => a.warehouseId === w.whA)).toBe(true);
+      expect(list.items.map((a) => a.staffId)).not.toContain(theirs.id);
+      expect((await rejects(w.svc.listAttendance(view, listAttendanceQuery.parse({ staffId: theirs.id })))).code).toBe('NOT_FOUND');
+      const summary = await w.svc.attendanceSummary(view, attendanceSummaryQuery.parse({ month: '2026-03' }));
+      expect(summary.byStaff.map((s) => s.staffId)).not.toContain(theirs.id);
+      expect((await rejects(w.svc.attendanceHistory(view, theirs.id, TODAY))).code).toBe('NOT_FOUND');
+      expect((await w.svc.attendanceHistory(view, mine.id, TODAY)).items).toHaveLength(1);
+
+      const cross = await rejects(w.svc.markAttendance(w.subA(), theirs.id, TODAY, { status: 'ABSENT' }));
+      expect(cross.code).toBe('NOT_FOUND');
+      const marksBefore = await count(w.tx, `SELECT 1 FROM staff_attendance WHERE staff_id = ANY($1::uuid[])`, [[mine.id, theirs.id]]);
+      // `mine` repeats its recorded ABSENT: changing it would be a correction (403 first, BR-84t).
+      const mixed = await rejects(w.svc.markAttendanceBulk(w.subA(), TODAY, { entries: [{ staffId: mine.id, status: 'ABSENT' }, { staffId: theirs.id, status: 'ABSENT' }] }));
+      expect(mixed.code).toBe('NOT_FOUND');
+      // All or nothing: the own-warehouse entry before the foreign one was rolled back too.
+      expect((await w.svc.rollCall(view, { date: TODAY })).items.find((r) => r.staffId === mine.id)?.attendance?.status).toBe('ABSENT');
+      expect(await count(w.tx, `SELECT 1 FROM staff_attendance WHERE staff_id = ANY($1::uuid[])`, [[mine.id, theirs.id]])).toBe(marksBefore);
+      expect((await w.svc.rollCall(w.main('admin.staff.attendance.view'), { date: TODAY, warehouseId: w.whB })).items.find((r) => r.staffId === theirs.id)?.attendance?.status).toBe('PRESENT');
     });
   });
 
@@ -1570,8 +1911,8 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
     tokens['subCoonoor'] = signAccessToken({ sub: IDS.userSubWhAdmin, roles: [{ code: RoleCode.SUB_WH_ADMIN, warehouseId: coonoorId }], ...base });
     tokens['subKotagiri'] = signAccessToken({ sub: IDS.userSubWhAdmin, roles: [{ code: RoleCode.SUB_WH_ADMIN, warehouseId: kotagiriId }], ...base });
     tokens['main'] = signAccessToken({ sub: IDS.userSuperAdmin, roles: [{ code: RoleCode.MAIN_WH_ADMIN }], ...base });
-    // A Main admin with an assigned warehouse is confined to it (warehouseScope.ts): the
-    // cross-warehouse 404 cases run with these, because Sub has no staff access at all.
+    // A Main admin with an assigned warehouse is confined to it (warehouseScope.ts). Sub is confined
+    // to its one warehouse by its role (BR-84r, owner instruction 2026-12-11).
     tokens['mainCoonoor'] = signAccessToken({ sub: IDS.userSuperAdmin, roles: [{ code: RoleCode.MAIN_WH_ADMIN, warehouseId: coonoorId }], ...base });
     tokens['mainKotagiri'] = signAccessToken({ sub: IDS.userSuperAdmin, roles: [{ code: RoleCode.MAIN_WH_ADMIN, warehouseId: kotagiriId }], ...base });
     tokens['superAdmin'] = signAccessToken({ sub: IDS.userSuperAdmin, roles: [{ code: RoleCode.SUPER_ADMIN }], ...base });
@@ -1617,13 +1958,22 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
 
   /** `route` is the Express route the call hits (mount prefix + router path), used to prove coverage. */
   type Call = { route: string; method: 'get' | 'post' | 'patch' | 'put'; path: () => string; body?: () => object };
-  const STAFF_READS: Call[] = [
+  /** Roster reads on admin.staff.list_view (Sub = own since the owner instruction of 2026-12-11). */
+  const ROSTER_READS: Call[] = [
     { route: 'GET /v1/admin/warehouse-staff', method: 'get', path: () => '/v1/admin/warehouse-staff' },
     { route: 'GET /v1/admin/warehouse-staff/:id', method: 'get', path: () => `/v1/admin/warehouse-staff/${coonoorStaff}` },
+  ];
+  /**
+   * The legacy bank, document and emergency-contact sub-resource reads are gated on
+   * admin.staff.manage (same holders as list_view for every other role), so the Sub roster grant
+   * does not reach a full bank account number or a family member's mobile.
+   */
+  const SENSITIVE_READS: Call[] = [
     { route: 'GET /v1/admin/warehouse-staff/:id/bank-account', method: 'get', path: () => `/v1/admin/warehouse-staff/${coonoorStaff}/bank-account` },
     { route: 'GET /v1/admin/warehouse-staff/:id/documents', method: 'get', path: () => `/v1/admin/warehouse-staff/${coonoorStaff}/documents` },
     { route: 'GET /v1/admin/warehouse-staff/:id/emergency-contact', method: 'get', path: () => `/v1/admin/warehouse-staff/${coonoorStaff}/emergency-contact` },
   ];
+  const STAFF_READS: Call[] = [...ROSTER_READS, ...SENSITIVE_READS];
   const STAFF_WRITES: Call[] = [
     { route: 'POST /v1/admin/warehouse-staff', method: 'post', path: () => '/v1/admin/warehouse-staff', body: () => ({ warehouseId: coonoorId, fullName: `${tag} X`, designation: tag, joinedOn: '2026-01-15' }) },
     { route: 'PATCH /v1/admin/warehouse-staff/:id', method: 'patch', path: () => `/v1/admin/warehouse-staff/${coonoorStaff}`, body: () => ({ designation: tag }) },
@@ -1644,6 +1994,13 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
     { route: 'PUT /v1/admin/staff-attendance/dates/:date', method: 'put', path: () => '/v1/admin/staff-attendance/dates/2025-03-09', body: () => ({ entries: [{ staffId: coonoorStaff, status: 'PRESENT' }] }) },
   ];
   const ALL_CALLS: Call[] = [...STAFF_READS, ...STAFF_WRITES, ...ATTENDANCE_READS, ...ATTENDANCE_MARKS];
+  /** Every route a Sub Warehouse Admin is still refused (403) after BR-84r: staff writes and the sensitive reads. */
+  const SUB_FORBIDDEN: Call[] = [...STAFF_WRITES, ...SENSITIVE_READS];
+  /** Every route a Sub Warehouse Admin may call for its own warehouse (BR-84r; past days BR-84q). */
+  const SUB_ALLOWED: Call[] = [...ROSTER_READS, ...ATTENDANCE_READS, ...ATTENDANCE_MARKS];
+  /** "Today" as the service computes it (Asia/Kolkata), for the real-clock HTTP tests. */
+  const kolkataToday = (): string =>
+    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
 
   const send = (call: Call, token: string | undefined) => {
     const req = request(server)[call.method](call.path());
@@ -1663,8 +2020,9 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
     }
   });
 
-  // ---- BR-83: a Sub Warehouse Admin cannot list staff (owner decision 2026-10-11) -------------
-  it('BR-83: the Sub-403 route list below covers every route the two staff routers expose', async () => {
+  // ---- BR-83 / BR-84r: a Sub Warehouse Admin reads and marks its own warehouse only; it never
+  // writes staff records (owner instruction 2026-12-11, which overturned the 2026-10-11 decision) --
+  it('BR-84r: the Sub route lists (refused / allowed) together cover every route the two staff routers expose, each exactly once', async () => {
     const routes = await import('./warehouse-staff.routes.js');
     type Layer = { route?: { path: string; methods: Record<string, boolean> } };
     const exposed = (router: unknown, prefix: string): string[] =>
@@ -1679,10 +2037,11 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
     ].sort();
     expect(actual).toHaveLength(18);
     expect(ALL_CALLS.map((c) => c.route).sort()).toEqual(actual);
+    expect([...SUB_FORBIDDEN, ...SUB_ALLOWED].map((c) => c.route).sort()).toEqual(actual);
   });
 
-  for (const call of ALL_CALLS) {
-    httpIt(`BR-83: a Sub Warehouse Admin gets 403 on every staff and attendance route (${call.route}), for its own warehouse's staff too, with no staff data in the body and nothing written`, async () => {
+  for (const call of SUB_FORBIDDEN) {
+    httpIt(`BR-84r: a Sub Warehouse Admin still gets 403 on ${call.route} (staff writes and sensitive reads stay Main/Super/Tohfa), for its own warehouse's staff too, with no staff data in the body and nothing written`, async () => {
       const { pool } = await import('../../db/pool.js');
       const state = async (): Promise<string> =>
         JSON.stringify(
@@ -1713,6 +2072,132 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
       expect(await state()).toBe(before);
     });
   }
+
+  httpIt('BR-84r: through the real router a Sub Warehouse Admin lists, reads and marks TODAY for its own warehouse only: the other warehouse is absent from lists, 404 by id, as a filter, on mark and history, and a bulk naming it writes nothing', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const today = kolkataToday();
+    // Own staff for this test (same designation tag, so afterAll removes them), so its today marks
+    // never show up in the other tests' expectations.
+    const staffIn = async (warehouseId: string, name: string): Promise<string> => {
+      const res = await request(server).post('/v1/admin/warehouse-staff').set('Authorization', auth('main')).send({ warehouseId, fullName: `${tag} ${name}`, designation: tag, joinedOn: '2026-01-15' });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      return res.body.id as string;
+    };
+    const subC = await staffIn(coonoorId, 'Sub C');
+    const subK = await staffIn(kotagiriId, 'Sub K');
+    // The other warehouse has a mark today, so its absence below is the filter, not an empty table.
+    expect((await request(server).put(markUrl(subK, today)).set('Authorization', auth('main')).send({ status: 'PRESENT' })).status).toBe(201);
+
+    for (const [role, mine, theirs, theirWarehouse] of [
+      ['subCoonoor', subC, subK, kotagiriId],
+      ['subKotagiri', subK, subC, coonoorId],
+    ] as const) {
+      const list = await request(server).get('/v1/admin/warehouse-staff').query({ q: tag, limit: 100 }).set('Authorization', auth(role));
+      expect(list.status, JSON.stringify(list.body)).toBe(200);
+      expect(list.body.items.map((s: { id: string }) => s.id)).toContain(mine);
+      expect(list.body.items.map((s: { id: string }) => s.id)).not.toContain(theirs);
+      expect((await request(server).get('/v1/admin/warehouse-staff').query({ warehouseId: theirWarehouse }).set('Authorization', auth(role))).status).toBe(404);
+      expect((await request(server).get(`/v1/admin/warehouse-staff/${mine}`).set('Authorization', auth(role))).status).toBe(200);
+      const foreign = await request(server).get(`/v1/admin/warehouse-staff/${theirs}`).set('Authorization', auth(role));
+      expect(foreign.status).toBe(404);
+      expect(JSON.stringify(foreign.body)).not.toContain(tag);
+
+      const roll = await request(server).get('/v1/admin/staff-attendance/roll-call').query({ date: today }).set('Authorization', auth(role));
+      expect(roll.status).toBe(200);
+      expect(roll.body.items.map((r: { staffId: string }) => r.staffId)).toContain(mine);
+      expect(roll.body.items.map((r: { staffId: string }) => r.staffId)).not.toContain(theirs);
+      const rows = await request(server).get('/v1/admin/staff-attendance').query({ limit: 100 }).set('Authorization', auth(role));
+      expect(rows.status).toBe(200);
+      expect(rows.body.items.map((a: { staffId: string }) => a.staffId)).not.toContain(theirs);
+      expect((await request(server).get('/v1/admin/staff-attendance/summary').query({ month: today.slice(0, 7), staffId: theirs }).set('Authorization', auth(role))).status).toBe(404);
+
+      const marked = await request(server).put(markUrl(mine, today)).set('Authorization', auth(role)).send({ status: 'PRESENT' });
+      expect([200, 201], JSON.stringify(marked.body)).toContain(marked.status);
+      expect((await request(server).get(`/v1/admin/staff-attendance/staff/${mine}/${today}/history`).set('Authorization', auth(role))).status).toBe(200);
+      expect((await request(server).get(`/v1/admin/staff-attendance/staff/${theirs}/${today}/history`).set('Authorization', auth(role))).status).toBe(404);
+      expect((await request(server).put(markUrl(theirs, today)).set('Authorization', auth(role)).send({ status: 'ABSENT' })).status).toBe(404);
+
+      const before = JSON.stringify((await pool.query(`SELECT staff_id, status FROM staff_attendance WHERE staff_id = ANY($1::uuid[]) ORDER BY staff_id, work_date`, [[mine, theirs]])).rows);
+      const mixed = await request(server)
+        .put(`/v1/admin/staff-attendance/dates/${today}`)
+        .set('Authorization', auth(role))
+        // `mine` repeats its recorded PRESENT (an unchanged entry): changing it would now be a
+        // correction (403, BR-84t) and the foreign entry would never be reached.
+        .send({ entries: [{ staffId: mine, status: 'PRESENT' }, { staffId: theirs, status: 'LEAVE' }] });
+      expect(mixed.status).toBe(404);
+      const after = JSON.stringify((await pool.query(`SELECT staff_id, status FROM staff_attendance WHERE staff_id = ANY($1::uuid[]) ORDER BY staff_id, work_date`, [[mine, theirs]])).rows);
+      expect(after).toBe(before);
+    }
+  });
+
+  httpIt('BR-84q: through the real router a Sub Warehouse Admin gets 403 ATTENDANCE_PAST_DAY_LOCKED for a past day (single and bulk, nothing written) while Main and Super Admin still correct it', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const past = '2025-03-08';
+    const created = await request(server).post('/v1/admin/warehouse-staff').set('Authorization', auth('main')).send({ warehouseId: coonoorId, fullName: `${tag} Past Day`, designation: tag, joinedOn: '2024-01-15' });
+    expect(created.status, JSON.stringify(created.body)).toBe(201);
+    const pastStaff = created.body.id as string;
+    const marks = async (): Promise<number> =>
+      Number((await pool.query<{ n: string }>(`SELECT count(*)::text AS n FROM staff_attendance WHERE staff_id = $1 AND work_date = $2::date`, [pastStaff, past])).rows[0]!.n);
+    expect(await marks()).toBe(0);
+    for (const call of [
+      () => request(server).put(markUrl(pastStaff, past)).set('Authorization', auth('subCoonoor')).send({ status: 'PRESENT' }),
+      () => request(server).put(`/v1/admin/staff-attendance/dates/${past}`).set('Authorization', auth('subCoonoor')).send({ entries: [{ staffId: pastStaff, status: 'PRESENT' }] }),
+    ]) {
+      const res = await call();
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.headers['content-type']).toContain('application/problem+json');
+      expect(res.body.code).toBe('ATTENDANCE_PAST_DAY_LOCKED');
+    }
+    expect(await marks()).toBe(0);
+    expect((await request(server).put(markUrl(pastStaff, past)).set('Authorization', auth('mainCoonoor')).send({ status: 'PRESENT' })).status).toBe(201);
+    expect((await request(server).put(markUrl(pastStaff, past)).set('Authorization', auth('superAdmin')).send({ status: 'ABSENT' })).status).toBe(200);
+    // Sub cannot correct that past day either.
+    expect((await request(server).put(markUrl(pastStaff, past)).set('Authorization', auth('subCoonoor')).send({ status: 'LEAVE' })).body.code).toBe('ATTENDANCE_PAST_DAY_LOCKED');
+  });
+
+  httpIt('BR-84t: through the real router a Sub Warehouse Admin first-marks, checks in and checks out today, but a status, time or bulk correction is 403 ATTENDANCE_CORRECTION_LOCKED with nothing written; an identical replay is 200; Main and Super Admin still correct', async () => {
+    const { pool } = await import('../../db/pool.js');
+    const today = kolkataToday();
+    const at = (hhmm: string): string => new Date(`${today}T${hhmm}:00+05:30`).toISOString();
+    const staffIn = async (name: string): Promise<string> => {
+      const res = await request(server).post('/v1/admin/warehouse-staff').set('Authorization', auth('main')).send({ warehouseId: coonoorId, fullName: `${tag} ${name}`, designation: tag, joinedOn: '2024-01-15' });
+      expect(res.status, JSON.stringify(res.body)).toBe(201);
+      return res.body.id as string;
+    };
+    const x = await staffIn('Corr X');
+    const y = await staffIn('Corr Y');
+    const put = (staffId: string, token: string, body: object) => request(server).put(markUrl(staffId, today)).set('Authorization', auth(token)).send(body);
+    const state = async (): Promise<string> =>
+      JSON.stringify({
+        rows: (await pool.query(`SELECT staff_id, status, check_in, check_out, note, updated_at FROM staff_attendance WHERE staff_id = ANY($1::uuid[]) ORDER BY staff_id`, [[x, y]])).rows,
+        history: (await pool.query(`SELECT count(*)::int AS n FROM staff_attendance_history WHERE staff_id = ANY($1::uuid[])`, [[x, y]])).rows,
+      });
+
+    expect((await put(x, 'subCoonoor', { status: 'PRESENT' })).status).toBe(201);
+    expect((await put(x, 'subCoonoor', { status: 'PRESENT', checkIn: at('00:01') })).status).toBe(200);
+    // Times just after midnight IST, so they are never in the future for the real clock.
+    expect((await put(x, 'subCoonoor', { status: 'PRESENT', checkIn: at('00:01'), checkOut: at('00:02') })).status).toBe(200);
+    const before = await state();
+    for (const body of [{ status: 'ABSENT' }, { status: 'PRESENT', checkIn: at('00:03'), checkOut: at('00:04') }, { status: 'PRESENT' }]) {
+      const res = await put(x, 'subCoonoor', body);
+      expect(res.status, JSON.stringify(res.body)).toBe(403);
+      expect(res.headers['content-type']).toContain('application/problem+json');
+      expect(res.body.code).toBe('ATTENDANCE_CORRECTION_LOCKED');
+    }
+    const bulk = await request(server)
+      .put(`/v1/admin/staff-attendance/dates/${today}`)
+      .set('Authorization', auth('subCoonoor'))
+      .send({ entries: [{ staffId: y, status: 'PRESENT' }, { staffId: x, status: 'LEAVE' }] });
+    expect(bulk.status, JSON.stringify(bulk.body)).toBe(403);
+    expect(bulk.body.code).toBe('ATTENDANCE_CORRECTION_LOCKED');
+    expect(await state()).toBe(before);
+    // Identical replay: 200 and nothing written.
+    expect((await put(x, 'subCoonoor', { status: 'PRESENT', checkIn: at('00:01'), checkOut: at('00:02') })).status).toBe(200);
+    expect(await state()).toBe(before);
+    // Main (confined to Coonoor) and Super Admin still correct today.
+    expect((await put(x, 'mainCoonoor', { status: 'ABSENT' })).body.status).toBe('ABSENT');
+    expect((await put(x, 'superAdmin', { status: 'LEAVE' })).body.status).toBe('LEAVE');
+  });
 
   httpIt('BR-83k: the role matrix holds through the real router for every role that keeps staff access: Tohfa Admin reads but cannot mark; Main (confined or not) and Super Admin may do everything', async () => {
     // Marks first, so the history route below has a record to read.

@@ -51,6 +51,7 @@ import {
   type TicketRow,
 } from './customers.repo.js';
 import type {
+  AdminCustomerDashboardResponse,
   AdminCustomerDetail,
   AdminCustomerIssue,
   AdminCustomerListItem,
@@ -65,6 +66,7 @@ import type {
   AdminWalletTransaction,
   CreateCustomerBody,
   CreateCustomerResponse,
+  CustomerDashboardPeriod,
   ListCustomersQuery,
   PageMeta,
   PageQuery,
@@ -98,6 +100,7 @@ export interface CustomersService {
     body: UpdateCustomerBody,
   ): Promise<AdminCustomerDetail>;
   list(scope: ResolvedScope, query: ListCustomersQuery): Promise<AdminCustomerListResponse>;
+  dashboard(scope: ResolvedScope, period: CustomerDashboardPeriod): Promise<AdminCustomerDashboardResponse>;
   get(scope: ResolvedScope, customerId: string): Promise<AdminCustomerDetail>;
   listPurchases(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerPurchase>>;
   listOrders(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerOrder>>;
@@ -142,6 +145,9 @@ function listItem(row: CustomerListRow, masked: boolean): AdminCustomerListItem 
     mobileMasked: maskMobile(row.mobile),
     customerType: row.customerType,
     businessName: row.businessName,
+    businessType: row.businessType,
+    gstin: row.gstin,
+    gstVerified: row.gstVerified,
     status: row.isActive ? 'ACTIVE' : 'INACTIVE',
     isNew: row.isNew,
     preferredWarehouseId: row.preferredWarehouseId,
@@ -482,13 +488,13 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       const existing = await repo.getCustomerById(db, customerId);
       if (existing === null) throw customerNotFound();
 
-      if (body.gstin !== undefined) {
+      if (body.gstin !== undefined || body.gstVerified !== undefined) {
         if (gstScope === null || gstScope.level === ScopeLevel.VIEW) {
           throw new AppError('FORBIDDEN', {
-            detail: 'Requires customer.gst_details.manage permission to edit GSTIN',
+            detail: 'Requires customer.gst_details.manage permission to edit GSTIN or verification status',
           });
         }
-        if (body.gstin !== null) {
+        if (body.gstin !== undefined && body.gstin !== null) {
           const conflict = await repo.findCustomerGstinConflict(db, body.gstin, customerId);
           if (conflict) {
             throw new AppError('CONFLICT', {
@@ -496,6 +502,13 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
             });
           }
         }
+      }
+
+      const resultingGstin = body.gstin !== undefined ? body.gstin : existing.gstin;
+      if (body.gstVerified === true && (!resultingGstin || resultingGstin.trim() === '')) {
+        throw new AppError('VALIDATION_FAILED', {
+          detail: 'GSTIN is required before marking GST verified',
+        });
       }
 
       if (body.preferredWarehouseId !== undefined && body.preferredWarehouseId !== null) {
@@ -525,7 +538,9 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
 
         let gstVerified: boolean | undefined = undefined;
         if (body.gstin !== undefined && body.gstin !== existing.gstin) {
-          gstVerified = false;
+          gstVerified = body.gstVerified === true && resultingGstin ? true : false;
+        } else if (body.gstVerified !== undefined) {
+          gstVerified = body.gstVerified;
         }
 
         await repo.updateCustomer(tx, customerId, {
@@ -636,6 +651,21 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         (row) => encodeSortKey({ sort, value: sort === 'name' ? row.fullName : row.sortCursor, id: row.id }),
       );
       return { ...paged, summary };
+    },
+
+    async dashboard(scope, period) {
+      const access = customerAccess(scope);
+      const data = await repo.dashboard(db, access, period);
+      return {
+        period,
+        total: data.total,
+        individual: data.individual,
+        business: data.business,
+        detailsPending: data.detailsPending,
+        newRegistrations: data.newRegistrations,
+        recentOrders: data.recentOrders,
+        registrationsTrend: data.registrationsTrend,
+      };
     },
 
     async get(scope, customerId) {

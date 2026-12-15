@@ -258,6 +258,9 @@ tags:
       Warehouse Staff and Attendance (Module 14): the floor-staff roster of each warehouse and
       their daily attendance. Staff are not users. No payroll, salary or payout exists for them.
       The permission codes beyond `admin.staff.list_view` are documented spec gaps. See BR-83 and BR-84.
+      Since the owner instruction of 2026-12-11 (AWAITING OWNER SIGN-OFF) a Sub Warehouse Admin
+      lists, reads and marks attendance for its own warehouse only, and marks today only
+      (`admin.staff.attendance.correct`, BR-84q and BR-84r).
   - name: Customers
     description: |
       Customers (Sub Warehouse Module 7): the admin customer list, profile, purchases, orders,
@@ -14479,8 +14482,13 @@ paths:
         crop was delivered (stored only; the batch keeps the purchase order's crop). `rejectionReasonCode`
         is a structured reason and needs a non-zero `rejectedQtyKg`; the free-text `rejectionReason`
         stays an optional note. A non-zero `rejectedQtyKg` needs the code, the note or `defectNotes`.
+
+        Photos (BR-303): up to 5 `photoUploadIds`, each the caller's own `QC_PHOTO` upload, checked
+        before anything is written (422 on `body.photoUploadIds`). The storage keys are stored; the
+        response and the receipt read (`GET /admin/goods-receipts/{id}`) carry signed read URLs. The
+        old `photos` request field must be empty.
       x-permission: inventory.quality_check.perform
-      x-business-rules: [BR-30, BR-37, BR-12, BR-106, BR-118, BR-120, BR-125]
+      x-business-rules: [BR-30, BR-37, BR-12, BR-106, BR-118, BR-120, BR-125, BR-303]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -21737,9 +21745,10 @@ paths:
         Purpose `CROP_IMAGE` (BR-263) additionally requires `admin.crop_taxonomy.manage` (403
         `FORBIDDEN` otherwise) and accepts images only. Purpose `ARTICLE_IMAGE` (BR-269)
         additionally requires `learning.admin.manage` (403 `FORBIDDEN` otherwise) and accepts
-        images only.
+        images only. Purpose `QC_PHOTO` (BR-303) additionally requires
+        `inventory.quality_check.perform` (403 `FORBIDDEN` otherwise) and accepts images only.
       x-permission: upload.signed_url.create
-      x-business-rules: [BR-263, BR-269]
+      x-business-rules: [BR-263, BR-269, BR-303]
       requestBody:
         required: true
         content:
@@ -22658,9 +22667,10 @@ paths:
         see all warehouses; `warehouseId` naming a warehouse outside the caller's scope is 404.
         `q` matches the name or the staff code, case-insensitively, with `%` and `_` taken literally.
 
-        `admin.staff.list_view` is `none` for SUB_WH_ADMIN in docs/rbac.json, so a Sub Warehouse
-        Admin gets 403 here. Owner decision 2026-10-11: a Sub Warehouse Admin cannot list staff,
-        as the rules say (BR-83).
+        `admin.staff.list_view` is `own` for SUB_WH_ADMIN since the owner instruction of
+        2026-12-11 (awaiting sign-off; it overturns the owner decision of 2026-10-11): a Sub
+        Warehouse Admin sees the staff of its own warehouse only; naming another warehouse is 404
+        (BR-84r).
       x-permission: admin.staff.list_view
       x-business-rules: [BR-83]
       parameters:
@@ -22784,8 +22794,11 @@ paths:
       tags: [Warehouse Staff]
       operationId: getStaffBankAccount
       summary: Read warehouse staff bank account
-      description: Returns the bank account details of a staff member (BR-83).
-      x-permission: admin.staff.list_view
+      description: |
+        Returns the bank account details of a staff member (BR-83). Gated on `admin.staff.manage` (since 2026-12-11; the same holders as
+        `admin.staff.list_view` for every role except SUB_WH_ADMIN), so the Sub Warehouse Admin
+        roster grant does not reach this personal data (BR-84r).
+      x-permission: admin.staff.manage
       x-business-rules: [BR-83]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
@@ -22871,8 +22884,11 @@ paths:
       tags: [Warehouse Staff]
       operationId: listStaffDocuments
       summary: List warehouse staff documents
-      description: Returns all identity documents uploaded for a staff member (BR-83).
-      x-permission: admin.staff.list_view
+      description: |
+        Returns all identity documents uploaded for a staff member (BR-83). Gated on `admin.staff.manage` (since 2026-12-11; the same holders as
+        `admin.staff.list_view` for every role except SUB_WH_ADMIN), so the Sub Warehouse Admin
+        roster grant does not reach this personal data (BR-84r).
+      x-permission: admin.staff.manage
       x-business-rules: [BR-83]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
@@ -22929,8 +22945,11 @@ paths:
       tags: [Warehouse Staff]
       operationId: getStaffEmergencyContact
       summary: Read warehouse staff emergency contact
-      description: Returns emergency contact details for a staff member (BR-83).
-      x-permission: admin.staff.list_view
+      description: |
+        Returns emergency contact details for a staff member (BR-83). Gated on `admin.staff.manage` (since 2026-12-11; the same holders as
+        `admin.staff.list_view` for every role except SUB_WH_ADMIN), so the Sub Warehouse Admin
+        roster grant does not reach this personal data (BR-84r).
+      x-permission: admin.staff.manage
       x-business-rules: [BR-83]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
@@ -23104,8 +23123,22 @@ paths:
         deactivated staff member is 409; a staff member outside the caller's warehouse scope (or
         unknown) is 404. `status` is exactly PRESENT, ABSENT or LEAVE (the three the designed
         screens show; no half day). `checkIn` and `checkOut` are allowed only for PRESENT, a
-        `checkOut` needs a `checkIn` and cannot precede it. No edit window is enforced: none is
-        stated by the owner.
+        `checkOut` needs a `checkIn` and cannot precede it. No edit window is enforced for an
+        actor that holds `admin.staff.attendance.correct` (Super Admin, Main).
+
+        Today only without `admin.staff.attendance.correct` (BR-84q, owner instruction 2026-12-11,
+        awaiting sign-off): a `date` BEFORE today (Asia/Kolkata) also needs that code, which the
+        server resolves for the same actor; without it (a Sub Warehouse Admin) the request is 403
+        `ATTENDANCE_PAST_DAY_LOCKED` and nothing is read or written. A Sub Warehouse Admin marks
+        its own warehouse only: another warehouse's staff is 404 (BR-84r).
+
+        No correction without `admin.staff.attendance.correct` (BR-84t, user instruction 2026-12-11,
+        awaiting sign-off), today included: a mark that would CHANGE an already-recorded fact of the
+        day (a different `status`, or a `checkIn`, `checkOut` or `note` that is already set and would
+        be overwritten or cleared) is 403 `ATTENDANCE_CORRECTION_LOCKED` and nothing is written. A
+        first mark, filling in a missing `checkIn` or `checkOut` (or a first `note`), and an
+        identical replay (no update, history or audit row) stay allowed for every caller with
+        `admin.staff.attendance.mark`.
       x-permission: admin.staff.attendance.mark
       x-business-rules: [BR-84]
       parameters:
@@ -23169,7 +23202,12 @@ paths:
         Applies up to 200 marks for one Asia/Kolkata day in ONE transaction: if any entry fails
         (unknown or out-of-scope staff 404, deactivated staff 409, future date 422) nothing is
         applied (BR-84). A staff member may appear once. Same per-entry semantics, history and audit
-        as the single mark; replaying the same request changes nothing (all `unchanged`).
+        as the single mark; replaying the same request changes nothing (all `unchanged`). A past
+        `date` without `admin.staff.attendance.correct` is 403 `ATTENDANCE_PAST_DAY_LOCKED` for
+        the whole request (BR-84q); one out-of-scope staff member makes the whole request 404 (BR-84r);
+        without `admin.staff.attendance.correct` one entry that would change an already-recorded
+        mark makes the whole request 403 `ATTENDANCE_CORRECTION_LOCKED` (BR-84t), so "mark the
+        unmarked as present" works only on staff that are still unmarked or repeat their mark.
       x-permission: admin.staff.attendance.mark
       x-business-rules: [BR-84]
       parameters:
@@ -23739,6 +23777,36 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/customers/dashboard:
+    get:
+      tags: [Customers]
+      operationId: getAdminCustomerDashboard
+      summary: Customer management dashboard metrics and registration trend
+      description: |
+        Returns total and type counts across the caller's visible customer set (BR-91), plus
+        period-filtered new registrations, recent non-cancelled orders, and registration trend
+        buckets in Asia/Kolkata (IST).
+      x-permission: customer.list.view
+      x-business-rules: [BR-91, BR-98]
+      parameters:
+        - in: query
+          name: period
+          required: false
+          schema:
+            type: string
+            enum: [thisWeek, lastWeek, thisMonth, last30Days, allTime]
+            default: thisWeek
+      responses:
+        '200':
+          description: Dashboard metrics and registration trend for the selected period.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCustomerDashboardResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -25496,11 +25564,14 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
     WarehouseStaffForbidden:
       description: |
-        `FORBIDDEN`: the caller's roles do not grant this operation's permission. A Sub Warehouse
-        Admin ALWAYS gets 403 on every warehouse staff and attendance operation, for its own
-        warehouse's staff too: it cannot list staff (`admin.staff.list_view` is `none`), so it holds
-        none of the staff or attendance codes (owner decision 2026-10-11, BR-83). Farmers, customers
-        and Farmer Admins get 403 as well; a Tohfa Admin gets 403 on the attendance marks.
+        `FORBIDDEN`: the caller's roles do not grant this operation's permission. Since the owner
+        instruction of 2026-12-11 (awaiting sign-off) a Sub Warehouse Admin may list and read its
+        own warehouse's staff and read and mark its attendance, but gets 403 on every staff write
+        and on the bank, documents and emergency-contact reads (`admin.staff.manage` is `none`);
+        on a mark for a day before today it gets 403 `ATTENDANCE_PAST_DAY_LOCKED` (BR-84q), and on
+        a mark that would change an already-recorded mark 403 `ATTENDANCE_CORRECTION_LOCKED` (BR-84t).
+        Farmers, customers and Farmer Admins get 403 as well; a Tohfa Admin gets 403 on the
+        attendance marks.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -26722,6 +26793,8 @@ components:
         * `EMAIL_DELIVERY_FAILED` — the email transport failed to deliver the message (BR-184).
         * `AUDIT_QUARTER_TAKEN` — that farmer already has a non-cancelled audit in this fiscal year and quarter (BR-03).
         * `STAFF_EMPLOYEE_ID_TAKEN` — another ACTIVE warehouse staff member already holds that employee id, case-insensitively; HTTP 409 (BR-295).
+        * `ATTENDANCE_PAST_DAY_LOCKED` — staff attendance for a day before today (Asia/Kolkata) was marked or corrected by an actor without `admin.staff.attendance.correct` (a Sub Warehouse Admin marks today only); HTTP 403 (BR-84q).
+        * `ATTENDANCE_CORRECTION_LOCKED` — a staff attendance mark would change an already-recorded fact of the day (a different status, or a check-in, check-out or note already set being overwritten or cleared) and the actor lacks `admin.staff.attendance.correct` (a Sub Warehouse Admin cannot correct attendance; a first mark and filling in a missing time stay allowed); HTTP 403 (BR-84t).
         * `ADMIN_EMAIL_TAKEN` — another live user account already holds that email address, case-insensitively, so a new admin login cannot use it; HTTP 409 (BR-297).
         * `SCORE_OUT_OF_RANGE` — a rating or audit category score is out of range (BR-06).
         * `AUDIT_INCOMPLETE` — an audit cannot be completed because one or more of its 10 category scores is missing; a missing category is incomplete, not zero (BR-06).
@@ -33525,7 +33598,16 @@ components:
         moisturePct: { type: number, minimum: 0, maximum: 100 }
         visualScore: { type: integer, minimum: 0, maximum: 10 }
         defectNotes: { type: string, maxLength: 500 }
-        photos: { type: array, maxItems: 5, items: { type: string, format: uri } }
+        photoUploadIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+          description: 'BR-303: the check''s photos, as the ids of the caller''s own `QC_PHOTO` uploads (`SignedUploadTarget.id` from `POST /uploads/sign`). Each must be a JPEG, PNG or WebP whose bytes are in storage; EXIF/GPS still in it is stripped before it is attached. Another user''s upload, another purpose, a missing file or a repeated id is 422 on `body.photoUploadIds` and nothing is written. Only the storage keys are stored; responses carry signed read URLs (`QualityCheck.photos`).'
+        photos:
+          type: array
+          maxItems: 0
+          items: { type: string }
+          description: 'Deprecated (BR-303): must be empty or omitted; a non-empty array is 422. Attach photos with `photoUploadIds`.'
         priceAdjustment: { $ref: '#/components/schemas/Money', description: 'Signed per-kg adjustment when the assigned grade differs from the listed grade.' }
         storageLocation: { type: string, maxLength: 40, description: 'Copied to the batch the accepted goods are stocked as (BR-106). Free text; when omitted and `storageLocationId` is given, the location''s code is used (BR-125).' }
         storageLocationId: { type: string, format: uuid, description: 'A live, ACTIVE storage location of the receipt''s warehouse (else 422). Stored on the check and linked to the batch, also when a quality counter-offer defers the batch (BR-106, BR-125).' }
@@ -33567,7 +33649,7 @@ components:
         moisturePct: { type: [number, 'null'] }
         visualScore: { type: [integer, 'null'] }
         defectNotes: { type: [string, 'null'] }
-        photos: { type: array, items: { type: string, format: uri } }
+        photos: { type: array, items: { type: string, format: uri }, description: 'BR-303: the check''s photos as short-lived signed read URLs (15 minutes), never storage keys.' }
         priceAdjustment: { $ref: '#/components/schemas/Money' }
         warehouseId: { type: string, format: uuid }
         listedGrade: { $ref: '#/components/schemas/Grade' }
@@ -33632,6 +33714,7 @@ components:
         goodsReceiptId: { type: [string, 'null'], format: uuid }
         goodsReceiptNumber: { type: [string, 'null'], description: 'Goods receipt number (readable GR-1024 / GRN).' }
         sourceFarmerId: { type: [string, 'null'], format: uuid }
+        sourceFarmerName: { type: [string, 'null'], description: 'The source farmer''s full name (`users.full_name`), for the admin batch traceability view; null when the farmer or user row is missing. Admin-only, never on a customer response (BR-16).' }
         qtyReceivedKg: { $ref: '#/components/schemas/Quantity' }
         qtyAvailableKg: { $ref: '#/components/schemas/Quantity' }
         qtyReservedKg: { $ref: '#/components/schemas/Quantity' }
@@ -34417,6 +34500,7 @@ components:
               unitPrice: { $ref: '#/components/schemas/Money' }
               lineTotal: { $ref: '#/components/schemas/Money' }
               certificationBadges: { type: array, items: { $ref: '#/components/schemas/CertificationType' } }
+              imageUrl: { type: [string, 'null'], description: 'BR-263: the crop type image as a short-lived signed URL; null when the crop has none. Never the storage key.' }
               availability:
                 type: string
                 enum: [OK, LOW_STOCK, UNAVAILABLE]
@@ -37279,7 +37363,7 @@ components:
         `mobile` and `email` are ABSENT (not null) — only `name`, `mobileMasked` and `customerCode`
         identify the customer (BR-92). Scope `all` actors also receive `mobile` and `email`.
         No farm field ever appears (BR-16).
-      required: [id, customerCode, name, mobileMasked, customerType, businessName, status, isNew, preferredWarehouseId, totalOrders, lastActivityAt, piiMasked, createdAt, issueCount, ticketCount]
+      required: [id, customerCode, name, mobileMasked, customerType, businessName, businessType, gstin, gstVerified, status, isNew, preferredWarehouseId, totalOrders, lastActivityAt, piiMasked, createdAt, issueCount, ticketCount]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -37290,6 +37374,9 @@ components:
         email: { type: [string, 'null'], format: email, description: Present only when `piiMasked` is false (scope `all`). }
         customerType: { type: string, enum: [RETAIL, B2B, HORECA] }
         businessName: { type: [string, 'null'], description: B2B/Horeca account business name (not a person). }
+        businessType: { type: [string, 'null'], description: Business category or subtype. }
+        gstin: { type: [string, 'null'], description: 15-character GSTIN when provided. }
+        gstVerified: { type: boolean, description: Whether GSTIN has been verified. }
         status: { type: string, enum: [ACTIVE, INACTIVE], description: 'Derived from `system_config.active_customer_window_days` (BR-98).' }
         isNew: { type: boolean, description: Created within the active-customer window (BR-98). }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
@@ -37316,12 +37403,42 @@ components:
         summary:
           type: object
           description: Counts over the whole visible set (all pages), never beyond the caller's scope (BR-91e).
-          required: [total, active, new]
+          required: [total, active, new, individual, business]
           additionalProperties: false
           properties:
             total: { type: integer, minimum: 0 }
             active: { type: integer, minimum: 0 }
             new: { type: integer, minimum: 0 }
+            individual: { type: integer, minimum: 0, description: 'RETAIL customers in the visible set.' }
+            business: { type: integer, minimum: 0, description: 'B2B and HORECA customers in the visible set.' }
+
+    CustomerRegistrationTrendBucket:
+      type: object
+      required: [label, startDate, endDate, count]
+      additionalProperties: false
+      properties:
+        label: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        count: { type: integer, minimum: 0 }
+
+    AdminCustomerDashboardResponse:
+      type: object
+      required: [period, total, individual, business, detailsPending, newRegistrations, recentOrders, registrationsTrend]
+      additionalProperties: false
+      properties:
+        period:
+          type: string
+          enum: [thisWeek, lastWeek, thisMonth, last30Days, allTime]
+        total: { type: integer, minimum: 0 }
+        individual: { type: integer, minimum: 0 }
+        business: { type: integer, minimum: 0 }
+        detailsPending: { type: integer, minimum: 0 }
+        newRegistrations: { type: integer, minimum: 0 }
+        recentOrders: { type: integer, minimum: 0 }
+        registrationsTrend:
+          type: array
+          items: { $ref: '#/components/schemas/CustomerRegistrationTrendBucket' }
 
     AdminCustomerDetail:
       type: object
@@ -37395,6 +37512,7 @@ components:
         businessName: { type: [string, 'null'], maxLength: 200 }
         businessType: { type: [string, 'null'], maxLength: 100 }
         gstin: { type: [string, 'null'], pattern: '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$' }
+        gstVerified: { type: boolean }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
         address: { $ref: '#/components/schemas/CustomerAddressInput' }
         businessAddress: { $ref: '#/components/schemas/CustomerAddressInput' }
@@ -37430,6 +37548,7 @@ components:
         businessName: { type: [string, 'null'], maxLength: 200 }
         businessType: { type: [string, 'null'], maxLength: 100 }
         gstin: { type: [string, 'null'], pattern: '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$' }
+        gstVerified: { type: boolean }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
         address: { $ref: '#/components/schemas/CustomerAddressInput' }
 

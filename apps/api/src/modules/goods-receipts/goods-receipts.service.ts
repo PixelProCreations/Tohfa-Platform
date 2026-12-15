@@ -9,6 +9,14 @@ import {
 } from '../../http/idempotency.js';
 import { AppError } from '../../http/problem.js';
 import { kgToGrams, gramsToKg } from '../sales/sales.math.js';
+import {
+  defaultCropImageAttachDeps,
+  resolveImageUpload,
+  signCropImage,
+  type CropImageAttachDeps,
+  type CropImageSigner,
+} from '../crops/cropImage.js';
+import { UploadPurpose } from '../uploads/uploads.schema.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { warehouseVisible } from '../../rbac/warehouseScope.js';
 import { allocationsService, type AllocateBatchInput } from '../allocations/allocations.service.js';
@@ -196,13 +204,58 @@ interface StockReceiptInput {
  * confirm that the row exists.
  */
 
+/**
+ * BR-303: how a quality check's photos are attached and served. The SAME two halves as a crop
+ * image and a learning article photo (crops/cropImage.ts): `attach` checks each upload is the
+ * caller's own QC_PHOTO, an image whose bytes are in storage, and strips any EXIF/GPS still in it;
+ * `sign` turns a stored key into a short-lived read URL. Injected so unit tests use fakes.
+ */
+export interface QcPhotoDeps {
+  attach: CropImageAttachDeps;
+  sign: CropImageSigner;
+}
+
+export const defaultQcPhotoDeps: QcPhotoDeps = { attach: defaultCropImageAttachDeps, sign: signCropImage };
+
 export function createGoodsReceiptsService(
   repo: GoodsReceiptsRepo = goodsReceiptsRepo,
   runTx: TransactionRunner = withTransaction,
   db: Executor = pool,
   allocate: BatchAllocator = allocateNewBatch,
   idempotency: IdempotencyStore = idempotencyStore,
+  qcPhotos: QcPhotoDeps = defaultQcPhotoDeps,
 ): GoodsReceiptsService {
+  /**
+   * BR-303: the storage keys of `uploadIds`, in the order given, or 422 on `body.photoUploadIds`
+   * before anything is written. Each id must be the caller's own upload signed for QC_PHOTO (the
+   * shared resolveImageUpload checks, so a QC photo cannot be weaker than a crop image).
+   */
+  async function resolveQcPhotoKeys(tx: Executor, userId: string, uploadIds: readonly string[]): Promise<string[]> {
+    if (new Set(uploadIds).size !== uploadIds.length) {
+      const detail = 'The same photo is listed twice.';
+      throw new AppError('VALIDATION_FAILED', { detail, errors: { 'body.photoUploadIds': [detail] } });
+    }
+    const keys: string[] = [];
+    for (const uploadId of uploadIds) {
+      keys.push(
+        await resolveImageUpload(tx, qcPhotos.attach, userId, uploadId, {
+          purpose: UploadPurpose.QC_PHOTO,
+          field: 'photoUploadIds',
+        }),
+      );
+    }
+    return keys;
+  }
+
+  /**
+   * BR-303: the repo and the idempotency store hold storage keys; every response carries signed
+   * read URLs instead, minted at response time so a replayed answer never hands out an expired URL.
+   */
+  async function withSignedPhotos<T extends { photos: string[] }>(qc: T): Promise<T> {
+    const urls = await Promise.all(qc.photos.map((key) => qcPhotos.sign(key)));
+    return { ...qc, photos: urls.filter((url): url is string => url !== null) };
+  }
+
   /**
    * BR-106: stock an accepted receipt as one batch, on the caller's transaction `tx`: the batch
    * (qty_available 0), one RECEIPT ledger row that fills it through the trigger (never a direct
@@ -416,7 +469,7 @@ export function createGoodsReceiptsService(
       // replay must return the original result before the AWAITING_QC check below (the first call
       // has moved the receipt on, so it would be a spurious 409), and must stock nothing again
       // (BR-106: one receipt, one batch, one RECEIPT ledger row). The checks read on `tx`.
-      return runTx(async (tx) => {
+      const result = await runTx(async (tx) => {
         const idem = await beginIdempotent<QualityCheckResult>(idempotency, tx, {
           actorUserId: actor.userId,
           key,
@@ -535,12 +588,17 @@ export function createGoodsReceiptsService(
           storageLocation ??= location.code;
         }
 
+        // BR-303: the photos are checked last among the refusals (each one reads storage), and
+        // still before anything is written. Only their storage keys are stored.
+        const photoKeys = await resolveQcPhotoKeys(tx, actor.userId, input.photoUploadIds ?? []);
+
         // 4. One transaction: the claim, the quality check & items, the GRN status, the batch the
         // accepted goods are stocked as (BR-106) and the audit rows commit or roll back together.
         const acceptedQtyKg = gramsToKg(acceptedGrams);
         const rejectedQtyKg = gramsToKg(rejectedGrams);
         const qc = await repo.insertQualityCheckWithItems(tx, {
           ...input,
+          photos: photoKeys,
           ...(storageLocation === undefined ? {} : { storageLocation }),
           goodsReceiptId,
           warehouseId: grn.warehouseId,
@@ -594,10 +652,12 @@ export function createGoodsReceiptsService(
           });
         }
 
-        const result: QualityCheckResult = { qualityCheck: qc, batch };
-        await idem.complete(result);
-        return result;
+        const recorded: QualityCheckResult = { qualityCheck: qc, batch };
+        await idem.complete(recorded);
+        return recorded;
       });
+      // BR-303: signed after the claim is stored, for a fresh answer and a replay alike.
+      return { ...result, qualityCheck: await withSignedPhotos(result.qualityCheck) };
     },
 
     async stockAcceptedQualityCounterOffer(tx: Executor, offerId: string): Promise<BatchView | null> {
@@ -799,7 +859,8 @@ export function createGoodsReceiptsService(
       // BR-119: read only once the receipt itself passed the scope filter above, so the check adds
       // no path to another warehouse's data.
       const qualityCheck = await repo.findQualityCheckByGoodsReceiptId(db, id);
-      return { ...grn, qualityCheck };
+      // BR-303: the check's photos as signed read URLs, never the stored keys.
+      return { ...grn, qualityCheck: qualityCheck === null ? null : await withSignedPhotos(qualityCheck) };
     },
 
     async getDocument(

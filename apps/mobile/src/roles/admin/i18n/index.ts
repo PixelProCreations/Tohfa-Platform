@@ -115,6 +115,9 @@ import staffAccountsTa from './staffAccounts.ta.json';
 // Super Admin Market Control card + schedule screen (BR-296).
 import marketControlEn from './marketControl.en.json';
 import marketControlTa from './marketControl.ta.json';
+// Receiving wizard "Quality Check Photos" (BR-303).
+import receivingQcPhotosEn from './receivingQcPhotos.en.json';
+import receivingQcPhotosTa from './receivingQcPhotos.ta.json';
 
 export const en = {
   ...errorsEn,
@@ -166,6 +169,7 @@ export const en = {
   ...staffAccountCreateEn,
   ...staffAccountsEn,
   ...marketControlEn,
+  ...receivingQcPhotosEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -188,6 +192,7 @@ const ta: Record<string, string> = {
   ...listingsAdminTa,
   ...notificationsCenterTa,
   ...marketControlTa,
+  ...receivingQcPhotosTa,
   ...adminAccountsTa,
   ...adminAccountCreateTa,
   ...adminProfileTa,

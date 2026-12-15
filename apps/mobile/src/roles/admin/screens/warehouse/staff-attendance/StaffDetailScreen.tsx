@@ -1,7 +1,7 @@
 /**
  * Staff Detail: one roster member, live from GET /admin/warehouse-staff/{id}.
  *
- * Gate: `admin.staff.list_view` (SUB none). Edit and Deactivate need
+ * Gate: `admin.staff.list_view` (SUB own: its warehouse, BR-84). Edit and Deactivate need
  * `admin.staff.manage`; Deactivate is soft (status INACTIVE, attendance kept,
  * BR-83h) and asks for confirmation. The attendance summary is this month's
  * GET /admin/staff-attendance/summary for this member (admin.staff.attendance.view).
@@ -45,9 +45,9 @@ import {
   walletLayout,
 } from '../wallet-cashtopup/WalletParts';
 import {
+  canCorrectAttendance,
   canDeactivateStaff,
   canManageStaff,
-  canMarkAttendance,
   canViewAttendance,
   istToday,
   monthOf,
@@ -66,7 +66,7 @@ export interface StaffDetailScreenProps extends WarehouseScreenBaseProps {
   onEditProfile?: ((staff: StaffMember) => void) | undefined;
   /** Attendance summary tap: opens Attendance History for this member. */
   onViewAttendanceHistory?: ((staff: StaffMember) => void) | undefined;
-  /** Attendance summary "Edit": opens Attendance Correction for this member (admin.staff.attendance.mark). */
+  /** Attendance summary "Edit": opens Attendance Correction for this member (mark + correct, BR-84t). */
   onCorrectAttendance?: ((staff: StaffMember) => void) | undefined;
 }
 
@@ -265,7 +265,7 @@ export function StaffDetailScreen({ scope, can, onBack, staff, onEditProfile, on
           <>
             <SectionTitle
               right={
-                onCorrectAttendance && canMarkAttendance(can) ? (
+                onCorrectAttendance && canCorrectAttendance(can) ? (
                   <TouchableOpacity onPress={() => onCorrectAttendance(member)} activeOpacity={0.8} accessibilityRole="button">
                     <Text style={styles.editLink}>{t('staffAccess.correction.edit')}</Text>
                   </TouchableOpacity>

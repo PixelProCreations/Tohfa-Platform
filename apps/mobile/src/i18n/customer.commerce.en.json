@@ -76,6 +76,7 @@
   "customer.cart.screen.market.openNow": "Open now",
   "customer.cart.screen.market.phone": "Ph: {{phone}},",
   "customer.cart.screen.market.yourNear": "Your near",
+  "customer.cart.screen.market.distanceKm": "{{km}} km away",
   "customer.cart.screen.mode.customize": "Customize",
   "customer.cart.screen.mode.home": "Home delivery",
   "customer.cart.screen.mode.pickup": "Direct pickup",

@@ -23,6 +23,7 @@ import { requirePermission, requireScope, resolveScope, type ResolvedScope } fro
 import { customersService, type CustomersService } from './customers.service.js';
 import {
   createCustomerBody,
+  customerDashboardQuery,
   customerIdParams,
   listCustomersQuery,
   pageQuery,
@@ -62,6 +63,17 @@ export function createCustomersRouter(service: CustomersService = customersServi
       const body = getValidated(req, 'body', createCustomerBody);
       const created = await service.create(requireScope(req.scope), body);
       res.status(201).json(created);
+    }),
+  );
+
+  router.get(
+    '/dashboard',
+    requireAuth,
+    requirePermission('customer.list.view'),
+    validate({ query: customerDashboardQuery }),
+    asyncHandler(async (req, res) => {
+      const { period } = getValidated(req, 'query', customerDashboardQuery);
+      res.json(await service.dashboard(requireScope(req.scope), period));
     }),
   );
 

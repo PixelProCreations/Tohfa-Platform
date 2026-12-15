@@ -88,6 +88,17 @@ export const ErrorCode = {
   AUDIT_QUARTER_TAKEN: 'AUDIT_QUARTER_TAKEN',
   /** Another ACTIVE warehouse staff member already holds that employee id, case-insensitively (BR-295). */
   STAFF_EMPLOYEE_ID_TAKEN: 'STAFF_EMPLOYEE_ID_TAKEN',
+  /**
+   * Staff attendance for a day before today (Asia/Kolkata) was marked or corrected by an actor without
+   * `admin.staff.attendance.correct` (a Sub Warehouse Admin marks today only; BR-84q).
+   */
+  ATTENDANCE_PAST_DAY_LOCKED: 'ATTENDANCE_PAST_DAY_LOCKED',
+  /**
+   * A staff attendance mark would change an already-recorded fact of the day (its status, or a check-in,
+   * check-out or note already set) and the actor lacks `admin.staff.attendance.correct`; a first mark and
+   * filling in a missing time stay allowed (a Sub Warehouse Admin cannot correct attendance; BR-84t).
+   */
+  ATTENDANCE_CORRECTION_LOCKED: 'ATTENDANCE_CORRECTION_LOCKED',
   /** Another live user account already holds that email address, case-insensitively (BR-297). */
   ADMIN_EMAIL_TAKEN: 'ADMIN_EMAIL_TAKEN',
   /** A rating/audit category score falls outside its allowed range. */

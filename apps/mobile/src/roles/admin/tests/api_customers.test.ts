@@ -30,6 +30,7 @@ import * as customersApi from '../api/customers';
 import {
   ERROR_CODES,
   getCustomer,
+  getCustomerDashboard,
   getCustomerSupportTicket,
   getCustomerWallet,
   getCustomerWalletTxn,
@@ -40,6 +41,7 @@ import {
   listCustomerWalletTxns,
   listCustomers,
   replyToSupportTicket,
+  updateCustomer,
 } from '../api/customers';
 import { ADMIN_REQUEST_TIMEOUT_MS } from '../api/http';
 import { hasKey } from '../i18n';
@@ -92,6 +94,26 @@ describe('listCustomers', () => {
 });
 
 describe('customer reads', () => {
+  it('GETs /admin/customers/dashboard with optional period', async () => {
+    await getCustomerDashboard();
+    expect(lastCall()[0]).toBe('/admin/customers/dashboard');
+    await getCustomerDashboard({ period: 'last30Days' });
+    expect(lastCall()[0]).toBe('/admin/customers/dashboard?period=last30Days');
+  });
+
+  it('PATCHes /admin/customers/{id} with GST & business payload', async () => {
+    await updateCustomer(CUSTOMER, {
+      businessName: 'Mari hotel',
+      gstin: '33AABCT1332L1ZZ',
+      gstVerified: true,
+    });
+    expect(lastCall()[0]).toBe(`/admin/customers/${CUSTOMER}`);
+    expect(lastCall()[1]).toMatchObject({
+      method: 'PATCH',
+      body: { businessName: 'Mari hotel', gstin: '33AABCT1332L1ZZ', gstVerified: true },
+    });
+  });
+
   it('GETs /admin/customers/{id}, encoded as one path segment', async () => {
     await getCustomer(CUSTOMER);
     expect(requestMock).toHaveBeenCalledWith(`/admin/customers/${CUSTOMER}`, GET);

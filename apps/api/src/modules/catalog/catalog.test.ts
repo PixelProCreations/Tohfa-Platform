@@ -495,3 +495,13 @@ describe('CatalogService (Unit & Business Rules S-29)', () => {
     });
   });
 });
+
+describe('BR-263: the crop image reaches the app through photos', () => {
+  const base = { crop_id: 'c1', name: 'Onion', category_id: 'k1', grade: 'GRADE_1', price_per_kg: '40.00', available_qty: '10', photo_url: null, icon_key: null } as unknown as Parameters<typeof serializeProduct>[0];
+  it('BR-263: leads photos with the signed crop image when the product has no photo of its own', () => {
+    expect(serializeProduct(base, 'https://signed.example/onion.jpg').photos).toEqual(['https://signed.example/onion.jpg']);
+  });
+  it('BR-263: keeps the product photo when there is one', () => {
+    expect(serializeProduct({ ...base, photo_url: 'https://p.example/x.jpg' } as typeof base, 'https://signed.example/onion.jpg').photos).toEqual(['https://p.example/x.jpg']);
+  });
+});

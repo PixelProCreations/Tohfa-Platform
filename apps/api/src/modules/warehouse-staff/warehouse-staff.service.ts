@@ -148,6 +148,9 @@ export interface MarkResult {
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/** BR-84q: the permission that unlocks a day before today (docs/rbac.json). */
+export const CORRECT_PERMISSION = 'admin.staff.attendance.correct';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The Asia/Kolkata calendar date of an instant, as YYYY-MM-DD (en-CA formats dates that way). */
@@ -254,6 +257,21 @@ function valuesOf(body: { status: AttendanceValues['status']; checkIn?: string |
   };
 }
 
+/**
+ * BR-84t: would writing `values` over `row` change an already-recorded fact of the day? A changed
+ * status, or a check-in, check-out or note that is already set and would be overwritten or cleared.
+ * Filling in a value that is still null (the first check-in, the check-out, a first note) is the
+ * normal flow of the day and is not a correction.
+ */
+export function isAttendanceCorrection(row: AttendanceValues, values: AttendanceValues): boolean {
+  if (row.status !== values.status) return true;
+  return (
+    (row.checkIn !== null && row.checkIn !== values.checkIn) ||
+    (row.checkOut !== null && row.checkOut !== values.checkOut) ||
+    (row.note !== null && row.note !== values.note)
+  );
+}
+
 function sameValues(row: AttendanceRecord, values: AttendanceValues): boolean {
   return (
     row.status === values.status &&
@@ -269,8 +287,13 @@ export interface WarehouseStaffService {
   getStaff(scope: ResolvedScope, id: string): Promise<StaffDetailResponse>;
   updateStaff(scope: ResolvedScope, id: string, body: UpdateStaffBody): Promise<StaffDetailResponse>;
   deactivateStaff(scope: ResolvedScope, id: string): Promise<StaffResponse>;
-  markAttendance(scope: ResolvedScope, staffId: string, date: string, body: MarkAttendanceBody): Promise<MarkResult>;
-  markAttendanceBulk(scope: ResolvedScope, date: string, body: BulkAttendanceBody): Promise<BulkAttendanceResponse>;
+  /**
+   * `correctScope` is the actor's scope for admin.staff.attendance.correct, or null when it does not
+   * hold it (BR-84q past days, BR-84t corrections). Required, so a caller cannot forget it and
+   * silently allow past days or corrections.
+   */
+  markAttendance(scope: ResolvedScope, staffId: string, date: string, body: MarkAttendanceBody, correctScope: ResolvedScope | null): Promise<MarkResult>;
+  markAttendanceBulk(scope: ResolvedScope, date: string, body: BulkAttendanceBody, correctScope: ResolvedScope | null): Promise<BulkAttendanceResponse>;
   rollCall(scope: ResolvedScope, query: RollCallQuery): Promise<RollCallResponse>;
   listAttendance(scope: ResolvedScope, query: ListAttendanceQuery): Promise<ListAttendanceResponse>;
   attendanceSummary(scope: ResolvedScope, query: AttendanceSummaryQuery): Promise<AttendanceSummaryResponse>;
@@ -331,6 +354,50 @@ export function createWarehouseStaffService(
 
   function assertNotFuture(date: string, path: string): void {
     if (date > today()) failValidation({ [path]: ['Attendance cannot be marked for a future date.'] });
+  }
+
+  /** The passed scope only when it really is for admin.staff.attendance.correct (any other scope unlocks nothing). */
+  function correctionGrant(correctScope: ResolvedScope | null): ResolvedScope | null {
+    return correctScope !== null && correctScope.permission === CORRECT_PERMISSION ? correctScope : null;
+  }
+
+  /**
+   * BR-84q: marking or correcting a day before today (Asia/Kolkata) needs admin.staff.attendance.correct.
+   * Checked before any SQL, so a refused request reads and writes nothing. The refusal depends only
+   * on the date and the actor's grants, never on the staff row, so it reveals nothing about another
+   * warehouse. Returns the scope that must also see the staff row on a past day (null for today).
+   */
+  function pastDayScope(date: string, correctScope: ResolvedScope | null): ResolvedScope | null {
+    if (date >= today()) return null;
+    if (correctionGrant(correctScope) === null) {
+      throw new AppError('ATTENDANCE_PAST_DAY_LOCKED', {
+        detail: 'Attendance for a day before today can be marked or corrected only by an admin allowed to correct past days.',
+        meta: { permission: CORRECT_PERMISSION, date, today: today() },
+      });
+    }
+    return correctScope;
+  }
+
+  /** The passed scope only when it really is for admin.staff.attendance.correct (any other scope unlocks nothing). */
+  function correctionGrant(correctScope: ResolvedScope | null): ResolvedScope | null {
+    return correctScope !== null && correctScope.permission === CORRECT_PERMISSION ? correctScope : null;
+  }
+
+  /**
+   * BR-84q: marking or correcting a day before today (Asia/Kolkata) needs admin.staff.attendance.correct.
+   * Checked before any SQL, so a refused request reads and writes nothing. The refusal depends only
+   * on the date and the actor's grants, never on the staff row, so it reveals nothing about another
+   * warehouse. Returns the scope that must also see the staff row on a past day (null for today).
+   */
+  function pastDayScope(date: string, correctScope: ResolvedScope | null): ResolvedScope | null {
+    if (date >= today()) return null;
+    if (correctionGrant(correctScope) === null) {
+      throw new AppError('ATTENDANCE_PAST_DAY_LOCKED', {
+        detail: 'Attendance for a day before today can be marked or corrected only by an admin allowed to correct past days.',
+        meta: { permission: CORRECT_PERMISSION, date, today: today() },
+      });
+    }
+    return correctScope;
   }
 
   /** BR-295: a birth date after today (Asia/Kolkata). Input validation, checked before any write. */
@@ -410,6 +477,9 @@ export function createWarehouseStaffService(
    * Upserts one staff member's attendance for one day, inside the caller's transaction.
    * Returns the row and whether anything was written: a replay of the same values writes nothing
    * (no update, no history row, no audit row).
+   *
+   * `pastScope` is the correction grant on a past day (null today); `correctScope` is the actor's
+   * correction grant whatever the day (null when not held), used by BR-84t.
    */
   async function upsert(
     tx: Executor,
@@ -417,10 +487,14 @@ export function createWarehouseStaffService(
     staffId: string,
     date: string,
     body: Pick<MarkAttendanceBody, 'status' | 'checkIn' | 'checkOut' | 'note'>,
+    pastScope: ResolvedScope | null,
+    correctScope: ResolvedScope | null,
   ): Promise<{ row: AttendanceRecord; outcome: 'created' | 'updated' | 'unchanged' }> {
     // SHARE lock: a concurrent deactivation cannot commit between this check and the write.
     const staff = await repo.findStaffById(tx, scope, staffId, 'SHARE');
     if (staff === null) throw notFound('Staff member', staffId);
+    // BR-84q: on a past day the correction grant must reach this warehouse too (404, as out of scope).
+    if (pastScope !== null && !warehouseVisible(pastScope, staff.warehouseId)) throw notFound('Staff member', staffId);
     if (staff.status !== 'ACTIVE') {
       throw new AppError('CONFLICT', { detail: 'This staff member is deactivated; attendance cannot be marked.' });
     }
@@ -453,6 +527,18 @@ export function createWarehouseStaffService(
     }
 
     if (sameValues(existing, values)) return { row: existing, outcome: 'unchanged' };
+    // BR-84t: changing a recorded fact needs the correction grant, reaching this warehouse. Checked
+    // on the row locked FOR UPDATE and before the update, so a refusal writes nothing; inside a bulk
+    // the throw rolls every earlier entry back with the transaction. 403, not 404: the staff member
+    // is already visible to this actor through admin.staff.attendance.mark.
+    if (isAttendanceCorrection(existing, values)) {
+      if (correctScope === null || !warehouseVisible(correctScope, staff.warehouseId)) {
+        throw new AppError('ATTENDANCE_CORRECTION_LOCKED', {
+          detail: 'This attendance is already recorded; only an admin allowed to correct attendance can change it.',
+          meta: { permission: CORRECT_PERMISSION, date },
+        });
+      }
+    }
     const updated = await repo.updateAttendance(tx, existing.id, values, scope.userId);
     await writeAuditLog(tx, {
       actorId: scope.userId,
@@ -664,23 +750,28 @@ export function createWarehouseStaffService(
       });
     },
 
-    async markAttendance(scope, staffId, date, body) {
+    async markAttendance(scope, staffId, date, body, correctScope) {
       assertNotFuture(date, 'params.date');
+      const pastScope = pastDayScope(date, correctScope);
+      const grant = correctionGrant(correctScope);
       return runTx(async (tx) => {
-        const { row, outcome } = await upsert(tx, scope, staffId, date, body);
+        const { row, outcome } = await upsert(tx, scope, staffId, date, body, pastScope, grant);
         return { attendance: row, created: outcome === 'created' };
       });
     },
 
-    async markAttendanceBulk(scope, date, body) {
+    async markAttendanceBulk(scope, date, body, correctScope) {
       assertNotFuture(date, 'params.date');
-      // One transaction: the first entry that fails (unknown staff 404, deactivated staff 409)
+      const pastScope = pastDayScope(date, correctScope);
+      const grant = correctionGrant(correctScope);
+      // One transaction: the first entry that fails (unknown staff 404, deactivated staff 409, a
+      // correction without the grant 403 BR-84t)
       // rolls every earlier entry back, so a request is applied entirely or not at all.
       return runTx(async (tx) => {
         const items: AttendanceResponse[] = [];
         const counts = { created: 0, updated: 0, unchanged: 0 };
         for (const entry of body.entries) {
-          const { row, outcome } = await upsert(tx, scope, entry.staffId, date, entry);
+          const { row, outcome } = await upsert(tx, scope, entry.staffId, date, entry, pastScope, grant);
           items.push(row);
           counts[outcome] += 1;
         }

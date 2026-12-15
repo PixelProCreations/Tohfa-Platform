@@ -39,7 +39,7 @@
  */
 import type { ErrorCode, GenericProblemCode, Money } from '@tohfa/shared-types';
 import type { Page } from '../../../shell/api/pagination';
-import { adminGet, adminPost } from './http';
+import { adminGet, adminPatch, adminPost } from './http';
 import type { Grade, QuantityKg } from './inventory';
 import type { AdminOrderStatus, AdminPaymentMethod, OrderPaymentStatus, SalesChannel } from './orders';
 
@@ -90,6 +90,10 @@ export interface AdminCustomerListItemDto {
   /** Present only when piiMasked is false (scope `all`). */
   email?: string | null;
   customerType: CustomerType;
+  businessName?: string | null | undefined;
+  businessType?: string | null | undefined;
+  gstin?: string | null | undefined;
+  gstVerified?: boolean | undefined;
   status: CustomerStatus;
   isNew: boolean;
   preferredWarehouseId: string | null;
@@ -105,6 +109,28 @@ export interface CustomerListSummaryDto {
   total: number;
   active: number;
   new: number;
+  individual?: number | undefined;
+  business?: number | undefined;
+}
+
+export type CustomerDashboardPeriod = 'thisWeek' | 'lastWeek' | 'thisMonth' | 'last30Days' | 'allTime';
+
+export interface CustomerRegistrationTrendBucketDto {
+  label: string;
+  startDate: string;
+  endDate: string;
+  count: number;
+}
+
+export interface AdminCustomerDashboardDto {
+  period: CustomerDashboardPeriod;
+  total: number;
+  individual: number;
+  business: number;
+  detailsPending: number;
+  newRegistrations: number;
+  recentOrders: number;
+  registrationsTrend: CustomerRegistrationTrendBucketDto[];
 }
 
 /** docs/openapi.yaml AdminCustomerListResponse: a cursor page plus the summary. */
@@ -371,6 +397,18 @@ export function listCustomers(params: ListCustomersParams = {}, signal?: AbortSi
   );
 }
 
+/** Dashboard totals, period metrics, and registration trend buckets (`GET /admin/customers/dashboard`). */
+export function getCustomerDashboard(
+  params: { period?: CustomerDashboardPeriod | undefined } = {},
+  signal?: AbortSignal,
+): Promise<AdminCustomerDashboardDto> {
+  return adminGet<AdminCustomerDashboardDto>(
+    `${BASE}/dashboard`,
+    params.period === undefined ? undefined : { period: params.period },
+    signal,
+  );
+}
+
 /** One customer; 404 outside the caller's scope (BR-91c). Masked for `own` (BR-92). */
 export function getCustomer(customerId: string, signal?: AbortSignal): Promise<AdminCustomerDetailDto> {
   return adminGet<AdminCustomerDetailDto>(customerPath(customerId), undefined, signal);
@@ -467,6 +505,19 @@ export function replyToSupportTicket(
   );
 }
 
+/** Body for PATCH /admin/customers/{id} (customer.profile.edit + customer.gst_details.manage). */
+export interface UpdateAdminCustomerBody {
+  name?: string | undefined;
+  email?: string | null | undefined;
+  customerType?: CustomerType | undefined;
+  businessName?: string | null | undefined;
+  businessType?: string | null | undefined;
+  gstin?: string | null | undefined;
+  gstVerified?: boolean | undefined;
+  preferredWarehouseId?: string | null | undefined;
+  address?: CustomerAddressInput | null | undefined;
+}
+
 /**
  * Create a customer (201, the new customer record). SA/TA only
  * (customer.record.create). No Idempotency-Key: the spec does not define one
@@ -475,4 +526,15 @@ export function replyToSupportTicket(
  */
 export function createCustomer(body: CreateAdminCustomerBody): Promise<CreateAdminCustomerResponseDto> {
   return adminPost<CreateAdminCustomerResponseDto>(BASE, body);
+}
+
+/**
+ * Update a customer profile or GST/business details (PATCH /admin/customers/{id}).
+ * SA/TA only; moves no money.
+ */
+export function updateCustomer(
+  customerId: string,
+  body: UpdateAdminCustomerBody,
+): Promise<AdminCustomerDetailDto> {
+  return adminPatch<AdminCustomerDetailDto>(customerPath(customerId), body);
 }

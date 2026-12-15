@@ -1,8 +1,9 @@
 /**
  * screens/warehouse/staff-attendance/mappers.ts: the pure decisions behind the
  * staff & attendance screens. Permission gating is checked against the real
- * docs/rbac.json grants (BR-83: a Sub Warehouse Admin holds none of the four
- * staff codes), dates against the real Asia/Kolkata calendar, and the request
+ * docs/rbac.json grants (BR-84, owner instruction 2026-12-11: a Sub Warehouse
+ * Admin holds the roster read and attendance view / mark for its own warehouse,
+ * not manage and not attendance.correct), dates against the real Asia/Kolkata calendar, and the request
  * bodies against warehouse-staff.schema.ts's rules (BR-83, BR-84).
  */
 import { describe, expect, it } from 'vitest';
@@ -97,11 +98,12 @@ describe('permission gating', () => {
     }
   });
 
-  it('BR-83: a Sub Warehouse Admin holds no staff code, so every staff and attendance route is refused', () => {
-    for (const code of [STAFF_CODES.listView, STAFF_CODES.manage, STAFF_CODES.attendanceView, STAFF_CODES.attendanceMark]) {
-      expect(rbac.permissions.find((p) => p.code === code)?.grants['SUB_WH_ADMIN']).toBe('none');
-    }
-    for (const route of ROUTES) expect(canOpenStaffRoute(route, subCan), route).toBe(false);
+  it('BR-84r: a Sub Warehouse Admin opens the roster and attendance routes (own warehouse) but not the staff form', () => {
+    const sub = (code: string) => rbac.permissions.find((p) => p.code === code)?.grants['SUB_WH_ADMIN'];
+    for (const code of [STAFF_CODES.listView, STAFF_CODES.attendanceView, STAFF_CODES.attendanceMark]) expect(sub(code), code).toBe('own');
+    for (const code of [STAFF_CODES.manage, STAFF_CODES.attendanceCorrect]) expect(sub(code), code).toBe('none');
+    // Attendance Correction needs admin.staff.attendance.correct too since BR-84t (user instruction 2026-12-11).
+    for (const route of ROUTES) expect(canOpenStaffRoute(route, subCan), route).toBe(route !== 'EditStaffProfile' && route !== 'AttendanceCorrection');
   });
 
   it('BR-83k: a Main Warehouse Admin opens every route and may mark attendance', () => {

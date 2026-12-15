@@ -47,6 +47,8 @@ export const cartItemResponseSchema = z.object({
   unitPrice: moneySchema,
   lineTotal: moneySchema,
   certificationBadges: z.array(z.string()).optional(),
+  /** BR-263: the crop type's signed image URL (never the storage key); null when it has none. */
+  imageUrl: z.string().nullable().optional(),
   /**
    * BR-203: OK, LOW_STOCK (the line is fully on the shelf but little more is available), or
    * UNAVAILABLE (the line's reservation is no longer fully on the shelf; checkout would 409).

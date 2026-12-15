@@ -60,6 +60,9 @@ export interface BatchDto {
   grade: Grade;
   goodsReceiptId?: string | null;
   sourceFarmerId?: string | null;
+  /** Admin-only traceability (BR-16): the GRN number and the farmer's name. */
+  goodsReceiptNumber?: string | null;
+  sourceFarmerName?: string | null;
   qtyReceivedKg?: QuantityKg;
   qtyAvailableKg: QuantityKg;
   qtyReservedKg?: QuantityKg;

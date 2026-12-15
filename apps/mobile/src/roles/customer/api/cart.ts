@@ -28,6 +28,8 @@ export interface CartLine {
   unitPrice: Money;
   lineTotal: Money;
   certificationBadges?: CertificationType[];
+  /** BR-263: signed crop image URL; null/absent when the crop has none. */
+  imageUrl?: string | null;
   /** BR-203: UNAVAILABLE = checkout would be 409; LOW_STOCK = little further stock. */
   availability: CartLineAvailability;
   /** The most this line could hold right now (stepper max). */

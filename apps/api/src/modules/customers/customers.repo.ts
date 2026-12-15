@@ -19,7 +19,13 @@ import {
   type WalletTransactionRow,
 } from '../wallet/wallet.repo.js';
 import type { CustomerAccess, NameKey, SortKey, TimeKey } from './customers.policy.js';
-import type { AdminWalletTransaction, CustomerSort, CustomerStatusFilter } from './customers.schema.js';
+import type {
+  AdminWalletTransaction,
+  CustomerDashboardPeriod,
+  CustomerRegistrationTrendBucket,
+  CustomerSort,
+  CustomerStatusFilter,
+} from './customers.schema.js';
 
 // ---------------------------------------------------------------------------
 // Domain rows handed to the service (unmasked; the service's serializers mask)
@@ -196,11 +202,26 @@ export interface Fetched<T> {
   hasMore: boolean;
 }
 
+export interface CustomerDashboardRow {
+  total: number;
+  individual: number;
+  business: number;
+  detailsPending: number;
+  newRegistrations: number;
+  recentOrders: number;
+  registrationsTrend: CustomerRegistrationTrendBucket[];
+}
+
 export interface CustomersRepo {
   /** `system_config.active_customer_window_days`, or null when missing or not a non-negative integer. */
   readActiveWindowDays(db: Executor): Promise<number | null>;
   listCustomers(db: Executor, args: ListCustomersArgs): Promise<Fetched<CustomerListRow>>;
-  summarize(db: Executor, access: CustomerAccess, windowDays: number): Promise<{ total: number; active: number; new: number }>;
+  summarize(
+    db: Executor,
+    access: CustomerAccess,
+    windowDays: number,
+  ): Promise<{ total: number; active: number; new: number; individual: number; business: number }>;
+  dashboard(db: Executor, access: CustomerAccess, period: CustomerDashboardPeriod): Promise<CustomerDashboardRow>;
   findCustomer(db: Executor, customerId: string, access: CustomerAccess, windowDays: number): Promise<CustomerRow | null>;
   /** BR-91: is the customer inside the access? Used by every sub-resource before it reads. */
   isVisible(db: Executor, customerId: string, access: CustomerAccess): Promise<boolean>;
@@ -492,7 +513,12 @@ export const customersRepo: CustomersRepo = {
     const extra: string[] = [];
     if (args.q !== undefined) {
       const like = p.add(`%${likeEscape(args.q)}%`);
-      const clauses = [`u.full_name ILIKE ${like} ESCAPE '\\'`, `c.customer_code ILIKE ${like} ESCAPE '\\'`];
+      const clauses = [
+        `u.full_name ILIKE ${like} ESCAPE '\\'`,
+        `c.customer_code ILIKE ${like} ESCAPE '\\'`,
+        `COALESCE(c.business_name, '') ILIKE ${like} ESCAPE '\\'`,
+        `COALESCE(c.gstin, '') ILIKE ${like} ESCAPE '\\'`,
+      ];
       // Mobile search only for unmasked (scope `all`) actors: otherwise an `own` actor could
       // recover a full number digit by digit through the filter (openapi `q`, BR-92).
       const digits = args.q.replace(/\D/g, '');
@@ -552,16 +578,205 @@ export const customersRepo: CustomersRepo = {
   async summarize(db, access, windowDays) {
     const p = params();
     const cte = classifiedCte(access, windowDays, p.add, []);
-    const res = await db.query<{ total: number; active: number; new: number }>(
+    const res = await db.query<{
+      total: number;
+      active: number;
+      new: number;
+      individual: number;
+      business: number;
+    }>(
       `WITH ${cte}
        SELECT count(*)::int AS total,
               count(*) FILTER (WHERE is_active)::int AS active,
-              count(*) FILTER (WHERE is_new)::int AS new
+              count(*) FILTER (WHERE is_new)::int AS new,
+              count(*) FILTER (WHERE customer_type = 'RETAIL')::int AS individual,
+              count(*) FILTER (WHERE customer_type IN ('B2B', 'HORECA'))::int AS business
          FROM classified`,
       p.values,
     );
     const row = res.rows[0];
-    return { total: row?.total ?? 0, active: row?.active ?? 0, new: row?.new ?? 0 };
+    return {
+      total: row?.total ?? 0,
+      active: row?.active ?? 0,
+      new: row?.new ?? 0,
+      individual: row?.individual ?? 0,
+      business: row?.business ?? 0,
+    };
+  },
+
+  async dashboard(db, access, period) {
+    const p = params();
+    const visibility = customerVisibility(access, 'c', p.add);
+    const ordersWh = warehouseConfinement(access, 'o.warehouse_id', p.add);
+
+    let boundsSql: string;
+    let bucketsSql: string;
+    switch (period) {
+      case 'thisWeek':
+        boundsSql = `
+          SELECT date_trunc('week', today::timestamp)::date AS start_date,
+                 (date_trunc('week', today::timestamp)::date + 6) AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT gs::date AS b_start,
+                 gs::date AS b_end,
+                 to_char(gs, 'Dy DD') AS label
+            FROM bounds,
+                 generate_series(bounds.start_date, bounds.end_date, interval '1 day') AS gs`;
+        break;
+      case 'lastWeek':
+        boundsSql = `
+          SELECT (date_trunc('week', today::timestamp)::date - 7) AS start_date,
+                 (date_trunc('week', today::timestamp)::date - 1) AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT gs::date AS b_start,
+                 gs::date AS b_end,
+                 to_char(gs, 'Dy DD') AS label
+            FROM bounds,
+                 generate_series(bounds.start_date, bounds.end_date, interval '1 day') AS gs`;
+        break;
+      case 'thisMonth':
+        boundsSql = `
+          SELECT date_trunc('month', today::timestamp)::date AS start_date,
+                 (date_trunc('month', today::timestamp) + interval '1 month' - interval '1 day')::date AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT (bounds.start_date + gs * 7)::date AS b_start,
+                 LEAST((bounds.start_date + gs * 7 + 6)::date, bounds.end_date) AS b_end,
+                 to_char(bounds.start_date + gs * 7, 'DD') || '-' ||
+                   to_char(LEAST((bounds.start_date + gs * 7 + 6)::date, bounds.end_date), 'DD Mon') AS label
+            FROM bounds,
+                 generate_series(0, 4) AS gs
+           WHERE bounds.start_date + gs * 7 <= bounds.end_date`;
+        break;
+      case 'last30Days':
+        boundsSql = `
+          SELECT (today - 29)::date AS start_date,
+                 today::date AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT (bounds.start_date + gs * 6)::date AS b_start,
+                 (bounds.start_date + gs * 6 + 5)::date AS b_end,
+                 CASE
+                   WHEN date_trunc('month', bounds.start_date + gs * 6) = date_trunc('month', bounds.start_date + gs * 6 + 5)
+                     THEN to_char(bounds.start_date + gs * 6, 'DD') || '-' || to_char(bounds.start_date + gs * 6 + 5, 'DD Mon')
+                   ELSE to_char(bounds.start_date + gs * 6, 'DD Mon') || '-' || to_char(bounds.start_date + gs * 6 + 5, 'DD Mon')
+                 END AS label
+            FROM bounds,
+                 generate_series(0, 4) AS gs`;
+        break;
+      case 'allTime':
+        boundsSql = `
+          SELECT NULL::date AS start_date,
+                 today::date AS end_date,
+                 true AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT (date_trunc('month', now_ist.today::timestamp) - (gs * interval '1 month'))::date AS b_start,
+                 (date_trunc('month', now_ist.today::timestamp) - ((gs - 1) * interval '1 month') - interval '1 day')::date AS b_end,
+                 to_char(date_trunc('month', now_ist.today::timestamp) - (gs * interval '1 month'), 'Mon YY') AS label
+            FROM now_ist,
+                 generate_series(5, 0, -1) AS gs`;
+        break;
+    }
+
+    const totalsRes = await db.query<{
+      total: number;
+      individual: number;
+      business: number;
+      details_pending: number;
+      new_registrations: number;
+      recent_orders: number;
+    }>(
+      `WITH now_ist AS (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS today),
+            bounds AS (${boundsSql}),
+            visible_customers AS (
+              SELECT c.id, c.customer_type, c.business_name, c.gstin, c.gst_verified, c.created_at
+                FROM customers c
+               WHERE c.deleted_at IS NULL AND ${visibility}
+            ),
+            cust_counts AS (
+              SELECT count(*)::int AS total,
+                     count(*) FILTER (WHERE customer_type = 'RETAIL')::int AS individual,
+                     count(*) FILTER (WHERE customer_type IN ('B2B', 'HORECA'))::int AS business,
+                     count(*) FILTER (
+                       WHERE customer_type IN ('B2B', 'HORECA')
+                         AND (business_name IS NULL OR btrim(business_name) = '' OR gstin IS NULL OR btrim(gstin) = '' OR NOT gst_verified)
+                     )::int AS details_pending,
+                     count(*) FILTER (
+                       WHERE bounds.all_time
+                          OR (created_at >= (bounds.start_date::timestamp AT TIME ZONE 'Asia/Kolkata')
+                              AND created_at < ((bounds.end_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
+                     )::int AS new_registrations
+                FROM visible_customers
+                CROSS JOIN bounds
+            ),
+            ord_counts AS (
+              SELECT count(*)::int AS recent_orders
+                FROM orders o
+                JOIN visible_customers vc ON vc.id = o.customer_id
+                CROSS JOIN bounds
+               WHERE ${ordersWh}
+                 AND o.status <> 'CANCELLED'
+                 AND (
+                   bounds.all_time
+                   OR (o.placed_at >= (bounds.start_date::timestamp AT TIME ZONE 'Asia/Kolkata')
+                       AND o.placed_at < ((bounds.end_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
+                 )
+            )
+       SELECT cust_counts.*, ord_counts.recent_orders FROM cust_counts CROSS JOIN ord_counts`,
+      p.values,
+    );
+
+    const trendP = params();
+    const trendVisibility = customerVisibility(access, 'c', trendP.add);
+    const trendRes = await db.query<{
+      label: string;
+      start_date: string;
+      end_date: string;
+      count: number;
+    }>(
+      `WITH now_ist AS (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS today),
+            bounds AS (${boundsSql}),
+            buckets AS (${bucketsSql}),
+            visible_customers AS (
+              SELECT c.created_at
+                FROM customers c
+               WHERE c.deleted_at IS NULL AND ${trendVisibility}
+            )
+       SELECT b.label,
+              to_char(b.b_start, 'YYYY-MM-DD') AS start_date,
+              to_char(b.b_end, 'YYYY-MM-DD') AS end_date,
+              count(vc.created_at)::int AS count
+         FROM buckets b
+         LEFT JOIN visible_customers vc
+           ON vc.created_at >= (b.b_start::timestamp AT TIME ZONE 'Asia/Kolkata')
+          AND vc.created_at < ((b.b_end + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+        GROUP BY b.b_start, b.b_end, b.label
+        ORDER BY b.b_start ASC`,
+      trendP.values,
+    );
+
+    const row = totalsRes.rows[0];
+    return {
+      total: row?.total ?? 0,
+      individual: row?.individual ?? 0,
+      business: row?.business ?? 0,
+      detailsPending: row?.details_pending ?? 0,
+      newRegistrations: row?.new_registrations ?? 0,
+      recentOrders: row?.recent_orders ?? 0,
+      registrationsTrend: trendRes.rows.map((r) => ({
+        label: r.label,
+        startDate: r.start_date,
+        endDate: r.end_date,
+        count: r.count,
+      })),
+    };
   },
 
   async findCustomer(db, customerId, access, windowDays) {

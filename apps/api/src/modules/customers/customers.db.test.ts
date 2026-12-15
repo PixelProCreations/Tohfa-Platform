@@ -305,7 +305,7 @@ describeIfDatabase('Customers service and repo (PostgreSQL)', () => {
     await inRolledBackTx(async (w) => {
       const first = await w.svc.list(w.subA(), { limit: 1 });
       // cOrder (completed order at A) and cTopup (top-up at A) are active; cPref is not; all three are new.
-      expect(first.summary).toEqual({ total: 3, active: 2, new: 3 });
+      expect(first.summary).toEqual({ total: 3, active: 2, new: 3, individual: 3, business: 0 });
       const seen: typeof first.items = [...first.items];
       let cursor = first.page.nextCursor;
       while (cursor !== null) {

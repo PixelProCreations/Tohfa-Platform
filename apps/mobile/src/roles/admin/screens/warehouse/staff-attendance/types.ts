@@ -8,10 +8,11 @@
  * server enforces every action again, CLAUDE.md 2.1).
  *
  * Permissions (docs/rbac.json, owner decision 2026-10-11):
- *   - admin.staff.list_view       roster list and detail   (SA/TOHFA all, MAIN own, SUB none)
+ *   - admin.staff.list_view       roster list and detail   (SA/TOHFA all, MAIN own, SUB own)
  *   - admin.staff.manage          create, edit, deactivate (SA/TOHFA all, MAIN own, SUB none)
- *   - admin.staff.attendance.view roll call, history, summary (SA/TOHFA all, MAIN own, SUB none)
- *   - admin.staff.attendance.mark mark one / bulk          (SA all, MAIN own, TOHFA none, SUB none)
+ *   - admin.staff.attendance.view roll call, history, summary (SA/TOHFA all, MAIN own, SUB own)
+ *   - admin.staff.attendance.mark mark one / bulk          (SA all, MAIN own, SUB own today only, TOHFA none)
+ *   - admin.staff.attendance.correct a day before today (SA all, MAIN own; TOHFA, SUB none; BR-84)
  * A Sub Warehouse Admin holds none of them: it cannot list staff (BR-83).
  *
  * The staff record has no type (driver / warehouse staff), email, vehicle or

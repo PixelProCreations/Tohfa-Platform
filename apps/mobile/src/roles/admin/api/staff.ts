@@ -1,6 +1,6 @@
 /**
  * Warehouse floor staff roster (docs/openapi.yaml /admin/warehouse-staff, BR-83):
- *   GET  /admin/warehouse-staff                  admin.staff.list_view  (SA/TOHFA all, MAIN own, SUB none)
+ *   GET  /admin/warehouse-staff                  admin.staff.list_view  (SA/TOHFA all, MAIN own, SUB own: its warehouse, BR-84)
  *   GET  /admin/warehouse-staff/{id}             admin.staff.list_view  (404 outside scope)
  *   POST /admin/warehouse-staff                  admin.staff.manage     (SA/TOHFA all, MAIN own, SUB none)
  *   PATCH /admin/warehouse-staff/{id}            admin.staff.manage

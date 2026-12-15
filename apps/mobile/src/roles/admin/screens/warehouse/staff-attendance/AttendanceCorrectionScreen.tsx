@@ -6,7 +6,14 @@
  *
  * The write is an upsert keyed by (staff, day); the server keeps the change
  * history (BR-84) and declares no Idempotency-Key. Remarks are stored as the
- * record's note; times are sent only for a Present day. The staff record has
+ * record's note; times are sent only for a Present day. BR-84: a day before
+ * today also needs admin.staff.attendance.correct (SA, MAIN); without it (a Sub
+ * Warehouse Admin) the date is fixed to today and a past record is refused
+ * here, as the server does (403 ATTENDANCE_PAST_DAY_LOCKED). Since BR-84t (user
+ * instruction 2026-12-11) the whole screen needs admin.staff.attendance.correct:
+ * a caller without it (a Sub Warehouse Admin) cannot correct attendance on any
+ * day and sees only a read-only notice (the server answers 403
+ * ATTENDANCE_CORRECTION_LOCKED to a correction). The staff record has
  * no shift and the API no reason category, so those show the module's dash.
  */
 // Design id: SA-M14-S02 Attendance Correction
@@ -22,10 +29,12 @@ import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/A
 import { CalendarIcon, HeaderIconButton, StatusBadge, WalletButton, WalletScreen } from '../wallet-cashtopup/WalletParts';
 import { buildCorrectionBody, CORRECTION_NOTE_MAX, isoToIstHhMm, type CorrectionForm } from './accessMappers';
 import {
+  attendanceEarliestEditableDate,
   attendanceStatusLabel,
   attendanceStatusTone,
   calendarMonthOf,
-  canMarkAttendance,
+  canCorrectAttendance,
+  canMarkAttendanceOn,
   clampToToday,
   dayOf,
   formatIsoDate,
@@ -78,9 +87,12 @@ function CalendarCheckIcon() {
 }
 
 export function AttendanceCorrectionScreen({ scope, can, onBack, record, staff, onSuccess }: AttendanceCorrectionScreenProps) {
-  const allowed = canMarkAttendance(can);
+  // BR-84t: correcting needs admin.staff.attendance.correct on top of mark (display only).
+  const allowed = canCorrectAttendance(can);
   const [now] = useState(() => new Date());
   const today = istToday(now);
+  // BR-84: without admin.staff.attendance.correct the day is fixed to today (no picker).
+  const dateLocked = attendanceEarliestEditableDate(today, can) !== undefined;
   const staffId = record?.staffId ?? staff?.id;
   const [date, setDate] = useState(() => record?.date ?? today);
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -111,6 +123,13 @@ export function AttendanceCorrectionScreen({ scope, can, onBack, record, staff, 
     return (
       <WalletScreen title={title} onBack={onBack}>
         <AdminEmptyState title={t('staff.attendanceDetail.missing.title')} subtitle={t('staff.attendanceDetail.missing.subtitle')} />
+      </WalletScreen>
+    );
+  }
+  if (!canMarkAttendanceOn(date, today, can)) {
+    return (
+      <WalletScreen title={title} onBack={onBack}>
+        <AdminEmptyState title={t('staff.denied.title')} subtitle={t('staff.attendanceDetail.pastDayLocked')} />
       </WalletScreen>
     );
   }
@@ -217,16 +236,23 @@ export function AttendanceCorrectionScreen({ scope, can, onBack, record, staff, 
           {label(t('staffAccess.correction.selectDate'), true)}
           <TouchableOpacity
             style={styles.inputRow}
-            onPress={() => {
-              setPickerDate(date);
-              setPickerOpen(true);
-            }}
+            onPress={
+              dateLocked
+                ? undefined
+                : () => {
+                    setPickerDate(date);
+                    setPickerOpen(true);
+                  }
+            }
+            disabled={dateLocked}
             activeOpacity={0.8}
             accessibilityRole="button"
+            accessibilityState={{ disabled: dateLocked }}
           >
             <Text style={styles.inputText}>{formatIsoDate(date)}</Text>
-            <CalendarIcon />
+            {dateLocked ? null : <CalendarIcon />}
           </TouchableOpacity>
+          {dateLocked ? <Text style={styles.metaLabel}>{t('staffAccess.correction.todayOnly')}</Text> : null}
 
           {label(t('staffAccess.correction.updatedStatus'), true)}
           <TouchableOpacity style={styles.inputRow} onPress={() => setShowStatusPicker(true)} activeOpacity={0.8} accessibilityRole="button">
@@ -296,7 +322,7 @@ export function AttendanceCorrectionScreen({ scope, can, onBack, record, staff, 
       </ScrollView>
 
       <DatePickerModal
-        visible={pickerOpen}
+        visible={pickerOpen && !dateLocked}
         monthLabel={cal.label}
         daysInMonth={cal.daysInMonth}
         firstWeekday={cal.firstWeekday}

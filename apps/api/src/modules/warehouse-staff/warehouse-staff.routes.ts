@@ -7,17 +7,22 @@
  *  - `adminStaffAttendanceRouter`  at /v1/admin/staff-attendance
  *
  * Permission codes must exist in docs/rbac.json; requirePermission throws at import time on a typo.
- * Reads of the roster use the existing admin.staff.list_view (Sub = none); the write and the
- * attendance codes are documented spec gaps (admin.staff.manage, admin.staff.attendance.*).
- * Every route here returns or needs staff names, so a Sub Warehouse Admin, who cannot list staff
- * (owner decision 2026-10-11), holds none of these codes and gets 403 on all of them. The grants
- * in docs/rbac.json are the single source of truth: no role check lives in the service.
+ * Reads of the roster use the existing admin.staff.list_view; the write and the attendance codes
+ * are documented spec gaps (admin.staff.manage, admin.staff.attendance.*). Since the owner
+ * instruction of 2026-12-11 (sign-off pending) a Sub Warehouse Admin holds list_view,
+ * attendance.view and attendance.mark at `own` (its one warehouse, BR-84r) but not
+ * admin.staff.attendance.correct, so it marks today only (BR-84q) and cannot correct a recorded
+ * mark (BR-84t), and not admin.staff.manage.
+ * The bank, document and emergency-contact READS are gated on admin.staff.manage (the same holders
+ * as list_view for every other role) so the Sub roster grant reaches no full bank account number
+ * and no family member's mobile. The grants in docs/rbac.json are the single source of truth: no
+ * role check lives in the service.
  */
 import { Router } from 'express';
-import { requireAuth } from '../../auth/requireAuth.js';
+import { requireActor, requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope, resolveScope } from '../../rbac/requirePermission.js';
 import {
   attendanceDateParams,
   attendanceSummaryQuery,
@@ -34,7 +39,7 @@ import {
   staffIdParams,
   updateStaffBody,
 } from './warehouse-staff.schema.js';
-import { warehouseStaffService } from './warehouse-staff.service.js';
+import { CORRECT_PERMISSION, warehouseStaffService } from './warehouse-staff.service.js';
 
 export const adminWarehouseStaffRouter: Router = Router();
 export const adminStaffAttendanceRouter: Router = Router();
@@ -100,11 +105,11 @@ adminWarehouseStaffRouter.post(
   }),
 );
 
-// GET /v1/admin/warehouse-staff/:id/bank-account
+// GET /v1/admin/warehouse-staff/:id/bank-account  (admin.staff.manage: see the header)
 adminWarehouseStaffRouter.get(
   '/:id/bank-account',
   requireAuth,
-  requirePermission('admin.staff.list_view'),
+  requirePermission('admin.staff.manage'),
   validate({ params: staffIdParams }),
   asyncHandler(async (req, res) => {
     const { id } = getValidated(req, 'params', staffIdParams);
@@ -138,11 +143,11 @@ adminWarehouseStaffRouter.put(
   }),
 );
 
-// GET /v1/admin/warehouse-staff/:id/documents
+// GET /v1/admin/warehouse-staff/:id/documents  (admin.staff.manage: see the header)
 adminWarehouseStaffRouter.get(
   '/:id/documents',
   requireAuth,
-  requirePermission('admin.staff.list_view'),
+  requirePermission('admin.staff.manage'),
   validate({ params: staffIdParams }),
   asyncHandler(async (req, res) => {
     const { id } = getValidated(req, 'params', staffIdParams);
@@ -163,11 +168,11 @@ adminWarehouseStaffRouter.post(
   }),
 );
 
-// GET /v1/admin/warehouse-staff/:id/emergency-contact
+// GET /v1/admin/warehouse-staff/:id/emergency-contact  (admin.staff.manage: see the header)
 adminWarehouseStaffRouter.get(
   '/:id/emergency-contact',
   requireAuth,
-  requirePermission('admin.staff.list_view'),
+  requirePermission('admin.staff.manage'),
   validate({ params: staffIdParams }),
   asyncHandler(async (req, res) => {
     const { id } = getValidated(req, 'params', staffIdParams);
@@ -233,7 +238,10 @@ adminStaffAttendanceRouter.put(
   asyncHandler(async (req, res) => {
     const { date } = getValidated(req, 'params', attendanceDateParams);
     const body = getValidated(req, 'body', bulkAttendanceBody);
-    res.json(await warehouseStaffService.markAttendanceBulk(requireScope(req.scope), date, body));
+    // BR-84q / BR-84t: the service refuses a past day, or a change to an already-recorded mark,
+    // unless the actor also holds the correction code.
+    const correctScope = resolveScope(requireActor(req.actor), CORRECT_PERMISSION);
+    res.json(await warehouseStaffService.markAttendanceBulk(requireScope(req.scope), date, body, correctScope));
   }),
 );
 
@@ -246,7 +254,10 @@ adminStaffAttendanceRouter.put(
   asyncHandler(async (req, res) => {
     const { staffId, date } = getValidated(req, 'params', staffDayParams);
     const body = getValidated(req, 'body', markAttendanceBody);
-    const { attendance, created } = await warehouseStaffService.markAttendance(requireScope(req.scope), staffId, date, body);
+    // BR-84q / BR-84t: the service refuses a past day, or a change to an already-recorded mark,
+    // unless the actor also holds the correction code.
+    const correctScope = resolveScope(requireActor(req.actor), CORRECT_PERMISSION);
+    const { attendance, created } = await warehouseStaffService.markAttendance(requireScope(req.scope), staffId, date, body, correctScope);
     res.status(created ? 201 : 200).json(attendance);
   }),
 );

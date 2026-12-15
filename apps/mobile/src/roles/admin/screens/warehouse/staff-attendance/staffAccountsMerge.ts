@@ -5,8 +5,12 @@
  * full directory).
  *
  * Which source is requested is decided only from docs/rbac.json codes:
- *   floor staff     admin.staff.list_view                       (SA/TOHFA all, MAIN own; FA, SUB none)
- *   admin accounts  admin.staff.list_view | role.definition.view (every admin role)
+ *   floor staff     admin.staff.list_view                       (SA/TOHFA all, MAIN own, SUB own; FA none)
+ *   admin accounts  admin.staff.manage AND (admin.staff.list_view | role.definition.view)
+ * Admin rows are for roster maintainers only (SA, TOHFA, MAIN hold manage): a Sub
+ * Warehouse Admin holds the roster read since BR-84 (2026-12-11) to run its own
+ * warehouse's floor staff, and gets no admin-account rows here. GET /admin/accounts
+ * itself is unchanged (the separate Admin Accounts module, role.definition.view).
  * A source the caller may not request is never sent, and the screen says so in
  * a notice instead of going blank. The server enforces both again.
  *
@@ -50,6 +54,8 @@ export const ADMIN_DIRECTORY_MAX_PAGES = 5;
 
 /** The floor-staff roster code (docs/rbac.json). */
 const STAFF_LIST_CODE = 'admin.staff.list_view';
+/** Roster maintenance (docs/rbac.json): gates the admin-account rows of this list. */
+const STAFF_MANAGE_CODE = 'admin.staff.manage';
 
 export type StaffAccountStatusFilter = 'All' | 'ACTIVE' | 'INACTIVE';
 /** 'FLOOR_STAFF' or one admin role badge (the highest role the server reports). */
@@ -112,7 +118,7 @@ export interface StaffAccountFilters {
 
 /** Which source the caller may request (docs/rbac.json codes only). */
 export function staffAccountSources(can: Can): { staff: boolean; admins: boolean } {
-  return { staff: can(STAFF_LIST_CODE), admins: canOpenAdminDirectory(can) };
+  return { staff: can(STAFF_LIST_CODE), admins: can(STAFF_MANAGE_CODE) && canOpenAdminDirectory(can) };
 }
 
 function staffRow(staff: StaffMember): FloorStaffRow {
@@ -248,6 +254,22 @@ export function activeAccountCount(input: {
 export interface SourceState {
   enabled: boolean;
   failed: boolean;
+  /**
+   * The source is outside this caller's Staff list by design, not missing: no
+   * "not listed for your account" notice. Set for the admin directory when the
+   * caller lists floor staff only (a Sub Warehouse Admin, BR-84).
+   */
+  quiet?: boolean | undefined;
+}
+
+/** Floor staff only (a Sub Warehouse Admin, BR-84): the admin directory is not part of its list. */
+export function isFloorStaffOnly(sources: { staff: boolean; admins: boolean }): boolean {
+  return sources.staff && !sources.admins;
+}
+
+/** The counts line: floor staff alone when the list has no admin source by design. */
+export function staffCountsKey(sources: { staff: boolean; admins: boolean }): TranslationKey {
+  return isFloorStaffOnly(sources) ? 'staffAccounts.countsStaffOnly' : 'staffAccounts.counts';
 }
 
 export interface SourceNotice {
@@ -266,6 +288,7 @@ export function sourceNotices(input: { staff: SourceState; admins: SourceState }
   const notices: SourceNotice[] = [];
   for (const source of ['staff', 'admins'] as const) {
     const state = input[source];
+    if (!state.enabled && state.quiet === true) continue;
     const reason = !state.enabled ? 'forbidden' : state.failed ? 'failed' : null;
     if (reason !== null) notices.push({ source, reason, key: NOTICE_KEY[source][reason] });
   }

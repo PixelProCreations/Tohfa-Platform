@@ -123,10 +123,11 @@ export function uploadCropImage(file: PickedCropImage, onProgress?: (pct: number
 
 /**
  * The image purposes that share this pick / size / classify pipeline: the crop
- * image (BR-263) and a learning article's photos (BR-269). Both sign the same
+ * image (BR-263), a learning article's photos (BR-269) and a quality check's
+ * photos (BR-303, ../warehouse/receiving-qc/qcPhotoUpload.ts). All sign the same
  * three content types under the same shared size limit.
  */
-export type PickedImagePurpose = Extract<UploadPurpose, 'CROP_IMAGE' | 'ARTICLE_IMAGE'>;
+export type PickedImagePurpose = Extract<UploadPurpose, 'CROP_IMAGE' | 'ARTICLE_IMAGE' | 'QC_PHOTO'>;
 
 /** Signs and PUTs a picked image under `purpose`. Never throws: a failure comes back classified. */
 export async function uploadPickedImageAs(

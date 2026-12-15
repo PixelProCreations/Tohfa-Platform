@@ -10,6 +10,7 @@ export const SUPER_ADMIN_PERMISSIONS: readonly string[] = [
   'admin.livestock.view_all',
   'admin.main_wh_admin.create',
   'admin.promotion.approve',
+  'admin.staff.attendance.correct',
   'admin.staff.attendance.mark',
   'admin.staff.attendance.view',
   'admin.staff.list_view',

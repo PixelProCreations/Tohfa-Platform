@@ -5,12 +5,11 @@
  * renders; where the API has no value the figure is the dash
  * (CUSTOMERS_MGMT_DASH), never a hidden card.
  *
- * Real: Total Customers and New Registrations (list `summary`), the Recent
- * customers cards (first rows of GET /admin/customers, mobile masked as the
- * server sends it, BR-92), and the search box (the list's `q`).
- * Dash: Individual, Business, Recent Orders, Business Details Pending (no API
- * field) and the "New registrations this period" chart (no time series). The
- * period modal keeps its choice in local state; no endpoint filters by period.
+ * Real: All six KPI cards (Total Customers, New Registrations, Individual,
+ * Business (B2B/HORECA), Recent Orders, Business Details Pending) and the
+ * "New registrations this period" trend chart via GET /admin/customers/dashboard
+ * (filtered by the period modal), plus the Recent customers cards and search box
+ * via GET /admin/customers (mobile masked as sent, BR-92).
  *
  * Access: `customer.list.view`, fail closed. Without it the header and a
  * not-available state draw and the list hook fetches nothing (the server still
@@ -43,14 +42,15 @@ import {
   METRIC_KEYS,
   PERIOD_KEYS,
   SEARCH_DEBOUNCE_MS,
-  metricValue,
+  dashboardMetricValue,
   searchParam,
   toRecentCustomerView,
+  toRegistrationTrendBars,
   type MetricKey,
   type PeriodKey,
 } from './customersManagementLogic';
 import { customersManagementStyles as styles } from './customersManagementStyles';
-import { useCustomersManagementList } from './useCustomersManagementData';
+import { useCustomersDashboard, useCustomersManagementList } from './useCustomersManagementData';
 
 const HIT_SLOP = { top: 8, bottom: 8, left: 8, right: 8 } as const;
 const GRADIENT_ID = 'custMgmtGrad';
@@ -112,7 +112,9 @@ export function CustomersManagementScreen({
   const [selectedPeriod, setSelectedPeriod] = useState<PeriodKey>(DEFAULT_PERIOD);
   const debouncedSearch = useDebounced(search, SEARCH_DEBOUNCE_MS);
   const list = useCustomersManagementList(searchParam(debouncedSearch), canView);
+  const dashboard = useCustomersDashboard(selectedPeriod, canView);
   const summary = list.firstPage?.summary;
+  const trend = toRegistrationTrendBars(dashboard.data?.registrationsTrend);
 
   const closeModal = () => setShowPeriodModal(false);
 
@@ -194,7 +196,7 @@ export function CustomersManagementScreen({
                 <OverviewDashboardCard
                   key={key}
                   title={t(spec.titleKey)}
-                  value={metricValue(key, summary)}
+                  value={dashboardMetricValue(key, dashboard.data, summary)}
                   icon={spec.icon}
                   tone={spec.tone ?? 'default'}
                   titlePosition="bottom"
@@ -206,15 +208,39 @@ export function CustomersManagementScreen({
           {/* Helper note */}
           <Text style={styles.helperNote}>{t('customersMgmt.helperNote')}</Text>
 
-          {/* New registrations this period: no time-series endpoint, so the card draws its empty state */}
-          <Text style={styles.sectionHeading}>{t('customersMgmt.section.registrations')}</Text>
+          {/* New registrations this period */}
+          <Text style={styles.sectionHeading}>
+            {t('customersMgmt.section.registrations')} · {t(PERIOD_LABEL_KEYS[selectedPeriod])}
+          </Text>
           <View style={styles.chartCard} testID="customersMgmt.chart">
-            <View style={styles.progressRow}>
-              <Text style={styles.progressLabel}>{CUSTOMERS_MGMT_DASH}</Text>
-              <View style={styles.progressTrack} />
-              <Text style={styles.progressValue}>{CUSTOMERS_MGMT_DASH}</Text>
-            </View>
-            <Text style={styles.chartEmptyNote}>{t('customersMgmt.chart.empty')}</Text>
+            {dashboard.isLoading ? (
+              <AdminLoadingState />
+            ) : dashboard.error !== null && dashboard.error !== undefined ? (
+              <AdminErrorState error={dashboard.error} onRetry={() => { void dashboard.refetch(); }} />
+            ) : trend.hasRegistrations ? (
+              <View style={styles.progressRows}>
+                {trend.rows.map((bar) => (
+                  <View key={bar.key} style={styles.progressRow}>
+                    <Text style={styles.progressLabel} numberOfLines={1}>
+                      {bar.label}
+                    </Text>
+                    <View style={styles.progressTrack}>
+                      <View style={[styles.progressFill, { width: `${bar.widthPercent}%` }]} />
+                    </View>
+                    <Text style={styles.progressValue}>{String(bar.count)}</Text>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <>
+                <View style={styles.progressRow}>
+                  <Text style={styles.progressLabel}>{CUSTOMERS_MGMT_DASH}</Text>
+                  <View style={styles.progressTrack} />
+                  <Text style={styles.progressValue}>{CUSTOMERS_MGMT_DASH}</Text>
+                </View>
+                <Text style={styles.chartEmptyNote}>{t('customersMgmt.chart.noRegistrations')}</Text>
+              </>
+            )}
           </View>
 
           {/* Recent customers */}
@@ -296,7 +322,7 @@ export function CustomersManagementScreen({
         </ScrollView>
       )}
 
-      {/* Period filter modal: the choice is local state; no endpoint filters by period yet */}
+      {/* Period filter modal */}
       <Modal visible={showPeriodModal} transparent animationType="fade" onRequestClose={closeModal}>
         <TouchableOpacity style={styles.modalOverlay} activeOpacity={1} onPress={closeModal}>
           <TouchableOpacity style={styles.modalCard} activeOpacity={1} onPress={(e) => e.stopPropagation()}>

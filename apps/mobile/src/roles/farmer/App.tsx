@@ -253,7 +253,7 @@ const SALES_ROUTE_ENTRY: Partial<Record<ScreenName, SalesRoute>> = {
  * Legacy Sub staff & attendance route keys -> shared StaffFlow routes (W4, M14).
  * Today's Attendance was folded into Attendance: its key opens Attendance on
  * the 'All' chip. The roster routes (Staff, StaffDetail, EditStaffProfile) need
- * warehouse.staff.list_view; StaffFlow and the screens check it.
+ * admin.staff.list_view (SUB own, BR-84); StaffFlow and the screens check it.
  */
 const STAFF_ROUTE_ENTRY: Partial<Record<ScreenName, { route: StaffRoute; filter?: AttendanceFilter }>> = {
   SubWarehouseStaff: { route: 'Staff' },

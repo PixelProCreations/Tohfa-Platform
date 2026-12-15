@@ -7,7 +7,13 @@
  * "don't remove any designs": a figure the API cannot supply is drawn as the
  * one shared dash below, never hidden.
  */
-import type { AdminCustomerListItemDto, CustomerListSummaryDto, CustomerType } from '../../api/customers';
+import type {
+  AdminCustomerDashboardDto,
+  AdminCustomerListItemDto,
+  CustomerListSummaryDto,
+  CustomerRegistrationTrendBucketDto,
+  CustomerType,
+} from '../../api/customers';
 import { t } from '../../i18n';
 import { formatAdminDay } from '../../utils/datetime';
 
@@ -42,9 +48,10 @@ export function searchParam(text: string): string | undefined {
 }
 
 /**
- * Each card's figure. Total and New come from the list summary (BR-91e);
- * Individual, Business, Recent Orders and Business Details Pending have no API
- * field, so they are the dash. Before the summary has loaded every card is the dash.
+ * Each card's figure. Total, New, Individual and Business (B2B/HORECA) come
+ * from the list summary (BR-91e); Recent Orders and Business Details Pending
+ * have no API field, so they are the dash. Before the summary has loaded every
+ * card is the dash.
  */
 export function metricValue(key: MetricKey, summary: CustomerListSummaryDto | undefined): string {
   if (summary === undefined) return CUSTOMERS_MGMT_DASH;
@@ -53,9 +60,79 @@ export function metricValue(key: MetricKey, summary: CustomerListSummaryDto | un
       return String(summary.total);
     case 'newRegistrations':
       return String(summary.new);
+    case 'individual':
+      return summary.individual === undefined ? CUSTOMERS_MGMT_DASH : String(summary.individual);
+    case 'business':
+      return summary.business === undefined ? CUSTOMERS_MGMT_DASH : String(summary.business);
     default:
       return CUSTOMERS_MGMT_DASH;
   }
+}
+
+/**
+ * Resolves all six dashboard KPI cards from `GET /admin/customers/dashboard`,
+ * falling back to `summary` for non-period totals before the dashboard query
+ * finishes loading.
+ */
+export function dashboardMetricValue(
+  key: MetricKey,
+  dashboard: AdminCustomerDashboardDto | undefined,
+  summary?: CustomerListSummaryDto,
+): string {
+  if (dashboard !== undefined) {
+    switch (key) {
+      case 'total':
+        return String(dashboard.total);
+      case 'newRegistrations':
+        return String(dashboard.newRegistrations);
+      case 'individual':
+        return String(dashboard.individual);
+      case 'business':
+        return String(dashboard.business);
+      case 'recentOrders':
+        return String(dashboard.recentOrders);
+      case 'detailsPending':
+        return String(dashboard.detailsPending);
+    }
+  }
+  if (key === 'total' || key === 'individual' || key === 'business') {
+    return metricValue(key, summary);
+  }
+  return CUSTOMERS_MGMT_DASH;
+}
+
+export interface RegistrationTrendBarView {
+  key: string;
+  label: string;
+  count: number;
+  widthPercent: number;
+}
+
+export interface RegistrationTrendView {
+  rows: RegistrationTrendBarView[];
+  hasRegistrations: boolean;
+}
+
+/** Converts trend buckets into proportional horizontal bar rows for the chart card. */
+export function toRegistrationTrendBars(
+  buckets: readonly CustomerRegistrationTrendBucketDto[] | undefined,
+): RegistrationTrendView {
+  if (!buckets || buckets.length === 0) {
+    return { rows: [], hasRegistrations: false };
+  }
+  const maxCount = buckets.reduce((max, b) => (b.count > max ? b.count : max), 0);
+  if (maxCount === 0) {
+    return { rows: [], hasRegistrations: false };
+  }
+  return {
+    hasRegistrations: true,
+    rows: buckets.map((b) => ({
+      key: `${b.startDate}_${b.endDate}`,
+      label: b.label,
+      count: b.count,
+      widthPercent: Math.round((b.count / maxCount) * 100),
+    })),
+  };
 }
 
 function typeLabel(type: CustomerType): string {

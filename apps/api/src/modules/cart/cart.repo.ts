@@ -31,6 +31,8 @@ export interface CartItemRecord {
   allocationId: string | null;
   status: 'HELD' | 'RELEASED' | 'CONVERTED' | 'EXPIRED';
   reservedUntil: Date | null;
+  /** BR-263: crop_master.image_key. The service signs it; the key never leaves the API. */
+  imageKey?: string | null;
 }
 
 export interface CartLineAvailabilityRow {
@@ -197,7 +199,8 @@ export const cartRepo: CartRepo = {
       `SELECT ci.id, ci.cart_id, ci.crop_id AS "productId", cm.name, ci.grade,
               ci.qty_kg::text AS "qtyKg", ci.unit_price::text AS "unitPrice",
               ci.line_total::text AS "lineTotal", ci.allocation_id AS "allocationId",
-              ci.status, ci.reserved_until AS "reservedUntil"
+              ci.status, ci.reserved_until AS "reservedUntil",
+              cm.image_key AS "imageKey"
          FROM cart_items ci
          JOIN crop_master cm ON cm.id = ci.crop_id
         WHERE ci.cart_id = $1

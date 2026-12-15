@@ -7,7 +7,9 @@
  *   PUT /admin/staff-attendance/staff/{staffId}/{date}           admin.staff.attendance.mark
  *   PUT /admin/staff-attendance/dates/{date}                     admin.staff.attendance.mark
  *
- * view: SA/TOHFA all, MAIN own, SUB none. mark: SA all, MAIN own, TOHFA and SUB none.
+ * view: SA/TOHFA all, MAIN own, SUB own. mark: SA all, MAIN own, SUB own, TOHFA none.
+ * A day before today also needs admin.staff.attendance.correct (SA all, MAIN own; SUB
+ * none): otherwise 403 ATTENDANCE_PAST_DAY_LOCKED, so a Sub marks today only (BR-84).
  *
  * Shapes mirror apps/api/src/modules/warehouse-staff/warehouse-staff.schema.ts.
  * Dates are Asia/Kolkata calendar dates (YYYY-MM-DD); check-in / check-out are

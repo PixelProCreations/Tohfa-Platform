@@ -11,14 +11,16 @@ import { CustomersFlow } from '../warehouse/customers/CustomersFlow';
 import type { CustomersExternalRoute, CustomersRouteParams, WarehouseScope } from '../warehouse/customers/types';
 import { OrdersFlow } from '../warehouse/orders';
 import { ReturnsFlow, type ReturnsRouteParams, type ReturnsStackEntry } from '../warehouse/returns-rma';
+import { SalesFlow } from '../warehouse/sales-direct';
 import { WalletFlow, walletParamsForCustomer } from '../warehouse/wallet-cashtopup';
 import { CustomerDirectoryScreen } from './CustomerDirectoryScreen';
 import { CustomersManagementScreen } from './CustomersManagementScreen';
+import { GstBusinessScreen } from './GstBusinessScreen';
 
-type SubScreen = 'management' | 'directory' | 'add' | 'detail';
+type SubScreen = 'management' | 'directory' | 'gstBusiness' | 'add' | 'detail';
 
 /** Where the detail flow was opened from, so its back returns there. */
-type DetailOrigin = 'management' | 'directory';
+type DetailOrigin = 'management' | 'directory' | 'gstBusiness';
 
 /**
  * A Tohfa Admin is not scoped to one warehouse: an empty scope means the
@@ -31,15 +33,13 @@ const TOHFA_ADMIN_SCOPE: WarehouseScope = {};
 const DETAIL_ROUTE = 'CustomerDetails' as const;
 
 /**
- * External customer routes drawn inside the flow, as the Main shell draws them.
- * 'NewSale' is deliberately absent: a direct sale is raised from one concrete
- * warehouse and this host's scope is every warehouse, so there is no correct
- * warehouse to sell from — an open product question, not an oversight. Until it
- * is answered the row stays inert rather than guessing a warehouse.
+ * External customer routes drawn inside the flow, including `NewSale` (which
+ * opens `SalesFlow` on `NewSale` so an all-scope admin picks the warehouse).
  */
 const TOHFA_CUSTOMER_INLINE_ROUTES: readonly CustomersExternalRoute[] = [
   'CustomerWallet',
   'CashTopUp',
+  'NewSale',
   'OrderDetail',
   'RmaDetail',
 ];
@@ -108,6 +108,17 @@ export function CustomersManagementFlow({ can, onBack }: CustomersManagementFlow
               />
             );
           }
+          if (target === 'NewSale') {
+            return (
+              <SalesFlow
+                scope={TOHFA_ADMIN_SCOPE}
+                can={can}
+                initialScreen="NewSale"
+                initialParams={{ customerName: p.customer?.name, customerCode: p.customer?.code }}
+                onBack={nav.back}
+              />
+            );
+          }
           if (target === 'OrderDetail') {
             return (
               <OrdersFlow
@@ -151,11 +162,22 @@ export function CustomersManagementFlow({ can, onBack }: CustomersManagementFlow
     );
   }
 
+  if (subScreen === 'gstBusiness') {
+    return (
+      <GstBusinessScreen
+        can={can}
+        onBack={() => setSubScreen('management')}
+        onSelectCustomer={openCustomer('gstBusiness')}
+      />
+    );
+  }
+
   return (
     <CustomersManagementScreen
       can={can}
       onBack={onBack}
       onOpenDirectory={() => setSubScreen('directory')}
+      onOpenGstBusiness={() => setSubScreen('gstBusiness')}
       onSelectCustomer={openCustomer('management')}
     />
   );

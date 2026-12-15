@@ -118,7 +118,8 @@ export interface CropDataScreenProps {
   initialSegment?: CropDataSegment | undefined;
   onSegmentChange?: ((segment: CropDataSegment) => void) | undefined;
   onBack: () => void;
-  onNavigateToAddCropType?: ((crop?: CropTypeItem) => void) | undefined;
+  /** `mode: 'view'` opens the crop read-only; omitted or 'edit' opens the form. */
+  onNavigateToAddCropType?: ((crop?: CropTypeItem, mode?: 'view' | 'edit') => void) | undefined;
   /** With an event it opens Create Event in edit mode. */
   onNavigateToCreateEvent: (event?: PlatformEventDto) => void;
   /**
@@ -565,7 +566,7 @@ export function CropDataScreen({
                 <View style={styles.cardActionsRow}>
                   <TouchableOpacity
                     onPress={() => {
-                      if (onNavigateToAddCropType) onNavigateToAddCropType(item);
+                      if (onNavigateToAddCropType) onNavigateToAddCropType(item, 'view');
                       else Alert.alert(t('produce.cropData.detailTitle'), `${item.code} · ${item.name}`);
                     }}
                     activeOpacity={0.7}
@@ -577,7 +578,7 @@ export function CropDataScreen({
                     <>
                       <TouchableOpacity
                         onPress={() => {
-                          if (onNavigateToAddCropType) onNavigateToAddCropType(item);
+                          if (onNavigateToAddCropType) onNavigateToAddCropType(item, 'edit');
                         }}
                         activeOpacity={0.7}
                       >

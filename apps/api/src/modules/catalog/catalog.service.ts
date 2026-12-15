@@ -30,9 +30,11 @@ import { bannerDeeplink } from '../home-content/home-content.service.js';
  * NO object spread (...row), NO key deletion (delete row.x).
  */
 export function serializeProduct(row: RawCatalogProductRow, imageUrl: string | null = null): ProductView {
+  // BR-263: the mobile app renders `photos`, so the admin-uploaded crop image (signed by the
+  // service) leads when the product has no photo of its own; the icon placeholder is the last resort.
   const photos = row.photo_url
     ? [row.photo_url]
-    : [productImageUrl(row.icon_key, row.crop_id)];
+    : [imageUrl ?? productImageUrl(row.icon_key, row.crop_id)];
 
   // Money stays exact: pg numeric(12,2) text -> Money -> integer paise. No Number() on money (CLAUDE.md §2.2).
   const price = parseMoney(row.price_per_kg);
@@ -107,7 +109,7 @@ export function serializeRestockingProduct(row: RawRestockingRow, imageUrl: stri
     availability: 'RESTOCKING_SOON',
     availableQty: '0.000',
     unit: 'kg',
-    photos: [productImageUrl(row.icon_key, row.crop_id)],
+    photos: [imageUrl ?? productImageUrl(row.icon_key, row.crop_id)],
     certificationBadges: [],
     warehouseIds: [],
     tasteNotes: row.taste_notes ?? null,

@@ -113,7 +113,12 @@ export function CreateListingScreen({
 
   const handleNext = () => {
     if (selectedCrop === null) return;
-    onNext?.({ id: selectedCrop.id, slug: selectedCrop.slug, displayName: displayNameOf(selectedCrop) });
+    onNext?.({
+      id: selectedCrop.id,
+      slug: selectedCrop.slug,
+      displayName: displayNameOf(selectedCrop),
+      imageUrl: selectedCrop.imageUrl ?? null,
+    });
   };
 
   return (
@@ -198,7 +203,9 @@ export function CreateListingScreen({
         ) : (
           visibleCrops.map((crop) => {
             const isSelected = crop.id === selectedCrop?.id;
-            const photo = cropPhotoFor(crop.slug, crop.name);
+            // BR-263: the crop type's own image (admin upload, signed URL) wins; a crop with none falls back
+            // to the stock photo bundled with the app, matched by slug or name.
+            const photo = crop.imageUrl ? { uri: crop.imageUrl } : cropPhotoFor(crop.slug, crop.name);
             const categoryLabel = cropCategoryLabel(crop);
             return (
               <TouchableOpacity

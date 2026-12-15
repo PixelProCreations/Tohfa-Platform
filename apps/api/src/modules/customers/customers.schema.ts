@@ -75,6 +75,16 @@ export const listCustomersQuery = z
 /** `sort` is optional for in-process callers (jobs, tests); the service defaults it to `name`. */
 export type ListCustomersQuery = Omit<z.output<typeof listCustomersQuery>, 'sort'> & { sort?: CustomerSort | undefined };
 
+export const customerDashboardPeriods = ['thisWeek', 'lastWeek', 'thisMonth', 'last30Days', 'allTime'] as const;
+export type CustomerDashboardPeriod = (typeof customerDashboardPeriods)[number];
+
+export const customerDashboardQuery = z
+  .object({
+    period: z.enum(customerDashboardPeriods).default('thisWeek'),
+  })
+  .strict();
+export type CustomerDashboardQuery = z.infer<typeof customerDashboardQuery>;
+
 export const pageQuery = z.object({ cursor: cursorField, limit: limitField }).strict();
 export type PageQuery = z.infer<typeof pageQuery>;
 
@@ -130,6 +140,7 @@ export const createCustomerBody = z
       .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/, 'Must be a valid 15-character GSTIN')
       .optional()
       .nullable(),
+    gstVerified: z.boolean().optional(),
     preferredWarehouseId: z.string().uuid().optional().nullable(),
     address: customerAddressInputSchema.optional().nullable(),
     businessAddress: customerAddressInputSchema.optional().nullable(),
@@ -154,6 +165,7 @@ export const updateCustomerBody = z
       .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/, 'Must be a valid 15-character GSTIN')
       .optional()
       .nullable(),
+    gstVerified: z.boolean().optional(),
     preferredWarehouseId: z.string().uuid().optional().nullable(),
     address: customerAddressInputSchema.optional().nullable(),
   })
@@ -179,6 +191,9 @@ export const adminCustomerListItemSchema = z
     email: z.string().nullable().optional(),
     customerType,
     businessName: z.string().nullable(),
+    businessType: z.string().nullable(),
+    gstin: z.string().nullable(),
+    gstVerified: z.boolean(),
     status: customerStatus,
     isNew: z.boolean(),
     preferredWarehouseId: z.string().uuid().nullable(),
@@ -199,11 +214,41 @@ export const adminCustomerListResponseSchema = z
     items: z.array(adminCustomerListItemSchema),
     page: pageMetaSchema,
     summary: z
-      .object({ total: z.number().int().min(0), active: z.number().int().min(0), new: z.number().int().min(0) })
+      .object({
+        total: z.number().int().min(0),
+        active: z.number().int().min(0),
+        new: z.number().int().min(0),
+        individual: z.number().int().min(0),
+        business: z.number().int().min(0),
+      })
       .strict(),
   })
   .strict();
 export type AdminCustomerListResponse = z.infer<typeof adminCustomerListResponseSchema>;
+
+export const customerRegistrationTrendBucketSchema = z
+  .object({
+    label: z.string(),
+    startDate: calendarDate,
+    endDate: calendarDate,
+    count: z.number().int().min(0),
+  })
+  .strict();
+export type CustomerRegistrationTrendBucket = z.infer<typeof customerRegistrationTrendBucketSchema>;
+
+export const adminCustomerDashboardResponseSchema = z
+  .object({
+    period: z.enum(customerDashboardPeriods),
+    total: z.number().int().min(0),
+    individual: z.number().int().min(0),
+    business: z.number().int().min(0),
+    detailsPending: z.number().int().min(0),
+    newRegistrations: z.number().int().min(0),
+    recentOrders: z.number().int().min(0),
+    registrationsTrend: z.array(customerRegistrationTrendBucketSchema),
+  })
+  .strict();
+export type AdminCustomerDashboardResponse = z.infer<typeof adminCustomerDashboardResponseSchema>;
 
 export const adminCustomerAddressSchema = z
   .object({

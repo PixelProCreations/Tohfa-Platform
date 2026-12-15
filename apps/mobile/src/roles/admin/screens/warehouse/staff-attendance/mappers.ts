@@ -48,18 +48,31 @@ import type {
   StaffRoute,
   WarehouseScope,
 } from './types';
-import { matchesDashboardFilter } from './attendanceDashboard';
+import { matchesDashboardFilter, SELECTABLE_ATTENDANCE_STATUSES } from './attendanceDashboard';
 
-/** docs/rbac.json codes the staff & attendance screens check. */
+/**
+ * docs/rbac.json codes the staff & attendance screens check. BR-84 (owner
+ * instruction 2026-12-11, awaiting sign-off): a Sub Warehouse Admin holds the
+ * roster read, attendance view and mark at `own` (its one warehouse), but not
+ * manage and not correct, so it marks TODAY only.
+ */
 export const STAFF_CODES = {
-  /** Roster list and detail. SA/TOHFA all, MAIN own, SUB none. */
+  /** Roster list and detail. SA/TOHFA all, MAIN own, SUB own (its warehouse). */
   listView: 'admin.staff.list_view',
   /** Create, edit, deactivate. SA/TOHFA all, MAIN own, SUB none. */
   manage: 'admin.staff.manage',
-  /** Roll call, history, summary. SA/TOHFA all, MAIN own, SUB none. */
+  /** Roll call, history, summary. SA/TOHFA all, MAIN own, SUB own. */
   attendanceView: 'admin.staff.attendance.view',
-  /** Mark one or many. SA all, MAIN own, TOHFA none, SUB none. */
+  /** Mark one or many. SA all, MAIN own, SUB own (today only), TOHFA none. */
   attendanceMark: 'admin.staff.attendance.mark',
+  /**
+   * Mark or correct a day BEFORE today (Asia/Kolkata), on top of attendanceMark,
+   * and correct a recorded mark on any day (change its status, overwrite or clear
+   * a time or note already set). SA all, MAIN own; TOHFA and SUB none. Without it
+   * the server answers 403 ATTENDANCE_PAST_DAY_LOCKED for a past day (BR-84q) and
+   * 403 ATTENDANCE_CORRECTION_LOCKED for a correction (BR-84t).
+   */
+  attendanceCorrect: 'admin.staff.attendance.correct',
   /** The warehouse master list (Main picker and names). SUB none. */
   warehouseList: 'warehouse.all.view',
   /** Role definitions (Roles, Assign Access). SA/TOHFA all; FA, MAIN, SUB view. */
@@ -95,7 +108,7 @@ const ROUTE_CODE: Record<SingleCodeRoute, string> = {
   AssignAccess: STAFF_CODES.roleView,
 };
 
-/** The code a route needs. Every staff and attendance route needs one (BR-83: Sub holds none). */
+/** The code a route needs. Every staff and attendance route needs one (BR-83, BR-84). */
 export function staffRouteCode(route: SingleCodeRoute): string {
   return ROUTE_CODE[route];
 }
@@ -107,6 +120,8 @@ export function canOpenCreateStaffAccount(can: PermissionCheck): boolean {
 
 export function canOpenStaffRoute(route: StaffRoute, can: PermissionCheck): boolean {
   if (route === 'CreateStaffAccount') return canOpenCreateStaffAccount(can);
+  // BR-84t: the correction screen changes recorded marks, so it needs `correct` on top of `mark`.
+  if (route === 'AttendanceCorrection') return canCorrectAttendance(can);
   // GET /admin/accounts/{id}: admin.staff.list_view | role.definition.view.
   if (route === 'AdminAccount') return canOpenAdminDirectory(can);
   return can(ROUTE_CODE[route]);
@@ -129,11 +144,103 @@ export function canMarkAttendance(can: PermissionCheck): boolean {
   return can(STAFF_CODES.attendanceMark);
 }
 
+/** BR-84: may this caller mark or correct a day before today? Needs mark AND correct. */
+export function canCorrectPastAttendance(can: PermissionCheck): boolean {
+  return can(STAFF_CODES.attendanceMark) && can(STAFF_CODES.attendanceCorrect);
+}
+
+/**
+ * BR-84: may this caller mark or correct attendance for `date` ("YYYY-MM-DD",
+ * Asia/Kolkata) given `today`? Never a future day; today with
+ * admin.staff.attendance.mark; a past day only with admin.staff.attendance.correct
+ * as well (so a Sub Warehouse Admin marks today only). Display only: the server
+ * refuses a past day with 403 ATTENDANCE_PAST_DAY_LOCKED.
+ */
+export function canMarkAttendanceOn(date: string, today: string, can: PermissionCheck): boolean {
+  if (!canMarkAttendance(can)) return false;
+  if (date > today) return false;
+  if (date === today) return true;
+  return can(STAFF_CODES.attendanceCorrect);
+}
+
+/**
+ * BR-84t: may this caller CORRECT attendance, i.e. change a recorded status, or
+ * overwrite or clear a check-in, check-out or note already set? Needs mark AND
+ * correct (SA, MAIN; a Sub Warehouse Admin cannot). Display only: the server
+ * refuses a correction with 403 ATTENDANCE_CORRECTION_LOCKED.
+ */
+export function canCorrectAttendance(can: PermissionCheck): boolean {
+  return can(STAFF_CODES.attendanceMark) && can(STAFF_CODES.attendanceCorrect);
+}
+
+/** What the Attendance Detail screen offers for one staff member's day. */
+export interface AttendanceActions {
+  /** Status buttons to draw (empty: none). */
+  statuses: readonly AttendanceStatusCode[];
+  /** "Check in now" (today, unmarked or PRESENT without a check-in). */
+  checkIn: boolean;
+  /** "Check out now" (today, PRESENT with a check-in and no check-out). */
+  checkOut: boolean;
+  /** The entry to Attendance Correction. */
+  openCorrection: boolean;
+  /** A read-only note shown instead of the missing actions, or null. */
+  hint: TranslationKey | null;
+}
+
+/**
+ * BR-84q / BR-84t: the actions for `record` (null = not marked yet) on `date`
+ * given `today` ("YYYY-MM-DD", Asia/Kolkata). Without `correct` (a Sub
+ * Warehouse Admin) only the day-flow is offered: the first Present / Absent of
+ * an unmarked day, "Check in now" and "Check out now" to fill a missing time;
+ * a marked record shows the read-only hint instead of any status change or
+ * correction. With `correct` (SA, MAIN) nothing changes. Display only.
+ */
+export function attendanceActionsFor(
+  record: Pick<RollCallRow, 'status' | 'checkIn' | 'checkOut'> | null,
+  date: string,
+  today: string,
+  can: PermissionCheck,
+): AttendanceActions {
+  if (!canMarkAttendanceOn(date, today, can)) {
+    const pastDayLocked = canMarkAttendance(can) && date < today;
+    return { statuses: [], checkIn: false, checkOut: false, openCorrection: false, hint: pastDayLocked ? 'staff.attendanceDetail.pastDayLocked' : 'staff.attendanceDetail.viewOnly' };
+  }
+  const isToday = date === today;
+  const present = record !== null && record.status === 'PRESENT';
+  const checkIn = isToday && (record === null || (present && record.checkIn === null));
+  const checkOut = isToday && present && record.checkIn !== null && record.checkOut === null;
+  if (canCorrectAttendance(can)) {
+    return { statuses: SELECTABLE_ATTENDANCE_STATUSES, checkIn, checkOut, openCorrection: true, hint: null };
+  }
+  if (record === null) return { statuses: SELECTABLE_ATTENDANCE_STATUSES, checkIn, checkOut, openCorrection: false, hint: null };
+  return { statuses: [], checkIn, checkOut, openCorrection: false, hint: 'staff.attendanceDetail.correctionLocked' };
+}
+
+/** The earliest day a date picker for marking may offer: today without `correct`, else no lower bound. */
+export function attendanceEarliestEditableDate(today: string, can: PermissionCheck): string | undefined {
+  return canCorrectPastAttendance(can) ? undefined : today;
+}
+
+/**
+ * Roles / Assign Access shortcuts on the Staff hub, and admin-account rows in the
+ * staff list (see staffAccountSources), are offered only to roster maintainers
+ * (admin.staff.manage: SA, TOHFA, MAIN). A Sub Warehouse Admin opens the module to
+ * run its own warehouse's floor staff (BR-84), not to browse admin accounts or roles.
+ */
+export function staffHubShowsRoles(can: PermissionCheck): boolean {
+  return can(STAFF_CODES.manage) && can(STAFF_CODES.roleView);
+}
+
+/** A scope bound to one warehouse (a Sub, or a Main with an assigned warehouse) gets no warehouse picker. */
+export function isStaffWarehouseLocked(scope: Pick<WarehouseScope, 'warehouseId'>): boolean {
+  return scope.warehouseId !== undefined;
+}
+
 /**
  * The warehouse a read or write is narrowed to: the one picked in Main's
  * selector, else the scope's own (undefined = all the caller may see).
  */
-export function staffWarehouseFilter(scope: WarehouseScope, selectedWarehouseId: string | undefined): string | undefined {
+export function staffWarehouseFilter(scope: Pick<WarehouseScope, 'warehouseId'>, selectedWarehouseId: string | undefined): string | undefined {
   return scope.warehouseId ?? selectedWarehouseId;
 }
 
@@ -591,17 +698,24 @@ export function markStatusBody(status: AttendanceStatusCode, row: Pick<RollCallR
   return { status };
 }
 
-/** "Check in now": PRESENT with the real current instant. */
-export function checkInNowBody(now: Date): MarkAttendanceBody {
-  return { status: 'PRESENT', checkIn: now.toISOString() };
+/**
+ * "Check in now": PRESENT with the real current instant. Keeps the day's note:
+ * dropping it would clear a recorded fact, which the server treats as a
+ * correction (BR-84t).
+ */
+export function checkInNowBody(now: Date, note?: string | null): MarkAttendanceBody {
+  return { status: 'PRESENT', checkIn: now.toISOString(), ...(note == null ? {} : { note }) };
 }
 
-/** "Check out now": keeps the check-in (a check-out needs one and cannot precede it). Null when there is no check-in. */
-export function checkOutNowBody(row: Pick<RollCallRow, 'checkIn'>, now: Date): MarkAttendanceBody | null {
+/**
+ * "Check out now": keeps the check-in (a check-out needs one and cannot precede it)
+ * and the note (BR-84t: clearing it would be a correction). Null when there is no check-in.
+ */
+export function checkOutNowBody(row: Pick<RollCallRow, 'checkIn'> & { note?: string | null }, now: Date): MarkAttendanceBody | null {
   if (row.checkIn === null) return null;
   const checkInMs = Date.parse(row.checkIn);
   if (!Number.isFinite(checkInMs) || now.getTime() < checkInMs) return null;
-  return { status: 'PRESENT', checkIn: row.checkIn, checkOut: now.toISOString() };
+  return { status: 'PRESENT', checkIn: row.checkIn, checkOut: now.toISOString(), ...(row.note == null ? {} : { note: row.note }) };
 }
 
 /**

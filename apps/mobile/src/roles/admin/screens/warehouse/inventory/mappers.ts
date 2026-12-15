@@ -144,6 +144,8 @@ export function toBatchRow(dto: BatchDto): BatchRow {
     receivedGrams: grams(dto.qtyReceivedKg),
     reservedGrams: grams(dto.qtyReservedKg),
     storageLocation: typeof dto.storageLocation === 'string' && dto.storageLocation.trim() !== '' ? dto.storageLocation : null,
+    goodsReceiptNumber: typeof dto.goodsReceiptNumber === 'string' && dto.goodsReceiptNumber.trim() !== '' ? dto.goodsReceiptNumber : null,
+    sourceFarmerName: typeof dto.sourceFarmerName === 'string' && dto.sourceFarmerName.trim() !== '' ? dto.sourceFarmerName : null,
     receivedOn: dto.receivedOn === undefined ? '' : formatAdminDay(dto.receivedOn),
     expiryOn: dto.expiryOn === undefined || dto.expiryOn === null ? '' : formatAdminDay(dto.expiryOn),
   };

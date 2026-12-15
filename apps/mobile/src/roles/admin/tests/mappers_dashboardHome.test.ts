@@ -218,6 +218,8 @@ describe('warehouses and stock (BR-66b)', () => {
       receivedGrams: null,
       reservedGrams: null,
       storageLocation: null,
+      goodsReceiptNumber: null,
+      sourceFarmerName: null,
       receivedOn: '',
       expiryOn: '',
       ...over,

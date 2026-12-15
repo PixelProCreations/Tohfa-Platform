@@ -26,6 +26,7 @@ import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminErrorKey } from '../../api/errors';
 import { ApiError } from '../../../../shell/api/client';
 import { useAdminMutation } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
 import {
   createCustomer,
   type CreateAdminCustomerBody,
@@ -119,6 +120,11 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
 
   const mutation = useAdminMutation<CreateAdminCustomerBody, CreateAdminCustomerResponseDto>({
     mutationFn: createCustomer,
+    invalidates: [
+      adminKeys.module('customersManagement'),
+      ['admin', 'customersDirectory'],
+      adminKeys.module('customers'),
+    ],
   });
 
   if (!can('customer.record.create')) {

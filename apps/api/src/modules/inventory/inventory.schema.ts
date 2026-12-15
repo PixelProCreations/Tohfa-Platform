@@ -72,6 +72,8 @@ export const batchSchema = z.object({
   goodsReceiptId: z.string().uuid().nullable(),
   goodsReceiptNumber: z.string().nullable().optional(),
   sourceFarmerId: z.string().uuid().nullable(),
+  /** The source farmer's name for the admin traceability view; null when the farmer or user row is gone. Admin-only, never on a customer response (BR-16). */
+  sourceFarmerName: z.string().nullable().optional(),
   qtyReceivedKg: z.string(),
   qtyAvailableKg: z.string(),
   qtyReservedKg: z.string().optional(),

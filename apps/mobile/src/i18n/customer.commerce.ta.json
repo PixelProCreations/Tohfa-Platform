@@ -76,6 +76,7 @@
   "customer.cart.screen.market.openNow": "இப்போது திறந்துள்ளது",
   "customer.cart.screen.market.phone": "தொலைபேசி: {{phone}},",
   "customer.cart.screen.market.yourNear": "உங்களுக்கு அருகில்",
+  "customer.cart.screen.market.distanceKm": "{{km}} கி.மீ தொலைவில்",
   "customer.cart.screen.mode.customize": "தேர்வு செய்",
   "customer.cart.screen.mode.home": "வீட்டு டெலிவரி",
   "customer.cart.screen.mode.pickup": "நேரடி பிக்-அப்",

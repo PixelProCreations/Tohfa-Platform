@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput, Image } from 'react-native';
 import { SafeAreaView, appAlert, EmptyState } from '@tohfa/mobile-ui';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
@@ -25,6 +25,7 @@ import {
   type ListingCropChoice,
 } from '../../api/listings';
 import { gradeLabel, moneyOrDash, tk } from './listingFormat';
+import { cropPhotoFor } from './cropImages';
 
 // Custom Icons
 /** docs/openapi.yaml `Quantity` (9 integer digits, 3 decimals) and `Money` (10 integer digits, 2 decimals). */
@@ -334,6 +335,8 @@ export function CreateListingStep2Screen({
   const submitDisabled =
     submitting || ceiling.status === 'loading' || quantityShapeError !== null;
 
+  const cropPhoto = crop.imageUrl ? { uri: crop.imageUrl } : cropPhotoFor(crop.slug, crop.displayName);
+
   return (
     <SafeAreaView style={styles.container}>
       {/* Header */}
@@ -343,10 +346,17 @@ export function CreateListingStep2Screen({
 
         {/* Crop Card */}
         <View style={styles.cropCard}>
-          <View style={styles.photoBox}>
-            <PhotoIcon />
-            <Text style={styles.photoText}>{t('farmer.listings.create.step2.photo')}</Text>
-          </View>
+          {/* BR-263: the crop type's own image, else the bundled stock photo, else the dashed placeholder. */}
+          {cropPhoto !== null ? (
+            <View style={styles.cropPhotoBox}>
+              <Image source={cropPhoto} style={styles.cropPhotoImg} />
+            </View>
+          ) : (
+            <View style={styles.photoBox}>
+              <PhotoIcon />
+              <Text style={styles.photoText}>{t('farmer.listings.create.step2.photo')}</Text>
+            </View>
+          )}
           <View style={styles.cropTextCol}>
             <View style={styles.cropTitleRow}>
               <Text style={styles.cropTitle}>{crop.displayName}</Text>
@@ -591,6 +601,15 @@ const styles = StyleSheet.create({
     borderColor: P.grey300,
     borderStyle: 'dashed',
   },
+  cropPhotoBox: {
+    width: 64,
+    height: 64,
+    borderRadius: 12,
+    overflow: 'hidden',
+    marginRight: 16,
+    backgroundColor: P.grey100,
+  },
+  cropPhotoImg: { width: '100%', height: '100%', resizeMode: 'cover' },
   photoText: {
     fontSize: typography.caption,
     color: P.grey500,

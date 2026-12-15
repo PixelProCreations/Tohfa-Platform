@@ -64,6 +64,8 @@ export interface PurchaseOrderDto {
   /** date (YYYY-MM-DD). */
   expectedDeliveryDate?: string | null;
   issuedAt?: string;
+  /** `crop_master.name`, joined by the API on the list and the detail; null when the crop row is missing. Admin surface only. */
+  cropName?: string | null;
 }
 
 /** docs/openapi.yaml `PurchaseOrderDetail`: the order plus the farmer and its receipts (admin-only, BR-16). */
@@ -131,7 +133,11 @@ export interface QualityCheckCreate {
   /** Whole number 0-10. */
   visualScore?: number;
   defectNotes?: string;
-  photos?: string[];
+  /**
+   * BR-303: up to 5 ids of the admin's own QC_PHOTO uploads (`SignedUploadTarget.id`).
+   * The old `photos` field is not sent: the server refuses anything in it.
+   */
+  photoUploadIds?: string[];
   /** Signed per-kg adjustment when the assigned grade differs from the listed one. */
   priceAdjustment?: Money;
   /** Free text (max 40); the app sends a storage location's code. */
@@ -152,6 +158,7 @@ export interface QualityCheckDto {
   moisturePct?: number | null;
   visualScore?: number | null;
   defectNotes?: string | null;
+  /** BR-303: short-lived signed read URLs of the check's photos (never storage keys). */
   photos?: string[];
   priceAdjustment?: Money;
   checkedBy?: string;
