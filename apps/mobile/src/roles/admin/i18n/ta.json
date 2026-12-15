@@ -379,6 +379,7 @@
   "orders.pickup.field.handoverWarehouse": "கிடங்கு",
   "orders.pickup.check.customerIdentified": "வாடிக்கையாளர் அடையாளம் காணப்பட்டார்",
   "orders.pickup.check.orderPacked": "ஆர்டர் பேக் செய்யப்பட்டது",
+  "orders.pickup.identifyRequired": "தொடர \"வாடிக்கையாளர் அடையாளம் காணப்பட்டார்\" என்பதைத் தேர்வு செய்யுங்கள்.",
   "orders.pickup.verifyHint": "OTP-க்குச் செல்லும் முன் ஆர்டர் ID மற்றும் பெயரை உறுதிப்படுத்த வாடிக்கையாளரிடம் கேளுங்கள்.",
   "orders.pickup.continue": "OTP-க்குத் தொடர்",
   "orders.pickup.otpTitle": "எடுப்பைச் சரிபார்",

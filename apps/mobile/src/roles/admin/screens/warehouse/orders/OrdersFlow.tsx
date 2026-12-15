@@ -35,7 +35,7 @@
  * takes delivery out of the app (pickup only, BR-21), so the flow refuses those
  * two routes and renders the dashboard; they stay in code.
  */
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { View } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
 import type {
@@ -51,6 +51,7 @@ import { adminColors } from '../../../theme';
 import { isAreaAvailable, ordersRouteArea } from '../availability';
 import { OrderFiltersScreen } from '../customers';
 import { useFlowBack } from '../useFlowBack';
+import { useWarehouseOptions } from '../shared/useWarehouseOptions';
 import { CancelOrderScreen } from './CancelOrderScreen';
 import { DeliveryPreparationScreen } from './DeliveryPreparationScreen';
 import { DispatchScreen } from './DispatchScreen';
@@ -430,10 +431,21 @@ export function OrdersFlow({
   initialParams = null,
   onBack,
   onTabChange,
-  warehouseOptions,
+  warehouseOptions: warehouseOptionsProp,
   onViewIssue,
   renderExternalScreen,
 }: OrdersFlowProps) {
+  // A host that passes no list (the Super Admin and Tohfa Admin shells) gets the real one from
+  // GET /warehouses, so the Assign-to-warehouse picker and the Main selector are never empty.
+  const liveWarehouses = useWarehouseOptions({ enabled: warehouseOptionsProp === undefined && can('warehouse.all.view') });
+  const warehouseOptions: readonly WarehouseScope[] | undefined = useMemo(
+    () =>
+      warehouseOptionsProp ??
+      (liveWarehouses.options.length > 0
+        ? liveWarehouses.options.map((w) => ({ warehouseId: w.warehouseId, warehouseName: w.warehouseName }))
+        : undefined),
+    [warehouseOptionsProp, liveWarehouses.options],
+  );
   const [stack, setStack] = useState<StackEntry[]>([{ screen: initialScreen, params: initialParams }]);
   // Main only: the warehouse picked in the selector (undefined = all). A Sub
   // scope ignores it; ordersWarehouseFilter always sends its own warehouse.

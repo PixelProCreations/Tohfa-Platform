@@ -16,6 +16,7 @@ import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { config } from '../../config.js';
 import { productImageUrl } from '../catalog/catalog.image.js';
+import { signCropImage } from '../crops/cropImage.js';
 import { walletInsufficientError } from '../wallet/wallet.insufficient.js';
 import { AppError } from '../../http/problem.js';
 import { requireIdempotencyKey } from '../../http/idempotency.js';
@@ -101,14 +102,16 @@ function reorderReason(err: unknown): ReorderUnavailableReason | null {
   return null;
 }
 
-function thumbnail(productName: string, iconKey: string | null, cropId: string) {
-  return { productName, imageUrl: productImageUrl(iconKey, cropId) };
+/** BR-263: the signed crop image leads; the icon placeholder is the last resort. */
+async function thumbnail(productName: string, iconKey: string | null, cropId: string, imageKey?: string | null) {
+  return { productName, imageUrl: (await signCropImage(imageKey)) ?? productImageUrl(iconKey, cropId) };
 }
 
-function mapOrderResponse(
+async function mapOrderResponse(
   order: OrderRecord,
   items: OrderItemRecord[],
-): OrderResponse {
+): Promise<OrderResponse> {
+  const thumbnails = await Promise.all(items.slice(0, 3).map((it) => thumbnail(it.name, it.iconKey ?? null, it.productId, it.imageKey)));
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -117,7 +120,7 @@ function mapOrderResponse(
     fulfillmentType: order.fulfillmentType,
     warehouseId: order.warehouseId,
     itemCount: items.length,
-    thumbnails: items.slice(0, 3).map((it) => thumbnail(it.name, it.iconKey ?? null, it.productId)),
+    thumbnails,
     totalAmount: order.totalAmount as Money,
     paymentStatus: order.paymentStatus,
     deliveryDate: order.deliveryDate,
@@ -291,7 +294,7 @@ export function createOrdersService(opts: {
       // Replay check before the cart lookup: a replay returns the original order and writes nothing.
       const existing = await repo.findOrderByCartOrIdempotencyKey(db, actor.customerId, key);
       if (existing) {
-        return mapOrderResponse(existing.order, existing.items);
+        return await mapOrderResponse(existing.order, existing.items);
       }
 
       const cart = await repo.findCartForCheckout(db, actor.customerId);
@@ -438,7 +441,7 @@ export function createOrdersService(opts: {
           },
         });
 
-        return mapOrderResponse(order, items);
+        return await mapOrderResponse(order, items);
       });
 
       await events.publish('order.confirmed', placed.id);
@@ -594,7 +597,7 @@ export function createOrdersService(opts: {
         });
       }
 
-      return mapOrderResponse(res.order, res.items);
+      return await mapOrderResponse(res.order, res.items);
     },
 
     async listOrders(actor, _scope, query) {
@@ -611,7 +614,7 @@ export function createOrdersService(opts: {
         query,
       );
 
-      const items: OrderSummaryResponse[] = orders.map((o) => ({
+      const items: OrderSummaryResponse[] = await Promise.all(orders.map(async (o) => ({
         id: o.id,
         orderNumber: o.orderNumber,
         status: o.status,
@@ -619,12 +622,12 @@ export function createOrdersService(opts: {
         fulfillmentType: o.fulfillmentType,
         warehouseId: o.warehouseId,
         itemCount: o.itemCount,
-        thumbnails: (o.thumbs ?? []).map((t) => thumbnail(t.productName, t.iconKey, t.cropId)),
+        thumbnails: await Promise.all((o.thumbs ?? []).map((t) => thumbnail(t.productName, t.iconKey, t.cropId, t.imageKey))),
         totalAmount: o.totalAmount as Money,
         paymentStatus: o.paymentStatus,
         deliveryDate: o.deliveryDate,
         placedAt: o.placedAt.toISOString(),
-      }));
+      })));
 
       return {
         items,

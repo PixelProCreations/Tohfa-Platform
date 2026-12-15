@@ -49,6 +49,8 @@ export interface CartCheckoutRecord {
 export interface OrderThumbRecord {
   productName: string;
   iconKey: string | null;
+  /** BR-263: crop_master.image_key; the service signs it, the key never leaves the API. */
+  imageKey?: string | null;
   cropId: string;
 }
 
@@ -86,6 +88,7 @@ export interface OrderItemRecord {
   id: string;
   /** Catalog icon key, for thumbnails only (never serialised raw). */
   iconKey?: string | null;
+  imageKey?: string | null;
   orderId: string;
   productId: string;
   name: string;
@@ -345,7 +348,7 @@ export const ordersRepo: OrdersRepo = {
 
     const itemsRes = await db.query<OrderItemRecord>(
       `SELECT oi.id, oi.order_id AS "orderId", oi.crop_id AS "productId",
-              cm.name, cm.icon_key AS "iconKey", oi.grade, oi.qty_kg::text AS "qtyKg",
+              cm.name, cm.icon_key AS "iconKey", cm.image_key AS "imageKey", oi.grade, oi.qty_kg::text AS "qtyKg",
               oi.unit_price::text AS "unitPrice", oi.line_total::text AS "lineTotal"
          FROM order_items oi
          JOIN crop_master cm ON cm.id = oi.crop_id
@@ -399,7 +402,7 @@ export const ordersRepo: OrdersRepo = {
 
     const itemsRes = await db.query<OrderItemRecord>(
       `SELECT oi.id, oi.order_id AS "orderId", oi.crop_id AS "productId",
-              cm.name, oi.grade, oi.qty_kg::text AS "qtyKg",
+              cm.name, cm.icon_key AS "iconKey", cm.image_key AS "imageKey", oi.grade, oi.qty_kg::text AS "qtyKg",
               oi.unit_price::text AS "unitPrice", oi.line_total::text AS "lineTotal"
          FROM order_items oi
          JOIN crop_master cm ON cm.id = oi.crop_id
@@ -442,7 +445,7 @@ export const ordersRepo: OrdersRepo = {
               o.payment_status AS "paymentStatus", o.status, o.delivery_otp_hash AS "deliveryOtpHash",
               (SELECT COUNT(*)::int FROM order_items WHERE order_id = o.id) AS "itemCount",
               (SELECT COALESCE(json_agg(t), '[]'::json) FROM (
-                 SELECT cm.name AS "productName", cm.icon_key AS "iconKey", oi.crop_id AS "cropId"
+                 SELECT cm.name AS "productName", cm.icon_key AS "iconKey", cm.image_key AS "imageKey", oi.crop_id AS "cropId"
                    FROM order_items oi JOIN crop_master cm ON cm.id = oi.crop_id
                   WHERE oi.order_id = o.id
                   ORDER BY oi.line_total DESC, oi.id

@@ -1852,6 +1852,7 @@
   "orders.pickup.field.handoverWarehouse": "Warehouse",
   "orders.pickup.check.customerIdentified": "Customer identified",
   "orders.pickup.check.orderPacked": "Order packed",
+  "orders.pickup.identifyRequired": "Tick \"Customer identified\" to continue.",
   "orders.pickup.verifyHint": "Ask the customer to confirm the Order ID and their name before continuing to OTP.",
   "orders.pickup.continue": "Continue to OTP",
   "orders.pickup.otpTitle": "Verify Pickup",
