@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, type OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TohfaActionCardComponent } from '../../shared/tohfa-action-card.component';
@@ -3337,11 +3337,35 @@ function createSeedStaff(): StaffMember[] {
               <span class="material-symbols-outlined" aria-hidden="true">groups</span>
             </span>
             <div>
-              <h1 class="wf-title">Staff list</h1>
-              <p class="wf-subtitle">Manage all admin, warehouse, and driver staff accounts, roles, and attendance.</p>
+              <h1 class="wf-title">{{ listRoleFilter() === 'Admin' ? 'Admin Staff' : 'Staff list' }}</h1>
+              <p class="wf-subtitle">
+                {{
+                  listRoleFilter() === 'Admin'
+                    ? 'Showing all admin staff accounts and roles across TOHFA.'
+                    : 'Manage all admin, warehouse, and driver staff accounts, roles, and attendance.'
+                }}
+              </p>
             </div>
           </div>
           <div class="wf-header-actions">
+            <button
+              type="button"
+              class="btn-outline"
+              *ngIf="fromDashboard()"
+              (click)="backToDashboard()"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+              Back to Dashboard
+            </button>
+            <button
+              type="button"
+              class="btn-outline"
+              *ngIf="listRoleFilter() === 'Admin'"
+              (click)="navigateView('staff_list')"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">filter_list_off</span>
+              Show All Staff
+            </button>
             <button type="button" class="btn-primary" (click)="openCreateWizard()">
               <span class="material-symbols-outlined" aria-hidden="true">person_add</span>
               Create Account
@@ -3588,6 +3612,12 @@ function createSeedStaff(): StaffMember[] {
               <h1 class="wf-title">Create Staff Account</h1>
               <p class="wf-subtitle">Add a new staff member and set up their account, role, and access.</p>
             </div>
+          </div>
+          <div class="wf-header-actions" *ngIf="fromDashboard()">
+            <button type="button" class="btn-outline" (click)="backToDashboard()">
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+              Back to Dashboard
+            </button>
           </div>
         </div>
 
@@ -6212,6 +6242,7 @@ export class WorkforceStaffComponent implements OnInit {
   readonly historyPage = signal(1);
 
   // Overlay & detail UI state
+  readonly fromDashboard = signal(false);
   readonly openMenuStaffId = signal<string | null>(null);
   readonly selectedStaff = signal<StaffMember | null>(null);
   readonly createdStaffSummary = signal<{ staff: StaffMember; displayRole: string } | null>(null);
@@ -6438,12 +6469,23 @@ export class WorkforceStaffComponent implements OnInit {
       const view = params.get('view') as WorkforceView | null;
       const stepParam = Number(params.get('step'));
       const idParam = params.get('id');
+      const roleParam = params.get('role');
+      this.fromDashboard.set(params.get('from') === 'dashboard');
 
       if (idParam) {
         const match = this.staffList().find((s) => s.id === idParam);
         if (match) {
           this.selectedStaff.set(match);
         }
+      }
+
+      if (roleParam) {
+        this.listRoleFilter.set(roleParam);
+        this.listStatusFilter.set('all');
+        this.listAttendanceFilter.set('all');
+        this.currentPage.set(1);
+      } else if (view === 'staff_list') {
+        this.listRoleFilter.set('all');
       }
 
       if (
@@ -6466,7 +6508,11 @@ export class WorkforceStaffComponent implements OnInit {
     });
   }
 
-  navigateView(view: WorkforceView, step?: number, staffId?: string): void {
+  backToDashboard(): void {
+    void this.router.navigate(['/dashboard']);
+  }
+
+  navigateView(view: WorkforceView, step?: number, staffId?: string, roleFilter?: string): void {
     this.openMenuStaffId.set(null);
     const queryParams: Record<string, string | number> = {};
     if (view !== 'dashboard') {
@@ -6477,6 +6523,9 @@ export class WorkforceStaffComponent implements OnInit {
     }
     if (staffId) {
       queryParams['id'] = staffId;
+    }
+    if (roleFilter && roleFilter !== 'all') {
+      queryParams['role'] = roleFilter;
     }
     void this.router.navigate(['/workforce'], { queryParams });
   }
@@ -6493,7 +6542,7 @@ export class WorkforceStaffComponent implements OnInit {
     this.listStatusFilter.set('all');
     this.listAttendanceFilter.set('all');
     this.currentPage.set(1);
-    this.navigateView('staff_list');
+    this.navigateView('staff_list', undefined, undefined, roleFilter);
   }
 
   openStaffWithStatus(statusFilter: string): void {

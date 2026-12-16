@@ -688,7 +688,12 @@ export class FarmerListingsTabComponent {
   readonly dateOpen = signal(false);
   readonly page = signal(1);
 
-  private readonly source = computed<readonly StaticListing[]>(() => STATIC_FARMER_LISTINGS[this.id()] ?? []);
+  private readonly staticKey = computed(() => {
+    const id = this.id();
+    return id.toUpperCase().startsWith('FMR-') ? 'farmer-001' : id;
+  });
+
+  private readonly source = computed<readonly StaticListing[]>(() => STATIC_FARMER_LISTINGS[this.staticKey()] ?? []);
 
   /** All rows for the farmer, newest first. Tiles and "recent" ignore the filters. */
   readonly rows = computed<ListingRow[]>(() =>
@@ -748,7 +753,7 @@ export class FarmerListingsTabComponent {
 
   /** Timeline, newest first, with the wording and dot style for each event kind. */
   readonly timeline = computed(() =>
-    (STATIC_FARMER_LISTING_ACTIVITY[this.id()] ?? []).map((e) => {
+    (STATIC_FARMER_LISTING_ACTIVITY[this.staticKey()] ?? []).map((e) => {
       const at = new Date(e.at);
       const subject = S.activityListing(e.listingNumber, e.cropName, trimQty(e.quantityKg) + S.UNIT_KG);
       const text: Record<StaticActivityKind, [string, string]> = {

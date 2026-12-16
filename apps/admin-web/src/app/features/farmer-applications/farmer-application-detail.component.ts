@@ -180,15 +180,22 @@ function capitalise(text: string): string {
       .back {
         display: inline-flex;
         align-items: center;
-        gap: var(--space-4);
-        margin-bottom: var(--space-8);
+        gap: var(--space-6);
+        min-height: 34px;
+        margin-bottom: var(--space-12);
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
         font-size: var(--fs-dense);
-        font-weight: var(--fw-semi);
-        color: var(--tohfa-slate);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
         text-decoration: none;
       }
       .back:hover {
-        color: var(--tohfa-ink);
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
       }
       .page-title {
         margin: 0;
@@ -829,14 +836,85 @@ function capitalise(text: string): string {
       .modal-actions .tohfa-btn {
         min-height: var(--tohfa-min-touch-target);
       }
+      .preview-modal {
+        width: 100%;
+        max-width: 560px;
+        padding: var(--space-24);
+        border-radius: var(--r-dialog);
+        background: var(--tohfa-surface);
+        box-shadow: var(--shadow-dialog);
+      }
+      .pm-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-12);
+        margin-bottom: var(--space-16);
+      }
+      .pm-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: var(--space-10);
+      }
+      .pm-title {
+        margin: 0;
+        font-size: var(--fs-title-dialog);
+        font-weight: var(--fw-xbold);
+      }
+      .pm-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-sm);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .pm-card {
+        padding: var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-page);
+      }
+      .pm-kv {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-12);
+        margin: 0;
+      }
+      .pm-kv dt {
+        font-size: var(--fs-label);
+        color: var(--tohfa-muted);
+        margin-bottom: 2px;
+      }
+      .pm-kv dd {
+        margin: 0;
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+      }
+      .pm-sketch {
+        margin-top: var(--space-14);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-sm);
+        overflow: hidden;
+        background: #eaf4e2;
+      }
+      .pm-sketch svg {
+        width: 100%;
+        height: 180px;
+        display: block;
+      }
     `,
   ],
   template: `
-    <a class="back" routerLink="/farmer-applications">
-      <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>{{ S.BACK }}
+    <a class="back" [routerLink]="backRoute()">
+      <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>{{ backLabel() }}
     </a>
     <h1 class="page-title">{{ S.TITLE }}</h1>
-    <p class="page-sub">{{ S.SUBTITLE }}</p>
 
     <!-- Polite live region for outcomes; errors use role=alert below. -->
     <p class="sr-only" aria-live="polite">{{ statusMsg() }}</p>
@@ -963,7 +1041,7 @@ function capitalise(text: string): string {
                         type="button"
                         class="tohfa-btn tohfa-btn-secondary btn-xs"
                         [attr.aria-label]="S.PREVIEW + ' ' + row.title"
-                        (click)="filePlaceholder(row.title)"
+                        (click)="openDocPreview(row)"
                       >{{ S.PREVIEW }}</button>
                       <button
                         *ngIf="row.doc.status === 'PENDING'"
@@ -1094,15 +1172,15 @@ function capitalise(text: string): string {
                   {{ row.pill.label }}
                 </span>
                 <span class="actions" *ngIf="row.kind !== 'BANK' && row.doc.status !== 'MISSING'">
-                  <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.PREVIEW + ' ' + row.title" (click)="filePlaceholder(row.title)">
+                  <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.PREVIEW + ' ' + row.title" (click)="openDocPreview(row)">
                     <span class="material-symbols-outlined" aria-hidden="true">visibility</span>{{ S.PREVIEW }}
                   </button>
-                  <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.DOWNLOAD + ' ' + row.title" (click)="filePlaceholder(row.title)">
+                  <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.DOWNLOAD + ' ' + row.title" (click)="downloadDoc(row.title, row.details)">
                     <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ S.DOWNLOAD }}
                   </button>
                 </span>
                 <span class="actions" *ngIf="row.kind === 'BANK' && row.doc.status === 'VERIFIED'">
-                  <button type="button" class="tohfa-btn tohfa-btn-secondary btn-xs" (click)="filePlaceholder(row.title)">
+                  <button type="button" class="tohfa-btn tohfa-btn-secondary btn-xs" (click)="openDocPreview(row)">
                     <span class="material-symbols-outlined" aria-hidden="true">open_in_new</span>{{ S.VIEW_ACCOUNT }}
                   </button>
                 </span>
@@ -1204,6 +1282,13 @@ function capitalise(text: string): string {
         <button *ngIf="a.status === 'APPROVED'" type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="showSchedule.set(true)">
           <span class="material-symbols-outlined" aria-hidden="true">event_available</span>{{ S.SCHEDULE_AUDIT }}
         </button>
+        <a
+          *ngIf="a.status === 'AUDIT_SCHEDULED' || a.status === 'AUDIT_IN_PROGRESS' || a.status === 'AUDIT_COMPLETED'"
+          class="tohfa-btn tohfa-btn-outline-amber"
+          routerLink="/audits/schedule"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">event_available</span>View Audit Schedule
+        </a>
       </div>
 
       <!-- ================= Shared fragments ================= -->
@@ -1231,10 +1316,10 @@ function capitalise(text: string): string {
             </span>
             <span class="tohfa-badge" *ngIf="compact || a.fmb.status !== 'VERIFIED'" [ngClass]="'tohfa-badge-' + fmbPill().tone">{{ fmbPill().label }}</span>
             <span class="actions" *ngIf="a.fmb.fileName">
-              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.VIEW + ' ' + S.F_FMB_SKETCH" (click)="filePlaceholder(S.F_FMB_SKETCH)">
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.VIEW + ' ' + S.F_FMB_SKETCH" (click)="openFmbPreview(a)">
                 <span class="material-symbols-outlined" aria-hidden="true">visibility</span>{{ S.VIEW }}
               </button>
-              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.DOWNLOAD + ' ' + S.F_FMB_SKETCH" (click)="filePlaceholder(S.F_FMB_SKETCH)">
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-xs" [attr.aria-label]="S.DOWNLOAD + ' ' + S.F_FMB_SKETCH" (click)="downloadDoc(S.F_FMB_SKETCH, a.fmb.fileName)">
                 <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ S.DOWNLOAD }}
               </button>
               <button
@@ -1350,6 +1435,66 @@ function capitalise(text: string): string {
         (scheduled)="onAuditScheduled($event)"
         (drafted)="onAuditDrafted($event)"
       ></tohfa-farmer-application-schedule-audit-dialog>
+
+      <!-- ================= Document / FMB preview dialog ================= -->
+      <div class="backdrop" *ngIf="previewTarget() as p" (click)="previewTarget.set(null)">
+        <div
+          class="preview-modal"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pm-title"
+          tohfaDialogFocus
+          (dialogClose)="previewTarget.set(null)"
+          (click)="$event.stopPropagation()"
+        >
+          <header class="pm-head">
+            <div class="pm-title-wrap">
+              <span class="tile" aria-hidden="true"><span class="material-symbols-outlined">{{ p.icon }}</span></span>
+              <div>
+                <h2 class="pm-title" id="pm-title">{{ p.title }}</h2>
+              </div>
+              <span class="tohfa-badge" [ngClass]="'tohfa-badge-' + p.pill.tone">{{ p.pill.label }}</span>
+            </div>
+            <button type="button" class="pm-close" [attr.aria-label]="S.CLOSE" (click)="previewTarget.set(null)">
+              <span class="material-symbols-outlined" aria-hidden="true">close</span>
+            </button>
+          </header>
+
+          <div class="pm-card">
+            <dl class="pm-kv">
+              <div><dt>Applicant</dt><dd>{{ a.fullName }} ({{ a.applicationCode }})</dd></div>
+              <div><dt>{{ S.COL_SUBMITTED_ON }}</dt><dd>{{ p.submitted }}</dd></div>
+              <div><dt>{{ S.COL_DETAILS }}</dt><dd>{{ p.details }}</dd></div>
+              <div *ngIf="p.extraLabel"><dt>{{ p.extraLabel }}</dt><dd>{{ p.extraValue }}</dd></div>
+            </dl>
+            <div class="pm-sketch" *ngIf="p.kind === 'FMB'">
+              <svg viewBox="0 0 400 180" aria-hidden="true">
+                <rect width="400" height="180" fill="#eef5e8" />
+                <path d="M0 90 H400 M120 0 V180 M280 0 V180" stroke="#c8d8be" stroke-width="1" stroke-dasharray="4 4" />
+                <polygon points="95,38 295,28 320,132 78,144" fill="#a8d5a2" fill-opacity="0.55" stroke="#2d7a36" stroke-width="3" />
+                <text x="198" y="90" text-anchor="middle" fill="#1e4620" font-size="14" font-weight="700">
+                  {{ a.landArea }} · {{ a.areaType }}
+                </text>
+              </svg>
+            </div>
+          </div>
+
+          <div class="modal-actions">
+            <button
+              *ngIf="p.status === 'PENDING' && undecided()"
+              type="button"
+              class="tohfa-btn tohfa-btn-outline-amber"
+              (click)="verifyFromPreview(p)"
+            >
+              {{ S.MARK_VERIFIED }}
+            </button>
+            <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="downloadDoc(p.title, p.details)">
+              <span class="material-symbols-outlined" aria-hidden="true">download</span>{{ S.DOWNLOAD }}
+            </button>
+            <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="previewTarget.set(null)">{{ S.CLOSE }}</button>
+          </div>
+        </div>
+      </div>
     </ng-container>
   `,
 })
@@ -1371,10 +1516,27 @@ export class FarmerApplicationDetailComponent implements OnInit {
   readonly app = signal<MockApplicationReview | null>(null);
   readonly statusMsg = signal('');
   readonly errorMsg = signal('');
+  readonly backRoute = computed(() =>
+    this.route.snapshot.queryParamMap.get('from') === 'approvals' ? '/approvals' : '/farmer-applications',
+  );
+  readonly backLabel = computed(() =>
+    this.route.snapshot.queryParamMap.get('from') === 'approvals' ? 'Back to Approvals Inbox' : S.BACK,
+  );
 
   readonly showApprove = signal(false);
   readonly showReject = signal(false);
   readonly showSchedule = signal(false);
+  readonly previewTarget = signal<{
+    kind: MockDocKind | 'FMB';
+    title: string;
+    icon: string;
+    details: string;
+    submitted: string;
+    status: MockReviewState;
+    pill: Pill;
+    extraLabel?: string;
+    extraValue?: string;
+  } | null>(null);
 
   readonly riItems = signal<MockInfoItem[]>([]);
   readonly riTouched = signal(false);
@@ -1525,7 +1687,63 @@ export class FarmerApplicationDetailComponent implements OnInit {
     );
   }
 
-  /** Preview / Download / View Account: there are no files in this UI-only build. */
+  openDocPreview(row: DocRowVm): void {
+    const a = this.app();
+    this.previewTarget.set({
+      kind: row.kind,
+      title: row.title,
+      icon: row.icon,
+      details:
+        row.kind === 'BANK' && a
+          ? `Account Holder: ${a.fullName} · ${row.details}`
+          : row.details,
+      submitted: row.submitted,
+      status: row.doc.status,
+      pill: row.pill,
+      ...(row.kind === 'BANK' && row.doc.ifsc
+        ? { extraLabel: 'Bank Branch & IFSC', extraValue: `State Bank of India · ${row.doc.ifsc}` }
+        : {}),
+    });
+  }
+
+  openFmbPreview(a: MockApplicationReview): void {
+    this.previewTarget.set({
+      kind: 'FMB',
+      title: S.F_FMB_SKETCH,
+      icon: 'map',
+      details: a.fmb.fileName ? S.FMB_FILE(a.fmb.fileName, a.fmb.fileSize ?? S.DASH) : S.FMB_NOT_UPLOADED,
+      submitted: this.submittedOn(),
+      status: a.fmb.status,
+      pill: this.fmbPill(),
+      extraLabel: S.F_FARM_LOCATION,
+      extraValue: `${a.farmLocation} (${a.landArea})`,
+    });
+  }
+
+  verifyFromPreview(p: { kind: MockDocKind | 'FMB' }): void {
+    if (p.kind === 'FMB') this.verifyFmb();
+    else this.verifyDocument(p.kind);
+    this.previewTarget.set(null);
+  }
+
+  downloadDoc(title: string, details: string): void {
+    const a = this.app();
+    const content = [
+      `Application: ${a?.applicationCode ?? ''} (${a?.fullName ?? ''})`,
+      `Document: ${title}`,
+      `Details: ${details}`,
+    ].join('\n');
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `${a?.applicationCode ?? 'application'}-${title.toLowerCase().replace(/\s+/g, '-')}.txt`;
+    link.click();
+    URL.revokeObjectURL(url);
+    this.announce(`Downloaded ${title}`);
+  }
+
+  /** Preview / Download / View Account fallback. */
   filePlaceholder(what: string): void {
     this.announce(S.FILE_PLACEHOLDER(what));
   }

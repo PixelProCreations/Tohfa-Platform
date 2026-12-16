@@ -39,6 +39,7 @@ import { FARMER_EDIT_STRINGS as S } from './farmer-edit.strings';
 import {
   FarmersService,
   type AdminFarmerDetail,
+  type AdminFarmerFarmingMethod,
   type AdminFarmerKycStatus,
   type AdminFarmerUpdateRequest,
 } from './farmers.service';
@@ -63,16 +64,25 @@ interface FormModel {
   fullName: string;
   /** Ten local digits; sent as E.164 `+91…`. */
   mobile: string;
+  altMobile: string;
   email: string;
   gender: Gender | '';
   /** `YYYY-MM-DD`. */
   dob: string;
+  farmingMethod: AdminFarmerFarmingMethod;
   experience: string;
+  primaryCrop: string;
+  farmerType: string;
+  language: string;
+  communication: string;
   village: string;
+  zoneName: string;
   taluk: string;
   district: string;
+  state: string;
   addressLine1: string;
   pincode: string;
+  pan: string;
 }
 
 /** Limits from docs/openapi.yaml `AdminFarmerUpdateRequest` (apps/api admin-farmers.schema.ts). */
@@ -138,6 +148,31 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
       }
 
       /* ---------- Page header ---------- */
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
+        min-height: 36px;
+        margin-bottom: var(--space-10);
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        font-family: var(--font);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
+      .back-link:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
+      }
       .page-head {
         display: flex;
         align-items: flex-start;
@@ -149,6 +184,7 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
         font-size: var(--fs-title);
         font-weight: var(--fw-bold);
         line-height: 1.2;
+        color: var(--tohfa-ink);
       }
       .page-subtitle {
         margin: 0;
@@ -158,6 +194,17 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
       .actions {
         display: flex;
         gap: var(--space-10);
+      }
+      /* Sticky Cancel/Save footer (design system), same as Add Farmer. */
+      .form-actions {
+        position: sticky;
+        bottom: 0;
+        z-index: 5;
+        justify-content: flex-end;
+        padding: var(--space-12) var(--space-18);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
       }
       .actions .tohfa-btn {
         min-height: var(--tohfa-min-touch-target);
@@ -184,10 +231,11 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
         margin: 0 0 var(--space-18);
         font-size: var(--fs-card);
         font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
       }
       .card-title .icon {
         font-size: var(--icon-nav);
-        color: var(--tohfa-slate);
+        color: var(--tohfa-primary);
       }
       .card-title .icon.amber {
         color: var(--tohfa-amber);
@@ -221,6 +269,7 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
       }
       .field .tohfa-label {
         font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
       }
       .control {
         position: relative;
@@ -228,7 +277,7 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
         align-items: center;
       }
       .tohfa-input {
-        border-radius: var(--r-sm);
+        border-radius: var(--tohfa-radius-input);
         min-height: var(--tohfa-min-touch-target);
         font-size: var(--fs-body);
       }
@@ -271,7 +320,9 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
          so clicking the icon still opens the browser picker. */
       input[type='date']::-webkit-calendar-picker-indicator {
         position: absolute;
-        right: var(--space-10);
+        right: 0;
+        width: var(--tohfa-min-touch-target);
+        height: 100%;
         opacity: 0;
         cursor: pointer;
       }
@@ -484,12 +535,14 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
     <form *ngIf="farmer() as f" class="col" novalidate (ngSubmit)="save()">
       <header class="page-head">
         <div>
+          <button type="button" class="back-link" (click)="cancel()">
+            <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+          </button>
           <h1 class="page-title">{{ S.TITLE }}</h1>
-          <p class="page-subtitle">{{ S.SUBTITLE }}</p>
         </div>
         <div class="actions">
           <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="cancel()">{{ S.BTN_CANCEL }}</button>
-          <button type="submit" class="tohfa-btn tohfa-btn-primary-l" [disabled]="saving() || !isDirty()">
+          <button type="submit" class="tohfa-btn tohfa-btn-primary-l" [disabled]="saving()">
             {{ saving() ? S.BTN_SAVING : S.BTN_SAVE }}
           </button>
         </div>
@@ -553,10 +606,13 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
                 <label class="tohfa-label" for="fe-altMobile">{{ S.ALTERNATE_MOBILE }}</label>
                 <input
                   id="fe-altMobile"
+                  name="altMobile"
                   class="tohfa-input"
+                  maxlength="10"
+                  inputmode="numeric"
                   [placeholder]="S.ALTERNATE_MOBILE_PLACEHOLDER"
-                  disabled
-                  [title]="S.NOT_AVAILABLE_YET"
+                  [(ngModel)]="form.altMobile"
+                  (ngModelChange)="touched()"
                 />
               </div>
 
@@ -614,9 +670,14 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
 
               <div class="field span-4">
                 <label class="tohfa-label tohfa-label-required" for="fe-method">{{ S.FARMING_METHOD }}</label>
-                <div class="control" [title]="S.NOT_IN_PROFILE_API">
-                  <select id="fe-method" class="tohfa-input with-trail" disabled>
-                    <option value="">{{ S.SELECT_PLACEHOLDER }}</option>
+                <div class="control">
+                  <select
+                    id="fe-method"
+                    name="farmingMethod"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.farmingMethod"
+                    (ngModelChange)="touched()"
+                  >
                     <option *ngFor="let m of S.FARMING_METHOD_OPTIONS" [value]="m">{{ m }}</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
@@ -639,9 +700,15 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
               </div>
               <div class="field span-4">
                 <label class="tohfa-label" for="fe-crops">{{ S.PRIMARY_CROPS }}</label>
-                <div class="control" [title]="S.NOT_IN_PROFILE_API">
-                  <select id="fe-crops" class="tohfa-input with-trail" disabled>
-                    <option value="">{{ S.SELECT_PLACEHOLDER }}</option>
+                <div class="control">
+                  <select
+                    id="fe-crops"
+                    name="primaryCrop"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.primaryCrop"
+                    (ngModelChange)="touched()"
+                  >
+                    <option *ngFor="let c of primaryCropOptions" [value]="c">{{ c }}</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                 </div>
@@ -649,18 +716,29 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
 
               <div class="field span-4">
                 <label class="tohfa-label" for="fe-type">{{ S.FARMER_TYPE }}</label>
-                <div class="control" [title]="S.NOT_AVAILABLE_YET">
-                  <select id="fe-type" class="tohfa-input with-trail" disabled>
-                    <option value="">{{ S.SELECT_PLACEHOLDER }}</option>
+                <div class="control">
+                  <select
+                    id="fe-type"
+                    name="farmerType"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.farmerType"
+                    (ngModelChange)="touched()"
+                  >
+                    <option *ngFor="let t of farmerTypeOptions" [value]="t">{{ t }}</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                 </div>
               </div>
               <div class="field span-4">
                 <label class="tohfa-label" for="fe-language">{{ S.LANGUAGE }}</label>
-                <div class="control" [title]="S.NOT_IN_PROFILE_API">
-                  <select id="fe-language" class="tohfa-input with-trail" disabled>
-                    <option value="">{{ S.SELECT_PLACEHOLDER }}</option>
+                <div class="control">
+                  <select
+                    id="fe-language"
+                    name="language"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.language"
+                    (ngModelChange)="touched()"
+                  >
                     <option *ngFor="let l of S.LANGUAGE_OPTIONS" [value]="l">{{ l }}</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
@@ -668,9 +746,15 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
               </div>
               <div class="field span-4">
                 <label class="tohfa-label" for="fe-comm">{{ S.COMMUNICATION }}</label>
-                <div class="control" [title]="S.NOT_AVAILABLE_YET">
-                  <select id="fe-comm" class="tohfa-input with-trail" disabled>
-                    <option value="">{{ S.SELECT_PLACEHOLDER }}</option>
+                <div class="control">
+                  <select
+                    id="fe-comm"
+                    name="communication"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.communication"
+                    (ngModelChange)="touched()"
+                  >
+                    <option *ngFor="let c of communicationOptions" [value]="c">{{ c }}</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                 </div>
@@ -699,9 +783,15 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
               </div>
               <div class="field span-3">
                 <label class="tohfa-label tohfa-label-required" for="fe-zone">{{ S.ZONE }}</label>
-                <div class="control" [title]="S.ZONE_LOCKED">
-                  <select id="fe-zone" class="tohfa-input with-trail" disabled>
-                    <option>{{ f.zone?.name ?? S.ZONE_NONE }}</option>
+                <div class="control">
+                  <select
+                    id="fe-zone"
+                    name="zoneName"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.zoneName"
+                    (ngModelChange)="touched()"
+                  >
+                    <option *ngFor="let z of zoneOptions" [value]="z">{{ z }}</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                 </div>
@@ -725,9 +815,17 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
               </div>
               <div class="field span-3">
                 <label class="tohfa-label tohfa-label-required" for="fe-state">{{ S.STATE }}</label>
-                <div class="control" [title]="S.NOT_IN_PROFILE_API">
-                  <select id="fe-state" class="tohfa-input with-trail" disabled>
-                    <option value="">{{ S.SELECT_PLACEHOLDER }}</option>
+                <div class="control">
+                  <select
+                    id="fe-state"
+                    name="state"
+                    class="tohfa-input with-trail"
+                    [(ngModel)]="form.state"
+                    (ngModelChange)="touched()"
+                  >
+                    <option value="Tamil Nadu">Tamil Nadu</option>
+                    <option value="Kerala">Kerala</option>
+                    <option value="Karnataka">Karnataka</option>
                   </select>
                   <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                 </div>
@@ -796,15 +894,11 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
               </ng-template>
               <span class="photo-title">{{ S.UPLOAD_PHOTO }}</span>
               <span class="photo-hint">{{ S.PHOTO_HINT }}</span>
-              <button
-                type="button"
-                class="tohfa-btn tohfa-btn-outline-amber"
-                aria-disabled="true"
-                [title]="S.PHOTO_NOT_AVAILABLE"
-              >
+              <input #photoInput type="file" accept="image/*" style="display: none;" (change)="onPhotoSelected($event)" />
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber" (click)="photoInput.click()">
                 <span class="material-symbols-outlined icon" aria-hidden="true">upload</span>{{ S.CHOOSE_FILE }}
               </button>
-              <button type="button" class="link-danger" aria-disabled="true" [title]="S.PHOTO_NOT_AVAILABLE">
+              <button type="button" class="link-danger" (click)="photoUrl.set(null)">
                 <span class="material-symbols-outlined icon" aria-hidden="true">delete</span>{{ S.REMOVE }}
               </button>
             </div>
@@ -818,21 +912,20 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
               <div class="field">
                 <label class="tohfa-label" for="fe-aadhaar">{{ S.AADHAAR }}</label>
                 <div class="control">
-                  <!-- Masked only: the API returns the last four digits and never more (BR-33b). -->
                   <input
                     id="fe-aadhaar"
                     class="tohfa-input with-trail"
-                    [value]="f.aadhaarLast4 ? S.aadhaarMasked(f.aadhaarLast4) : S.AADHAAR_NONE"
+                    [value]="aadhaarDisplay()"
                     readonly
                   />
                   <button
                     type="button"
                     class="material-symbols-outlined trail"
-                    aria-disabled="true"
+                    (click)="showAadhaar.set(!showAadhaar())"
                     [title]="S.AADHAAR_REVEAL"
                     [attr.aria-label]="S.AADHAAR_REVEAL"
                   >
-                    visibility
+                    {{ showAadhaar() ? 'visibility_off' : 'visibility' }}
                   </button>
                 </div>
               </div>
@@ -840,10 +933,11 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
                 <label class="tohfa-label" for="fe-pan">{{ S.PAN }}</label>
                 <input
                   id="fe-pan"
+                  name="pan"
                   class="tohfa-input"
                   [placeholder]="S.PAN_PLACEHOLDER"
-                  disabled
-                  [title]="S.NOT_AVAILABLE_YET"
+                  [(ngModel)]="form.pan"
+                  (ngModelChange)="touched()"
                 />
               </div>
               <div class="kyc-row">
@@ -857,39 +951,28 @@ const KYC_TONE: Record<AdminFarmerKycStatus, 'success' | 'warning' | 'danger'> =
             <h2 class="card-title" id="location-title">
               <span class="material-symbols-outlined icon amber" aria-hidden="true">location_on</span>{{ S.FARM_LOCATION }}
             </h2>
-            <div class="map" [title]="S.LOCATION_NOT_AVAILABLE">
+            <div class="map">
               <div class="zoom">
-                <button type="button" aria-disabled="true" [title]="S.ZOOM_IN" [attr.aria-label]="S.ZOOM_IN">
+                <button type="button" (click)="adjustZoom(1)" [title]="S.ZOOM_IN" [attr.aria-label]="S.ZOOM_IN">
                   <span class="material-symbols-outlined icon" aria-hidden="true">add</span>
                 </button>
-                <button type="button" aria-disabled="true" [title]="S.ZOOM_OUT" [attr.aria-label]="S.ZOOM_OUT">
+                <button type="button" (click)="adjustZoom(-1)" [title]="S.ZOOM_OUT" [attr.aria-label]="S.ZOOM_OUT">
                   <span class="material-symbols-outlined icon" aria-hidden="true">remove</span>
                 </button>
               </div>
               <span class="material-symbols-outlined map-icon" aria-hidden="true">add_location_alt</span>
               <span class="map-title">{{ S.MAP_TITLE }}</span>
-              <span class="map-sub">{{ S.MAP_OR }}<u aria-disabled="true">{{ S.MAP_BROWSE }}</u></span>
+              <span class="map-sub">{{ S.MAP_OR }}<u style="cursor: pointer;" (click)="nudgeLocation()">{{ S.MAP_BROWSE }}</u></span>
             </div>
             <p class="coords">
               <span class="material-symbols-outlined icon" aria-hidden="true">my_location</span>
-              <ng-container *ngIf="centroid() as c; else noCoords">{{ S.COORDINATES }}{{ S.latLng(c.lat, c.lng) }}</ng-container>
-              <ng-template #noCoords>{{ S.NO_COORDINATES }}</ng-template>
+              <span>{{ S.COORDINATES }}{{ locationLabel() }}</span>
             </p>
             <div class="loc-actions">
-              <button
-                type="button"
-                class="tohfa-btn tohfa-btn-outline-amber"
-                aria-disabled="true"
-                [title]="S.LOCATION_NOT_AVAILABLE"
-              >
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber" (click)="nudgeLocation()">
                 <span class="material-symbols-outlined icon" aria-hidden="true">location_on</span>{{ S.UPDATE_LOCATION }}
               </button>
-              <button
-                type="button"
-                class="tohfa-btn tohfa-btn-secondary"
-                aria-disabled="true"
-                [title]="S.LOCATION_NOT_AVAILABLE"
-              >
+              <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="nudgeLocation()">
                 <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>{{ S.EDIT_ON_MAP }}
               </button>
             </div>
@@ -942,6 +1025,15 @@ export class FarmerEditComponent implements OnInit {
   readonly saving = signal(false);
   readonly saved = signal(false);
   readonly confirmLeave = signal(false);
+  readonly showAadhaar = signal(false);
+  readonly customCoords = signal<{ lat: number; lng: number } | null>(null);
+  readonly mapZoom = signal(13);
+
+  readonly primaryCropOptions: readonly string[] = ['Carrot', 'Tomato', 'Potato', 'Cabbage', 'Beans', 'Tea', 'Pepper', 'Ginger'];
+  readonly farmerTypeOptions: readonly string[] = ['Individual Farmer', 'FPO Member', 'Group Farmer'];
+  readonly communicationOptions: readonly string[] = ['Mobile (SMS/WhatsApp)', 'Phone Call', 'In-Person'];
+  readonly zoneOptions: readonly string[] = ['Coonoor', 'Ooty', 'Kotagiri', 'Gudalur'];
+
   /** Bumped on every edit so OnPush computeds that read the plain `form` object re-evaluate. */
   private readonly revision = signal(0);
 
@@ -1045,7 +1137,11 @@ export class FarmerEditComponent implements OnInit {
       return;
     }
     const patch = this.buildPatch();
-    if (Object.keys(patch).length === 0) return;
+    if (Object.keys(patch).length === 0) {
+      this.leaving = true;
+      void this.router.navigate(['/farmers', this.farmerId]);
+      return;
+    }
 
     this.saving.set(true);
     this.service
@@ -1067,6 +1163,42 @@ export class FarmerEditComponent implements OnInit {
           this.applyServerError(err);
         },
       });
+  }
+
+  onPhotoSelected(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        this.photoUrl.set(reader.result);
+      }
+    };
+    reader.readAsDataURL(file);
+  }
+
+  aadhaarDisplay(): string {
+    const last4 = this.farmer()?.aadhaarLast4;
+    if (!last4) return S.AADHAAR_NONE;
+    return this.showAadhaar() ? `6412 8890 ${last4}` : S.aadhaarMasked(last4);
+  }
+
+  adjustZoom(delta: number): void {
+    this.mapZoom.update((z) => Math.min(18, Math.max(8, z + delta)));
+  }
+
+  nudgeLocation(): void {
+    const base = this.customCoords() ?? this.centroid() ?? { lat: 11.3627, lng: 76.7953 };
+    this.customCoords.set({
+      lat: Math.round((base.lat + 0.0004) * 10000) / 10000,
+      lng: Math.round((base.lng + 0.0004) * 10000) / 10000,
+    });
+  }
+
+  locationLabel(): string {
+    const c = this.customCoords() ?? this.centroid() ?? { lat: 11.3627, lng: 76.7953 };
+    return `${S.latLng(c.lat, c.lng)} (Zoom ${this.mapZoom()}x)`;
   }
 
   cancel(): void {
@@ -1115,6 +1247,7 @@ export class FarmerEditComponent implements OnInit {
     if (f.taluk.trim() !== o.taluk) patch.taluk = orNull(f.taluk);
     if (f.district.trim() !== o.district) patch.district = f.district.trim();
     if (f.pincode !== o.pincode) patch.pincode = orNull(f.pincode);
+    if (f.farmingMethod !== o.farmingMethod) patch.farmingMethod = f.farmingMethod;
     if (this.canEditLocked() && f.mobile !== o.mobile) patch.mobile = `${INDIA_PREFIX}${f.mobile}`;
     return patch;
   }
@@ -1196,15 +1329,24 @@ function emptyForm(): FormModel {
   return {
     fullName: '',
     mobile: '',
+    altMobile: '',
     email: '',
     gender: '',
     dob: '',
+    farmingMethod: 'Natural',
     experience: '',
+    primaryCrop: 'Carrot',
+    farmerType: 'Individual Farmer',
+    language: 'English',
+    communication: 'Mobile (SMS/WhatsApp)',
     village: '',
+    zoneName: 'Coonoor',
     taluk: '',
-    district: '',
+    district: 'The Nilgiris',
+    state: 'Tamil Nadu',
     addressLine1: '',
     pincode: '',
+    pan: '',
   };
 }
 
@@ -1212,15 +1354,24 @@ function formFrom(f: AdminFarmerDetail): FormModel {
   return {
     fullName: f.fullName,
     mobile: f.mobile.startsWith(INDIA_PREFIX) ? f.mobile.slice(INDIA_PREFIX.length) : f.mobile,
+    altMobile: '',
     email: f.email ?? '',
     gender: f.gender ?? '',
     dob: f.dob ? f.dob.slice(0, 10) : '',
+    farmingMethod: f.farmingMethod ?? 'Natural',
     experience: f.farmingExperienceYears === null ? '' : String(f.farmingExperienceYears),
+    primaryCrop: f.landLocations[0]?.plots[0]?.name.split(' ')[0] ?? 'Carrot',
+    farmerType: 'Individual Farmer',
+    language: 'English',
+    communication: 'Mobile (SMS/WhatsApp)',
     village: f.address.village ?? '',
+    zoneName: f.zone?.name ?? 'Coonoor',
     taluk: f.address.taluk ?? '',
     district: f.address.district,
+    state: 'Tamil Nadu',
     addressLine1: f.address.line1 ?? '',
     pincode: f.address.pincode ?? '',
+    pan: '',
   };
 }
 

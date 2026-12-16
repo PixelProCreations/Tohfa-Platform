@@ -168,6 +168,48 @@ export interface LocalAuditScheduled {
       .field {
         min-width: 0;
       }
+      .input-wrap {
+        position: relative;
+        display: flex;
+        align-items: center;
+      }
+      .tohfa-input {
+        width: 100%;
+        min-height: var(--tohfa-min-touch-target);
+        border-radius: var(--tohfa-radius-input);
+      }
+      .tohfa-input.with-lead {
+        padding-left: calc(var(--space-12) + var(--icon-input) + var(--space-8));
+      }
+      .tohfa-input.with-trail {
+        padding-right: var(--space-32);
+      }
+      select.tohfa-input {
+        appearance: none;
+        cursor: pointer;
+      }
+      .lead-icon {
+        position: absolute;
+        left: var(--space-12);
+        font-size: var(--icon-input);
+        color: var(--tohfa-muted);
+        pointer-events: none;
+      }
+      .trail-icon {
+        position: absolute;
+        right: var(--space-12);
+        font-size: var(--icon-input);
+        color: var(--tohfa-slate);
+        pointer-events: none;
+      }
+      input[type='date']::-webkit-calendar-picker-indicator {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        opacity: 0;
+        cursor: pointer;
+      }
       .tohfa-input.readonly {
         background: var(--tohfa-disabled-bg);
         color: var(--tohfa-slate);
@@ -243,46 +285,56 @@ export interface LocalAuditScheduled {
               <div class="row-3">
                 <div class="field">
                   <label class="tohfa-label tohfa-label-required" for="sa-date">{{ S.SA_DATE }}</label>
-                  <input
-                    id="sa-date"
-                    name="date"
-                    type="date"
-                    class="tohfa-input"
-                    data-autofocus
-                    [(ngModel)]="date"
-                    [attr.aria-invalid]="showErrors() && !date"
-                    [attr.aria-describedby]="showErrors() && !date ? 'sa-date-err' : null"
-                  />
+                  <div class="input-wrap">
+                    <span class="material-symbols-outlined lead-icon" aria-hidden="true">calendar_today</span>
+                    <input
+                      id="sa-date"
+                      name="date"
+                      type="date"
+                      class="tohfa-input with-lead"
+                      data-autofocus
+                      [(ngModel)]="date"
+                      [attr.aria-invalid]="showErrors() && !date"
+                      [attr.aria-describedby]="showErrors() && !date ? 'sa-date-err' : null"
+                    />
+                  </div>
                   <p class="error" id="sa-date-err" *ngIf="showErrors() && !date">{{ S.SA_ERR_DATE }}</p>
                 </div>
                 <div class="field">
                   <label class="tohfa-label tohfa-label-required" for="sa-start">{{ S.SA_START }}</label>
-                  <select
-                    id="sa-start"
-                    name="start"
-                    class="tohfa-input"
-                    [(ngModel)]="start"
-                    [attr.aria-invalid]="showErrors() && !start"
-                    [attr.aria-describedby]="showErrors() && !start ? 'sa-start-err' : null"
-                  >
-                    <option value="">{{ S.SA_START_PLACEHOLDER }}</option>
-                    <option *ngFor="let slot of slots" [value]="slot.value">{{ slot.label }}</option>
-                  </select>
+                  <div class="input-wrap">
+                    <span class="material-symbols-outlined lead-icon" aria-hidden="true">schedule</span>
+                    <select
+                      id="sa-start"
+                      name="start"
+                      class="tohfa-input with-lead with-trail"
+                      [(ngModel)]="start"
+                      [attr.aria-invalid]="showErrors() && !start"
+                      [attr.aria-describedby]="showErrors() && !start ? 'sa-start-err' : null"
+                    >
+                      <option value="">{{ S.SA_START_PLACEHOLDER }}</option>
+                      <option *ngFor="let slot of slots" [value]="slot.value">{{ slot.label }}</option>
+                    </select>
+                    <span class="material-symbols-outlined trail-icon" aria-hidden="true">expand_more</span>
+                  </div>
                   <p class="error" id="sa-start-err" *ngIf="showErrors() && !start">{{ S.SA_ERR_START }}</p>
                 </div>
                 <div class="field">
                   <label class="tohfa-label" for="sa-duration">{{ S.SA_DURATION }}</label>
-                  <input
-                    id="sa-duration"
-                    name="duration"
-                    type="number"
-                    class="tohfa-input"
-                    [min]="minDuration"
-                    step="15"
-                    [(ngModel)]="duration"
-                    [attr.aria-invalid]="showErrors() && !durationValid()"
-                    [attr.aria-describedby]="showErrors() && !durationValid() ? 'sa-duration-err' : null"
-                  />
+                  <div class="input-wrap">
+                    <span class="material-symbols-outlined lead-icon" aria-hidden="true">timer</span>
+                    <input
+                      id="sa-duration"
+                      name="duration"
+                      type="number"
+                      class="tohfa-input with-lead"
+                      [min]="minDuration"
+                      step="15"
+                      [(ngModel)]="duration"
+                      [attr.aria-invalid]="showErrors() && !durationValid()"
+                      [attr.aria-describedby]="showErrors() && !durationValid() ? 'sa-duration-err' : null"
+                    />
+                  </div>
                   <p class="error" id="sa-duration-err" *ngIf="showErrors() && !durationValid()">{{ S.SA_ERR_DURATION }}</p>
                 </div>
               </div>
@@ -295,15 +347,21 @@ export interface LocalAuditScheduled {
               <div class="row-2">
                 <div class="field">
                   <label class="tohfa-label tohfa-label-required" for="sa-farmer">{{ S.SA_FARMER }}</label>
-                  <select id="sa-farmer" name="farmer" class="tohfa-input" [(ngModel)]="farmer">
-                    <option [value]="farmerCode">{{ S.SA_FARMER_OPTION(fullName, farmerCode) }}</option>
-                  </select>
+                  <div class="input-wrap">
+                    <select id="sa-farmer" name="farmer" class="tohfa-input with-trail" [(ngModel)]="farmer">
+                      <option [value]="farmerCode">{{ S.SA_FARMER_OPTION(fullName, farmerCode) }}</option>
+                    </select>
+                    <span class="material-symbols-outlined trail-icon" aria-hidden="true">expand_more</span>
+                  </div>
                 </div>
                 <div class="field">
                   <label class="tohfa-label tohfa-label-required" for="sa-farm">{{ S.SA_FARM }}</label>
-                  <select id="sa-farm" name="farm" class="tohfa-input" [(ngModel)]="farm">
-                    <option [value]="farmName">{{ S.SA_FARM_OPTION(farmName, zone, zoneCode) }}</option>
-                  </select>
+                  <div class="input-wrap">
+                    <select id="sa-farm" name="farm" class="tohfa-input with-trail" [(ngModel)]="farm">
+                      <option [value]="farmName">{{ S.SA_FARM_OPTION(farmName, zone, zoneCode) }}</option>
+                    </select>
+                    <span class="material-symbols-outlined trail-icon" aria-hidden="true">expand_more</span>
+                  </div>
                 </div>
               </div>
               <div class="info">
@@ -318,16 +376,20 @@ export interface LocalAuditScheduled {
             <div class="section-body">
               <div class="field">
                 <label class="tohfa-label tohfa-label-required" for="sa-auditor">{{ S.SA_AUDITOR }}</label>
-                <select
-                  id="sa-auditor"
-                  name="auditor"
-                  class="tohfa-input"
-                  [(ngModel)]="auditor"
-                  [attr.aria-invalid]="showErrors() && !auditor"
-                  [attr.aria-describedby]="showErrors() && !auditor ? 'sa-auditor-err' : null"
-                >
-                  <option *ngFor="let name of auditors" [value]="name">{{ name }}</option>
-                </select>
+                <div class="input-wrap">
+                  <span class="material-symbols-outlined lead-icon" aria-hidden="true">person</span>
+                  <select
+                    id="sa-auditor"
+                    name="auditor"
+                    class="tohfa-input with-lead with-trail"
+                    [(ngModel)]="auditor"
+                    [attr.aria-invalid]="showErrors() && !auditor"
+                    [attr.aria-describedby]="showErrors() && !auditor ? 'sa-auditor-err' : null"
+                  >
+                    <option *ngFor="let name of auditors" [value]="name">{{ name }}</option>
+                  </select>
+                  <span class="material-symbols-outlined trail-icon" aria-hidden="true">expand_more</span>
+                </div>
                 <p class="error" id="sa-auditor-err" *ngIf="showErrors() && !auditor">{{ S.SA_ERR_AUDITOR }}</p>
               </div>
             </div>

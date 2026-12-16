@@ -233,7 +233,9 @@ export const ASSET_DIALOG_STYLES = `
   }
   input[type='date']::-webkit-calendar-picker-indicator {
     position: absolute;
-    right: var(--space-10);
+    right: 0;
+    width: var(--tohfa-min-touch-target);
+    height: 100%;
     opacity: 0;
     cursor: pointer;
   }

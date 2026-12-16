@@ -226,6 +226,15 @@ let nextId = 0;
       .photo .thumb {
         width: calc(var(--space-24) * 3);
         height: calc(var(--space-24) * 3);
+        overflow: hidden;
+      }
+      .thumb {
+        overflow: hidden;
+      }
+      .thumb svg {
+        width: 100%;
+        height: 100%;
+        display: block;
       }
       .photo-remove {
         position: absolute;
@@ -383,7 +392,29 @@ let nextId = 0;
         <div class="cd-body">
           <section class="panel crop-head" [attr.aria-labelledby]="ids.name">
             <span class="thumb" role="img" [attr.aria-label]="S.PHOTO_ALT">
-              <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+              <ng-container [ngSwitch]="cropVisualKind()">
+                <svg *ngSwitchCase="'tomato'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#edf4e8" />
+                  <circle cx="24" cy="36" r="14" fill="#d93829" />
+                  <circle cx="42" cy="32" r="12" fill="#e84b35" />
+                  <circle cx="33" cy="44" r="11" fill="#c82d1f" />
+                </svg>
+                <svg *ngSwitchCase="'carrot'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#eef4ea" />
+                  <path d="M14 48 L42 22 L48 28 L18 52 Z" fill="#e87a24" />
+                  <path d="M10 38 L36 16 L41 21 L14 42 Z" fill="#f39237" />
+                  <path d="M40 20 Q48 12 52 16 Q46 22 44 26" stroke="#3c8d40" stroke-width="4" stroke-linecap="round" fill="none" />
+                </svg>
+                <svg *ngSwitchCase="'potato'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#f5efe6" />
+                  <ellipse cx="26" cy="38" rx="14" ry="10" fill="#c99c63" />
+                  <ellipse cx="42" cy="32" rx="12" ry="9" fill="#b7864c" />
+                </svg>
+                <svg *ngSwitchDefault viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#eaf4e6" />
+                  <path d="M18 48 C18 24 44 16 48 18 C48 42 36 48 18 48 Z" fill="#439649" />
+                </svg>
+              </ng-container>
             </span>
             <div class="crop-head-text">
               <h3 class="crop-name" [id]="ids.name">{{ crop.name }}</h3>
@@ -501,7 +532,13 @@ let nextId = 0;
                 <ul class="photos" [attr.aria-labelledby]="ids.photos">
                   <li class="photo" *ngFor="let p of photos(); let i = index; trackBy: trackPhoto">
                     <span class="thumb" role="img" [attr.aria-label]="S.photoLabel(i + 1)">
-                      <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+                      <svg viewBox="0 0 72 72" aria-hidden="true">
+                        <rect width="72" height="72" fill="#2c3e26" />
+                        <path d="M0 48 Q36 42 72 48 L72 72 L0 72 Z" fill="#4f3928" />
+                        <path d="M22 48 C22 32 30 24 34 22 M36 48 L36 18 M50 48 C50 34 42 26 38 22" stroke="#62b554" stroke-width="3" stroke-linecap="round" fill="none" />
+                        <circle cx="29" cy="24" r="4" fill="#7ad16b" />
+                        <circle cx="43" cy="24" r="4" fill="#7ad16b" />
+                      </svg>
                     </span>
                     <button type="button" class="photo-remove" [attr.aria-label]="S.removePhotoLabel(i + 1)" (click)="removePhoto(p)">
                       <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
@@ -630,6 +667,14 @@ export class FarmerCropsStageDialogComponent implements OnInit {
 
   get statusBadge(): string {
     return CROP_STATUS_META[this.crop.status].badge;
+  }
+
+  cropVisualKind(): 'tomato' | 'carrot' | 'potato' | 'leaf' {
+    const low = this.crop.name.toLowerCase();
+    if (low.includes('tomato')) return 'tomato';
+    if (low.includes('carrot')) return 'carrot';
+    if (low.includes('potato')) return 'potato';
+    return 'leaf';
   }
 
   ngOnInit(): void {

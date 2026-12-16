@@ -38,9 +38,12 @@ import { FARMER_ASSETS_STRINGS as S } from './farmer-assets-tab.strings';
         border-radius: var(--r-md);
         background: var(--neutral-status-bg);
         color: var(--tohfa-muted);
+        overflow: hidden;
       }
-      .thumb .icon {
-        font-size: var(--icon-dialog-hero);
+      .thumb svg {
+        width: 100%;
+        height: 100%;
+        display: block;
       }
       .name {
         margin: 0;
@@ -99,7 +102,29 @@ import { FARMER_ASSETS_STRINGS as S } from './farmer-assets-tab.strings';
   template: `
     <section class="sum" *ngIf="view as v" [attr.aria-label]="S.ASSET_DETAILS">
       <span class="thumb" role="img" [attr.aria-label]="S.ASSET_PHOTO">
-        <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+        <ng-container [ngSwitch]="v.asset.typeCode">
+          <svg *ngSwitchCase="'POWER_TILLER'" viewBox="0 0 64 64" aria-hidden="true">
+            <rect width="64" height="64" fill="#d8e7f4" />
+            <path d="M0 36 Q32 30 64 36 L64 64 L0 64 Z" fill="#6f4e37" />
+            <circle cx="32" cy="40" r="9" fill="#2e3136" />
+            <rect x="26" y="26" width="16" height="10" rx="2" fill="#d94234" />
+            <path d="M18 22 L28 29 M40 28 L52 38" stroke="#30343a" stroke-width="3" stroke-linecap="round" />
+          </svg>
+          <svg *ngSwitchCase="'SPRAYER'" viewBox="0 0 64 64" aria-hidden="true">
+            <rect width="64" height="64" fill="#e6f2ea" />
+            <path d="M0 44 L64 44 L64 64 L0 64 Z" fill="#4f9b53" />
+            <rect x="22" y="20" width="20" height="26" rx="4" fill="#1982c4" />
+            <rect x="26" y="15" width="12" height="5" rx="1.5" fill="#204a6d" />
+            <path d="M42 26 Q52 24 50 38 L56 42" stroke="#222" stroke-width="2.5" fill="none" stroke-linecap="round" />
+          </svg>
+          <svg *ngSwitchDefault viewBox="0 0 64 64" aria-hidden="true">
+            <rect width="64" height="64" fill="#f2ece1" />
+            <path d="M0 44 L64 44 L64 64 L0 64 Z" fill="#6e9f52" />
+            <rect x="18" y="22" width="28" height="18" rx="4" fill="#e68627" />
+            <circle cx="24" cy="44" r="6" fill="#2f3237" />
+            <circle cx="42" cy="44" r="6" fill="#2f3237" />
+          </svg>
+        </ng-container>
       </span>
       <div>
         <h3 class="name">{{ v.asset.name }}</h3>

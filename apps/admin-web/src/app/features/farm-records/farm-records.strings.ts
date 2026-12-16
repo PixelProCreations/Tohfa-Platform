@@ -43,6 +43,7 @@ export const FARM_RECORDS_STRINGS = {
   acres: (value: string): string => `${value} acres`,
 
   // ---------- Add shell ----------
+  BACK_TO_LIST: 'Back to Farm Records',
   ADD_TITLE: 'Add Farm Records',
   TABS_LABEL: 'Farm record type',
   TAB_DIARY: 'Diary',

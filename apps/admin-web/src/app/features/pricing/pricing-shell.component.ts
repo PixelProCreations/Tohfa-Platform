@@ -1,5 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, type OnInit, computed, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 import { RbacService } from '../../core/rbac.service';
 import { BulkUpdateComponent } from './bulk-update.component';
 import { CategoriesGradesComponent } from './categories-grades.component';
@@ -9,7 +11,7 @@ import { MarketPricingDashboardComponent } from './market-pricing-dashboard.comp
 import {
   INITIAL_PRICING_RECORDS,
   MarketPricingOverviewComponent,
-  PricingOverviewRecord,
+  type PricingOverviewRecord,
 } from './market-pricing-overview.component';
 import { PriceBreakdownComponent } from './price-breakdown.component';
 import { PriceHistoryComponent } from './price-history.component';
@@ -176,7 +178,7 @@ export type PricingTab =
       <tohfa-market-pricing-overview
         *ngIf="activeTab() === 'overview'"
         [initialRecords]="pricingRecords()"
-        (back)="activeTab.set('dashboard')"
+        (back)="handleBackToDashboard()"
         (editPrice)="onNavigateToEditPrice($event)"
         (breakdown)="onNavigateToBreakdown($event)"
       ></tohfa-market-pricing-overview>
@@ -199,7 +201,7 @@ export type PricingTab =
       <!-- Fair Price Ceilings -->
       <tohfa-fair-price-list
         *ngIf="activeTab() === 'fair-prices'"
-        (back)="activeTab.set('dashboard')"
+        (back)="handleBackToDashboard()"
         (openSetCeiling)="activeTab.set('set-ceiling')"
       ></tohfa-fair-price-list>
 
@@ -213,36 +215,71 @@ export type PricingTab =
       <!-- Bulk Update Ceilings (3-step wizard) -->
       <tohfa-bulk-update
         *ngIf="activeTab() === 'bulk-update' && canBulkUpdate()"
-        (cancel)="activeTab.set('dashboard')"
+        (cancel)="handleBackToDashboard()"
         (completed)="activeTab.set('fair-prices')"
       ></tohfa-bulk-update>
 
       <!-- Retail Price Management (Screen 3) -->
       <tohfa-retail-pricing
         *ngIf="activeTab() === 'retail-prices'"
-        (back)="activeTab.set('dashboard')"
+        (back)="handleBackToDashboard()"
       ></tohfa-retail-pricing>
 
       <!-- Price History & Counter-Offers (Screen 4) -->
       <tohfa-price-history
         *ngIf="activeTab() === 'history'"
-        (back)="activeTab.set('dashboard')"
+        (back)="handleBackToDashboard()"
       ></tohfa-price-history>
 
       <!-- Categories & Grades (Screen 1 & 2) -->
       <tohfa-categories-grades
         *ngIf="activeTab() === 'categories-grades'"
-        (back)="activeTab.set('dashboard')"
+        (back)="handleBackToDashboard()"
       ></tohfa-categories-grades>
     </div>
   `,
 })
-export class PricingShellComponent {
+export class PricingShellComponent implements OnInit {
   private readonly rbac = inject(RbacService);
+  private readonly route = inject(ActivatedRoute);
+  private readonly router = inject(Router);
+  private readonly destroyRef = inject(DestroyRef);
 
+  readonly fromDashboard = signal(false);
   readonly activeTab = signal<PricingTab>('dashboard');
   readonly pricingRecords = signal<PricingOverviewRecord[]>(INITIAL_PRICING_RECORDS);
   readonly selectedRecord = signal<PricingOverviewRecord>(INITIAL_PRICING_RECORDS[0]!);
+
+  ngOnInit(): void {
+    this.route.queryParamMap
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params) => {
+        this.fromDashboard.set(params.get('from') === 'dashboard');
+        const tab = params.get('tab') as PricingTab | null;
+        if (
+          tab === 'dashboard' ||
+          tab === 'overview' ||
+          tab === 'fair-prices' ||
+          tab === 'set-ceiling' ||
+          tab === 'bulk-update' ||
+          tab === 'retail-prices' ||
+          tab === 'history' ||
+          tab === 'categories-grades'
+        ) {
+          this.activeTab.set(tab);
+        } else if (!tab) {
+          this.activeTab.set('dashboard');
+        }
+      });
+  }
+
+  handleBackToDashboard(): void {
+    if (this.fromDashboard()) {
+      void this.router.navigate(['/dashboard']);
+      return;
+    }
+    this.activeTab.set('dashboard');
+  }
 
   readonly showLegacyNavbar = computed(() => false);
 

@@ -11,9 +11,9 @@
  * kebab (more actions) icon.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 import {
   DataTableCellDirective,
   DataTableComponent,
@@ -88,6 +88,30 @@ function initials(name: string): string {
         min-height: var(--tohfa-min-touch-target);
         border-radius: var(--tohfa-radius-button);
       }
+      .header-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--space-10);
+      }
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
+        min-height: 36px;
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
 
       /* ---------- Filters ---------- */
       .filters {
@@ -150,10 +174,60 @@ function initials(name: string): string {
         min-height: calc(var(--space-20) * 2);
         color: var(--tohfa-amber);
         font-size: var(--fs-cell);
-        cursor: default;
+        cursor: pointer;
+      }
+      .filter-btn.active {
+        background: var(--tohfa-amber-tint);
       }
       .filter-btn .icon {
         font-size: var(--icon-filter);
+      }
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-10);
+        padding: var(--space-12) var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
+      }
+      .filter-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      .filter-label {
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-slate);
+      }
+      .filter-chip {
+        min-height: 32px;
+        padding: var(--space-4) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .filter-chip.active {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
+      .filter-clear {
+        padding: var(--space-4) var(--space-10);
+        border: none;
+        background: none;
+        color: var(--tohfa-amber);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
       }
 
       .count {
@@ -191,18 +265,63 @@ function initials(name: string): string {
         border-radius: var(--r-circle);
         background: currentColor;
       }
+      .farm-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-10);
+        color: var(--tohfa-ink);
+        font-weight: var(--fw-bold);
+        text-decoration: none;
+      }
+      .farm-link:hover {
+        color: var(--tohfa-amber);
+      }
       .row-actions {
+        position: relative;
         display: inline-flex;
         gap: var(--space-8);
       }
       .row-actions button {
         display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 30px;
+        height: 30px;
         padding: 0;
         border: none;
         border-radius: var(--r-xs);
         background: none;
         color: var(--tohfa-slate);
-        cursor: default;
+        cursor: pointer;
+      }
+      .row-actions button:hover {
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
+      .row-menu {
+        position: absolute;
+        top: 100%;
+        right: 0;
+        z-index: 30;
+        display: flex;
+        flex-direction: column;
+        min-width: 185px;
+        margin-top: 4px;
+        padding: 6px;
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
+        box-shadow: var(--shadow-dialog);
+      }
+      .row-menu button {
+        width: auto;
+        height: auto;
+        justify-content: flex-start;
+        padding: 8px 10px;
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-semi);
+        color: var(--tohfa-ink);
+        text-align: left;
       }
       .row-actions button:focus-visible {
         outline: none;
@@ -291,10 +410,15 @@ function initials(name: string): string {
         <h1 class="page-title">{{ S.LIST_TITLE }}</h1>
         <p class="subtitle">{{ S.LIST_SUBTITLE }}</p>
       </div>
-      <a class="tohfa-btn tohfa-btn-primary add-link" routerLink="/farmers/farm-records/new">
-        <span class="material-symbols-outlined icon" aria-hidden="true">add</span
-        >{{ S.BTN_ADD_FARM_RECORDS }}
-      </a>
+      <div class="header-actions">
+        <a routerLink="/farmers" class="back-link">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+        </a>
+        <a class="tohfa-btn tohfa-btn-primary add-link" routerLink="/farmers/farm-records/new">
+          <span class="material-symbols-outlined icon" aria-hidden="true">add</span
+          >{{ S.BTN_ADD_FARM_RECORDS }}
+        </a>
+      </div>
     </header>
 
     <section class="tohfa-card filters" [attr.aria-label]="S.SEARCH_LABEL">
@@ -329,17 +453,34 @@ function initials(name: string): string {
         <span class="material-symbols-outlined icon" aria-hidden="true">expand_more</span>
       </label>
 
-      <!-- Inert: the design has no advanced-filter panel yet. -->
       <button
         type="button"
         class="tohfa-btn tohfa-btn-outline-amber filter-btn"
-        aria-disabled="true"
-        [title]="S.NOT_AVAILABLE_YET"
+        [class.active]="filterOpen() || farmingType() !== 'ALL'"
+        [attr.aria-expanded]="filterOpen()"
+        (click)="filterOpen.set(!filterOpen())"
       >
         <span class="material-symbols-outlined icon" aria-hidden="true">filter_alt</span
         >{{ S.BTN_FILTER }}
       </button>
     </section>
+
+    <div class="filter-bar" *ngIf="filterOpen()">
+      <div class="filter-chips">
+        <span class="filter-label">Farming Type:</span>
+        <button type="button" class="filter-chip" [class.active]="farmingType() === 'ALL'" (click)="setFarmingType('ALL')">All</button>
+        <button type="button" class="filter-chip" [class.active]="farmingType() === 'Natural Farming'" (click)="setFarmingType('Natural Farming')">
+          Natural Farming
+        </button>
+        <button type="button" class="filter-chip" [class.active]="farmingType() === 'Organic'" (click)="setFarmingType('Organic')">Organic</button>
+        <button type="button" class="filter-chip" [class.active]="farmingType() === 'Biodynamic'" (click)="setFarmingType('Biodynamic')">
+          Biodynamic
+        </button>
+      </div>
+      <button *ngIf="farmingType() !== 'ALL' || status() !== '' || zone() !== '' || search() !== ''" type="button" class="filter-clear" (click)="clearFilters()">
+        Clear
+      </button>
+    </div>
 
     <p class="count" aria-live="polite">{{ S.recordCount(filtered().length) }}</p>
 
@@ -355,13 +496,13 @@ function initials(name: string): string {
         [emptyMessage]="S.EMPTY"
       >
         <ng-template tohfaCell="farmName" let-row>
-          <span class="farm">
+          <a class="farm-link" [routerLink]="['/farmers', farmerRouteId(row)]" [queryParams]="{ tab: 'records' }">
             <span class="avatar" aria-hidden="true">{{ initialsOf(row) }}</span
-            >{{ row.farmName }}
-          </span>
+            >{{ row['farmName'] }}
+          </a>
         </ng-template>
         <ng-template tohfaCell="landAreaAcres" let-row>{{
-          S.acres(row.landAreaAcres)
+          S.acres(row['landAreaAcres'])
         }}</ng-template>
         <ng-template tohfaCell="status" let-row>
           <span class="tohfa-badge tohfa-badge-{{ statusBadge(row).tone }}">
@@ -369,24 +510,30 @@ function initials(name: string): string {
           </span>
         </ng-template>
         <ng-template tohfaCell="actions" let-row>
-          <!-- Inert: no farm-record detail screen or action menu exists yet. -->
           <span class="row-actions">
             <button
               type="button"
-              aria-disabled="true"
               [title]="S.ACTION_VIEW"
               [attr.aria-label]="S.ACTION_VIEW"
+              (click)="viewFarmerRecords(row)"
             >
               <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>
             </button>
             <button
               type="button"
-              aria-disabled="true"
               [title]="S.ACTION_MORE"
               [attr.aria-label]="S.ACTION_MORE"
+              (click)="toggleMenu(row)"
             >
               <span class="material-symbols-outlined icon" aria-hidden="true">more_vert</span>
             </button>
+            <div class="row-menu" *ngIf="openMenuId() === rowId(row)">
+              <button type="button" (click)="viewFarmerRecords(row)">View Farmer Records</button>
+              <button type="button" (click)="addRecordForRow()">Add Farm Record</button>
+              <button type="button" (click)="toggleStatus(row)">
+                {{ rowStatus(row) === 'ACTIVE' ? 'Mark Inactive' : 'Mark Active' }}
+              </button>
+            </div>
           </span>
         </ng-template>
       </tohfa-data-table>
@@ -407,6 +554,8 @@ function initials(name: string): string {
   `,
 })
 export class FarmRecordsListComponent {
+  private readonly router = inject(Router);
+
   readonly S = S;
   readonly pageSize = FARM_RECORDS_PAGE_SIZE;
   readonly zones = FARM_RECORD_ZONES;
@@ -428,9 +577,13 @@ export class FarmRecordsListComponent {
     { key: 'actions', header: S.COL_ACTIONS },
   ];
 
+  readonly rowsData = signal<readonly FarmRecordRow[]>(FARM_RECORDS_MOCK);
   readonly search = signal('');
   readonly status = signal<FarmRecordStatus | ''>('');
   readonly zone = signal('');
+  readonly farmingType = signal('ALL');
+  readonly filterOpen = signal(false);
+  readonly openMenuId = signal<string | null>(null);
   readonly page = signal(1);
 
   readonly filtered = computed<readonly FarmRecordRow[]>(() => {
@@ -438,9 +591,11 @@ export class FarmRecordsListComponent {
     const digits = q.replace(/\D/g, '');
     const status = this.status();
     const zone = this.zone();
-    return FARM_RECORDS_MOCK.filter((r) => {
+    const ft = this.farmingType();
+    return this.rowsData().filter((r) => {
       if (status !== '' && r.status !== status) return false;
       if (zone !== '' && r.location !== zone) return false;
+      if (ft !== 'ALL' && r.farmingType !== ft) return false;
       if (q === '') return true;
       return (
         r.farmName.toLowerCase().includes(q) ||
@@ -450,6 +605,58 @@ export class FarmRecordsListComponent {
       );
     });
   });
+
+  rowId(row: Row): string {
+    return (row as unknown as FarmRecordRow).id;
+  }
+
+  rowStatus(row: Row): FarmRecordStatus {
+    return (row as unknown as FarmRecordRow).status;
+  }
+
+  farmerRouteId(row: Row): string {
+    const code = (row as unknown as FarmRecordRow).farmerCode;
+    if (code === 'FMR-00124') return 'farmer-001';
+    const num = Number(code.replace(/\D/g, '')) - 123;
+    if (num >= 1 && num <= 12) return `farmer-${String(num).padStart(3, '0')}`;
+    return 'farmer-001';
+  }
+
+  setFarmingType(ft: string): void {
+    this.farmingType.set(ft);
+    this.page.set(1);
+  }
+
+  clearFilters(): void {
+    this.search.set('');
+    this.status.set('');
+    this.zone.set('');
+    this.farmingType.set('ALL');
+    this.page.set(1);
+  }
+
+  toggleMenu(row: Row): void {
+    const id = this.rowId(row);
+    this.openMenuId.update((cur) => (cur === id ? null : id));
+  }
+
+  viewFarmerRecords(row: Row): void {
+    this.openMenuId.set(null);
+    void this.router.navigate(['/farmers', this.farmerRouteId(row)], { queryParams: { tab: 'records' } });
+  }
+
+  addRecordForRow(): void {
+    this.openMenuId.set(null);
+    void this.router.navigate(['/farmers/farm-records/new']);
+  }
+
+  toggleStatus(row: Row): void {
+    const id = this.rowId(row);
+    this.openMenuId.set(null);
+    this.rowsData.update((list) =>
+      list.map((r) => (r.id === id ? { ...r, status: r.status === 'ACTIVE' ? 'INACTIVE' : 'ACTIVE' } : r)),
+    );
+  }
 
   readonly lastPage = computed(() =>
     Math.max(1, Math.ceil(this.filtered().length / this.pageSize)),

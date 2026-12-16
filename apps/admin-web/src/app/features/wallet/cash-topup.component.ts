@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators, type AbstractControl } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { CashTopupService, type WalletTransactionResponse } from './cash-topup.service';
 
 @Component({
@@ -225,9 +225,19 @@ import { CashTopupService, type WalletTransactionResponse } from './cash-topup.s
   ],
   template: `
     <div class="page-container">
-      <div class="page-header">
-        <h1>Admin Cash Top-Up</h1>
-        <p>Convert physical customer cash into wallet credit with fiscal receipt accountability.</p>
+      <div class="page-header" style="display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+        <div>
+          <h1>Admin Cash Top-Up</h1>
+          <p>Convert physical customer cash into wallet credit with fiscal receipt accountability.</p>
+        </div>
+        <button
+          *ngIf="fromDashboard"
+          type="button"
+          class="btn btn-secondary"
+          (click)="goBackToDashboard()"
+        >
+          ← Back to Dashboard
+        </button>
       </div>
 
       <div *ngIf="errorMessage()" class="alert alert-danger">
@@ -353,6 +363,8 @@ export class CashTopupComponent {
   private readonly fb = inject(FormBuilder);
   private readonly cashTopupService = inject(CashTopupService);
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
+  readonly fromDashboard = this.route.snapshot.queryParamMap.get('from') === 'dashboard';
 
   readonly loading = signal(false);
   readonly errorMessage = signal<string | null>(null);
@@ -386,6 +398,10 @@ export class CashTopupComponent {
   setAmount(amount: string): void {
     this.form.patchValue({ amount });
     this.form.get('amount')?.markAsDirty();
+  }
+
+  goBackToDashboard(): void {
+    void this.router.navigate(['/dashboard']);
   }
 
   onCancel(): void {

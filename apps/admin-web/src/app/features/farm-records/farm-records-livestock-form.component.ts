@@ -64,6 +64,7 @@ import {
   type LivestockOption,
 } from './farm-records-livestock.mock';
 import { FARM_RECORDS_LIVESTOCK_FORM_STRINGS as S } from './farm-records-livestock-form.strings';
+import { FarmRecordsQuickAddDialogComponent } from './farm-records-quick-add-dialog.component';
 import { FARM_RECORDS_STRINGS as SHARED_S } from './farm-records.strings';
 
 type Draft = LivestockFormDraft;
@@ -211,7 +212,7 @@ let nextId = 0;
 @Component({
   selector: 'tohfa-farm-records-livestock-form',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, FarmRecordsQuickAddDialogComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -224,9 +225,6 @@ let nextId = 0;
       }
       .icon {
         font-size: var(--icon-btn);
-      }
-      [aria-disabled='true'] {
-        cursor: not-allowed;
       }
       .sr-only {
         position: absolute;
@@ -331,6 +329,7 @@ let nextId = 0;
         border-color: var(--tohfa-amber);
         background: var(--tohfa-amber);
         color: var(--tohfa-surface);
+        font-weight: var(--fw-xbold);
       }
       .step.current {
         color: var(--tohfa-amber);
@@ -385,6 +384,12 @@ let nextId = 0;
       }
       .avatar > .icon {
         font-size: var(--icon-dialog-close);
+      }
+      .avatar-img {
+        width: 100%;
+        height: 100%;
+        border-radius: var(--r-circle);
+        object-fit: cover;
       }
       .badge {
         position: absolute;
@@ -475,7 +480,9 @@ let nextId = 0;
       }
       input[type='date']::-webkit-calendar-picker-indicator {
         position: absolute;
-        right: var(--space-10);
+        right: 0;
+        width: var(--tohfa-min-touch-target);
+        height: 100%;
         opacity: 0;
         cursor: pointer;
       }
@@ -490,6 +497,14 @@ let nextId = 0;
         padding: 0 var(--space-16);
         color: var(--tohfa-amber);
         font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .add-btn:hover {
+        background: var(--tohfa-amber-tint);
+      }
+      .add-btn:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
       }
       .add-btn .icon {
         font-size: var(--icon-row-action);
@@ -572,7 +587,10 @@ let nextId = 0;
           <!-- Local only: opens the file chooser and shows the name; the file is never read or uploaded. -->
           <button type="button" class="photo" [attr.aria-describedby]="ids.photoName" (click)="photoInput.click()">
             <span class="avatar" aria-hidden="true">
-              <span class="material-symbols-outlined icon">pets</span>
+              <img *ngIf="photoPreviewUrl(); else pawIcon" class="avatar-img" [src]="photoPreviewUrl()" alt="" />
+              <ng-template #pawIcon>
+                <span class="material-symbols-outlined icon">pets</span>
+              </ng-template>
               <span class="badge"><span class="material-symbols-outlined icon">photo_camera</span></span>
             </span>
             <span>{{ S.ADD_PHOTO }}</span>
@@ -654,8 +672,7 @@ let nextId = 0;
                 </div>
               </ng-container>
 
-              <!-- Inert: no design exists yet for adding a new option. -->
-              <button *ngIf="f.add" type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" aria-disabled="true" [title]="S.ADD_NOT_AVAILABLE">
+              <button *ngIf="f.add" type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" (click)="openQuickAdd(f)">
                 <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}<span class="sr-only">: {{ f.label }}</span>
               </button>
             </div>
@@ -682,6 +699,18 @@ let nextId = 0;
         <button type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="save()">{{ S.BTN_SAVE }}</button>
       </ng-template>
     </div>
+
+    <tohfa-farm-records-quick-add-dialog
+      *ngIf="quickAddField() as qa"
+      [title]="quickAddTitle(qa)"
+      [label]="qa.label"
+      [placeholder]="quickAddPlaceholder(qa)"
+      [inputMode]="qa.kind === 'decimal' ? 'decimal' : qa.kind === 'date' ? 'date' : 'text'"
+      [confirmLabel]="qa.kind === 'select' ? S.BTN_ADD : 'Apply'"
+      [initialValue]="qa.kind === 'select' ? '' : draft()[qa.key]"
+      (confirmed)="confirmQuickAdd($event)"
+      (cancelled)="quickAddField.set(null)"
+    />
   `,
 })
 export class FarmRecordsLivestockFormComponent {
@@ -705,11 +734,15 @@ export class FarmRecordsLivestockFormComponent {
 
   readonly step = signal(0);
   readonly draft = signal<Draft>(emptyLivestockDraft());
-  /** Chosen photo file name, local only. */
+  /** Chosen photo file name and optional preview URL, local only. */
   readonly photoName = signal('');
+  readonly photoPreviewUrl = signal('');
   /** Errors of the current step, populated after a Next / Save attempt and refreshed on each edit. */
   readonly errors = signal<Partial<Record<FieldKey, string>>>({});
   readonly statusMessage = signal('');
+  readonly quickAddField = signal<FieldDef | null>(null);
+  private readonly customOptions = signal<Partial<Record<string, readonly LivestockOption[]>>>({});
+  private nextCustomOptId = 0;
 
   readonly fields = computed(() => STEP_FIELDS[this.step()] ?? []);
   readonly hasErrors = computed(() => Object.keys(this.errors()).length > 0);
@@ -738,7 +771,57 @@ export class FarmRecordsLivestockFormComponent {
   }
 
   optionsFor(f: FieldDef): readonly LivestockOption[] {
-    return f.options ? f.options(this.draft()) : [];
+    const base = f.options ? f.options(this.draft()) : [];
+    const custom = this.customOptions()[this.optionBucketKey(f.key)] ?? [];
+    return custom.length > 0 ? [...base, ...custom] : base;
+  }
+
+  private optionBucketKey(key: FieldKey): string {
+    if (key === 'breed' || key === 'breedType') {
+      return `${key}:${this.draft().livestockType || '_all'}`;
+    }
+    if (key === 'qualityGrade' || key === 'appearanceType') {
+      return `${key}:${this.draft().productionType || '_all'}`;
+    }
+    return key;
+  }
+
+  openQuickAdd(f: FieldDef): void {
+    this.quickAddField.set(f);
+  }
+
+  quickAddTitle(f: FieldDef): string {
+    return f.kind === 'select' ? `Add ${f.label}` : `Set ${f.label}`;
+  }
+
+  quickAddPlaceholder(f: FieldDef): string {
+    if (f.kind === 'select') return `Enter ${f.label.toLowerCase()}`;
+    if (f.kind === 'decimal') return 'Enter value';
+    return f.placeholder ?? `Enter ${f.label.toLowerCase()}`;
+  }
+
+  confirmQuickAdd(rawValue: string): void {
+    const f = this.quickAddField();
+    this.quickAddField.set(null);
+    if (!f) return;
+
+    if (f.kind !== 'select') {
+      this.setField(f.key, rawValue);
+      return;
+    }
+
+    const bucketKey = this.optionBucketKey(f.key);
+    const existing = this.optionsFor(f).find((o) => o.label.toLowerCase() === rawValue.toLowerCase());
+    if (existing) {
+      this.setField(f.key, existing.value);
+      return;
+    }
+    const opt: LivestockOption = { value: `CUSTOM_${this.nextCustomOptId++}`, label: rawValue };
+    this.customOptions.update((all) => ({
+      ...all,
+      [bucketKey]: [...(all[bucketKey] ?? []), opt],
+    }));
+    this.setField(f.key, opt.value);
   }
 
   errorFor(key: FieldKey): string | null {
@@ -761,13 +844,21 @@ export class FarmRecordsLivestockFormComponent {
       const next: Draft = { ...d, [key]: value ?? '' };
       // Dependent lists: a value that is not offered for the new type is cleared rather than kept invisibly.
       if (key === 'livestockType') {
+        const breedCustom = this.customOptions()[`breed:${value || '_all'}`] ?? [];
+        const breedTypeCustom = this.customOptions()[`breedType:${value || '_all'}`] ?? [];
         const breeds = BREED_OPTIONS_BY_TYPE[value] ?? [];
-        if (!breeds.some((o) => o.value === next.breed)) next.breed = '';
-        if (!breeds.some((o) => o.value === next.breedType)) next.breedType = '';
+        if (![...breeds, ...breedCustom].some((o) => o.value === next.breed)) next.breed = '';
+        if (![...breeds, ...breedTypeCustom].some((o) => o.value === next.breedType)) next.breedType = '';
       }
       if (key === 'productionType') {
-        if (!(QUALITY_GRADE_BY_PRODUCT[value] ?? []).some((o) => o.value === next.qualityGrade)) next.qualityGrade = '';
-        if (!(APPEARANCE_BY_PRODUCT[value] ?? []).some((o) => o.value === next.appearanceType)) next.appearanceType = '';
+        const gradeCustom = this.customOptions()[`qualityGrade:${value || '_all'}`] ?? [];
+        const appearanceCustom = this.customOptions()[`appearanceType:${value || '_all'}`] ?? [];
+        if (![...(QUALITY_GRADE_BY_PRODUCT[value] ?? []), ...gradeCustom].some((o) => o.value === next.qualityGrade)) {
+          next.qualityGrade = '';
+        }
+        if (![...(APPEARANCE_BY_PRODUCT[value] ?? []), ...appearanceCustom].some((o) => o.value === next.appearanceType)) {
+          next.appearanceType = '';
+        }
         // The API accepts fatPercent for milk only.
         if (value !== '' && value !== 'MILK') next.fatPercent = '';
       }
@@ -781,7 +872,15 @@ export class FarmRecordsLivestockFormComponent {
     const file = input.files?.[0];
     // Reset so choosing the same file again still fires `change`.
     input.value = '';
-    if (file) this.photoName.set(file.name);
+    if (!file) return;
+    this.photoName.set(file.name);
+    if (file.type.startsWith('image/')) {
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === 'string') this.photoPreviewUrl.set(reader.result);
+      };
+      reader.readAsDataURL(file);
+    }
   }
 
   back(): void {

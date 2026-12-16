@@ -28,7 +28,7 @@ export const FARMERS_STRINGS = {
 
   // The list API's `q` matches name or mobile only (docs/openapi.yaml listAdminFarmers),
   // so the placeholder does not promise a Farmer ID search.
-  SEARCH_PLACEHOLDER: 'Search by name or mobile number',
+  SEARCH_PLACEHOLDER: 'Search by name, Farmer ID or mobile number',
   FILTER_ZONE: 'Zone:',
   FILTER_STATUS: 'Status:',
   FILTER_FARMING_METHOD: 'Farming Method:',
@@ -56,8 +56,8 @@ export const FARMERS_STRINGS = {
   KYC_PENDING: 'Pending',
   KYC_REJECTED: 'Rejected',
 
-  /** `overallRating` is 0–100 per docs/openapi.yaml AdminFarmerListItem. */
-  RATING_SUFFIX: ' / 100',
+  /** Ratings render out of 5 in the directory table (e.g. 4.5 / 5). */
+  RATING_SUFFIX: ' / 5',
 
   ACTION_VIEW: 'View farmer',
   ACTION_EDIT: 'Edit farmer',

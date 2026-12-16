@@ -71,20 +71,40 @@ interface SectionView {
   styles: [
     AUDIT_SHARED_STYLES,
     `
+      :host {
+        box-sizing: border-box;
+        gap: var(--space-20);
+        padding: var(--space-24) var(--space-24) var(--space-32);
+      }
       .info-grid {
         display: grid;
         grid-template-columns: repeat(6, minmax(0, 1fr));
-        gap: var(--space-16);
+        gap: var(--space-16) var(--space-20);
         margin: 0;
       }
       .info-grid dt,
       .info-grid dd {
         margin: 0;
       }
+      .info-grid .audit-summary-value {
+        overflow-wrap: anywhere;
+      }
+      .info-grid .audit-summary-label {
+        margin-bottom: var(--space-4);
+      }
       .progress {
         display: flex;
         align-items: center;
         gap: var(--space-16);
+      }
+      .audit-card-body.progress {
+        padding: var(--space-16) var(--space-20);
+      }
+      .audit-page-header .audit-meta-row {
+        margin: var(--space-6) 0 0;
+      }
+      .audit-section-title {
+        margin: var(--space-4) 0 var(--space-12);
       }
       .progress-main {
         display: flex;
@@ -106,8 +126,10 @@ interface SectionView {
       }
       .progress-pct {
         flex: none;
-        font-size: var(--fs-cell);
+        min-width: calc(var(--space-32) * 1.5);
+        font-size: var(--fs-card);
         font-weight: var(--fw-xbold);
+        text-align: right;
         color: var(--tohfa-ink);
       }
       .sections {
@@ -116,29 +138,44 @@ interface SectionView {
         padding: 0;
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: var(--space-12);
+        gap: var(--space-12) var(--space-16);
+        align-items: stretch;
+      }
+      .sections > li {
+        display: flex;
+        min-width: 0;
       }
       .section-card {
         box-sizing: border-box;
         display: flex;
+        flex: 1;
         align-items: center;
-        gap: var(--space-12);
-        height: 100%;
-        min-height: var(--tohfa-min-touch-target);
-        padding: var(--space-12) var(--space-14);
+        gap: var(--space-14);
+        min-height: calc(var(--space-32) * 2);
+        padding: var(--space-14) var(--space-16);
         background: var(--tohfa-surface);
         border: var(--border-card);
         border-radius: var(--r-card);
         color: var(--tohfa-ink);
         text-decoration: none;
-        transition: border-color 0.15s ease;
+        transition: border-color 0.15s ease, background-color 0.15s ease;
       }
       .section-card:hover {
         border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
       }
       .section-card:focus-visible {
         outline: none;
+        border-color: var(--tohfa-amber);
         box-shadow: var(--tohfa-focus-ring);
+      }
+      .section-card > :last-child:not(.section-text) {
+        flex: none;
+        align-self: center;
+        white-space: nowrap;
+      }
+      .section-card .audit-step-num {
+        align-self: center;
       }
       .section-text {
         display: flex;
@@ -148,8 +185,18 @@ interface SectionView {
         min-width: 0;
       }
       .section-title {
-        font-size: var(--fs-dense);
+        font-size: var(--fs-cell);
         font-weight: var(--fw-bold);
+        line-height: 1.3;
+      }
+      .audit-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        margin-top: var(--space-4);
+        padding: var(--space-12) 0;
+        background: var(--tohfa-page);
+        gap: var(--space-12);
       }
       .section-hint {
         font-size: var(--fs-cap);

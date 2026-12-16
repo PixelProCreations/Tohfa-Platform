@@ -21,8 +21,15 @@ export interface AlertThresholdInitialData {
   alertName: string;
   description: string;
   category: string;
+  condition?: string;
   thresholdValue?: number;
   thresholdUnit?: string;
+  appliesTo?: 'all' | 'specific';
+  warehouseName?: string;
+  recipients?: readonly string[];
+  effectiveDate?: string;
+  lastUpdatedBy?: string;
+  lastUpdatedAt?: string;
   isActive: boolean;
 }
 
@@ -499,6 +506,38 @@ export interface AlertThresholdInitialData {
       .warehouse-select-wrap {
         margin-top: 10px;
       }
+
+      .text-input:disabled,
+      .text-area:disabled,
+      .select-input:disabled {
+        background: #FAF8F2;
+        color: var(--tohfa-ink, #1D2420);
+        opacity: 1;
+        cursor: default;
+      }
+
+      .radio-card.readonly,
+      .checkbox-card.readonly,
+      .switch-wrap.readonly {
+        cursor: default;
+      }
+
+      .readonly-meta-bar {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        background: #FAF8F2;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        font-size: 11.5px;
+        color: var(--tohfa-slate, #5C6B63);
+      }
+
+      .readonly-meta-bar strong {
+        color: var(--tohfa-ink, #1D2420);
+      }
     `,
   ],
   template: `
@@ -515,7 +554,9 @@ export interface AlertThresholdInitialData {
                 <polyline points="2 12 12 17 22 12"></polyline>
               </svg>
             </span>
-            <h2 class="modal-title">{{ isEditMode() ? 'Edit Compliance Tier Threshold' : 'Add Compliance Tier Threshold' }}</h2>
+            <h2 class="modal-title">
+              {{ mode === 'view' ? 'Alert Threshold Details' : (isEditMode() ? 'Edit Compliance Tier Threshold' : 'Add Compliance Tier Threshold') }}
+            </h2>
           </div>
 
           <button class="close-btn" type="button" aria-label="Close" (click)="closeModal()">
@@ -541,6 +582,7 @@ export interface AlertThresholdInitialData {
                 type="text"
                 class="text-input"
                 placeholder="Enter alert name"
+                [disabled]="isViewMode()"
                 [ngModel]="alertName()"
                 (ngModelChange)="alertName.set($event)"
               />
@@ -551,11 +593,12 @@ export interface AlertThresholdInitialData {
               <textarea
                 class="text-area"
                 placeholder="Enter description or reason"
+                [disabled]="isViewMode()"
                 [ngModel]="description()"
                 (ngModelChange)="description.set($event)"
                 maxlength="250"
               ></textarea>
-              <div class="char-count">{{ description().length }} / 250</div>
+              <div class="char-count" *ngIf="!isViewMode()">{{ description().length }} / 250</div>
             </div>
 
             <div class="form-group">
@@ -568,6 +611,7 @@ export interface AlertThresholdInitialData {
                 </svg>
                 <select
                   class="select-input select-with-icon"
+                  [disabled]="isViewMode()"
                   [ngModel]="category()"
                   (ngModelChange)="category.set($event)"
                 >
@@ -602,6 +646,7 @@ export interface AlertThresholdInitialData {
               <div class="select-wrap">
                 <select
                   class="select-input"
+                  [disabled]="isViewMode()"
                   [ngModel]="condition()"
                   (ngModelChange)="condition.set($event)"
                 >
@@ -624,12 +669,14 @@ export interface AlertThresholdInitialData {
                   type="number"
                   class="text-input"
                   placeholder="Enter value"
+                  [disabled]="isViewMode()"
                   [ngModel]="thresholdValue()"
                   (ngModelChange)="thresholdValue.set($event === '' || $event === null ? null : Number($event))"
                 />
                 <div class="select-wrap">
                   <select
                     class="select-input"
+                    [disabled]="isViewMode()"
                     [ngModel]="thresholdUnit()"
                     (ngModelChange)="thresholdUnit.set($event)"
                   >
@@ -653,7 +700,8 @@ export interface AlertThresholdInitialData {
                 <div
                   class="radio-card"
                   [class.active]="appliesTo() === 'all'"
-                  (click)="appliesTo.set('all')"
+                  [class.readonly]="isViewMode()"
+                  (click)="!isViewMode() && appliesTo.set('all')"
                 >
                   <div class="radio-dot">
                     <div class="radio-dot-inner" *ngIf="appliesTo() === 'all'"></div>
@@ -664,7 +712,8 @@ export interface AlertThresholdInitialData {
                 <div
                   class="radio-card"
                   [class.active]="appliesTo() === 'specific'"
-                  (click)="appliesTo.set('specific')"
+                  [class.readonly]="isViewMode()"
+                  (click)="!isViewMode() && appliesTo.set('specific')"
                 >
                   <div class="radio-dot">
                     <div class="radio-dot-inner" *ngIf="appliesTo() === 'specific'"></div>
@@ -677,6 +726,7 @@ export interface AlertThresholdInitialData {
                 <div class="select-wrap warehouse-select-wrap">
                   <select
                     class="select-input"
+                    [disabled]="isViewMode()"
                     [ngModel]="warehouseName()"
                     (ngModelChange)="warehouseName.set($event)"
                   >
@@ -707,7 +757,8 @@ export interface AlertThresholdInitialData {
                   class="checkbox-card"
                   *ngFor="let recipient of recipientOptions"
                   [class.checked]="isRecipientSelected(recipient.key)"
-                  (click)="toggleRecipient(recipient.key)"
+                  [class.readonly]="isViewMode()"
+                  (click)="!isViewMode() && toggleRecipient(recipient.key)"
                 >
                   <div class="checkbox-box">
                     <svg *ngIf="isRecipientSelected(recipient.key)" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
@@ -732,12 +783,24 @@ export interface AlertThresholdInitialData {
               <div
                 class="switch-wrap"
                 [class.active]="isActive()"
-                (click)="toggleStatus()"
+                [class.readonly]="isViewMode()"
+                (click)="!isViewMode() && toggleStatus()"
               >
                 <div class="switch-thumb"></div>
               </div>
               <span class="status-text">{{ isActive() ? 'Active' : 'Inactive' }}</span>
             </div>
+
+            @if (isViewMode() && auditMeta(); as meta) {
+              <div class="readonly-meta-bar">
+                @if (meta.effectiveDate) {
+                  <span>Effective Date: <strong>{{ meta.effectiveDate }}</strong></span>
+                }
+                @if (meta.lastUpdatedBy) {
+                  <span>Last Updated: <strong>{{ meta.lastUpdatedBy }}</strong> · {{ meta.lastUpdatedAt }}</span>
+                }
+              </div>
+            }
           </div>
 
           @if (formError()) {
@@ -747,8 +810,13 @@ export interface AlertThresholdInitialData {
 
         <!-- Footer -->
         <div class="modal-footer">
-          <button class="btn-cancel" type="button" (click)="closeModal()">Cancel</button>
-          <button class="btn-save" type="button" (click)="saveThreshold()">Save Alert Threshold</button>
+          @if (isViewMode()) {
+            <button class="btn-cancel" type="button" (click)="closeModal()">Close</button>
+            <button *ngIf="canEdit" class="btn-save" type="button" (click)="editRequested.emit()">Edit Threshold</button>
+          } @else {
+            <button class="btn-cancel" type="button" (click)="closeModal()">Cancel</button>
+            <button class="btn-save" type="button" (click)="saveThreshold()">Save Alert Threshold</button>
+          }
         </div>
       </div>
     </div>
@@ -756,6 +824,9 @@ export interface AlertThresholdInitialData {
 })
 export class AlertThresholdModalComponent {
   readonly Number = Number;
+
+  @Input() mode: 'add' | 'edit' | 'view' = 'add';
+  @Input() canEdit = true;
 
   @Input() set initialTier(data: AlertThresholdInitialData | null) {
     if (!data) {
@@ -769,6 +840,7 @@ export class AlertThresholdModalComponent {
       this.appliesTo.set(null);
       this.warehouseName.set('Ooty Main Warehouse');
       this.selectedRecipients.set(new Set());
+      this.auditMeta.set(null);
       this.isActive.set(false);
       this.formError.set(null);
       return;
@@ -777,17 +849,26 @@ export class AlertThresholdModalComponent {
     this.alertName.set(data.alertName);
     this.description.set(data.description);
     this.category.set(data.category);
-    this.condition.set('Stock is less than or equal to');
+    this.condition.set(data.condition || 'Stock is less than or equal to');
     this.thresholdValue.set(data.thresholdValue ?? 100);
-    this.thresholdUnit.set(data.thresholdUnit ?? 'Kg');
-    this.appliesTo.set('all');
-    this.selectedRecipients.set(new Set(['tohfa_admins']));
+    this.thresholdUnit.set(data.thresholdUnit ?? 'Score');
+    this.appliesTo.set(data.appliesTo ?? 'all');
+    this.warehouseName.set(data.warehouseName || 'Ooty Main Warehouse');
+    this.selectedRecipients.set(
+      new Set(data.recipients && data.recipients.length > 0 ? data.recipients : ['tohfa_admins']),
+    );
+    this.auditMeta.set({
+      effectiveDate: data.effectiveDate,
+      lastUpdatedBy: data.lastUpdatedBy,
+      lastUpdatedAt: data.lastUpdatedAt,
+    });
     this.isActive.set(data.isActive);
     this.formError.set(null);
   }
 
   @Output() close = new EventEmitter<void>();
   @Output() saved = new EventEmitter<AlertThresholdSavedEvent>();
+  @Output() editRequested = new EventEmitter<void>();
 
   readonly editingId = signal<string | null>(null);
   readonly alertName = signal('');
@@ -800,9 +881,18 @@ export class AlertThresholdModalComponent {
   readonly warehouseName = signal('Ooty Main Warehouse');
   readonly isActive = signal(false);
   readonly formError = signal<string | null>(null);
+  readonly auditMeta = signal<{
+    effectiveDate?: string | undefined;
+    lastUpdatedBy?: string | undefined;
+    lastUpdatedAt?: string | undefined;
+  } | null>(null);
+
+  isViewMode(): boolean {
+    return this.mode === 'view';
+  }
 
   isEditMode(): boolean {
-    return this.editingId() !== null;
+    return this.mode === 'edit';
   }
 
   readonly recipientOptions = [

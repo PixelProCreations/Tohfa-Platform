@@ -261,6 +261,7 @@ let nextId = 0;
         gap: var(--space-12);
       }
       .thumb {
+        position: relative;
         display: inline-flex;
         flex-direction: column;
         align-items: center;
@@ -272,6 +273,26 @@ let nextId = 0;
         background: var(--neutral-status-bg);
         color: var(--tohfa-muted);
         font-size: var(--fs-cap);
+        overflow: hidden;
+      }
+      .thumb svg,
+      .thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .thumb-badge {
+        position: absolute;
+        bottom: 4px;
+        right: 4px;
+        padding: 1px 6px;
+        border-radius: var(--r-xs);
+        background: rgba(34, 24, 16, 0.78);
+        color: #fff;
+        font-size: 10px;
+        font-weight: var(--fw-bold);
+        line-height: 1.4;
       }
       .thumb.empty {
         border-style: dashed;
@@ -421,7 +442,6 @@ let nextId = 0;
       </button>
       <div>
         <h2 class="title" [id]="ids.title">{{ S.EDIT_TITLE }}</h2>
-        <p class="subtitle">{{ S.EDIT_SUBTITLE }}</p>
       </div>
     </div>
 
@@ -490,17 +510,47 @@ let nextId = 0;
             <span class="field-label" [id]="id('img')">{{ S.CROP_IMAGE }}</span>
             <div class="image-row" role="group" [attr.aria-labelledby]="id('img')">
               <span class="thumb" [class.empty]="!form.hasImage" role="img" [attr.aria-label]="form.hasImage ? S.CROP_IMAGE_ALT : S.NO_IMAGE">
-                <span class="material-symbols-outlined icon" aria-hidden="true">{{ form.hasImage ? 'image' : 'hide_image' }}</span>
+                <ng-container *ngIf="form.hasImage; else emptyThumb">
+                  <img *ngIf="imagePreviewUrl; else svgCropImg" [src]="imagePreviewUrl" [alt]="S.CROP_IMAGE_ALT" />
+                  <ng-template #svgCropImg>
+                    <ng-container [ngSwitch]="cropVisualKind()">
+                      <svg *ngSwitchCase="'tomato'" viewBox="0 0 64 64" aria-hidden="true">
+                        <rect width="64" height="64" fill="#edf4e8" />
+                        <circle cx="24" cy="36" r="14" fill="#d93829" />
+                        <circle cx="42" cy="32" r="12" fill="#e84b35" />
+                        <circle cx="33" cy="44" r="11" fill="#c82d1f" />
+                      </svg>
+                      <svg *ngSwitchCase="'carrot'" viewBox="0 0 64 64" aria-hidden="true">
+                        <rect width="64" height="64" fill="#eef4ea" />
+                        <path d="M14 48 L42 22 L48 28 L18 52 Z" fill="#e87a24" />
+                        <path d="M40 20 Q48 12 52 16 Q46 22 44 26" stroke="#3c8d40" stroke-width="4" stroke-linecap="round" fill="none" />
+                      </svg>
+                      <svg *ngSwitchCase="'potato'" viewBox="0 0 64 64" aria-hidden="true">
+                        <rect width="64" height="64" fill="#f5efe6" />
+                        <ellipse cx="26" cy="38" rx="14" ry="10" fill="#c99c63" />
+                        <ellipse cx="42" cy="32" rx="12" ry="9" fill="#b7864c" />
+                      </svg>
+                      <svg *ngSwitchDefault viewBox="0 0 64 64" aria-hidden="true">
+                        <rect width="64" height="64" fill="#eaf4e6" />
+                        <path d="M18 48 C18 24 44 16 48 18 C48 42 36 48 18 48 Z" fill="#439649" />
+                      </svg>
+                    </ng-container>
+                  </ng-template>
+                  <span class="thumb-badge">Edit</span>
+                </ng-container>
+                <ng-template #emptyThumb>
+                  <span class="material-symbols-outlined icon" aria-hidden="true">hide_image</span>
+                </ng-template>
               </span>
-              <!-- Local only: toggles the placeholder tile; no file picker until uploads are integrated. -->
-              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-sm" (click)="form.hasImage = true">
+              <input #imgPicker type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="onImagePicked($event)" />
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-sm" (click)="imgPicker.click()">
                 <span class="material-symbols-outlined icon" aria-hidden="true">image</span>{{ S.REPLACE_IMAGE }}
               </button>
               <button
                 type="button"
                 class="tohfa-btn tohfa-btn-outline-amber btn-sm btn-remove"
                 [disabled]="!form.hasImage"
-                (click)="form.hasImage = false"
+                (click)="removeCropImage()"
               >
                 <span class="material-symbols-outlined icon" aria-hidden="true">delete</span>{{ S.REMOVE_IMAGE }}
               </button>
@@ -620,22 +670,23 @@ let nextId = 0;
           </div>
           <div class="field">
             <span class="field-label">{{ S.CROP_DOCUMENT }}</span>
-            <div class="doc" *ngIf="crop.master.document as doc; else noDoc">
+            <input #docPicker type="file" hidden accept=".pdf" (change)="onDocPicked($event)" />
+            <div class="doc" *ngIf="documentDraft as doc; else noDoc">
               <span class="doc-badge" aria-hidden="true">{{ S.PDF }}</span>
               <div class="doc-text">
                 <p class="doc-name">{{ doc.name }}</p>
                 <p class="doc-meta">{{ S.docMeta(doc.sizeLabel) }}</p>
               </div>
-              <!-- Inert: no file exists behind the placeholder document. -->
-              <button type="button" class="icon-btn" [attr.aria-label]="S.DOWNLOAD_DOC" [title]="S.DOWNLOAD_DOC">
+              <button type="button" class="icon-btn" [attr.aria-label]="S.DOWNLOAD_DOC" [title]="S.DOWNLOAD_DOC" (click)="downloadDoc(doc)">
                 <span class="material-symbols-outlined icon" aria-hidden="true">download</span>
               </button>
-              <!-- Inert: no file picker until uploads are integrated. -->
-              <button type="button" class="icon-btn amber" [attr.aria-label]="S.REPLACE_DOC" [title]="S.REPLACE_DOC">
+              <button type="button" class="icon-btn amber" [attr.aria-label]="S.REPLACE_DOC" [title]="S.REPLACE_DOC" (click)="docPicker.click()">
                 <span class="material-symbols-outlined icon" aria-hidden="true">sync</span>
               </button>
             </div>
-            <ng-template #noDoc><p class="muted">{{ S.NO_DOCUMENT }}</p></ng-template>
+            <ng-template #noDoc>
+              <p class="muted">{{ S.NO_DOCUMENT }}</p>
+            </ng-template>
           </div>
         </section>
       </div>
@@ -710,9 +761,12 @@ export class FarmerCropsEditComponent implements OnInit {
   options!: Record<SelectKey, readonly string[]>;
   /** Errors appear after the first save attempt, not while the admin is still typing. */
   submitted = false;
+  imagePreviewUrl: string | null = null;
+  documentDraft: { readonly name: string; readonly sizeLabel: string } | null = null;
 
   ngOnInit(): void {
     const m = this.crop.master;
+    this.documentDraft = m.document ? { ...m.document } : null;
     this.form = {
       name: this.crop.name,
       localName: m.localName,
@@ -752,6 +806,54 @@ export class FarmerCropsEditComponent implements OnInit {
 
   day(iso: string): string {
     return formatCropDay(iso, this.locale);
+  }
+
+  cropVisualKind(): 'tomato' | 'carrot' | 'potato' | 'leaf' {
+    const low = (this.form?.name || this.crop.name).toLowerCase();
+    if (low.includes('tomato')) return 'tomato';
+    if (low.includes('carrot')) return 'carrot';
+    if (low.includes('potato')) return 'potato';
+    return 'leaf';
+  }
+
+  onImagePicked(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        this.imagePreviewUrl = reader.result;
+        this.form.hasImage = true;
+      }
+    };
+    reader.readAsDataURL(file);
+    input.value = '';
+  }
+
+  removeCropImage(): void {
+    this.imagePreviewUrl = null;
+    this.form.hasImage = false;
+  }
+
+  onDocPicked(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const sizeMb = Math.max(0.1, file.size / (1024 * 1024)).toFixed(1);
+    this.documentDraft = { name: file.name, sizeLabel: `${sizeMb} MB` };
+    input.value = '';
+  }
+
+  downloadDoc(doc: { readonly name: string; readonly sizeLabel: string }): void {
+    const content = `Crop Guide: ${this.form.name}\nCode: ${this.crop.master.code}\nNotes: ${this.form.notes}\n`;
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = doc.name.replace(/\.pdf$/i, '.txt');
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   selectValue(key: SelectKey): string {
@@ -818,6 +920,7 @@ export class FarmerCropsEditComponent implements OnInit {
         stageDays: f.stageDays.map((d) => Number(d.trim())),
         notes: f.notes.trim(),
         hasImage: f.hasImage,
+        document: this.documentDraft,
       },
     });
   }

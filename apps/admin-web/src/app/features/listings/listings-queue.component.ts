@@ -4,6 +4,7 @@ import {
   Component,
   HostListener,
   type OnInit,
+  computed,
   inject,
   signal,
 } from '@angular/core';
@@ -122,13 +123,29 @@ export interface ForecastCropRecord {
   status: string;
 }
 
+export interface CalendarActivityItem {
+  id: number;
+  isoDate: string;
+  dateLabel: string;
+  stageCategory: 'planting' | 'growth' | 'exp_harvest' | 'past_harvest';
+  activityType: string;
+  crop: string;
+  scientificName: string;
+  cropRecordId: string;
+  farmer: string;
+  farmSubtitle: string;
+  zone: string;
+  plotId: string;
+  status: string;
+}
+
 export interface CalendarDayCell {
-  day: number | null;
+  iso: string;
+  day: number;
   hasGrowthStage?: boolean;
   hasPlanting?: boolean;
   hasExpectedHarvest?: boolean;
   hasPastHarvest?: boolean;
-  isSelected?: boolean;
 }
 
 export interface CropRecord {
@@ -220,25 +237,48 @@ export interface FarmerCropItem {
       .btn-back-link {
         display: inline-flex;
         align-items: center;
-        gap: 8px;
-        background: #ffffff;
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        color: var(--tohfa-ink, #1D2420);
+        gap: 5px;
+        height: 28px;
+        background: linear-gradient(180deg, #ffffff 0%, #fbf8f2 100%);
+        border: 1px solid #dfd9c9;
+        color: #4a453b;
         font-family: inherit;
-        font-size: 12px;
-        font-weight: 700;
-        line-height: 1.2;
-        padding: 8px 16px;
-        border-radius: 9px;
+        font-size: 11px;
+        font-weight: 600;
+        line-height: 1;
+        padding: 4px 11px;
+        border-radius: 999px;
         box-shadow: 0 1px 2px rgba(29, 36, 32, 0.04);
         cursor: pointer;
-        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+        transition:
+          background 0.15s ease,
+          border-color 0.15s ease,
+          color 0.15s ease,
+          box-shadow 0.15s ease;
         white-space: nowrap;
       }
+      .btn-back-link svg {
+        width: 12px;
+        height: 12px;
+        color: var(--tohfa-amber, #e48932);
+        flex-shrink: 0;
+        transition: transform 0.15s ease;
+      }
       .btn-back-link:hover {
-        background: var(--tohfa-amber-tint, #FBEEDE);
-        border-color: var(--tohfa-amber, #E48932);
-        color: var(--tohfa-brown, #8A4E15);
+        background: var(--tohfa-amber-tint, #fbeede);
+        border-color: var(--tohfa-amber, #e48932);
+        color: var(--tohfa-brown, #8a4e15);
+        box-shadow: 0 2px 6px rgba(228, 137, 50, 0.16);
+      }
+      .btn-back-link:hover svg {
+        transform: translateX(-1.5px);
+      }
+      .tohfa-modal-footer .btn-back-link {
+        height: auto;
+        padding: 8px 16px;
+        border-radius: 8px;
+        font-size: 12px;
+        background: #ffffff;
       }
 
       /* 4 Top Stat Cards */
@@ -327,26 +367,38 @@ export interface FarmerCropItem {
         display: flex;
         align-items: center;
         justify-content: center;
-        gap: 20px;
+        gap: 16px;
         margin-bottom: 16px;
       }
 
       .cal-title {
-        font-size: 13px;
+        min-width: 120px;
+        text-align: center;
+        font-size: 13.5px;
         font-weight: 700;
         color: var(--tohfa-ink, #1D2420);
       }
 
       .cal-btn {
-        background: none;
-        border: none;
+        width: 30px;
+        height: 30px;
+        padding: 0;
+        border-radius: 8px;
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
         cursor: pointer;
-        color: var(--tohfa-slate, #5C6B63);
-        padding: 4px 8px;
-        font-size: 13px;
+        color: var(--tohfa-ink, #1D2420);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 14px;
+        font-weight: 700;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       }
       .cal-btn:hover {
-        color: var(--tohfa-ink, #1D2420);
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        border-color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
       }
 
       .cal-weekdays {
@@ -439,17 +491,65 @@ export interface FarmerCropItem {
       /* Legend */
       .cal-legend {
         display: flex;
+        flex-wrap: wrap;
         align-items: center;
-        gap: 20px;
+        gap: 10px;
         margin-top: 14px;
         font-size: 11px;
         color: var(--tohfa-slate, #5C6B63);
       }
 
       .legend-item {
-        display: flex;
+        display: inline-flex;
         align-items: center;
         gap: 6px;
+        padding: 4px 10px;
+        border-radius: 999px;
+        border: 1px solid transparent;
+        background: transparent;
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--tohfa-slate, #5C6B63);
+        cursor: pointer;
+        transition: background 0.15s ease, border-color 0.15s ease;
+      }
+
+      .legend-item:hover {
+        background: #FAF6EE;
+      }
+
+      .legend-item.active {
+        background: #FFF6E8;
+        border-color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .cal-day-header-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin: 0 0 12px 0;
+        flex-wrap: wrap;
+      }
+
+      .btn-scope-toggle {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        color: var(--tohfa-brown, #8A4E15);
+        border-radius: 8px;
+        padding: 6px 12px;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn-scope-toggle:hover,
+      .btn-scope-toggle.active {
+        background: #FFF6E8;
+        border-color: var(--tohfa-amber, #E48932);
       }
 
       /* Search Bar */
@@ -624,7 +724,7 @@ export interface FarmerCropItem {
 
       .qa-grid {
         display: grid;
-        grid-template-columns: repeat(6, 1fr);
+        grid-template-columns: repeat(5, 1fr);
         gap: 12px;
       }
 
@@ -661,75 +761,361 @@ export interface FarmerCropItem {
       }
 
       /* HARVEST FORECAST & INSIGHTS VIEW */
+      .forecast-header-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 16px;
+        flex-wrap: wrap;
+        margin-bottom: 18px;
+      }
+
+      .forecast-header-sub {
+        font-size: 11.5px;
+        color: var(--tohfa-slate, #5C6B63);
+        margin: 2px 0 0 0;
+        font-weight: 500;
+      }
+
       .segmented-forecast-tabs {
         display: inline-flex;
-        background: #F4F1EA;
+        background: #ffffff;
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 8px;
-        padding: 3px;
-        gap: 3px;
+        border-radius: 10px;
+        padding: 4px;
+        gap: 4px;
+        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.04);
       }
 
       .seg-forecast-btn {
         border: none;
         background: transparent;
-        padding: 6px 16px;
-        border-radius: 6px;
-        font-size: 11px;
+        padding: 7px 18px;
+        border-radius: 7px;
+        font-size: 11.5px;
         font-weight: 700;
         color: var(--tohfa-slate, #5C6B63);
         cursor: pointer;
         transition: all 0.15s ease;
       }
 
+      .seg-forecast-btn:hover:not(.active) {
+        background: #F7F4ED;
+        color: var(--tohfa-ink, #1D2420);
+      }
+
       .seg-forecast-btn.active {
         background: var(--tohfa-amber, #E48932);
         color: #ffffff;
-        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.1);
+        box-shadow: 0 2px 5px rgba(228, 137, 50, 0.28);
+      }
+
+      .forecast-kpi-grid {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        margin-bottom: 16px;
+      }
+
+      .forecast-kpi-card {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        padding: 14px 16px;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        box-shadow: 0 2px 8px rgba(29, 36, 32, 0.03);
+      }
+
+      .forecast-kpi-card.highlight {
+        background: #F1F8F4;
+        border-color: #CDE6D5;
+      }
+
+      .forecast-kpi-icon {
+        width: 38px;
+        height: 38px;
+        border-radius: 10px;
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        color: var(--tohfa-amber, #E48932);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
+      .forecast-kpi-card.highlight .forecast-kpi-icon {
+        background: #ffffff;
+        color: var(--ok, #1E8E5A);
+      }
+
+      .forecast-kpi-val {
+        font-size: 18px;
+        font-weight: 800;
+        color: var(--tohfa-ink, #1D2420);
+        line-height: 1.15;
+        font-variant-numeric: tabular-nums;
+      }
+
+      .forecast-kpi-card.highlight .forecast-kpi-val {
+        color: var(--ok, #16794F);
+      }
+
+      .forecast-kpi-lbl {
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--tohfa-slate, #5C6B63);
+        margin-top: 2px;
+      }
+
+      .forecast-toolbar-card {
+        background: #ffffff;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 12px;
+        padding: 12px 16px;
+        margin-bottom: 14px;
+        box-shadow: 0 2px 8px rgba(29, 36, 32, 0.03);
       }
 
       .forecast-filter-bar {
         display: flex;
         align-items: center;
         justify-content: space-between;
-        margin-bottom: 14px;
+        gap: 12px;
+        flex-wrap: wrap;
       }
 
       .time-filter-pills {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: 6px;
+        flex-wrap: wrap;
       }
 
       .time-pill-btn {
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        background: #ffffff;
-        padding: 5px 12px;
+        background: #FCFBF8;
+        padding: 6px 13px;
         border-radius: 20px;
-        font-size: 10.5px;
+        font-size: 11px;
         font-weight: 600;
         color: var(--tohfa-slate, #5C6B63);
         cursor: pointer;
         transition: all 0.15s ease;
       }
 
+      .time-pill-btn:hover:not(.active) {
+        background: #F4EFE6;
+        color: var(--tohfa-ink, #1D2420);
+      }
+
       .time-pill-btn.active {
         background: var(--tohfa-amber, #E48932);
         border-color: var(--tohfa-amber, #E48932);
         color: #ffffff;
+        box-shadow: 0 1px 4px rgba(228, 137, 50, 0.25);
+      }
+
+      .forecast-search-box {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 280px;
+        padding: 7px 12px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 9px;
+        background: #FCFBF8;
+        color: var(--tohfa-slate, #5C6B63);
+        transition: border-color 0.15s ease, background 0.15s ease;
+      }
+
+      .forecast-search-box:focus-within {
+        border-color: var(--tohfa-amber, #E48932);
+        background: #ffffff;
+      }
+
+      .forecast-search-box input {
+        border: none;
+        outline: none;
+        background: transparent;
+        width: 100%;
+        font-size: 11.5px;
+        color: var(--tohfa-ink, #1D2420);
+        font-family: inherit;
+      }
+
+      .forecast-search-box input::placeholder {
+        color: #9CA3AF;
+      }
+
+      .forecast-filter-toggle {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #ffffff;
+        color: var(--tohfa-ink, #1D2420);
+        padding: 7px 12px;
+        border-radius: 9px;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+        transition: all 0.15s ease;
+      }
+
+      .forecast-filter-toggle.active,
+      .forecast-filter-toggle:hover {
+        border-color: var(--tohfa-amber, #E48932);
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        color: #9A5513;
+      }
+
+      .forecast-extra-filters {
+        margin-top: 12px;
+        padding-top: 12px;
+        border-top: 1px dashed var(--tohfa-border, #E4E0D3);
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        flex-wrap: wrap;
+      }
+
+      .forecast-select {
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        border-radius: 8px;
+        background: #FCFBF8;
+        padding: 5px 10px;
+        font-size: 11px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        font-family: inherit;
+        outline: none;
+        cursor: pointer;
+      }
+
+      .forecast-meta-strip {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        margin-bottom: 10px;
+        font-size: 11.5px;
+        color: var(--tohfa-slate, #5C6B63);
+        font-weight: 600;
       }
 
       .forecast-table th {
-        font-size: 10.5px;
+        font-size: 10px;
+        text-transform: uppercase;
+        letter-spacing: 0.45px;
         color: var(--tohfa-slate, #5C6B63);
         font-weight: 700;
-        padding: 10px 12px;
+        padding: 12px 14px;
+        border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
+        white-space: nowrap;
       }
 
       .forecast-table td {
-        padding: 12px;
-        font-size: 11px;
+        padding: 13px 14px;
+        font-size: 11.5px;
         vertical-align: middle;
+        border-bottom: 1px solid #F1EDE4;
+      }
+
+      .forecast-table tbody tr {
+        transition: background 0.14s ease;
+      }
+
+      .forecast-table tbody tr:hover {
+        background: #FCF8F2;
+      }
+
+      .forecast-crop-main {
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+        line-height: 1.3;
+      }
+
+      .forecast-farmer-sub {
+        font-size: 10.5px;
+        color: var(--tohfa-slate, #5C6B63);
+        font-weight: 500;
+        margin-top: 2px;
+      }
+
+      .forecast-zone-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: #F4EFE6;
+        color: #5A4736;
+        font-size: 10px;
+        font-weight: 700;
+        margin-bottom: 3px;
+      }
+
+      .forecast-plot-code {
+        display: block;
+        font-size: 10.5px;
+        color: var(--tohfa-slate, #5C6B63);
+        font-variant-numeric: tabular-nums;
+      }
+
+      .forecast-stage-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 4px 9px;
+        border-radius: 999px;
+        background: #F7F4ED;
+        border: 1px solid #E6E0D3;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: var(--tohfa-ink, #1D2420);
+        white-space: nowrap;
+      }
+
+      .forecast-unavail-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 3px 9px;
+        border-radius: 999px;
+        background: #FEF2F2;
+        border: 1px solid #FECACA;
+        color: #DC2626;
+        font-size: 10.5px;
+        font-weight: 700;
+      }
+
+      .forecast-row-view {
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--tohfa-amber, #E48932);
+        opacity: 0.85;
+        white-space: nowrap;
+      }
+
+      .forecast-table tbody tr:hover .forecast-row-view {
+        opacity: 1;
+        text-decoration: underline;
+      }
+
+      @media (max-width: 1100px) {
+        .forecast-kpi-grid {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+
+      @media (max-width: 640px) {
+        .forecast-kpi-grid {
+          grid-template-columns: minmax(0, 1fr);
+        }
+        .forecast-search-box {
+          width: 100%;
+        }
       }
 
       /* CROP DATA & CROP COMPARE STYLES */
@@ -2269,21 +2655,37 @@ export interface FarmerCropItem {
       .detail-icon-back-btn {
         width: 32px;
         height: 32px;
+        padding: 0;
+        flex-shrink: 0;
         border-radius: 9px;
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        background: #ffffff;
+        border: 1px solid #dfd9c9;
+        background: linear-gradient(180deg, #ffffff 0%, #fbf8f2 100%);
         color: var(--tohfa-ink, #1D2420);
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        box-shadow: 0 1px 2px rgba(29, 36, 32, 0.04);
         cursor: pointer;
         transition: all 0.15s ease;
       }
 
+      .detail-icon-back-btn svg {
+        display: block;
+        width: 15px;
+        height: 15px;
+        flex-shrink: 0;
+        stroke: currentColor;
+        transition: transform 0.15s ease;
+      }
+
       .detail-icon-back-btn:hover {
-        background: #FAF2EB;
+        background: var(--tohfa-amber-tint, #FBEEDE);
         border-color: var(--tohfa-amber, #E48932);
         color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .detail-icon-back-btn:hover svg {
+        transform: translateX(-1px);
       }
 
       .detail-action-btn-outline {
@@ -2525,6 +2927,7 @@ export interface FarmerCropItem {
         right: 10px;
         width: 28px;
         height: 28px;
+        padding: 0;
         border-radius: 7px;
         background: rgba(255, 255, 255, 0.96);
         border: 1px solid #F3E0DF;
@@ -2680,9 +3083,8 @@ export interface FarmerCropItem {
               <path d="M19 17h1a1 1 0 0 0 1-1v-3.5a1.5 1.5 0 0 0-1.5-1.5H16l-3-6H7a1 1 0 0 0-1 1v6"></path>
               <path d="M5 17H4a1 1 0 0 1-1-1v-2a1 1 0 0 1 1-1h2"></path>
             </svg>
-            <span>Produce & Crops Management</span>
+            <span>Produce &amp; Crops Management</span>
           </h1>
-          <p class="page-subtitle">October 2026 · 43 crop records</p>
         </div>
       </div>
 
@@ -2711,7 +3113,7 @@ export interface FarmerCropItem {
           </div>
           <div class="stat-content">
             <span class="stat-label">Expected harvests this month (forecast)</span>
-            <span class="stat-val">3</span>
+            <span class="stat-val">{{ monthExpectedHarvestCount() }}</span>
           </div>
         </div>
 
@@ -2748,9 +3150,9 @@ export interface FarmerCropItem {
       <!-- Calendar Container -->
       <div class="content-box">
         <div class="cal-nav">
-          <button type="button" class="cal-btn">&lt;</button>
-          <span class="cal-title">October 2026</span>
-          <button type="button" class="cal-btn">&gt;</button>
+          <button type="button" class="cal-btn" aria-label="Previous month" (click)="shiftCalendarMonth(-1)">&lt;</button>
+          <span class="cal-title">{{ calendarMonthLabel() }}</span>
+          <button type="button" class="cal-btn" aria-label="Next month" (click)="shiftCalendarMonth(1)">&gt;</button>
         </div>
 
         <div class="cal-weekdays">
@@ -2758,79 +3160,58 @@ export interface FarmerCropItem {
         </div>
 
         <div class="cal-grid">
-          <div class="cal-cell empty"></div>
-          
-          <div class="cal-cell selected" (click)="selectDay(1)">
-            <span class="cal-day-num">1</span>
-            <div class="cal-dots-wrap"><span class="dot-growth"></span></div>
-          </div>
-          
-          <div class="cal-cell" (click)="selectDay(2)"><span class="cal-day-num">2</span><div class="cal-dots-wrap"></div></div>
-          
-          <div class="cal-cell" (click)="selectDay(3)">
-            <span class="cal-day-num">3</span>
-            <div class="cal-dots-wrap"><span class="dot-growth"></span></div>
-          </div>
-          
-          <div class="cal-cell" (click)="selectDay(4)"><span class="cal-day-num">4</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(5)"><span class="cal-day-num">5</span><div class="cal-dots-wrap"></div></div>
-          
-          <div class="cal-cell" (click)="selectDay(6)">
-            <span class="cal-day-num">6</span>
-            <div class="cal-dots-wrap"><span class="dot-growth"></span></div>
-          </div>
+          <div class="cal-cell empty" *ngFor="let blank of calendarLeadingEmpties()"></div>
 
-          <div class="cal-cell" (click)="selectDay(7)"><span class="cal-day-num">7</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(8)"><span class="cal-day-num">8</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(9)">
-            <span class="cal-day-num">9</span>
-            <div class="cal-dots-wrap"><span class="dot-growth"></span></div>
-          </div>
-          <div class="cal-cell" (click)="selectDay(10)"><span class="cal-day-num">10</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(11)"><span class="cal-day-num">11</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(12)"><span class="cal-day-num">12</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(13)"><span class="cal-day-num">13</span><div class="cal-dots-wrap"></div></div>
-
-          <div class="cal-cell selected" (click)="selectDay(14)">
-            <span class="cal-day-num">14</span>
-            <div class="cal-dots-wrap"><span class="dot-planting"></span></div>
-          </div>
-          <div class="cal-cell" (click)="selectDay(15)"><span class="cal-day-num">15</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(16)"><span class="cal-day-num">16</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(17)"><span class="cal-day-num">17</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(18)"><span class="cal-day-num">18</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(19)"><span class="cal-day-num">19</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(20)">
-            <span class="cal-day-num">20</span>
-            <div class="cal-dots-wrap"><span class="dot-exp-harvest"></span></div>
-          </div>
-
-          <div class="cal-cell" (click)="selectDay(21)">
-            <span class="cal-day-num">21</span>
-            <div class="cal-dots-wrap"><span class="dot-exp-harvest"></span></div>
-          </div>
-          <div class="cal-cell" (click)="selectDay(22)"><span class="cal-day-num">22</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(23)"><span class="cal-day-num">23</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(24)"><span class="cal-day-num">24</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(25)"><span class="cal-day-num">25</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(26)"><span class="cal-day-num">26</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(27)"><span class="cal-day-num">27</span><div class="cal-dots-wrap"></div></div>
-
-          <div class="cal-cell" (click)="selectDay(28)"><span class="cal-day-num">28</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(29)"><span class="cal-day-num">29</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(30)"><span class="cal-day-num">30</span><div class="cal-dots-wrap"></div></div>
-          <div class="cal-cell" (click)="selectDay(31)">
-            <span class="cal-day-num">31</span>
-            <div class="cal-dots-wrap"><span class="dot-exp-harvest"></span></div>
+          <div
+            class="cal-cell"
+            *ngFor="let cell of calendarDayCells()"
+            [class.selected]="!showAllMonthActivities() && selectedDateIso() === cell.iso"
+            (click)="selectCalendarDay(cell.iso)"
+          >
+            <span class="cal-day-num">{{ cell.day }}</span>
+            <div class="cal-dots-wrap">
+              <span class="dot-planting" *ngIf="cell.hasPlanting" title="Planting"></span>
+              <span class="dot-growth" *ngIf="cell.hasGrowthStage" title="Growth stage"></span>
+              <span class="dot-exp-harvest" *ngIf="cell.hasExpectedHarvest" title="Expected harvest"></span>
+              <span class="dot-past-harvest" *ngIf="cell.hasPastHarvest" title="Past harvest"></span>
+            </div>
           </div>
         </div>
 
-        <!-- Legend -->
+        <!-- Legend (clickable filter) -->
         <div class="cal-legend">
-          <div class="legend-item"><span class="dot-planting"></span><span>Planting</span></div>
-          <div class="legend-item"><span class="dot-growth"></span><span>Growth stage</span></div>
-          <div class="legend-item"><span class="dot-exp-harvest"></span><span>Expected harvest</span></div>
-          <div class="legend-item"><span class="dot-past-harvest"></span><span>Past harvest</span></div>
+          <button
+            type="button"
+            class="legend-item"
+            [class.active]="calendarStageFilter() === 'planting'"
+            (click)="toggleCalendarStageFilter('planting')"
+          >
+            <span class="dot-planting"></span><span>Planting</span>
+          </button>
+          <button
+            type="button"
+            class="legend-item"
+            [class.active]="calendarStageFilter() === 'growth'"
+            (click)="toggleCalendarStageFilter('growth')"
+          >
+            <span class="dot-growth"></span><span>Growth stage</span>
+          </button>
+          <button
+            type="button"
+            class="legend-item"
+            [class.active]="calendarStageFilter() === 'exp_harvest'"
+            (click)="toggleCalendarStageFilter('exp_harvest')"
+          >
+            <span class="dot-exp-harvest"></span><span>Expected harvest</span>
+          </button>
+          <button
+            type="button"
+            class="legend-item"
+            [class.active]="calendarStageFilter() === 'past_harvest'"
+            (click)="toggleCalendarStageFilter('past_harvest')"
+          >
+            <span class="dot-past-harvest"></span><span>Past harvest</span>
+          </button>
         </div>
       </div>
 
@@ -2843,7 +3224,12 @@ export interface FarmerCropItem {
           </svg>
           <input type="text" class="search-input" placeholder="Search common or scientific name" [(ngModel)]="searchQuery" />
         </div>
-        <button type="button" class="filter-icon-btn" title="Filter options">
+        <button
+          type="button"
+          class="filter-icon-btn"
+          title="Reset calendar filters"
+          (click)="resetCalendarView()"
+        >
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <line x1="4" y1="21" x2="4" y2="14"></line>
             <line x1="4" y1="10" x2="4" y2="3"></line>
@@ -2858,8 +3244,20 @@ export interface FarmerCropItem {
         </button>
       </div>
 
-      <!-- 1 Oct 2026 Heading -->
-      <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0 0 12px 0;">1 Oct 2026</h3>
+      <!-- Selected Day / Month Activities Heading -->
+      <div class="cal-day-header-row">
+        <h3 style="font-size: 13.5px; font-weight: 800; color: var(--tohfa-ink, #1D2420); margin: 0;">
+          {{ showAllMonthActivities() ? (calendarMonthLabel() + ' · All Activities') : selectedDateLabel() }}
+        </h3>
+        <button
+          type="button"
+          class="btn-scope-toggle"
+          [class.active]="showAllMonthActivities()"
+          (click)="showAllMonthActivities.set(!showAllMonthActivities())"
+        >
+          {{ showAllMonthActivities() ? 'Filter by Selected Day' : ('View All in ' + calendarMonthLabel()) }}
+        </button>
+      </div>
 
       <!-- Activities Table -->
       <div class="table-card">
@@ -2877,21 +3275,26 @@ export interface FarmerCropItem {
             </tr>
           </thead>
           <tbody>
-            <tr>
+            <tr *ngFor="let act of filteredCalendarActivities()">
               <td>
                 <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">
-                  <span class="dot-growth"></span>
-                  <span>Crop development</span>
+                  <span
+                    [class.dot-planting]="act.stageCategory === 'planting'"
+                    [class.dot-growth]="act.stageCategory === 'growth'"
+                    [class.dot-exp-harvest]="act.stageCategory === 'exp_harvest'"
+                    [class.dot-past-harvest]="act.stageCategory === 'past_harvest'"
+                  ></span>
+                  <span>{{ act.activityType }}</span>
                 </span>
               </td>
-              <td><strong>Potato</strong></td>
-              <td>Selvi</td>
-              <td>Coonoor</td>
-              <td>PLT-00131-1</td>
-              <td>1 Oct 2026</td>
-              <td><span class="badge-recorded">Recorded</span></td>
+              <td><strong>{{ act.crop }}</strong></td>
+              <td>{{ act.farmer }}</td>
+              <td>{{ act.zone }}</td>
+              <td>{{ act.plotId }}</td>
+              <td>{{ act.dateLabel }}</td>
+              <td><span class="badge-recorded">{{ act.status }}</span></td>
               <td>
-                <button type="button" class="btn-eye" (click)="openCropDetail('Tomato · CR-2026-0017', 'Ramesh Kumar Farm')">
+                <button type="button" class="btn-eye" (click)="openCropDetail(act.crop + ' · ' + act.cropRecordId, act.farmSubtitle)">
                   <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                     <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                     <circle cx="12" cy="12" r="3"></circle>
@@ -2899,25 +3302,17 @@ export interface FarmerCropItem {
                 </button>
               </td>
             </tr>
-            <tr>
-              <td>
-                <span style="display: inline-flex; align-items: center; gap: 6px; font-weight: 700;">
-                  <span class="dot-planting"></span>
-                  <span>Planting</span>
-                </span>
-              </td>
-              <td><strong>Cabbage</strong></td>
-              <td>Arun</td>
-              <td>Ooty</td>
-              <td>PLT-00215-2</td>
-              <td>1 Oct 2026</td>
-              <td><span class="badge-recorded">Recorded</span></td>
-              <td>
-                <button type="button" class="btn-eye" (click)="openCropDetail('Cabbage · CR-2026-0018', 'Arun Farm')">
-                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
+            <tr *ngIf="filteredCalendarActivities().length === 0">
+              <td colspan="8" style="text-align: center; padding: 26px 16px; color: var(--tohfa-slate, #5C6B63); font-size: 12.5px;">
+                No crop activities scheduled for {{ showAllMonthActivities() ? calendarMonthLabel() : selectedDateLabel() }}.
+                <button
+                  *ngIf="!showAllMonthActivities()"
+                  type="button"
+                  class="btn-scope-toggle"
+                  style="margin-left: 10px;"
+                  (click)="showAllMonthActivities.set(true)"
+                >
+                  Show all {{ calendarMonthLabel() }} activities
                 </button>
               </td>
             </tr>
@@ -2947,16 +3342,6 @@ export interface FarmerCropItem {
               </svg>
             </div>
             <span class="qa-label">Harvest Forecast & Crop Insights</span>
-          </div>
-
-          <div class="qa-item" (click)="openCropHistory()">
-            <div class="qa-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="10"></circle>
-                <polyline points="12 6 12 12 8 14"></polyline>
-              </svg>
-            </div>
-            <span class="qa-label">Crop History & Records</span>
           </div>
 
           <div class="qa-item" (click)="openCropData()">
@@ -4274,7 +4659,7 @@ export interface FarmerCropItem {
                       <td style="white-space: nowrap;">12 Feb 2025</td>
                       <td>INP-2025-0067 (Compost, 2,000 kg)</td>
                       <td>
-                        <a (click)="activeCropTab.set('Nutrition')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                        <a (click)="openFarmerProfile('soil')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                             <circle cx="12" cy="12" r="3"></circle>
@@ -4288,7 +4673,7 @@ export interface FarmerCropItem {
                       <td style="white-space: nowrap;">20 Dec 2024</td>
                       <td>INP-2025-0029 (Rock Phosphate, 250 kg)</td>
                       <td>
-                        <a (click)="activeCropTab.set('Nutrition')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                        <a (click)="openFarmerProfile('soil')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                             <circle cx="12" cy="12" r="3"></circle>
@@ -4302,7 +4687,7 @@ export interface FarmerCropItem {
                       <td style="white-space: nowrap;">05 Nov 2024</td>
                       <td>INP-2024-0198 (Green Manure, 25 kg)</td>
                       <td>
-                        <a (click)="activeCropTab.set('Nutrition')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
+                        <a (click)="openFarmerProfile('soil')" style="color: var(--tohfa-amber, #E48932); font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; white-space: nowrap;">
                           <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                             <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
                             <circle cx="12" cy="12" r="3"></circle>
@@ -4321,11 +4706,11 @@ export interface FarmerCropItem {
     </ng-container>
 
     <!-- ========================================================================= -->
-    <!-- SCREEN 4: HARVEST FORECAST & INSIGHTS (Screenshots 2, 3, 4, 5)            -->
+    <!-- SCREEN 4: HARVEST FORECAST & INSIGHTS                                     -->
     <!-- ========================================================================= -->
     <ng-container *ngIf="currentView() === 'forecast_insights'">
-      <!-- Header -->
-      <div class="page-header" style="margin-bottom: 16px;">
+      <!-- Header + Segmented Main Tabs -->
+      <div class="forecast-header-bar">
         <div class="page-title-row">
           <button type="button" class="btn-back-link" (click)="setProduceView('calendar')">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
@@ -4334,20 +4719,24 @@ export interface FarmerCropItem {
             </svg>
             <span>Back to Produce & Crops</span>
           </button>
-          <h1 class="page-title" style="display: flex; align-items: center; gap: 8px;">
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
-              <line x1="18" y1="20" x2="18" y2="10"></line>
-              <line x1="12" y1="20" x2="12" y2="4"></line>
-              <line x1="6" y1="20" x2="6" y2="14"></line>
-            </svg>
-            <span>Harvest Forecast & Insights</span>
-          </h1>
+          <div style="display: flex; align-items: center; gap: 11px;">
+            <span class="title-badge-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3">
+                <line x1="18" y1="20" x2="18" y2="10"></line>
+                <line x1="12" y1="20" x2="12" y2="4"></line>
+                <line x1="6" y1="20" x2="6" y2="14"></line>
+              </svg>
+            </span>
+            <div>
+              <h1 class="page-title">Harvest Forecast & Insights</h1>
+              <p class="forecast-header-sub">
+                Upcoming harvest windows, expected yield volumes, and seasonal crop trends across Nilgiris zones
+              </p>
+            </div>
+          </div>
         </div>
-      </div>
 
-      <!-- Segmented Main Tabs: Forecast vs Insights (Screenshot 2 & 4) -->
-      <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 18px;">
-        <div class="segmented-forecast-tabs">
+        <div class="segmented-forecast-tabs" role="tablist" aria-label="Harvest forecast views">
           <button
             type="button"
             class="seg-forecast-btn"
@@ -4367,58 +4756,176 @@ export interface FarmerCropItem {
         </div>
       </div>
 
-      <!-- SUB-TAB 1: FORECAST TABLE (Screenshots 2 & 3) -->
+      <!-- SUB-TAB 1: FORECAST TABLE -->
       <div *ngIf="forecastSubTab() === 'forecast'">
-        <!-- Filter bar: Time filter pills + Search input -->
-        <div class="forecast-filter-bar">
-          <div class="time-filter-pills">
+        <!-- Summary KPI Strip -->
+        <section class="forecast-kpi-grid">
+          <div class="forecast-kpi-card">
+            <span class="forecast-kpi-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+              </svg>
+            </span>
+            <div>
+              <div class="forecast-kpi-val">{{ forecastSummary().totalRecords }}</div>
+              <div class="forecast-kpi-lbl">Crop Harvest Records</div>
+            </div>
+          </div>
+
+          <div class="forecast-kpi-card">
+            <span class="forecast-kpi-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+                <line x1="16" y1="2" x2="16" y2="6"></line>
+                <line x1="8" y1="2" x2="8" y2="6"></line>
+                <line x1="3" y1="10" x2="21" y2="10"></line>
+              </svg>
+            </span>
+            <div>
+              <div class="forecast-kpi-val">{{ forecastSummary().calculatedCount }}</div>
+              <div class="forecast-kpi-lbl">Calculated Harvest Dates</div>
+            </div>
+          </div>
+
+          <div class="forecast-kpi-card">
+            <span class="forecast-kpi-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1">
+                <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path>
+              </svg>
+            </span>
+            <div>
+              <div class="forecast-kpi-val">{{ forecastSummary().enteredYieldLabel }}</div>
+              <div class="forecast-kpi-lbl">Farmer-Entered Expected Qty</div>
+            </div>
+          </div>
+
+          <div class="forecast-kpi-card highlight">
+            <span class="forecast-kpi-icon">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <polyline points="20 6 9 17 4 12"></polyline>
+              </svg>
+            </span>
+            <div>
+              <div class="forecast-kpi-val">{{ forecastSummary().recordedCount }} Recorded</div>
+              <div class="forecast-kpi-lbl">Harvest Stage Verified</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Unified Toolbar Card -->
+        <div class="forecast-toolbar-card">
+          <div class="forecast-filter-bar">
+            <div class="time-filter-pills">
+              <button
+                type="button"
+                *ngFor="let tf of ['Next 30 days', 'Next 60 days', 'Next 90 days', 'All']"
+                class="time-pill-btn"
+                [class.active]="forecastTimeFilter() === tf"
+                (click)="forecastTimeFilter.set(tf)"
+              >
+                {{ tf }}
+              </button>
+            </div>
+
+            <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+              <div class="forecast-search-box">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8"></circle>
+                  <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                </svg>
+                <input
+                  type="text"
+                  placeholder="Search crop, farmer, plot or zone..."
+                  [ngModel]="forecastSearchQuery()"
+                  (ngModelChange)="forecastSearchQuery.set($event)"
+                />
+                <button
+                  *ngIf="forecastSearchQuery().trim().length > 0"
+                  type="button"
+                  (click)="forecastSearchQuery.set('')"
+                  aria-label="Clear search"
+                  style="border: none; background: transparent; color: #9CA3AF; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 2px;"
+                >
+                  ×
+                </button>
+              </div>
+
+              <button
+                type="button"
+                class="forecast-filter-toggle"
+                [class.active]="forecastFiltersExpanded() || forecastZoneFilter() !== 'All' || forecastOnlyWithQuantity()"
+                (click)="forecastFiltersExpanded.set(!forecastFiltersExpanded())"
+              >
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <line x1="4" y1="21" x2="4" y2="14"></line>
+                  <line x1="4" y1="10" x2="4" y2="3"></line>
+                  <line x1="12" y1="21" x2="12" y2="12"></line>
+                  <line x1="12" y1="8" x2="12" y2="3"></line>
+                  <line x1="20" y1="21" x2="20" y2="16"></line>
+                  <line x1="20" y1="12" x2="20" y2="3"></line>
+                </svg>
+                <span>Filters</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="forecast-extra-filters" *ngIf="forecastFiltersExpanded()">
+            <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap;">
+              <label style="display: inline-flex; align-items: center; gap: 8px; font-size: 11px; font-weight: 700; color: var(--tohfa-slate, #5C6B63);">
+                <span>Zone:</span>
+                <select
+                  class="forecast-select"
+                  [ngModel]="forecastZoneFilter()"
+                  (ngModelChange)="forecastZoneFilter.set($event)"
+                >
+                  <option value="All">All Zones</option>
+                  <option value="Coonoor">Coonoor</option>
+                  <option value="Ooty">Ooty</option>
+                  <option value="Kotagiri">Kotagiri</option>
+                  <option value="Gudalur">Gudalur</option>
+                </select>
+              </label>
+
+              <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 600; color: var(--tohfa-ink, #1D2420); cursor: pointer;">
+                <input
+                  type="checkbox"
+                  [ngModel]="forecastOnlyWithQuantity()"
+                  (ngModelChange)="forecastOnlyWithQuantity.set($event)"
+                  style="accent-color: var(--tohfa-amber, #E48932);"
+                />
+                <span>Only with entered quantity</span>
+              </label>
+            </div>
+
             <button
               type="button"
-              *ngFor="let tf of ['Next 30 days', 'Next 60 days', 'Next 90 days', 'All']"
-              class="time-pill-btn"
-              [class.active]="forecastTimeFilter() === tf"
-              (click)="forecastTimeFilter.set(tf)"
+              (click)="resetForecastFilters()"
+              style="border: none; background: transparent; color: var(--tohfa-amber, #E48932); font-size: 11px; font-weight: 700; cursor: pointer; padding: 2px 6px;"
             >
-              {{ tf }}
-            </button>
-          </div>
-
-          <div style="display: flex; align-items: center; gap: 8px;">
-            <div class="search-input-wrap" style="width: 280px;">
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="11" cy="11" r="8"></circle>
-                <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-              </svg>
-              <input
-                type="text"
-                placeholder="Search common or scientific name"
-                [(ngModel)]="searchQuery"
-                class="search-input"
-              />
-            </div>
-            <button type="button" class="filter-icon-btn" style="border: 1px solid var(--tohfa-border, #E4E0D3); padding: 7px 10px; border-radius: 8px; background: #ffffff;">
-              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="4" y1="21" x2="4" y2="14"></line>
-                <line x1="4" y1="10" x2="4" y2="3"></line>
-                <line x1="12" y1="21" x2="12" y2="12"></line>
-                <line x1="12" y1="8" x2="12" y2="3"></line>
-                <line x1="20" y1="21" x2="20" y2="16"></line>
-                <line x1="20" y1="12" x2="20" y2="3"></line>
-              </svg>
+              Reset all filters
             </button>
           </div>
         </div>
 
-        <div style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); font-weight: 600; margin-bottom: 10px;">
-          43 crop records
+        <div class="forecast-meta-strip">
+          <span>
+            Showing {{ filteredForecastRecords().length }}
+            <ng-container *ngIf="forecastTimeFilter() === 'All' && forecastZoneFilter() === 'All' && !forecastOnlyWithQuantity() && !forecastSearchQuery().trim(); else filteredNote">
+              of 43 crop records
+            </ng-container>
+            <ng-template #filteredNote>matching crop records</ng-template>
+          </span>
+          <span style="font-size: 10.5px; color: var(--tohfa-muted, #9AA294); font-weight: 500;">
+            Click any row to open crop & harvest details
+          </span>
         </div>
 
-        <!-- Big Forecast Table -->
-        <div class="table-card">
-          <table class="custom-table forecast-table">
+        <!-- Forecast Table Card -->
+        <div class="table-card" style="box-shadow: 0 2px 10px rgba(29, 36, 32, 0.04);">
+          <table class="custom-table forecast-table" *ngIf="filteredForecastRecords().length > 0; else emptyForecastState">
             <thead>
-              <tr style="background: #FDF3EB;">
-                <th style="width: 40px;">#</th>
+              <tr style="background: #F8F4EC;">
+                <th style="width: 44px;">#</th>
                 <th>Crop & Farmer</th>
                 <th>Zone / Plot</th>
                 <th>Planting Date</th>
@@ -4427,45 +4934,84 @@ export interface FarmerCropItem {
                 <th>Actual Harvest</th>
                 <th>Expected Quantity</th>
                 <th>Last Updated</th>
-                <th>Status / Action</th>
+                <th>Status & Action</th>
               </tr>
             </thead>
             <tbody>
-              <tr *ngFor="let row of forecastRecords" (click)="openCropDetail(row.cropFarmer.split(' - ')[0] + ' · CR-2025-0001', row.cropFarmer.split(' - ')[1] + ' Farm · ' + row.zonePlot)" style="cursor: pointer;">
-                <td style="color: var(--tohfa-slate, #5C6B63); font-weight: 500;">{{ row.id }}</td>
-                <td style="font-weight: 700; color: var(--tohfa-ink, #1D2420);">{{ row.cropFarmer }}</td>
-                <td style="color: var(--tohfa-slate, #5C6B63);">{{ row.zonePlot }}</td>
-                <td>{{ row.plantingDate }}</td>
-                <td>{{ row.currentStage }}</td>
-                <td>
-                  <span [style.color]="row.expectedHarvest === 'Unavailable' ? '#DC2626' : 'var(--tohfa-ink, #1D2420)'" [style.font-weight]="row.expectedHarvest === 'Unavailable' ? '700' : '500'">
-                    {{ row.expectedHarvest }}
-                  </span>
-                  <span *ngIf="row.expectedHarvestSub" style="display: block; font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">
-                    {{ row.expectedHarvestSub }}
-                  </span>
+              <tr
+                *ngFor="let row of filteredForecastRecords()"
+                (click)="openCropDetail(row.cropFarmer.split(' - ')[0] + ' · CR-2025-0001', row.cropFarmer.split(' - ')[1] + ' Farm · ' + row.zonePlot)"
+                style="cursor: pointer;"
+              >
+                <td style="color: var(--tohfa-muted, #9AA294); font-weight: 600; font-variant-numeric: tabular-nums;">
+                  {{ row.id < 10 ? '0' + row.id : row.id }}
                 </td>
                 <td>
-                  <span>{{ row.actualHarvest }}</span>
+                  <div class="forecast-crop-main">{{ splitCropFarmer(row.cropFarmer).crop }}</div>
+                  <div class="forecast-farmer-sub">{{ splitCropFarmer(row.cropFarmer).farmer }}</div>
+                </td>
+                <td>
+                  <span class="forecast-zone-pill">{{ splitZonePlot(row.zonePlot).zone }}</span>
+                  <span class="forecast-plot-code">{{ splitZonePlot(row.zonePlot).plot }}</span>
+                </td>
+                <td style="white-space: nowrap; font-variant-numeric: tabular-nums;">{{ row.plantingDate }}</td>
+                <td>
+                  <span class="forecast-stage-pill">{{ row.currentStage }}</span>
+                </td>
+                <td>
+                  <ng-container *ngIf="row.expectedHarvest === 'Unavailable'; else hasExpectedDate">
+                    <span class="forecast-unavail-pill">Unavailable</span>
+                  </ng-container>
+                  <ng-template #hasExpectedDate>
+                    <span style="font-weight: 600; color: var(--tohfa-ink, #1D2420); white-space: nowrap;">
+                      {{ row.expectedHarvest }}
+                    </span>
+                    <span *ngIf="row.expectedHarvestSub" style="display: block; font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">
+                      {{ row.expectedHarvestSub }}
+                    </span>
+                  </ng-template>
+                </td>
+                <td>
+                  <span style="font-weight: 600; color: var(--tohfa-ink, #1D2420); white-space: nowrap;">{{ row.actualHarvest }}</span>
                   <span *ngIf="row.actualHarvestSub" style="display: block; font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">
                     {{ row.actualHarvestSub }}
                   </span>
                 </td>
                 <td>
-                  <span [style.color]="row.expectedQuantity === 'Not entered' ? 'var(--tohfa-muted, #9AA294)' : 'var(--tohfa-ink, #1D2420)'" [style.font-style]="row.expectedQuantity === 'Not entered' ? 'italic' : 'normal'">
+                  <span
+                    [style.color]="row.expectedQuantity === 'Not entered' ? 'var(--tohfa-muted, #9AA294)' : 'var(--tohfa-ink, #1D2420)'"
+                    [style.font-style]="row.expectedQuantity === 'Not entered' ? 'italic' : 'normal'"
+                    [style.font-weight]="row.expectedQuantity === 'Not entered' ? '500' : '700'"
+                    style="font-variant-numeric: tabular-nums;"
+                  >
                     {{ row.expectedQuantity }}
                   </span>
                   <span *ngIf="row.expectedQuantitySub" style="display: block; font-size: 9.5px; color: var(--tohfa-muted, #9AA294);">
                     {{ row.expectedQuantitySub }}
                   </span>
                 </td>
-                <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63);">{{ row.lastUpdated }}</td>
+                <td style="font-size: 11px; color: var(--tohfa-slate, #5C6B63); white-space: nowrap;">{{ row.lastUpdated }}</td>
                 <td>
-                  <span class="badge-optimal" style="font-size: 9.5px; padding: 3px 8px; border-radius: 6px;">{{ row.status }}</span>
+                  <div style="display: inline-flex; align-items: center; gap: 10px;">
+                    <span class="badge-optimal" style="font-size: 10px; padding: 3px 9px; border-radius: 999px;">{{ row.status }}</span>
+                    <span class="forecast-row-view">View →</span>
+                  </div>
                 </td>
               </tr>
             </tbody>
           </table>
+
+          <ng-template #emptyForecastState>
+            <div style="padding: 44px 20px; text-align: center;">
+              <div style="font-size: 14px; font-weight: 700; color: var(--tohfa-ink, #1D2420); margin-bottom: 6px;">
+                No matching harvest forecast records
+              </div>
+              <div style="font-size: 12px; color: var(--tohfa-slate, #5C6B63); margin-bottom: 14px;">
+                Try adjusting your time window, zone filter, or search text.
+              </div>
+              <button type="button" class="btn-outline" (click)="resetForecastFilters()">Reset Filters</button>
+            </div>
+          </ng-template>
         </div>
       </div>
 
@@ -7052,22 +7598,36 @@ export interface FarmerCropItem {
           </div>
         </div>
 
-        <button
-          type="button"
-          class="crop-type-info-btn"
-          style="width: 36px; height: 36px; border-radius: 10px; background: #FBEEDE; border: 1px solid #F0DFC8; color: #E48932;"
-          title="Reset Filters"
-          (click)="resetListingFilters()"
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <line x1="4" y1="21" x2="4" y2="14"></line>
-            <line x1="4" y1="10" x2="4" y2="3"></line>
-            <line x1="12" y1="21" x2="12" y2="12"></line>
-            <line x1="12" y1="8" x2="12" y2="3"></line>
-            <line x1="20" y1="21" x2="20" y2="16"></line>
-            <line x1="20" y1="12" x2="20" y2="3"></line>
-          </svg>
-        </button>
+        <div style="display: flex; align-items: center; gap: 10px;">
+          <button
+            *ngIf="listingsFromDashboard()"
+            type="button"
+            class="btn-back-link"
+            style="margin-bottom: 0; background: #ffffff; border: 1px solid var(--tohfa-border, #E4E0D3); color: var(--tohfa-ink, #1D2420); padding: 7px 14px; border-radius: 8px; font-size: 12px; font-weight: 600;"
+            (click)="backToDashboardFromListings()"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="15 18 9 12 15 6"></polyline>
+            </svg>
+            Back to Dashboard
+          </button>
+          <button
+            type="button"
+            class="crop-type-info-btn"
+            style="width: 36px; height: 36px; border-radius: 10px; background: #FBEEDE; border: 1px solid #F0DFC8; color: #E48932;"
+            title="Reset Filters"
+            (click)="resetListingFilters()"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="4" y1="21" x2="4" y2="14"></line>
+              <line x1="4" y1="10" x2="4" y2="3"></line>
+              <line x1="12" y1="21" x2="12" y2="12"></line>
+              <line x1="12" y1="8" x2="12" y2="3"></line>
+              <line x1="20" y1="21" x2="20" y2="16"></line>
+              <line x1="20" y1="12" x2="20" y2="3"></line>
+            </svg>
+          </button>
+        </div>
       </div>
 
       <!-- Single-Row Filter Bar -->
@@ -7547,6 +8107,47 @@ export interface FarmerCropItem {
       </div>
     </div>
 
+    <!-- Modal 4B: Retire / Activate Diary Activity Confirmation -->
+    <div *ngIf="diaryStatusTarget() as actTarget" class="tohfa-modal-backdrop" (click)="diaryStatusTarget.set(null)">
+      <div class="tohfa-modal-card" style="max-width: 440px;" (click)="$event.stopPropagation()">
+        <div class="tohfa-modal-header">
+          <h3 style="margin: 0; font-size: 14px; font-weight: 800; color: var(--tohfa-ink, #1D2420);">
+            {{ actTarget.status === 'Active' ? 'Retire' : 'Activate' }} Activity Type?
+          </h3>
+          <button
+            type="button"
+            (click)="diaryStatusTarget.set(null)"
+            style="background: none; border: none; color: var(--tohfa-ink, #1D2420); font-size: 16px; padding: 2px 6px; cursor: pointer;"
+          >
+            ✕
+          </button>
+        </div>
+        <div class="tohfa-modal-body">
+          <p style="margin: 0; font-size: 12px; color: var(--tohfa-ink, #1D2420); line-height: 1.5;">
+            Are you sure you want to {{ actTarget.status === 'Active' ? 'retire' : 'activate' }}
+            <strong>{{ actTarget.categoryName }} ({{ actTarget.activityCode }})</strong>?
+          </p>
+          <p *ngIf="actTarget.status === 'Active'" style="margin: 8px 0 0 0; font-size: 11px; color: #DC2626;">
+            Retired activity types will no longer be selectable for new crop diary entries.
+          </p>
+          <p *ngIf="actTarget.status !== 'Active'" style="margin: 8px 0 0 0; font-size: 11px; color: var(--ok, #1E8E5A);">
+            Activated activity types will become available again across crop diary logging.
+          </p>
+        </div>
+        <div class="tohfa-modal-footer">
+          <button type="button" class="btn-back-link" (click)="diaryStatusTarget.set(null)">Cancel</button>
+          <button
+            type="button"
+            [style.background]="actTarget.status === 'Active' ? '#DC2626' : 'var(--ok, #1E8E5A)'"
+            style="color: #ffffff; border: none; padding: 8px 16px; border-radius: 8px; font-weight: 700; font-size: 12px; cursor: pointer;"
+            (click)="confirmToggleDiaryActivityStatus()"
+          >
+            Confirm {{ actTarget.status === 'Active' ? 'Retirement' : 'Activation' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- Modal 5: Compare Crop Cycles Modal (Screenshot 2) -->
     <div *ngIf="showCompareModal()" class="tohfa-modal-backdrop" (click)="showCompareModal.set(false)">
       <div class="tohfa-modal-card" style="max-width: 660px; border-radius: 16px;" (click)="$event.stopPropagation()">
@@ -7786,6 +8387,108 @@ export class ListingsQueueComponent implements OnInit {
 
   readonly currentView = signal<ProduceViewMode>('calendar');
   readonly selectedDay = signal<number>(1);
+  readonly calendarYear = signal<number>(2026);
+  readonly calendarMonth = signal<number>(9); // 0-indexed: 9 = October 2026
+  readonly selectedDateIso = signal<string>('2026-10-01');
+  readonly calendarStageFilter = signal<'all' | 'planting' | 'growth' | 'exp_harvest' | 'past_harvest'>('all');
+  readonly showAllMonthActivities = signal<boolean>(false);
+
+  readonly calendarActivities: readonly CalendarActivityItem[] = [
+    { id: 1, isoDate: '2026-09-18', dateLabel: '18 Sep 2026', stageCategory: 'past_harvest', activityType: 'Harvest completed', crop: 'Tomato', scientificName: 'Solanum lycopersicum', cropRecordId: 'CR-2026-0012', farmer: 'Ramesh Kumar', farmSubtitle: 'Ramesh Kumar Farm · Coonoor', zone: 'Coonoor', plotId: 'PLT-00124-1', status: 'Recorded' },
+    { id: 2, isoDate: '2026-09-25', dateLabel: '25 Sep 2026', stageCategory: 'planting', activityType: 'Planting', crop: 'Carrot', scientificName: 'Daucus carota', cropRecordId: 'CR-2026-0015', farmer: 'Deepa S', farmSubtitle: 'Deepa Farm · Ooty', zone: 'Ooty', plotId: 'PLT-00201-1', status: 'Recorded' },
+    { id: 3, isoDate: '2026-10-01', dateLabel: '1 Oct 2026', stageCategory: 'growth', activityType: 'Crop development', crop: 'Potato', scientificName: 'Solanum tuberosum', cropRecordId: 'CR-2026-0017', farmer: 'Selvi', farmSubtitle: 'Selvi Farm · Coonoor', zone: 'Coonoor', plotId: 'PLT-00131-1', status: 'Recorded' },
+    { id: 4, isoDate: '2026-10-01', dateLabel: '1 Oct 2026', stageCategory: 'planting', activityType: 'Planting', crop: 'Cabbage', scientificName: 'Brassica oleracea', cropRecordId: 'CR-2026-0018', farmer: 'Arun', farmSubtitle: 'Arun Farm · Ooty', zone: 'Ooty', plotId: 'PLT-00215-2', status: 'Recorded' },
+    { id: 5, isoDate: '2026-10-03', dateLabel: '3 Oct 2026', stageCategory: 'growth', activityType: 'Vegetative growth', crop: 'Carrot', scientificName: 'Daucus carota', cropRecordId: 'CR-2026-0019', farmer: 'Revathi', farmSubtitle: 'Revathi Farm · Coonoor', zone: 'Coonoor', plotId: 'PLT-00144-2', status: 'Recorded' },
+    { id: 6, isoDate: '2026-10-06', dateLabel: '6 Oct 2026', stageCategory: 'growth', activityType: 'Flowering check', crop: 'French Beans', scientificName: 'Phaseolus vulgaris', cropRecordId: 'CR-2026-0020', farmer: 'Kumar', farmSubtitle: 'Kumar Farm · Kotagiri', zone: 'Kotagiri', plotId: 'PLT-00188-1', status: 'Recorded' },
+    { id: 7, isoDate: '2026-10-09', dateLabel: '9 Oct 2026', stageCategory: 'growth', activityType: 'Crop development', crop: 'Broccoli', scientificName: 'Brassica oleracea var. italica', cropRecordId: 'CR-2026-0021', farmer: 'Vijay', farmSubtitle: 'Vijay Farm · Ooty', zone: 'Ooty', plotId: 'PLT-00222-3', status: 'Recorded' },
+    { id: 8, isoDate: '2026-10-14', dateLabel: '14 Oct 2026', stageCategory: 'planting', activityType: 'Planting', crop: 'Beetroot', scientificName: 'Beta vulgaris', cropRecordId: 'CR-2026-0022', farmer: 'Lakshmi N', farmSubtitle: 'Lakshmi Farm · Gudalur', zone: 'Gudalur', plotId: 'PLT-00309-1', status: 'Recorded' },
+    { id: 9, isoDate: '2026-10-20', dateLabel: '20 Oct 2026', stageCategory: 'exp_harvest', activityType: 'Expected harvest', crop: 'Tomato', scientificName: 'Solanum lycopersicum', cropRecordId: 'CR-2026-0017', farmer: 'Ramesh Kumar', farmSubtitle: 'Ramesh Kumar Farm · Coonoor', zone: 'Coonoor', plotId: 'PLT-00124-1', status: 'Scheduled' },
+    { id: 10, isoDate: '2026-10-21', dateLabel: '21 Oct 2026', stageCategory: 'exp_harvest', activityType: 'Expected harvest', crop: 'Cabbage', scientificName: 'Brassica oleracea', cropRecordId: 'CR-2026-0018', farmer: 'Arun', farmSubtitle: 'Arun Farm · Ooty', zone: 'Ooty', plotId: 'PLT-00215-2', status: 'Scheduled' },
+    { id: 11, isoDate: '2026-10-31', dateLabel: '31 Oct 2026', stageCategory: 'exp_harvest', activityType: 'Expected harvest', crop: 'Potato', scientificName: 'Solanum tuberosum', cropRecordId: 'CR-2026-0017', farmer: 'Selvi', farmSubtitle: 'Selvi Farm · Coonoor', zone: 'Coonoor', plotId: 'PLT-00131-1', status: 'Scheduled' },
+    { id: 12, isoDate: '2026-11-05', dateLabel: '5 Nov 2026', stageCategory: 'exp_harvest', activityType: 'Expected harvest', crop: 'Carrot', scientificName: 'Daucus carota', cropRecordId: 'CR-2026-0019', farmer: 'Revathi', farmSubtitle: 'Revathi Farm · Coonoor', zone: 'Coonoor', plotId: 'PLT-00144-2', status: 'Scheduled' },
+    { id: 13, isoDate: '2026-11-12', dateLabel: '12 Nov 2026', stageCategory: 'growth', activityType: 'Soil top-dressing', crop: 'Beetroot', scientificName: 'Beta vulgaris', cropRecordId: 'CR-2026-0022', farmer: 'Lakshmi N', farmSubtitle: 'Lakshmi Farm · Gudalur', zone: 'Gudalur', plotId: 'PLT-00309-1', status: 'Scheduled' },
+  ];
+
+  readonly calendarMonthLabel = computed(() => {
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    return `${months[this.calendarMonth()]} ${this.calendarYear()}`;
+  });
+
+  readonly calendarLeadingEmpties = computed<number[]>(() => {
+    const firstDay = new Date(this.calendarYear(), this.calendarMonth(), 1).getDay();
+    const mondayStartOffset = (firstDay + 6) % 7;
+    return Array.from({ length: mondayStartOffset }, (_, i) => i);
+  });
+
+  readonly calendarDayCells = computed<CalendarDayCell[]>(() => {
+    const year = this.calendarYear();
+    const month = this.calendarMonth();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const stageFilter = this.calendarStageFilter();
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    const prefix = `${year}-${pad(month + 1)}-`;
+    const activeMonthItems = this.calendarActivities.filter((a) => a.isoDate.startsWith(prefix));
+
+    const cells: CalendarDayCell[] = [];
+    for (let day = 1; day <= daysInMonth; day++) {
+      const iso = `${prefix}${pad(day)}`;
+      const dayItems = activeMonthItems.filter(
+        (a) => a.isoDate === iso && (stageFilter === 'all' || a.stageCategory === stageFilter),
+      );
+      cells.push({
+        iso,
+        day,
+        hasPlanting: dayItems.some((a) => a.stageCategory === 'planting'),
+        hasGrowthStage: dayItems.some((a) => a.stageCategory === 'growth'),
+        hasExpectedHarvest: dayItems.some((a) => a.stageCategory === 'exp_harvest'),
+        hasPastHarvest: dayItems.some((a) => a.stageCategory === 'past_harvest'),
+      });
+    }
+    return cells;
+  });
+
+  readonly monthExpectedHarvestCount = computed(() => {
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    const prefix = `${this.calendarYear()}-${pad(this.calendarMonth() + 1)}-`;
+    return this.calendarActivities.filter(
+      (a) => a.isoDate.startsWith(prefix) && a.stageCategory === 'exp_harvest',
+    ).length;
+  });
+
+  readonly selectedDateLabel = computed(() => {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const [y, m, d] = this.selectedDateIso().split('-').map(Number);
+    return `${d || 1} ${months[(m || 1) - 1]} ${y || 2026}`;
+  });
+
+  filteredCalendarActivities(): readonly CalendarActivityItem[] {
+    const q = this.searchQuery.trim().toLowerCase();
+    const stageFilter = this.calendarStageFilter();
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    const monthPrefix = `${this.calendarYear()}-${pad(this.calendarMonth() + 1)}-`;
+
+    return this.calendarActivities.filter((item) => {
+      if (this.showAllMonthActivities()) {
+        if (!item.isoDate.startsWith(monthPrefix)) return false;
+      } else if (item.isoDate !== this.selectedDateIso()) {
+        return false;
+      }
+      if (stageFilter !== 'all' && item.stageCategory !== stageFilter) return false;
+      if (q) {
+        return (
+          item.crop.toLowerCase().includes(q) ||
+          item.scientificName.toLowerCase().includes(q) ||
+          item.activityType.toLowerCase().includes(q) ||
+          item.farmer.toLowerCase().includes(q) ||
+          item.zone.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    });
+  }
   readonly activeCropTitle = signal<string>('Tomato · CR-2025-0001');
   readonly activeCropSubtitle = signal<string>('Ramesh Kumar Farm · Coonoor, plot 1');
   readonly activeCropDetail = signal<{
@@ -7824,6 +8527,90 @@ export class ListingsQueueComponent implements OnInit {
   readonly activeCropTab = signal<CropDetailTab>('Overview');
   readonly forecastSubTab = signal<'forecast' | 'insights'>('forecast');
   readonly forecastTimeFilter = signal<string>('All');
+  readonly forecastZoneFilter = signal<string>('All');
+  readonly forecastSearchQuery = signal<string>('');
+  readonly forecastFiltersExpanded = signal<boolean>(false);
+  readonly forecastOnlyWithQuantity = signal<boolean>(false);
+
+  readonly filteredForecastRecords = computed(() => {
+    const query = this.forecastSearchQuery().trim().toLowerCase();
+    const zone = this.forecastZoneFilter();
+    const timeWindow = this.forecastTimeFilter();
+    const onlyWithQty = this.forecastOnlyWithQuantity();
+
+    return this.forecastRecords.filter((row) => {
+      if (zone !== 'All' && !row.zonePlot.toLowerCase().startsWith(zone.toLowerCase())) {
+        return false;
+      }
+      if (onlyWithQty && row.expectedQuantity === 'Not entered') {
+        return false;
+      }
+      if (timeWindow === 'Next 30 days' && row.id > 4) {
+        return false;
+      }
+      if (timeWindow === 'Next 60 days' && row.id > 7) {
+        return false;
+      }
+      if (timeWindow === 'Next 90 days' && row.id > 10) {
+        return false;
+      }
+      if (query) {
+        const hay = `${row.cropFarmer} ${row.zonePlot} ${row.expectedHarvest} ${row.actualHarvest}`.toLowerCase();
+        if (!hay.includes(query)) {
+          return false;
+        }
+      }
+      return true;
+    });
+  });
+
+  readonly forecastSummary = computed(() => {
+    const rows = this.filteredForecastRecords();
+    const calculatedCount = rows.filter((r) => r.expectedHarvest !== 'Unavailable').length;
+    const recordedCount = rows.filter((r) => r.status === 'Recorded').length;
+    let totalKg = 0;
+    for (const row of rows) {
+      const num = Number.parseInt(row.expectedQuantity.replace(/[^0-9]/g, ''), 10);
+      if (!Number.isNaN(num)) {
+        totalKg += num;
+      }
+    }
+    return {
+      totalRecords:
+        this.forecastTimeFilter() === 'All' &&
+          this.forecastZoneFilter() === 'All' &&
+          !this.forecastOnlyWithQuantity() &&
+          !this.forecastSearchQuery().trim()
+          ? 43
+          : rows.length,
+      calculatedCount: `${calculatedCount} of ${rows.length}`,
+      enteredYieldLabel: totalKg > 0 ? `${totalKg.toLocaleString('en-IN')} KG` : '0 KG',
+      recordedCount,
+    };
+  });
+
+  resetForecastFilters(): void {
+    this.forecastTimeFilter.set('All');
+    this.forecastZoneFilter.set('All');
+    this.forecastOnlyWithQuantity.set(false);
+    this.forecastSearchQuery.set('');
+  }
+
+  splitCropFarmer(value: string): { crop: string; farmer: string } {
+    const [crop, ...rest] = value.split(' - ');
+    return {
+      crop: (crop ?? value).trim(),
+      farmer: rest.join(' - ').trim() || 'Registered Farm',
+    };
+  }
+
+  splitZonePlot(value: string): { zone: string; plot: string } {
+    const [zone, ...rest] = value.split(' · ');
+    return {
+      zone: (zone ?? value).trim(),
+      plot: rest.join(' · ').trim() || '—',
+    };
+  }
   readonly cropDataTab = signal<CropDataTab>('crop_types');
   readonly cropCategoryFilter = signal<string>('All');
   readonly cropTypeStages = [
@@ -9063,8 +9850,11 @@ export class ListingsQueueComponent implements OnInit {
     },
   ];
 
+  readonly listingsFromDashboard = signal(false);
+
   ngOnInit(): void {
     this.route.queryParams.subscribe((params) => {
+      this.listingsFromDashboard.set(params['from'] === 'dashboard');
       if (params['view'] === 'breakdown') {
         this.currentView.set('breakdown');
       } else if (params['view'] === 'crop_detail') {
@@ -9157,7 +9947,12 @@ export class ListingsQueueComponent implements OnInit {
   }
 
   readonly cropDetailOrigin = signal<ProduceViewMode>('calendar');
+
+  backToDashboardFromListings(): void {
+    void this.router.navigate(['/dashboard']);
+  }
   readonly viewingDiaryActivity = signal<DiaryActivityItem | null>(null);
+  readonly diaryStatusTarget = signal<DiaryActivityItem | null>(null);
   readonly viewingPlatformEvent = signal<PlatformEventItem | null>(null);
   readonly editingDiaryCode = signal<string | null>(null);
   readonly editingEventId = signal<string | null>(null);
@@ -9259,6 +10054,32 @@ export class ListingsQueueComponent implements OnInit {
     });
   }
 
+  shiftCalendarMonth(delta: number): void {
+    const next = new Date(this.calendarYear(), this.calendarMonth() + delta, 1);
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    this.calendarYear.set(next.getFullYear());
+    this.calendarMonth.set(next.getMonth());
+    this.selectedDay.set(1);
+    this.selectedDateIso.set(`${next.getFullYear()}-${pad(next.getMonth() + 1)}-01`);
+  }
+
+  selectCalendarDay(iso: string): void {
+    const dayNum = Number(iso.split('-')[2] ?? '1');
+    this.selectedDay.set(dayNum);
+    this.selectedDateIso.set(iso);
+    this.showAllMonthActivities.set(false);
+  }
+
+  toggleCalendarStageFilter(stage: 'planting' | 'growth' | 'exp_harvest' | 'past_harvest'): void {
+    this.calendarStageFilter.update((cur) => (cur === stage ? 'all' : stage));
+  }
+
+  resetCalendarView(): void {
+    this.searchQuery = '';
+    this.calendarStageFilter.set('all');
+    this.showAllMonthActivities.set(false);
+  }
+
   selectDay(day: number): void {
     this.selectedDay.set(day);
   }
@@ -9288,8 +10109,12 @@ export class ListingsQueueComponent implements OnInit {
     this.setProduceView('crop_compare');
   }
 
-  openFarmerProfile(): void {
-    this.router.navigate(['/farmers', 'FMR-00124']);
+  openFarmerProfile(tab?: string): void {
+    const farmerText = this.activeCropDetail().farmerFarm;
+    const matchedCode = /FMR-\d+/i.exec(farmerText)?.[0]?.toUpperCase() ?? 'FMR-00124';
+    void this.router.navigate(['/farmers', matchedCode], {
+      queryParams: tab ? { from: 'listings', tab } : { from: 'listings' },
+    });
   }
 
   openCropDetail(title: string, subtitle: string): void {
@@ -9370,12 +10195,24 @@ export class ListingsQueueComponent implements OnInit {
   }
 
   toggleDiaryActivityStatus(item: DiaryActivityItem): void {
+    this.diaryStatusTarget.set(item);
+  }
+
+  confirmToggleDiaryActivityStatus(): void {
+    const item = this.diaryStatusTarget();
+    if (!item) {
+      return;
+    }
     const idx = this.diaryActivities.findIndex((d) => d.activityCode === item.activityCode);
     const target = idx !== -1 ? this.diaryActivities[idx] : undefined;
     if (target) {
       target.status = target.status === 'Active' ? 'Retired' : 'Active';
       target.lastUpdated = 'Just now';
+      if (this.viewingDiaryActivity()?.activityCode === target.activityCode) {
+        this.viewingDiaryActivity.set({ ...target });
+      }
     }
+    this.diaryStatusTarget.set(null);
   }
 
   removePlatformEvent(ev: PlatformEventItem): void {

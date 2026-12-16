@@ -110,6 +110,30 @@ function buildPager(page: number, last: number): PagerItem[] {
       .icon {
         font-size: var(--icon-btn);
       }
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
+        min-height: 36px;
+        margin-bottom: var(--space-10);
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
+      .back-link:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
+      }
 
       /* ---------- Page header ---------- */
       .page-header {
@@ -119,24 +143,10 @@ function buildPager(page: number, last: number): PagerItem[] {
         gap: var(--space-16);
       }
       .page-title {
-        margin: 0 0 var(--space-6);
+        margin: 0;
         font-size: var(--fs-page);
         font-weight: var(--fw-xbold);
         line-height: 1.2;
-      }
-      .breadcrumb {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-4);
-        font-size: var(--fs-cell);
-        color: var(--tohfa-slate);
-      }
-      .breadcrumb a {
-        color: inherit;
-        text-decoration: none;
-      }
-      .breadcrumb a:hover {
-        color: var(--tohfa-amber);
       }
       .tohfa-btn-secondary {
         color: var(--tohfa-ink);
@@ -464,16 +474,12 @@ function buildPager(page: number, last: number): PagerItem[] {
     <!-- Page header -->
     <header class="page-header">
       <div>
+        <a class="back-link" routerLink="/farmers">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+        </a>
         <h1 class="page-title">{{ S.TITLE }}</h1>
-        <nav class="breadcrumb" aria-label="breadcrumb">
-          <a routerLink="/dashboard">{{ S.BREADCRUMB_DASHBOARD }}</a>
-          <span>/</span>
-          <span>{{ S.BREADCRUMB_MODULE }}</span>
-          <span>/</span>
-          <span>{{ S.BREADCRUMB_CURRENT }}</span>
-        </nav>
       </div>
-      <button type="button" class="tohfa-btn tohfa-btn-secondary" aria-disabled="true" [title]="S.NOT_AVAILABLE_YET">
+      <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="exportCsv()">
         <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.BTN_EXPORT }}
       </button>
     </header>
@@ -741,6 +747,30 @@ export class FarmerApplicationsListComponent {
   goToPage(page: number): void {
     if (page < 1 || page > this.lastPage() || page === this.page()) return;
     this.page.set(page);
+  }
+
+  exportCsv(): void {
+    const header = ['Application ID', 'Applicant Name', 'Mobile Number', 'Zone', 'Farming Method', 'Submitted Date', 'Document Status', 'Application Status'];
+    const lines = this.matching().map((r) => [
+      r.applicationCode,
+      r.name,
+      r.mobile,
+      r.zone,
+      r.farmingMethod,
+      r.submittedAt,
+      r.documentStatus,
+      r.status,
+    ]);
+    const csv = [header, ...lines]
+      .map((cols) => cols.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(','))
+      .join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'farmer-applications.csv';
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   statusBadge(row: Row): StatusBadge {

@@ -140,6 +140,18 @@ let nextId = 0;
         display: flex;
         align-items: center;
       }
+      .date-wrap input[type='date'] {
+        width: 100%;
+        padding-right: var(--space-32);
+      }
+      .thumb {
+        overflow: hidden;
+      }
+      .thumb svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
       .note {
         display: flex;
         align-items: center;
@@ -185,7 +197,29 @@ let nextId = 0;
 
           <section class="summary" [attr.aria-label]="S.CROP">
             <span class="thumb" role="img" [attr.aria-label]="S.PHOTO_ALT">
-              <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+              <ng-container [ngSwitch]="cropVisualKind()">
+                <svg *ngSwitchCase="'tomato'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#edf4e8" />
+                  <circle cx="24" cy="36" r="14" fill="#d93829" />
+                  <circle cx="42" cy="32" r="12" fill="#e84b35" />
+                  <circle cx="33" cy="44" r="11" fill="#c82d1f" />
+                </svg>
+                <svg *ngSwitchCase="'carrot'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#eef4ea" />
+                  <path d="M14 48 L42 22 L48 28 L18 52 Z" fill="#e87a24" />
+                  <path d="M10 38 L36 16 L41 21 L14 42 Z" fill="#f39237" />
+                  <path d="M40 20 Q48 12 52 16 Q46 22 44 26" stroke="#3c8d40" stroke-width="4" stroke-linecap="round" fill="none" />
+                </svg>
+                <svg *ngSwitchCase="'potato'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#f5efe6" />
+                  <ellipse cx="26" cy="38" rx="14" ry="10" fill="#c99c63" />
+                  <ellipse cx="42" cy="32" rx="12" ry="9" fill="#b7864c" />
+                </svg>
+                <svg *ngSwitchDefault viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#eaf4e6" />
+                  <path d="M18 48 C18 24 44 16 48 18 C48 42 36 48 18 48 Z" fill="#439649" />
+                </svg>
+              </ng-container>
             </span>
             <div class="summary-text">
               <p class="cap">{{ S.CROP }}</p>
@@ -354,6 +388,14 @@ export class FarmerCropsHarvestDialogComponent implements OnInit {
   get stageLabel(): string {
     const stage = this.crop.stageIndex === null ? null : CROP_STAGES[this.crop.stageIndex];
     return stage ? S.STAGE_LABEL[stage.code] : S.NO_STAGE;
+  }
+
+  cropVisualKind(): 'tomato' | 'carrot' | 'potato' | 'leaf' {
+    const low = this.crop.name.toLowerCase();
+    if (low.includes('tomato')) return 'tomato';
+    if (low.includes('carrot')) return 'carrot';
+    if (low.includes('potato')) return 'potato';
+    return 'leaf';
   }
 
   ngOnInit(): void {

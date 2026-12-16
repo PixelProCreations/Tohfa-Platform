@@ -10,6 +10,7 @@
  */
 import { CommonModule, formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, Input, LOCALE_ID, inject } from '@angular/core';
+import { Router } from '@angular/router';
 import { FARMER_AUDIT_MOCK, type AuditStatusMock, type CertificationStatusMock } from './farmer-audit.mock';
 import { FARMER_AUDIT_STRINGS as S } from './farmer-audit-tab.strings';
 
@@ -276,8 +277,12 @@ let nextAuditId = 0;
           <li class="action-row" *ngFor="let a of openActions; let i = index">
             <span class="action-num" aria-hidden="true">{{ i + 1 }}</span>
             <p class="action-title">{{ a.title }}</p>
-            <!-- Inert on purpose: no design exists yet for the corrective-action detail view. -->
-            <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-view" [attr.aria-label]="S.viewDetailsLabel(a.title)">
+            <button
+              type="button"
+              class="tohfa-btn tohfa-btn-outline-amber btn-view"
+              [attr.aria-label]="S.viewDetailsLabel(a.title)"
+              (click)="openAuditDetail(audit.latestAuditId)"
+            >
               <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.BTN_VIEW_DETAILS }}
             </button>
           </li>
@@ -291,6 +296,7 @@ let nextAuditId = 0;
 })
 export class FarmerAuditTabComponent {
   private readonly locale = inject(LOCALE_ID);
+  private readonly router = inject(Router);
 
   /** Display name used for the tab region's accessible label. */
   @Input() farmerName = 'the farmer';
@@ -313,6 +319,10 @@ export class FarmerAuditTabComponent {
   readonly latestAuditTone = LATEST_AUDIT_TONE[this.audit.latestAuditStatus];
   readonly certificationExpiry = this.date(this.audit.certificationExpiry);
   readonly nextAudit = this.date(this.audit.nextAuditDate);
+
+  openAuditDetail(auditId: string): void {
+    void this.router.navigate(['/audits', auditId]);
+  }
 
   private date(isoDate: string): string {
     return formatDate(isoDate, 'dd MMM y', this.locale);

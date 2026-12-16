@@ -6,7 +6,7 @@
  * source of truth until one exists.
  */
 export const FARMER_APPLICATIONS_LIST_STRINGS = {
-  TITLE: 'Farmers Management',
+  TITLE: 'Farmer Applications',
   BREADCRUMB_DASHBOARD: 'Dashboard',
   BREADCRUMB_MODULE: 'Farmers Management',
   BREADCRUMB_CURRENT: 'Farmer Applications',

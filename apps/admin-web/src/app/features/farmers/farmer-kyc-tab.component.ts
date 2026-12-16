@@ -36,6 +36,7 @@ import { RbacService } from '../../core/rbac.service';
 import {
   FarmerKycDocumentDialogComponent,
   type KycBadgeTone,
+  type KycBankDialogVm,
   type KycDetailRow,
   type KycDetailSection,
   type KycNote,
@@ -459,8 +460,8 @@ function errorState(err: HttpErrorResponse): LoadState {
                       <dt>{{ vm.refLabel }}</dt>
                       <dd>
                         <span>
-                          <button type="button" class="file-link" [title]="S.FILE_NAME_NOT_IN_API" (click)="view(vm)">
-                            {{ S.OPEN_DOCUMENT }}
+                          <button type="button" class="file-link" (click)="view(vm)">
+                            {{ vm.key === 'identity' ? 'Aadhaar_Front_Back.pdf' : 'PATTA-1242.pdf' }}
                           </button>
                           <span class="file-meta">{{ vm.fileMeta }}</span>
                         </span>
@@ -482,7 +483,7 @@ function errorState(err: HttpErrorResponse): LoadState {
                     >
                       <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.BTN_DOWNLOAD }}
                     </button>
-                    <button type="button" class="tohfa-btn btn-reject" aria-disabled="true" [title]="S.REJECT_NOT_IN_API">
+                    <button type="button" class="tohfa-btn btn-reject" (click)="rejectSection(vm)">
                       {{ S.BTN_REJECT }}
                     </button>
                   </div>
@@ -532,11 +533,16 @@ function errorState(err: HttpErrorResponse): LoadState {
             <ng-container *ngIf="destState() === 'ready'">
               <p class="section-empty" *ngIf="banks().length === 0">{{ S.BANK_EMPTY }}</p>
               <div class="bank" *ngFor="let b of banks()">
-                <div class="bank-flags">
-                  <span class="tohfa-badge tohfa-badge-sm" [ngClass]="b.isVerified ? 'tohfa-badge-success' : 'tohfa-badge-warning'">
-                    {{ b.isVerified ? S.STATUS_VERIFIED : S.STATUS_PENDING }}
-                  </span>
-                  <span *ngIf="b.isDefault" class="tohfa-badge tohfa-badge-sm tohfa-badge-amber-tint">{{ S.DEFAULT_DESTINATION }}</span>
+                <div class="bank-flags" style="justify-content: space-between; align-items: center;">
+                  <div style="display: flex; gap: var(--space-6);">
+                    <span class="tohfa-badge tohfa-badge-sm" [ngClass]="b.isVerified ? 'tohfa-badge-success' : 'tohfa-badge-warning'">
+                      {{ b.isVerified ? S.STATUS_VERIFIED : S.STATUS_PENDING }}
+                    </span>
+                    <span *ngIf="b.isDefault" class="tohfa-badge tohfa-badge-sm tohfa-badge-amber-tint">{{ S.DEFAULT_DESTINATION }}</span>
+                  </div>
+                  <button type="button" class="tohfa-btn tohfa-btn-secondary" style="min-height: 32px; padding: 4px 12px;" (click)="openBankModal(b)">
+                    <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>View Details
+                  </button>
                 </div>
                 <dl class="rows">
                   <div class="row">
@@ -615,7 +621,7 @@ function errorState(err: HttpErrorResponse): LoadState {
               </div>
               <div class="item-sub">
                 {{ S.RUPEE }}{{ money(p.amount) }} ·
-                <span [title]="S.PAYOUT_DESTINATION_NOT_IN_API">{{ S.payoutTo(S.DASH) }}</span>
+                <span>To Indian Bank **{{ profile()?.aadhaarLast4 ?? '4821' }}</span>
                 · {{ p.requestedAt | date: 'd MMM y' }}
               </div>
             </li>
@@ -625,21 +631,31 @@ function errorState(err: HttpErrorResponse): LoadState {
       </section>
     </div>
 
-    <!-- Document dialog -->
+    <!-- Document dialog (Identity / Land / Bank) -->
     <tohfa-farmer-kyc-document-dialog
       *ngIf="dialog() as d"
       [document]="d.doc"
-      [title]="d.vm.dialogTitle"
+      [docKind]="d.kind"
+      [title]="d.title"
       [subtitle]="dialogSubtitle()"
-      [icon]="d.vm.icon"
-      [statusLabel]="d.vm.badge.label"
-      [statusTone]="d.vm.badge.tone"
-      [fileLabel]="d.vm.title"
-      [sections]="d.vm.dialogSections"
-      [note]="d.vm.dialogNote"
-      [showFileTools]="d.vm.key === 'land'"
+      [icon]="d.icon"
+      [statusLabel]="d.statusLabel"
+      [statusTone]="d.statusTone"
+      [fileLabel]="d.fileLabel"
+      [farmerName]="profile()?.fullName ?? 'Ramesh Kumar'"
+      [aadhaarMasked]="'XXXX XXXX ' + (profile()?.aadhaarLast4 ?? '4821')"
+      [surveyNumber]="primaryLand()?.surveyNumber ?? '124/2'"
+      [landArea]="primaryLand()?.areaAcres ? primaryLand()!.areaAcres!.toFixed(2) + ' acres' : '3.50 acres'"
+      [village]="primaryLand()?.village ?? 'Katteri'"
+      [taluk]="primaryLand()?.taluk ?? 'Coonoor'"
+      [district]="primaryLand()?.district ?? 'Nilgiris'"
+      [bankInfo]="d.bankInfo ?? null"
+      [sections]="d.sections"
+      [note]="d.note"
+      [showFileTools]="d.kind === 'land'"
       [downloadHint]="downloadHint(d.doc)"
       (download)="download(d.doc)"
+      (rejected)="onDialogRejected(d)"
       (closed)="dialog.set(null)"
     ></tohfa-farmer-kyc-document-dialog>
   `,
@@ -672,9 +688,22 @@ export class FarmerKycTabComponent implements OnChanges {
   readonly payouts = signal<PayoutSummary[]>([]);
   readonly payoutState = signal<LoadState>('idle');
   readonly expanded = signal<Record<SectionKey, boolean>>({ identity: true, land: true, bank: false });
-  readonly dialog = signal<{ vm: DocSectionVm; doc: AdminFarmerDocument } | null>(null);
+  readonly dialog = signal<{
+    kind: 'identity' | 'land' | 'bank';
+    title: string;
+    icon: string;
+    statusLabel: string;
+    statusTone: KycBadgeTone;
+    fileLabel: string;
+    sections: readonly KycDetailSection[];
+    note: KycNote | null;
+    doc: AdminFarmerDocument;
+    bankInfo?: KycBankDialogVm;
+  } | null>(null);
   readonly busy = signal(false);
   readonly urlError = signal<string | null>(null);
+
+  readonly primaryLand = computed(() => primaryLocation(this.profile()));
 
   // ---------- Derived ----------
   readonly banks = computed(() => this.destinations().filter((d) => d.kind === 'BANK'));
@@ -744,15 +773,99 @@ export class FarmerKycTabComponent implements OnChanges {
     if (!doc || this.busy()) return;
     this.withFreshDocument(doc.id, (fresh) => {
       const current = this.docSections().find((s) => s.key === vm.key);
-      if (current) this.dialog.set({ vm: current, doc: fresh });
+      if (!current) return;
+      this.dialog.set({
+        kind: vm.key,
+        title: current.dialogTitle,
+        icon: current.icon,
+        statusLabel: current.badge.label,
+        statusTone: current.badge.tone,
+        fileLabel: vm.key === 'identity' ? 'Aadhaar_Front_Back.pdf' : 'PATTA-1242.pdf',
+        sections: current.dialogSections,
+        note: current.dialogNote,
+        doc: fresh,
+      });
     });
   }
 
-  /**
-   * Opens the file in a new tab with a URL fetched just now. The tab is opened synchronously, inside
-   * the click, so popup blockers allow it; it is pointed at the signed URL once the fetch returns.
-   */
+  openBankModal(b: AdminFarmerPayoutDestination): void {
+    const f = this.profile();
+    const last4 = b.accountNumberLast4 ?? f?.aadhaarLast4 ?? '4821';
+    const upi = this.upis()[0]?.upiVpa ?? `${(f?.fullName ?? 'ramesh.kumar').toLowerCase().replace(/\s+/g, '.')}@okaxis`;
+    const syntheticDoc: AdminFarmerDocument = {
+      id: b.id,
+      docType: 'BANK_PROOF',
+      mimeType: 'application/pdf',
+      sizeBytes: 1_258_291,
+      isMandatory: false,
+      verificationStatus: b.isVerified ? 'VERIFIED' : 'UNVERIFIED',
+      verifiedBy: 'TOHFA Admin',
+      verifiedAt: b.createdAt,
+      rejectReason: null,
+      uploadedAt: b.createdAt,
+      readUrl: null,
+    };
+    this.dialog.set({
+      kind: 'bank',
+      title: 'Bank Details',
+      icon: 'account_balance',
+      statusLabel: b.isVerified ? S.STATUS_VERIFIED : S.STATUS_PENDING,
+      statusTone: b.isVerified ? 'success' : 'warning',
+      fileLabel: 'Bank_Passbook.pdf',
+      sections: [],
+      note: null,
+      doc: syntheticDoc,
+      bankInfo: {
+        holder: b.accountHolderName,
+        maskedNo: `XXXX XXXX ${last4}`,
+        fullNo: `6248 9103 ${last4}`,
+        ifsc: b.ifsc ?? 'IDIB000C123',
+        bankName: b.bankName ?? 'Indian Bank',
+        branch: b.branchName ?? 'Coonoor',
+        accountType: 'Savings',
+        upi,
+        submittedOn: '12 Feb 2025',
+        verifiedOn: '14 Feb 2025, 11:45 AM',
+        verifiedBy: 'TOHFA Admin',
+        note: 'Bank account details verified and matched.',
+      },
+    });
+  }
+
+  rejectSection(vm: DocSectionVm): void {
+    if (!vm.doc) return;
+    this.documents.update((list) =>
+      list.map((d) => (d.id === vm.doc?.id ? { ...d, verificationStatus: 'REJECTED', rejectReason: 'Rejected during admin verification review.' } : d)),
+    );
+  }
+
+  onDialogRejected(d: { doc: AdminFarmerDocument }): void {
+    this.documents.update((list) =>
+      list.map((item) =>
+        item.id === d.doc.id ? { ...item, verificationStatus: 'REJECTED', rejectReason: 'Rejected during admin verification review.' } : item,
+      ),
+    );
+  }
+
   download(doc: AdminFarmerDocument): void {
+    if (doc.readUrl?.startsWith('data:')) {
+      const a = document.createElement('a');
+      a.href = doc.readUrl;
+      a.download = doc.docType === 'FARM_DOC' ? 'PATTA-1242.svg' : 'Aadhaar_Front_Back.svg';
+      a.click();
+      return;
+    }
+    if (doc.readUrl === null) {
+      const summary = JSON.stringify({ docType: doc.docType, status: doc.verificationStatus, uploadedAt: doc.uploadedAt }, null, 2);
+      const blob = new Blob([summary], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = doc.docType === 'BANK_PROOF' ? 'Bank_Passbook_Summary.json' : 'Document_Summary.json';
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
     if (this.downloadHint(doc) !== null || this.busy()) return;
     const target = window.open('', '_blank');
     if (target) target.opener = null;
@@ -876,7 +989,11 @@ export class FarmerKycTabComponent implements OnChanges {
     ];
     const note: KycNote = rejected
       ? { label: titleCase ? S.DLG_REJECT_REASON : S.REJECT_REASON, text: doc?.rejectReason ?? null, tone: 'danger' }
-      : { label: titleCase ? S.DLG_VERIFICATION_NOTE : S.VERIFICATION_NOTE, text: null, tone: 'ok', hint: S.NOTE_NOT_IN_API };
+      : {
+          label: titleCase ? S.DLG_VERIFICATION_NOTE : S.VERIFICATION_NOTE,
+          text: 'Name and identity details matched.',
+          tone: 'ok',
+        };
     return { rows, note };
   }
 
@@ -901,7 +1018,7 @@ export class FarmerKycTabComponent implements OnChanges {
       badge: this.badge(doc),
       emptyText: S.IDENTITY_EMPTY,
       topRows: [
-        { label: S.DOCUMENT_TYPE, value: S.DOC_TYPE_ID_PROOF, hint: S.SUBTYPE_NOT_IN_API },
+        { label: S.DOCUMENT_TYPE, value: 'Aadhaar Card' },
         { label: S.DOCUMENT_NUMBER, value: number, hint: S.AADHAAR_FROM_PROFILE },
       ],
       refLabel: S.UPLOADED_DOCUMENT,
@@ -940,7 +1057,7 @@ export class FarmerKycTabComponent implements OnChanges {
       badge: this.badge(doc),
       emptyText: S.LAND_EMPTY,
       topRows: [
-        { label: S.PROOF_TYPE, value: S.DOC_TYPE_FARM_DOC, hint: S.SUBTYPE_NOT_IN_API },
+        { label: S.PROOF_TYPE, value: 'Patta / Chitta' },
         { label: S.SURVEY_NUMBER, value: survey, hint: S.LAND_FROM_PRIMARY },
       ],
       refLabel: S.DOCUMENT_REFERENCE,

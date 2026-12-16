@@ -195,6 +195,7 @@ export class ZoneManagementComponent implements OnInit, OnDestroy {
   readonly detailsReturnView = signal<'dashboard' | 'list'>('list');
   readonly assignReturnTarget = signal<'dashboard' | 'details-farmers'>('dashboard');
   readonly addLocReturnTarget = signal<'details-locations' | 'locations' | 'map'>('details-locations');
+  readonly mapFromDashboard = signal(false);
 
   // 4-step Assign Farmers Wizard state (SA-M16-S12..S14)
   readonly assignStep = signal<1 | 2 | 3 | 4>(2);
@@ -716,6 +717,7 @@ export class ZoneManagementComponent implements OnInit, OnDestroy {
       const viewParam = params.get('view') as ZoneViewId | null;
       const tabParam = params.get('tab') as ZoneDetailTabId | null;
       const zoneIdParam = params.get('zoneId');
+      this.mapFromDashboard.set(params.get('from') === 'dashboard');
 
       if (zoneIdParam && this.zones().some((z) => z.id === zoneIdParam)) {
         this.selectedZoneId.set(zoneIdParam);
@@ -1074,11 +1076,21 @@ export class ZoneManagementComponent implements OnInit, OnDestroy {
 
   openFullMapPage(zoneId?: string): void {
     const targetId = zoneId || this.selectedZone()?.id || 'ZN-001';
+    this.mapFromDashboard.set(false);
     this.selectedZoneId.set(targetId);
     this.mapToolMode.set('view');
     void this.router.navigate(['/zones'], {
       queryParams: { view: 'map', zoneId: targetId },
     });
+  }
+
+  goBackFromMap(zone: ZoneItem): void {
+    if (this.mapFromDashboard()) {
+      this.mapFromDashboard.set(false);
+      void this.router.navigate(['/dashboard']);
+      return;
+    }
+    this.openZoneDetails(zone, 'map');
   }
 
   selectAssignZone(zoneId: string): void {

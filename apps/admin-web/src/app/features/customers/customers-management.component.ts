@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, type OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router } from '@angular/router';
 import { TohfaActionCardComponent } from '../../shared/tohfa-action-card.component';
@@ -84,6 +84,15 @@ export interface GstBusinessRecord {
             </div>
           </div>
           <div class="header-right">
+            <button
+              type="button"
+              class="btn-back-outline"
+              *ngIf="fromDashboard()"
+              (click)="backToDashboard()"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+              <span>Back to Dashboard</span>
+            </button>
             <button type="button" class="btn-primary-orange" (click)="navigateTo('add_customer')">
               <span class="material-symbols-outlined" aria-hidden="true">add</span>
               <span>Add Customer</span>
@@ -2038,6 +2047,7 @@ export class CustomersManagementComponent implements OnInit {
   private readonly router = inject(Router);
 
   readonly currentView = signal<CustomersView>('dashboard');
+  readonly fromDashboard = signal(false);
   readonly toastMessage = signal<string | null>(null);
 
   // Dashboard Recent Customers (10 exact rows matching Image 1)
@@ -2218,6 +2228,7 @@ export class CustomersManagementComponent implements OnInit {
 
   ngOnInit(): void {
     this.route.queryParams.subscribe((params) => {
+      this.fromDashboard.set(params['from'] === 'dashboard');
       const view = params['view'] as CustomersView | undefined;
       if (
         view &&
@@ -2228,6 +2239,10 @@ export class CustomersManagementComponent implements OnInit {
         this.currentView.set('dashboard');
       }
     });
+  }
+
+  backToDashboard(): void {
+    void this.router.navigate(['/dashboard']);
   }
 
   navigateTo(view: CustomersView): void {

@@ -17,8 +17,9 @@ import {
   computed,
   inject,
   signal,
+  type OnInit,
 } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { FarmRecordsAssetFormComponent } from './farm-records-asset-form.component';
 import { FarmRecordsCropFormComponent } from './farm-records-crop-form.component';
 import { FarmRecordsDiaryFormComponent } from './farm-records-diary-form.component';
@@ -50,6 +51,7 @@ const LIST_ROUTE = ['/farmers', 'farm-records'];
   standalone: true,
   imports: [
     CommonModule,
+    RouterLink,
     FarmRecordsDiaryFormComponent,
     FarmRecordsPlantFormComponent,
     FarmRecordsCropFormComponent,
@@ -65,6 +67,34 @@ const LIST_ROUTE = ['/farmers', 'farm-records'];
         gap: var(--space-14);
         font-family: var(--font);
         color: var(--tohfa-ink);
+      }
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
+        min-height: 36px;
+        margin-bottom: var(--space-12);
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        text-decoration: none;
+      }
+      .back-link .icon {
+        font-size: var(--icon-btn);
+      }
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
+      .back-link:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
+        border-radius: var(--r-sm);
       }
       .title {
         margin: 0;
@@ -95,6 +125,9 @@ const LIST_ROUTE = ['/farmers', 'farm-records'];
   ],
   template: `
     <header>
+      <a class="back-link" routerLink="/farmers/farm-records">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK_TO_LIST }}
+      </a>
       <h1 class="title">{{ S.ADD_TITLE }}</h1>
       <p class="subtitle">{{ current().subtitle }}</p>
     </header>
@@ -167,8 +200,9 @@ const LIST_ROUTE = ['/farmers', 'farm-records'];
     </div>
   `,
 })
-export class FarmRecordsAddComponent {
+export class FarmRecordsAddComponent implements OnInit {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly host = inject<ElementRef<HTMLElement>>(ElementRef);
 
   readonly S = S;
@@ -177,6 +211,13 @@ export class FarmRecordsAddComponent {
 
   readonly tab = signal<FarmRecordsTab>('diary');
   readonly current = computed(() => TABS.find((t) => t.id === this.tab()) ?? TABS[0]!);
+
+  ngOnInit(): void {
+    const requested = this.route.snapshot.queryParamMap.get('tab');
+    if (requested && TABS.some((t) => t.id === requested)) {
+      this.tab.set(requested as FarmRecordsTab);
+    }
+  }
 
   /** The form has already confirmed discarding any unsaved changes. */
   onCancel(): void {

@@ -7,7 +7,7 @@
  * Filtering here is convenience only: the API scopes rows to the caller's warehouse (BR-63).
  */
 import { CommonModule } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
@@ -85,9 +85,14 @@ const PERIODS: readonly RevenuePeriod[] = ['today', 'month'];
           </span>
         </div>
       </div>
-      <a class="tohfa-btn tohfa-btn-outline-amber" routerLink="/finance/expenses">
-        <span class="material-symbols-outlined icon" aria-hidden="true">receipt_long</span>{{ S.VIEW_EXPENSES }}
-      </a>
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <a *ngIf="fromDashboard" class="tohfa-btn tohfa-btn-outline-amber" routerLink="/dashboard">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
+        </a>
+        <a class="tohfa-btn tohfa-btn-outline-amber" routerLink="/finance/expenses">
+          <span class="material-symbols-outlined icon" aria-hidden="true">receipt_long</span>{{ S.VIEW_EXPENSES }}
+        </a>
+      </div>
     </header>
 
     <p class="tohfa-banner tohfa-banner-success banner-row" *ngIf="notice() as n" role="status">
@@ -181,7 +186,10 @@ const PERIODS: readonly RevenuePeriod[] = ['today', 'month'];
 export class RevenueComponent implements OnInit {
   private readonly service = inject(FinanceReportsService);
   private readonly rbac = inject(RbacService);
+  private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly fromDashboard = this.route.snapshot.queryParamMap.get('from') === 'dashboard';
 
   readonly S = S;
   readonly pageSize = PAGE_SIZE;

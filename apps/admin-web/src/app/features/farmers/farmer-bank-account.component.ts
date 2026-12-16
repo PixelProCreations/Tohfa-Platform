@@ -11,7 +11,7 @@
  * `isDefault`. Money stays a decimal string end to end and is formatted through the shared helper.
  */
 import { CommonModule, formatDate } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, LOCALE_ID, OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, LOCALE_ID, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { format as formatMoney, parseMoney, type Money } from '@tohfa/shared-types';
@@ -406,13 +406,10 @@ interface BankView {
               <button type="button" class="tohfa-btn tohfa-btn-outline-amber btn-block" (click)="dialogOpen.set(true)">
                 <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.DOCUMENT_VIEW }}
               </button>
-              <!-- No file is served in the static demo, so Download is inert (aria-disabled + tooltip). -->
               <button
                 type="button"
                 class="tohfa-btn tohfa-btn-secondary btn-block"
-                aria-disabled="true"
-                [title]="S.DOCUMENT_DOWNLOAD_HINT"
-                (click)="notice.set(S.DOCUMENT_DOWNLOAD_HINT)"
+                (click)="downloadProof(v)"
               >
                 <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.DOCUMENT_DOWNLOAD }}
               </button>
@@ -538,6 +535,26 @@ export class FarmerBankAccountComponent implements OnInit {
       uploadedAt: v.farmer.createdAt,
       readUrl: null,
     };
+  }
+
+  downloadProof(v: BankView): void {
+    const content = [
+      `Farmer: ${v.farmer.fullName} (${v.farmer.tohfaFarmerId})`,
+      `Bank: ${v.bank.destination.bankName}`,
+      `Account Holder: ${v.bank.destination.accountHolderName}`,
+      `Account Number: ${this.accountNumber(v)}`,
+      `IFSC: ${v.bank.destination.ifsc}`,
+      `Branch: ${v.bank.destination.branchName}`,
+      `File: ${v.bank.passbook.name}`,
+    ].join('\n');
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = v.bank.passbook.name.replace(/\.pdf$/i, '.txt');
+    a.click();
+    URL.revokeObjectURL(url);
+    this.notice.set(`Downloaded ${v.bank.passbook.name}`);
   }
 
   back(): void {

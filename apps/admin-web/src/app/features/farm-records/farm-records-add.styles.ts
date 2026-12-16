@@ -130,14 +130,22 @@ export const FARM_RECORDS_FORM_STYLES = `
     color: var(--err);
   }
 
-  /* "+ Add" beside a select: inert until the add-option dialogs are designed. */
+  /* "+ Add" beside a field opens the quick-add option dialog. */
   .add-btn {
     flex: none;
     min-height: var(--tohfa-min-touch-target);
     border-radius: var(--tohfa-radius-button);
     padding: 0 var(--space-16);
     color: var(--tohfa-amber);
-    cursor: default;
+    font-weight: var(--fw-bold);
+    cursor: pointer;
+  }
+  .add-btn:hover {
+    background: var(--tohfa-amber-tint);
+  }
+  .add-btn:focus-visible {
+    outline: none;
+    box-shadow: var(--tohfa-focus-ring);
   }
   .add-btn .icon {
     font-size: var(--icon-row-action);

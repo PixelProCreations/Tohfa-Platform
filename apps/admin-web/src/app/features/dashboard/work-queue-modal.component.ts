@@ -1,7 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, EventEmitter, Input, Output, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, EventEmitter, Output, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
 
 export interface WorkQueueItem {
   id: string;
@@ -20,7 +19,7 @@ export interface WorkQueueItem {
 @Component({
   selector: 'tohfa-work-queue-modal',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink],
+  imports: [CommonModule, FormsModule],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -301,7 +300,7 @@ export interface WorkQueueItem {
         margin: 0;
       }
 
-      /* Card Review Button */
+      /* Card Review Button (static notification mode) */
       .card-action-btn {
         display: block;
         width: 100%;
@@ -316,17 +315,8 @@ export interface WorkQueueItem {
         font-weight: 700;
         text-align: center;
         text-decoration: none;
-        cursor: pointer;
-        transition: background 0.15s ease, color 0.15s ease, transform 0.05s ease;
-      }
-
-      .card-action-btn:hover {
-        background: var(--tohfa-amber-tint, #FBEEDE);
-        color: var(--tohfa-brown-deep, #5C3410);
-      }
-
-      .card-action-btn:active {
-        transform: translateY(1px);
+        cursor: default;
+        user-select: none;
       }
 
       /* Empty state */
@@ -450,9 +440,9 @@ export interface WorkQueueItem {
               </div>
             </div>
 
-            <a [routerLink]="item.actionLink" (click)="closeModal()" class="card-action-btn">
+            <div class="card-action-btn">
               {{ item.actionLabel }}
-            </a>
+            </div>
           </div>
 
           <div *ngIf="filteredItems().length === 0" class="empty-queue">

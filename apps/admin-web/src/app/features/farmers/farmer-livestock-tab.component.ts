@@ -13,14 +13,21 @@
  * `requirePermission` code in docs/rbac.json and an audit_log row.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, Input, LOCALE_ID, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { DialogFocusDirective } from './dialog-focus.directive';
 import { FarmerLivestockEditComponent } from './farmer-livestock-edit.component';
 import { FarmerLivestockEndDialogComponent } from './farmer-livestock-end-dialog.component';
 import { FarmerLivestockLogDialogComponent, type LivestockLogEvent } from './farmer-livestock-log-dialog.component';
 import { FarmerLivestockSavedDialogComponent } from './farmer-livestock-saved-dialog.component';
 import {
+  BREED_OPTIONS_BY_TYPE,
   FARMER_LIVESTOCK_MOCK,
+  GENDER_OPTIONS,
+  LIVESTOCK_TYPE_OPTIONS,
+  ORGANIC_STATUS_OPTIONS,
   PRODUCTION_TYPE_OPTIONS,
+  SOURCE_FARM_OPTIONS,
   type LivestockAnimal,
   type LivestockEndEvent,
   type LivestockRecordDraft,
@@ -45,7 +52,15 @@ let nextLivestockId = 0;
 @Component({
   selector: 'tohfa-farmer-livestock-tab',
   standalone: true,
-  imports: [CommonModule, FarmerLivestockEditComponent, FarmerLivestockEndDialogComponent, FarmerLivestockLogDialogComponent, FarmerLivestockSavedDialogComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    DialogFocusDirective,
+    FarmerLivestockEditComponent,
+    FarmerLivestockEndDialogComponent,
+    FarmerLivestockLogDialogComponent,
+    FarmerLivestockSavedDialogComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     LIVESTOCK_SHARED_STYLES,
@@ -130,12 +145,137 @@ let nextLivestockId = 0;
       .filter-btn .icon {
         font-size: var(--icon-nav);
       }
-      .filter-btn:hover {
-        color: var(--tohfa-ink);
+      .filter-btn:hover,
+      .filter-btn.active {
+        color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
       }
       .filter-btn:focus-visible {
         outline: none;
         box-shadow: var(--tohfa-focus-ring);
+      }
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-10);
+        padding: var(--space-12) var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
+      }
+      .filter-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      .filter-label {
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-slate);
+      }
+      .filter-chip {
+        min-height: 32px;
+        padding: var(--space-4) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .filter-chip.active {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
+      .filter-clear {
+        padding: var(--space-4) var(--space-10);
+        border: none;
+        background: none;
+        color: var(--tohfa-amber);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .thumb {
+        overflow: hidden;
+      }
+      .thumb svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      /* ---------- Register animal modal ---------- */
+      .reg-dialog {
+        display: flex;
+        flex-direction: column;
+        width: min(580px, calc(100vw - 32px));
+        max-height: calc(100vh - 48px);
+        padding: 0;
+        overflow: hidden;
+      }
+      .reg-head {
+        display: flex;
+        align-items: center;
+        gap: var(--space-12);
+        padding: var(--space-20) var(--space-24) var(--space-16);
+        border-bottom: var(--border-divider);
+      }
+      .reg-head-icon {
+        font-size: var(--icon-dialog-close);
+        color: var(--tohfa-amber);
+      }
+      .reg-title {
+        flex: 1;
+        margin: 0;
+        font-size: var(--fs-title-dialog);
+        font-weight: var(--fw-xbold);
+      }
+      .reg-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-sm);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .reg-body {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-14);
+        padding: var(--space-20) var(--space-24);
+        overflow-y: auto;
+      }
+      .reg-field {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-6);
+      }
+      .reg-field.full {
+        grid-column: 1 / -1;
+      }
+      .reg-label {
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+      }
+      .reg-req {
+        color: var(--err);
+      }
+      .reg-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--space-12);
+        padding: var(--space-14) var(--space-24) var(--space-20);
+        border-top: var(--border-divider);
       }
       .count {
         margin: 0;
@@ -283,8 +423,7 @@ let nextLivestockId = 0;
             <h2 class="title" [id]="ids.heading" tabindex="-1">{{ S.TITLE }}</h2>
             <p class="subtitle">{{ S.SUBTITLE }}</p>
           </div>
-          <!-- Inert: there is no design for the Register animal form yet. -->
-          <button type="button" class="tohfa-btn tohfa-btn-primary btn-add">
+          <button type="button" class="tohfa-btn tohfa-btn-primary btn-add" (click)="openRegisterDialog()">
             <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_REGISTER }}
           </button>
         </div>
@@ -299,10 +438,36 @@ let nextLivestockId = 0;
             [value]="query()"
             (input)="query.set(valueOf($event))"
           />
-          <!-- Inert: there is no design for the livestock filters yet. -->
-          <button type="button" class="filter-btn" [attr.aria-label]="S.FILTERS_LABEL" [title]="S.FILTERS_LABEL">
+          <button
+            type="button"
+            class="filter-btn"
+            [class.active]="filterOpen() || statusFilter() !== 'ALL' || typeFilter() !== 'ALL'"
+            [attr.aria-expanded]="filterOpen()"
+            [attr.aria-label]="S.FILTERS_LABEL"
+            [title]="S.FILTERS_LABEL"
+            (click)="filterOpen.set(!filterOpen())"
+          >
             <span class="material-symbols-outlined icon" aria-hidden="true">tune</span>
           </button>
+        </div>
+
+        <div class="filter-bar" *ngIf="filterOpen()">
+          <div class="filter-chips">
+            <span class="filter-label">Status:</span>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'ALL'" (click)="statusFilter.set('ALL')">All</button>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'ACTIVE'" (click)="statusFilter.set('ACTIVE')">Active</button>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'ENDED'" (click)="statusFilter.set('ENDED')">Ended</button>
+          </div>
+          <div class="filter-chips">
+            <span class="filter-label">Type:</span>
+            <button type="button" class="filter-chip" [class.active]="typeFilter() === 'ALL'" (click)="typeFilter.set('ALL')">All Types</button>
+            <button *ngFor="let t of typeOptions" type="button" class="filter-chip" [class.active]="typeFilter() === t.value" (click)="typeFilter.set(t.value)">
+              {{ t.label }}
+            </button>
+            <button *ngIf="statusFilter() !== 'ALL' || typeFilter() !== 'ALL' || query().trim() !== ''" type="button" class="filter-clear" (click)="statusFilter.set('ALL'); typeFilter.set('ALL'); query.set('')">
+              Clear
+            </button>
+          </div>
         </div>
 
         <p class="count" aria-live="polite">{{ S.count(visibleAnimals().length) }}</p>
@@ -310,7 +475,39 @@ let nextLivestockId = 0;
         <ul class="animals" *ngIf="visibleAnimals().length > 0; else noAnimals">
           <li class="tohfa-card animal" *ngFor="let a of visibleAnimals(); trackBy: trackAnimal" [class.ended]="a.status === 'ENDED'">
             <span class="thumb" role="img" [attr.aria-label]="a.record.hasPhoto ? S.PHOTO_ALT : S.NO_PHOTO">
-              <span class="material-symbols-outlined icon" aria-hidden="true">{{ a.record.hasPhoto ? 'image' : 'hide_image' }}</span>
+              <ng-container *ngIf="a.record.hasPhoto; else noLvPhoto" [ngSwitch]="a.record.livestockType">
+                <svg *ngSwitchCase="'CATTLE'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#e5f0d8" />
+                  <path d="M0 44 L64 44 L64 64 L0 64 Z" fill="#6aa84f" />
+                  <ellipse cx="32" cy="37" rx="16" ry="11" fill="#ffffff" stroke="#2f3237" stroke-width="1.5" />
+                  <circle cx="24" cy="36" r="4.5" fill="#2f3237" />
+                  <circle cx="38" cy="39" r="3.5" fill="#2f3237" />
+                  <circle cx="44" cy="27" r="7.5" fill="#ffffff" stroke="#2f3237" stroke-width="1.5" />
+                  <circle cx="46" cy="25" r="2" fill="#2f3237" />
+                </svg>
+                <svg *ngSwitchCase="'POULTRY'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#e6f2da" />
+                  <path d="M0 46 L64 46 L64 64 L0 64 Z" fill="#5da646" />
+                  <ellipse cx="32" cy="38" rx="13" ry="9.5" fill="#9c5121" />
+                  <circle cx="42" cy="26" r="6" fill="#b35c24" />
+                  <path d="M40 19 L43 16 L45 20 Z" fill="#d93829" />
+                  <path d="M48 26 L53 28 L48 29 Z" fill="#e69138" />
+                </svg>
+                <svg *ngSwitchCase="'GOAT'" viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#ebf3e2" />
+                  <path d="M0 45 L64 45 L64 64 L0 64 Z" fill="#77b357" />
+                  <ellipse cx="30" cy="38" rx="14" ry="9" fill="#3a3d40" />
+                  <circle cx="43" cy="27" r="6.5" fill="#2b2d30" />
+                  <path d="M40 21 Q38 15 43 15" stroke="#8c7a6b" stroke-width="2" fill="none" />
+                </svg>
+                <svg *ngSwitchDefault viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#edf2e6" />
+                  <circle cx="32" cy="34" r="14" fill="#8d6e63" />
+                </svg>
+              </ng-container>
+              <ng-template #noLvPhoto>
+                <span class="material-symbols-outlined icon" aria-hidden="true">hide_image</span>
+              </ng-template>
             </span>
 
             <div class="ident">
@@ -384,10 +581,78 @@ let nextLivestockId = 0;
       <tohfa-farmer-livestock-edit
         *ngIf="editing() as a"
         [animal]="a"
+        [farmerName]="farmerName"
+        [farmerCode]="farmerCode"
         (cancelled)="closeEdit(a.id)"
         (saved)="onSaved(a.id, $event)"
       ></tohfa-farmer-livestock-edit>
     </ng-template>
+
+    <div class="tohfa-dialog-scrim" *ngIf="registerOpen()" (click)="registerOpen.set(false)">
+      <div class="tohfa-dialog reg-dialog" role="dialog" aria-modal="true" aria-labelledby="reg-lv-title" tohfaDialogFocus (dialogClose)="registerOpen.set(false)" (click)="$event.stopPropagation()">
+        <header class="reg-head">
+          <span class="material-symbols-outlined reg-head-icon" aria-hidden="true">pets</span>
+          <h2 class="reg-title" id="reg-lv-title">{{ S.BTN_REGISTER }}</h2>
+          <button type="button" class="reg-close" [attr.aria-label]="S.BTN_CANCEL" (click)="registerOpen.set(false)">
+            <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
+          </button>
+        </header>
+        <div class="reg-body">
+          <label class="reg-field">
+            <span class="reg-label">{{ S.LIVESTOCK_TYPE }} <span class="reg-req">*</span></span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.livestockType" (ngModelChange)="onRegisterTypeChange($event)">
+              <option *ngFor="let t of typeOptions" [value]="t.value">{{ t.label }}</option>
+            </select>
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">{{ S.SPECIES }} <span class="reg-req">*</span></span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.breed">
+              <option *ngFor="let b of registerBreeds()" [value]="b.value">{{ b.label }}</option>
+            </select>
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">{{ S.GENDER }} <span class="reg-req">*</span></span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.gender">
+              <option *ngFor="let g of genderOptions" [value]="g.value">{{ g.label }}</option>
+            </select>
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">{{ S.TAG }} <span class="reg-req">*</span></span>
+            <input type="text" class="tohfa-input" placeholder="e.g. COW-05-KAVERI" [(ngModel)]="registerDraft.tag" />
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">{{ S.NAME }}</span>
+            <input type="text" class="tohfa-input" placeholder="e.g. Kaveri" [(ngModel)]="registerDraft.name" />
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">{{ S.ACQUIRED_ON }} <span class="reg-req">*</span></span>
+            <input type="date" class="tohfa-input" [(ngModel)]="registerDraft.acquiredOn" />
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">{{ S.SOURCE_FARM }}</span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.sourceFarm">
+              <option *ngFor="let s of sourceFarmOptions" [value]="s.value">{{ s.label }}</option>
+            </select>
+          </label>
+          <label class="reg-field">
+            <span class="reg-label">{{ S.ORGANIC_STATUS }}</span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.organicStatus">
+              <option *ngFor="let o of organicOptions" [value]="o.value">{{ o.label }}</option>
+            </select>
+          </label>
+          <label class="reg-field full">
+            <span class="reg-label">{{ S.NOTES }}</span>
+            <textarea class="tohfa-input" rows="2" placeholder="Optional details about this animal..." [(ngModel)]="registerDraft.notes"></textarea>
+          </label>
+        </div>
+        <footer class="reg-foot">
+          <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="registerOpen.set(false)">{{ S.BTN_CANCEL }}</button>
+          <button type="button" class="tohfa-btn tohfa-btn-primary" [disabled]="!registerDraft.tag.trim() || !registerDraft.acquiredOn" (click)="submitRegister()">
+            {{ S.BTN_REGISTER }}
+          </button>
+        </footer>
+      </div>
+    </div>
 
     <tohfa-farmer-livestock-saved-dialog
       *ngIf="savedAnimal() as s"
@@ -426,28 +691,118 @@ export class FarmerLivestockTabComponent {
   @Input() farmerName = '';
   /** Farmer code, e.g. "FMR-00124", shown beside the name in the same banner. */
   @Input() farmerCode = '';
+  @Output() readonly fullPageEditChange = new EventEmitter<boolean>();
 
   readonly S = S;
   readonly sectionCount = SECTION_COUNT;
+  readonly typeOptions = LIVESTOCK_TYPE_OPTIONS;
+  readonly genderOptions = GENDER_OPTIONS;
+  readonly sourceFarmOptions = SOURCE_FARM_OPTIONS;
+  readonly organicOptions = ORGANIC_STATUS_OPTIONS;
 
   private readonly uid = nextLivestockId++;
   readonly ids = { heading: `lv-${this.uid}-heading`, card: `lv-${this.uid}-card-` };
 
   readonly view = signal<View>('list');
   readonly query = signal('');
+  readonly filterOpen = signal(false);
+  readonly statusFilter = signal<'ALL' | 'ACTIVE' | 'ENDED'>('ALL');
+  readonly typeFilter = signal<string>('ALL');
+  readonly registerOpen = signal(false);
   readonly animals = signal<readonly LivestockAnimal[]>(FARMER_LIVESTOCK_MOCK);
   readonly editing = signal<LivestockAnimal | null>(null);
   readonly savedAnimal = signal<LivestockAnimal | null>(null);
   readonly endTarget = signal<LivestockAnimal | null>(null);
   readonly logTarget = signal<LivestockAnimal | null>(null);
 
-  /** Client-side convenience filter over the title, animal ID, tag and breed. */
+  registerDraft = {
+    livestockType: 'CATTLE',
+    breed: 'Jersey',
+    gender: 'FEMALE',
+    tag: '',
+    name: '',
+    acquiredOn: '2026-10-27',
+    sourceFarm: 'BORN_ON_FARM',
+    organicStatus: 'ORGANIC',
+    notes: '',
+  };
+
+  registerBreeds(): readonly { readonly value: string; readonly label: string }[] {
+    return BREED_OPTIONS_BY_TYPE[this.registerDraft.livestockType] ?? [];
+  }
+
+  onRegisterTypeChange(type: string): void {
+    const breeds = BREED_OPTIONS_BY_TYPE[type] ?? [];
+    this.registerDraft.breed = breeds[0]?.value ?? '';
+  }
+
+  openRegisterDialog(): void {
+    this.registerDraft = {
+      livestockType: 'CATTLE',
+      breed: BREED_OPTIONS_BY_TYPE['CATTLE']?.[0]?.value ?? 'Jersey',
+      gender: 'FEMALE',
+      tag: '',
+      name: '',
+      acquiredOn: '2026-10-27',
+      sourceFarm: 'BORN_ON_FARM',
+      organicStatus: 'ORGANIC',
+      notes: '',
+    };
+    this.registerOpen.set(true);
+  }
+
+  submitRegister(): void {
+    const tag = this.registerDraft.tag.trim();
+    if (!tag || !this.registerDraft.acquiredOn) return;
+    const base = this.animals()[0]!;
+    const seq = this.animals().length + 1;
+    const prefixMap: Record<string, string> = {
+      CATTLE: 'COW',
+      POULTRY: 'HEN',
+      GOAT: 'GOAT',
+      BUFFALO: 'BUF',
+      SHEEP: 'SHP',
+    };
+    const codePrefix = prefixMap[this.registerDraft.livestockType] ?? 'COW';
+    const livestockId = `${codePrefix}-${String(seq).padStart(2, '0')}`;
+    const newAnimal: LivestockAnimal = {
+      id: `anm-new-${Date.now()}`,
+      animalId: `ANM-${String(seq).padStart(4, '0')}`,
+      status: 'ACTIVE',
+      productionLogCount: 0,
+      latest: null,
+      addedByFarmer: false,
+      ended: null,
+      record: {
+        ...base.record,
+        livestockType: this.registerDraft.livestockType,
+        livestockId,
+        breed: this.registerDraft.breed,
+        gender: this.registerDraft.gender,
+        sourceFarm: this.registerDraft.sourceFarm,
+        organicStatus: this.registerDraft.organicStatus,
+        tag,
+        name: this.registerDraft.name.trim(),
+        acquiredOn: this.registerDraft.acquiredOn,
+        basicNotes: this.registerDraft.notes.trim(),
+        hasPhoto: true,
+      },
+    };
+    this.animals.update((list) => [newAnimal, ...list]);
+    this.registerOpen.set(false);
+  }
+
+  /** Client-side convenience filter over title, animal ID, tag, breed, status and type. */
   readonly visibleAnimals = computed(() => {
     const q = this.query().trim().toLowerCase();
-    if (!q) return this.animals();
-    return this.animals().filter((a) =>
-      [this.title(a), a.animalId, a.record.tag, a.record.breed].some((field) => field.toLowerCase().includes(q)),
-    );
+    const st = this.statusFilter();
+    const tp = this.typeFilter();
+    return this.animals().filter((a) => {
+      if (st !== 'ALL' && a.status !== st) return false;
+      if (tp !== 'ALL' && a.record.livestockType !== tp) return false;
+      if (!q) return true;
+      return [this.title(a), a.animalId, a.record.tag, a.record.breed].some((field) => field.toLowerCase().includes(q));
+    });
   });
 
   trackAnimal(_: number, a: LivestockAnimal): string {
@@ -481,11 +836,13 @@ export class FarmerLivestockTabComponent {
   openEdit(a: LivestockAnimal): void {
     this.editing.set(a);
     this.view.set('edit');
+    this.fullPageEditChange.emit(true);
   }
 
   closeEdit(id: string): void {
     this.editing.set(null);
     this.view.set('list');
+    this.fullPageEditChange.emit(false);
     this.focusCard(id);
   }
 

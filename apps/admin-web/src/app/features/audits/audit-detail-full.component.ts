@@ -196,6 +196,29 @@ function kv(label: string, value: string, tone: AuditTone | null = null): KvRow 
         font-weight: var(--fw-xbold);
         color: var(--tohfa-ink);
       }
+      .audit-card-head {
+        min-height: calc(var(--space-16) * 3);
+        color: var(--tohfa-ink);
+      }
+      .audit-card-head .material-symbols-outlined {
+        color: var(--tohfa-primary);
+      }
+      .audit-kv-label {
+        flex: none;
+      }
+      .audit-kv-value {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .audit-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        padding: var(--space-12) var(--space-16);
+        background: var(--tohfa-surface);
+        border: var(--border-card);
+        border-radius: var(--r-card);
+      }
       .tabs {
         display: flex;
         flex-wrap: wrap;
@@ -501,9 +524,7 @@ function kv(label: string, value: string, tone: AuditTone | null = null): KvRow 
     <header class="audit-page-header">
       <div class="head-left">
         <div class="audit-title-row">
-          <span class="audit-title-tile" aria-hidden="true">
-            <span class="material-symbols-outlined">assignment</span>
-          </span>
+          <span class="material-symbols-outlined audit-title-icon" aria-hidden="true">shield</span>
           <h1 class="audit-title">{{ D.TITLE }}</h1>
         </div>
         <p class="head-id">

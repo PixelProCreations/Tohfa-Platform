@@ -19,7 +19,7 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, DestroyRef, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map } from 'rxjs/operators';
 import { CHANNEL_ICONS } from './allocation-dashboard.component';
@@ -67,8 +67,12 @@ const DEFAULT_KEY = '';
   ],
   template: `
     <div class="page">
-      <a class="back" routerLink="/inventory/stock" [queryParams]="{ tab: 'allocation' }">
-        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ S.BACK_TO_ALLOCATION }}
+      <a
+        class="back"
+        [routerLink]="fromDashboard() ? '/dashboard' : '/inventory/stock'"
+        [queryParams]="fromDashboard() ? null : { tab: 'allocation' }"
+      >
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>{{ fromDashboard() ? 'Back to Dashboard' : S.BACK_TO_ALLOCATION }}
       </a>
 
       <header class="page-head">
@@ -197,6 +201,9 @@ const DEFAULT_KEY = '';
 export class AllocationSplitComponent implements OnInit {
   private readonly inventory = inject(AdminInventoryService);
   private readonly destroyRef = inject(DestroyRef);
+  private readonly route = inject(ActivatedRoute);
+
+  readonly fromDashboard = signal(false);
 
   readonly S = S;
   readonly channels = DISPLAY_CHANNELS;
@@ -256,6 +263,12 @@ export class AllocationSplitComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    this.route.queryParamMap
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params) => {
+        this.fromDashboard.set(params.get('from') === 'dashboard');
+      });
+
     this.inventory
       .getOverview()
       .pipe(catchError(() => of(null)), takeUntilDestroyed(this.destroyRef))

@@ -10,7 +10,8 @@ import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Output, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { FARM_RECORDS_FORM_STYLES } from './farm-records-add.styles';
-import { FARM_RECORDS_LIMITS, PLANT_GRADES, PLANT_TYPES } from './farm-records.mock';
+import { FarmRecordsQuickAddDialogComponent } from './farm-records-quick-add-dialog.component';
+import { FARM_RECORDS_LIMITS, PLANT_GRADES, PLANT_TYPES, type PlantGradeOption, type PlantTypeOption } from './farm-records.mock';
 import { FARM_RECORDS_STRINGS as S } from './farm-records.strings';
 
 /** What `saved` emits. The area stays a one-decimal string so it is never a float. */
@@ -24,6 +25,7 @@ export interface FarmRecordsPlantDraft {
 }
 
 type FieldKey = 'type' | 'variant' | 'area' | 'grade' | 'harvestDays';
+type PlantQuickAddKind = 'type' | 'variant' | 'area' | 'grade';
 
 const L = FARM_RECORDS_LIMITS;
 /** Up to 4 whole digits and at most one decimal — "one decimal" per the design's label. */
@@ -35,7 +37,7 @@ let nextId = 0;
 @Component({
   selector: 'tohfa-farm-records-plant-form',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, FarmRecordsQuickAddDialogComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [FARM_RECORDS_FORM_STYLES],
   template: `
@@ -64,11 +66,13 @@ let nextId = 0;
                   (ngModelChange)="onType($event)"
                 >
                   <option value="" disabled>{{ S.PLANT_TYPE_PLACEHOLDER }}</option>
-                  <option *ngFor="let t of types" [value]="t.code">{{ t.label }}</option>
+                  <option *ngFor="let t of types()" [value]="t.code">{{ t.label }}</option>
                 </select>
                 <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
               </div>
-              <ng-container *ngTemplateOutlet="addBtn"></ng-container>
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" (click)="openQuickAdd('type')">
+                <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+              </button>
             </div>
             <p class="field-error" *ngIf="err('type') as e" [id]="ids.type + '-err'">{{ e }}</p>
           </div>
@@ -93,7 +97,9 @@ let nextId = 0;
                 [ngModel]="area()"
                 (ngModelChange)="area.set(decimalOnly($event))"
               />
-              <ng-container *ngTemplateOutlet="addBtn"></ng-container>
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" (click)="openQuickAdd('area')">
+                <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+              </button>
             </div>
             <p class="field-error" *ngIf="err('area') as e" [id]="ids.area + '-err'">{{ e }}</p>
           </div>
@@ -147,7 +153,9 @@ let nextId = 0;
                 </select>
                 <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
               </div>
-              <ng-container *ngTemplateOutlet="addBtn"></ng-container>
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" (click)="openQuickAdd('variant')">
+                <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+              </button>
             </div>
             <p class="field-error" *ngIf="err('variant') as e" [id]="ids.variant + '-err'">{{ e }}</p>
           </div>
@@ -170,11 +178,13 @@ let nextId = 0;
                   (ngModelChange)="gradeCode.set($event ?? '')"
                 >
                   <option value="" disabled>{{ S.PLANT_GRADE_PLACEHOLDER }}</option>
-                  <option *ngFor="let g of grades" [value]="g.code">{{ g.label }}</option>
+                  <option *ngFor="let g of grades()" [value]="g.code">{{ g.label }}</option>
                 </select>
                 <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
               </div>
-              <ng-container *ngTemplateOutlet="addBtn"></ng-container>
+              <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" (click)="openQuickAdd('grade')">
+                <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+              </button>
             </div>
             <p class="field-error" *ngIf="err('grade') as e" [id]="ids.grade + '-err'">{{ e }}</p>
           </div>
@@ -206,12 +216,16 @@ let nextId = 0;
       <button type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="save()">{{ S.BTN_SAVE_PLANT }}</button>
     </div>
 
-    <ng-template #addBtn>
-      <!-- Inert: the add-option dialog has no design yet. -->
-      <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" aria-disabled="true" [title]="S.ADD_OPTION_NOT_AVAILABLE">
-        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
-      </button>
-    </ng-template>
+    <tohfa-farm-records-quick-add-dialog
+      *ngIf="quickAddTarget() as target"
+      [title]="quickAddTitle(target)"
+      [label]="quickAddLabel(target)"
+      [placeholder]="quickAddPlaceholder(target)"
+      [inputMode]="target === 'area' ? 'decimal' : 'text'"
+      [initialValue]="target === 'area' ? area() : ''"
+      (confirmed)="confirmQuickAdd($event)"
+      (cancelled)="quickAddTarget.set(null)"
+    />
   `,
 })
 export class FarmRecordsPlantFormComponent {
@@ -223,8 +237,10 @@ export class FarmRecordsPlantFormComponent {
 
   readonly S = S;
   readonly limits = L;
-  readonly types = PLANT_TYPES;
-  readonly grades = PLANT_GRADES;
+  readonly types = signal<readonly PlantTypeOption[]>([...PLANT_TYPES]);
+  readonly grades = signal<readonly PlantGradeOption[]>([...PLANT_GRADES]);
+  readonly quickAddTarget = signal<PlantQuickAddKind | null>(null);
+  private nextCustomId = 0;
   readonly nonDigit = /\D/g;
 
   private readonly uid = nextId++;
@@ -247,7 +263,7 @@ export class FarmRecordsPlantFormComponent {
   readonly submitted = signal(false);
   readonly savedMessage = signal('');
 
-  readonly variants = computed(() => this.types.find((t) => t.code === this.typeCode())?.variants ?? []);
+  readonly variants = computed(() => this.types().find((t) => t.code === this.typeCode())?.variants ?? []);
 
   private readonly fieldErrors = computed<Partial<Record<FieldKey, string>>>(() => {
     const errors: Partial<Record<FieldKey, string>> = {};
@@ -278,6 +294,93 @@ export class FarmRecordsPlantFormComponent {
   onType(code: string | null): void {
     this.typeCode.set(code ?? '');
     if (!this.variants().some((v) => v.code === this.variantCode())) this.variantCode.set('');
+  }
+
+  openQuickAdd(target: PlantQuickAddKind): void {
+    this.quickAddTarget.set(target);
+  }
+
+  quickAddTitle(target: PlantQuickAddKind): string {
+    if (target === 'type') return 'Add Plant Type';
+    if (target === 'variant') return 'Add Plant Variant';
+    if (target === 'grade') return 'Add Grade';
+    return 'Set Area (Acres)';
+  }
+
+  quickAddLabel(target: PlantQuickAddKind): string {
+    if (target === 'type') return S.PLANT_TYPE;
+    if (target === 'variant') return S.PLANT_VARIANT;
+    if (target === 'grade') return S.PLANT_GRADE;
+    return S.PLANT_AREA;
+  }
+
+  quickAddPlaceholder(target: PlantQuickAddKind): string {
+    if (target === 'type') return 'e.g. Avocado';
+    if (target === 'variant') return 'e.g. Hass';
+    if (target === 'grade') return 'e.g. Premium';
+    return S.PLANT_AREA_PLACEHOLDER;
+  }
+
+  confirmQuickAdd(rawValue: string): void {
+    const target = this.quickAddTarget();
+    this.quickAddTarget.set(null);
+    if (!target) return;
+    const lower = rawValue.toLowerCase();
+
+    if (target === 'area') {
+      const m = AREA.exec(rawValue);
+      if (m) {
+        const formatted = m[2] !== undefined ? `${m[1]}.${m[2]}` : m[1]!;
+        this.area.set(formatted);
+      } else {
+        this.area.set(this.decimalOnly(rawValue));
+      }
+      return;
+    }
+
+    if (target === 'type') {
+      const existing = this.types().find((t) => t.label.toLowerCase() === lower);
+      if (existing) {
+        this.onType(existing.code);
+        return;
+      }
+      const code = `plant-custom-${this.nextCustomId++}`;
+      this.types.update((list) => [...list, { code, label: rawValue, variants: [] }]);
+      this.onType(code);
+      return;
+    }
+
+    if (target === 'grade') {
+      const existing = this.grades().find((g) => g.label.toLowerCase() === lower);
+      if (existing) {
+        this.gradeCode.set(existing.code);
+        return;
+      }
+      const code = `grade-custom-${this.nextCustomId++}`;
+      this.grades.update((list) => [...list, { code, label: rawValue }]);
+      this.gradeCode.set(code);
+      return;
+    }
+
+    const activeTypeCode = this.typeCode() || this.types()[0]?.code || '';
+    if (!activeTypeCode) return;
+    const t = this.types().find((item) => item.code === activeTypeCode);
+    const existingVar = t?.variants.find((v) => v.label.toLowerCase() === lower);
+    if (existingVar) {
+      this.typeCode.set(activeTypeCode);
+      this.variantCode.set(existingVar.code);
+      return;
+    }
+    const varCode = `${activeTypeCode}-custom-${this.nextCustomId++}`;
+    this.types.update((list) =>
+      list.map((item) =>
+        item.code === activeTypeCode
+          ? { ...item, variants: [...item.variants, { code: varCode, label: rawValue }] }
+          : item,
+      ),
+    );
+    this.typeCode.set(activeTypeCode);
+    this.variantCode.set(varCode);
   }
 
   decimalOnly(value: string | null): string {

@@ -204,6 +204,10 @@ let nextId = 0;
         pointer-events: none;
       }
       input[type='date']::-webkit-calendar-picker-indicator {
+        opacity: 0;
+        cursor: pointer;
+      }
+      input[type='date']::-webkit-calendar-picker-indicator {
         position: absolute;
         right: var(--space-10);
         opacity: 0;
@@ -522,9 +526,9 @@ export class FarmerSubscriptionTabComponent {
   readonly plan = signal<SubscriptionPlanMock>({ ...FARMER_SUBSCRIPTION_MOCK.plan });
   readonly extendDays = signal<ExtendDays>(30);
   readonly newExpiry = signal<string>(addDays(FARMER_SUBSCRIPTION_MOCK.plan.periodEnd, 30));
-  readonly extendReason = signal('');
+  readonly extendReason = signal('Goodwill extension for a payment delay (demo).');
   readonly waiveScope = signal<WaiveScope>('CURRENT_RENEWAL');
-  readonly waiveReason = signal('');
+  readonly waiveReason = signal('Waived as compensation for a platform outage (demo).');
   readonly dialog = signal<SuccessDialog | null>(null);
 
   // ---------- Derived ----------

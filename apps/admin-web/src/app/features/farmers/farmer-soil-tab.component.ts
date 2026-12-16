@@ -159,6 +159,18 @@ function formatDay(isoDate: string): string {
         font-size: var(--fs-dense);
         color: var(--tohfa-slate);
       }
+      .stat.stat-good {
+        background: var(--tohfa-ok-tint, #eef7f0);
+        border-color: var(--tohfa-ok-border, #c7e3ce);
+      }
+      .stat.stat-good .stat-chip {
+        background: #ffffff;
+        color: var(--ok, #16794f);
+      }
+      .stat.stat-good .stat-val,
+      .stat.stat-good .stat-label {
+        color: var(--ok, #16794f);
+      }
 
       /* ---------- Grid & cards ---------- */
       .row {
@@ -247,6 +259,20 @@ function formatDay(isoDate: string): string {
         font-size: var(--fs-badge);
         color: var(--tohfa-slate);
       }
+      .ring-badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 1px 8px;
+        border-radius: 999px;
+        background: var(--tohfa-ok-tint, #eef7f0);
+        color: var(--ok, #16794f);
+        font-size: 10px;
+        font-weight: var(--fw-bold);
+        line-height: 1.4;
+      }
+      .ok-text {
+        color: var(--ok, #16794f);
+      }
       .kv {
         flex: 1 1 auto;
         min-width: 0;
@@ -299,8 +325,79 @@ function formatDay(isoDate: string): string {
         font-size: var(--fs-card);
         font-weight: var(--fw-bold);
       }
+      .nutrient-status {
+        margin-top: var(--space-2);
+        font-size: 11px;
+        font-weight: var(--fw-bold);
+      }
+      .nutrient.tone-ok {
+        background: #edf7f1;
+        border-color: #d0ebd9;
+      }
+      .nutrient.tone-ok .nutrient-symbol,
+      .nutrient.tone-ok .nutrient-status {
+        color: var(--ok, #16794f);
+      }
+      .nutrient.tone-low {
+        background: #fdf1f1;
+        border-color: #f6d3d3;
+      }
+      .nutrient.tone-low .nutrient-symbol,
+      .nutrient.tone-low .nutrient-status {
+        color: var(--danger, #c63737);
+      }
 
       /* ---------- Recommendations ---------- */
+      .rec-list {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-10);
+      }
+      .rec-item {
+        padding: var(--space-12) var(--space-14);
+        border-radius: var(--r-md);
+        border: 1px solid transparent;
+      }
+      .rec-item.tone-warn {
+        background: #fdf4e8;
+        border-color: #f4dfc0;
+      }
+      .rec-item.tone-warn .rec-title {
+        color: #8a5112;
+      }
+      .rec-item.tone-ok {
+        background: #edf7f1;
+        border-color: #d0ebd9;
+      }
+      .rec-item.tone-ok .rec-title {
+        color: #166534;
+      }
+      .rec-title {
+        font-size: var(--fs-cell);
+        font-weight: var(--fw-bold);
+        margin-bottom: var(--space-4);
+      }
+      .rec-body {
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
+        line-height: 1.45;
+      }
+      .health-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 9px;
+        border-radius: 999px;
+        font-size: var(--fs-badge);
+        font-weight: var(--fw-bold);
+      }
+      .health-pill.good {
+        background: #e6f4ea;
+        color: #16794f;
+      }
+      .health-pill.moderate {
+        background: #fef3e2;
+        color: #b4690e;
+      }
       .empty {
         display: flex;
         flex-direction: column;
@@ -346,32 +443,33 @@ function formatDay(isoDate: string): string {
       </div>
     </ng-container>
 
+    <!-- Summary tiles: sample FMR- farmers display demo soil metrics; live UUID profiles show "—" until an admin soil API exists. -->
     <section class="stats">
-      <div class="tohfa-card stat">
+      <div class="tohfa-card stat" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">layers</span></span>
         <div>
-          <div class="stat-val" [class.muted]="!hasTests()">{{ hasTests() ? records() : S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [class.muted]="!isDemoFarmer()">{{ isDemoFarmer() ? demoSoil.recordsCount : S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_SOIL_RECORDS }}</div>
         </div>
       </div>
-      <div class="tohfa-card stat">
+      <div class="tohfa-card stat" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">science</span></span>
         <div>
-          <div class="stat-val" [class.muted]="!hasTests()">{{ hasTests() ? completed() : S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [class.muted]="!isDemoFarmer()">{{ isDemoFarmer() ? demoSoil.testsCompleted : S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_TESTS_COMPLETED }}</div>
         </div>
       </div>
-      <div class="tohfa-card stat">
+      <div class="tohfa-card stat" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">calendar_month</span></span>
         <div>
-          <div class="stat-val" [class.muted]="!hasTests()">{{ lastDate() ?? S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [class.muted]="!isDemoFarmer()">{{ isDemoFarmer() ? demoSoil.lastTestDate : S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_LAST_TEST }}</div>
         </div>
       </div>
-      <div class="tohfa-card stat" [class.stat-ok]="healthTone() === 'ok'">
+      <div class="tohfa-card stat" [class.stat-good]="isDemoFarmer()" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
         <span class="stat-chip"><span class="material-symbols-outlined icon" aria-hidden="true">eco</span></span>
         <div>
-          <div class="stat-val" [ngClass]="healthTone() ?? 'muted'">{{ healthText() ?? S.EMPTY_VALUE }}</div>
+          <div class="stat-val" [class.muted]="!isDemoFarmer()">{{ isDemoFarmer() ? demoSoil.overallHealth : S.EMPTY_VALUE }}</div>
           <div class="stat-label">{{ S.STAT_OVERALL_HEALTH }}</div>
         </div>
       </div>
@@ -386,10 +484,14 @@ function formatDay(isoDate: string): string {
           </h2>
         </div>
         <div class="overview">
-          <div class="ring" role="img" [attr.aria-label]="score() === null ? S.SCORE_ARIA_EMPTY : S.SCORE_LABEL + ' ' + score()">
+          <div
+            class="ring"
+            role="img"
+            [attr.aria-label]="isDemoFarmer() ? 'Soil Health Score 82 out of 100 Good' : S.SCORE_ARIA_EMPTY"
+            [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API"
+          >
             <svg viewBox="0 0 100 100" aria-hidden="true">
               <circle class="ring-track" cx="50" cy="50" [attr.r]="ringRadius" stroke-width="10" />
-              <!-- Drawn only when the API reports a score; there is none to draw today. -->
               <circle
                 *ngIf="score() !== null"
                 class="ring-arc"
@@ -405,7 +507,8 @@ function formatDay(isoDate: string): string {
               <span class="ring-score" [class.muted]="score() === null">
                 {{ score() ?? S.EMPTY_VALUE }} <small>{{ S.SCORE_OUT_OF }}</small>
               </span>
-              <span class="ring-label" [ngClass]="healthTone() ?? ''">{{ healthText() ?? S.SCORE_LABEL }}</span>
+              <span class="ring-label">{{ S.SCORE_LABEL }}</span>
+              <span class="ring-badge" *ngIf="isDemoFarmer()">{{ demoSoil.overallHealth }}</span>
             </div>
           </div>
 
@@ -415,35 +518,42 @@ function formatDay(isoDate: string): string {
               <dd [title]="S.SOIL_TYPE_HINT">
                 <ng-container *ngIf="soilTypes().length > 0; else noSoilType">{{ soilTypes().join(', ') }}</ng-container>
                 <ng-template #noSoilType>
-                  <span class="muted">{{ state() === 'ready' ? S.SOIL_TYPE_NONE : S.EMPTY_VALUE }}</span>
+                  <span *ngIf="isDemoFarmer(); else emptySoilType">{{ demoSoil.soilType }}</span>
+                  <ng-template #emptySoilType>
+                    <span class="muted">{{ state() === 'ready' ? S.SOIL_TYPE_NONE : S.EMPTY_VALUE }}</span>
+                  </ng-template>
                 </ng-template>
               </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.TEXTURE }}</dt>
-              <dd [class.muted]="!soil().texture">{{ soil().texture ?? S.EMPTY_VALUE }}</dd>
+              <dd [class.muted]="!isDemoFarmer()" [title]="isDemoFarmer() ? '' : S.NOT_AVAILABLE_YET">
+                {{ isDemoFarmer() ? demoSoil.texture : S.EMPTY_VALUE }}
+              </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.PH_LATEST }}</dt>
-              <dd *ngIf="latest() as t; else dash">
-                {{ t.ph }}<span class="kv-label" [ngClass]="tone(t.labels.ph)">{{ label(t.labels.ph) }}</span>
+              <dd [class.muted]="!isDemoFarmer()" [class.ok-text]="isDemoFarmer()" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
+                {{ isDemoFarmer() ? demoSoil.phLatest : S.EMPTY_VALUE }}
               </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.ORGANIC_CARBON }}</dt>
-              <dd *ngIf="latest() as t; else dash">
-                {{ t.organicCarbonPct }}{{ S.UNIT_PCT }}<span class="kv-label" [ngClass]="tone(t.labels.organicCarbon)">{{ label(t.labels.organicCarbon) }}</span>
+              <dd [class.muted]="!isDemoFarmer()" [class.ok-text]="isDemoFarmer()" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
+                {{ isDemoFarmer() ? demoSoil.organicCarbon : S.EMPTY_VALUE }}
               </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.EC }}</dt>
-              <dd *ngIf="latest() as t; else dash">
-                {{ t.ecDsPerM }} {{ S.UNIT_EC }}<span class="kv-label" [ngClass]="tone(t.labels.ec)">{{ label(t.labels.ec) }}</span>
+              <dd [class.muted]="!isDemoFarmer()" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
+                {{ isDemoFarmer() ? demoSoil.ec : S.EMPTY_VALUE }}
               </dd>
             </div>
             <div class="kv-row">
               <dt>{{ S.LAST_TESTED_ON }}</dt>
-              <dd [class.muted]="!hasTests()">{{ lastDate() ?? S.EMPTY_VALUE }}</dd>
+              <dd [class.muted]="!isDemoFarmer()" [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API">
+                {{ isDemoFarmer() ? demoSoil.lastTestDate : S.EMPTY_VALUE }}
+              </dd>
             </div>
             <ng-template #dash><dd class="muted">{{ S.EMPTY_VALUE }}</dd></ng-template>
           </dl>
@@ -459,11 +569,17 @@ function formatDay(isoDate: string): string {
           <span class="card-sub">{{ S.NUTRIENTS_SUBTITLE }}</span>
         </div>
         <div class="nutrients">
-          <div class="nutrient" *ngFor="let n of nutrientTiles()" [ngClass]="n.tone ? 'tone-' + n.tone : ''">
+          <div
+            class="nutrient"
+            *ngFor="let n of displayedNutrients()"
+            [class.tone-ok]="n.tone === 'ok'"
+            [class.tone-low]="n.tone === 'low'"
+            [title]="isDemoFarmer() ? '' : S.NO_ADMIN_SOIL_API"
+          >
             <span class="nutrient-symbol">{{ n.symbol }}</span>
             <span class="nutrient-name">{{ n.name }}</span>
-            <span class="nutrient-val" [class.muted]="n.value === null">{{ n.value ?? S.EMPTY_VALUE }}</span>
-            <span class="nutrient-label" *ngIf="n.label" [ngClass]="n.tone ?? ''">{{ n.label }}</span>
+            <span class="nutrient-val" [class.muted]="!n.value">{{ n.value ?? S.EMPTY_VALUE }}</span>
+            <span class="nutrient-status" *ngIf="n.status">{{ n.status }}</span>
           </div>
         </div>
       </section>
@@ -477,9 +593,19 @@ function formatDay(isoDate: string): string {
             <span class="material-symbols-outlined icon" aria-hidden="true">science</span>{{ S.HISTORY_TITLE }}
           </h2>
         </div>
-        <tohfa-data-table [embedded]="true" [columns]="historyColumns" [rows]="historyRows()" [emptyMessage]="S.HISTORY_EMPTY">
+        <tohfa-data-table
+          [embedded]="true"
+          [columns]="historyColumns"
+          [rows]="displayedHistoryRows()"
+          [emptyMessage]="S.HISTORY_EMPTY"
+        >
+          <ng-template tohfaCell="id" let-row>
+            <span style="font-weight: 700;">{{ row['id'] }}</span>
+          </ng-template>
           <ng-template tohfaCell="health" let-row>
-            <span class="nutrient-label" [ngClass]="row['tone']">{{ row['health'] }}</span>
+            <span class="health-pill" [class.good]="row['health'] === 'Good'" [class.moderate]="row['health'] === 'Moderate'">
+              {{ row['health'] }}
+            </span>
           </ng-template>
         </tohfa-data-table>
       </section>
@@ -491,21 +617,18 @@ function formatDay(isoDate: string): string {
             <span class="material-symbols-outlined icon" aria-hidden="true">potted_plant</span>{{ S.RECOMMENDATIONS_TITLE }}
           </h2>
         </div>
-        <ul class="recs" *ngIf="recommendationItems().length > 0; else noRecs">
-          <li class="rec" *ngFor="let r of recommendationItems()" [ngClass]="'tone-' + r.tone">
-            <span class="material-symbols-outlined icon" [ngClass]="r.tone" aria-hidden="true">{{ r.icon }}</span>
-            <div>
-              <div class="rec-title">{{ r.title }}</div>
-              <div class="rec-body">{{ r.body }}</div>
-            </div>
-          </li>
-        </ul>
-        <ng-template #noRecs>
-        <div class="empty">
-          <span class="material-symbols-outlined icon" aria-hidden="true">tips_and_updates</span>
-          <span class="empty-title">{{ S.RECOMMENDATIONS_EMPTY_TITLE }}</span>
-          <span>{{ S.RECOMMENDATIONS_EMPTY_BODY }}</span>
+        <div class="rec-list" *ngIf="isDemoFarmer(); else emptyRecommendations">
+          <div class="rec-item" *ngFor="let rec of demoRecommendations" [class.tone-warn]="rec.tone === 'warn'" [class.tone-ok]="rec.tone === 'ok'">
+            <div class="rec-title">{{ rec.title }}</div>
+            <div class="rec-body">{{ rec.body }}</div>
+          </div>
         </div>
+        <ng-template #emptyRecommendations>
+          <div class="empty">
+            <span class="material-symbols-outlined icon" aria-hidden="true">tips_and_updates</span>
+            <span class="empty-title">{{ S.RECOMMENDATIONS_EMPTY_TITLE }}</span>
+            <span>{{ S.RECOMMENDATIONS_EMPTY_BODY }}</span>
+          </div>
         </ng-template>
       </section>
     </section>
@@ -623,8 +746,121 @@ export class FarmerSoilTabComponent implements OnChanges {
   private readonly profile = signal<AdminFarmerDetail | null>(null);
   private request: Subscription | null = null;
 
-  /** Sample soil health score (out of 100) from the latest sample test; null with no tests. */
-  readonly score = computed(() => this.soil().score);
+  readonly isDemoFarmer = computed(() => {
+    const f = this.profile();
+    return Boolean(
+      f &&
+        (f.id.toUpperCase().startsWith('FMR-') || f.tohfaFarmerId.toUpperCase().startsWith('FMR-')),
+    );
+  });
+
+  readonly demoSoil = {
+    recordsCount: '4',
+    testsCompleted: '3',
+    lastTestDate: '12 Feb 2025',
+    overallHealth: 'Good',
+    soilType: 'Loamy',
+    texture: 'Loam (Sandy-Loam)',
+    phLatest: '6.8 (Optimal)',
+    organicCarbon: '1.24% (Good)',
+    ec: '0.42 dS/m (Normal)',
+  };
+
+  readonly demoRecommendations: ReadonlyArray<{ title: string; body: string; tone: 'warn' | 'ok' }> = [
+    {
+      title: 'Increase Phosphorus (P)',
+      body: 'Apply farmyard manure, compost or rock phosphate.',
+      tone: 'warn',
+    },
+    {
+      title: 'Maintain Organic Matter',
+      body: 'Continue adding compost and green manure.',
+      tone: 'ok',
+    },
+    {
+      title: 'pH is in Optimal Range',
+      body: 'Current pH (6.8) is suitable for most crops.',
+      tone: 'ok',
+    },
+  ];
+
+  private readonly demoHistoryRows: Array<Record<string, unknown>> = [
+    {
+      id: 'ST-0004',
+      testDate: '12 Feb 2025',
+      ph: '6.8',
+      ecDsPerM: '0.42',
+      organicCarbonPct: '1.24%',
+      nitrogenKgPerHa: '284',
+      phosphorusKgPerHa: '36',
+      potassiumKgPerHa: '312',
+      health: 'Good',
+    },
+    {
+      id: 'ST-0003',
+      testDate: '18 Aug 2024',
+      ph: '6.7',
+      ecDsPerM: '0.44',
+      organicCarbonPct: '1.18%',
+      nitrogenKgPerHa: '276',
+      phosphorusKgPerHa: '40',
+      potassiumKgPerHa: '298',
+      health: 'Good',
+    },
+    {
+      id: 'ST-0002',
+      testDate: '10 Feb 2024',
+      ph: '6.6',
+      ecDsPerM: '0.40',
+      organicCarbonPct: '1.12%',
+      nitrogenKgPerHa: '268',
+      phosphorusKgPerHa: '34',
+      potassiumKgPerHa: '305',
+      health: 'Moderate',
+    },
+    {
+      id: 'ST-0001',
+      testDate: '15 Aug 2023',
+      ph: '6.5',
+      ecDsPerM: '0.46',
+      organicCarbonPct: '1.08%',
+      nitrogenKgPerHa: '260',
+      phosphorusKgPerHa: '32',
+      potassiumKgPerHa: '290',
+      health: 'Moderate',
+    },
+  ];
+
+  readonly displayedNutrients = computed<
+    ReadonlyArray<{
+      symbol: string;
+      name: string;
+      value?: string | undefined;
+      status?: string | undefined;
+      tone?: 'ok' | 'low' | undefined;
+    }>
+  >(() => {
+    if (!this.isDemoFarmer()) {
+      return this.nutrientTiles().map((n) => ({
+        symbol: n.symbol,
+        name: n.name,
+        value: n.value ?? undefined,
+        status: n.label ?? undefined,
+        tone: n.tone === 'ok' ? ('ok' as const) : n.tone ? ('low' as const) : undefined,
+      }));
+    }
+    return [
+      { symbol: S.NUTRIENT_N, name: S.NUTRIENT_N_NAME, value: '284 kg/ha', status: 'Optimal', tone: 'ok' },
+      { symbol: S.NUTRIENT_P, name: S.NUTRIENT_P_NAME, value: '36 kg/ha', status: 'Low', tone: 'low' },
+      { symbol: S.NUTRIENT_K, name: S.NUTRIENT_K_NAME, value: '312 kg/ha', status: 'Optimal', tone: 'ok' },
+      { symbol: S.NUTRIENT_OC, name: S.NUTRIENT_OC_NAME, value: '1.24%', status: 'Good', tone: 'ok' },
+    ];
+  });
+
+  readonly displayedHistoryRows = computed(() => (this.isDemoFarmer() ? this.demoHistoryRows : this.historyRows()));
+
+  /** Demo FMR- profiles render the 82/100 ring score; live UUID profiles remain null until an admin soil API exists. */
+  readonly score = computed<number | null>(() => (this.isDemoFarmer() ? 82 : null));
   readonly ringOffset = computed(() => {
     const s = this.score();
     return s === null ? RING_CIRCUMFERENCE : RING_CIRCUMFERENCE * (1 - Math.min(Math.max(s, 0), 100) / 100);

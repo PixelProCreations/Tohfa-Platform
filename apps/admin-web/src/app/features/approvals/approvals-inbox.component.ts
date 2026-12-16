@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 
 export interface ApprovalRowItem {
   id: string;
@@ -37,82 +37,92 @@ export interface ApprovalRowItem {
       /* Page Header */
       .page-header {
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         justify-content: space-between;
-        margin-bottom: 22px;
+        margin-bottom: 20px;
         gap: 16px;
       }
 
+      .page-title-wrap {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .page-title-chip {
+        width: 40px;
+        height: 40px;
+        border-radius: 11px;
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        border: 1px solid #F2DEC0;
+        color: var(--tohfa-amber, #E48932);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
+      }
+
       .page-title {
-        font-size: 22px;
+        font-size: 21px;
         font-weight: var(--fw-xbold, 800);
         color: var(--tohfa-ink, #1D2420);
-        margin: 0 0 4px;
+        margin: 0;
         line-height: 1.2;
       }
 
-      .page-subtitle {
-        font-size: 12px;
-        font-weight: var(--fw-medium, 500);
-        color: var(--tohfa-slate, #5C6B63);
-        margin: 0;
+      .header-right-actions {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        flex-wrap: wrap;
       }
 
-      .top-search-wrap {
-        position: relative;
-        width: 320px;
-        max-width: 100%;
-      }
-
-      .top-search-icon {
-        position: absolute;
-        left: 12px;
-        top: 50%;
-        transform: translateY(-50%);
-        color: var(--tohfa-muted, #9AA294);
-        pointer-events: none;
-      }
-
-      .top-search-input {
-        width: 100%;
-        background: var(--tohfa-surface, #FFFFFF);
+      .back-dash-btn {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        height: 36px;
+        padding: 0 14px;
+        border-radius: 9px;
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-tab, 9px);
-        padding: 9px 12px 9px 38px;
-        font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 12px;
+        background: var(--tohfa-surface, #FFFFFF);
         color: var(--tohfa-ink, #1D2420);
-        outline: none;
-        transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        font-size: 12px;
+        font-weight: 600;
+        text-decoration: none;
+        white-space: nowrap;
+        transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
       }
 
-      .top-search-input:focus {
+      .back-dash-btn:hover {
+        background: #FAF6EE;
         border-color: var(--tohfa-amber, #E48932);
-        box-shadow: 0 0 0 3px rgba(228, 137, 50, 0.15);
+        color: var(--tohfa-brown, #8A4E15);
       }
 
       /* 4 Stat Cards Row */
       .kpi-row {
         display: grid;
         grid-template-columns: repeat(4, 1fr);
-        gap: 16px;
-        margin-bottom: 20px;
+        gap: 14px;
+        margin-bottom: 18px;
       }
 
       .stat-card {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-card, 14px);
-        padding: 16px 20px;
+        border-radius: 13px;
+        padding: 15px 18px;
         display: flex;
         align-items: center;
-        gap: 16px;
+        gap: 14px;
+        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.03);
       }
 
       .stat-icon-wrap {
-        width: 44px;
-        height: 44px;
-        border-radius: 12px;
+        width: 42px;
+        height: 42px;
+        border-radius: 11px;
         display: flex;
         align-items: center;
         justify-content: center;
@@ -152,18 +162,19 @@ export interface ApprovalRowItem {
       .filter-bar {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-card, 14px);
-        padding: 12px 16px;
+        border-radius: 13px;
+        padding: 12px 14px;
         display: flex;
         align-items: center;
-        gap: 12px;
-        margin-bottom: 18px;
+        gap: 10px;
+        margin-bottom: 16px;
         flex-wrap: wrap;
+        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.03);
       }
 
       .search-box {
         flex: 1;
-        min-width: 200px;
+        min-width: 220px;
         position: relative;
         display: flex;
         align-items: center;
@@ -177,10 +188,11 @@ export interface ApprovalRowItem {
 
       .search-input {
         width: 100%;
+        height: 38px;
         background: var(--tohfa-page, #F7F5EE);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-tab, 9px);
-        padding: 9px 12px 9px 38px;
+        border-radius: 9px;
+        padding: 0 12px 0 38px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 12px;
         color: var(--tohfa-ink, #1D2420);
@@ -194,10 +206,11 @@ export interface ApprovalRowItem {
       }
 
       .filter-select {
+        height: 38px;
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-tab, 9px);
-        padding: 9px 12px;
+        border-radius: 9px;
+        padding: 0 12px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 11.5px;
         font-weight: var(--fw-semi, 600);
@@ -206,33 +219,23 @@ export interface ApprovalRowItem {
         cursor: pointer;
       }
 
-      .btn-date-range {
-        display: inline-flex;
-        align-items: center;
-        gap: 6px;
-        background: var(--tohfa-surface, #FFFFFF);
-        border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-tab, 9px);
-        padding: 9px 14px;
-        font-family: var(--font, 'Poppins', sans-serif);
-        font-size: 11.5px;
-        font-weight: var(--fw-semi, 600);
-        color: var(--tohfa-slate, #5C6B63);
-        cursor: pointer;
+      .filter-select:focus {
+        border-color: var(--tohfa-amber, #E48932);
       }
 
       .btn-reset {
+        height: 38px;
         display: inline-flex;
         align-items: center;
         gap: 6px;
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-amber, #E48932);
-        border-radius: var(--r-tab, 9px);
-        padding: 8px 14px;
+        border-radius: 9px;
+        padding: 0 14px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 11.5px;
         font-weight: var(--fw-bold, 700);
-        color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
         cursor: pointer;
         transition: background 0.15s ease;
       }
@@ -245,8 +248,9 @@ export interface ApprovalRowItem {
       .table-card {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-card, 14px);
+        border-radius: 13px;
         overflow: hidden;
+        box-shadow: 0 1px 3px rgba(29, 36, 32, 0.03);
       }
 
       .inbox-table {
@@ -257,23 +261,24 @@ export interface ApprovalRowItem {
       }
 
       .inbox-table thead th {
-        background: var(--tohfa-surface, #FFFFFF);
-        padding: 14px 18px;
-        font-size: 10px;
+        background: #FAF6EE;
+        padding: 13px 16px;
+        font-size: 10.5px;
         font-weight: var(--fw-xbold, 800);
-        letter-spacing: 0.5px;
+        letter-spacing: 0.45px;
         text-transform: uppercase;
-        color: var(--tohfa-slate, #5C6B63);
+        color: var(--tohfa-brown-deep, #5C3410);
         border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
+        white-space: nowrap;
       }
 
       .inbox-table tbody tr {
-        border-bottom: 1px solid #F0ECE1;
+        border-bottom: 1px solid #F2EEE3;
         transition: background 0.12s ease;
       }
 
       .inbox-table tbody tr:hover {
-        background: #FAF8F2;
+        background: #FFFBF4;
       }
 
       .inbox-table tbody tr:last-child {
@@ -281,7 +286,7 @@ export interface ApprovalRowItem {
       }
 
       .inbox-table tbody td {
-        padding: 14px 18px;
+        padding: 13px 16px;
         vertical-align: middle;
         color: var(--tohfa-ink, #1D2420);
       }
@@ -289,9 +294,21 @@ export interface ApprovalRowItem {
       .type-chip {
         display: inline-flex;
         align-items: center;
-        gap: 6px;
+        gap: 8px;
         font-weight: var(--fw-bold, 700);
         font-size: 12px;
+      }
+
+      .type-icon-box {
+        width: 28px;
+        height: 28px;
+        border-radius: 7px;
+        background: #FAF6EE;
+        border: 1px solid #EFE6D5;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        flex-shrink: 0;
       }
 
       .req-title {
@@ -382,31 +399,35 @@ export interface ApprovalRowItem {
       .btn-view-details {
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 6px;
+        border-radius: 7px;
         padding: 6px 12px;
+        height: 32px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 11.5px;
         font-weight: var(--fw-bold, 700);
         color: var(--tohfa-ink, #1D2420);
         cursor: pointer;
         white-space: nowrap;
-        transition: all 0.15s ease;
+        transition: background 0.15s ease, border-color 0.15s ease;
       }
 
       .btn-view-details:hover {
-        background: #EAE6DB;
+        background: #FAF6EE;
+        border-color: var(--tohfa-amber, #E48932);
       }
 
       .btn-review {
         background: var(--tohfa-amber, #E48932);
         color: #ffffff;
         border: none;
-        border-radius: 6px;
-        padding: 6px 14px;
+        border-radius: 7px;
+        padding: 6px 15px;
+        height: 32px;
         font-family: var(--font, 'Poppins', sans-serif);
         font-size: 11.5px;
         font-weight: var(--fw-bold, 700);
         cursor: pointer;
+        white-space: nowrap;
         transition: background 0.15s ease;
       }
 
@@ -463,23 +484,23 @@ export interface ApprovalRowItem {
   template: `
     <!-- Page Header -->
     <div class="page-header">
-      <div>
+      <div class="page-title-wrap">
+        <span class="page-title-chip" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline>
+            <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path>
+          </svg>
+        </span>
         <h1 class="page-title">Approvals Inbox</h1>
-        <p class="page-subtitle">Review and action pending organisation-wide approvals.</p>
       </div>
 
-      <div class="top-search-wrap">
-        <svg class="top-search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-          <circle cx="11" cy="11" r="8"></circle>
-          <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
-        </svg>
-        <input
-          type="text"
-          class="top-search-input"
-          placeholder="Search farmers, orders, produce"
-          [ngModel]="topSearchQuery()"
-          (ngModelChange)="topSearchQuery.set($event)"
-        />
+      <div class="header-right-actions">
+        <a *ngIf="fromDashboard()" routerLink="/dashboard" class="back-dash-btn">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m15 18-6-6 6-6"></path>
+          </svg>
+          <span>Back to Dashboard</span>
+        </a>
       </div>
     </div>
 
@@ -619,35 +640,37 @@ export interface ApprovalRowItem {
             <!-- Type -->
             <td>
               <span class="type-chip">
-                <!-- Payout icon -->
-                <svg *ngIf="row.typeIcon === 'payout'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
-                  <rect width="20" height="12" x="2" y="6" rx="2"></rect>
-                  <circle cx="12" cy="12" r="2"></circle>
-                </svg>
-                <!-- Transfer icon -->
-                <svg *ngIf="row.typeIcon === 'transfer'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#2C6FB0" stroke-width="2">
-                  <path d="m17 2 4 4-4 4"></path>
-                  <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
-                  <path d="m7 22-4-4 4-4"></path>
-                  <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
-                </svg>
-                <!-- Admin icon -->
-                <svg *ngIf="row.typeIcon === 'admin'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5C3410" stroke-width="2">
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="9" cy="7" r="4"></circle>
-                </svg>
-                <!-- Stock icon -->
-                <svg *ngIf="row.typeIcon === 'stock'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#B3261E" stroke-width="2">
-                  <path d="m7.5 4.27 9 5.15"></path>
-                  <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
-                </svg>
-                <!-- Farmer icon -->
-                <svg *ngIf="row.typeIcon === 'farmer'" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="2">
-                  <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
-                  <circle cx="9" cy="7" r="4"></circle>
-                  <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
-                  <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
-                </svg>
+                <span class="type-icon-box" aria-hidden="true">
+                  <!-- Payout icon -->
+                  <svg *ngIf="row.typeIcon === 'payout'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#E48932" stroke-width="2">
+                    <rect width="20" height="12" x="2" y="6" rx="2"></rect>
+                    <circle cx="12" cy="12" r="2"></circle>
+                  </svg>
+                  <!-- Transfer icon -->
+                  <svg *ngIf="row.typeIcon === 'transfer'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#2C6FB0" stroke-width="2">
+                    <path d="m17 2 4 4-4 4"></path>
+                    <path d="M3 11v-1a4 4 0 0 1 4-4h14"></path>
+                    <path d="m7 22-4-4 4-4"></path>
+                    <path d="M21 13v1a4 4 0 0 1-4 4H3"></path>
+                  </svg>
+                  <!-- Admin icon -->
+                  <svg *ngIf="row.typeIcon === 'admin'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5C3410" stroke-width="2">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                  </svg>
+                  <!-- Stock icon -->
+                  <svg *ngIf="row.typeIcon === 'stock'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#B3261E" stroke-width="2">
+                    <path d="m7.5 4.27 9 5.15"></path>
+                    <path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path>
+                  </svg>
+                  <!-- Farmer icon -->
+                  <svg *ngIf="row.typeIcon === 'farmer'" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#1E8E5A" stroke-width="2">
+                    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"></path>
+                    <circle cx="9" cy="7" r="4"></circle>
+                    <path d="M22 21v-2a4 4 0 0 0-3-3.87"></path>
+                    <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                  </svg>
+                </span>
                 <span>{{ row.type }}</span>
               </span>
             </td>
@@ -718,10 +741,18 @@ export interface ApprovalRowItem {
     </div>
   `,
 })
-export class ApprovalsInboxComponent {
+export class ApprovalsInboxComponent implements OnInit {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
 
-  readonly topSearchQuery = signal('');
+  readonly fromDashboard = signal(false);
+
+  ngOnInit(): void {
+    this.route.queryParamMap.subscribe((params) => {
+      this.fromDashboard.set(params.get('from') === 'dashboard');
+    });
+  }
+
   readonly tableSearchQuery = signal('');
   readonly selectedType = signal('All');
   readonly selectedPriority = signal('All');
@@ -816,7 +847,7 @@ export class ApprovalsInboxComponent {
   ]);
 
   filteredApprovals(): readonly ApprovalRowItem[] {
-    const q = (this.tableSearchQuery() || this.topSearchQuery()).toLowerCase().trim();
+    const q = this.tableSearchQuery().toLowerCase().trim();
     const type = this.selectedType();
     const priority = this.selectedPriority();
     const status = this.selectedStatus();
@@ -846,7 +877,6 @@ export class ApprovalsInboxComponent {
   }
 
   resetFilters(): void {
-    this.topSearchQuery.set('');
     this.tableSearchQuery.set('');
     this.selectedType.set('All');
     this.selectedPriority.set('All');
