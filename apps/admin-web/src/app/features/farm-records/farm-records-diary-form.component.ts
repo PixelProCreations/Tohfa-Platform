@@ -13,8 +13,15 @@
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Output, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { DIARY_CATEGORIES, DIARY_CROPS, DIARY_PLOTS } from '../farmers/farmer-diary-edit.mock';
+import {
+  DIARY_CATEGORIES,
+  DIARY_CROPS,
+  DIARY_PLOTS,
+  type DiaryCategoryOption,
+  type DiaryPlotOption,
+} from '../farmers/farmer-diary-edit.mock';
 import { FARM_RECORDS_FORM_STYLES } from './farm-records-add.styles';
+import { FarmRecordsQuickAddDialogComponent } from './farm-records-quick-add-dialog.component';
 import { FARM_RECORDS_LIMITS, FARM_RECORDS_REFERENCE_DATE } from './farm-records.mock';
 import { FARM_RECORDS_STRINGS as S } from './farm-records.strings';
 
@@ -39,7 +46,14 @@ interface WorkerRow {
   wageRupees: string;
 }
 
+interface PhotoItem {
+  readonly id: number;
+  readonly name: string;
+  readonly dataUrl?: string;
+}
+
 type FieldKey = 'date' | 'plot' | 'category' | 'activity' | 'minutes';
+type DiaryQuickAddKind = 'category' | 'plot' | 'activity';
 
 const L = FARM_RECORDS_LIMITS.diary;
 const DIGITS = /^\d+$/;
@@ -63,7 +77,7 @@ let nextId = 0;
 @Component({
   selector: 'tohfa-farm-records-diary-form',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, FarmRecordsQuickAddDialogComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     FARM_RECORDS_FORM_STYLES,
@@ -71,10 +85,12 @@ let nextId = 0;
       input[type='date'] {
         padding-right: var(--space-32);
       }
-      /* The native picker indicator is laid invisibly over the calendar icon so clicking it opens the picker. */
+      /* The native picker indicator covers the trailing calendar button so clicking anywhere on the icon opens the picker. */
       input[type='date']::-webkit-calendar-picker-indicator {
         position: absolute;
-        right: var(--space-12);
+        right: 0;
+        width: var(--tohfa-min-touch-target);
+        height: 100%;
         opacity: 0;
         cursor: pointer;
       }
@@ -183,9 +199,16 @@ let nextId = 0;
         border-radius: var(--r-md);
       }
       .tile-photo {
+        overflow: hidden;
         border: 1px solid var(--neutral-status-bd);
         background: var(--neutral-status-bg);
         color: var(--tohfa-muted);
+      }
+      .tile-photo img {
+        display: block;
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
       }
       .tile-photo > .icon {
         font-size: var(--icon-dialog-close);
@@ -285,11 +308,17 @@ let nextId = 0;
                   (ngModelChange)="onCategory($event)"
                 >
                   <option value="" disabled>{{ S.DIARY_CATEGORY_PLACEHOLDER }}</option>
-                  <option *ngFor="let c of categories" [value]="c.key">{{ c.label }}</option>
+                  <option *ngFor="let c of categories()" [value]="c.key">{{ c.label }}</option>
                 </select>
                 <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
               </div>
-              <ng-container *ngTemplateOutlet="addBtn"></ng-container>
+              <button
+                type="button"
+                class="tohfa-btn tohfa-btn-outline-amber add-btn"
+                (click)="openQuickAdd('category')"
+              >
+                <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+              </button>
             </div>
             <p class="field-error" *ngIf="err('category') as e" [id]="ids.category + '-err'">{{ e }}</p>
           </div>
@@ -356,11 +385,17 @@ let nextId = 0;
                   (ngModelChange)="onPlot($event)"
                 >
                   <option value="" disabled>{{ S.DIARY_PLOT_PLACEHOLDER }}</option>
-                  <option *ngFor="let p of plots" [value]="p.id">{{ p.name }}</option>
+                  <option *ngFor="let p of plots()" [value]="p.id">{{ p.name }}</option>
                 </select>
                 <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
               </div>
-              <ng-container *ngTemplateOutlet="addBtn"></ng-container>
+              <button
+                type="button"
+                class="tohfa-btn tohfa-btn-outline-amber add-btn"
+                (click)="openQuickAdd('plot')"
+              >
+                <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+              </button>
             </div>
             <p class="field-error" *ngIf="err('plot') as e" [id]="ids.plot + '-err'">{{ e }}</p>
           </div>
@@ -390,7 +425,13 @@ let nextId = 0;
                 </select>
                 <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
               </div>
-              <ng-container *ngTemplateOutlet="addBtn"></ng-container>
+              <button
+                type="button"
+                class="tohfa-btn tohfa-btn-outline-amber add-btn"
+                (click)="openQuickAdd('activity')"
+              >
+                <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+              </button>
             </div>
             <p class="field-error" *ngIf="err('activity') as e" [id]="ids.activity + '-err'">{{ e }}</p>
           </div>
@@ -499,32 +540,44 @@ let nextId = 0;
             <h3 class="field-label" [id]="ids.photos">{{ S.DIARY_PHOTOS }}</h3>
             <ul class="photos">
               <li *ngFor="let p of photos(); let i = index; trackBy: trackPhoto">
-                <span class="tile tile-photo" role="img" [attr.aria-label]="S.photoLabel(i + 1)">
-                  <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+                <span class="tile tile-photo" [attr.title]="p.name">
+                  <img *ngIf="p.dataUrl; else placeholderTile" [src]="p.dataUrl" [alt]="p.name || S.photoLabel(i + 1)" />
+                  <ng-template #placeholderTile>
+                    <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+                  </ng-template>
                 </span>
                 <button
                   type="button"
                   class="tile-x"
                   [attr.aria-label]="S.removePhoto(i + 1)"
                   [title]="S.removePhoto(i + 1)"
-                  (click)="removePhoto(p)"
+                  (click)="removePhoto(p.id)"
                 >
                   <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
                 </button>
               </li>
               <li *ngIf="photos().length < limits.photosMax">
-                <!-- Local placeholder only: adds a neutral tile, never opens a file chooser. -->
                 <button
                   type="button"
                   class="tile tile-add"
                   [attr.aria-label]="S.DIARY_ADD_PHOTO"
                   [title]="S.DIARY_ADD_PHOTO"
-                  (click)="addPhoto()"
+                  (click)="photoInput.click()"
                 >
                   <span class="material-symbols-outlined icon" aria-hidden="true">add_a_photo</span>
                 </button>
               </li>
             </ul>
+            <input
+              #photoInput
+              type="file"
+              hidden
+              tabindex="-1"
+              aria-hidden="true"
+              accept="image/*"
+              multiple
+              (change)="onPhotosChosen($event)"
+            />
             <p class="sr-only" aria-live="polite">{{ S.photosRemaining(photos().length, limits.photosMax) }}</p>
           </section>
         </div>
@@ -538,12 +591,14 @@ let nextId = 0;
       <button type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="save()">{{ S.BTN_SAVE }}</button>
     </div>
 
-    <ng-template #addBtn>
-      <!-- Inert: the add-option dialog has no design yet. -->
-      <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" aria-disabled="true" [title]="S.ADD_OPTION_NOT_AVAILABLE">
-        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
-      </button>
-    </ng-template>
+    <tohfa-farm-records-quick-add-dialog
+      *ngIf="quickAddTarget() as target"
+      [title]="quickAddTitle(target)"
+      [label]="quickAddLabel(target)"
+      [placeholder]="quickAddPlaceholder(target)"
+      (confirmed)="confirmQuickAdd($event)"
+      (cancelled)="quickAddTarget.set(null)"
+    />
   `,
 })
 export class FarmRecordsDiaryFormComponent {
@@ -556,8 +611,9 @@ export class FarmRecordsDiaryFormComponent {
   readonly S = S;
   readonly String = String;
   readonly limits = L;
-  readonly plots = DIARY_PLOTS;
-  readonly categories = DIARY_CATEGORIES;
+  readonly plots = signal<readonly DiaryPlotOption[]>([...DIARY_PLOTS]);
+  readonly categories = signal<readonly DiaryCategoryOption[]>([...DIARY_CATEGORIES]);
+  readonly quickAddTarget = signal<DiaryQuickAddKind | null>(null);
 
   private readonly uid = nextId++;
   readonly ids = {
@@ -584,11 +640,11 @@ export class FarmRecordsDiaryFormComponent {
   readonly linkedCropId = signal('');
   readonly notes = signal('');
   readonly workers = signal<readonly WorkerRow[]>(this.blankWorkers());
-  readonly photos = signal<readonly number[]>([]);
+  readonly photos = signal<readonly PhotoItem[]>([]);
   readonly submitted = signal(false);
   readonly savedMessage = signal('');
 
-  readonly activities = computed(() => this.categories.find((c) => c.key === this.categoryKey())?.activities ?? []);
+  readonly activities = computed(() => this.categories().find((c) => c.key === this.categoryKey())?.activities ?? []);
   readonly crops = computed(() => DIARY_CROPS.filter((c) => c.plotId === this.plotId()));
 
   private readonly fieldErrors = computed<Partial<Record<FieldKey, string>>>(() => {
@@ -640,6 +696,79 @@ export class FarmRecordsDiaryFormComponent {
     if (!this.activities().some((a) => a.key === this.activityKey())) this.activityKey.set('');
   }
 
+  openQuickAdd(target: DiaryQuickAddKind): void {
+    this.quickAddTarget.set(target);
+  }
+
+  quickAddTitle(target: DiaryQuickAddKind): string {
+    if (target === 'category') return 'Add Activity Category';
+    if (target === 'plot') return 'Add Plot';
+    return 'Add Activity';
+  }
+
+  quickAddLabel(target: DiaryQuickAddKind): string {
+    if (target === 'category') return S.DIARY_CATEGORY;
+    if (target === 'plot') return S.DIARY_PLOT;
+    return S.DIARY_ACTIVITY;
+  }
+
+  quickAddPlaceholder(target: DiaryQuickAddKind): string {
+    if (target === 'category') return 'e.g. Irrigation';
+    if (target === 'plot') return 'e.g. North Block (1.5 acres)';
+    return 'e.g. Drip maintenance';
+  }
+
+  confirmQuickAdd(rawLabel: string): void {
+    const target = this.quickAddTarget();
+    this.quickAddTarget.set(null);
+    if (!target) return;
+    const lower = rawLabel.toLowerCase();
+
+    if (target === 'plot') {
+      const existing = this.plots().find((p) => p.name.toLowerCase() === lower);
+      if (existing) {
+        this.onPlot(existing.id);
+        return;
+      }
+      const id = `plot-custom-${this.nextLocal++}`;
+      this.plots.update((list) => [...list, { id, name: rawLabel, areaAcres: 1 }]);
+      this.onPlot(id);
+      return;
+    }
+
+    if (target === 'category') {
+      const existing = this.categories().find((c) => c.label.toLowerCase() === lower);
+      if (existing) {
+        this.onCategory(existing.key);
+        return;
+      }
+      const key = `cat-custom-${this.nextLocal++}`;
+      this.categories.update((list) => [...list, { key, label: rawLabel, activities: [] }]);
+      this.onCategory(key);
+      return;
+    }
+
+    const activeCategoryKey = this.categoryKey() || this.categories()[0]?.key || '';
+    if (!activeCategoryKey) return;
+    const cat = this.categories().find((c) => c.key === activeCategoryKey);
+    const existingAct = cat?.activities.find((a) => a.label.toLowerCase() === lower);
+    if (existingAct) {
+      this.categoryKey.set(activeCategoryKey);
+      this.activityKey.set(existingAct.key);
+      return;
+    }
+    const actKey = `${activeCategoryKey}.custom-${this.nextLocal++}`;
+    this.categories.update((list) =>
+      list.map((c) =>
+        c.key === activeCategoryKey
+          ? { ...c, activities: [...c.activities, { key: actKey, label: rawLabel }] }
+          : c,
+      ),
+    );
+    this.categoryKey.set(activeCategoryKey);
+    this.activityKey.set(actKey);
+  }
+
   addWorker(): void {
     if (this.workers().length >= L.workersMax) return;
     const uid = this.nextLocal++;
@@ -655,13 +784,30 @@ export class FarmRecordsDiaryFormComponent {
     this.workers.update((rows) => rows.map((r) => (r.uid === uid ? { ...r, ...patch } : r)));
   }
 
-  addPhoto(): void {
-    if (this.photos().length >= L.photosMax) return;
-    this.photos.update((p) => [...p, this.nextLocal++]);
+  onPhotosChosen(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const files = Array.from(input.files ?? []);
+    input.value = '';
+    if (files.length === 0) return;
+
+    const remaining = Math.max(0, L.photosMax - this.photos().length);
+    for (const file of files.slice(0, remaining)) {
+      const id = this.nextLocal++;
+      this.photos.update((list) => [...list, { id, name: file.name }]);
+      if (file.type.startsWith('image/')) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const url = typeof reader.result === 'string' ? reader.result : undefined;
+          if (!url) return;
+          this.photos.update((list) => list.map((p) => (p.id === id ? { ...p, dataUrl: url } : p)));
+        };
+        reader.readAsDataURL(file);
+      }
+    }
   }
 
   removePhoto(id: number): void {
-    this.photos.update((p) => p.filter((x) => x !== id));
+    this.photos.update((p) => p.filter((x) => x.id !== id));
   }
 
   digitsOnly(value: string | null): string {
@@ -678,8 +824,8 @@ export class FarmRecordsDiaryFormComponent {
     return w.uid;
   }
 
-  trackPhoto(_: number, id: number): number {
-    return id;
+  trackPhoto(_: number, item: PhotoItem): number {
+    return item.id;
   }
 
   /** True when anything differs from the blank form. Used by the host's leave confirmation. */

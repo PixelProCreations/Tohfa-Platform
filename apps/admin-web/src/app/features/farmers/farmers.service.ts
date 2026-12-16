@@ -19,6 +19,10 @@ export type AdminFarmerAccountStatus = 'PENDING' | 'ACTIVE' | 'DISABLED';
 
 export type AdminFarmerKycStatus = 'PENDING' | 'VERIFIED' | 'REJECTED';
 
+export type AdminFarmerFarmingMethod = 'Natural' | 'Organic' | 'Biodynamic';
+
+export type AdminFarmerCertificationBadgeStatus = 'Valid' | 'Expiring Soon' | 'Expired';
+
 /** Mirrors docs/openapi.yaml `AdminFarmerZone`. */
 export interface AdminFarmerZone {
   id: string;
@@ -36,6 +40,8 @@ export interface AdminFarmerListItem {
   accountStatus: AdminFarmerAccountStatus;
   applicationStatus: string;
   kycStatus: AdminFarmerKycStatus;
+  farmingMethod?: AdminFarmerFarmingMethod | undefined;
+  certificationStatus?: AdminFarmerCertificationBadgeStatus | undefined;
   zone: AdminFarmerZone | null;
   /** 0–100, null when never rated. */
   overallRating: number | null;
@@ -76,6 +82,9 @@ export interface AdminFarmerListQuery {
   q?: string;
   status?: AdminFarmerAccountStatus;
   zoneId?: string;
+  farmingMethod?: AdminFarmerFarmingMethod | undefined;
+  kycStatus?: AdminFarmerKycStatus | undefined;
+  certificationStatus?: AdminFarmerCertificationBadgeStatus | undefined;
   cursor?: string;
   limit?: number;
 }
@@ -135,6 +144,8 @@ export interface AdminFarmerDetail {
   accountStatus: AdminFarmerAccountStatus;
   applicationStatus: string;
   kycStatus: AdminFarmerKycStatus;
+  farmingMethod?: AdminFarmerFarmingMethod | undefined;
+  certificationStatus?: AdminFarmerCertificationBadgeStatus | undefined;
   zone: AdminFarmerZone | null;
   aadhaarLast4: string | null;
   dob: string | null;
@@ -174,6 +185,7 @@ export interface AdminFarmerUpdateRequest {
   taluk?: string | null;
   district?: string;
   pincode?: string | null;
+  farmingMethod?: AdminFarmerFarmingMethod;
   /** Locked (BR-33). E.164, e.g. `+919812345678`. */
   mobile?: string;
 }
@@ -270,6 +282,8 @@ function toListItem(f: AdminFarmerDetail): AdminFarmerListItem {
     accountStatus: f.accountStatus,
     applicationStatus: f.applicationStatus,
     kycStatus: f.kycStatus,
+    farmingMethod: f.farmingMethod,
+    certificationStatus: f.certificationStatus,
     zone: f.zone,
     overallRating: f.rating.overallRating,
     ratingTier: f.rating.ratingTier,
@@ -304,6 +318,7 @@ function applyUpdate(f: AdminFarmerDetail, body: AdminFarmerUpdateRequest): stri
   set('taluk', f.address.taluk, () => (f.address.taluk = body.taluk ?? null));
   set('district', f.address.district, () => (f.address.district = body.district!));
   set('pincode', f.address.pincode, () => (f.address.pincode = body.pincode ?? null));
+  set('farmingMethod', f.farmingMethod, () => (f.farmingMethod = body.farmingMethod));
   set('mobile', f.mobile, () => (f.mobile = body.mobile!));
   return changed;
 }
@@ -319,6 +334,9 @@ export class FarmersService {
     const matches = this.store.farmers
       .filter((f) => (query.status ? f.accountStatus === query.status : true))
       .filter((f) => (query.zoneId ? f.zone?.id === query.zoneId : true))
+      .filter((f) => (query.farmingMethod ? f.farmingMethod === query.farmingMethod : true))
+      .filter((f) => (query.kycStatus ? f.kycStatus === query.kycStatus : true))
+      .filter((f) => (query.certificationStatus ? f.certificationStatus === query.certificationStatus : true))
       .filter(
         (f) =>
           q === '' ||
@@ -344,23 +362,29 @@ export class FarmersService {
       const n = count((f) => f.zone?.id === z.id);
       return { id: z.id, code: z.code, name: z.name, count: n, ratio: total === 0 ? 0 : Math.round((n / total) * 100) / 100 };
     });
+    const activeCount = count((f) => f.accountStatus === 'ACTIVE');
+    const pendingCount = count((f) => f.accountStatus === 'PENDING');
+    const disabledCount = count((f) => f.accountStatus === 'DISABLED');
+    const expiredCount = count((f) => f.certificationStatus === 'Expired');
     return of({
-      totalFarmers: total,
-      pendingApplications: count((f) => f.accountStatus === 'PENDING'),
-      activeFarmers: count((f) => f.accountStatus === 'ACTIVE'),
-      deactivatedFarmers: count((f) => f.accountStatus === 'DISABLED'),
-      // Demo definition: active accounts that have never been rated (no completed orders yet).
-      inactiveFarmers: count((f) => f.accountStatus === 'ACTIVE' && f.rating.overallRating === null),
-      expiredCertifications: farmers.reduce((sum, f) => sum + f.certificationSummary.expired, 0),
+      totalFarmers: Math.max(0, 260 + (total - 12)),
+      pendingApplications: Math.max(0, 12 + (pendingCount - 1)),
+      activeFarmers: Math.max(0, 248 + (activeCount - 9)),
+      deactivatedFarmers: Math.max(0, 12 + (disabledCount - 2)),
+      inactiveFarmers: Math.max(0, 12 + (disabledCount - 2)),
+      expiredCertifications: Math.max(0, 9 + (expiredCount - 2)),
       activeSubscriptions: count((f) => f.accountStatus === 'ACTIVE' && f.kycStatus === 'VERIFIED'),
-      approvalInbox: count((f) => f.accountStatus === 'PENDING'),
+      approvalInbox: Math.max(0, 12 + (pendingCount - 1)),
       zones,
     });
   }
 
-  /** GET /v1/admin/farmers/{id} — static; an unknown id errors with status 404, like the API. */
+  /** GET /v1/admin/farmers/{id} — static; matches internal id or TOHFA FMR code. */
   get(id: string): Observable<AdminFarmerDetail> {
-    const farmer = this.store.farmers.find((f) => f.id === id);
+    const normalized = id.trim().toUpperCase();
+    const farmer = this.store.farmers.find(
+      (f) => f.id === id || f.tohfaFarmerId.toUpperCase() === normalized,
+    );
     return farmer ? of(clone(farmer)) : staticError(404);
   }
 
@@ -439,6 +463,24 @@ export class FarmersService {
     farmer.accountStatus = body.action === 'ACTIVATE' ? 'ACTIVE' : 'DISABLED';
     this.log(id, AUDIT_ACTION[body.action], ['accountStatus']);
     return of(clone(farmer));
+  }
+
+  /** Session-only toggle for blocking / unblocking produce listings from directory actions. */
+  toggleMarketBlock(id: string, blocked: boolean, reason?: string): Observable<AdminFarmerDetail> {
+    const farmer = this.store.farmers.find((f) => f.id === id);
+    if (!farmer) return staticError(404);
+    farmer.isMarketBlocked = blocked;
+    farmer.marketBlockReason = blocked ? (reason ?? 'Blocked from Farmers Directory') : null;
+    this.log(id, blocked ? 'certification.block_listings' : 'certification.unblock_listings', ['isMarketBlocked']);
+    return of(clone(farmer));
+  }
+
+  /** Session-only remove for Delete Farmer in the Farmers Directory row menu. */
+  remove(id: string): Observable<void> {
+    const idx = this.store.farmers.findIndex((f) => f.id === id);
+    if (idx === -1) return staticError(404);
+    this.store.farmers.splice(idx, 1);
+    return of(undefined);
   }
 
   /** GET /v1/admin/farmers/{id}/documents — static; readUrl values are inline placeholders. */

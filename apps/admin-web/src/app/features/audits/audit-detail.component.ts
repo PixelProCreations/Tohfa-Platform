@@ -98,6 +98,37 @@ interface TimelineView {
   styles: [
     AUDIT_SHARED_STYLES,
     `
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        align-self: flex-start;
+        gap: var(--space-6);
+        min-height: 34px;
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
+      .back-link:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
+      }
+      .head-card {
+        align-items: center;
+        padding: var(--space-16) var(--space-20);
+        background: var(--tohfa-surface);
+        border: var(--border-card);
+        border-radius: var(--r-card);
+      }
       .head-left {
         display: flex;
         flex-direction: column;
@@ -110,14 +141,17 @@ interface TimelineView {
       }
       .head-meta {
         display: flex;
-        flex-wrap: wrap;
+        flex-wrap: nowrap;
+        justify-content: flex-end;
         gap: var(--space-12) var(--space-20);
         margin: 0;
+        min-width: 0;
       }
       .head-meta-item {
         display: flex;
         align-items: flex-start;
         gap: var(--space-6);
+        min-width: 0;
       }
       .head-meta-item .material-symbols-outlined {
         font-size: var(--icon-row-action);
@@ -129,29 +163,76 @@ interface TimelineView {
         font-weight: var(--fw-semi);
         color: var(--tohfa-slate);
         text-transform: uppercase;
+        white-space: nowrap;
       }
       .head-meta-value {
         margin: 0;
         font-size: var(--fs-dense);
         font-weight: var(--fw-bold);
         color: var(--tohfa-ink);
+        overflow-wrap: anywhere;
       }
       .tabs {
         display: flex;
         flex-wrap: wrap;
         gap: var(--space-10);
       }
+      .tab-active {
+        background: var(--tohfa-amber);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
+      .tab-active:hover {
+        background: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
       .detail-cols {
         display: grid;
         grid-template-columns: repeat(4, minmax(0, 1fr));
         gap: var(--space-14);
-        align-items: start;
+        align-items: stretch;
       }
       .detail-col {
         display: flex;
         flex-direction: column;
         gap: var(--space-14);
         min-width: 0;
+      }
+      .detail-card {
+        display: flex;
+        flex-direction: column;
+      }
+      .detail-card.fill-col {
+        flex: 1;
+      }
+      .detail-card .audit-card-head {
+        min-height: calc(var(--space-14) * 3);
+        color: var(--tohfa-brown);
+      }
+      .detail-card .audit-card-head .material-symbols-outlined {
+        color: var(--tohfa-amber);
+      }
+      .detail-card .audit-card-body {
+        flex: 1;
+      }
+      .audit-kv-label {
+        flex: none;
+      }
+      .audit-kv-value {
+        min-width: 0;
+        overflow-wrap: anywhere;
+      }
+      .detail-card .audit-empty {
+        padding: var(--space-16) 0;
+      }
+      .audit-footer {
+        position: sticky;
+        bottom: 0;
+        z-index: 1;
+        padding: var(--space-12) var(--space-16);
+        background: var(--tohfa-surface);
+        border: var(--border-card);
+        border-radius: var(--r-card);
       }
       .stack {
         display: flex;
@@ -265,12 +346,14 @@ interface TimelineView {
     @if (useFullLayout()) {
     <tohfa-audit-detail-full [auditId]="auditId()" />
     } @else {
-    <header class="audit-page-header">
+    <a class="back-link" routerLink="/audits/schedule">
+      <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+    </a>
+
+    <header class="audit-page-header head-card">
       <div class="head-left">
         <div class="audit-title-row">
-          <span class="audit-title-tile" aria-hidden="true">
-            <span class="material-symbols-outlined">assignment</span>
-          </span>
+          <span class="material-symbols-outlined audit-title-icon" aria-hidden="true">assignment</span>
           <h1 class="audit-title">{{ D.TITLE }}</h1>
         </div>
         <div class="head-pills">
@@ -313,7 +396,7 @@ interface TimelineView {
 
     <nav class="tabs" [attr.aria-label]="D.TABS_LABEL">
       <a
-        class="tohfa-btn tohfa-btn-primary audit-btn"
+        class="tohfa-btn tab-active audit-btn"
         aria-current="page"
         [routerLink]="routes.detail(audit().id)"
       >
@@ -325,9 +408,9 @@ interface TimelineView {
     </nav>
 
     <div class="detail-cols">
-      <!-- Column 1 -->
+      <!-- Column 1: Audit Information -->
       <div class="detail-col">
-        <section class="audit-card" aria-labelledby="ad-info">
+        <section class="audit-card detail-card fill-col" aria-labelledby="ad-info">
           <h2 class="audit-card-head" id="ad-info">
             <span class="material-symbols-outlined" aria-hidden="true">info</span>{{ D.CARD_AUDIT_INFO }}
           </h2>
@@ -374,9 +457,9 @@ interface TimelineView {
         </section>
       </div>
 
-      <!-- Column 2 -->
+      <!-- Column 2: Farmer Profile -> Certifications -> Previous Audits -->
       <div class="detail-col">
-        <section class="audit-card" aria-labelledby="ad-farmer">
+        <section class="audit-card detail-card" aria-labelledby="ad-farmer">
           <h2 class="audit-card-head" id="ad-farmer">
             <span class="material-symbols-outlined" aria-hidden="true">person</span>{{ D.CARD_FARMER_PROFILE }}
           </h2>
@@ -419,7 +502,7 @@ interface TimelineView {
           </div>
         </section>
 
-        <section class="audit-card" aria-labelledby="ad-certs">
+        <section class="audit-card detail-card" aria-labelledby="ad-certs">
           <h2 class="audit-card-head" id="ad-certs">
             <span class="material-symbols-outlined" aria-hidden="true">verified</span>{{ D.CARD_CERTIFICATIONS }}
           </h2>
@@ -442,7 +525,7 @@ interface TimelineView {
           </div>
         </section>
 
-        <section class="audit-card" aria-labelledby="ad-previous">
+        <section class="audit-card detail-card fill-col" aria-labelledby="ad-previous">
           <h2 class="audit-card-head" id="ad-previous">
             <span class="material-symbols-outlined" aria-hidden="true">history</span>{{ D.CARD_PREVIOUS_AUDITS }}
           </h2>
@@ -467,9 +550,9 @@ interface TimelineView {
         </section>
       </div>
 
-      <!-- Column 3 -->
+      <!-- Column 3: Farm & Land -> Documents -->
       <div class="detail-col">
-        <section class="audit-card" aria-labelledby="ad-farm">
+        <section class="audit-card detail-card" aria-labelledby="ad-farm">
           <h2 class="audit-card-head" id="ad-farm">
             <span class="material-symbols-outlined" aria-hidden="true">landscape</span>{{ D.CARD_FARM_LAND }}
           </h2>
@@ -508,7 +591,7 @@ interface TimelineView {
           </div>
         </section>
 
-        <section class="audit-card" aria-labelledby="ad-docs">
+        <section class="audit-card detail-card fill-col" aria-labelledby="ad-docs">
           <h2 class="audit-card-head" id="ad-docs">
             <span class="material-symbols-outlined" aria-hidden="true">folder</span>{{ D.CARD_DOCUMENTS }}
           </h2>
@@ -523,9 +606,9 @@ interface TimelineView {
         </section>
       </div>
 
-      <!-- Column 4 -->
+      <!-- Column 4: Pre-audit Checklist / Readiness -> Activity Timeline -->
       <div class="detail-col">
-        <section class="audit-card" aria-labelledby="ad-checklist">
+        <section class="audit-card detail-card" aria-labelledby="ad-checklist">
           <h2 class="audit-card-head" id="ad-checklist">
             <span class="material-symbols-outlined" aria-hidden="true">checklist</span>{{ D.CARD_CHECKLIST }}
           </h2>
@@ -539,7 +622,7 @@ interface TimelineView {
           </div>
         </section>
 
-        <section class="audit-card" aria-labelledby="ad-timeline">
+        <section class="audit-card detail-card fill-col" aria-labelledby="ad-timeline">
           <h2 class="audit-card-head" id="ad-timeline">
             <span class="material-symbols-outlined" aria-hidden="true">timeline</span>{{ D.CARD_TIMELINE }}
           </h2>

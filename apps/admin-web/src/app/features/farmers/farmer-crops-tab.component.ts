@@ -14,22 +14,24 @@
  * `requirePermission` code in docs/rbac.json, and this component swaps the mock for service calls.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, Input, LOCALE_ID, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { DialogFocusDirective } from './dialog-focus.directive';
 import { FarmerCropsEditComponent, type EditCropResult } from './farmer-crops-edit.component';
 import { FarmerCropsHarvestDialogComponent, type HarvestResult } from './farmer-crops-harvest-dialog.component';
 import { CROP_STATUS_META, addDays, formatCropDay, stageSegments, type StageSegmentState } from './farmer-crops-shared';
 import { FarmerCropsStageDialogComponent, type StageUpdateResult } from './farmer-crops-stage-dialog.component';
-import { CROP_GRADE_OPTIONS, CROP_STAGES, FARMER_CROPS_MOCK, type FarmerCropRecordMock } from './farmer-crops.mock';
+import { CROP_GRADE_OPTIONS, CROP_STAGES, CROPS_MOCK_TODAY, FARMER_CROPS_MOCK, type CropGradeMock, type FarmCropStatusMock, type FarmerCropRecordMock } from './farmer-crops.mock';
 import { FARMER_CROPS_STRINGS as S } from './farmer-crops-tab.strings';
 
-type DialogState = { kind: 'harvest' | 'stage'; cropId: string } | null;
+type DialogState = { kind: 'harvest' | 'stage'; cropId: string } | { kind: 'plant' } | null;
 
 let nextCropsId = 0;
 
 @Component({
   selector: 'tohfa-farmer-crops-tab',
   standalone: true,
-  imports: [CommonModule, FarmerCropsEditComponent, FarmerCropsHarvestDialogComponent, FarmerCropsStageDialogComponent],
+  imports: [CommonModule, FormsModule, DialogFocusDirective, FarmerCropsEditComponent, FarmerCropsHarvestDialogComponent, FarmerCropsStageDialogComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -109,14 +111,133 @@ let nextCropsId = 0;
         justify-content: center;
         min-width: var(--tohfa-min-touch-target);
         min-height: var(--tohfa-min-touch-target);
+        padding: 0;
         border: 1px solid var(--tohfa-border);
         border-radius: var(--r-md);
         background: var(--tohfa-surface);
         color: var(--tohfa-slate);
         cursor: pointer;
       }
-      .filter-btn:hover {
+      .filter-btn:hover,
+      .filter-btn.active {
+        color: var(--tohfa-amber);
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+      }
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-10);
+        padding: var(--space-12) var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
+      }
+      .filter-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      .filter-label {
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-slate);
+      }
+      .filter-chip {
+        min-height: 32px;
+        padding: var(--space-4) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-page);
         color: var(--tohfa-ink);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .filter-chip.active {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
+      .filter-clear {
+        padding: var(--space-4) var(--space-10);
+        border: none;
+        background: none;
+        color: var(--tohfa-amber);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      /* ---------- Inline Plant Crop modal ---------- */
+      .pc-dialog {
+        display: flex;
+        flex-direction: column;
+        width: min(560px, calc(100vw - 32px));
+        max-height: calc(100vh - 48px);
+        padding: 0;
+        overflow: hidden;
+      }
+      .pc-head {
+        display: flex;
+        align-items: center;
+        gap: var(--space-12);
+        padding: var(--space-20) var(--space-24) var(--space-16);
+        border-bottom: var(--border-divider);
+      }
+      .pc-head-icon {
+        font-size: var(--icon-dialog-close);
+        color: var(--tohfa-amber);
+      }
+      .pc-title {
+        flex: 1;
+        margin: 0;
+        font-size: var(--fs-title-dialog);
+        font-weight: var(--fw-xbold);
+      }
+      .pc-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-sm);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .pc-body {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-14);
+        padding: var(--space-20) var(--space-24);
+        overflow-y: auto;
+      }
+      .pc-field {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-6);
+      }
+      .pc-field.full {
+        grid-column: 1 / -1;
+      }
+      .pc-label {
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+      }
+      .pc-req {
+        color: var(--err);
+      }
+      .pc-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--space-12);
+        padding: var(--space-14) var(--space-24) var(--space-20);
+        border-top: var(--border-divider);
       }
       .filter-btn:focus-visible {
         outline: none;
@@ -161,9 +282,12 @@ let nextCropsId = 0;
         border-radius: var(--r-sm);
         background: var(--neutral-status-bg);
         color: var(--tohfa-muted);
+        overflow: hidden;
       }
-      .thumb .icon {
-        font-size: var(--icon-dialog-close);
+      .thumb svg {
+        width: 100%;
+        height: 100%;
+        display: block;
       }
       .ident {
         display: flex;
@@ -377,15 +501,35 @@ let nextCropsId = 0;
                 (input)="query.set(valueOf($event))"
               />
             </div>
-            <!-- Inert: there is no design for the crop filters yet. -->
-            <button type="button" class="filter-btn" [attr.aria-label]="S.FILTERS_LABEL" [title]="S.FILTERS_LABEL">
+            <button
+              type="button"
+              class="filter-btn"
+              [class.active]="filterOpen() || statusFilter() !== 'ALL'"
+              [attr.aria-expanded]="filterOpen()"
+              [attr.aria-label]="S.FILTERS_LABEL"
+              [title]="S.FILTERS_LABEL"
+              (click)="filterOpen.set(!filterOpen())"
+            >
               <span class="material-symbols-outlined icon" aria-hidden="true">tune</span>
             </button>
-            <!-- Inert: there is no design for the Plant a crop form yet. -->
-            <button type="button" class="tohfa-btn tohfa-btn-primary-l btn-add">
+            <button type="button" class="tohfa-btn tohfa-btn-primary-l btn-add" (click)="openPlantDialog()">
               <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_PLANT_CROP }}
             </button>
           </div>
+        </div>
+
+        <div class="filter-bar" *ngIf="filterOpen()">
+          <div class="filter-chips">
+            <span class="filter-label">Status:</span>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'ALL'" (click)="statusFilter.set('ALL')">All</button>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'PLANNED'" (click)="statusFilter.set('PLANNED')">Planned</button>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'GROWING'" (click)="statusFilter.set('GROWING')">Growing</button>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'HARVESTED'" (click)="statusFilter.set('HARVESTED')">Harvested</button>
+            <button type="button" class="filter-chip" [class.active]="statusFilter() === 'FAILED'" (click)="statusFilter.set('FAILED')">Failed</button>
+          </div>
+          <button *ngIf="statusFilter() !== 'ALL' || query().trim() !== ''" type="button" class="filter-clear" (click)="statusFilter.set('ALL'); query.set('')">
+            Clear
+          </button>
         </div>
 
         <p class="count" aria-live="polite">{{ S.cropCount(visibleCrops().length) }}</p>
@@ -395,7 +539,33 @@ let nextCropsId = 0;
             <ng-container *ngIf="{ open: expandedId() === c.id, harvested: c.status === 'HARVESTED' } as v">
               <div class="row">
                 <span class="thumb" role="img" [attr.aria-label]="S.PHOTO_ALT">
-                  <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+                  <ng-container [ngSwitch]="cropVisualKind(c.name)">
+                    <svg *ngSwitchCase="'tomato'" viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#edf4e8" />
+                      <circle cx="24" cy="36" r="14" fill="#d93829" />
+                      <circle cx="42" cy="32" r="12" fill="#e84b35" />
+                      <circle cx="33" cy="44" r="11" fill="#c82d1f" />
+                      <path d="M22 22 L25 16 L28 22 M40 20 L42 15 L44 20" stroke="#2d7a36" stroke-width="3" fill="none" />
+                    </svg>
+                    <svg *ngSwitchCase="'carrot'" viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#eef4ea" />
+                      <path d="M14 48 L42 22 L48 28 L18 52 Z" fill="#e87a24" />
+                      <path d="M10 38 L36 16 L41 21 L14 42 Z" fill="#f39237" />
+                      <path d="M40 20 Q48 12 52 16 Q46 22 44 26" stroke="#3c8d40" stroke-width="4" stroke-linecap="round" fill="none" />
+                    </svg>
+                    <svg *ngSwitchCase="'potato'" viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#f5efe6" />
+                      <ellipse cx="26" cy="38" rx="14" ry="10" fill="#c99c63" />
+                      <ellipse cx="42" cy="32" rx="12" ry="9" fill="#b7864c" />
+                      <circle cx="23" cy="36" r="1.5" fill="#7d582e" />
+                      <circle cx="44" cy="33" r="1.5" fill="#7d582e" />
+                    </svg>
+                    <svg *ngSwitchDefault viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#eaf4e6" />
+                      <path d="M18 48 C18 24 44 16 48 18 C48 42 36 48 18 48 Z" fill="#439649" />
+                      <path d="M18 48 L44 22" stroke="#2d6d31" stroke-width="2.5" stroke-linecap="round" />
+                    </svg>
+                  </ng-container>
                 </span>
 
                 <div class="ident">
@@ -532,6 +702,64 @@ let nextCropsId = 0;
       (dismissed)="dialog.set(null)"
       (confirmed)="updateStage(sc.id, $event)"
     ></tohfa-farmer-crops-stage-dialog>
+
+    <div class="tohfa-dialog-scrim" *ngIf="isPlantDialog()" (click)="dialog.set(null)">
+      <div class="tohfa-dialog pc-dialog" role="dialog" aria-modal="true" aria-labelledby="plant-crop-title" tohfaDialogFocus (dialogClose)="dialog.set(null)" (click)="$event.stopPropagation()">
+        <header class="pc-head">
+          <span class="material-symbols-outlined pc-head-icon" aria-hidden="true">eco</span>
+          <h2 class="pc-title" id="plant-crop-title">{{ S.BTN_PLANT_CROP }}</h2>
+          <button type="button" class="pc-close" [attr.aria-label]="S.BTN_CLOSE" (click)="dialog.set(null)">
+            <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
+          </button>
+        </header>
+        <div class="pc-body">
+          <label class="pc-field full">
+            <span class="pc-label">{{ S.CROP_NAME }} <span class="pc-req">*</span></span>
+            <input type="text" class="tohfa-input" placeholder="e.g. Beetroot" [(ngModel)]="plantDraft.name" />
+          </label>
+          <label class="pc-field">
+            <span class="pc-label">Plot <span class="pc-req">*</span></span>
+            <select class="tohfa-input" [(ngModel)]="plantDraft.plot">
+              <option value="Plot 1">Plot 1</option>
+              <option value="Plot 2">Plot 2</option>
+              <option value="Plot A">Plot A</option>
+              <option value="Plot 3">Plot 3</option>
+            </select>
+          </label>
+          <label class="pc-field">
+            <span class="pc-label">Area (acres)</span>
+            <input type="number" step="0.1" min="0.1" class="tohfa-input" [(ngModel)]="plantDraft.areaAcres" />
+          </label>
+          <label class="pc-field">
+            <span class="pc-label">{{ S.PLANTED_ON }} <span class="pc-req">*</span></span>
+            <input type="date" class="tohfa-input" [(ngModel)]="plantDraft.plantedOn" />
+          </label>
+          <label class="pc-field">
+            <span class="pc-label">{{ S.EXPECTED_HARVEST }}</span>
+            <input type="date" class="tohfa-input" [(ngModel)]="plantDraft.expectedHarvestOn" />
+          </label>
+          <label class="pc-field">
+            <span class="pc-label">Seed Source</span>
+            <select class="tohfa-input" [(ngModel)]="plantDraft.seedSource">
+              <option value="Own saved seed">Own saved seed</option>
+              <option value="Purchased seed">Purchased seed</option>
+            </select>
+          </label>
+          <label class="pc-field">
+            <span class="pc-label">Target Grade</span>
+            <select class="tohfa-input" [(ngModel)]="plantDraft.grade">
+              <option *ngFor="let g of gradeOptions" [ngValue]="g.value">{{ g.label }}</option>
+            </select>
+          </label>
+        </div>
+        <footer class="pc-foot">
+          <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="dialog.set(null)">{{ S.BTN_CANCEL }}</button>
+          <button type="button" class="tohfa-btn tohfa-btn-primary" [disabled]="!plantDraft.name.trim() || !plantDraft.plantedOn" (click)="submitPlant()">
+            {{ S.BTN_PLANT_CROP }}
+          </button>
+        </footer>
+      </div>
+    </div>
   `,
 })
 export class FarmerCropsTabComponent {
@@ -542,10 +770,12 @@ export class FarmerCropsTabComponent {
   @Input() farmerName = '';
   /** Farmer code (e.g. FMR-00124), shown next to the name in the same banner. */
   @Input() farmerCode = '';
+  @Output() readonly fullPageEditChange = new EventEmitter<boolean>();
 
   readonly S = S;
   readonly stages = CROP_STAGES;
   readonly statusMeta = CROP_STATUS_META;
+  readonly gradeOptions = CROP_GRADE_OPTIONS;
 
   readonly ids = (() => {
     const p = `farmer-crops-${nextCropsId++}`;
@@ -554,21 +784,88 @@ export class FarmerCropsTabComponent {
 
   readonly crops = signal<readonly FarmerCropRecordMock[]>(FARMER_CROPS_MOCK);
   readonly query = signal('');
+  readonly filterOpen = signal(false);
+  readonly statusFilter = signal<FarmCropStatusMock | 'ALL'>('ALL');
   /** One card open at a time, as in the design (which opens Carrot - Nantes). */
   readonly expandedId = signal<string | null>('crop-2');
   readonly editingId = signal<string | null>(null);
   readonly dialog = signal<DialogState>(null);
 
+  plantDraft = {
+    name: '',
+    plot: 'Plot 1',
+    areaAcres: 1.0,
+    plantedOn: CROPS_MOCK_TODAY,
+    expectedHarvestOn: addDays(CROPS_MOCK_TODAY, 90),
+    seedSource: 'Own saved seed',
+    grade: 'GRADE_A' as CropGradeMock,
+  };
+
+  readonly isPlantDialog = computed(() => this.dialog()?.kind === 'plant');
   readonly editingCrop = computed(() => this.crops().find((c) => c.id === this.editingId()) ?? null);
 
   /** Client-side convenience filter over name, zone, plot, crop ID, status and stage. */
   readonly visibleCrops = computed(() => {
     const q = this.query().trim().toLowerCase();
-    if (!q) return this.crops();
-    return this.crops().filter((c) =>
-      [c.name, c.zone, c.plot, c.displayId, S.STATUS_LABEL[c.status], this.stageName(c)].some((f) => f.toLowerCase().includes(q)),
-    );
+    const st = this.statusFilter();
+    return this.crops().filter((c) => {
+      if (st !== 'ALL' && c.status !== st) return false;
+      if (!q) return true;
+      return [c.name, c.zone, c.plot, c.displayId, S.STATUS_LABEL[c.status], this.stageName(c)].some((f) => f.toLowerCase().includes(q));
+    });
   });
+
+  cropVisualKind(name: string): 'tomato' | 'carrot' | 'potato' | 'leaf' {
+    const low = name.toLowerCase();
+    if (low.includes('tomato')) return 'tomato';
+    if (low.includes('carrot')) return 'carrot';
+    if (low.includes('potato')) return 'potato';
+    return 'leaf';
+  }
+
+  openPlantDialog(): void {
+    this.plantDraft = {
+      name: '',
+      plot: 'Plot 1',
+      areaAcres: 1.0,
+      plantedOn: CROPS_MOCK_TODAY,
+      expectedHarvestOn: addDays(CROPS_MOCK_TODAY, 90),
+      seedSource: 'Own saved seed',
+      grade: 'GRADE_A',
+    };
+    this.dialog.set({ kind: 'plant' });
+  }
+
+  submitPlant(): void {
+    const name = this.plantDraft.name.trim();
+    if (!name || !this.plantDraft.plantedOn) return;
+    const base = this.crops()[0]!;
+    const idx = this.crops().length + 1;
+    const newCrop: FarmerCropRecordMock = {
+      id: `crop-new-${Date.now()}`,
+      displayId: `CRP-${String(idx).padStart(4, '0')}`,
+      name,
+      zone: 'Coonoor',
+      plot: this.plantDraft.plot,
+      areaAcres: Number(this.plantDraft.areaAcres) || 1.0,
+      status: 'PLANNED',
+      plantedOn: this.plantDraft.plantedOn,
+      expectedHarvestOn: this.plantDraft.expectedHarvestOn || null,
+      stageIndex: 0,
+      stageDates: [this.plantDraft.plantedOn, null, null, null, null, null, null],
+      seedSource: this.plantDraft.seedSource,
+      grade: this.plantDraft.grade,
+      harvestedOn: null,
+      yieldKg: null,
+      harvestSource: null,
+      harvestNotes: '',
+      addedBy: 'Added by Demo Super Admin',
+      master: { ...base.master, code: `CRP-${String(idx).padStart(3, '0')}`, localName: name },
+    };
+    this.crops.update((list) => [newCrop, ...list]);
+    this.expandedId.set(newCrop.id);
+    this.dialog.set(null);
+  }
 
   trackCrop(_: number, c: FarmerCropRecordMock): string {
     return c.id;
@@ -616,12 +913,14 @@ export class FarmerCropsTabComponent {
 
   openEdit(id: string): void {
     this.editingId.set(id);
+    this.fullPageEditChange.emit(true);
     setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>('tohfa-farmer-crops-edit [data-autofocus]')?.focus());
   }
 
   closeEdit(): void {
     const id = this.editingId();
     this.editingId.set(null);
+    this.fullPageEditChange.emit(false);
     // Return focus to the Edit button the page was opened from.
     if (id) setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>(`#${this.ids.edit}${id}`)?.focus());
   }

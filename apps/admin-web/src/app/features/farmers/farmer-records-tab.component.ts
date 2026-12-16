@@ -13,7 +13,7 @@
  * `requirePermission` code in docs/rbac.json, and this component swaps the mock for a service call.
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, Input, computed, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, ChangeDetectorRef, Component, ElementRef, EventEmitter, Input, Output, computed, inject, signal } from '@angular/core';
 import { FarmerAssetsTabComponent } from './farmer-assets-tab.component';
 import { FarmerCropsTabComponent } from './farmer-crops-tab.component';
 import { DIARY_CATEGORIES, DIARY_CROPS, DIARY_PLOTS } from './farmer-diary-edit.mock';
@@ -175,9 +175,63 @@ let nextRecordsId = 0;
         border-radius: var(--r-sm);
         background: var(--neutral-status-bg);
         color: var(--tohfa-muted);
+        overflow: hidden;
       }
-      .thumb .icon {
-        font-size: var(--icon-dialog-close);
+      .thumb svg {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-12);
+        padding: var(--space-12) var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
+      }
+      .filter-group {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      .filter-label {
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-slate);
+      }
+      .filter-chip {
+        min-height: 32px;
+        padding: var(--space-4) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .filter-chip.active {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
+      .filter-clear {
+        padding: var(--space-4) var(--space-10);
+        border: none;
+        background: none;
+        color: var(--tohfa-amber);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .filter-btn.active {
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
       }
       .entry-body {
         display: flex;
@@ -257,14 +311,13 @@ let nextRecordsId = 0;
   ],
   template: `
     <div class="page">
-      <div class="head">
+      <div class="head" *ngIf="subTab() === 'diary' && !isFullPageEditing()">
         <div class="head-text">
           <span class="material-symbols-outlined head-icon" aria-hidden="true">assignment</span>
           <h2 class="title">{{ S.TITLE }}</h2>
           <p class="subtitle">{{ S.SUBTITLE }}</p>
         </div>
         <button
-          *ngIf="subTab() === 'diary' && !editing()"
           type="button"
           class="tohfa-btn tohfa-btn-primary btn-add"
           (click)="openEditor(null)"
@@ -273,7 +326,13 @@ let nextRecordsId = 0;
         </button>
       </div>
 
-      <div class="tohfa-tabs" role="tablist" [attr.aria-label]="S.SUB_TABS_LABEL" (keydown)="onSubTabKey($event)">
+      <div
+        *ngIf="!isFullPageEditing()"
+        class="tohfa-tabs"
+        role="tablist"
+        [attr.aria-label]="S.SUB_TABS_LABEL"
+        (keydown)="onSubTabKey($event)"
+      >
         <button
           *ngFor="let t of subTabs"
           type="button"
@@ -319,10 +378,46 @@ let nextRecordsId = 0;
             [value]="query()"
             (input)="query.set(valueOf($event))"
           />
-          <!-- Inert: there is no design for the diary filters yet. -->
-          <button type="button" class="filter-btn" [attr.aria-label]="S.FILTERS_LABEL">
+          <button
+            type="button"
+            class="filter-btn"
+            [class.active]="filterOpen() || sourceFilter() !== 'all' || plotFilter() !== 'all'"
+            [attr.aria-expanded]="filterOpen()"
+            [attr.aria-label]="S.FILTERS_LABEL"
+            (click)="filterOpen.set(!filterOpen())"
+          >
             <span class="material-symbols-outlined icon" aria-hidden="true">tune</span>
           </button>
+        </div>
+
+        <div class="filter-bar" *ngIf="filterOpen()">
+          <div class="filter-group">
+            <span class="filter-label">Source:</span>
+            <button type="button" class="filter-chip" [class.active]="sourceFilter() === 'all'" (click)="sourceFilter.set('all')">All</button>
+            <button type="button" class="filter-chip" [class.active]="sourceFilter() === 'behalf'" (click)="sourceFilter.set('behalf')">Added on behalf</button>
+            <button type="button" class="filter-chip" [class.active]="sourceFilter() === 'own'" (click)="sourceFilter.set('own')">Farmer's own</button>
+          </div>
+          <div class="filter-group">
+            <span class="filter-label">Plot:</span>
+            <button type="button" class="filter-chip" [class.active]="plotFilter() === 'all'" (click)="plotFilter.set('all')">All Plots</button>
+            <button
+              *ngFor="let p of plotOptions()"
+              type="button"
+              class="filter-chip"
+              [class.active]="plotFilter() === p"
+              (click)="plotFilter.set(p)"
+            >
+              {{ p }}
+            </button>
+            <button
+              *ngIf="sourceFilter() !== 'all' || plotFilter() !== 'all' || query().trim() !== ''"
+              type="button"
+              class="filter-clear"
+              (click)="clearFilters()"
+            >
+              Clear
+            </button>
+          </div>
         </div>
 
         <p class="count" aria-live="polite">{{ S.entryCount(visibleEntries().length) }}</p>
@@ -330,7 +425,21 @@ let nextRecordsId = 0;
         <ul class="entries" *ngIf="visibleEntries().length > 0; else noEntries">
           <li class="tohfa-card entry" *ngFor="let e of visibleEntries(); trackBy: trackEntry">
             <span class="thumb" role="img" [attr.aria-label]="S.PHOTO_ALT">
-              <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+              <svg *ngIf="e.category === 'Nutrient'; else weedThumb" viewBox="0 0 64 64" aria-hidden="true">
+                <rect width="64" height="64" fill="#d9e8f5" />
+                <path d="M0 28 Q32 22 64 28 L64 64 L0 64 Z" fill="#5e4332" />
+                <path d="M12 64 L28 28 L35 28 L24 64 Z" fill="#825e46" />
+                <path d="M40 64 L36 28 L43 28 L54 64 Z" fill="#4f3728" />
+                <rect x="6" y="18" width="52" height="7" rx="2" fill="#8bb07c" opacity="0.6" />
+              </svg>
+              <ng-template #weedThumb>
+                <svg viewBox="0 0 64 64" aria-hidden="true">
+                  <rect width="64" height="64" fill="#e2f2dc" />
+                  <path d="M0 36 Q32 30 64 36 L64 64 L0 64 Z" fill="#3b7d3e" />
+                  <path d="M18 52 C18 38 30 34 32 48 C34 34 46 38 46 52 Z" fill="#59a853" />
+                  <circle cx="32" cy="26" r="10" fill="#2b593c" />
+                </svg>
+              </ng-template>
             </span>
 
             <div class="entry-body">
@@ -395,8 +504,18 @@ let nextRecordsId = 0;
       <!-- Plant & Crops, Livestock, Assets: self-contained tabs. -->
       <ng-template #otherTabs>
         <div role="tabpanel" [id]="ids.panel + subTab()" [attr.aria-labelledby]="ids.tab + subTab()" [ngSwitch]="subTab()">
-          <tohfa-farmer-crops-tab *ngSwitchCase="'crops'" [farmerName]="farmerName" [farmerCode]="farmerCode" />
-          <tohfa-farmer-livestock-tab *ngSwitchCase="'livestock'" [farmerName]="farmerName" [farmerCode]="farmerCode" />
+          <tohfa-farmer-crops-tab
+            *ngSwitchCase="'crops'"
+            [farmerName]="farmerName"
+            [farmerCode]="farmerCode"
+            (fullPageEditChange)="onSubEditChange($event)"
+          />
+          <tohfa-farmer-livestock-tab
+            *ngSwitchCase="'livestock'"
+            [farmerName]="farmerName"
+            [farmerCode]="farmerCode"
+            (fullPageEditChange)="onSubEditChange($event)"
+          />
           <tohfa-farmer-assets-tab *ngSwitchCase="'assets'" [farmerName]="farmerName" [farmerCode]="farmerCode" />
         </div>
       </ng-template>
@@ -410,6 +529,7 @@ export class FarmerRecordsTabComponent {
   @Input() farmerName = '';
   /** The farmer's TOHFA Farmer ID (shown in the header chip); passed through to the self-contained sub-tabs. */
   @Input() farmerCode = '';
+  @Output() readonly fullPageEditChange = new EventEmitter<boolean>();
 
   readonly S = S;
   readonly subTabs = SUB_TABS;
@@ -422,9 +542,14 @@ export class FarmerRecordsTabComponent {
 
   readonly subTab = signal<SubTab>('diary');
   readonly query = signal('');
+  readonly filterOpen = signal(false);
+  readonly sourceFilter = signal<'all' | 'behalf' | 'own'>('all');
+  readonly plotFilter = signal<string>('all');
   readonly entries = signal<readonly FarmerDiaryEntry[]>(FARMER_DIARY_MOCK);
   /** True while the Add / Edit editor replaces the Diary list. */
   readonly editing = signal(false);
+  readonly subEditing = signal(false);
+  readonly isFullPageEditing = computed(() => this.editing() || this.subEditing());
   /** The entry being edited; null in Add mode. */
   readonly editEntry = signal<FarmerDiaryEntry | null>(null);
 
@@ -434,31 +559,53 @@ export class FarmerRecordsTabComponent {
   /** Local id counter for entries added in this session (no API yet). */
   private nextEntryNo = 1;
 
-  /** Client-side convenience filter over title, linked crop and plot. */
+  readonly plotOptions = computed(() => Array.from(new Set(this.entries().map((e) => e.plot.name))));
+
+  /** Client-side convenience filter over title, linked crop, plot, source and plot chips. */
   readonly visibleEntries = computed(() => {
     const q = this.query().trim().toLowerCase();
-    if (!q) return this.entries();
-    return this.entries().filter((e) =>
-      [S.entryTitle(e.category, e.activity), e.linkedCrop ?? '', S.plot(e.plot.name, e.plot.areaAcres)].some((field) =>
+    const src = this.sourceFilter();
+    const plt = this.plotFilter();
+    return this.entries().filter((e) => {
+      if (src === 'behalf' && !e.onBehalf) return false;
+      if (src === 'own' && e.onBehalf) return false;
+      if (plt !== 'all' && e.plot.name !== plt) return false;
+      if (!q) return true;
+      return [S.entryTitle(e.category, e.activity), e.linkedCrop ?? '', S.plot(e.plot.name, e.plot.areaAcres)].some((field) =>
         field.toLowerCase().includes(q),
-      ),
-    );
+      );
+    });
   });
+
+  clearFilters(): void {
+    this.query.set('');
+    this.sourceFilter.set('all');
+    this.plotFilter.set('all');
+  }
+
+  onSubEditChange(editing: boolean): void {
+    this.subEditing.set(editing);
+    this.fullPageEditChange.emit(this.editing() || editing);
+  }
 
   selectSubTab(id: SubTab): void {
     this.subTab.set(id);
     this.editing.set(false);
+    this.subEditing.set(false);
+    this.fullPageEditChange.emit(false);
   }
 
   openEditor(entry: FarmerDiaryEntry | null): void {
     this.openerEntryId = entry ? entry.id : null;
     this.editEntry.set(entry);
     this.editing.set(true);
+    this.fullPageEditChange.emit(true);
   }
 
   closeEditor(): void {
     this.editing.set(false);
     this.editEntry.set(null);
+    this.fullPageEditChange.emit(false);
     const id = this.openerEntryId;
     this.openerEntryId = null;
     // Render the list first (OnPush), then focus the control that opened the editor: its card's

@@ -12,6 +12,7 @@ import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Output, c
 import { FormsModule } from '@angular/forms';
 import { ASSET_CATEGORIES, ASSET_SOURCES, ASSET_TYPES, type AssetCategoryCode, type AssetSourceCode } from '../farmers/farmer-assets.mock';
 import { FARM_RECORDS_FORM_STYLES } from './farm-records-add.styles';
+import { FarmRecordsQuickAddDialogComponent } from './farm-records-quick-add-dialog.component';
 import { FARM_RECORDS_STRINGS as S } from './farm-records.strings';
 
 /** What `saved` emits. */
@@ -28,7 +29,7 @@ let nextId = 0;
 @Component({
   selector: 'tohfa-farm-records-asset-form',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, FarmRecordsQuickAddDialogComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [FARM_RECORDS_FORM_STYLES],
   template: `
@@ -56,12 +57,11 @@ let nextId = 0;
                 (ngModelChange)="setValue(f.key, $event)"
               >
                 <option value="" disabled>{{ f.placeholder }}</option>
-                <option *ngFor="let o of f.options" [value]="o.code">{{ o.label }}</option>
+                <option *ngFor="let o of optionsFor(f)" [value]="o.code">{{ o.label }}</option>
               </select>
               <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
             </div>
-            <!-- Inert: the add-option dialog has no design yet. -->
-            <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" aria-disabled="true" [title]="S.ADD_OPTION_NOT_AVAILABLE">
+            <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" (click)="openQuickAdd(f.key, f.label)">
               <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
             </button>
           </div>
@@ -73,9 +73,18 @@ let nextId = 0;
     <div class="foot split">
       <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="onCancel()">{{ S.BTN_BACK }}</button>
       <p class="form-error" *ngIf="submitted() && hasErrors()" role="alert">{{ S.ERR_FORM }}</p>
-      <p class="status" role="status">{{ savedMessage() }}</p>
+      <p class="status" *ngIf="savedMessage()" role="status">{{ savedMessage() }}</p>
       <button type="button" class="tohfa-btn tohfa-btn-primary-l" (click)="save()">{{ S.BTN_SAVE_ASSET }}</button>
     </div>
+
+    <tohfa-farm-records-quick-add-dialog
+      *ngIf="quickAddTarget() as target"
+      [title]="'Add ' + target.label"
+      [label]="target.label"
+      [placeholder]="'Enter ' + target.label.toLowerCase()"
+      (confirmed)="confirmQuickAdd($event)"
+      (cancelled)="quickAddTarget.set(null)"
+    />
   `,
 })
 export class FarmRecordsAssetFormComponent {
@@ -103,8 +112,40 @@ export class FarmRecordsAssetFormComponent {
   ];
 
   private readonly values = signal<Record<FieldKey, string>>({ type: '', category: '', source: '' });
+  private readonly customOptions = signal<Partial<Record<FieldKey, readonly { code: string; label: string }[]>>>({});
+  readonly quickAddTarget = signal<{ key: FieldKey; label: string } | null>(null);
+  private nextCustomId = 0;
   readonly submitted = signal(false);
   readonly savedMessage = signal('');
+
+  optionsFor(f: { key: FieldKey; options: readonly { code: string; label: string }[] }): readonly { code: string; label: string }[] {
+    const custom = this.customOptions()[f.key] ?? [];
+    return custom.length > 0 ? [...f.options, ...custom] : f.options;
+  }
+
+  openQuickAdd(key: FieldKey, label: string): void {
+    this.quickAddTarget.set({ key, label });
+  }
+
+  confirmQuickAdd(rawValue: string): void {
+    const target = this.quickAddTarget();
+    this.quickAddTarget.set(null);
+    if (!target) return;
+
+    const field = this.fields.find((f) => f.key === target.key);
+    if (!field) return;
+    const existing = this.optionsFor(field).find((o) => o.label.toLowerCase() === rawValue.toLowerCase());
+    if (existing) {
+      this.setValue(target.key, existing.code);
+      return;
+    }
+    const code = `ASSET_CUSTOM_${this.nextCustomId++}`;
+    this.customOptions.update((all) => ({
+      ...all,
+      [target.key]: [...(all[target.key] ?? []), { code, label: rawValue }],
+    }));
+    this.setValue(target.key, code);
+  }
 
   private readonly fieldErrors = computed<Partial<Record<FieldKey, string>>>(() => {
     const v = this.values();

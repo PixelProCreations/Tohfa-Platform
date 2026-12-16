@@ -7,7 +7,7 @@
  * Filtering here is convenience only: the API scopes rows to the caller's warehouse (BR-63).
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, computed, inject, signal, type OnInit } from '@angular/core';
+import { ChangeDetectionStrategy, Component, DestroyRef, HostListener, Input, computed, inject, signal, type OnInit } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
@@ -100,6 +100,9 @@ const PAGE_SIZE = 10;
         </div>
       </div>
       <span class="head-actions">
+        <a *ngIf="fromDashboard()" class="tohfa-btn tohfa-btn-outline-amber" routerLink="/dashboard">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
+        </a>
         <a class="tohfa-btn tohfa-btn-outline-amber" routerLink="/finance/revenue">
           <span class="material-symbols-outlined icon" aria-hidden="true">trending_up</span>{{ S.VIEW_REVENUE }}
         </a>
@@ -237,7 +240,10 @@ export class ExpensesListComponent implements OnInit {
   readonly warehouses = this.service.warehouses();
 
   // UI gating only; POST /admin/expenses re-checks `finance.expense.log` (BR-62).
+  @Input() openAddModal = false;
+
   readonly canLog = this.rbac.canMutate('finance.expense.log');
+  readonly fromDashboard = signal(false);
   // GET /admin/exports/expenses re-checks `report.export.file` (BR-76).
   readonly canExport = this.rbac.can('report.export.file');
 
@@ -279,11 +285,15 @@ export class ExpensesListComponent implements OnInit {
   });
 
   ngOnInit(): void {
-    // Legacy ?add=1 links now land on the routed Add Expense screen.
-    if (this.route.snapshot.queryParamMap.get('add') === '1' && this.canLog) {
-      void this.router.navigate(['/finance/expenses/new'], { replaceUrl: true });
-      return;
-    }
+    this.route.queryParamMap
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params) => {
+        this.fromDashboard.set(params.get('from') === 'dashboard');
+        if ((this.openAddModal || params.get('add') === '1') && this.canLog) {
+          this.editing.set(null);
+          this.modalOpen.set(true);
+        }
+      });
     // Success notice handed over by the Add Expense screen via router state.
     const savedId = (history.state as { expenseSaved?: string } | null)?.expenseSaved;
     if (savedId) this.notice.set(S.saved(savedId));
@@ -327,7 +337,8 @@ export class ExpensesListComponent implements OnInit {
   }
 
   openAdd(): void {
-    void this.router.navigate(['/finance/expenses/new']);
+    this.editing.set(null);
+    this.modalOpen.set(true);
   }
 
   openEdit(row: Row): void {

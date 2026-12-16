@@ -13,14 +13,21 @@
  */
 import { CommonModule } from '@angular/common';
 import { ChangeDetectionStrategy, Component, ElementRef, Input, LOCALE_ID, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { DialogFocusDirective } from './dialog-focus.directive';
 import { FarmerAssetsEditDialogComponent, type AssetEditResult } from './farmer-assets-edit-dialog.component';
 import { FarmerAssetsRetireDialogComponent, type AssetRetireResult } from './farmer-assets-retire-dialog.component';
 import { FarmerAssetsServiceDialogComponent, type AssetServiceResult } from './farmer-assets-service-dialog.component';
 import { formatIsoDate, toAssetView, type AssetView } from './farmer-assets-shared';
 import {
+  ASSET_CATEGORIES,
+  ASSET_SOURCES,
+  ASSET_TYPES,
   ASSETS_DEFAULT_FARMER,
   ASSETS_REFERENCE_DATE,
   FARMER_ASSETS_MOCK,
+  type AssetCategoryCode,
+  type AssetSourceCode,
   type FarmerAssetMock,
 } from './farmer-assets.mock';
 import { FARMER_ASSETS_STRINGS as S } from './farmer-assets-tab.strings';
@@ -32,7 +39,14 @@ let nextAssetsId = 0;
 @Component({
   selector: 'tohfa-farmer-assets-tab',
   standalone: true,
-  imports: [CommonModule, FarmerAssetsServiceDialogComponent, FarmerAssetsEditDialogComponent, FarmerAssetsRetireDialogComponent],
+  imports: [
+    CommonModule,
+    FormsModule,
+    DialogFocusDirective,
+    FarmerAssetsServiceDialogComponent,
+    FarmerAssetsEditDialogComponent,
+    FarmerAssetsRetireDialogComponent,
+  ],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -119,12 +133,128 @@ let nextAssetsId = 0;
       .filter-btn .icon {
         font-size: var(--icon-nav);
       }
-      .filter-btn:hover {
-        color: var(--tohfa-ink);
+      .filter-btn:hover,
+      .filter-btn.active {
+        color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
       }
       .filter-btn:focus-visible {
         outline: none;
         box-shadow: var(--tohfa-focus-ring);
+      }
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-10);
+        padding: var(--space-12) var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
+      }
+      .filter-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      .filter-label {
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-slate);
+      }
+      .filter-chip {
+        min-height: 32px;
+        padding: var(--space-4) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .filter-chip.active {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
+      .filter-clear {
+        padding: var(--space-4) var(--space-10);
+        border: none;
+        background: none;
+        color: var(--tohfa-amber);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .ra-dialog {
+        display: flex;
+        flex-direction: column;
+        width: min(560px, calc(100vw - 32px));
+        max-height: calc(100vh - 48px);
+        padding: 0;
+        overflow: hidden;
+      }
+      .ra-head {
+        display: flex;
+        align-items: center;
+        gap: var(--space-12);
+        padding: var(--space-20) var(--space-24) var(--space-16);
+        border-bottom: var(--border-divider);
+      }
+      .ra-head-icon {
+        font-size: var(--icon-dialog-close);
+        color: var(--tohfa-amber);
+      }
+      .ra-title {
+        flex: 1;
+        margin: 0;
+        font-size: var(--fs-title-dialog);
+        font-weight: var(--fw-xbold);
+      }
+      .ra-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-sm);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .ra-body {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-14);
+        padding: var(--space-20) var(--space-24);
+        overflow-y: auto;
+      }
+      .ra-field {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-6);
+      }
+      .ra-field.full {
+        grid-column: 1 / -1;
+      }
+      .ra-label {
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+      }
+      .ra-req {
+        color: var(--err);
+      }
+      .ra-foot {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--space-12);
+        padding: var(--space-14) var(--space-24) var(--space-20);
+        border-top: var(--border-divider);
       }
       .count {
         margin: 0;
@@ -158,9 +288,12 @@ let nextAssetsId = 0;
         border-radius: var(--r-md);
         background: var(--neutral-status-bg);
         color: var(--tohfa-muted);
+        overflow: hidden;
       }
-      .thumb .icon {
-        font-size: var(--icon-dialog-hero);
+      .thumb svg {
+        width: 100%;
+        height: 100%;
+        display: block;
       }
       .name {
         margin: 0;
@@ -275,8 +408,7 @@ let nextAssetsId = 0;
           <h2 class="title">{{ S.TITLE }}</h2>
           <p class="subtitle">{{ S.SUBTITLE }}</p>
         </div>
-        <!-- Inert: there is no design for the Register Asset form yet. -->
-        <button type="button" class="tohfa-btn tohfa-btn-primary btn-add" [title]="S.REGISTER_NOT_AVAILABLE">
+        <button type="button" class="tohfa-btn tohfa-btn-primary btn-add" (click)="openRegisterDialog()">
           <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_REGISTER }}
         </button>
       </div>
@@ -292,10 +424,48 @@ let nextAssetsId = 0;
           [value]="query()"
           (input)="query.set(valueOf($event))"
         />
-        <!-- Inert: there is no design for the asset filters yet. -->
-        <button type="button" class="filter-btn" [attr.aria-label]="S.FILTERS_LABEL">
+        <button
+          type="button"
+          class="filter-btn"
+          [class.active]="filterOpen() || categoryFilter() !== 'ALL' || serviceFilter() !== 'ALL'"
+          [attr.aria-expanded]="filterOpen()"
+          [attr.aria-label]="S.FILTERS_LABEL"
+          (click)="filterOpen.set(!filterOpen())"
+        >
           <span class="material-symbols-outlined icon" aria-hidden="true">tune</span>
         </button>
+      </div>
+
+      <div class="filter-bar" *ngIf="filterOpen()">
+        <div class="filter-chips">
+          <span class="filter-label">Category:</span>
+          <button type="button" class="filter-chip" [class.active]="categoryFilter() === 'ALL'" (click)="categoryFilter.set('ALL')">All</button>
+          <button
+            *ngFor="let c of categoryOptions"
+            type="button"
+            class="filter-chip"
+            [class.active]="categoryFilter() === c.code"
+            (click)="categoryFilter.set(c.code)"
+          >
+            {{ c.label }}
+          </button>
+        </div>
+        <div class="filter-chips">
+          <span class="filter-label">Service:</span>
+          <button type="button" class="filter-chip" [class.active]="serviceFilter() === 'ALL'" (click)="serviceFilter.set('ALL')">All</button>
+          <button type="button" class="filter-chip" [class.active]="serviceFilter() === 'OVERDUE'" (click)="serviceFilter.set('OVERDUE')">
+            Service overdue
+          </button>
+          <button type="button" class="filter-chip" [class.active]="serviceFilter() === 'OK'" (click)="serviceFilter.set('OK')">On schedule</button>
+          <button
+            *ngIf="categoryFilter() !== 'ALL' || serviceFilter() !== 'ALL' || query().trim() !== ''"
+            type="button"
+            class="filter-clear"
+            (click)="categoryFilter.set('ALL'); serviceFilter.set('ALL'); query.set('')"
+          >
+            Clear
+          </button>
+        </div>
       </div>
 
       <p class="count" aria-live="polite">{{ S.assetCount(visible().length) }}</p>
@@ -303,7 +473,29 @@ let nextAssetsId = 0;
       <ul class="assets" *ngIf="visible().length > 0; else noAssets">
         <li class="tohfa-card asset" *ngFor="let v of visible(); trackBy: trackAsset">
           <span class="thumb" role="img" [attr.aria-label]="S.ASSET_PHOTO">
-            <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+            <ng-container [ngSwitch]="v.asset.typeCode">
+              <svg *ngSwitchCase="'POWER_TILLER'" viewBox="0 0 84 64" aria-hidden="true">
+                <rect width="84" height="64" fill="#d8e7f4" />
+                <path d="M0 36 Q42 30 84 36 L84 64 L0 64 Z" fill="#6f4e37" />
+                <circle cx="40" cy="40" r="10" fill="#2e3136" />
+                <rect x="34" y="25" width="18" height="11" rx="2" fill="#d94234" />
+                <path d="M22 22 L35 29 M50 28 L64 38" stroke="#30343a" stroke-width="3" stroke-linecap="round" />
+              </svg>
+              <svg *ngSwitchCase="'SPRAYER'" viewBox="0 0 84 64" aria-hidden="true">
+                <rect width="84" height="64" fill="#e6f2ea" />
+                <path d="M0 44 L84 44 L84 64 L0 64 Z" fill="#4f9b53" />
+                <rect x="30" y="18" width="22" height="28" rx="4" fill="#1982c4" />
+                <rect x="35" y="13" width="12" height="5" rx="1.5" fill="#204a6d" />
+                <path d="M52 25 Q64 23 62 37 L68 41" stroke="#222" stroke-width="2.5" fill="none" stroke-linecap="round" />
+              </svg>
+              <svg *ngSwitchDefault viewBox="0 0 84 64" aria-hidden="true">
+                <rect width="84" height="64" fill="#f2ece1" />
+                <path d="M0 44 L84 44 L84 64 L0 64 Z" fill="#6e9f52" />
+                <rect x="26" y="22" width="32" height="18" rx="4" fill="#e68627" />
+                <circle cx="33" cy="44" r="6" fill="#2f3237" />
+                <circle cx="51" cy="44" r="6" fill="#2f3237" />
+              </svg>
+            </ng-container>
           </span>
 
           <div>
@@ -405,6 +597,69 @@ let nextAssetsId = 0;
         (confirmed)="onRetire($event)"
       />
     </ng-container>
+
+    <div class="tohfa-dialog-scrim" *ngIf="registerOpen()" (click)="registerOpen.set(false)">
+      <div
+        class="tohfa-dialog ra-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="reg-asset-title"
+        tohfaDialogFocus
+        (dialogClose)="registerOpen.set(false)"
+        (click)="$event.stopPropagation()"
+      >
+        <header class="ra-head">
+          <span class="material-symbols-outlined ra-head-icon" aria-hidden="true">handyman</span>
+          <h2 class="ra-title" id="reg-asset-title">{{ S.BTN_REGISTER }}</h2>
+          <button type="button" class="ra-close" [attr.aria-label]="S.BTN_CLOSE" (click)="registerOpen.set(false)">
+            <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
+          </button>
+        </header>
+        <div class="ra-body">
+          <label class="ra-field full">
+            <span class="ra-label">Asset Name <span class="ra-req">*</span></span>
+            <input type="text" class="tohfa-input" placeholder="e.g. Drip Irrigation Pump" [(ngModel)]="registerDraft.name" />
+          </label>
+          <label class="ra-field">
+            <span class="ra-label">{{ S.ASSET_TYPE }} <span class="ra-req">*</span></span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.typeCode">
+              <option *ngFor="let t of typeOptions" [value]="t.code">{{ t.label }}</option>
+            </select>
+          </label>
+          <label class="ra-field">
+            <span class="ra-label">{{ S.CATEGORY }} <span class="ra-req">*</span></span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.category">
+              <option *ngFor="let c of categoryOptions" [value]="c.code">{{ c.label }}</option>
+            </select>
+          </label>
+          <label class="ra-field">
+            <span class="ra-label">{{ S.PURCHASED }} <span class="ra-req">*</span></span>
+            <input type="date" class="tohfa-input" [(ngModel)]="registerDraft.purchasedOn" />
+          </label>
+          <label class="ra-field">
+            <span class="ra-label">{{ S.SERVICE_EVERY }} (days) <span class="ra-req">*</span></span>
+            <input type="number" min="1" class="tohfa-input" [(ngModel)]="registerDraft.serviceIntervalDays" />
+          </label>
+          <label class="ra-field full">
+            <span class="ra-label">{{ S.SOURCE_FIELD }}</span>
+            <select class="tohfa-input" [(ngModel)]="registerDraft.source">
+              <option *ngFor="let s of sourceOptions" [value]="s.code">{{ s.label }}</option>
+            </select>
+          </label>
+        </div>
+        <footer class="ra-foot">
+          <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="registerOpen.set(false)">{{ S.BTN_CANCEL }}</button>
+          <button
+            type="button"
+            class="tohfa-btn tohfa-btn-primary"
+            [disabled]="!registerDraft.name.trim() || !registerDraft.purchasedOn || registerDraft.serviceIntervalDays <= 0"
+            (click)="submitRegister()"
+          >
+            {{ S.BTN_REGISTER }}
+          </button>
+        </footer>
+      </div>
+    </div>
   `,
 })
 export class FarmerAssetsTabComponent {
@@ -421,6 +676,9 @@ export class FarmerAssetsTabComponent {
 
   readonly S = S;
   readonly referenceDate = ASSETS_REFERENCE_DATE;
+  readonly categoryOptions = ASSET_CATEGORIES;
+  readonly typeOptions = ASSET_TYPES;
+  readonly sourceOptions = ASSET_SOURCES;
   readonly ids = { search: `farmer-assets-${nextAssetsId++}-search` };
 
   private readonly name = signal('');
@@ -430,19 +688,67 @@ export class FarmerAssetsTabComponent {
   readonly bannerCode = computed(() => (this.name() ? this.code() : this.code() || ASSETS_DEFAULT_FARMER.code));
 
   readonly query = signal('');
+  readonly filterOpen = signal(false);
+  readonly categoryFilter = signal<AssetCategoryCode | 'ALL'>('ALL');
+  readonly serviceFilter = signal<'ALL' | 'OVERDUE' | 'OK'>('ALL');
+  readonly registerOpen = signal(false);
   readonly assets = signal<readonly FarmerAssetMock[]>(FARMER_ASSETS_MOCK);
   private readonly dialog = signal<{ kind: DialogKind; code: string } | null>(null);
 
+  registerDraft = {
+    name: '',
+    typeCode: 'WATER_PUMP',
+    category: 'EQUIPMENT' as AssetCategoryCode,
+    source: 'ADMIN_ON_BEHALF' as AssetSourceCode,
+    purchasedOn: ASSETS_REFERENCE_DATE,
+    serviceIntervalDays: 90,
+  };
+
   readonly views = computed(() => this.assets().map((a) => toAssetView(a, this.referenceDate)));
 
-  /** Client-side convenience filter over name, asset ID, asset type and category. */
+  /** Client-side convenience filter over name, asset ID, asset type, category, and service status. */
   readonly visible = computed(() => {
     const q = this.query().trim().toLowerCase();
-    if (!q) return this.views();
-    return this.views().filter((v) =>
-      [v.asset.name, v.asset.code, v.typeLabel, v.categoryLabel].some((f) => f.toLowerCase().includes(q)),
-    );
+    const cat = this.categoryFilter();
+    const svc = this.serviceFilter();
+    return this.views().filter((v) => {
+      if (cat !== 'ALL' && v.asset.category !== cat) return false;
+      if (svc === 'OVERDUE' && !v.overdue) return false;
+      if (svc === 'OK' && v.overdue) return false;
+      if (!q) return true;
+      return [v.asset.name, v.asset.code, v.typeLabel, v.categoryLabel].some((f) => f.toLowerCase().includes(q));
+    });
   });
+
+  openRegisterDialog(): void {
+    this.registerDraft = {
+      name: '',
+      typeCode: 'WATER_PUMP',
+      category: 'EQUIPMENT',
+      source: 'ADMIN_ON_BEHALF',
+      purchasedOn: ASSETS_REFERENCE_DATE,
+      serviceIntervalDays: 90,
+    };
+    this.registerOpen.set(true);
+  }
+
+  submitRegister(): void {
+    const name = this.registerDraft.name.trim();
+    if (!name || !this.registerDraft.purchasedOn) return;
+    const seq = this.assets().length + 1;
+    const nextAsset: FarmerAssetMock = {
+      code: `AST-${String(seq).padStart(4, '0')}`,
+      name,
+      typeCode: this.registerDraft.typeCode,
+      category: this.registerDraft.category,
+      source: this.registerDraft.source,
+      purchasedOn: this.registerDraft.purchasedOn,
+      lastServicedOn: null,
+      serviceIntervalDays: Math.max(1, Number(this.registerDraft.serviceIntervalDays) || 90),
+    };
+    this.assets.update((list) => [nextAsset, ...list]);
+    this.registerOpen.set(false);
+  }
 
   readonly dialogView = computed(() => {
     const d = this.dialog();

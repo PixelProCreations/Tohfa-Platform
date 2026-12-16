@@ -475,9 +475,50 @@ let nextEditId = 0;
       }
       input[type='date']::-webkit-calendar-picker-indicator {
         position: absolute;
-        right: var(--space-10);
+        right: 0;
+        width: var(--tohfa-min-touch-target);
+        height: 100%;
         opacity: 0;
         cursor: pointer;
+      }
+      .edit-head {
+        display: flex;
+        align-items: center;
+        gap: var(--space-12);
+      }
+      .back-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: var(--tohfa-min-touch-target);
+        height: var(--tohfa-min-touch-target);
+        padding: 0;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-sm);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .edit-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 40px;
+        height: 40px;
+        border-radius: var(--r-sm);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+        flex: none;
+      }
+      .edit-title {
+        margin: 0;
+        font-size: var(--fs-page);
+        font-weight: var(--fw-xbold);
+      }
+      .edit-sub {
+        margin: var(--space-4) 0 0;
+        font-size: var(--fs-dense);
+        color: var(--tohfa-slate);
       }
       textarea.tohfa-input {
         min-height: calc(var(--space-32) * 2.5);
@@ -523,6 +564,19 @@ let nextEditId = 0;
         background: var(--neutral-status-bg);
         color: var(--tohfa-muted);
         font-size: var(--fs-cap);
+        overflow: hidden;
+      }
+      .photo-tile svg,
+      .photo-tile img,
+      .thumb svg,
+      .thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        display: block;
+      }
+      .thumb {
+        overflow: hidden;
       }
       .photo-tile > .icon {
         font-size: var(--icon-dialog-hero);
@@ -698,6 +752,21 @@ let nextEditId = 0;
   ],
   template: `
     <div class="page">
+      <header class="edit-head">
+        <button type="button" class="back-btn" [attr.aria-label]="S.BTN_CANCEL" [title]="S.BTN_CANCEL" (click)="cancelled.emit()">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>
+        </button>
+        <span class="edit-badge" aria-hidden="true">
+          <span class="material-symbols-outlined">edit</span>
+        </span>
+        <div>
+          <h2 class="edit-title">Edit Livestock Record</h2>
+          <p class="edit-sub">
+            Update the livestock details for {{ farmerName || 'the farmer' }}{{ farmerCode ? ' (' + farmerCode + ')' : '' }}.
+          </p>
+        </div>
+      </header>
+
       <div class="stepper-row">
         <h2 class="stepper-title">{{ S.STEPPER_TITLE }}</h2>
         <ol class="steps" [attr.aria-label]="S.STEPPER_LABEL">
@@ -823,12 +892,53 @@ let nextEditId = 0;
 
             <div class="photo" *ngIf="step() === 0">
               <span class="tohfa-label">{{ S.ANIMAL_PHOTO }} <span class="optional">{{ S.OPTIONAL }}</span></span>
+              <input #photoPicker type="file" hidden accept="image/png,image/jpeg,image/webp" (change)="onPhotoPicked($event)" />
               <div class="photo-tile" role="img" [attr.aria-label]="draft().hasPhoto ? S.PHOTO_ALT : S.NO_PHOTO">
-                <span class="material-symbols-outlined icon" aria-hidden="true">{{ draft().hasPhoto ? 'image' : 'hide_image' }}</span>
-                <span *ngIf="!draft().hasPhoto" aria-hidden="true">{{ S.NO_PHOTO }}</span>
+                <ng-container *ngIf="draft().hasPhoto; else noPhotoTile">
+                  <img *ngIf="photoPreviewUrl() as url; else svgPhoto" [src]="url" [alt]="S.PHOTO_ALT" />
+                  <ng-template #svgPhoto>
+                    <ng-container [ngSwitch]="draft().livestockType">
+                      <svg *ngSwitchCase="'CATTLE'" viewBox="0 0 220 180" aria-hidden="true">
+                        <rect width="220" height="180" fill="#e5f0d8" />
+                        <path d="M0 120 Q110 105 220 120 L220 180 L0 180 Z" fill="#6aa84f" />
+                        <ellipse cx="104" cy="108" rx="52" ry="34" fill="#ffffff" stroke="#2f3237" stroke-width="3" />
+                        <circle cx="80" cy="104" r="14" fill="#2f3237" />
+                        <circle cx="124" cy="112" r="11" fill="#2f3237" />
+                        <circle cx="144" cy="76" r="24" fill="#ffffff" stroke="#2f3237" stroke-width="3" />
+                        <circle cx="152" cy="72" r="6" fill="#2f3237" />
+                      </svg>
+                      <svg *ngSwitchCase="'POULTRY'" viewBox="0 0 220 180" aria-hidden="true">
+                        <rect width="220" height="180" fill="#e6f2da" />
+                        <path d="M0 125 L220 125 L220 180 L0 180 Z" fill="#5da646" />
+                        <ellipse cx="105" cy="112" rx="44" ry="30" fill="#9c5121" />
+                        <circle cx="138" cy="74" r="20" fill="#b35c24" />
+                        <path d="M132 52 L140 42 L148 54 Z" fill="#d93829" />
+                      </svg>
+                      <svg *ngSwitchCase="'GOAT'" viewBox="0 0 220 180" aria-hidden="true">
+                        <rect width="220" height="180" fill="#ebf3e2" />
+                        <path d="M0 122 L220 122 L220 180 L0 180 Z" fill="#77b357" />
+                        <ellipse cx="102" cy="110" rx="46" ry="28" fill="#3a3d40" />
+                        <circle cx="144" cy="76" r="20" fill="#2b2d30" />
+                      </svg>
+                      <svg *ngSwitchDefault viewBox="0 0 220 180" aria-hidden="true">
+                        <rect width="220" height="180" fill="#edf2e6" />
+                        <circle cx="110" cy="96" r="40" fill="#8d6e63" />
+                      </svg>
+                    </ng-container>
+                  </ng-template>
+                </ng-container>
+                <ng-template #noPhotoTile>
+                  <span class="material-symbols-outlined icon" aria-hidden="true">hide_image</span>
+                  <span aria-hidden="true">{{ S.NO_PHOTO }}</span>
+                </ng-template>
                 <div class="photo-actions">
-                  <!-- Inert: a UI-only build has no upload. -->
-                  <button type="button" class="btn-icon-only" [attr.aria-label]="S.BTN_CHANGE_PHOTO" [title]="S.BTN_CHANGE_PHOTO">
+                  <button
+                    type="button"
+                    class="btn-icon-only"
+                    [attr.aria-label]="S.BTN_CHANGE_PHOTO"
+                    [title]="S.BTN_CHANGE_PHOTO"
+                    (click)="photoPicker.click()"
+                  >
                     <span class="material-symbols-outlined icon" aria-hidden="true">edit</span>
                   </button>
                   <button
@@ -850,7 +960,40 @@ let nextEditId = 0;
         <aside class="aside" *ngIf="step() > 0" [attr.aria-label]="S.ANIMAL_SUMMARY_LABEL">
           <section class="tohfa-card animal">
             <span class="thumb" role="img" [attr.aria-label]="draft().hasPhoto ? S.PHOTO_ALT : S.NO_PHOTO">
-              <span class="material-symbols-outlined icon" aria-hidden="true">{{ draft().hasPhoto ? 'image' : 'hide_image' }}</span>
+              <ng-container *ngIf="draft().hasPhoto; else noAsidePhoto">
+                <img *ngIf="photoPreviewUrl() as url; else svgAsidePhoto" [src]="url" [alt]="S.PHOTO_ALT" />
+                <ng-template #svgAsidePhoto>
+                  <ng-container [ngSwitch]="draft().livestockType">
+                    <svg *ngSwitchCase="'CATTLE'" viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#e5f0d8" />
+                      <path d="M0 44 L64 44 L64 64 L0 64 Z" fill="#6aa84f" />
+                      <ellipse cx="32" cy="37" rx="16" ry="11" fill="#ffffff" stroke="#2f3237" stroke-width="1.5" />
+                      <circle cx="24" cy="36" r="4.5" fill="#2f3237" />
+                      <circle cx="38" cy="39" r="3.5" fill="#2f3237" />
+                      <circle cx="44" cy="27" r="7.5" fill="#ffffff" stroke="#2f3237" stroke-width="1.5" />
+                    </svg>
+                    <svg *ngSwitchCase="'POULTRY'" viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#e6f2da" />
+                      <path d="M0 46 L64 46 L64 64 L0 64 Z" fill="#5da646" />
+                      <ellipse cx="32" cy="38" rx="13" ry="9.5" fill="#9c5121" />
+                      <circle cx="42" cy="26" r="6" fill="#b35c24" />
+                    </svg>
+                    <svg *ngSwitchCase="'GOAT'" viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#ebf3e2" />
+                      <path d="M0 45 L64 45 L64 64 L0 64 Z" fill="#77b357" />
+                      <ellipse cx="30" cy="38" rx="14" ry="9" fill="#3a3d40" />
+                      <circle cx="43" cy="27" r="6.5" fill="#2b2d30" />
+                    </svg>
+                    <svg *ngSwitchDefault viewBox="0 0 64 64" aria-hidden="true">
+                      <rect width="64" height="64" fill="#edf2e6" />
+                      <circle cx="32" cy="34" r="14" fill="#8d6e63" />
+                    </svg>
+                  </ng-container>
+                </ng-template>
+              </ng-container>
+              <ng-template #noAsidePhoto>
+                <span class="material-symbols-outlined icon" aria-hidden="true">hide_image</span>
+              </ng-template>
             </span>
             <div class="animal-text">
               <div class="animal-head">
@@ -916,12 +1059,15 @@ export class FarmerLivestockEditComponent implements OnInit {
   private readonly locale = inject(LOCALE_ID);
 
   @Input({ required: true }) animal!: LivestockAnimal;
+  @Input() farmerName = '';
+  @Input() farmerCode = '';
   @Output() readonly cancelled = new EventEmitter<void>();
   /** The finished draft, emitted once every step validates. */
   @Output() readonly saved = new EventEmitter<LivestockRecordDraft>();
 
   readonly S = S;
   readonly lastStep = LAST_STEP;
+  readonly photoPreviewUrl = signal<string | null>(null);
 
   private readonly uid = nextEditId++;
   readonly ids = {
@@ -1005,7 +1151,23 @@ export class FarmerLivestockEditComponent implements OnInit {
     if (this.hasErrors()) this.errors.set(this.validate(this.step()));
   }
 
+  onPhotoPicked(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        this.photoPreviewUrl.set(reader.result);
+        this.draft.update((d) => ({ ...d, hasPhoto: true }));
+      }
+    };
+    reader.readAsDataURL(file);
+    input.value = '';
+  }
+
   removePhoto(): void {
+    this.photoPreviewUrl.set(null);
     this.draft.update((d) => ({ ...d, hasPhoto: false }));
     // The remove button disappears with the photo; keep focus inside the tile's actions.
     setTimeout(() => this.host.nativeElement.querySelector<HTMLElement>('.photo-actions .btn-icon-only')?.focus());

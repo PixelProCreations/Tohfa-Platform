@@ -28,6 +28,10 @@ export interface DraftPlot {
   /** Step-3 `areaAcres`, > 0 and < 10,000,000. */
   areaAcres: number;
   soilType: string | null;
+  landShape?: string | null | undefined;
+  mainCrop?: string | null | undefined;
+  notes?: string | null | undefined;
+  status?: 'Active' | 'Inactive' | 'Draft' | undefined;
   latitude: number | null;
   longitude: number | null;
   fmbPolygon: FmbPolygon | null;

@@ -19,9 +19,11 @@ import type {
 } from './farmer-kyc-tab.service';
 import type {
   AdminFarmerAccountStatus,
+  AdminFarmerCertificationBadgeStatus,
   AdminFarmerCertificationSummary,
   AdminFarmerDetail,
   AdminFarmerDocument,
+  AdminFarmerFarmingMethod,
   AdminFarmerKycStatus,
   AdminFarmerLandLocation,
   AdminFarmerZone,
@@ -119,10 +121,13 @@ export function zoneRef(zoneId: string): AdminFarmerZone | null {
 
 interface FarmerSeed {
   n: number;
+  tohfaFarmerId: string;
   fullName: string;
   mobile: string;
   email: string | null;
   zoneId: string;
+  farmingMethod: AdminFarmerFarmingMethod;
+  certificationStatus: AdminFarmerCertificationBadgeStatus;
   accountStatus: AdminFarmerAccountStatus;
   kycStatus: AdminFarmerKycStatus;
   village: string;
@@ -144,18 +149,18 @@ interface FarmerSeed {
 }
 
 const SEEDS: FarmerSeed[] = [
-  { n: 1, fullName: 'Ramesh Gowder', mobile: '+919842011201', email: 'ramesh.gowder@example.in', zoneId: 'zone-ooty', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Thalaikundha', taluk: 'Udhagamandalam', pincode: '643005', gender: 'MALE', dob: '1978-04-12', experience: 22, aadhaarLast4: '4821', rating: 88, crop: 'Carrot', acres: 3.5, soil: 'Loamy', irrigation: 'Sprinkler', createdAt: '2025-03-02T05:10:00.000Z' },
-  { n: 2, fullName: 'Lakshmi Bellie', mobile: '+919843022302', email: null, zoneId: 'zone-ooty', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Kallakorai', taluk: 'Udhagamandalam', pincode: '643002', gender: 'FEMALE', dob: '1985-09-30', experience: 14, aadhaarLast4: '7735', rating: 92, crop: 'Potato', acres: 2.0, soil: 'Loamy', irrigation: 'Drip', createdAt: '2025-03-15T06:20:00.000Z' },
-  { n: 3, fullName: 'Suresh Mathan', mobile: '+919865033403', email: 'suresh.m@example.in', zoneId: 'zone-coonoor', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Ketti', taluk: 'Coonoor', pincode: '643215', gender: 'MALE', dob: '1972-01-18', experience: 30, aadhaarLast4: '1190', rating: 76, crop: 'Cabbage', acres: 4.25, soil: 'Clay loam', irrigation: 'Sprinkler', createdAt: '2025-04-01T04:45:00.000Z' },
-  { n: 4, fullName: 'Meena Kariappan', mobile: '+919894044504', email: null, zoneId: 'zone-coonoor', accountStatus: 'PENDING', kycStatus: 'PENDING', village: 'Aruvankadu', taluk: 'Coonoor', pincode: '643202', gender: 'FEMALE', dob: '1990-06-05', experience: 6, aadhaarLast4: '3318', rating: null, crop: 'Beans', acres: 1.5, soil: 'Loamy', irrigation: 'Rain-fed', createdAt: '2025-11-20T08:00:00.000Z' },
-  { n: 5, fullName: 'Karthik Haldorai', mobile: '+919787055605', email: 'karthik.h@example.in', zoneId: 'zone-kotagiri', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Kil Kotagiri', taluk: 'Kotagiri', pincode: '643216', gender: 'MALE', dob: '1981-11-22', experience: 18, aadhaarLast4: '6604', rating: 81, crop: 'Tea', acres: 6.0, soil: 'Red laterite', irrigation: 'Rain-fed', certificationsExpired: 1, createdAt: '2025-04-18T07:30:00.000Z' },
-  { n: 6, fullName: 'Saraswathi Nanjan', mobile: '+919942066706', email: null, zoneId: 'zone-kotagiri', accountStatus: 'DISABLED', kycStatus: 'REJECTED', village: 'Aravenu', taluk: 'Kotagiri', pincode: '643201', gender: 'FEMALE', dob: '1969-02-14', experience: 35, aadhaarLast4: '9902', rating: 54, crop: 'Garlic', acres: 1.75, soil: 'Loamy', irrigation: 'Drip', isMarketBlocked: true, marketBlockReason: 'Organic certification lapsed', certificationsExpired: 1, createdAt: '2025-05-06T09:15:00.000Z' },
-  { n: 7, fullName: 'Arjun Bhojan', mobile: '+919626077807', email: 'arjun.bhojan@example.in', zoneId: 'zone-gudalur', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Devala', taluk: 'Gudalur', pincode: '643270', gender: 'MALE', dob: '1988-07-09', experience: 10, aadhaarLast4: '2257', rating: 69, crop: 'Pepper', acres: 5.0, soil: 'Forest loam', irrigation: 'Rain-fed', createdAt: '2025-06-11T05:05:00.000Z' },
-  { n: 8, fullName: 'Priya Rangan', mobile: '+919500088908', email: null, zoneId: 'zone-gudalur', accountStatus: 'PENDING', kycStatus: 'PENDING', village: 'Pandalur', taluk: 'Pandalur', pincode: '643233', gender: 'FEMALE', dob: '1994-12-01', experience: 3, aadhaarLast4: null, rating: null, crop: 'Ginger', acres: 1.0, soil: 'Sandy loam', irrigation: 'Drip', createdAt: '2025-12-01T10:40:00.000Z' },
-  { n: 9, fullName: 'Mohan Linga', mobile: '+919443099009', email: 'mohan.linga@example.in', zoneId: 'zone-ooty', accountStatus: 'ACTIVE', kycStatus: 'PENDING', village: 'Lovedale', taluk: 'Udhagamandalam', pincode: '643003', gender: 'MALE', dob: '1976-03-27', experience: 25, aadhaarLast4: '5540', rating: 73, crop: 'Broccoli', acres: 2.75, soil: 'Loamy', irrigation: 'Sprinkler', createdAt: '2025-07-19T06:50:00.000Z' },
-  { n: 10, fullName: 'Devi Kunnan', mobile: '+919791010110', email: null, zoneId: 'zone-coonoor', accountStatus: 'DISABLED', kycStatus: 'VERIFIED', village: 'Bandishola', taluk: 'Coonoor', pincode: '643219', gender: 'FEMALE', dob: '1983-08-16', experience: 12, aadhaarLast4: '8813', rating: 61, crop: 'Cauliflower', acres: 2.25, soil: 'Clay loam', irrigation: 'Sprinkler', createdAt: '2025-08-02T04:20:00.000Z' },
-  { n: 11, fullName: 'Vignesh Thimmaiah', mobile: '+919360011211', email: 'vignesh.t@example.in', zoneId: 'zone-kotagiri', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Kattabettu', taluk: 'Kotagiri', pincode: '643214', gender: 'MALE', dob: '1991-05-03', experience: 8, aadhaarLast4: '3046', rating: 95, crop: 'Strawberry', acres: 1.25, soil: 'Sandy loam', irrigation: 'Drip', createdAt: '2025-09-14T07:10:00.000Z' },
-  { n: 12, fullName: 'Kamala Madhan', mobile: '+919159012312', email: null, zoneId: 'zone-ooty', accountStatus: 'ACTIVE', kycStatus: 'REJECTED', village: 'Nanjanad', taluk: 'Udhagamandalam', pincode: '643004', gender: 'FEMALE', dob: '1979-10-21', experience: 20, aadhaarLast4: '6671', rating: null, crop: 'Leeks', acres: 3.0, soil: 'Loamy', irrigation: 'Sprinkler', createdAt: '2025-10-05T08:35:00.000Z' },
+  { n: 1, tohfaFarmerId: 'FMR-00124', fullName: 'Ramesh Kumar', mobile: '+919876543210', email: 'ramesh.kumar@example.in', zoneId: 'zone-coonoor', farmingMethod: 'Natural', certificationStatus: 'Expired', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Ketti', taluk: 'Coonoor', pincode: '643215', gender: 'MALE', dob: '1978-04-12', experience: 22, aadhaarLast4: '4821', rating: 90, crop: 'Tomato', acres: 3.5, soil: 'Loamy', irrigation: 'Sprinkler', certificationsExpired: 1, createdAt: '2025-12-12T08:00:00.000Z' },
+  { n: 2, tohfaFarmerId: 'FMR-00142', fullName: 'Lakshmi Devi', mobile: '+919765432198', email: null, zoneId: 'zone-ooty', farmingMethod: 'Organic', certificationStatus: 'Valid', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Kallakorai', taluk: 'Udhagamandalam', pincode: '643002', gender: 'FEMALE', dob: '1985-09-30', experience: 14, aadhaarLast4: '7735', rating: 96, crop: 'Potato', acres: 2.0, soil: 'Loamy', irrigation: 'Drip', createdAt: '2025-12-11T08:00:00.000Z' },
+  { n: 3, tohfaFarmerId: 'FMR-00156', fullName: 'Selvam Raj', mobile: '+919854321087', email: 'selvam.r@example.in', zoneId: 'zone-kotagiri', farmingMethod: 'Biodynamic', certificationStatus: 'Valid', accountStatus: 'PENDING', kycStatus: 'PENDING', village: 'Kil Kotagiri', taluk: 'Kotagiri', pincode: '643216', gender: 'MALE', dob: '1982-06-15', experience: 11, aadhaarLast4: '3318', rating: null, crop: 'Cabbage', acres: 2.5, soil: 'Loamy', irrigation: 'Rain-fed', createdAt: '2025-12-10T08:00:00.000Z' },
+  { n: 4, tohfaFarmerId: 'FMR-00098', fullName: 'Murugan Devi', mobile: '+919543210976', email: null, zoneId: 'zone-gudalur', farmingMethod: 'Organic', certificationStatus: 'Valid', accountStatus: 'DISABLED', kycStatus: 'VERIFIED', village: 'Devala', taluk: 'Gudalur', pincode: '643270', gender: 'FEMALE', dob: '1976-02-14', experience: 19, aadhaarLast4: '9902', rating: 84, crop: 'Pepper', acres: 4.0, soil: 'Forest loam', irrigation: 'Drip', createdAt: '2025-12-09T08:00:00.000Z' },
+  { n: 5, tohfaFarmerId: 'FMR-00171', fullName: 'Priya Nair', mobile: '+919432155667', email: 'priya.nair@example.in', zoneId: 'zone-ooty', farmingMethod: 'Natural', certificationStatus: 'Valid', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Lovedale', taluk: 'Udhagamandalam', pincode: '643003', gender: 'FEMALE', dob: '1989-11-22', experience: 10, aadhaarLast4: '6604', rating: 92, crop: 'Carrot', acres: 3.2, soil: 'Loamy', irrigation: 'Sprinkler', createdAt: '2025-12-08T08:00:00.000Z' },
+  { n: 6, tohfaFarmerId: 'FMR-00183', fullName: 'Karthik Subramani', mobile: '+919321066778', email: 'karthik.s@example.in', zoneId: 'zone-coonoor', farmingMethod: 'Biodynamic', certificationStatus: 'Expiring Soon', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Bandishola', taluk: 'Coonoor', pincode: '643219', gender: 'MALE', dob: '1981-01-18', experience: 18, aadhaarLast4: '1190', rating: 82, crop: 'Tea', acres: 5.5, soil: 'Clay loam', irrigation: 'Rain-fed', createdAt: '2025-12-07T08:00:00.000Z' },
+  { n: 7, tohfaFarmerId: 'FMR-00204', fullName: 'Anitha Murthy', mobile: '+919210977889', email: null, zoneId: 'zone-gudalur', farmingMethod: 'Organic', certificationStatus: 'Valid', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Pandalur', taluk: 'Pandalur', pincode: '643233', gender: 'FEMALE', dob: '1987-07-09', experience: 13, aadhaarLast4: '2257', rating: 94, crop: 'Ginger', acres: 3.0, soil: 'Sandy loam', irrigation: 'Drip', createdAt: '2025-12-06T08:00:00.000Z' },
+  { n: 8, tohfaFarmerId: 'FMR-00215', fullName: 'Arjun Bhojan', mobile: '+919626077807', email: 'arjun.bhojan@example.in', zoneId: 'zone-gudalur', farmingMethod: 'Natural', certificationStatus: 'Valid', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Devala', taluk: 'Gudalur', pincode: '643270', gender: 'MALE', dob: '1988-07-09', experience: 10, aadhaarLast4: '4412', rating: 86, crop: 'Pepper', acres: 5.0, soil: 'Forest loam', irrigation: 'Rain-fed', createdAt: '2025-12-05T08:00:00.000Z' },
+  { n: 9, tohfaFarmerId: 'FMR-00229', fullName: 'Mohan Linga', mobile: '+919443099009', email: 'mohan.linga@example.in', zoneId: 'zone-ooty', farmingMethod: 'Organic', certificationStatus: 'Expiring Soon', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Thalaikundha', taluk: 'Udhagamandalam', pincode: '643005', gender: 'MALE', dob: '1976-03-27', experience: 25, aadhaarLast4: '5540', rating: 80, crop: 'Broccoli', acres: 2.75, soil: 'Loamy', irrigation: 'Sprinkler', createdAt: '2025-12-04T08:00:00.000Z' },
+  { n: 10, tohfaFarmerId: 'FMR-00238', fullName: 'Devi Kunnan', mobile: '+919791010110', email: null, zoneId: 'zone-coonoor', farmingMethod: 'Natural', certificationStatus: 'Valid', accountStatus: 'DISABLED', kycStatus: 'VERIFIED', village: 'Aruvankadu', taluk: 'Coonoor', pincode: '643202', gender: 'FEMALE', dob: '1983-08-16', experience: 12, aadhaarLast4: '8813', rating: 78, crop: 'Cauliflower', acres: 2.25, soil: 'Clay loam', irrigation: 'Sprinkler', createdAt: '2025-12-03T08:00:00.000Z' },
+  { n: 11, tohfaFarmerId: 'FMR-00246', fullName: 'Vignesh Thimmaiah', mobile: '+919360011211', email: 'vignesh.t@example.in', zoneId: 'zone-kotagiri', farmingMethod: 'Biodynamic', certificationStatus: 'Valid', accountStatus: 'ACTIVE', kycStatus: 'VERIFIED', village: 'Kattabettu', taluk: 'Kotagiri', pincode: '643214', gender: 'MALE', dob: '1991-05-03', experience: 8, aadhaarLast4: '3046', rating: 96, crop: 'Strawberry', acres: 1.25, soil: 'Sandy loam', irrigation: 'Drip', createdAt: '2025-12-02T08:00:00.000Z' },
+  { n: 12, tohfaFarmerId: 'FMR-00251', fullName: 'Kamala Madhan', mobile: '+919159012312', email: null, zoneId: 'zone-ooty', farmingMethod: 'Organic', certificationStatus: 'Expired', accountStatus: 'ACTIVE', kycStatus: 'REJECTED', village: 'Nanjanad', taluk: 'Udhagamandalam', pincode: '643004', gender: 'FEMALE', dob: '1979-10-21', experience: 20, aadhaarLast4: '6671', rating: 88, crop: 'Leeks', acres: 3.0, soil: 'Loamy', irrigation: 'Sprinkler', certificationsExpired: 1, createdAt: '2025-12-01T08:00:00.000Z' },
 ];
 
 function tierOf(rating: number | null): { code: string; label: string } | null {
@@ -247,13 +252,15 @@ function detailOf(seed: FarmerSeed): AdminFarmerDetail {
   const approved = seed.accountStatus !== 'PENDING';
   return {
     id: `farmer-${pad(seed.n, 3)}`,
-    tohfaFarmerId: `TF-NLG-${pad(seed.n, 4)}`,
+    tohfaFarmerId: seed.tohfaFarmerId,
     fullName: seed.fullName,
     mobile: seed.mobile,
     email: seed.email,
     accountStatus: seed.accountStatus,
     applicationStatus: approved ? 'APPROVED' : 'SUBMITTED',
     kycStatus: seed.kycStatus,
+    farmingMethod: seed.farmingMethod,
+    certificationStatus: seed.certificationStatus,
     zone: zoneRef(seed.zoneId),
     aadhaarLast4: seed.aadhaarLast4,
     dob: seed.dob,

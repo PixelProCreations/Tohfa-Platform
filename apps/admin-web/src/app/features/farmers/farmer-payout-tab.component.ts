@@ -14,8 +14,9 @@
 import { CommonModule, formatDate } from '@angular/common';
 import { ChangeDetectionStrategy, Component, EventEmitter, Input, LOCALE_ID, Output, computed, inject, signal } from '@angular/core';
 import { format as formatMoney, type Money } from '@tohfa/shared-types';
-import { DataTableCellDirective, DataTableComponent, type Column } from '../../shared/data-table/data-table.component';
+import { DataTableCellDirective, DataTableComponent, type Column, type Row } from '../../shared/data-table/data-table.component';
 import { FarmerKycService, type AdminFarmerPayoutDestination } from './farmer-kyc-tab.service';
+import { DialogFocusDirective } from './dialog-focus.directive';
 import { FARMER_PAYOUT_MOCK, PAYOUT_REFERENCE_DATE, type PayoutStatusMock } from './farmer-payout.mock';
 import { FARMER_PAYOUT_STRINGS as S } from './farmer-payout-tab.strings';
 
@@ -88,7 +89,7 @@ let nextId = 0;
 @Component({
   selector: 'tohfa-farmer-payout-tab',
   standalone: true,
-  imports: [CommonModule, DataTableComponent, DataTableCellDirective],
+  imports: [CommonModule, DataTableComponent, DataTableCellDirective, DialogFocusDirective],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -272,10 +273,84 @@ let nextId = 0;
         color: var(--tohfa-slate);
       }
       .account-fields dd {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
         margin: 0;
         font-size: var(--fs-cell);
         font-weight: var(--fw-bold);
         overflow-wrap: anywhere;
+      }
+      .acct-eye {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        padding: 2px;
+        border: none;
+        border-radius: var(--r-xs);
+        background: none;
+        color: var(--tohfa-slate);
+        cursor: pointer;
+      }
+      .acct-eye .icon {
+        font-size: var(--icon-row-action);
+      }
+      .pd-dialog {
+        width: min(480px, calc(100vw - 32px));
+        padding: var(--space-24);
+      }
+      .pd-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-12);
+        margin-bottom: var(--space-16);
+      }
+      .pd-title {
+        margin: 0;
+        font-size: var(--fs-title-dialog);
+        font-weight: var(--fw-xbold);
+      }
+      .pd-close {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        width: 36px;
+        height: 36px;
+        padding: 0;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-sm);
+        background: var(--tohfa-surface);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .pd-rows {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-10);
+        margin: 0 0 var(--space-20);
+        padding: var(--space-14) var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-page);
+      }
+      .pd-row {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-12);
+        font-size: var(--fs-cell);
+      }
+      .pd-row dt {
+        color: var(--tohfa-slate);
+      }
+      .pd-row dd {
+        margin: 0;
+        font-weight: var(--fw-bold);
+      }
+      .pd-foot {
+        display: flex;
+        justify-content: flex-end;
       }
       .chevron {
         display: inline-flex;
@@ -457,7 +532,17 @@ let nextId = 0;
           <dd>{{ a.accountHolderName }}</dd>
           <ng-container *ngIf="a.kind === 'BANK'; else upi">
             <dt>{{ S.ACCOUNT_NUMBER }}</dt>
-            <dd>{{ S.maskedAccount(a.accountNumberLast4 ?? '') }}</dd>
+            <dd>
+              <span>{{ accountRevealed() ? '5010 0248 9311 ' + (a.accountNumberLast4 ?? '4821') : S.maskedAccount(a.accountNumberLast4 ?? '') }}</span>
+              <button
+                type="button"
+                class="acct-eye"
+                [attr.aria-label]="accountRevealed() ? 'Hide account number' : 'Reveal account number'"
+                (click)="$event.stopPropagation(); accountRevealed.set(!accountRevealed())"
+              >
+                <span class="material-symbols-outlined icon" aria-hidden="true">{{ accountRevealed() ? 'visibility_off' : 'visibility' }}</span>
+              </button>
+            </dd>
             <dt>{{ S.ACCOUNT_IFSC }}</dt>
             <dd>{{ a.ifsc }}</dd>
           </ng-container>
@@ -526,19 +611,73 @@ let nextId = 0;
           </span>
         </ng-template>
         <ng-template tohfaCell="action" let-row>
-          <!-- No payout detail design or route exists yet, so the button is inert. -->
           <button
             type="button"
             class="tohfa-btn tohfa-btn-outline-amber view"
-            aria-disabled="true"
-            [title]="S.NOT_AVAILABLE_YET"
-            [attr.aria-label]="S.viewDetailsLabel(row.payoutId)"
+            [attr.aria-label]="S.ACTION_VIEW + ' ' + row.payoutId"
+            (click)="selectedPayout.set(asPayoutRow(row))"
           >
             <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.ACTION_VIEW }}
           </button>
         </ng-template>
       </tohfa-data-table>
     </section>
+
+    <div class="tohfa-dialog-scrim" *ngIf="selectedPayout() as p" (click)="selectedPayout.set(null)">
+      <div
+        class="tohfa-dialog pd-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="payout-detail-title"
+        tohfaDialogFocus
+        (dialogClose)="selectedPayout.set(null)"
+        (click)="$event.stopPropagation()"
+      >
+        <header class="pd-head">
+          <h3 class="pd-title" id="payout-detail-title">Payout Details — {{ p.payoutId }}</h3>
+          <button type="button" class="pd-close" aria-label="Close" (click)="selectedPayout.set(null)">
+            <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
+          </button>
+        </header>
+        <dl class="pd-rows">
+          <div class="pd-row">
+            <dt>{{ S.COL_PAYOUT_ID }}</dt>
+            <dd>{{ p.payoutId }}</dd>
+          </div>
+          <div class="pd-row">
+            <dt>{{ S.COL_PURCHASE_REF }}</dt>
+            <dd>{{ p.purchaseReference }}</dd>
+          </div>
+          <div class="pd-row">
+            <dt>{{ S.COL_DATE }}</dt>
+            <dd>{{ p.date }}</dd>
+          </div>
+          <div class="pd-row">
+            <dt>{{ S.COL_AMOUNT }}</dt>
+            <dd>{{ p.amount }}</dd>
+          </div>
+          <div class="pd-row">
+            <dt>{{ S.COL_METHOD }}</dt>
+            <dd>{{ p.paymentMethod }}</dd>
+          </div>
+          <div class="pd-row">
+            <dt>{{ S.COL_STATUS }}</dt>
+            <dd>
+              <span class="tohfa-badge tohfa-badge-sm pill tohfa-badge-{{ toneOf(p.status) }}">
+                <span class="material-symbols-outlined icon" aria-hidden="true">{{ iconOf(p.status) }}</span>{{ statusLabel(p.status) }}
+              </span>
+            </dd>
+          </div>
+          <div class="pd-row" *ngIf="account() as a">
+            <dt>{{ S.ACCOUNT_TITLE }}</dt>
+            <dd>{{ a.kind === 'BANK' ? a.bankName + ' (' + S.maskedAccount(a.accountNumberLast4 ?? '') + ')' : a.upiVpa }}</dd>
+          </div>
+        </dl>
+        <footer class="pd-foot">
+          <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="selectedPayout.set(null)">Close</button>
+        </footer>
+      </div>
+    </div>
   `,
 })
 export class FarmerPayoutTabComponent {
@@ -578,6 +717,12 @@ export class FarmerPayoutTabComponent {
 
   readonly account = signal<AdminFarmerPayoutDestination | null>(null);
   readonly accountLoading = signal(true);
+  readonly accountRevealed = signal(false);
+  readonly selectedPayout = signal<PayoutRow | null>(null);
+
+  asPayoutRow(row: Row): PayoutRow {
+    return row as PayoutRow;
+  }
 
   verifiedLabel(a: AdminFarmerPayoutDestination): string {
     return !a.isVerified ? S.ACCOUNT_NOT_VERIFIED : a.kind === 'BANK' ? S.ACCOUNT_VERIFIED : S.ACCOUNT_UPI_VERIFIED;

@@ -410,9 +410,18 @@ interface Kpi {
           <p class="page-subtitle">{{ S.LIST_SUBTITLE }}</p>
         </div>
       </div>
-      <a *ngIf="canCreate" routerLink="/transfers/new" class="tohfa-btn tohfa-btn-primary">
-        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.CREATE_TRANSFER }}
-      </a>
+      <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+        <a
+          *ngIf="fromDashboard"
+          routerLink="/dashboard"
+          class="tohfa-btn tohfa-btn-outline-amber"
+        >
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
+        </a>
+        <a *ngIf="canCreate" routerLink="/transfers/new" class="tohfa-btn tohfa-btn-primary">
+          <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.CREATE_TRANSFER }}
+        </a>
+      </div>
     </header>
 
     <p class="tohfa-banner tohfa-banner-success banner-row" *ngIf="notice() as n" role="status">
@@ -605,6 +614,8 @@ export class TransfersListComponent implements OnInit {
     return S.showing(first, Math.min(this.page() * PAGE_SIZE, total), total);
   });
 
+  fromDashboard = false;
+
   readonly kpis = computed<Kpi[]>(() => {
     const c = this.counts();
     return [
@@ -628,6 +639,7 @@ export class TransfersListComponent implements OnInit {
   ];
 
   ngOnInit(): void {
+    this.fromDashboard = this.route.snapshot.queryParamMap.get('from') === 'dashboard';
     this.transfers
       .warehouses()
       .pipe(takeUntilDestroyed(this.destroyRef))

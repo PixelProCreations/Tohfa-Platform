@@ -60,8 +60,9 @@ export function auditToneClass(tone: AuditTone, dense = false): string {
 }
 
 /** Full class string for a status pill, e.g. `[class]="pill(row.status)"`. */
-export function auditStatusPillClass(status: AuditUiStatus, dense = false): string {
-  return auditToneClass(AUDIT_STATUS_META[status].tone, dense);
+export function auditStatusPillClass(status: AuditUiStatus, _dense = false): string {
+  // One pill size everywhere (`audit-pill`, audit-shared.styles.ts); `_dense` is kept for callers.
+  return `${auditToneClass(AUDIT_STATUS_META[status].tone)} audit-pill`;
 }
 
 export function auditStatusLabel(status: AuditUiStatus): string {

@@ -26,7 +26,12 @@ import { CERT_STATUS_META, type StatusMeta } from './farmer-verification-shared'
 import { FARMER_VERIFICATION_STRINGS as S } from './farmer-verification-tab.strings';
 import { FarmerVerificationUnverifyDialogComponent, type UnverifyResult } from './farmer-verification-unverify-dialog.component';
 
-type OpenDialog = { kind: 'unverify'; certId: string } | { kind: 'block'; certId: string } | { kind: 'remove' } | null;
+type OpenDialog =
+  | { kind: 'unverify'; certId: string }
+  | { kind: 'block'; certId: string }
+  | { kind: 'remove' }
+  | { kind: 'correct'; certId: string }
+  | null;
 
 let nextId = 0;
 
@@ -351,15 +356,16 @@ let nextId = 0;
           </h3>
           <ng-container *ngIf="portalCert() as p">
             <p class="portal-label">{{ S.PORTAL_LABEL }}</p>
-            <!-- No navigation yet: the portal URLs are not in any ground-truth file (see file header). -->
-            <button
-              type="button"
+            <a
               class="portal-link"
+              [href]="'https://' + p.portalHost"
+              target="_blank"
+              rel="noopener noreferrer"
               [attr.aria-label]="S.portalLinkLabel(p.portalHost, p.name)"
               [attr.aria-describedby]="ids.portalHelp"
             >
               {{ p.portalHost }}<span class="material-symbols-outlined icon" aria-hidden="true">open_in_new</span>
-            </button>
+            </a>
           </ng-container>
           <p class="help" [id]="ids.portalHelp">{{ S.PORTAL_HELP }}</p>
         </section>
@@ -425,6 +431,52 @@ let nextId = 0;
         (dismissed)="close()"
         (confirmed)="applyRemove($event)"
       />
+      <div *ngIf="d.kind === 'correct'" class="tohfa-dialog-scrim" (click)="close()">
+        <div
+          class="tohfa-dialog"
+          role="dialog"
+          aria-modal="true"
+          style="max-width: 520px; width: calc(100vw - 32px);"
+          (click)="$event.stopPropagation()"
+        >
+          <h3 style="margin: 0 0 6px; font-size: var(--fs-title-dialog); font-weight: var(--fw-bold);">
+            Correct Certification Record
+          </h3>
+          <p style="margin: 0 0 16px; font-size: var(--fs-dense); color: var(--tohfa-slate);">
+            Reason: {{ correctionReason().trim() }}
+          </p>
+          <div style="display: grid; gap: 12px;">
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-dense); font-weight: var(--fw-bold);">
+              <span>Certificate Number</span>
+              <input type="text" class="tohfa-input" [(ngModel)]="editCertNo" />
+            </label>
+            <label style="display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-dense); font-weight: var(--fw-bold);">
+              <span>Issued By</span>
+              <input type="text" class="tohfa-input" [(ngModel)]="editIssuedBy" />
+            </label>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+              <label style="display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-dense); font-weight: var(--fw-bold);">
+                <span>Expiry Date</span>
+                <input type="date" class="tohfa-input" [(ngModel)]="editExpiryDate" />
+              </label>
+              <label style="display: flex; flex-direction: column; gap: 4px; font-size: var(--fs-dense); font-weight: var(--fw-bold);">
+                <span>Status</span>
+                <select class="tohfa-input" [(ngModel)]="editStatus">
+                  <option value="VERIFIED">Verified</option>
+                  <option value="EXPIRED">Expired</option>
+                  <option value="UNVERIFIED">Unverified</option>
+                </select>
+              </label>
+            </div>
+          </div>
+          <div style="display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px;">
+            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="close()">Cancel</button>
+            <button type="button" class="tohfa-btn tohfa-btn-primary" [disabled]="!editCertNo.trim()" (click)="applyCorrect()">
+              Save Correction
+            </button>
+          </div>
+        </div>
+      </div>
     </ng-container>
   `,
 })
@@ -455,6 +507,10 @@ export class FarmerVerificationTabComponent {
   readonly portalCertId = signal<string | null>(FARMER_VERIFICATION_MOCK.certifications[0]?.id ?? null);
   readonly correctionReason = signal(FARMER_VERIFICATION_MOCK.correctionReasonDraft);
   readonly dialog = signal<OpenDialog>(null);
+  editCertNo = '';
+  editIssuedBy = '';
+  editExpiryDate = '';
+  editStatus: CertificationRecordMock['status'] = 'VERIFIED';
 
   // ---------- Derived ----------
   readonly portalCert = computed(() => this.certs().find((c) => c.id === this.portalCertId()) ?? this.certs()[0] ?? null);
@@ -512,9 +568,36 @@ export class FarmerVerificationTabComponent {
     this.dialog.set(null);
   }
 
-  /** No approved design exists for the correction flow yet; the button only enforces the reason. */
   correct(): void {
-    // Intentionally inert until the Correct Record dialog is designed.
+    const id = this.defaultRemovalId();
+    const target = id ? this.certById(id) : this.certs()[0];
+    if (!target) return;
+    this.editCertNo = target.certNo;
+    this.editIssuedBy = target.issuedBy;
+    this.editExpiryDate = target.expiryDate;
+    this.editStatus = target.status;
+    this.dialog.set({ kind: 'correct', certId: target.id });
+  }
+
+  applyCorrect(): void {
+    const d = this.dialog();
+    if (!d || d.kind !== 'correct' || !this.editCertNo.trim()) return;
+    this.certs.update((list) =>
+      list.map((c) =>
+        c.id === d.certId
+          ? {
+              ...c,
+              certNo: this.editCertNo.trim(),
+              issuedBy: this.editIssuedBy.trim() || c.issuedBy,
+              expiryDate: this.editExpiryDate || c.expiryDate,
+              status: this.editStatus,
+              lastVerifiedOn: new Date().toISOString().slice(0, 10),
+            }
+          : c,
+      ),
+    );
+    this.dialog.set(null);
+    this.focusCertHeading(d.certId);
   }
 
   applyUnverify(certId: string, result: UnverifyResult): void {

@@ -127,6 +127,7 @@ let nextDiaryEditId = 0;
         width: var(--tohfa-min-touch-target);
         height: var(--tohfa-min-touch-target);
         margin-top: calc(var(--space-8) * -1);
+        padding: 0;
         border: none;
         border-radius: var(--r-sm);
         background: none;
@@ -222,7 +223,9 @@ let nextDiaryEditId = 0;
       }
       input[type='date']::-webkit-calendar-picker-indicator {
         position: absolute;
-        right: var(--space-12);
+        right: 0;
+        width: var(--tohfa-min-touch-target);
+        height: 100%;
         opacity: 0;
         cursor: pointer;
       }
@@ -344,6 +347,7 @@ let nextDiaryEditId = 0;
         width: calc(var(--space-18) * 2);
         height: calc(var(--space-18) * 2);
         margin: 0 auto;
+        padding: 0;
         border: none;
         border-radius: var(--r-xs);
         background: none;
@@ -376,6 +380,9 @@ let nextDiaryEditId = 0;
         padding: 0;
         list-style: none;
       }
+      .photos > li {
+        position: relative;
+      }
       .tile {
         position: relative;
         display: inline-flex;
@@ -384,14 +391,17 @@ let nextDiaryEditId = 0;
         width: calc(var(--space-20) * 5);
         height: calc(var(--space-20) * 5);
         border-radius: var(--r-md);
+        overflow: hidden;
       }
       .tile-photo {
         border: 1px solid var(--neutral-status-bd);
-        background: var(--neutral-status-bg);
-        color: var(--tohfa-muted);
+        background: #eaf4e2;
+        color: #2f6f3e;
       }
-      .tile-photo > .icon {
-        font-size: var(--icon-dialog-hero);
+      .tile-photo svg {
+        width: 100%;
+        height: 100%;
+        display: block;
       }
       .tile-x {
         position: absolute;
@@ -531,7 +541,6 @@ let nextDiaryEditId = 0;
       </button>
       <div>
         <h2 class="title" [id]="ids.title">{{ isEdit() ? S.TITLE_EDIT : S.TITLE_ADD }}</h2>
-        <p class="subtitle">{{ S.SUBTITLE }}</p>
       </div>
     </header>
 
@@ -796,7 +805,22 @@ let nextDiaryEditId = 0;
           <ul class="photos">
             <li *ngFor="let p of photos(); let i = index; trackBy: trackPhoto">
               <span class="tile tile-photo" role="img" [attr.aria-label]="S.photoLabel(i + 1)">
-                <span class="material-symbols-outlined icon" aria-hidden="true">image</span>
+                <svg viewBox="0 0 100 100" aria-hidden="true">
+                  <defs>
+                    <linearGradient id="diaryFieldSky" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="0%" stop-color="#f3e6c8" />
+                      <stop offset="55%" stop-color="#dfe8be" />
+                      <stop offset="100%" stop-color="#2e6b34" />
+                    </linearGradient>
+                  </defs>
+                  <rect width="100" height="100" fill="url(#diaryFieldSky)" />
+                  <path d="M0 58 Q25 48 50 56 T100 54 L100 100 L0 100 Z" fill="#2d6a32" />
+                  <path d="M8 100 L38 56 L45 56 L22 100 Z" fill="#4f9446" />
+                  <path d="M35 100 L49 56 L54 56 L47 100 Z" fill="#5da652" />
+                  <path d="M62 100 L58 56 L64 56 L78 100 Z" fill="#4f9446" />
+                  <circle cx="50" cy="48" r="10" fill="#243a29" />
+                  <rect x="42" y="42" width="16" height="9" rx="2" fill="#3a6b41" />
+                </svg>
               </span>
               <button
                 type="button"

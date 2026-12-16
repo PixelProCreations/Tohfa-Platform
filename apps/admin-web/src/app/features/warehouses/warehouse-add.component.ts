@@ -24,7 +24,7 @@ import {
   signal,
   type ElementRef,
 } from '@angular/core';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { RbacService } from '../../core/rbac.service';
 import { DialogFocusDirective } from '../farmers/dialog-focus.directive';
 import { WAREHOUSE_ADD_STRINGS as S } from './warehouse-add.strings';
@@ -308,7 +308,7 @@ const STEP_ICONS: Record<WizardStep, string> = {
         </div>
       </div>
       <button type="button" class="tohfa-btn tohfa-btn-outline-amber back" (click)="back()">
-        <span class="material-symbols-outlined icon" aria-hidden="true">chevron_left</span>{{ S.BACK_TO_WAREHOUSES }}
+        <span class="material-symbols-outlined icon" aria-hidden="true">chevron_left</span>{{ fromDashboard ? 'Back to Dashboard' : S.BACK_TO_WAREHOUSES }}
       </button>
     </header>
 
@@ -398,6 +398,7 @@ const STEP_ICONS: Record<WizardStep, string> = {
 })
 export class WarehouseAddComponent {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private readonly rbac = inject(RbacService);
   readonly svc = inject(WarehouseDraftService);
   readonly S = S;
@@ -424,8 +425,13 @@ export class WarehouseAddComponent {
     return this.buildReview();
   });
 
+  readonly fromDashboard = this.route.snapshot.queryParamMap.get('from') === 'dashboard';
   /** A Main Warehouse Admin may lack the consolidated list, so Back falls back to Inventory. */
-  private readonly backTarget = this.rbac.can('warehouse.all.view') ? '/warehouses' : '/inventory';
+  private readonly backTarget = this.fromDashboard
+    ? '/dashboard'
+    : this.rbac.can('warehouse.all.view')
+      ? '/warehouses'
+      : '/inventory';
 
   goTo(view: View): void {
     this.pressed.set(false);

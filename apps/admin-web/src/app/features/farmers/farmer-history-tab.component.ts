@@ -134,8 +134,59 @@ let nextHistoryId = 0;
         color: var(--tohfa-slate);
         cursor: pointer;
       }
-      .filter-btn:hover {
+      .filter-btn:hover,
+      .filter-btn.active {
+        background: var(--tohfa-amber-tint);
+        border-color: var(--tohfa-amber);
+        color: var(--tohfa-amber);
+      }
+      .filter-bar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: space-between;
+        gap: var(--space-10);
+        margin-bottom: var(--space-16);
+        padding: var(--space-12) var(--space-16);
+        border: var(--border-card);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
+      }
+      .filter-chips {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--space-8);
+      }
+      .filter-label {
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-slate);
+      }
+      .filter-chip {
+        min-height: 32px;
+        padding: var(--space-4) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
         background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .filter-chip.active {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber);
+        color: var(--tohfa-neutral-white);
+      }
+      .filter-clear {
+        padding: var(--space-4) var(--space-10);
+        border: none;
+        background: none;
+        color: var(--tohfa-amber);
+        font-size: var(--fs-cap);
+        font-weight: var(--fw-bold);
+        cursor: pointer;
       }
       .filter-btn:focus-visible {
         outline: none;
@@ -314,9 +365,35 @@ let nextHistoryId = 0;
           />
         </div>
 
-        <!-- Inert on purpose: the design does not show the filter panel this button opens. -->
-        <button type="button" class="filter-btn" [attr.aria-label]="S.BTN_FILTER" [title]="S.BTN_FILTER">
+        <button
+          type="button"
+          class="filter-btn"
+          [class.active]="filterOpen() || kindFilter() !== 'ALL'"
+          [attr.aria-expanded]="filterOpen()"
+          [attr.aria-label]="S.BTN_FILTER"
+          [title]="S.BTN_FILTER"
+          (click)="filterOpen.set(!filterOpen())"
+        >
           <span class="material-symbols-outlined icon" aria-hidden="true">tune</span>
+        </button>
+      </div>
+
+      <div class="filter-bar" *ngIf="filterOpen()">
+        <div class="filter-chips">
+          <span class="filter-label">Event Type:</span>
+          <button type="button" class="filter-chip" [class.active]="kindFilter() === 'ALL'" (click)="kindFilter.set('ALL')">All</button>
+          <button type="button" class="filter-chip" [class.active]="kindFilter() === 'LISTING'" (click)="kindFilter.set('LISTING')">
+            Produce Listings
+          </button>
+          <button type="button" class="filter-chip" [class.active]="kindFilter() === 'AUDIT_COMPLETED'" (click)="kindFilter.set('AUDIT_COMPLETED')">
+            Farm Audits
+          </button>
+          <button type="button" class="filter-chip" [class.active]="kindFilter() === 'RATING_UPDATED'" (click)="kindFilter.set('RATING_UPDATED')">
+            Ratings
+          </button>
+        </div>
+        <button *ngIf="kindFilter() !== 'ALL' || query().trim() !== ''" type="button" class="filter-clear" (click)="kindFilter.set('ALL'); query.set('')">
+          Clear
         </button>
       </div>
 
@@ -374,14 +451,20 @@ export class FarmerHistoryTabComponent {
 
   readonly year = signal<string>(this.years[0] ?? '');
   readonly query = signal('');
+  readonly filterOpen = signal(false);
+  readonly kindFilter = signal<'ALL' | 'LISTING' | 'AUDIT_COMPLETED' | 'RATING_UPDATED'>('ALL');
 
   readonly groups = computed(() => {
     const year = this.year();
     const q = this.query().trim().toLowerCase();
-    const matches = this.entries.filter(
-      (e) =>
-        yearOf(e.date) === year && (q === '' || e.title.toLowerCase().includes(q) || e.description.toLowerCase().includes(q)),
-    );
+    const kf = this.kindFilter();
+    const matches = this.entries.filter((e) => {
+      if (yearOf(e.date) !== year) return false;
+      if (kf === 'LISTING' && e.kind !== 'LISTING_SUBMITTED' && e.kind !== 'LISTING_APPROVED') return false;
+      if (kf === 'AUDIT_COMPLETED' && e.kind !== 'AUDIT_COMPLETED') return false;
+      if (kf === 'RATING_UPDATED' && e.kind !== 'RATING_UPDATED') return false;
+      return q === '' || e.title.toLowerCase().includes(q) || e.description.toLowerCase().includes(q);
+    });
     return matches.length === 0 ? [] : [{ year, entries: matches }];
   });
 

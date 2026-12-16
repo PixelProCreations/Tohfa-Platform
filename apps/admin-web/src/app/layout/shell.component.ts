@@ -43,7 +43,12 @@ interface ShellNotification {
 
       /* ================= SIDEBAR ================= */
       .sidebar {
+        /* One fixed width on every page: never let page content or flex pressure resize it. */
         width: 244px;
+        min-width: 244px;
+        max-width: 244px;
+        flex: 0 0 244px;
+        overflow: hidden;
         position: fixed;
         top: 0;
         bottom: 0;
@@ -102,12 +107,9 @@ interface ShellNotification {
         font-size: 9.5px;
         font-weight: 500;
         color: rgba(255, 248, 238, 0.72);
-        line-height: 1.2;
+        line-height: 1.25;
         margin-top: 2px;
-        max-width: 140px;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        max-width: 148px;
       }
 
       .sidebar-toggle-btn {
@@ -140,8 +142,17 @@ interface ShellNotification {
         margin: 0;
       }
 
+      .sidebar-brand,
+      .nav-section-label,
+      .sidebar-footer {
+        flex-shrink: 0;
+      }
+
       .sidebar-nav {
-        flex: 1;
+        flex: 1 1 auto;
+        /* min-height: 0 lets the flex child shrink so it scrolls and the last item (Settings) is reachable. */
+        min-height: 0;
+        overflow-x: hidden;
         overflow-y: auto;
         padding: 0 10px 12px;
         display: flex;
@@ -161,13 +172,15 @@ interface ShellNotification {
       .nav-link {
         display: flex;
         align-items: center;
-        gap: 12px;
+        gap: 9px;
         min-height: 38px;
-        padding: 0 12px;
+        flex-shrink: 0;
+        padding: 6px 10px;
+        line-height: 1.25;
         border-radius: 10px;
         text-decoration: none;
         color: rgba(255, 255, 255, 0.82);
-        font-size: 12.5px;
+        font-size: 12px;
         font-weight: 500;
         transition: all 0.15s ease;
       }
@@ -225,9 +238,9 @@ interface ShellNotification {
 
       .nav-link-text {
         flex: 1;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        min-width: 0;
+        white-space: normal;
+        line-height: 1.25;
       }
 
       .nav-badge {
@@ -240,6 +253,10 @@ interface ShellNotification {
       }
 
       /* Sub items under Farmers Management matching mockup */
+      .nav-group {
+        flex-shrink: 0;
+      }
+
       .nav-sub-list {
         display: flex;
         flex-direction: column;
@@ -323,7 +340,23 @@ interface ShellNotification {
         align-items: center;
         justify-content: space-between;
         padding: 0 28px;
+        gap: 16px;
         transition: left 0.2s ease;
+      }
+
+      .header-left {
+        min-width: 0;
+      }
+
+      .header-greeting-title,
+      .header-greeting-sub {
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .header-right {
+        flex-shrink: 0;
       }
 
       .header-greeting-title {
@@ -373,6 +406,8 @@ interface ShellNotification {
       .bell-btn {
         width: 38px;
         height: 38px;
+        padding: 0;
+        flex-shrink: 0;
         border-radius: 50%;
         background: var(--tohfa-page, #F7F5EE);
         border: 1px solid var(--tohfa-border, #E4E0D3);
@@ -383,6 +418,14 @@ interface ShellNotification {
         position: relative;
         cursor: pointer;
         transition: background 0.15s ease, border-color 0.15s ease;
+      }
+
+      .bell-btn svg {
+        width: 18px;
+        height: 18px;
+        display: block;
+        flex-shrink: 0;
+        color: var(--tohfa-brown-deep, #5C3410);
       }
 
       .bell-btn:hover {
@@ -502,7 +545,13 @@ interface ShellNotification {
         font-size: 11.5px;
         font-weight: 600;
         cursor: pointer;
-        padding: 0;
+        padding: 2px 6px;
+        border-radius: 6px;
+      }
+
+      .mark-read-btn:hover {
+        background: #FAF6EE;
+        color: #8A4E15;
       }
 
       .notification-list {
@@ -583,27 +632,55 @@ interface ShellNotification {
 
       /* Role selection dropdown */
       .role-select-box {
-        width: 220px;
-        padding: 6px 0;
+        width: 255px;
+        padding: 6px;
       }
 
       .role-option {
-        padding: 8px 16px;
+        width: 100%;
+        padding: 9px 12px;
+        border: none;
+        border-radius: 8px;
+        background: #ffffff;
         font-size: 12.5px;
         color: var(--tohfa-ink, #1D2420);
         cursor: pointer;
         display: flex;
         align-items: center;
         justify-content: space-between;
+        gap: 10px;
+        text-align: left;
       }
 
       .role-option:hover {
-        background: var(--tohfa-page, #F7F5EE);
+        background: #FAF6EE;
+        color: var(--tohfa-brown-deep, #5C3410);
       }
 
       .role-option.active {
+        background: #FFF6E8;
+        color: #8A4E15;
         font-weight: 700;
-        color: var(--tohfa-amber, #E48932);
+      }
+
+      .role-option-info {
+        display: flex;
+        flex-direction: column;
+        gap: 1px;
+        min-width: 0;
+      }
+
+      .role-option-title {
+        font-size: 12.5px;
+        font-weight: 600;
+        line-height: 1.25;
+      }
+
+      .role-option-sub {
+        font-size: 10.5px;
+        font-weight: 500;
+        color: var(--tohfa-muted, #6C7470);
+        line-height: 1.2;
       }
 
       /* ================= MAIN CONTENT CANVAS ================= */
@@ -613,6 +690,7 @@ interface ShellNotification {
         min-height: calc(100vh - 72px);
         background: var(--tohfa-page, #F7F5EE);
         padding: 24px 28px 36px;
+        min-width: 0;
         transition: margin-left 0.2s ease;
       }
     `,
@@ -649,12 +727,12 @@ interface ShellNotification {
         <ng-container *ngFor="let item of visibleNav()">
           <!-- Farmers Management with Submenu -->
           <ng-container *ngIf="item.path === 'farmers'">
-<div class="nav-group" routerLinkActive="group-active">
+<div class="nav-group" [class.group-active]="onFarmersRoute()">
             <button
               type="button"
               class="nav-link"
               [attr.aria-expanded]="farmersExpanded()"
-              (click)="farmersExpanded.set(!farmersExpanded())"
+              (click)="openFarmersDirectory()"
             >
               <span class="nav-link-icon">
                 <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -671,7 +749,8 @@ interface ShellNotification {
             <div class="nav-sub-list" *ngIf="farmersExpanded()">
               <a [routerLink]="['/farmers']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Farmer Directory</a>
               <a [routerLink]="['/farmer-applications']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Farmer Applications</a>
-              <a [routerLink]="['/farmers/verification-compliance']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Verification & Compliance</a>
+              <a [routerLink]="['/farmers/verification-compliance']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Verification &amp; Compliance</a>
+              <a [routerLink]="['/farmers/farm-records']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Farm Records</a>
               <a [routerLink]="['/farmers/ratings']" routerLinkActive="active" [routerLinkActiveOptions]="subActive" class="nav-sub-item">Farmer Ratings</a>
             </div>
 </div>
@@ -1132,19 +1211,23 @@ interface ShellNotification {
             </svg>
           </button>
 
-          <!-- Role selection menu if multiple roles -->
+          <!-- Role selection menu: Super Admin can switch across all admin roles -->
           <div class="dropdown-box role-select-box" *ngIf="roleMenuOpen()">
-            <div
+            <button
+              type="button"
               class="role-option"
-              *ngFor="let role of roles()"
-              [class.active]="role === activeRole()"
+              *ngFor="let role of switchableRoles()"
+              [class.active]="role === activeRoleOrDefault()"
               (click)="selectRole(role)"
             >
-              <span>{{ formatRole(role) }}</span>
-              <svg *ngIf="role === activeRole()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <span class="role-option-info">
+                <span class="role-option-title">{{ formatRole(role) }}</span>
+                <span class="role-option-sub">{{ roleScopeLabel(role) }}</span>
+              </span>
+              <svg *ngIf="role === activeRoleOrDefault()" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
                 <polyline points="20 6 9 17 4 12"></polyline>
               </svg>
-            </div>
+            </button>
           </div>
         </div>
 
@@ -1165,7 +1248,13 @@ interface ShellNotification {
               <button class="mark-read-btn" type="button" (click)="markAllRead()">Mark all read</button>
             </div>
             <div class="notification-list">
-              <div class="notification-row" *ngFor="let n of notifications()" [class.unread]="n.unread">
+              <div
+                class="notification-row"
+                *ngFor="let n of notifications()"
+                [class.unread]="n.unread"
+                style="cursor: pointer;"
+                (click)="markNotificationRead(n.id)"
+              >
                 <span class="notif-dot" *ngIf="n.unread"></span>
                 <div>
                   <div class="notif-text">{{ n.title }}</div>
@@ -1256,6 +1345,7 @@ export class ShellComponent {
       if (event instanceof NavigationEnd) {
         this.pageTitle.set(this.activeTitle());
         this.currentUrl.set(event.urlAfterRedirects);
+        if (this.onFarmersRoute()) this.farmersExpanded.set(true);
         if (this.onSettingsRoute()) this.settingsExpanded.set(true);
         // A confirmation belongs to the screen it was asked on; browser Back dismisses it.
         this.logoutPrompt.close();
@@ -1276,8 +1366,8 @@ export class ShellComponent {
     return typeof title === 'string' ? title : '';
   }
 
-  // Collapsed by default; the group containing the current route is highlighted via routerLinkActive.
-  readonly farmersExpanded = signal(false);
+  // Collapsed by default; the group containing the current route stays highlighted and expands on entry.
+  readonly farmersExpanded = signal(this.onInitialFarmersRoute());
   readonly inputsPestExpanded = signal(false);
   readonly produceExpanded = signal(false);
   readonly purchasesExpanded = signal(false);
@@ -1300,16 +1390,68 @@ export class ShellComponent {
   // Sub-items match on path plus exact query params so each one highlights on its own.
   readonly subActive = { paths: 'exact', queryParams: 'exact', fragment: 'ignored', matrixParams: 'ignored' } as const;
   readonly isAuthenticated = computed(() => this.auth.isAuthenticated());
+  private readonly allAdminRoles: readonly RoleCode[] = [
+    'SUPER_ADMIN',
+    'TOHFA_ADMIN',
+    'FARMER_ADMIN',
+    'MAIN_WH_ADMIN',
+    'SUB_WH_ADMIN',
+  ];
+
   readonly activeRole = computed(() => this.auth.activeRole());
+  readonly activeRoleOrDefault = computed<RoleCode>(() => this.activeRole() ?? 'SUPER_ADMIN');
   readonly roles = computed(() => this.auth.roles());
+
+  /** Super Admin has authority to inspect and switch into all 5 admin login roles. */
+  readonly switchableRoles = computed<readonly RoleCode[]>(() => {
+    const assigned = this.roles();
+    if (
+      assigned.includes('SUPER_ADMIN') ||
+      this.activeRole() === 'SUPER_ADMIN' ||
+      assigned.length === 0
+    ) {
+      return this.allAdminRoles;
+    }
+    return assigned;
+  });
 
   formatRole(role: string | null): string {
     if (!role) return 'Super Admin';
-    return role
-      .toLowerCase()
-      .split('_')
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
-      .join(' ');
+    switch (role) {
+      case 'SUPER_ADMIN':
+        return 'Super Admin';
+      case 'TOHFA_ADMIN':
+        return 'TOHFA Admin';
+      case 'FARMER_ADMIN':
+        return 'Farmer Admin';
+      case 'MAIN_WH_ADMIN':
+        return 'Main Warehouse Admin';
+      case 'SUB_WH_ADMIN':
+        return 'Sub Warehouse Admin';
+      default:
+        return role
+          .toLowerCase()
+          .split('_')
+          .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+          .join(' ');
+    }
+  }
+
+  roleScopeLabel(role: RoleCode): string {
+    switch (role) {
+      case 'SUPER_ADMIN':
+        return 'Full platform access';
+      case 'TOHFA_ADMIN':
+        return 'Association & operations';
+      case 'FARMER_ADMIN':
+        return 'Zone & farmer operations';
+      case 'MAIN_WH_ADMIN':
+        return 'All warehouses & dispatch';
+      case 'SUB_WH_ADMIN':
+        return 'Assigned warehouse scope';
+      default:
+        return 'Role-based access';
+    }
   }
 
   readonly activeRoleDisplay = computed(() => {
@@ -1359,7 +1501,7 @@ export class ShellComponent {
   }
 
   toggleRoleMenu(): void {
-    if (this.roles().length <= 1) return;
+    if (this.switchableRoles().length <= 1) return;
     this.closeMenus();
     this.roleMenuOpen.update((open) => !open);
   }
@@ -1368,6 +1510,29 @@ export class ShellComponent {
     this.notificationsOpen.set(false);
     this.profileOpen.set(false);
     this.roleMenuOpen.set(false);
+  }
+
+  onFarmersRoute(): boolean {
+    return this.isFarmersPath(this.currentUrl());
+  }
+
+  private onInitialFarmersRoute(): boolean {
+    return this.isFarmersPath(this.router.url);
+  }
+
+  private isFarmersPath(url: string): boolean {
+    const path = url.split('?')[0] ?? '';
+    return path.startsWith('/farmers') || path.startsWith('/farmer-applications');
+  }
+
+  openFarmersDirectory(): void {
+    const urlPath = this.router.url.split('?')[0] ?? '';
+    if (urlPath === '/farmers') {
+      this.farmersExpanded.update((open) => !open);
+      return;
+    }
+    this.farmersExpanded.set(true);
+    void this.router.navigate(['/farmers']);
   }
 
   openInputsPestDashboard(): void {
@@ -1414,6 +1579,10 @@ export class ShellComponent {
     void this.router.navigate(['/settings']);
   }
 
+  markNotificationRead(id: number): void {
+    this.notifications.update((list) => list.map((n) => (n.id === id ? { ...n, unread: false } : n)));
+  }
+
   markAllRead(): void {
     this.notifications.update((list) => list.map((n) => ({ ...n, unread: false })));
   }
@@ -1421,6 +1590,13 @@ export class ShellComponent {
   selectRole(role: RoleCode): void {
     this.auth.selectRole(role);
     this.closeMenus();
+    const currentPath = this.router.url.split('?')[0]?.replace(/^\//, '') ?? '';
+    const matchedNav = NAV.find(
+      (item) => currentPath === item.path || currentPath.startsWith(item.path + '/'),
+    );
+    if (matchedNav && !this.rbac.can(matchedNav.permission)) {
+      void this.router.navigate([this.rbac.firstAllowedPath(NAV)]);
+    }
   }
 
   /** Profile-menu Logout asks first (SA-M15-S35); only the dialog's Logout signs out. */

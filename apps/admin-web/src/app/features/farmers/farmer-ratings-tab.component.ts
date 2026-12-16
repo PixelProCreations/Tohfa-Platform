@@ -523,6 +523,10 @@ function pad2(n: number): string {
       .input-icon .tohfa-input {
         padding-left: calc(var(--space-12) + var(--space-18));
       }
+      input[type='date']::-webkit-calendar-picker-indicator {
+        cursor: pointer;
+        opacity: 0.7;
+      }
       .details-grid .tohfa-input {
         border-radius: var(--r-md);
       }

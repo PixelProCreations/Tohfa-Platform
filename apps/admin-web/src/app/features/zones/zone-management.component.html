@@ -1733,9 +1733,9 @@
         </div>
       </div>
 
-      <button type="button" class="zm-btn-outline" (click)="openZoneDetails(mz, 'map')">
+      <button type="button" class="zm-btn-outline" (click)="goBackFromMap(mz)">
         <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-        <span>Back to Zone Details</span>
+        <span>{{ mapFromDashboard() ? 'Back to Dashboard' : 'Back to Zone Details' }}</span>
       </button>
     </div>
 

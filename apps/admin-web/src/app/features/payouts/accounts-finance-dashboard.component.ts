@@ -2,12 +2,13 @@ import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
+  type OnInit,
   computed,
   inject,
   signal,
 } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router } from '@angular/router';
+import { ActivatedRoute, Router } from '@angular/router';
 import { PayoutsComponent } from './payouts.component';
 
 export type DateRangePreset = '7d' | '30d' | '90d' | 'year';
@@ -792,6 +793,16 @@ const QUICK_ACTIONS: readonly QuickActionItem[] = [
           </div>
 
           <div class="header-actions">
+            <button
+              *ngIf="fromDashboard()"
+              type="button"
+              class="back-btn"
+              (click)="backToDashboard()"
+            >
+              <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
+              <span>Back to Dashboard</span>
+            </button>
+
             <label class="range-select-wrap">
               <span class="material-symbols-outlined range-cal-icon" aria-hidden="true">calendar_today</span>
               <select
@@ -975,9 +986,22 @@ const QUICK_ACTIONS: readonly QuickActionItem[] = [
     </div>
   `,
 })
-export class AccountsFinanceDashboardComponent {
+export class AccountsFinanceDashboardComponent implements OnInit {
   private readonly router = inject(Router);
+  private readonly route = inject(ActivatedRoute);
   private toastTimer: ReturnType<typeof setTimeout> | null = null;
+
+  readonly fromDashboard = signal(false);
+
+  ngOnInit(): void {
+    this.route.queryParamMap.subscribe((params) => {
+      this.fromDashboard.set(params.get('from') === 'dashboard');
+    });
+  }
+
+  backToDashboard(): void {
+    void this.router.navigate(['/dashboard']);
+  }
 
   readonly selectedRange = signal<DateRangePreset>('30d');
   readonly activeSubView = signal<'dashboard' | 'dues-payouts'>('dashboard');

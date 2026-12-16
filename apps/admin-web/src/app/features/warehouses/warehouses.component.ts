@@ -33,7 +33,7 @@ import {
 } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { FormsModule } from '@angular/forms';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { forkJoin, of } from 'rxjs';
 import { catchError, map, switchMap } from 'rxjs/operators';
 import { RbacService } from '../../core/rbac.service';
@@ -135,6 +135,14 @@ interface Kpi {
       .page-head .tohfa-btn {
         min-height: var(--tohfa-min-touch-target);
         border-radius: var(--tohfa-radius-button);
+      }
+      .head-actions {
+        display: flex;
+        align-items: center;
+        gap: var(--space-10);
+      }
+      .head-actions .tohfa-btn-secondary {
+        color: var(--tohfa-ink);
       }
 
       /* ---------- KPI tiles (tinted, as the design draws them) ---------- */
@@ -405,9 +413,14 @@ interface Kpi {
           <p class="page-subtitle">{{ S.SUBTITLE }}</p>
         </div>
       </div>
-      <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" class="tohfa-btn tohfa-btn-primary">
-        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.ADD_WAREHOUSE }}
-      </a>
+      <div class="head-actions">
+        <a *ngIf="fromDashboard()" routerLink="/dashboard" class="tohfa-btn tohfa-btn-secondary">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back to Dashboard
+        </a>
+        <a *ngIf="canAddWarehouse" routerLink="/warehouses/new" class="tohfa-btn tohfa-btn-primary">
+          <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.ADD_WAREHOUSE }}
+        </a>
+      </div>
     </header>
 
     <p class="tohfa-banner tohfa-banner-warning" *ngIf="loadError()" role="alert">{{ S.LOAD_ERROR }}</p>
@@ -556,7 +569,10 @@ interface Kpi {
 export class WarehousesComponent implements OnInit {
   private readonly warehousesService = inject(WarehousesService);
   private readonly rbac = inject(RbacService);
+  private readonly route = inject(ActivatedRoute);
   private readonly destroyRef = inject(DestroyRef);
+
+  readonly fromDashboard = signal(false);
 
   readonly S = S;
   readonly pageSize = PAGE_SIZE;
@@ -628,6 +644,9 @@ export class WarehousesComponent implements OnInit {
   });
 
   ngOnInit(): void {
+    this.route.queryParamMap
+      .pipe(takeUntilDestroyed(this.destroyRef))
+      .subscribe((params) => this.fromDashboard.set(params.get('from') === 'dashboard'));
     this.load();
   }
 

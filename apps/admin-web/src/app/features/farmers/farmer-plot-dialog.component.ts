@@ -344,9 +344,10 @@ const DECIMAL = /^-?\d+(\.\d+)?$/;
             <label class="tohfa-label" for="pd-shape">
               <span class="material-symbols-outlined icon" aria-hidden="true">polyline</span>{{ S.LAND_SHAPE }}
             </label>
-            <div class="control" [title]="S.NO_SPEC_FIELD">
-              <select id="pd-shape" class="tohfa-input with-trail" disabled>
-                <option>{{ S.LAND_SHAPE_PLACEHOLDER }}</option>
+            <div class="control">
+              <select id="pd-shape" name="landShape" class="tohfa-input with-trail" [(ngModel)]="landShape">
+                <option value="">{{ S.LAND_SHAPE_PLACEHOLDER }}</option>
+                <option *ngFor="let shape of shapeOptions" [value]="shape">{{ shape }}</option>
               </select>
               <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
             </div>
@@ -356,9 +357,19 @@ const DECIMAL = /^-?\d+(\.\d+)?$/;
             <label class="tohfa-label" for="pd-crop">
               <span class="material-symbols-outlined icon" aria-hidden="true">eco</span>{{ S.MAIN_CROP }}
             </label>
-            <div class="control" [title]="S.NO_SPEC_FIELD">
+            <div class="control">
               <span class="material-symbols-outlined lead" aria-hidden="true">search</span>
-              <input id="pd-crop" class="tohfa-input with-lead" [placeholder]="S.MAIN_CROP_PLACEHOLDER" disabled />
+              <input
+                id="pd-crop"
+                name="mainCrop"
+                list="pd-crop-options"
+                class="tohfa-input with-lead"
+                [placeholder]="S.MAIN_CROP_PLACEHOLDER"
+                [(ngModel)]="mainCrop"
+              />
+              <datalist id="pd-crop-options">
+                <option *ngFor="let c of cropOptions" [value]="c"></option>
+              </datalist>
             </div>
           </div>
           <div class="field">
@@ -381,13 +392,13 @@ const DECIMAL = /^-?\d+(\.\d+)?$/;
             </label>
             <textarea
               id="pd-notes"
+              name="notes"
               class="tohfa-input"
               [placeholder]="S.PLOT_NOTES_PLACEHOLDER"
               [maxLength]="limits.notesMax"
-              disabled
-              [title]="S.NO_SPEC_FIELD"
+              [(ngModel)]="notes"
             ></textarea>
-            <span class="counter">{{ S.counter(0, limits.notesMax) }}</span>
+            <span class="counter">{{ S.counter(notes.length, limits.notesMax) }}</span>
           </div>
 
           <div class="full">
@@ -466,10 +477,16 @@ export class FarmerPlotDialogComponent implements OnInit {
   readonly errors = signal<Partial<Record<PlotField, string>>>({});
   readonly showBoundary = signal(false);
 
+  readonly shapeOptions: readonly string[] = ['Irregular', 'Rectangular', 'Trapezoid', 'Square', 'Terraced', 'Polygonal'];
+  readonly cropOptions: readonly string[] = ['Carrot', 'Cabbage', 'Beetroot', 'Radish', 'Tomato', 'Potato', 'Beans', 'Tea', 'Pepper', 'Ginger'];
+
   plotId = '';
   label = '';
   area: number | string | null = null;
+  landShape = '';
+  mainCrop = '';
   soilType = '';
+  notes = '';
   points: PointRow[] = [];
 
   ngOnInit(): void {
@@ -478,7 +495,10 @@ export class FarmerPlotDialogComponent implements OnInit {
     if (!p) return;
     this.label = p.label;
     this.area = p.areaAcres;
+    this.landShape = p.landShape ?? '';
+    this.mainCrop = p.mainCrop ?? '';
     this.soilType = p.soilType ?? '';
+    this.notes = p.notes ?? '';
     const ring = openRing(p);
     const coords: LngLat[] =
       ring.length > 0 ? ring : p.latitude !== null && p.longitude !== null ? [[p.longitude, p.latitude]] : [];
@@ -542,6 +562,10 @@ export class FarmerPlotDialogComponent implements OnInit {
       label,
       areaAcres: area,
       soilType: this.soilType === '' ? null : this.soilType,
+      landShape: this.landShape === '' ? null : this.landShape,
+      mainCrop: this.mainCrop.trim() === '' ? null : this.mainCrop.trim(),
+      notes: this.notes.trim() === '' ? null : this.notes.trim(),
+      status: this.plot?.status ?? 'Active',
       latitude: pin ? pin[1] : null,
       longitude: pin ? pin[0] : null,
       fmbPolygon: polygon,

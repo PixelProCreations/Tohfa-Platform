@@ -266,10 +266,6 @@ const MAX_MARKERS = 3;
         color: var(--tohfa-amber);
       }
 
-      .nowrap {
-        white-space: nowrap;
-      }
-
       @media (max-width: 900px) {
         .qa-grid {
           grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -418,7 +414,7 @@ const MAX_MARKERS = 3;
             <span [class]="pillClass(row)">{{ statusLabel(row) }}</span>
           </ng-template>
           <ng-template tohfaCell="actions" let-row>
-            <span class="audit-actions nowrap">
+            <span class="audit-actions">
               <a class="audit-action" [routerLink]="detailLink(row)" [attr.aria-label]="D.viewAudit(row.auditId)">{{
                 D.ACTION_VIEW
               }}</a>

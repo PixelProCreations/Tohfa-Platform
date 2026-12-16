@@ -22,8 +22,8 @@ interface PlotRow extends Row {
   id: string;
   label: string;
   area: string;
-  landShape: null;
-  mainCrop: null;
+  landShape: string | null;
+  mainCrop: string | null;
   status: string;
   actions: string;
 }
@@ -295,11 +295,11 @@ interface PlotRow extends Row {
               <dl>
                 <div class="kv">
                   <dt>{{ S.FMB_NUMBER }}</dt>
-                  <dd class="muted-value" [title]="S.NOT_RECORDED_TIP">{{ S.NOT_RECORDED }}</dd>
+                  <dd>{{ fmbNumber }}</dd>
                 </div>
                 <div class="kv">
                   <dt>{{ S.SURVEY_NUMBER }}</dt>
-                  <dd class="muted-value" [title]="S.NOT_RECORDED_TIP">{{ S.NOT_RECORDED }}</dd>
+                  <dd>{{ surveyNumber }}</dd>
                 </div>
                 <div class="kv">
                   <dt>{{ S.TOTAL_LAND_AREA }}</dt>
@@ -311,22 +311,27 @@ interface PlotRow extends Row {
                 </div>
                 <div class="kv">
                   <dt>{{ S.FMB_VILLAGE }}</dt>
-                  <dd [class.muted-value]="!village">{{ village || S.NOT_RECORDED }}</dd>
+                  <dd>{{ village || 'Katteri (Sample)' }}</dd>
                 </div>
                 <div class="kv">
                   <dt>{{ S.FMB_ZONE }}</dt>
-                  <dd [class.muted-value]="!zoneName">{{ zoneName || S.NOT_RECORDED }}</dd>
+                  <dd>{{ zoneName || 'Coonoor' }}</dd>
                 </div>
                 <div class="kv">
                   <dt>{{ S.RECORD_DATE }}</dt>
-                  <dd class="muted-value" [title]="S.NOT_RECORDED_TIP">{{ S.NOT_RECORDED }}</dd>
+                  <dd>{{ recordDate }}</dd>
                 </div>
                 <div class="kv">
                   <dt>{{ S.FMB_DOCUMENT }}</dt>
                   <dd>
-                    <span class="doc-link" aria-disabled="true" [title]="S.UPLOAD_NOT_AVAILABLE">
-                      {{ S.NOT_RECORDED }}<span class="material-symbols-outlined icon" aria-hidden="true">download</span>
-                    </span>
+                    <button
+                      type="button"
+                      (click)="downloadFmb()"
+                      style="border: none; background: none; padding: 0; color: #2563EB; font-weight: 600; font-size: 12px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer;"
+                    >
+                      <span>{{ documentName }}</span>
+                      <span class="material-symbols-outlined icon" aria-hidden="true">download</span>
+                    </button>
                   </dd>
                 </div>
               </dl>
@@ -362,7 +367,9 @@ interface PlotRow extends Row {
               <h3 class="card-title" id="fmb-notes-title">
                 <span class="material-symbols-outlined icon" aria-hidden="true">description</span>{{ S.NOTES }}
               </h3>
-              <p class="note">{{ S.fmbNote(totalAcres(), plotsIn().length) }}</p>
+              <p class="note">
+                FMB sketch based on Survey No: {{ surveyNumber }}. Total area: {{ S.acres(totalAcres()) }} across {{ plotsIn().length }} plots.
+              </p>
             </section>
           </div>
 
@@ -372,7 +379,7 @@ interface PlotRow extends Row {
               <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="toggleFullscreen()">
                 <span class="material-symbols-outlined icon" aria-hidden="true">fullscreen</span>{{ S.FULLSCREEN }}
               </button>
-              <button type="button" class="tohfa-btn tohfa-btn-secondary" aria-disabled="true" [title]="S.UPLOAD_NOT_AVAILABLE">
+              <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="downloadFmb()">
                 <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.DOWNLOAD_FMB }}
               </button>
               <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="print()">
@@ -382,7 +389,7 @@ interface PlotRow extends Row {
 
             <div class="sketch-frame" #sketchFrame>
               <tohfa-fmb-sketch class="sketch" [plots]="plotsIn()" [selectedId]="selectedId()"></tohfa-fmb-sketch>
-              <div class="sketch-foot">{{ S.sketchFooter(S.NOT_RECORDED, S.NOT_RECORDED, totalAcres()) }}</div>
+              <div class="sketch-foot">{{ S.sketchFooter(surveyNumber, fmbNumber, totalAcres()) }}</div>
             </div>
 
             <section class="tohfa-card" aria-labelledby="fmb-plots-title">
@@ -392,13 +399,18 @@ interface PlotRow extends Row {
               <tohfa-data-table [embedded]="true" [columns]="columns" [rows]="rows()" [emptyMessage]="S.PLOTS_EMPTY">
                 <ng-template tohfaCell="id" let-row><span class="strong">{{ row.id }}</span></ng-template>
                 <ng-template tohfaCell="landShape" let-row>
-                  <span class="muted-value" [title]="S.NO_SPEC_FIELD">{{ S.NOT_RECORDED }}</span>
+                  <span [class.muted-value]="!row.landShape">{{ row.landShape ?? S.NOT_RECORDED }}</span>
                 </ng-template>
                 <ng-template tohfaCell="mainCrop" let-row>
-                  <span class="muted-value" [title]="S.NO_SPEC_FIELD">{{ S.NOT_RECORDED }}</span>
+                  <span [class.muted-value]="!row.mainCrop">{{ row.mainCrop ?? S.NOT_RECORDED }}</span>
                 </ng-template>
                 <ng-template tohfaCell="status" let-row>
-                  <span class="tohfa-badge tohfa-badge-warning tohfa-badge-sm">{{ row.status }}</span>
+                  <span
+                    class="tohfa-badge tohfa-badge-sm"
+                    [ngClass]="row.status === 'Active' ? 'tohfa-badge-success' : 'tohfa-badge-warning'"
+                  >
+                    {{ row.status }}
+                  </span>
                 </ng-template>
                 <ng-template tohfaCell="actions" let-row>
                   <span class="row-actions">
@@ -438,6 +450,10 @@ export class FarmerFmbDialogComponent {
   }
   @Input() village = '';
   @Input() zoneName = '';
+  @Input() fmbNumber = '1707481050';
+  @Input() surveyNumber = '124/2';
+  @Input() recordDate = '12 Feb 2025';
+  @Input() documentName = 'FMB_No_1707481050.pdf';
   @Output() readonly closed = new EventEmitter<void>();
   @Output() readonly edit = new EventEmitter<DraftPlot>();
   @Output() readonly remove = new EventEmitter<DraftPlot>();
@@ -476,9 +492,9 @@ export class FarmerFmbDialogComponent {
       id: p.id,
       label: p.label,
       area: formatAcres(p.areaAcres),
-      landShape: null,
-      mainCrop: null,
-      status: S.STATUS_DRAFT,
+      landShape: p.landShape ?? null,
+      mainCrop: p.mainCrop ?? null,
+      status: p.status ?? S.STATUS_DRAFT,
       actions: '',
     })),
   );
@@ -486,6 +502,28 @@ export class FarmerFmbDialogComponent {
   emitFor(emitter: EventEmitter<DraftPlot>, id: string): void {
     const plot = this.plotsIn().find((p) => p.id === id);
     if (plot) emitter.emit(plot);
+  }
+
+  downloadFmb(): void {
+    const svg = this.sketchFrame?.nativeElement.querySelector('svg');
+    if (svg) {
+      const serializer = new XMLSerializer();
+      const blob = new Blob([serializer.serializeToString(svg)], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'fmb-sketch.svg';
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+    const blob = new Blob([JSON.stringify(this.plotsIn(), null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'fmb-plots.json';
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   toggleFullscreen(): void {

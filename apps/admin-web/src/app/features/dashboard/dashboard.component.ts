@@ -1,5 +1,6 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, type OnInit, inject, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, type OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   MarketControlModalComponent,
@@ -16,6 +17,7 @@ interface KpiItem {
   iconType: 'ok' | 'warn' | 'err' | 'info' | 'neutral';
   icon: string;
   link: string;
+  queryParams?: Record<string, string | number>;
 }
 
 interface ApprovalItem {
@@ -58,10 +60,16 @@ interface QuickAction {
   fullWidth?: boolean;
 }
 
+interface CalendarDayCell {
+  iso: string;
+  day: number;
+  inCurrentMonth: boolean;
+}
+
 @Component({
   selector: 'tohfa-dashboard',
   standalone: true,
-  imports: [CommonModule, RouterLink, WorkQueueModalComponent, MarketControlModalComponent],
+  imports: [CommonModule, FormsModule, RouterLink, WorkQueueModalComponent, MarketControlModalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -98,15 +106,39 @@ interface QuickAction {
 
       .date-dropdown {
         position: absolute;
-        top: calc(100% + 6px);
+        top: calc(100% + 8px);
         right: 0;
-        min-width: 176px;
+        width: 470px;
+        max-width: calc(100vw - 32px);
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: 10px;
-        box-shadow: 0 10px 24px rgba(0, 0, 0, 0.1);
-        padding: 4px;
-        z-index: 50;
+        border-radius: 14px;
+        box-shadow: 0 16px 36px rgba(29, 36, 32, 0.14);
+        padding: 14px;
+        z-index: 60;
+      }
+
+      .cal-popover-grid {
+        display: grid;
+        grid-template-columns: 152px 1fr;
+        gap: 14px;
+      }
+
+      .cal-presets {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        border-right: 1px solid var(--tohfa-border, #E4E0D3);
+        padding-right: 12px;
+      }
+
+      .cal-presets-title {
+        font-size: 10px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--tohfa-muted, #9AA294);
+        margin: 2px 6px 4px;
       }
 
       .date-option {
@@ -115,19 +147,211 @@ interface QuickAction {
         text-align: left;
         border: none;
         background: transparent;
-        padding: 8px 10px;
+        padding: 7px 10px;
         border-radius: 7px;
         font-family: inherit;
         font-size: 11.5px;
         font-weight: 600;
         color: var(--tohfa-ink, #1D2420);
         cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
       }
 
       .date-option:hover,
       .date-option.active {
         background: var(--tohfa-amber-tint, #FBEEDE);
         color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .cal-panel {
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+
+      .cal-month-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+      }
+
+      .cal-month-label {
+        font-size: 12.5px;
+        font-weight: 700;
+        color: var(--tohfa-ink, #1D2420);
+      }
+
+      .cal-nav-btn {
+        width: 28px;
+        height: 28px;
+        padding: 0;
+        border-radius: 7px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: var(--tohfa-page, #F7F5EE);
+        color: var(--tohfa-ink, #1D2420);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+      }
+
+      .cal-nav-btn:hover {
+        background: var(--tohfa-amber-tint, #FBEEDE);
+        border-color: var(--tohfa-amber, #E48932);
+        color: var(--tohfa-brown, #8A4E15);
+      }
+
+      .cal-weekdays {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        text-align: center;
+        font-size: 10px;
+        font-weight: 700;
+        color: var(--tohfa-muted, #9AA294);
+      }
+
+      .cal-days-grid {
+        display: grid;
+        grid-template-columns: repeat(7, 1fr);
+        gap: 2px;
+      }
+
+      .cal-day-btn {
+        height: 30px;
+        width: 100%;
+        padding: 0;
+        border: none;
+        border-radius: 7px;
+        background: transparent;
+        color: var(--tohfa-ink, #1D2420);
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        transition: background 0.12s ease, color 0.12s ease;
+      }
+
+      .cal-day-btn.muted {
+        color: #B4BAAD;
+        font-weight: 500;
+      }
+
+      .cal-day-btn:hover {
+        background: var(--tohfa-page, #F7F5EE);
+        color: var(--tohfa-brown-deep, #5C3410);
+      }
+
+      .cal-day-btn.in-range {
+        background: #FBEEDE;
+        color: #5C3410;
+        border-radius: 4px;
+      }
+
+      .cal-day-btn.endpoint {
+        background: var(--tohfa-amber, #E48932);
+        color: #FFFFFF;
+        font-weight: 700;
+        border-radius: 7px;
+      }
+
+      .cal-day-btn.endpoint:hover {
+        background: #CF7622;
+        color: #FFFFFF;
+      }
+
+      .cal-inputs-row {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 8px;
+        padding-top: 6px;
+        border-top: 1px solid var(--tohfa-border, #E4E0D3);
+      }
+
+      .cal-input-group {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+      }
+
+      .cal-input-group label {
+        font-size: 10px;
+        font-weight: 700;
+        color: var(--tohfa-muted, #9AA294);
+        text-transform: uppercase;
+      }
+
+      .cal-date-input {
+        width: 100%;
+        padding: 5px 8px;
+        border-radius: 7px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: var(--tohfa-page, #F7F5EE);
+        color: var(--tohfa-ink, #1D2420);
+        font-family: inherit;
+        font-size: 11px;
+        font-weight: 600;
+        outline: none;
+      }
+
+      .cal-date-input:focus {
+        border-color: var(--tohfa-amber, #E48932);
+        background: #FFFFFF;
+      }
+
+      .cal-footer {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 8px;
+        padding-top: 4px;
+      }
+
+      .cal-btn-cancel {
+        padding: 6px 12px;
+        border-radius: 7px;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        background: #FFFFFF;
+        color: var(--tohfa-ink, #1D2420);
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 600;
+        cursor: pointer;
+      }
+
+      .cal-btn-cancel:hover {
+        background: var(--tohfa-page, #F7F5EE);
+      }
+
+      .cal-btn-apply {
+        padding: 6px 14px;
+        border-radius: 7px;
+        border: none;
+        background: var(--tohfa-amber, #E48932);
+        color: #FFFFFF;
+        font-family: inherit;
+        font-size: 11.5px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .cal-btn-apply:hover {
+        background: #CF7622;
+      }
+
+      @media (max-width: 600px) {
+        .cal-popover-grid {
+          grid-template-columns: 1fr;
+        }
+        .cal-presets {
+          border-right: none;
+          border-bottom: 1px solid var(--tohfa-border, #E4E0D3);
+          padding-right: 0;
+          padding-bottom: 8px;
+        }
       }
 
       .date-select-btn {
@@ -742,45 +966,58 @@ interface QuickAction {
         margin-top: 1px;
       }
 
-      /* Quick Actions Grid (5x3 + Full-Width Bottom Bar) */
+      /* Quick Actions Grid (5 + 5 + 4 balanced rows + Full-Width Bottom Bar) */
       .quick-actions-grid {
         display: grid;
-        grid-template-columns: repeat(5, minmax(0, 1fr));
+        grid-template-columns: repeat(20, minmax(0, 1fr));
         gap: 10px;
       }
 
       .action-tile {
+        grid-column: span 4;
         background: var(--tohfa-surface, #FFFFFF);
         border: 1px solid var(--tohfa-border, #E4E0D3);
-        border-radius: var(--r-tab, 9px);
-        padding: 13px 8px;
+        border-radius: 11px;
+        padding: 13px 10px;
         display: flex;
         flex-direction: column;
         align-items: center;
         justify-content: center;
         text-align: center;
-        gap: 7px;
-        min-height: 76px;
+        gap: 8px;
+        min-height: 82px;
         cursor: pointer;
         text-decoration: none;
         font-family: inherit;
         appearance: none;
         width: 100%;
-        transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.15s ease;
+        box-shadow: 0 1px 2px rgba(29, 36, 32, 0.03);
+        transition: border-color 0.16s ease, background-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+      }
+
+      .action-tile:nth-child(n + 11):not(.full-width) {
+        grid-column: span 5;
       }
 
       .action-tile.full-width {
         grid-column: 1 / -1;
-        min-height: 54px;
-        padding: 10px 14px;
+        min-height: 52px;
+        padding: 10px 18px;
         flex-direction: row;
-        gap: 8px;
+        gap: 10px;
+        background: linear-gradient(180deg, #FFFFFF 0%, #FFF9F0 100%);
+        border-color: #EED7BA;
       }
 
       .action-tile:hover {
         border-color: var(--tohfa-amber, #E48932);
-        background: var(--tohfa-amber-tint, #FBEEDE);
+        background: #FFFBF4;
+        box-shadow: 0 4px 12px rgba(92, 52, 16, 0.08);
         transform: translateY(-2px);
+      }
+
+      .action-tile.full-width:hover {
+        background: var(--tohfa-amber-tint, #FBEEDE);
       }
 
       .toast-msg {
@@ -807,18 +1044,33 @@ interface QuickAction {
       }
 
       .action-tile-icon {
+        width: 34px;
+        height: 34px;
+        border-radius: 9px;
+        background: #FDF6EC;
+        border: 1px solid #F3E4CE;
         color: var(--tohfa-brown, #8A4E15);
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        flex-shrink: 0;
+        transition: background-color 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+      }
+
+      .action-tile.full-width .action-tile-icon {
+        width: 30px;
+        height: 30px;
+        border-radius: 8px;
       }
 
       .action-tile:hover .action-tile-icon {
+        background: #FBEEDE;
+        border-color: #E8C79B;
         color: var(--tohfa-amber, #E48932);
       }
 
       .action-tile-label {
-        font-size: 11px;
+        font-size: 11.5px;
         font-weight: var(--fw-bold, 700);
         color: var(--tohfa-ink, #1D2420);
         line-height: 1.25;
@@ -828,7 +1080,11 @@ interface QuickAction {
       @media (max-width: 1200px) {
         .kpi-row { grid-template-columns: repeat(3, 1fr); }
         .row-1-6-1, .row-1-1, .row-1-1-6, .row-1-2-1-8 { grid-template-columns: 1fr; }
-        .quick-actions-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+        .quick-actions-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .action-tile:not(.full-width),
+        .action-tile:nth-child(n + 11):not(.full-width) {
+          grid-column: auto;
+        }
       }
     `,
   ],
@@ -837,8 +1093,8 @@ interface QuickAction {
     <div class="page-header">
       <h1 class="page-header-title">Super Admin Dashboard</h1>
 
-      <div class="date-menu-wrap">
-        <button class="date-select-btn" type="button" (click)="dateMenuOpen.set(!dateMenuOpen())">
+      <div class="date-menu-wrap" (click)="$event.stopPropagation()">
+        <button class="date-select-btn" type="button" (click)="toggleDateMenu()">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <rect width="18" height="18" x="3" y="4" rx="2" ry="2"></rect>
             <line x1="16" x2="16" y1="2" y2="6"></line>
@@ -852,22 +1108,97 @@ interface QuickAction {
         </button>
 
         <div class="date-dropdown" *ngIf="dateMenuOpen()">
-          <button
-            type="button"
-            class="date-option"
-            *ngFor="let range of dateRanges"
-            [class.active]="selectedDateRange() === range"
-            (click)="selectDateRange(range)"
-          >
-            {{ range }}
-          </button>
+          <div class="cal-popover-grid">
+            <div class="cal-presets">
+              <div class="cal-presets-title">Quick Range</div>
+              <button
+                type="button"
+                class="date-option"
+                *ngFor="let preset of dateRanges"
+                [class.active]="selectedPreset() === preset.id"
+                (click)="applyPreset(preset.id)"
+              >
+                {{ preset.label }}
+              </button>
+              <button
+                type="button"
+                class="date-option"
+                [class.active]="selectedPreset() === 'custom'"
+                (click)="selectedPreset.set('custom')"
+              >
+                Custom Calendar
+              </button>
+            </div>
+
+            <div class="cal-panel">
+              <div class="cal-month-bar">
+                <button type="button" class="cal-nav-btn" aria-label="Previous month" (click)="shiftCalendarMonth(-1)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                  </svg>
+                </button>
+                <span class="cal-month-label">{{ calendarMonthLabel() }}</span>
+                <button type="button" class="cal-nav-btn" aria-label="Next month" (click)="shiftCalendarMonth(1)">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                  </svg>
+                </button>
+              </div>
+
+              <div class="cal-weekdays">
+                <span>Su</span><span>Mo</span><span>Tu</span><span>We</span><span>Th</span><span>Fr</span><span>Sa</span>
+              </div>
+
+              <div class="cal-days-grid">
+                <button
+                  type="button"
+                  *ngFor="let cell of calendarCells()"
+                  class="cal-day-btn"
+                  [class.muted]="!cell.inCurrentMonth"
+                  [class.in-range]="isDayInRange(cell.iso)"
+                  [class.endpoint]="isDayEndpoint(cell.iso)"
+                  (click)="onCalendarDayClick(cell.iso)"
+                >
+                  {{ cell.day }}
+                </button>
+              </div>
+
+              <div class="cal-inputs-row">
+                <div class="cal-input-group">
+                  <label for="dash-from-date">From</label>
+                  <input
+                    id="dash-from-date"
+                    type="date"
+                    class="cal-date-input"
+                    [ngModel]="draftStartDate()"
+                    (ngModelChange)="onDraftDateInput('start', $event)"
+                  />
+                </div>
+                <div class="cal-input-group">
+                  <label for="dash-to-date">To</label>
+                  <input
+                    id="dash-to-date"
+                    type="date"
+                    class="cal-date-input"
+                    [ngModel]="draftEndDate() || draftStartDate()"
+                    (ngModelChange)="onDraftDateInput('end', $event)"
+                  />
+                </div>
+              </div>
+
+              <div class="cal-footer">
+                <button type="button" class="cal-btn-cancel" (click)="dateMenuOpen.set(false)">Cancel</button>
+                <button type="button" class="cal-btn-apply" (click)="applyCustomCalendar()">Apply</button>
+              </div>
+            </div>
+          </div>
         </div>
       </div>
     </div>
 
     <!-- 6 KPI CARDS -->
     <div class="kpi-row">
-      <a class="kpi-card" *ngFor="let kpi of kpis" [routerLink]="kpi.link">
+      <a class="kpi-card" *ngFor="let kpi of kpis" [routerLink]="kpi.link" [queryParams]="kpi.queryParams ?? null">
         <div class="kpi-top">
           <span class="kpi-label">{{ kpi.label }}</span>
           <div class="kpi-icon-chip" [ngClass]="kpi.iconType">
@@ -1040,7 +1371,7 @@ interface QuickAction {
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Approvals Inbox</h3>
-          <a class="card-action-link" routerLink="/approvals" style="text-decoration: none;">View All (7)</a>
+          <a class="card-action-link" routerLink="/approvals" [queryParams]="{ from: 'dashboard' }" style="text-decoration: none;">View All (7)</a>
         </div>
 
         <div class="inbox-list">
@@ -1064,7 +1395,7 @@ interface QuickAction {
       <div class="dash-card">
         <div class="card-head">
           <h3 class="card-title">Zone & Warehouse Health</h3>
-          <a class="card-action-link" routerLink="/warehouses">Open Map</a>
+          <a class="card-action-link" [routerLink]="['/zones']" [queryParams]="{ view: 'map', from: 'dashboard' }">Open Map</a>
         </div>
 
         <table class="health-table">
@@ -1383,12 +1714,205 @@ export class DashboardComponent implements OnInit {
   readonly marketControlModalMode = signal<MarketModalMode>('schedule_open');
   readonly toastMessage = signal<string | null>(null);
   readonly dateMenuOpen = signal(false);
-  readonly dateRanges = ['Oct 1 – Oct 31, 2026', 'Last 30 days', 'Last 7 days', 'This Quarter'];
+  readonly dateRanges = [
+    { id: 'oct_2026', label: 'Oct 1 – Oct 31, 2026' },
+    { id: 'last_30', label: 'Last 30 days' },
+    { id: 'last_7', label: 'Last 7 days' },
+    { id: 'quarter', label: 'This Quarter' },
+  ] as const;
+  readonly selectedPreset = signal<string>('oct_2026');
+  readonly startDate = signal('2026-10-01');
+  readonly endDate = signal('2026-10-31');
+  readonly draftStartDate = signal('2026-10-01');
+  readonly draftEndDate = signal<string | null>('2026-10-31');
+  readonly calendarYear = signal(2026);
+  readonly calendarMonth = signal(9); // 0-indexed (9 = October)
   readonly selectedDateRange = signal('Oct 1 – Oct 31, 2026');
 
-  selectDateRange(range: string): void {
-    this.selectedDateRange.set(range);
+  readonly calendarMonthLabel = computed(() => {
+    const months = [
+      'January', 'February', 'March', 'April', 'May', 'June',
+      'July', 'August', 'September', 'October', 'November', 'December',
+    ];
+    return `${months[this.calendarMonth()]} ${this.calendarYear()}`;
+  });
+
+  readonly calendarCells = computed<CalendarDayCell[]>(() => {
+    const year = this.calendarYear();
+    const month = this.calendarMonth();
+    const firstWeekday = new Date(year, month, 1).getDay();
+    const daysInMonth = new Date(year, month + 1, 0).getDate();
+    const prevMonthDays = new Date(year, month, 0).getDate();
+    const cells: CalendarDayCell[] = [];
+
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    const toIso = (y: number, mZero: number, d: number): string => {
+      const dt = new Date(y, mZero, d);
+      return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}`;
+    };
+
+    for (let i = firstWeekday - 1; i >= 0; i--) {
+      const day = prevMonthDays - i;
+      cells.push({ iso: toIso(year, month - 1, day), day, inCurrentMonth: false });
+    }
+    for (let d = 1; d <= daysInMonth; d++) {
+      cells.push({ iso: toIso(year, month, d), day: d, inCurrentMonth: true });
+    }
+    const remaining = 42 - cells.length;
+    for (let d = 1; d <= remaining; d++) {
+      cells.push({ iso: toIso(year, month + 1, d), day: d, inCurrentMonth: false });
+    }
+    return cells;
+  });
+
+  @HostListener('document:click')
+  onDocumentClick(): void {
+    if (this.dateMenuOpen()) {
+      this.dateMenuOpen.set(false);
+    }
+  }
+
+  toggleDateMenu(): void {
+    const nextOpen = !this.dateMenuOpen();
+    if (nextOpen) {
+      this.draftStartDate.set(this.startDate());
+      this.draftEndDate.set(this.endDate());
+      this.focusCalendarOnIso(this.startDate());
+    }
+    this.dateMenuOpen.set(nextOpen);
+  }
+
+  shiftCalendarMonth(delta: number): void {
+    const d = new Date(this.calendarYear(), this.calendarMonth() + delta, 1);
+    this.calendarYear.set(d.getFullYear());
+    this.calendarMonth.set(d.getMonth());
+  }
+
+  onCalendarDayClick(iso: string): void {
+    this.selectedPreset.set('custom');
+    const start = this.draftStartDate();
+    const end = this.draftEndDate();
+    if (!start || end !== null) {
+      this.draftStartDate.set(iso);
+      this.draftEndDate.set(null);
+      return;
+    }
+    if (iso < start) {
+      this.draftStartDate.set(iso);
+      this.draftEndDate.set(start);
+    } else {
+      this.draftEndDate.set(iso);
+    }
+  }
+
+  onDraftDateInput(which: 'start' | 'end', value: string): void {
+    if (!value) return;
+    this.selectedPreset.set('custom');
+    if (which === 'start') {
+      this.draftStartDate.set(value);
+      const curEnd = this.draftEndDate();
+      if (curEnd && value > curEnd) {
+        this.draftEndDate.set(value);
+      }
+      this.focusCalendarOnIso(value);
+    } else {
+      const curStart = this.draftStartDate();
+      if (value < curStart) {
+        this.draftStartDate.set(value);
+        this.draftEndDate.set(curStart);
+      } else {
+        this.draftEndDate.set(value);
+      }
+      this.focusCalendarOnIso(value);
+    }
+  }
+
+  isDayEndpoint(iso: string): boolean {
+    const s = this.draftStartDate();
+    const e = this.draftEndDate();
+    return iso === s || (e !== null && iso === e);
+  }
+
+  isDayInRange(iso: string): boolean {
+    const s = this.draftStartDate();
+    const e = this.draftEndDate();
+    if (!s || !e) return false;
+    return iso >= s && iso <= e;
+  }
+
+  applyPreset(id: string): void {
+    const pad = (n: number): string => String(n).padStart(2, '0');
+    const fmt = (d: Date): string => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+    const ref = new Date(2026, 9, 31); // Oct 31, 2026 portal reference date
+
+    let from = '2026-10-01';
+    let to = '2026-10-31';
+    let label = 'Oct 1 – Oct 31, 2026';
+
+    if (id === 'last_30') {
+      const s = new Date(ref);
+      s.setDate(s.getDate() - 29);
+      from = fmt(s);
+      to = fmt(ref);
+      label = this.formatRangeLabel(from, to);
+    } else if (id === 'last_7') {
+      const s = new Date(ref);
+      s.setDate(s.getDate() - 6);
+      from = fmt(s);
+      to = fmt(ref);
+      label = this.formatRangeLabel(from, to);
+    } else if (id === 'quarter') {
+      from = '2026-10-01';
+      to = '2026-12-31';
+      label = this.formatRangeLabel(from, to);
+    }
+
+    this.selectedPreset.set(id);
+    this.startDate.set(from);
+    this.endDate.set(to);
+    this.draftStartDate.set(from);
+    this.draftEndDate.set(to);
+    this.focusCalendarOnIso(from);
+    this.selectedDateRange.set(label);
     this.dateMenuOpen.set(false);
+  }
+
+  applyCustomCalendar(): void {
+    const start = this.draftStartDate();
+    const end = this.draftEndDate() ?? start;
+    const [from, to] = start <= end ? [start, end] : [end, start];
+    this.selectedPreset.set('custom');
+    this.startDate.set(from);
+    this.endDate.set(to);
+    this.selectedDateRange.set(this.formatRangeLabel(from, to));
+    this.dateMenuOpen.set(false);
+  }
+
+  private focusCalendarOnIso(iso: string): void {
+    const [y, m] = iso.split('-').map(Number);
+    if (y && m) {
+      this.calendarYear.set(y);
+      this.calendarMonth.set(m - 1);
+    }
+  }
+
+  private formatRangeLabel(startIso: string, endIso: string): string {
+    const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const parse = (iso: string) => {
+      const [y, m, d] = iso.split('-').map(Number);
+      return { y: y || 2026, m: (m || 1) - 1, d: d || 1 };
+    };
+    const s = parse(startIso);
+    const e = parse(endIso || startIso);
+    const sStr = `${months[s.m]} ${s.d}`;
+    const eStr = `${months[e.m]} ${e.d}, ${e.y}`;
+    if (startIso === endIso || !endIso) {
+      return `${sStr}, ${s.y}`;
+    }
+    if (s.y !== e.y) {
+      return `${sStr}, ${s.y} – ${eStr}`;
+    }
+    return `${sStr} – ${eStr}`;
   }
 
   ngOnInit(): void {
@@ -1396,14 +1920,14 @@ export class DashboardComponent implements OnInit {
     if (path.includes('work-queue')) {
       this.workQueueModalOpen.set(true);
     } else if (path.includes('alert-thresholds')) {
-      this.router.navigate(['/alert-thresholds']);
+      this.router.navigate(['/alert-thresholds'], { queryParams: { from: 'dashboard' } });
     }
 
     this.route.queryParams.subscribe((params) => {
       if (params['modal'] === 'work-queue') {
         this.workQueueModalOpen.set(true);
       } else if (params['modal'] === 'alert-thresholds') {
-        this.router.navigate(['/alert-thresholds']);
+        this.router.navigate(['/alert-thresholds'], { queryParams: { from: 'dashboard' } });
       } else if (params['modal'] === 'market-schedule-open') {
         this.openMarketSchedule('open');
       } else if (params['modal'] === 'market-schedule-close') {
@@ -1424,7 +1948,7 @@ export class DashboardComponent implements OnInit {
 
   onApprovalItemClick(item: ApprovalItem): void {
     if (item.id === '1') {
-      this.router.navigate(['/approvals']);
+      this.router.navigate(['/approvals'], { queryParams: { from: 'dashboard' } });
     } else {
       this.workQueueModalOpen.set(true);
     }
@@ -1470,12 +1994,21 @@ export class DashboardComponent implements OnInit {
   }
 
   readonly kpis: readonly KpiItem[] = [
-    { label: 'Total Admins', value: '38', sub: '5 roles active', subType: 'ok', iconType: 'neutral', icon: 'admin', link: '/workforce' },
-    { label: 'Total Farmers', value: '260', sub: '248 active', subType: 'ok', iconType: 'neutral', icon: 'farmer', link: '/farmers' },
-    { label: 'Approvals Pending', value: '7', sub: 'Needs Super Admin', subType: 'warn', iconType: 'neutral', icon: 'inbox', link: '/approvals' },
-    { label: 'Active Warehouses', value: '4', sub: 'of 5 zones', subType: 'neutral', iconType: 'info', icon: 'warehouse', link: '/warehouses' },
-    { label: 'Platform Revenue', value: '₹18.4L', sub: '+9% MoM', subType: 'ok', iconType: 'neutral', icon: 'revenue', link: '/payouts' },
-    { label: 'Open Disputes', value: '5', sub: '2 escalated', subType: 'err', iconType: 'err', icon: 'dispute', link: '/finance/returns' },
+    {
+      label: 'Total Admins',
+      value: '38',
+      sub: '5 roles active',
+      subType: 'ok',
+      iconType: 'neutral',
+      icon: 'admin',
+      link: '/workforce',
+      queryParams: { view: 'staff_list', role: 'Admin', from: 'dashboard' },
+    },
+    { label: 'Total Farmers', value: '260', sub: '248 active', subType: 'ok', iconType: 'neutral', icon: 'farmer', link: '/farmers', queryParams: { from: 'dashboard' } },
+    { label: 'Approvals Pending', value: '7', sub: 'Needs Super Admin', subType: 'warn', iconType: 'neutral', icon: 'inbox', link: '/approvals', queryParams: { from: 'dashboard' } },
+    { label: 'Active Warehouses', value: '4', sub: 'of 5 zones', subType: 'neutral', iconType: 'info', icon: 'warehouse', link: '/warehouses', queryParams: { from: 'dashboard' } },
+    { label: 'Platform Revenue', value: '₹18.4L', sub: '+9% MoM', subType: 'ok', iconType: 'neutral', icon: 'revenue', link: '/finance/revenue', queryParams: { from: 'dashboard' } },
+    { label: 'Open Disputes', value: '5', sub: '2 escalated', subType: 'err', iconType: 'err', icon: 'dispute', link: '/customers', queryParams: { from: 'dashboard' } },
   ];
 
   readonly approvals: readonly ApprovalItem[] = [
@@ -1578,21 +2111,20 @@ export class DashboardComponent implements OnInit {
   ]);
 
   readonly quickActions: readonly QuickAction[] = [
-    { label: 'Configure Allocation', icon: 'donut', link: '/allocations' },
-    { label: 'Approval Inbox', icon: 'inbox', link: '/approvals' },
-    { label: 'Manage Transfers', icon: 'sync', link: '/transfers' },
+    { label: 'Configure Allocation', icon: 'donut', link: '/allocations/split', queryParams: { from: 'dashboard' } },
+    { label: 'Approval Inbox', icon: 'inbox', link: '/approvals', queryParams: { from: 'dashboard' } },
+    { label: 'Manage Transfers', icon: 'sync', link: '/transfers', queryParams: { from: 'dashboard' } },
     { label: 'Work Queue', icon: 'work', action: 'workQueue' },
-    { label: 'Create Staff', icon: 'person_add', link: '/workforce', queryParams: { view: 'create_staff', step: 1 } },
-    { label: 'Alert Thresholds', icon: 'tune', link: '/alert-thresholds' },
-    { label: 'Fair Prices', icon: 'tag', link: '/pricing' },
-    { label: 'Manage Retail Prices', icon: 'cash', link: '/pricing' },
-    { label: 'Add Warehouse', icon: 'warehouse', link: '/warehouses/new' },
-    { label: 'Add Expense', icon: 'add', link: '/finance/expenses/new' },
-    { label: 'Receive Goods', icon: 'goods', link: '/goods-receipts' },
-    { label: 'Purchase Orders', icon: 'list', link: '/purchases' },
-    { label: 'Create Order', icon: 'orders', link: '/fulfilment' },
-    { label: 'Produce list', icon: 'list', link: '/listings' },
-    { label: 'Cash Top-Up', icon: 'cash', link: '/wallet/cash-topup' },
-    { label: 'View Orders', icon: 'orders', link: '/fulfilment', fullWidth: true },
+    { label: 'Create Staff', icon: 'person_add', link: '/workforce', queryParams: { view: 'create_staff', step: 1, from: 'dashboard' } },
+    { label: 'Alert Thresholds', icon: 'tune', link: '/alert-thresholds', queryParams: { from: 'dashboard' } },
+    { label: 'Fair Prices', icon: 'tag', link: '/pricing', queryParams: { tab: 'fair-prices', from: 'dashboard' } },
+    { label: 'Manage Retail Prices', icon: 'cash', link: '/pricing', queryParams: { tab: 'retail-prices', from: 'dashboard' } },
+    { label: 'Add Warehouse', icon: 'warehouse', link: '/warehouses/new', queryParams: { from: 'dashboard' } },
+    { label: 'Add Expense', icon: 'add', link: '/finance/expenses', queryParams: { add: '1', from: 'dashboard' } },
+    { label: 'Receive Goods', icon: 'goods', link: '/goods-receipts', queryParams: { action: 'receive', from: 'dashboard' } },
+    { label: 'Create Order', icon: 'orders', link: '/purchases', queryParams: { view: 'new_sale', from: 'dashboard' } },
+    { label: 'Produce list', icon: 'list', link: '/listings', queryParams: { view: 'product_listings', from: 'dashboard' } },
+    { label: 'Cash Top-Up', icon: 'cash', link: '/wallet/cash-topup', queryParams: { from: 'dashboard' } },
+    { label: 'View Orders', icon: 'orders', link: '/purchases', queryParams: { view: 'orders', tab: 'All', from: 'dashboard' }, fullWidth: true },
   ];
 }

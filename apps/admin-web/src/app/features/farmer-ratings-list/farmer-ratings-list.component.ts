@@ -28,23 +28,32 @@ import { FARMER_RATINGS_LIST_STRINGS as S } from './farmer-ratings-list.strings'
         font-family: var(--font);
         color: var(--tohfa-ink);
       }
-      .crumbs {
-        display: flex;
-        flex-wrap: wrap;
-        gap: var(--space-6);
-        font-size: var(--fs-dense);
-        color: var(--tohfa-slate);
+      .icon {
+        font-size: var(--icon-btn);
       }
-      .crumbs a {
-        color: inherit;
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        align-self: flex-start;
+        gap: var(--space-6);
+        min-height: 36px;
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
         text-decoration: none;
       }
-      .crumbs a:hover {
-        color: var(--tohfa-ink);
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
       }
-      .crumbs [aria-current='page'] {
-        color: var(--tohfa-ink);
-        font-weight: var(--fw-semi);
+      .back-link:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
       }
       .page-title {
         margin: 0;
@@ -74,11 +83,9 @@ import { FARMER_RATINGS_LIST_STRINGS as S } from './farmer-ratings-list.strings'
     `,
   ],
   template: `
-    <nav class="crumbs" [attr.aria-label]="S.BREADCRUMB_LABEL">
-      <a routerLink="/dashboard">{{ S.CRUMB_DASHBOARD }}</a><span aria-hidden="true">/</span>
-      <a routerLink="/farmers">{{ S.CRUMB_FARMERS }}</a><span aria-hidden="true">/</span>
-      <span aria-current="page">{{ S.CRUMB_CURRENT }}</span>
-    </nav>
+    <a class="back-link" routerLink="/farmers">
+      <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+    </a>
 
     <h1 class="page-title">{{ S.TITLE }}</h1>
 

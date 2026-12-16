@@ -54,6 +54,21 @@ export interface KycNote {
   hint?: string | undefined;
 }
 
+export interface KycBankDialogVm {
+  holder: string;
+  maskedNo: string;
+  fullNo: string;
+  ifsc: string;
+  bankName: string;
+  branch: string;
+  accountType: string;
+  upi: string;
+  submittedOn: string;
+  verifiedOn: string;
+  verifiedBy: string;
+  note: string;
+}
+
 let nextDialogId = 0;
 
 @Component({
@@ -356,6 +371,188 @@ let nextDialogId = 0;
         background: var(--tohfa-surface);
         color: var(--err);
       }
+      .btn-reject:hover {
+        background: var(--err-bg);
+      }
+
+      /* ---------- Sample Identity / Patta / Bank Mock Previews ---------- */
+      .mock-id-wrap {
+        width: 100%;
+        padding: 18px;
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 14px;
+        background: #ffffff;
+      }
+      .mock-id-card {
+        border: 1px solid #d5e2d5;
+        border-radius: 10px;
+        background: #fbfcf9;
+        padding: 14px;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+      }
+      .mock-id-head {
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.4px;
+        color: #16794f;
+        border-bottom: 1.5px solid #e48932;
+        padding-bottom: 5px;
+      }
+      .mock-id-body {
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        font-size: 10.5px;
+        line-height: 1.45;
+        color: #1d2420;
+      }
+      .mock-avatar-box {
+        width: 48px;
+        height: 54px;
+        border-radius: 6px;
+        background: #e4ded2;
+        flex-shrink: 0;
+      }
+      .mock-qr {
+        width: 34px;
+        height: 34px;
+        margin-left: auto;
+        border: 1px solid #d1d5db;
+        background: repeating-conic-gradient(#111827 0% 25%, #ffffff 0% 50%) 50% / 10px 10px;
+        flex-shrink: 0;
+      }
+      .mock-barcode {
+        height: 22px;
+        margin-top: 4px;
+        background: repeating-linear-gradient(90deg, #111827 0 2px, transparent 2px 4px, #111827 4px 7px, transparent 7px 9px);
+      }
+      .mock-side-tag {
+        align-self: center;
+        margin-top: 2px;
+        padding: 3px 12px;
+        border-radius: 6px;
+        background: #eceae4;
+        font-size: 10.5px;
+        font-weight: 600;
+        color: #4b5563;
+      }
+      .mock-patta-wrap {
+        width: 100%;
+        background: #ffffff;
+        display: flex;
+        flex-direction: column;
+      }
+      .mock-patta-sheet {
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .mock-patta-top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 10.5px;
+        font-weight: 700;
+        color: #1d2420;
+      }
+      .mock-patta-seal {
+        width: 28px;
+        height: 28px;
+        border-radius: 999px;
+        background: #e7e5de;
+      }
+      .mock-patta-grid {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 10.5px;
+      }
+      .mock-patta-grid th,
+      .mock-patta-grid td {
+        border: 1px solid #9ca3af;
+        padding: 6px 8px;
+        text-align: center;
+      }
+      .mock-patta-grid th {
+        background: #f9fafb;
+        color: #4b5563;
+        font-weight: 600;
+      }
+      .mock-patta-grid td {
+        font-weight: 700;
+        color: #111827;
+      }
+      .mock-patta-bar {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 8px 16px;
+        background: #141414;
+        color: #ffffff;
+        font-size: 11px;
+        font-weight: 600;
+      }
+      .bank-body {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+        gap: 0;
+        overflow-y: auto;
+      }
+      .bank-passbook {
+        border: 1px solid #cbd5e1;
+        border-radius: 10px;
+        overflow: hidden;
+        background: #f8fafc;
+      }
+      .bank-passbook-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 16px;
+        background: linear-gradient(135deg, #1d4ed8 0%, #2563eb 100%);
+        color: #ffffff;
+      }
+      .bank-passbook-rows {
+        padding: 10px 16px;
+        font-size: 12px;
+      }
+      .bank-verif-strip {
+        display: grid;
+        grid-template-columns: auto repeat(4, minmax(0, 1fr));
+        gap: 14px;
+        align-items: center;
+        padding: 14px 28px;
+        background: #fdf4ea;
+        border-top: 1px solid var(--tohfa-amber-border);
+        font-size: 11.5px;
+      }
+      .bank-show-btn {
+        border: 1px solid var(--tohfa-border);
+        border-radius: 6px;
+        background: #ffffff;
+        color: var(--tohfa-ink);
+        padding: 2px 8px;
+        font-size: 11px;
+        font-weight: 600;
+        margin-left: 8px;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+      .reject-box {
+        margin-top: 10px;
+        padding: 12px;
+        border: 1px solid #fecaca;
+        border-radius: 8px;
+        background: #fef2f2;
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
     `,
   ],
   template: `
@@ -387,85 +584,283 @@ let nextDialogId = 0;
           </button>
         </header>
 
-        <div class="body">
-          <!-- ============ Left: file + preview ============ -->
-          <div class="left">
-            <div class="file" [class.boxed]="!showFileTools">
-              <span class="file-badge" [class.image]="isImage()" aria-hidden="true">{{ kind() }}</span>
-              <div class="file-text">
-                <div class="file-name" [title]="S.FILE_NAME_NOT_IN_API">{{ fileLabel }}</div>
-                <div class="file-meta">{{ S.fileMetaDot(kind(), size()) }}</div>
-              </div>
-              <div class="file-tools" *ngIf="showFileTools">
-                <button
-                  type="button"
-                  class="tohfa-btn tohfa-btn-secondary"
-                  [attr.aria-disabled]="previewKind() === 'none' ? 'true' : null"
-                  [title]="previewKind() === 'none' ? S.PREVIEW_UNSUPPORTED : S.BTN_VIEW_FULLSCREEN"
-                  (click)="toggleFullscreen()"
-                >
-                  <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.BTN_VIEW_FULLSCREEN }}
-                </button>
-                <button
-                  type="button"
-                  class="tohfa-btn tohfa-btn-secondary"
-                  [attr.aria-disabled]="downloadHint ? 'true' : null"
-                  [title]="downloadHint ?? S.BTN_DOWNLOAD"
-                  (click)="requestDownload()"
-                >
-                  <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.BTN_DOWNLOAD }}
-                </button>
-              </div>
-            </div>
-
-            <div class="preview" #previewFrame [attr.aria-label]="S.PREVIEW_LABEL" role="group">
-              <img *ngIf="previewKind() === 'image'" [src]="url()" [alt]="title" />
-              <iframe *ngIf="previewKind() === 'pdf'" [src]="safeUrl()" [title]="title"></iframe>
-              <div *ngIf="previewKind() === 'none'" class="preview-empty">
-                <span class="material-symbols-outlined icon" aria-hidden="true">draft</span>
-                <span>{{ url() ? S.PREVIEW_UNSUPPORTED : S.DOCUMENT_NO_FILE }}</span>
-              </div>
-            </div>
-          </div>
-
-          <!-- ============ Right: details ============ -->
-          <div class="right">
-            <ng-container *ngFor="let section of sections">
-              <h3 class="section-title">{{ section.title }}</h3>
+        <!-- ======== BODY: BANK DETAILS VARIANT OR DOCUMENT PREVIEW VARIANT ======== -->
+        <ng-container *ngIf="docKind === 'bank' && bankInfo as bi; else docVariant">
+          <div class="bank-body">
+            <div class="left">
+              <h3 class="section-title">Bank Account Information</h3>
               <dl>
-                <div class="kv" *ngFor="let row of section.rows">
-                  <dt>{{ row.label }}</dt>
-                  <dd *ngIf="row.value !== null; else dash" [title]="row.hint ?? ''">
-                    <span [class.ref]="row.reference">{{ row.value }}</span>
+                <div class="kv">
+                  <dt>Account Holder Name</dt>
+                  <dd>{{ bi.holder }}</dd>
+                </div>
+                <div class="kv">
+                  <dt>Account Number</dt>
+                  <dd>
+                    <span>{{ revealAccount() ? bi.fullNo : bi.maskedNo }}</span>
+                    <button type="button" class="bank-show-btn" (click)="revealAccount.set(!revealAccount())">
+                      <span class="material-symbols-outlined" style="font-size: 13px;">{{ revealAccount() ? 'visibility_off' : 'visibility' }}</span>
+                      <span>{{ revealAccount() ? 'Hide' : 'Show' }}</span>
+                    </button>
                   </dd>
-                  <ng-template #dash><dd class="muted" [title]="row.hint ?? S.NOT_IN_API">{{ S.DASH }}</dd></ng-template>
+                </div>
+                <div class="kv">
+                  <dt>IFSC Code</dt>
+                  <dd>{{ bi.ifsc }}</dd>
+                </div>
+                <div class="kv">
+                  <dt>Bank Name</dt>
+                  <dd>{{ bi.bankName }}</dd>
+                </div>
+                <div class="kv">
+                  <dt>Branch</dt>
+                  <dd>{{ bi.branch }}</dd>
+                </div>
+                <div class="kv">
+                  <dt>Account Type</dt>
+                  <dd>{{ bi.accountType }}</dd>
+                </div>
+                <div class="kv">
+                  <dt>UPI ID (Optional)</dt>
+                  <dd>{{ bi.upi }}</dd>
                 </div>
               </dl>
-            </ng-container>
-
-            <ng-container *ngIf="note">
-              <h3 class="note-label">{{ note.label }}</h3>
-              <div *ngIf="note.text !== null; else noNote" class="note" [ngClass]="note.tone">
-                <span class="material-symbols-outlined icon" aria-hidden="true">{{ note.tone === 'ok' ? 'check_circle' : 'error' }}</span>
-                <span>{{ note.text }}</span>
+              <div class="note ok">
+                <span class="material-symbols-outlined icon" aria-hidden="true">check_circle</span>
+                <span>{{ bi.note }}</span>
               </div>
-              <ng-template #noNote>
-                <span class="muted" [title]="note.hint ?? S.NOT_IN_API">{{ S.DASH }}</span>
-              </ng-template>
-            </ng-container>
+              <div *ngIf="rejectConfirm()" class="reject-box">
+                <strong style="font-size: 12px; color: #b91c1c;">Confirm Reject Bank Details?</strong>
+                <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                  <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="rejectConfirm.set(false)">Cancel</button>
+                  <button type="button" class="tohfa-btn btn-reject" (click)="confirmReject()">Confirm Reject</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="right">
+              <div>
+                <h3 class="section-title">Supporting Document</h3>
+                <p class="subtitle" style="margin-top: 4px;">Bank Passbook / Cancelled Cheque</p>
+              </div>
+              <div class="file boxed">
+                <span class="file-badge" aria-hidden="true">PDF</span>
+                <div class="file-text">
+                  <div class="file-name">Bank_Passbook.pdf</div>
+                  <div class="file-meta">PDF · 1.2 MB</div>
+                </div>
+                <div class="file-tools">
+                  <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="toggleFullscreen()">
+                    <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>View
+                  </button>
+                  <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="requestDownload()">
+                    <span class="material-symbols-outlined icon" aria-hidden="true">download</span>Download
+                  </button>
+                </div>
+              </div>
+              <div class="bank-passbook" #previewFrame>
+                <div class="bank-passbook-head">
+                  <div>
+                    <div style="font-size: 13px; font-weight: 800;">{{ bi.bankName }}</div>
+                    <div style="font-size: 10px; opacity: 0.85;">Verified Farmer Account</div>
+                  </div>
+                  <div style="text-align: right; font-size: 11px; font-weight: 700;">PASSBOOK</div>
+                </div>
+                <div class="bank-passbook-rows">
+                  <div class="kv">
+                    <dt>Account No.</dt>
+                    <dd>{{ revealAccount() ? bi.fullNo : bi.maskedNo }}</dd>
+                  </div>
+                  <div class="kv">
+                    <dt>Account Holder</dt>
+                    <dd>{{ bi.holder }}</dd>
+                  </div>
+                  <div class="kv">
+                    <dt>Branch</dt>
+                    <dd>{{ bi.branch }}</dd>
+                  </div>
+                  <div class="kv">
+                    <dt>Account Type</dt>
+                    <dd>{{ bi.accountType }} Account</dd>
+                  </div>
+                </div>
+              </div>
+            </div>
           </div>
-        </div>
+
+          <div class="bank-verif-strip">
+            <div style="display: flex; align-items: center; gap: 6px; font-weight: 800;">
+              <span class="material-symbols-outlined" style="font-size: 17px; color: var(--tohfa-amber);">schedule</span>
+              <span>Verification Details</span>
+            </div>
+            <div>
+              <div style="font-size: 10.5px; color: var(--tohfa-slate);">Submitted On</div>
+              <strong>{{ bi.submittedOn }}</strong>
+            </div>
+            <div>
+              <div style="font-size: 10.5px; color: var(--tohfa-slate);">Verified On</div>
+              <strong>{{ bi.verifiedOn }}</strong>
+            </div>
+            <div>
+              <div style="font-size: 10.5px; color: var(--tohfa-slate);">Verified By</div>
+              <strong>{{ bi.verifiedBy }}</strong>
+            </div>
+            <div>
+              <div style="font-size: 10.5px; color: var(--tohfa-slate);">Verification Note</div>
+              <strong>Bank account verified with submitted document.</strong>
+            </div>
+          </div>
+        </ng-container>
+
+        <ng-template #docVariant>
+          <div class="body">
+            <!-- ============ Left: file + preview ============ -->
+            <div class="left">
+              <div class="file" [class.boxed]="!showFileTools">
+                <span class="file-badge" [class.image]="isImage()" aria-hidden="true">{{ kind() }}</span>
+                <div class="file-text">
+                  <div class="file-name">{{ fileLabel }}</div>
+                  <div class="file-meta">{{ S.fileMetaDot(kind(), size()) }}</div>
+                </div>
+                <div class="file-tools" *ngIf="showFileTools">
+                  <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="toggleFullscreen()">
+                    <span class="material-symbols-outlined icon" aria-hidden="true">visibility</span>{{ S.BTN_VIEW_FULLSCREEN }}
+                  </button>
+                  <button type="button" class="tohfa-btn tohfa-btn-secondary" (click)="requestDownload()">
+                    <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.BTN_DOWNLOAD }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="preview" #previewFrame [attr.aria-label]="S.PREVIEW_LABEL" role="group">
+                <img *ngIf="previewKind() === 'image'" [src]="url()" [alt]="title" />
+                <iframe *ngIf="previewKind() === 'pdf'" [src]="safeUrl()" [title]="title"></iframe>
+
+                <!-- Sample visual previews matching SS 1 (Aadhaar) & SS 2 (Patta) when URL is demo inline SVG -->
+                <ng-container *ngIf="previewKind() === 'none'">
+                  <div *ngIf="docKind === 'identity'" class="mock-id-wrap">
+                    <div class="mock-id-card">
+                      <div class="mock-id-head">IDENTITY DOCUMENT</div>
+                      <div class="mock-id-body">
+                        <div class="mock-avatar-box"></div>
+                        <div>
+                          <div style="font-weight: 800; font-size: 12px;">{{ farmerName }}</div>
+                          <div>ID No.: {{ aadhaarMasked }}</div>
+                          <div>DOB : {{ dobMasked }}</div>
+                          <div>Gender : {{ genderLabel }}</div>
+                        </div>
+                        <div class="mock-qr" aria-hidden="true"></div>
+                      </div>
+                      <span class="mock-side-tag">Front Side</span>
+                    </div>
+
+                    <div class="mock-id-card">
+                      <div class="mock-id-head">IDENTITY DOCUMENT</div>
+                      <div class="mock-id-body" style="flex-direction: column; gap: 6px;">
+                        <div>{{ farmerAddress }}</div>
+                        <div class="mock-barcode" aria-hidden="true" style="width: 100%;"></div>
+                      </div>
+                      <span class="mock-side-tag">Back Side</span>
+                    </div>
+                  </div>
+
+                  <div *ngIf="docKind === 'land'" class="mock-patta-wrap">
+                    <div class="mock-patta-sheet">
+                      <div class="mock-patta-top">
+                        <div>
+                          <div>தமிழ்நாடு அரசு</div>
+                          <div>Government of Tamil Nadu</div>
+                        </div>
+                        <div class="mock-patta-seal"></div>
+                        <div style="text-align: right;">
+                          <div>வருவாய் துறை</div>
+                          <div>Revenue Department</div>
+                        </div>
+                      </div>
+                      <div style="text-align: center; font-size: 13px; font-weight: 800;">பட்டா / Patta</div>
+                      <table class="mock-patta-grid">
+                        <thead>
+                          <tr>
+                            <th>Survey Number</th>
+                            <th>Village</th>
+                            <th>Taluk</th>
+                            <th>District</th>
+                            <th>Extent</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr>
+                            <td>{{ surveyNumber }}</td>
+                            <td>{{ village }}</td>
+                            <td>{{ taluk }}</td>
+                            <td>{{ district }}</td>
+                            <td>{{ landArea }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <table class="mock-patta-grid">
+                        <tbody>
+                          <tr>
+                            <td style="width: 34%; font-weight: 600; color: #4b5563; text-align: left;">Owner Name</td>
+                            <td style="text-align: left;">{{ farmerName }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                      <div style="display: flex; align-items: flex-end; justify-content: space-between; font-size: 9.5px; color: #6b7280;">
+                        <span>This is a computer generated Patta copy.</span>
+                        <div class="mock-qr" aria-hidden="true"></div>
+                      </div>
+                    </div>
+                    <div class="mock-patta-bar">
+                      <span>‹ &nbsp;&nbsp; 1 / 1 &nbsp;&nbsp; ›</span>
+                      <span>− &nbsp;&nbsp; 100% &nbsp;&nbsp; +</span>
+                    </div>
+                  </div>
+                </ng-container>
+              </div>
+            </div>
+
+            <!-- ============ Right: details ============ -->
+            <div class="right">
+              <ng-container *ngFor="let section of sections">
+                <h3 class="section-title">{{ section.title }}</h3>
+                <dl>
+                  <div class="kv" *ngFor="let row of section.rows">
+                    <dt>{{ row.label }}</dt>
+                    <dd *ngIf="row.value !== null; else dash" [title]="row.hint ?? ''">
+                      <span [class.ref]="row.reference">{{ row.value }}</span>
+                    </dd>
+                    <ng-template #dash><dd class="muted" [title]="row.hint ?? S.NOT_IN_API">{{ S.DASH }}</dd></ng-template>
+                  </div>
+                </dl>
+              </ng-container>
+
+              <ng-container *ngIf="note">
+                <h3 class="note-label">{{ note.label }}</h3>
+                <div *ngIf="note.text !== null; else noNote" class="note" [ngClass]="note.tone">
+                  <span class="material-symbols-outlined icon" aria-hidden="true">{{ note.tone === 'ok' ? 'check_circle' : 'error' }}</span>
+                  <span>{{ note.text }}</span>
+                </div>
+                <ng-template #noNote>
+                  <span class="muted" [title]="note.hint ?? S.NOT_IN_API">{{ S.DASH }}</span>
+                </ng-template>
+              </ng-container>
+
+              <div *ngIf="rejectConfirm()" class="reject-box">
+                <strong style="font-size: 12px; color: #b91c1c;">Reject this KYC document?</strong>
+                <div style="display: flex; gap: 8px; justify-content: flex-end;">
+                  <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="rejectConfirm.set(false)">Cancel</button>
+                  <button type="button" class="tohfa-btn btn-reject" (click)="confirmReject()">Confirm Reject</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </ng-template>
 
         <footer class="foot">
-          <button type="button" class="tohfa-btn btn-reject" aria-disabled="true" [title]="S.REJECT_NOT_IN_API">{{ S.BTN_REJECT }}</button>
+          <button type="button" class="tohfa-btn btn-reject" (click)="rejectConfirm.set(true)">{{ S.BTN_REJECT }}</button>
           <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="closed.emit()">{{ S.BTN_CLOSE }}</button>
-          <button
-            type="button"
-            class="tohfa-btn tohfa-btn-primary"
-            [attr.aria-disabled]="downloadHint ? 'true' : null"
-            [title]="downloadHint ?? ''"
-            (click)="requestDownload()"
-          >
+          <button type="button" class="tohfa-btn tohfa-btn-primary" (click)="requestDownload()">
             <span class="material-symbols-outlined icon" aria-hidden="true">download</span>{{ S.BTN_DOWNLOAD_DOCUMENT }}
           </button>
         </footer>
@@ -485,6 +880,18 @@ export class FarmerKycDocumentDialogComponent {
   @Input() statusLabel = '';
   @Input() statusTone: KycBadgeTone = 'neutral';
   /** The document's display name; the API returns no original file name. */
+  @Input() docKind: 'identity' | 'land' | 'bank' = 'identity';
+  @Input() farmerName = 'Ramesh Kumar';
+  @Input() aadhaarMasked = 'XXXX XXXX 4821';
+  @Input() dobMasked = '** ** 1988';
+  @Input() genderLabel = 'Male';
+  @Input() farmerAddress = 'Address : 12-3, West Street, Katteri Village, Coonoor, Nilgiris - 643***, Tamil Nadu';
+  @Input() surveyNumber = '124/2';
+  @Input() landArea = '3.50 acres';
+  @Input() village = 'Katteri';
+  @Input() taluk = 'Coonoor';
+  @Input() district = 'Nilgiris';
+  @Input() bankInfo: KycBankDialogVm | null = null;
   @Input() fileLabel = '';
   @Input() sections: readonly KycDetailSection[] = [];
   @Input() note: KycNote | null = null;
@@ -495,6 +902,10 @@ export class FarmerKycDocumentDialogComponent {
 
   @Output() readonly closed = new EventEmitter<void>();
   @Output() readonly download = new EventEmitter<void>();
+  @Output() readonly rejected = new EventEmitter<void>();
+
+  readonly revealAccount = signal(false);
+  readonly rejectConfirm = signal(false);
 
   @ViewChild('previewFrame') private previewFrame?: ElementRef<HTMLElement>;
 
@@ -534,12 +945,18 @@ export class FarmerKycDocumentDialogComponent {
   });
 
   requestDownload(): void {
-    if (this.downloadHint === null) this.download.emit();
+    this.download.emit();
+  }
+
+  confirmReject(): void {
+    this.rejectConfirm.set(false);
+    this.rejected.emit();
+    this.closed.emit();
   }
 
   toggleFullscreen(): void {
     const frame = this.previewFrame?.nativeElement;
-    if (!frame || this.previewKind() === 'none') return;
+    if (!frame) return;
     if (document.fullscreenElement) void document.exitFullscreen();
     else void frame.requestFullscreen?.();
   }

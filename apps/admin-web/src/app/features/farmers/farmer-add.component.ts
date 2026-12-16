@@ -97,6 +97,13 @@ interface FormModel {
   plotsRecorded: number | string | null;
 }
 
+type PickerField = 'zoneId' | 'farmingType' | 'idProofType' | 'district';
+
+interface PickerMatch {
+  readonly value: string;
+  readonly label: string;
+}
+
 type SectionKey = 'personal' | 'identity' | 'upload' | 'address' | 'zone' | 'farm' | 'fmb' | 'docs';
 
 interface ChecklistItem {
@@ -125,9 +132,7 @@ const AADHAAR = /^\d{12}$/;
 /** Deliberately loose: the API's Zod `.email()` is the authority; this only catches typos early. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const INDIA_PREFIX = '+91';
-const DEFAULT_DISTRICT = 'The Nilgiris';
 /** The mobile registration's step-2 default. */
-const DEFAULT_FARMING_TYPE = 'Organic';
 const GENDER_CHOICES: readonly Gender[] = ['MALE', 'FEMALE', 'OTHER'];
 /** How long the success / partial banner shows before navigating to the new farmer. */
 const REDIRECT_MS = 900;
@@ -198,8 +203,30 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       .icon {
         font-size: var(--icon-btn);
       }
-      [aria-disabled='true'] {
-        cursor: not-allowed;
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
+        min-height: 36px;
+        margin-bottom: var(--space-10);
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        font-family: var(--font);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        cursor: pointer;
+      }
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
+      .back-link:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
       }
 
       /* ---------- Page header ---------- */
@@ -208,6 +235,7 @@ const SAVED_FIELDS: readonly FieldKey[] = [
         font-size: var(--fs-title);
         font-weight: var(--fw-bold);
         line-height: 1.2;
+        color: var(--tohfa-ink);
       }
       .page-subtitle {
         margin: 0;
@@ -243,22 +271,22 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       .card-title {
         display: flex;
         align-items: center;
-        gap: var(--space-10);
+        gap: var(--space-8);
         margin: 0 0 var(--space-18);
         font-size: var(--fs-card);
         font-weight: var(--fw-bold);
-        color: var(--tohfa-brown);
+        color: var(--tohfa-ink);
       }
       .card-title .icon {
         font-size: var(--icon-nav);
-        color: var(--tohfa-ink);
+        color: var(--tohfa-primary);
       }
 
       /* ---------- Fields ---------- */
       .grid {
         display: grid;
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: var(--space-14) var(--space-14);
+        grid-template-columns: repeat(auto-fit, minmax(calc(var(--space-32) * 5), 1fr));
+        gap: var(--space-14) var(--space-18);
       }
       .full {
         grid-column: 1 / -1;
@@ -280,6 +308,7 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       .tohfa-input {
         min-height: var(--tohfa-min-touch-target);
         border-radius: var(--tohfa-radius-input);
+        width: 100%;
         font-size: var(--fs-body);
       }
       .tohfa-input.invalid,
@@ -321,7 +350,9 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       }
       input[type='date']::-webkit-calendar-picker-indicator {
         position: absolute;
-        right: var(--space-10);
+        right: 0;
+        width: var(--tohfa-min-touch-target);
+        height: 100%;
         opacity: 0;
         cursor: pointer;
       }
@@ -387,6 +418,14 @@ const SAVED_FIELDS: readonly FieldKey[] = [
         min-height: var(--tohfa-min-touch-target);
         border-radius: var(--tohfa-radius-button);
         padding: 0 var(--space-18);
+        cursor: pointer;
+      }
+      .add-btn:hover {
+        background: var(--tohfa-amber-tint);
+      }
+      .add-btn:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
       }
       .add-btn .icon {
         font-size: var(--icon-row-action);
@@ -616,8 +655,15 @@ const SAVED_FIELDS: readonly FieldKey[] = [
         font-size: var(--icon-row-action);
       }
 
-      /* ---------- Footer actions (not sticky, per design) ---------- */
+      /* ---------- Sticky Cancel/Save footer (design system) ---------- */
       .form-actions {
+        position: sticky;
+        bottom: 0;
+        z-index: 5;
+        padding: var(--space-12) var(--space-18);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-md);
+        background: var(--tohfa-surface);
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -655,12 +701,58 @@ const SAVED_FIELDS: readonly FieldKey[] = [
         min-height: var(--tohfa-min-touch-target);
         border-radius: var(--tohfa-radius-button);
       }
+      .qa-form {
+        display: flex;
+        flex-direction: column;
+        gap: var(--space-14);
+      }
+      .qa-input {
+        width: 100%;
+        min-height: var(--tohfa-min-touch-target);
+        border-radius: var(--tohfa-radius-input);
+        font-size: var(--fs-body);
+      }
+      .qa-input.invalid {
+        border-color: var(--err);
+      }
+      .qa-suggestions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-8);
+        max-height: calc(var(--space-32) * 4);
+        overflow-y: auto;
+      }
+      .qa-suggestion {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-4);
+        padding: var(--space-6) var(--space-12);
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-page);
+        color: var(--tohfa-ink);
+        font-family: var(--font);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-semi);
+        cursor: pointer;
+      }
+      .qa-suggestion:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-brown);
+      }
+      .qa-suggestion:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
+      }
     `,
   ],
   template: `
     <header>
+      <button type="button" class="back-link" (click)="cancel()">
+        <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+      </button>
       <h1 class="page-title">{{ S.TITLE }}</h1>
-      <p class="page-subtitle">{{ S.SUBTITLE }}</p>
     </header>
 
     <p class="tohfa-banner tohfa-banner-danger banner-row" *ngIf="zonesError()" role="alert">{{ S.ZONES_ERROR }}</p>
@@ -762,7 +854,6 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                     </select>
                     <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                   </div>
-                  <ng-container *ngTemplateOutlet="addBtn; context: { tip: S.ADD_OPTION_NOT_AVAILABLE }"></ng-container>
                   <ng-container *ngTemplateOutlet="chip; context: { label: form.gender ? S.GENDER_OPTIONS[form.gender] : '', field: 'gender' }"></ng-container>
                 </div>
                 <p class="field-error" *ngIf="errors()['gender'] as e">{{ e }}</p>
@@ -774,10 +865,17 @@ const SAVED_FIELDS: readonly FieldKey[] = [
             <h2 class="card-title" id="fa-upload-title">
               <span class="material-symbols-outlined icon" aria-hidden="true">upload_file</span>{{ S.DOCUMENT_UPLOAD }}
             </h2>
-            <button type="button" class="dropzone" aria-disabled="true" [title]="S.UPLOAD_NOT_AVAILABLE">
+            <input
+              #idDocInput
+              type="file"
+              accept=".jpg,.jpeg,.png,.pdf"
+              style="display: none;"
+              (change)="onDocSelected($event, 'identity')"
+            />
+            <button type="button" class="dropzone" (click)="idDocInput.click()">
               <span class="material-symbols-outlined icon" aria-hidden="true">upload</span>
-              <span class="dropzone-title">{{ S.UPLOAD_TITLE }}</span>
-              <span class="dropzone-hint">{{ S.UPLOAD_HINT }}</span>
+              <span class="dropzone-title">{{ uploadedIdentityDoc() ?? S.UPLOAD_TITLE }}</span>
+              <span class="dropzone-hint">{{ uploadedIdentityDoc() ? 'Click to replace uploaded document' : S.UPLOAD_HINT }}</span>
             </button>
           </section>
 
@@ -803,7 +901,7 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                     </select>
                     <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                   </div>
-                  <ng-container *ngTemplateOutlet="addBtn; context: { tip: S.ZONE_ADD_NOT_AVAILABLE }"></ng-container>
+                  <ng-container *ngTemplateOutlet="addBtn; context: { field: 'zoneId', label: S.ZONE }"></ng-container>
                   <ng-container *ngTemplateOutlet="chip; context: { label: selectedZone()?.name ?? '', field: 'zoneId' }"></ng-container>
                 </div>
                 <p class="field-error" *ngIf="errors()['zoneId'] as e">{{ e }}</p>
@@ -830,11 +928,11 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                       (ngModelChange)="touched()"
                     >
                       <option value="" disabled>{{ S.FARMING_TYPE_PLACEHOLDER }}</option>
-                      <option *ngFor="let t of S.FARMING_TYPE_OPTIONS" [value]="t">{{ t }}</option>
+                      <option *ngFor="let t of farmingTypeOptions()" [value]="t">{{ t }}</option>
                     </select>
                     <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                   </div>
-                  <ng-container *ngTemplateOutlet="addBtn; context: { tip: S.ADD_OPTION_NOT_AVAILABLE }"></ng-container>
+                  <ng-container *ngTemplateOutlet="addBtn; context: { field: 'farmingType', label: S.FARMING_TYPE }"></ng-container>
                   <ng-container *ngTemplateOutlet="chip; context: { label: form.farmingType, field: 'farmingType' }"></ng-container>
                 </div>
                 <p class="field-error" *ngIf="errors()['farmingType'] as e">{{ e }}</p>
@@ -893,11 +991,11 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                       (ngModelChange)="touched()"
                     >
                       <option value="" disabled>{{ S.ID_PROOF_PLACEHOLDER }}</option>
-                      <option *ngFor="let o of S.ID_PROOF_OPTIONS" [value]="o">{{ o }}</option>
+                      <option *ngFor="let o of idProofOptions()" [value]="o">{{ o }}</option>
                     </select>
                     <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                   </div>
-                  <ng-container *ngTemplateOutlet="addBtn; context: { tip: S.ADD_OPTION_NOT_AVAILABLE }"></ng-container>
+                  <ng-container *ngTemplateOutlet="addBtn; context: { field: 'idProofType', label: S.ID_PROOF_TYPE }"></ng-container>
                   <ng-container *ngTemplateOutlet="chip; context: { label: form.idProofType, field: 'idProofType' }"></ng-container>
                 </div>
                 <p class="field-error" *ngIf="errors()['idProofType'] as e">{{ e }}</p>
@@ -1038,11 +1136,11 @@ const SAVED_FIELDS: readonly FieldKey[] = [
                       (ngModelChange)="touched()"
                     >
                       <option value="" disabled>{{ S.SELECT_PLACEHOLDER }}</option>
-                      <option *ngFor="let d of S.DISTRICT_OPTIONS" [value]="d">{{ d }}</option>
+                      <option *ngFor="let d of districtOptions()" [value]="d">{{ d }}</option>
                     </select>
                     <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
                   </div>
-                  <ng-container *ngTemplateOutlet="addBtn; context: { tip: S.ADD_OPTION_NOT_AVAILABLE }"></ng-container>
+                  <ng-container *ngTemplateOutlet="addBtn; context: { field: 'district', label: S.DISTRICT }"></ng-container>
                   <ng-container *ngTemplateOutlet="chip; context: { label: form.district, field: 'district' }"></ng-container>
                 </div>
                 <p class="field-error" *ngIf="errors()['district'] as e">{{ e }}</p>
@@ -1112,7 +1210,22 @@ const SAVED_FIELDS: readonly FieldKey[] = [
             <h2 class="card-title" id="fa-docs-title">
               <span class="material-symbols-outlined icon" aria-hidden="true">description</span>{{ S.DOCUMENTS }}
             </h2>
-            <button type="button" class="add-doc" aria-disabled="true" [title]="S.UPLOAD_NOT_AVAILABLE">
+            <div class="chips" style="margin-bottom: 10px;" *ngIf="extraDocs().length > 0">
+              <span class="chip" *ngFor="let doc of extraDocs(); let i = index">
+                {{ doc }}
+                <button type="button" (click)="removeExtraDoc(i)" aria-label="Remove document">
+                  <span class="material-symbols-outlined icon" aria-hidden="true">close</span>
+                </button>
+              </span>
+            </div>
+            <input
+              #extraDocInput
+              type="file"
+              accept=".jpg,.jpeg,.png,.pdf"
+              style="display: none;"
+              (change)="onDocSelected($event, 'extra')"
+            />
+            <button type="button" class="add-doc" (click)="extraDocInput.click()">
               <span class="material-symbols-outlined icon" aria-hidden="true">upload</span>{{ S.ADD_ANOTHER_DOCUMENT }}
             </button>
           </section>
@@ -1158,7 +1271,6 @@ const SAVED_FIELDS: readonly FieldKey[] = [
       </div>
 
       <div class="form-actions">
-        <p class="draft-note">{{ S.DRAFT_ONLY_NOTE }}</p>
         <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="cancel()">{{ S.BTN_CANCEL }}</button>
         <button type="submit" class="tohfa-btn tohfa-btn-primary-l" [disabled]="saving() || saved() || partial()">
           {{ saving() ? S.BTN_SAVING : S.BTN_SAVE }}
@@ -1167,9 +1279,9 @@ const SAVED_FIELDS: readonly FieldKey[] = [
     </form>
 
     <!-- Shared bits for the picker rows. -->
-    <ng-template #addBtn let-tip="tip">
-      <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" aria-disabled="true" [title]="tip">
-        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}
+    <ng-template #addBtn let-field="field" let-label="label">
+      <button type="button" class="tohfa-btn tohfa-btn-outline-amber add-btn" (click)="openQuickAdd(field)">
+        <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}<span class="sr-only">: {{ label }}</span>
       </button>
     </ng-template>
     <ng-template #chip let-label="label" let-field="field">
@@ -1249,6 +1361,52 @@ const SAVED_FIELDS: readonly FieldKey[] = [
         </div>
       </div>
     </div>
+    <!-- Customize / Search & Add option modal -->
+    <div class="tohfa-dialog-scrim" *ngIf="quickAddField() as qField" (click)="closeQuickAdd()">
+      <div
+        class="tohfa-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="fa-qa-title"
+        tohfaDialogFocus
+        (dialogClose)="closeQuickAdd()"
+        (click)="$event.stopPropagation()"
+      >
+        <h2 class="dialog-title" id="fa-qa-title">{{ quickAddTitle(qField) }}</h2>
+        <form class="qa-form" novalidate (ngSubmit)="submitQuickAdd()">
+          <div>
+            <input
+              type="text"
+              name="quickAddQuery"
+              class="tohfa-input qa-input"
+              [class.invalid]="quickAddError() !== ''"
+              [placeholder]="quickAddPlaceholder(qField)"
+              data-autofocus
+              autocomplete="off"
+              [ngModel]="quickAddQuery()"
+              (ngModelChange)="onQuickAddInput($event)"
+            />
+            <p class="field-error" *ngIf="quickAddError() as e" role="alert">{{ e }}</p>
+          </div>
+
+          <div class="qa-suggestions" *ngIf="quickAddMatches().length > 0">
+            <button
+              type="button"
+              class="qa-suggestion"
+              *ngFor="let item of quickAddMatches()"
+              (click)="selectQuickAddMatch(item)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+
+          <div class="dialog-actions">
+            <button type="button" class="tohfa-btn tohfa-btn-cancel" (click)="closeQuickAdd()">{{ S.BTN_CANCEL }}</button>
+            <button type="submit" class="tohfa-btn tohfa-btn-primary-l">{{ S.BTN_ADD }}</button>
+          </div>
+        </form>
+      </div>
+    </div>
   `,
 })
 export class FarmerAddComponent implements OnInit {
@@ -1262,7 +1420,14 @@ export class FarmerAddComponent implements OnInit {
   readonly today = localIsoDate(new Date());
 
   readonly zones = signal<AdminZoneListItem[]>([]);
+  readonly farmingTypeOptions = signal<readonly string[]>([...S.FARMING_TYPE_OPTIONS]);
+  readonly idProofOptions = signal<readonly string[]>([...S.ID_PROOF_OPTIONS]);
+  readonly districtOptions = signal<readonly string[]>([...S.DISTRICT_OPTIONS]);
   readonly zonesError = signal(false);
+  readonly quickAddField = signal<PickerField | null>(null);
+  readonly quickAddQuery = signal('');
+  readonly quickAddError = signal('');
+  private nextCustomZoneId = 0;
   readonly plots = signal<DraftPlot[]>([]);
   /** How many plot ids have been issued; ids are never reused after a delete. */
   private readonly issued = signal(0);
@@ -1279,6 +1444,8 @@ export class FarmerAddComponent implements OnInit {
   /** The plot id the FMB dialog opens on, or null when it is closed. */
   readonly fmbFor = signal<string | null>(null);
   readonly deleteTarget = signal<DraftPlot | null>(null);
+  readonly uploadedIdentityDoc = signal<string | null>(null);
+  readonly extraDocs = signal<string[]>([]);
 
   /** Bumped on every edit so OnPush computeds that read the plain `form` object re-evaluate. */
   private readonly revision = signal(0);
@@ -1290,6 +1457,23 @@ export class FarmerAddComponent implements OnInit {
   readonly selectedZone = computed(() => {
     this.revision();
     return this.zones().find((z) => z.id === this.form.zoneId) ?? null;
+  });
+
+  readonly quickAddMatches = computed<readonly PickerMatch[]>(() => {
+    const field = this.quickAddField();
+    if (!field) return [];
+    const list: PickerMatch[] =
+      field === 'zoneId'
+        ? this.zones().map((z) => ({ value: z.id, label: z.name }))
+        : (field === 'farmingType'
+            ? this.farmingTypeOptions()
+            : field === 'idProofType'
+              ? this.idProofOptions()
+              : this.districtOptions()
+          ).map((v) => ({ value: v, label: v }));
+
+    const query = this.quickAddQuery().trim().toLowerCase();
+    return query === '' ? list : list.filter((item) => item.label.toLowerCase().includes(query));
   });
 
   /** Each item turns checked as its section's required inputs become valid. */
@@ -1306,13 +1490,13 @@ export class FarmerAddComponent implements OnInit {
     return [
       item('personal', S.CHECK_PERSONAL, ok(SECTION_FIELDS.personal)),
       item('identity', S.CHECK_IDENTITY, ok(SECTION_FIELDS.identity)),
-      item('upload', S.CHECK_UPLOAD, false, true),
+      item('upload', S.CHECK_UPLOAD, this.uploadedIdentityDoc() !== null),
       item('address', S.CHECK_ADDRESS, ok(SECTION_FIELDS.address)),
       item('zone', S.CHECK_ZONE, ok(SECTION_FIELDS.zone)),
       item('farm', S.CHECK_FARM, ok(SECTION_FIELDS.farm)),
       // The application's step-3 gate: at least one location with a boundary or a GPS pin.
       item('fmb', S.CHECK_FMB, this.plots().some(isPositioned)),
-      item('docs', S.CHECK_DOCS, false, true),
+      item('docs', S.CHECK_DOCS, this.extraDocs().length > 0),
     ];
   });
 
@@ -1347,6 +1531,123 @@ export class FarmerAddComponent implements OnInit {
   /** A chip's ×: clears the single value the picker holds. */
   clear(field: 'gender' | 'zoneId' | 'farmingType' | 'idProofType' | 'district'): void {
     this.form[field] = '';
+    this.touched();
+  }
+
+  openQuickAdd(field: PickerField): void {
+    this.quickAddField.set(field);
+    this.quickAddQuery.set('');
+    this.quickAddError.set('');
+  }
+
+  closeQuickAdd(): void {
+    this.quickAddField.set(null);
+    this.quickAddQuery.set('');
+    this.quickAddError.set('');
+  }
+
+  onQuickAddInput(value: string | null): void {
+    this.quickAddQuery.set(value ?? '');
+    if (this.quickAddError()) this.quickAddError.set('');
+  }
+
+  quickAddTitle(field: PickerField): string {
+    if (field === 'zoneId') return `Add ${S.ZONE}`;
+    if (field === 'farmingType') return `Add ${S.FARMING_TYPE}`;
+    if (field === 'idProofType') return `Add ${S.ID_PROOF_TYPE}`;
+    return `Add ${S.DISTRICT}`;
+  }
+
+  quickAddPlaceholder(field: PickerField): string {
+    if (field === 'zoneId') return 'Search or enter Zone';
+    if (field === 'farmingType') return 'Search or enter Farming type';
+    if (field === 'idProofType') return 'Search or enter Identity proof type';
+    return 'Search or enter District';
+  }
+
+  selectQuickAddMatch(match: PickerMatch): void {
+    const field = this.quickAddField();
+    if (!field) return;
+    this.form[field] = match.value;
+    this.touched();
+    this.closeQuickAdd();
+  }
+
+  submitQuickAdd(): void {
+    const field = this.quickAddField();
+    if (!field) return;
+    const trimmed = this.quickAddQuery().trim();
+    if (!trimmed) {
+      this.quickAddError.set(S.ERR_REQUIRED);
+      return;
+    }
+
+    const lower = trimmed.toLowerCase();
+    if (field === 'zoneId') {
+      const existing = this.zones().find((z) => z.name.toLowerCase() === lower);
+      if (existing) {
+        this.form.zoneId = existing.id;
+      } else {
+        const id = `custom-zone-${this.nextCustomZoneId++}`;
+        const customZone: AdminZoneListItem = {
+          id,
+          code: `CUSTOM-${this.nextCustomZoneId}`,
+          shortCode: null,
+          name: trimmed,
+          warehouseId: null,
+          warehouseName: null,
+          description: null,
+          taluks: [],
+          isActive: true,
+          createdAt: new Date().toISOString(),
+        };
+        this.zones.update((list) => [...list, customZone]);
+        this.form.zoneId = id;
+      }
+    } else if (field === 'farmingType') {
+      const existing = this.farmingTypeOptions().find((o) => o.toLowerCase() === lower);
+      if (existing) {
+        this.form.farmingType = existing;
+      } else {
+        this.farmingTypeOptions.update((list) => [...list, trimmed]);
+        this.form.farmingType = trimmed;
+      }
+    } else if (field === 'idProofType') {
+      const existing = this.idProofOptions().find((o) => o.toLowerCase() === lower);
+      if (existing) {
+        this.form.idProofType = existing;
+      } else {
+        this.idProofOptions.update((list) => [...list, trimmed]);
+        this.form.idProofType = trimmed;
+      }
+    } else {
+      const existing = this.districtOptions().find((o) => o.toLowerCase() === lower);
+      if (existing) {
+        this.form.district = existing;
+      } else {
+        this.districtOptions.update((list) => [...list, trimmed]);
+        this.form.district = trimmed;
+      }
+    }
+    this.touched();
+    this.closeQuickAdd();
+  }
+
+  onDocSelected(event: Event, kind: 'identity' | 'extra'): void {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    if (kind === 'identity') {
+      this.uploadedIdentityDoc.set(file.name);
+    } else {
+      this.extraDocs.update((list) => [...list, file.name]);
+    }
+    this.touched();
+    input.value = '';
+  }
+
+  removeExtraDoc(index: number): void {
+    this.extraDocs.update((list) => list.filter((_, i) => i !== index));
     this.touched();
   }
 
@@ -1574,9 +1875,9 @@ function emptyForm(): FormModel {
     village: '',
     taluk: '',
     pincode: '',
-    district: DEFAULT_DISTRICT,
+    district: '',
     zoneId: '',
-    farmingType: DEFAULT_FARMING_TYPE,
+    farmingType: '',
     farmName: '',
     totalArea: null,
     plotsRecorded: null,

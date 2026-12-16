@@ -1,6 +1,8 @@
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, HostListener, computed, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, HostListener, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
+import { ActivatedRoute, RouterLink } from '@angular/router';
+import { RbacService } from '../../core/rbac.service';
 import {
   AlertThresholdModalComponent,
   type AlertThresholdInitialData,
@@ -9,21 +11,26 @@ import {
 
 export interface TierThresholdItem {
   id: string;
+  alertName: string;
   category: string;
   scoreRange: string;
   effectiveDate: string;
   reason: string;
+  condition: string;
+  thresholdValue: number;
+  thresholdUnit: string;
+  appliesTo: 'all' | 'specific';
+  warehouseName: string;
+  recipients: readonly string[];
   status: 'Active' | 'Inactive';
   lastUpdatedBy: string;
   lastUpdatedAt: string;
-  appliesTo?: string;
-  recipients?: readonly string[];
 }
 
 @Component({
   selector: 'tohfa-alert-thresholds',
   standalone: true,
-  imports: [CommonModule, FormsModule, AlertThresholdModalComponent],
+  imports: [CommonModule, FormsModule, RouterLink, AlertThresholdModalComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -556,6 +563,71 @@ export interface TierThresholdItem {
         cursor: pointer;
       }
 
+      .btn-detail-danger {
+        border: none;
+        background: #B3261E;
+        color: #FFFFFF;
+        border-radius: 9px;
+        padding: 8px 18px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn-detail-danger:hover {
+        background: #961F18;
+      }
+
+      .btn-detail-activate {
+        border: none;
+        background: #1E8E5A;
+        color: #FFFFFF;
+        border-radius: 9px;
+        padding: 8px 18px;
+        font-family: inherit;
+        font-size: 12px;
+        font-weight: 700;
+        cursor: pointer;
+      }
+
+      .btn-detail-activate:hover {
+        background: #18754A;
+      }
+
+      .confirm-notice {
+        margin-top: 12px;
+        padding: 10px 12px;
+        border-radius: 9px;
+        font-size: 12px;
+        line-height: 1.45;
+        font-weight: 500;
+      }
+
+      .confirm-notice.warn {
+        background: #FDF2F2;
+        border: 1px solid #F5C2C0;
+        color: #8C1D18;
+      }
+
+      .confirm-notice.ok {
+        background: #E6F5ED;
+        border: 1px solid #BFE4CF;
+        color: #165B3A;
+      }
+
+      .readonly-pill {
+        display: inline-flex;
+        align-items: center;
+        padding: 6px 12px;
+        border-radius: 999px;
+        background: #F3EFE3;
+        border: 1px solid var(--tohfa-border, #E4E0D3);
+        color: var(--tohfa-slate, #5C6B63);
+        font-size: 11px;
+        font-weight: 700;
+      }
+
       .btn-edit {
         background: transparent;
         border: none;
@@ -686,13 +758,23 @@ export interface TierThresholdItem {
         <p class="page-subtitle">Manage threshold rules and eligibility ranges</p>
       </div>
 
-      <button type="button" class="btn-add-tier" (click)="openAddTier()">
-        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
-          <line x1="12" y1="5" x2="12" y2="19"></line>
-          <line x1="5" y1="12" x2="19" y2="12"></line>
-        </svg>
-        <span>Add Tier</span>
-      </button>
+      <div style="display: flex; align-items: center; gap: 10px;">
+        <a
+          *ngIf="fromDashboard"
+          routerLink="/dashboard"
+          style="display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border-radius: 8px; border: 1px solid #E4E0D3; background: #ffffff; color: #1D2420; font-size: 12px; font-weight: 600; text-decoration: none;"
+        >
+          ← Back to Dashboard
+        </a>
+        <span *ngIf="!canConfigure()" class="readonly-pill">View-Only Access</span>
+        <button *ngIf="canConfigure()" type="button" class="btn-add-tier" (click)="openAddTier()">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+          <span>Add Tier</span>
+        </button>
+      </div>
     </div>
 
     <!-- 3 Stat Cards Row -->
@@ -820,7 +902,17 @@ export interface TierThresholdItem {
             </td>
             <td>
               <div class="actions-cell">
-                <button type="button" class="btn-edit" (click)="openEditTier(row)">Edit</button>
+                <button
+                  *ngIf="canConfigure(); else viewOnlyBtn"
+                  type="button"
+                  class="btn-edit"
+                  (click)="openEditTier(row)"
+                >
+                  Edit
+                </button>
+                <ng-template #viewOnlyBtn>
+                  <button type="button" class="btn-edit" (click)="viewTierDetails(row)">View</button>
+                </ng-template>
                 <div class="dots-menu-wrap">
                   <button
                     type="button"
@@ -849,41 +941,43 @@ export interface TierThresholdItem {
                         <span>View Details</span>
                       </button>
 
-                      <button type="button" class="dots-menu-item" (click)="openEditTier(row)">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <path d="M12 20h9"></path>
-                          <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
-                        </svg>
-                        <span>Edit Threshold</span>
-                      </button>
+                      @if (canConfigure()) {
+                        <button type="button" class="dots-menu-item" (click)="openEditTier(row)">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <path d="M12 20h9"></path>
+                            <path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"></path>
+                          </svg>
+                          <span>Edit Threshold</span>
+                        </button>
 
-                      <button type="button" class="dots-menu-item" (click)="duplicateTier(row)">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
-                          <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
-                        </svg>
-                        <span>Duplicate Threshold</span>
-                      </button>
+                        <button type="button" class="dots-menu-item" (click)="duplicateTier(row)">
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect>
+                            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path>
+                          </svg>
+                          <span>Duplicate Threshold</span>
+                        </button>
 
-                      <div class="dots-menu-divider"></div>
+                        <div class="dots-menu-divider"></div>
 
-                      <button
-                        type="button"
-                        class="dots-menu-item"
-                        [class.danger]="row.status === 'Active'"
-                        [class.activate]="row.status === 'Inactive'"
-                        (click)="toggleTierStatus(row)"
-                      >
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                          <circle cx="12" cy="12" r="10"></circle>
-                          @if (row.status === 'Active') {
-                            <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
-                          } @else {
-                            <polyline points="9 12 11 14 15 10"></polyline>
-                          }
-                        </svg>
-                        <span>{{ row.status === 'Active' ? 'Deactivate Threshold' : 'Activate Threshold' }}</span>
-                      </button>
+                        <button
+                          type="button"
+                          class="dots-menu-item"
+                          [class.danger]="row.status === 'Active'"
+                          [class.activate]="row.status === 'Inactive'"
+                          (click)="promptToggleStatus(row)"
+                        >
+                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="12" cy="12" r="10"></circle>
+                            @if (row.status === 'Active') {
+                              <line x1="4.93" y1="4.93" x2="19.07" y2="19.07"></line>
+                            } @else {
+                              <polyline points="9 12 11 14 15 10"></polyline>
+                            }
+                          </svg>
+                          <span>{{ row.status === 'Active' ? 'Deactivate Threshold' : 'Activate Threshold' }}</span>
+                        </button>
+                      }
                     </div>
                   }
                 </div>
@@ -904,13 +998,15 @@ export interface TierThresholdItem {
       </div>
     </div>
 
-    <!-- View Details Modal -->
-    @if (viewingTier(); as detail) {
-      <div class="detail-backdrop" (click)="viewingTier.set(null)">
+    <!-- Common Activate / Deactivate Confirmation Popup -->
+    @if (statusConfirmTier(); as target) {
+      <div class="detail-backdrop" (click)="statusConfirmTier.set(null)">
         <div class="detail-dialog" (click)="$event.stopPropagation()">
           <div class="detail-header">
-            <h3 class="detail-title">{{ detail.category }} · Threshold Details</h3>
-            <button type="button" class="detail-close" aria-label="Close" (click)="viewingTier.set(null)">
+            <h3 class="detail-title">
+              {{ target.status === 'Active' ? 'Deactivate Alert Threshold' : 'Activate Alert Threshold' }}
+            </h3>
+            <button type="button" class="detail-close" aria-label="Close" (click)="statusConfirmTier.set(null)">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                 <line x1="18" x2="6" y1="6" y2="18"></line>
                 <line x1="6" x2="18" y1="6" y2="18"></line>
@@ -919,45 +1015,55 @@ export interface TierThresholdItem {
           </div>
           <div class="detail-body">
             <div class="detail-kv-row">
-              <span class="detail-kv-key">Threshold / Category</span>
-              <span class="detail-kv-val">{{ detail.category }}</span>
+              <span class="detail-kv-key">Alert Name</span>
+              <span class="detail-kv-val">{{ target.alertName }}</span>
             </div>
             <div class="detail-kv-row">
-              <span class="detail-kv-key">Score / Threshold Range</span>
-              <span class="detail-kv-val">{{ detail.scoreRange }}</span>
+              <span class="detail-kv-key">Category</span>
+              <span class="detail-kv-val">{{ target.category }}</span>
             </div>
             <div class="detail-kv-row">
-              <span class="detail-kv-key">Effective Date</span>
-              <span class="detail-kv-val">{{ detail.effectiveDate }}</span>
+              <span class="detail-kv-key">Threshold Rule</span>
+              <span class="detail-kv-val">{{ target.condition }} {{ target.thresholdValue }} {{ target.thresholdUnit }}</span>
             </div>
             <div class="detail-kv-row">
-              <span class="detail-kv-key">Reason</span>
-              <span class="detail-kv-val">{{ detail.reason }}</span>
-            </div>
-            <div class="detail-kv-row">
-              <span class="detail-kv-key">Status</span>
-              <span class="status-pill" [class.active]="detail.status === 'Active'" [class.inactive]="detail.status === 'Inactive'">
-                {{ detail.status }}
+              <span class="detail-kv-key">Current Status</span>
+              <span class="status-pill" [class.active]="target.status === 'Active'" [class.inactive]="target.status === 'Inactive'">
+                {{ target.status }}
               </span>
             </div>
-            <div class="detail-kv-row">
-              <span class="detail-kv-key">Last Updated</span>
-              <span class="detail-kv-val">{{ detail.lastUpdatedBy }} · {{ detail.lastUpdatedAt }}</span>
+
+            <div class="confirm-notice" [class.warn]="target.status === 'Active'" [class.ok]="target.status === 'Inactive'">
+              {{
+                target.status === 'Active'
+                  ? 'Deactivating this threshold pauses automated alerts for this rule until reactivated. Existing records are preserved.'
+                  : 'Activating this threshold immediately resumes automated monitoring and alert notifications for matching conditions.'
+              }}
             </div>
           </div>
           <div class="detail-footer">
-            <button type="button" class="btn-detail-close" (click)="viewingTier.set(null)">Close</button>
-            <button type="button" class="btn-detail-edit" (click)="openEditFromDetails(detail)">Edit Threshold</button>
+            <button type="button" class="btn-detail-close" (click)="statusConfirmTier.set(null)">Cancel</button>
+            <button
+              type="button"
+              [class.btn-detail-danger]="target.status === 'Active'"
+              [class.btn-detail-activate]="target.status === 'Inactive'"
+              (click)="confirmToggleTierStatus()"
+            >
+              {{ target.status === 'Active' ? 'Deactivate Threshold' : 'Activate Threshold' }}
+            </button>
           </div>
         </div>
       </div>
     }
 
-    <!-- MODAL (From Screenshot 3 & 4) -->
+    <!-- Unified Add / Edit / View Modal -->
     <tohfa-alert-threshold-modal
-      *ngIf="addTierModalOpen()"
-      [initialTier]="editingTier()"
+      *ngIf="thresholdModalOpen()"
+      [mode]="modalMode()"
+      [canEdit]="canConfigure()"
+      [initialTier]="modalInitialTier()"
       (close)="closeModal()"
+      (editRequested)="switchViewToEdit()"
       (saved)="onTierSaved($event)"
     />
 
@@ -971,9 +1077,21 @@ export interface TierThresholdItem {
   `,
 })
 export class AlertThresholdsComponent {
-  readonly addTierModalOpen = signal(false);
-  readonly editingTier = signal<AlertThresholdInitialData | null>(null);
-  readonly viewingTier = signal<TierThresholdItem | null>(null);
+  private readonly route = inject(ActivatedRoute);
+  private readonly rbac = inject(RbacService);
+  readonly fromDashboard = this.route.snapshot.queryParamMap.get('from') === 'dashboard';
+  readonly canConfigure = computed(() => {
+    this.rbac.activeRoles();
+    return (
+      this.rbac.canMutate('alert.threshold.configure') ||
+      this.rbac.canMutate('audit.tier.configure_thresholds')
+    );
+  });
+
+  readonly thresholdModalOpen = signal(false);
+  readonly modalMode = signal<'add' | 'edit' | 'view'>('add');
+  readonly modalInitialTier = signal<AlertThresholdInitialData | null>(null);
+  readonly statusConfirmTier = signal<TierThresholdItem | null>(null);
   readonly openMenuRowId = signal<string | null>(null);
   readonly searchQuery = signal('');
   readonly selectedStatus = signal('All');
@@ -990,50 +1108,85 @@ export class AlertThresholdsComponent {
   readonly tiers = signal<readonly TierThresholdItem[]>([
     {
       id: '1',
+      alertName: 'Audit Compliance Threshold',
       category: 'Audit',
       scoreRange: '64 — 92',
       effectiveDate: '15 Oct 2026',
       reason: 'Good for farmer',
+      condition: 'Stock is less than or equal to',
+      thresholdValue: 64,
+      thresholdUnit: 'Score',
+      appliesTo: 'all',
+      warehouseName: 'Ooty Main Warehouse',
+      recipients: ['tohfa_admins', 'farmer_admins'],
       status: 'Active',
       lastUpdatedBy: 'Demo Super Admin',
       lastUpdatedAt: '14 Oct 2026, 10:00',
     },
     {
       id: '2',
+      alertName: 'Soil Test Quality Threshold',
       category: 'Soil Test',
       scoreRange: '60 — 90',
       effectiveDate: '15 Oct 2026',
       reason: 'Soil quality assessment',
+      condition: 'Stock is less than or equal to',
+      thresholdValue: 60,
+      thresholdUnit: 'Score',
+      appliesTo: 'all',
+      warehouseName: 'Ooty Main Warehouse',
+      recipients: ['tohfa_admins', 'farmer_admins'],
       status: 'Active',
       lastUpdatedBy: 'Demo Super Admin',
       lastUpdatedAt: '14 Oct 2026, 10:00',
     },
     {
       id: '3',
+      alertName: 'FMB Verification Threshold',
       category: 'FMB Verification',
       scoreRange: '65 — 95',
       effectiveDate: '15 Oct 2026',
       reason: 'Land verification',
+      condition: 'Stock is less than or equal to',
+      thresholdValue: 65,
+      thresholdUnit: 'Score',
+      appliesTo: 'specific',
+      warehouseName: 'Coonoor Sub Warehouse',
+      recipients: ['tohfa_admins'],
       status: 'Active',
       lastUpdatedBy: 'Demo Super Admin',
       lastUpdatedAt: '14 Oct 2026, 10:00',
     },
     {
       id: '4',
+      alertName: 'KYC Verification Threshold',
       category: 'KYC Verification',
       scoreRange: '70 — 100',
       effectiveDate: '15 Oct 2026',
       reason: 'Farmer document verification',
+      condition: 'Stock is less than or equal to',
+      thresholdValue: 70,
+      thresholdUnit: 'Score',
+      appliesTo: 'all',
+      warehouseName: 'Ooty Main Warehouse',
+      recipients: ['tohfa_admins', 'farmer_admins'],
       status: 'Active',
       lastUpdatedBy: 'Demo Super Admin',
       lastUpdatedAt: '14 Oct 2026, 10:00',
     },
     {
       id: '5',
+      alertName: 'Farmer Rating Minimum Threshold',
       category: 'Farmer Rating',
       scoreRange: '50 — 85',
       effectiveDate: '15 Oct 2026',
       reason: 'Farmer performance evaluation',
+      condition: 'Stock is less than or equal to',
+      thresholdValue: 50,
+      thresholdUnit: 'Score',
+      appliesTo: 'all',
+      warehouseName: 'Ooty Main Warehouse',
+      recipients: ['tohfa_admins', 'farmer'],
       status: 'Active',
       lastUpdatedBy: 'Demo Super Admin',
       lastUpdatedAt: '14 Oct 2026, 10:00',
@@ -1074,26 +1227,42 @@ export class AlertThresholdsComponent {
     });
   }
 
+  private toModalData(row: TierThresholdItem): AlertThresholdInitialData {
+    return {
+      id: row.id,
+      alertName: row.alertName,
+      description: row.reason,
+      category: row.category,
+      condition: row.condition,
+      thresholdValue: row.thresholdValue,
+      thresholdUnit: row.thresholdUnit,
+      appliesTo: row.appliesTo,
+      warehouseName: row.warehouseName,
+      recipients: row.recipients,
+      effectiveDate: row.effectiveDate,
+      lastUpdatedBy: row.lastUpdatedBy,
+      lastUpdatedAt: row.lastUpdatedAt,
+      isActive: row.status === 'Active',
+    };
+  }
+
   openAddTier(): void {
+    if (!this.canConfigure()) return;
     this.openMenuRowId.set(null);
-    this.editingTier.set(null);
-    this.addTierModalOpen.set(true);
+    this.modalMode.set('add');
+    this.modalInitialTier.set(null);
+    this.thresholdModalOpen.set(true);
   }
 
   openEditTier(row: TierThresholdItem): void {
+    if (!this.canConfigure()) {
+      this.viewTierDetails(row);
+      return;
+    }
     this.openMenuRowId.set(null);
-    const firstNum = Number.parseInt(row.scoreRange.match(/\d+/)?.[0] ?? '100', 10);
-    const matchedUnit = /\b(Kg|Bags|Litres|Units|Score)\b/i.exec(row.scoreRange)?.[1] ?? 'Score';
-    this.editingTier.set({
-      id: row.id,
-      alertName: `${row.category} Threshold`,
-      description: row.reason,
-      category: row.category,
-      thresholdValue: Number.isFinite(firstNum) ? firstNum : 100,
-      thresholdUnit: matchedUnit,
-      isActive: row.status === 'Active',
-    });
-    this.addTierModalOpen.set(true);
+    this.modalMode.set('edit');
+    this.modalInitialTier.set(this.toModalData(row));
+    this.thresholdModalOpen.set(true);
   }
 
   toggleRowMenu(rowId: string, event: MouseEvent): void {
@@ -1103,19 +1272,23 @@ export class AlertThresholdsComponent {
 
   viewTierDetails(row: TierThresholdItem): void {
     this.openMenuRowId.set(null);
-    this.viewingTier.set(row);
+    this.modalMode.set('view');
+    this.modalInitialTier.set(this.toModalData(row));
+    this.thresholdModalOpen.set(true);
   }
 
-  openEditFromDetails(row: TierThresholdItem): void {
-    this.viewingTier.set(null);
-    this.openEditTier(row);
+  switchViewToEdit(): void {
+    if (!this.canConfigure()) return;
+    this.modalMode.set('edit');
   }
 
   duplicateTier(row: TierThresholdItem): void {
+    if (!this.canConfigure()) return;
     this.openMenuRowId.set(null);
     const clone: TierThresholdItem = {
       ...row,
       id: String(Date.now()),
+      alertName: row.alertName.endsWith('(Copy)') ? row.alertName : `${row.alertName} (Copy)`,
       reason: row.reason.endsWith('(Copy)') ? row.reason : `${row.reason} (Copy)`,
       lastUpdatedBy: 'Super Admin',
       lastUpdatedAt: 'Just now',
@@ -1127,16 +1300,23 @@ export class AlertThresholdsComponent {
       next.splice(idx + 1, 0, clone);
       return next;
     });
-    this.showToast(`Duplicated "${row.category}" threshold`);
+    this.showToast(`Duplicated "${row.alertName}" threshold`);
   }
 
   closeModal(): void {
-    this.addTierModalOpen.set(false);
-    this.editingTier.set(null);
+    this.thresholdModalOpen.set(false);
+    this.modalInitialTier.set(null);
   }
 
-  toggleTierStatus(row: TierThresholdItem): void {
+  promptToggleStatus(row: TierThresholdItem): void {
+    if (!this.canConfigure()) return;
     this.openMenuRowId.set(null);
+    this.statusConfirmTier.set(row);
+  }
+
+  confirmToggleTierStatus(): void {
+    const row = this.statusConfirmTier();
+    if (!row || !this.canConfigure()) return;
     const nextStatus = row.status === 'Active' ? 'Inactive' : 'Active';
     this.tiers.update((items) =>
       items.map((item) =>
@@ -1145,7 +1325,8 @@ export class AlertThresholdsComponent {
           : item,
       ),
     );
-    this.showToast(`${row.category} ${nextStatus === 'Active' ? 'activated' : 'deactivated'}`);
+    this.statusConfirmTier.set(null);
+    this.showToast(`${row.alertName} ${nextStatus === 'Active' ? 'activated' : 'deactivated'}`);
   }
 
   resetFilters(): void {
@@ -1155,6 +1336,7 @@ export class AlertThresholdsComponent {
   }
 
   onTierSaved(event: AlertThresholdSavedEvent): void {
+    if (!this.canConfigure()) return;
     const rangeLabel = `<= ${event.thresholdValue} ${event.thresholdUnit}`;
     const nextStatus: 'Active' | 'Inactive' = event.isActive ? 'Active' : 'Inactive';
     if (event.id) {
@@ -1163,9 +1345,16 @@ export class AlertThresholdsComponent {
           item.id === event.id
             ? {
                 ...item,
+                alertName: event.alertName,
                 category: event.category,
                 scoreRange: rangeLabel,
                 reason: event.description,
+                condition: event.condition,
+                thresholdValue: event.thresholdValue,
+                thresholdUnit: event.thresholdUnit,
+                appliesTo: event.appliesTo,
+                warehouseName: event.warehouseName,
+                recipients: [...event.recipients],
                 status: nextStatus,
                 lastUpdatedBy: 'Super Admin',
                 lastUpdatedAt: 'Just now',
@@ -1179,10 +1368,17 @@ export class AlertThresholdsComponent {
 
     const newItem: TierThresholdItem = {
       id: String(Date.now()),
+      alertName: event.alertName,
       category: event.category,
       scoreRange: rangeLabel,
       effectiveDate: '15 Oct 2026',
       reason: event.description,
+      condition: event.condition,
+      thresholdValue: event.thresholdValue,
+      thresholdUnit: event.thresholdUnit,
+      appliesTo: event.appliesTo,
+      warehouseName: event.warehouseName,
+      recipients: [...event.recipients],
       status: nextStatus,
       lastUpdatedBy: 'Super Admin',
       lastUpdatedAt: 'Just now',

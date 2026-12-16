@@ -2,7 +2,7 @@ import { CommonModule } from '@angular/common';
 import {
   ChangeDetectionStrategy,
   Component,
-  OnInit,
+  type OnInit,
   computed,
   inject,
   signal,
@@ -417,7 +417,7 @@ export interface AttentionItem {
           </div>
 
           <div class="header-right">
-            <button class="back-link-btn" type="button" (click)="navigateTo('dashboard')">
+            <button class="back-link-btn" type="button" (click)="goBackFromSubView()">
               <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
               <span>Back to Dashboard</span>
             </button>
@@ -1164,9 +1164,9 @@ export interface AttentionItem {
 
           <div class="header-right">
             <span class="step-badge">STEP 1 OF 2</span>
-            <button class="back-link-btn" type="button" (click)="navigateTo('dashboard')">
+            <button class="back-link-btn" type="button" (click)="goBackFromSubView()">
               <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
-              <span>Back</span>
+              <span>{{ fromDashboard() ? 'Back to Dashboard' : 'Back' }}</span>
             </button>
           </div>
         </header>
@@ -1481,7 +1481,7 @@ export interface AttentionItem {
             </div>
           </div>
           <div class="header-right">
-            <button class="back-link-btn" type="button" (click)="navigateTo('dashboard')">
+            <button class="back-link-btn" type="button" (click)="goBackFromSubView()">
               <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
               <span>Back to Dashboard</span>
             </button>
@@ -1793,7 +1793,7 @@ export interface AttentionItem {
           </div>
 
           <div class="header-right">
-            <button class="back-link-btn" type="button" (click)="navigateTo('dashboard')">
+            <button class="back-link-btn" type="button" (click)="goBackFromSubView()">
               <span class="material-symbols-outlined" aria-hidden="true">arrow_back</span>
               <span>Back to Dashboard</span>
             </button>
@@ -8780,14 +8780,23 @@ export class PurchaseSalesComponent implements OnInit {
     { name: 'Beans', grade: 'Grade 1', openingStock: 80, qtySold: 20, remainingStock: 60, pricePerKg: 66, status: 'In Stock' },
   ]);
 
+  readonly fromDashboard = signal(false);
+
   ngOnInit(): void {
     this.route.queryParams.subscribe((params) => {
+      this.fromDashboard.set(params['from'] === 'dashboard');
       const view = params['view'];
       if (view === 'new_sale') this.currentView.set('new_sale');
       else if (view === 'select_products') this.currentView.set('select_products');
       else if (view === 'payment') this.currentView.set('payment');
       else if (view === 'horeca_b2b') this.currentView.set('horeca_b2b');
-      else if (view === 'orders') this.currentView.set('orders');
+      else if (view === 'orders') {
+        this.currentView.set('orders');
+        const tab = params['tab'];
+        if (tab === 'Purchase' || tab === 'Sales' || tab === 'All') {
+          this.selectOrdersKpiTab(tab);
+        }
+      }
       else if (view === 'market_day_sales') this.currentView.set('market_day_sales');
       else if (view === 'invoices' || view === 'invoice_detail') this.currentView.set('invoice_detail');
       else if (view === 'sale_detail') this.currentView.set('sale_detail');
@@ -8796,6 +8805,14 @@ export class PurchaseSalesComponent implements OnInit {
       else if (view === 'order_detail') this.currentView.set('order_detail');
       else this.currentView.set('dashboard');
     });
+  }
+
+  goBackFromSubView(): void {
+    if (this.fromDashboard()) {
+      void this.router.navigate(['/dashboard']);
+      return;
+    }
+    this.navigateTo('dashboard');
   }
 
   readonly activeAttentionModal = signal<AttentionItem | null>(null);
@@ -8810,7 +8827,7 @@ export class PurchaseSalesComponent implements OnInit {
     Math.max(1, Math.ceil(this.filteredMarketTransactions().length / Math.max(1, this.marketPageSize())))
   );
 
-  navigateTo(view: PurchaseSalesView, params?: Record<string, any>): void {
+  navigateTo(view: PurchaseSalesView, params?: Record<string, unknown>): void {
     this.currentView.set(view);
     this.router.navigate([], {
       relativeTo: this.route,

@@ -79,14 +79,33 @@ const ACTION_LABEL: Readonly<Record<ActionKind, string>> = {
   styles: [
     AUDIT_SHARED_STYLES,
     `
-      .kpi-head {
-        display: flex;
-        align-items: center;
-        gap: var(--space-8);
-      }
       .export-btn {
         min-height: calc(var(--space-20) * 2);
         cursor: default;
+      }
+      .back-link {
+        display: inline-flex;
+        align-items: center;
+        gap: var(--space-6);
+        min-height: 36px;
+        margin-bottom: var(--space-10);
+        padding: 4px 12px;
+        border: 1px solid var(--tohfa-border);
+        border-radius: var(--r-pill);
+        background: var(--tohfa-surface);
+        font-size: var(--fs-dense);
+        font-weight: var(--fw-bold);
+        color: var(--tohfa-ink);
+        text-decoration: none;
+      }
+      .back-link:hover {
+        border-color: var(--tohfa-amber);
+        background: var(--tohfa-amber-tint);
+        color: var(--tohfa-amber);
+      }
+      .back-link:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
       }
       .date-range {
         position: relative;
@@ -132,29 +151,28 @@ const ACTION_LABEL: Readonly<Record<ActionKind, string>> = {
         max-width: calc(var(--space-32) * 6);
         white-space: normal;
       }
-      .zone-cell {
-        color: var(--tohfa-brown);
-      }
     `,
   ],
   template: `
     <header class="audit-page-header">
       <div>
+        <a class="back-link" routerLink="/audits">
+          <span class="material-symbols-outlined icon" aria-hidden="true">arrow_back</span>Back
+        </a>
         <div class="audit-title-row">
           <span class="material-symbols-outlined audit-title-icon" aria-hidden="true">shield</span>
           <h1 class="audit-title">{{ L.TITLE }}</h1>
         </div>
-        <p class="audit-subtitle">{{ L.SUBTITLE }}</p>
       </div>
     </header>
 
     <section class="audit-kpis" [attr.aria-label]="L.KPI_REGION">
       <div class="tohfa-kpi-card audit-kpi" *ngFor="let kpi of kpis()">
-        <div class="kpi-head">
+        <div class="audit-kpi-top">
+          <span class="audit-kpi-value">{{ kpi.value }}</span>
           <span class="material-symbols-outlined audit-kpi-icon tone-fg-{{ kpi.tone }}" aria-hidden="true">{{
             kpi.icon
           }}</span>
-          <span class="audit-kpi-value">{{ kpi.value }}</span>
         </div>
         <span class="audit-kpi-label">{{ kpi.label }}</span>
       </div>
@@ -290,7 +308,7 @@ const ACTION_LABEL: Readonly<Record<ActionKind, string>> = {
         <ng-template tohfaCell="farmer" let-row>
           <span class="farmer-cell">{{ L.farmerFarm(row.farmerName, row.farmName) }}</span>
         </ng-template>
-        <ng-template tohfaCell="zone" let-row><span class="zone-cell">{{ row.zone }}</span></ng-template>
+        <ng-template tohfaCell="zone" let-row>{{ row.zone }}</ng-template>
         <ng-template tohfaCell="type" let-row>{{ typeLabelOf(row) }}</ng-template>
         <ng-template tohfaCell="scheduledAt" let-row>{{ scheduledOf(row) }}</ng-template>
         <ng-template tohfaCell="status" let-row>
@@ -376,9 +394,9 @@ export class AuditScheduleListComponent {
     const count = (s: AuditUiStatus): number => AUDIT_LIST_MOCK.filter((r) => r.status === s).length;
     return [
       { key: 'total', label: L.KPI_TOTAL, value: AUDIT_LIST_MOCK.length, icon: 'calendar_month', tone: 'amber' },
-      { key: 'scheduled', label: L.KPI_SCHEDULED, value: count('SCHEDULED'), icon: 'event', tone: 'info' },
-      { key: 'inProgress', label: L.KPI_IN_PROGRESS, value: count('IN_PROGRESS'), icon: 'autorenew', tone: 'warning' },
-      { key: 'pendingReview', label: L.KPI_PENDING_REVIEW, value: count('PENDING_REVIEW'), icon: 'description', tone: 'neutral' },
+      { key: 'scheduled', label: L.KPI_SCHEDULED, value: count('SCHEDULED'), icon: 'event', tone: 'amber' },
+      { key: 'inProgress', label: L.KPI_IN_PROGRESS, value: count('IN_PROGRESS'), icon: 'autorenew', tone: 'amber' },
+      { key: 'pendingReview', label: L.KPI_PENDING_REVIEW, value: count('PENDING_REVIEW'), icon: 'description', tone: 'amber' },
       { key: 'completed', label: L.KPI_COMPLETED, value: count('COMPLETED'), icon: 'check_circle', tone: 'success' },
       { key: 'overdue', label: L.KPI_OVERDUE, value: count('OVERDUE'), icon: 'warning', tone: 'danger' },
     ];

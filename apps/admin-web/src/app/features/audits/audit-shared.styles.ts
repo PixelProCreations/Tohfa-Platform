@@ -246,7 +246,7 @@ export const AUDIT_SHARED_STYLES = `
     margin: 0;
     font-size: var(--fs-card);
     font-weight: var(--fw-xbold);
-    color: var(--tohfa-amber);
+    color: var(--tohfa-ink);
   }
 
   /* ---------- KPI row ---------- */
@@ -256,8 +256,12 @@ export const AUDIT_SHARED_STYLES = `
     gap: var(--space-12);
   }
   .audit-kpi {
+    box-sizing: border-box;
+    justify-content: space-between;
     gap: var(--space-6);
     min-width: 0;
+    min-height: calc(var(--space-32) * 2.5);
+    padding: var(--space-15);
   }
   .audit-kpi-top {
     display: flex;
@@ -313,7 +317,7 @@ export const AUDIT_SHARED_STYLES = `
     margin: 0 0 var(--space-12);
     font-size: var(--fs-card);
     font-weight: var(--fw-xbold);
-    color: var(--tohfa-amber);
+    color: var(--tohfa-ink);
   }
   .audit-grid-2,
   .audit-grid-3,
@@ -744,17 +748,38 @@ export const AUDIT_SHARED_STYLES = `
     border: none;
     border-radius: 0;
   }
-  /* Designs 74/75: the header row is amber-tinted, title-case, ink. */
+  /* Designs 74/75: the header row is amber-tinted, title-case, ink. Identical on every audit table:
+     compact padding so nine/ten columns fit at ~1280px, headers may wrap, cells stay on one line. */
   .audit-table-wrap ::ng-deep th {
+    padding: var(--space-12) var(--space-10);
     background: var(--tohfa-amber-tint);
     color: var(--tohfa-ink);
     text-transform: none;
     letter-spacing: 0;
-    font-size: var(--fs-badge);
+    font-size: var(--fs-dense);
+    font-weight: var(--fw-xbold);
+    white-space: normal;
+    vertical-align: middle;
   }
   .audit-table-wrap ::ng-deep td {
+    padding: var(--space-12) var(--space-10);
     font-size: var(--fs-dense);
     vertical-align: middle;
+  }
+  /* The framed table inside a card: keep the cards' own padding from squeezing it. */
+  .audit-table-wrap ::ng-deep .table-scroll {
+    overflow-x: auto;
+  }
+  /* ONE status pill for every audit table. */
+  .tohfa-badge.audit-pill {
+    box-sizing: border-box;
+    min-height: calc(var(--space-12) * 2);
+    padding: var(--space-4) var(--space-10);
+    border-radius: var(--r-badge-sm);
+    font-size: var(--fs-badge);
+    font-weight: var(--fw-bold);
+    line-height: 1.2;
+    white-space: nowrap;
   }
   .audit-table-footer {
     display: flex;
@@ -809,10 +834,10 @@ export const AUDIT_SHARED_STYLES = `
   }
   .audit-actions {
     display: inline-flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     align-items: center;
-    gap: var(--space-4);
-    white-space: normal;
+    gap: var(--space-6);
+    white-space: nowrap;
   }
   .audit-action {
     padding: 0;
@@ -824,6 +849,7 @@ export const AUDIT_SHARED_STYLES = `
     font-size: var(--fs-dense);
     font-weight: var(--fw-bold);
     text-decoration: none;
+    white-space: nowrap;
     cursor: pointer;
   }
   .audit-action:hover {

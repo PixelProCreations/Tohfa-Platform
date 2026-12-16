@@ -13,7 +13,7 @@
  * Option lists come from ../farmers/farmer-crops.mock.ts (re-exported by farm-records-crop.mock.ts).
  */
 import { CommonModule } from '@angular/common';
-import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Output, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, EventEmitter, Output, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import {
   CROP_CATEGORY_OPTIONS,
@@ -39,6 +39,7 @@ import {
   type CropFormDraft,
 } from './farm-records-crop.mock';
 import { FARM_RECORDS_CROP_FORM_STRINGS as S } from './farm-records-crop-form.strings';
+import { FarmRecordsQuickAddDialogComponent } from './farm-records-quick-add-dialog.component';
 import { FARM_RECORDS_STRINGS as SHARED_S } from './farm-records.strings';
 
 type SelectKey = 'category' | 'scientificName' | 'family' | 'classification' | 'variety' | 'season' | 'zone' | 'soil' | 'gradeSupported';
@@ -58,7 +59,7 @@ let nextId = 0;
 @Component({
   selector: 'tohfa-farm-records-crop-form',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, FormsModule, FarmRecordsQuickAddDialogComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   styles: [
     `
@@ -188,6 +189,14 @@ let nextId = 0;
         padding: 0 var(--space-16);
         color: var(--tohfa-amber);
         font-weight: var(--fw-bold);
+        cursor: pointer;
+      }
+      .side-btn:hover {
+        background: var(--tohfa-amber-tint);
+      }
+      .side-btn:focus-visible {
+        outline: none;
+        box-shadow: var(--tohfa-focus-ring);
       }
       .side-btn .icon {
         font-size: var(--icon-row-action);
@@ -396,7 +405,7 @@ let nextId = 0;
             <p class="field-error" *ngIf="showError('code')" [id]="id('code-err')">{{ S.ERR_CODE_REQUIRED }}</p>
           </div>
 
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'category', label: S.CROP_CATEGORY, list: options.category }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'category', label: S.CROP_CATEGORY, list: options().category }"></ng-container>
 
           <div class="field">
             <label class="tohfa-label" [for]="id('local')">{{ S.LOCAL_NAME }}</label>
@@ -435,10 +444,10 @@ let nextId = 0;
           <span class="material-symbols-outlined icon" aria-hidden="true">eco</span>{{ S.SECTION_BOTANICAL }}
         </h3>
         <div class="section-body grid">
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'scientificName', label: S.SCIENTIFIC_NAME, list: options.scientificName }"></ng-container>
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'family', label: S.CROP_FAMILY, list: options.family }"></ng-container>
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'classification', label: S.CROP_TYPE, list: options.classification }"></ng-container>
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'variety', label: S.SPECIES, list: options.variety }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'scientificName', label: S.SCIENTIFIC_NAME, list: options().scientificName }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'family', label: S.CROP_FAMILY, list: options().family }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'classification', label: S.CROP_TYPE, list: options().classification }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'variety', label: S.SPECIES, list: options().variety }"></ng-container>
         </div>
       </section>
 
@@ -448,9 +457,9 @@ let nextId = 0;
           <span class="material-symbols-outlined icon" aria-hidden="true">park</span>{{ S.SECTION_GROWING }}
         </h3>
         <div class="section-body grid">
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'season', label: S.SEASON, list: options.season }"></ng-container>
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'zone', label: S.ZONE, list: options.zone }"></ng-container>
-          <ng-container *ngTemplateOutlet="selectField; context: { key: 'soil', label: S.SOIL, list: options.soil }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'season', label: S.SEASON, list: options().season }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'zone', label: S.ZONE, list: options().zone }"></ng-container>
+          <ng-container *ngTemplateOutlet="selectField; context: { key: 'soil', label: S.SOIL, list: options().soil }"></ng-container>
 
           <div class="field">
             <label class="tohfa-label" [for]="id('exam')">{{ S.EXAM_HARVEST_DAYS }}</label>
@@ -469,7 +478,7 @@ let nextId = 0;
           </div>
 
           <div class="half">
-            <ng-container *ngTemplateOutlet="selectField; context: { key: 'gradeSupported', label: S.GRADES_SUPPORTED, list: options.gradeSupported }"></ng-container>
+            <ng-container *ngTemplateOutlet="selectField; context: { key: 'gradeSupported', label: S.GRADES_SUPPORTED, list: options().gradeSupported }"></ng-container>
           </div>
         </div>
       </section>
@@ -566,8 +575,7 @@ let nextId = 0;
               </select>
               <span class="material-symbols-outlined trail" aria-hidden="true">expand_more</span>
             </div>
-            <!-- Inert: no design exists yet for adding a new option. -->
-            <button type="button" class="tohfa-btn tohfa-btn-outline-amber side-btn" aria-disabled="true" [title]="S.ADD_NOT_AVAILABLE">
+            <button type="button" class="tohfa-btn tohfa-btn-outline-amber side-btn" (click)="openQuickAdd(key, label)">
               <span class="material-symbols-outlined icon" aria-hidden="true">add</span>{{ S.BTN_ADD }}<span class="sr-only">: {{ label }}</span>
             </button>
           </div>
@@ -575,6 +583,15 @@ let nextId = 0;
         </div>
       </ng-template>
     </form>
+
+    <tohfa-farm-records-quick-add-dialog
+      *ngIf="quickAddTarget() as target"
+      [title]="'Add ' + target.label"
+      [label]="target.label"
+      [placeholder]="'Enter ' + target.label.toLowerCase()"
+      (confirmed)="confirmQuickAdd($event)"
+      (cancelled)="quickAddTarget.set(null)"
+    />
   `,
 })
 export class FarmRecordsCropFormComponent {
@@ -592,17 +609,18 @@ export class FarmRecordsCropFormComponent {
     description: CROP_DESCRIPTION_MAX,
     notes: CROP_NOTES_MAX,
   };
-  readonly options: Readonly<Record<SelectKey, readonly string[]>> = {
-    category: CROP_CATEGORY_OPTIONS,
-    scientificName: SCIENTIFIC_NAME_OPTIONS,
-    family: CROP_FAMILY_OPTIONS,
-    classification: CROP_CLASSIFICATION_OPTIONS,
-    variety: SPECIES_VARIETY_OPTIONS,
-    season: SEASON_OPTIONS,
-    zone: ZONE_OPTIONS,
-    soil: SOIL_OPTIONS,
-    gradeSupported: SUPPORTED_GRADE_OPTIONS,
-  };
+  readonly options = signal<Record<SelectKey, readonly string[]>>({
+    category: [...CROP_CATEGORY_OPTIONS],
+    scientificName: [...SCIENTIFIC_NAME_OPTIONS],
+    family: [...CROP_FAMILY_OPTIONS],
+    classification: [...CROP_CLASSIFICATION_OPTIONS],
+    variety: [...SPECIES_VARIETY_OPTIONS],
+    season: [...SEASON_OPTIONS],
+    zone: [...ZONE_OPTIONS],
+    soil: [...SOIL_OPTIONS],
+    gradeSupported: [...SUPPORTED_GRADE_OPTIONS],
+  });
+  readonly quickAddTarget = signal<{ key: SelectKey; label: string } | null>(null);
 
   private readonly uid = nextId++;
 
@@ -628,6 +646,28 @@ export class FarmRecordsCropFormComponent {
 
   setSelect(key: SelectKey, value: string): void {
     this.form[key] = value ?? '';
+  }
+
+  openQuickAdd(key: SelectKey, label: string): void {
+    this.quickAddTarget.set({ key, label });
+  }
+
+  confirmQuickAdd(rawValue: string): void {
+    const target = this.quickAddTarget();
+    this.quickAddTarget.set(null);
+    if (!target) return;
+
+    const currentList = this.options()[target.key];
+    const existing = currentList.find((o) => o.toLowerCase() === rawValue.toLowerCase());
+    if (existing) {
+      this.form[target.key] = existing;
+      return;
+    }
+    this.options.update((all) => ({
+      ...all,
+      [target.key]: [...all[target.key], rawValue],
+    }));
+    this.form[target.key] = rawValue;
   }
 
   /** True when anything differs from the blank form. */
