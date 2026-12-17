@@ -6,6 +6,8 @@ import {
   fromNotAfterToIssue,
   intakeListSearchFields,
   produceGrades,
+  shortfallNote,
+  shortfallReasons,
 } from '../purchase-orders/purchase-orders.schema.js';
 
 export const qcParameters = [
@@ -123,6 +125,12 @@ export const createGoodsReceiptBody = z
       .max(PACKAGE_COUNT_MAX, `packageCount must be at most ${PACKAGE_COUNT_MAX}`)
       .optional(),
     packageUnit: z.enum(packageUnits).optional(),
+    // BR-310: why the delivery is short of what the purchase order still expects. Whether it is
+    // required (and whether the note is) depends on the shortfall, which only the SERVICE can
+    // compute (from the stored order and its earlier receipts), so the schema checks the shape only.
+    // Optional, not defaulted, so a body without them keeps its Idempotency-Key binding (BR-118).
+    shortfallReason: z.enum(shortfallReasons).optional(),
+    shortfallNote: shortfallNote.optional(),
   })
   .strict()
   .superRefine((body, ctx) => {
@@ -315,6 +323,11 @@ export const goodsReceiptResponse = z.object({
   // BR-123: null / null when no package count was recorded.
   packageCount: z.number().int().nullable().optional(),
   packageUnit: z.enum(packageUnits).nullable().optional(),
+  // BR-310: the shortfall the server computed at intake (kg string, 3 decimals), the reason and the
+  // note; all null when the receipt was not short, and for receipts recorded before BR-310.
+  shortfallQtyKg: z.string().nullable().optional(),
+  shortfallReason: z.enum(shortfallReasons).nullable().optional(),
+  shortfallNote: z.string().nullable().optional(),
 });
 export type GoodsReceiptResponse = z.infer<typeof goodsReceiptResponse>;
 

@@ -87,20 +87,30 @@ interface RowBase {
   name: string;
   /** The type tag: Floor staff, or the admin's role label. */
   typeKey: TranslationKey;
-  statusKey: TranslationKey;
-  tone: StaffAccountTone;
-  active: boolean;
-  /** A floor staff member's phone as the roster returns it; always null for an admin. */
-  phone: string | null;
 }
 
+/**
+ * BR-84r: a floor staff row of a limited read (no admin.staff.manage) has no
+ * status or phone: statusKey / tone / active are null and phone undefined, so
+ * no badge is drawn for a status the server did not send.
+ */
 export interface FloorStaffRow extends RowBase {
   kind: 'staff';
+  statusKey: TranslationKey | null;
+  tone: StaffAccountTone | null;
+  active: boolean | null;
+  /** The phone as the roster returns it (null: none); undefined in a limited read. */
+  phone: string | null | undefined;
   staff: StaffMember;
 }
 
 export interface AdminAccountRow extends RowBase {
   kind: 'admin';
+  statusKey: TranslationKey;
+  tone: StaffAccountTone;
+  active: boolean;
+  /** Always null: the admin directory sends no phone. */
+  phone: null;
   admin: AdminAccountData;
   /** Farmer Admin zone names, '' when none. */
   zonesText: string;
@@ -122,6 +132,7 @@ export function staffAccountSources(can: Can): { staff: boolean; admins: boolean
 }
 
 function staffRow(staff: StaffMember): FloorStaffRow {
+  const known = staff.status !== undefined;
   const active = staff.status === 'ACTIVE';
   return {
     kind: 'staff',
@@ -129,9 +140,9 @@ function staffRow(staff: StaffMember): FloorStaffRow {
     id: staff.id,
     name: staff.name,
     typeKey: 'staffAccounts.type.floorStaff',
-    statusKey: active ? 'staffList.statusActive' : 'staffList.statusInactive',
-    tone: active ? 'success' : 'danger',
-    active,
+    statusKey: !known ? null : active ? 'staffList.statusActive' : 'staffList.statusInactive',
+    tone: !known ? null : active ? 'success' : 'danger',
+    active: known ? active : null,
     phone: staff.phone,
     staff,
   };
@@ -160,7 +171,7 @@ function adminRow(dto: AdminAccountListItemDto): AdminAccountRow | null {
 function matchesSearch(row: StaffAccountRow, q: string, labelOf: (key: TranslationKey) => string): boolean {
   if (q === '') return true;
   const fields = [row.name, labelOf(row.typeKey)];
-  if (row.kind === 'staff') fields.push(row.staff.staffCode, row.staff.designation);
+  if (row.kind === 'staff') fields.push(...(row.staff.staffCode === undefined ? [] : [row.staff.staffCode]), row.staff.designation);
   else for (const code of row.admin.roleCodes ?? []) fields.push(code);
   return fields.some((f) => f.toLowerCase().includes(q));
 }
@@ -173,6 +184,8 @@ function matchesType(row: StaffAccountRow, type: StaffAccountTypeFilter): boolea
 
 function matchesStatus(row: StaffAccountRow, status: StaffAccountStatusFilter): boolean {
   if (status === 'All') return true;
+  // BR-84r: a limited row has no status; the server already applied the status filter to the request.
+  if (row.active === null) return true;
   return status === 'ACTIVE' ? row.active : !row.active;
 }
 
@@ -193,7 +206,8 @@ export function mergeStaffAccounts(input: {
   const { filters, labelOf } = input;
   const q = filters.q.trim().toLowerCase();
   const rows: StaffAccountRow[] = input.staff
-    .filter((s) => filters.warehouseId === undefined || s.warehouseId === filters.warehouseId)
+    // A limited row (BR-84r) has no warehouse; the request itself was narrowed to the picked one.
+    .filter((s) => filters.warehouseId === undefined || s.warehouseId === undefined || s.warehouseId === filters.warehouseId)
     .map(staffRow);
   if (filters.warehouseId === undefined) {
     for (const dto of input.admins) {

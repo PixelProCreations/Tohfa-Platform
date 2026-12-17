@@ -19,7 +19,6 @@ import type {
   ProductView,
   SearchCatalogQuery,
 } from './catalog.schema.js';
-import { productImageUrl } from './catalog.image.js';
 import { signCropImage as defaultCropImageSigner, type CropImageSigner } from '../crops/cropImage.js';
 import { homeContentRepo, type HomeContentSource } from '../home-content/home-content.repo.js';
 import { bannerDeeplink } from '../home-content/home-content.service.js';
@@ -29,12 +28,15 @@ import { bannerDeeplink } from '../home-content/home-content.service.js';
  * Positively constructs every Product with exactly the permitted allow-list fields.
  * NO object spread (...row), NO key deletion (delete row.x).
  */
+/** BR-311: how many products one category rail shows on Home (a layout size, not a business rule). */
+const HOME_CATEGORY_RAIL_ITEMS = 10;
+
 export function serializeProduct(row: RawCatalogProductRow, imageUrl: string | null = null): ProductView {
   // BR-263: the mobile app renders `photos`, so the admin-uploaded crop image (signed by the
-  // service) leads when the product has no photo of its own; the icon placeholder is the last resort.
-  const photos = row.photo_url
-    ? [row.photo_url]
-    : [imageUrl ?? productImageUrl(row.icon_key, row.crop_id)];
+  // service) leads when the product has no photo of its own.
+  // BR-313: with neither there is NO picture (photos []): the app shows an empty tile. A URL built
+  // from the icon key would be an invented picture that no admin ever uploaded.
+  const photos = row.photo_url ? [row.photo_url] : imageUrl ? [imageUrl] : [];
 
   // Money stays exact: pg numeric(12,2) text -> Money -> integer paise. No Number() on money (CLAUDE.md §2.2).
   const price = parseMoney(row.price_per_kg);
@@ -109,7 +111,8 @@ export function serializeRestockingProduct(row: RawRestockingRow, imageUrl: stri
     availability: 'RESTOCKING_SOON',
     availableQty: '0.000',
     unit: 'kg',
-    photos: [imageUrl ?? productImageUrl(row.icon_key, row.crop_id)],
+    // BR-313: the crop's own signed image, or no picture at all.
+    photos: imageUrl ? [imageUrl] : [],
     certificationBadges: [],
     warehouseIds: [],
     tasteNotes: row.taste_notes ?? null,
@@ -303,13 +306,14 @@ export class CatalogService {
   }
 
   /** BR-152: live curated rails, items through the BR-16 serializer; empty rails omitted. */
-  private async homeSections(db: Executor, warehouseId?: string): Promise<HomeSectionView[]> {
+  private async homeSections(db: Executor, warehouseId?: string, coveredCategoryIds?: Set<string>): Promise<HomeSectionView[]> {
     if (!this.homeContent) return [];
     const rows = await this.homeContent.listActiveSections(db);
     const out: HomeSectionView[] = [];
     for (const s of rows) {
       let items: ProductView[] = [];
       if (s.target_type === 'CATEGORY' && s.target_category_id !== null) {
+        coveredCategoryIds?.add(s.target_category_id);
         const res = await this.repo.listProducts(db, {
           categoryId: s.target_category_id,
           limit: s.max_items,
@@ -327,6 +331,32 @@ export class CatalogService {
         }
       }
       if (items.length > 0) out.push({ id: s.id, title: s.title, subtitle: s.subtitle, items });
+    }
+    return out;
+  }
+
+  /**
+   * BR-311: one rail per category that has products, after the curated rails (BR-152) and without
+   * repeating a category a curated rail already shows. Items go through the same BR-16 serializer.
+   */
+  private async categoryRails(
+    db: Executor,
+    categories: readonly CategoryView[],
+    skipCategoryIds: ReadonlySet<string>,
+    warehouseId?: string,
+  ): Promise<HomeSectionView[]> {
+    const out: HomeSectionView[] = [];
+    for (const c of categories) {
+      if (skipCategoryIds.has(c.id)) continue;
+      const res = await this.repo.listProducts(db, {
+        categoryId: c.id,
+        limit: HOME_CATEGORY_RAIL_ITEMS,
+        sort: 'NAME_ASC',
+        ...(warehouseId !== undefined ? { warehouseId } : {}),
+      });
+      const items = (await this.serializeAll(res.items)).slice(0, HOME_CATEGORY_RAIL_ITEMS);
+      // The rail carries its category's id: already a UUID (the spec's rail id), and unique among the rails.
+      if (items.length > 0) out.push({ id: c.id, title: c.name, subtitle: null, items });
     }
     return out;
   }
@@ -406,12 +436,14 @@ export class CatalogService {
     warehouseId?: string,
     db: Executor = pool,
   ): Promise<CatalogHomeView> {
-    const [categories, featuredRows, heroBanners, sections] = await Promise.all([
+    const coveredCategoryIds = new Set<string>();
+    const [categories, featuredRows, heroBanners, curatedSections] = await Promise.all([
       this.repo.listCategories(db),
       this.repo.getFeaturedProducts(db, warehouseId),
       this.heroBanners(db),
-      this.homeSections(db, warehouseId),
+      this.homeSections(db, warehouseId, coveredCategoryIds),
     ]);
+    const sections = [...curatedSections, ...(await this.categoryRails(db, categories, coveredCategoryIds, warehouseId))];
 
     // `banners` keeps its original {id, imageUrl, deeplink} shape for existing clients.
     const banners: BannerView[] = heroBanners.map((b) => ({ id: b.id, imageUrl: b.imageUrl, deeplink: b.deeplink }));

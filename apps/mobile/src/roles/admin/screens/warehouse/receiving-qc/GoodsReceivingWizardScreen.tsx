@@ -12,6 +12,16 @@
  *   quantity_verification  the received (gross) weight, against the ordered quantity
  *   quantity_detail        M2-06 "<product> — Quantity": expected / received /
  *                          difference and the shortage or excess detail
+ *                          Both quantity steps ask for a shortfall reason (BR-310)
+ *                          while the received weight is below the expected one:
+ *                          one of five reasons, and a note (required for Other,
+ *                          at most 500 characters). Continue and the submit wait
+ *                          for it (shortfallDraftProblem); the create sends it
+ *                          (shortfallReason / shortfallNote) only with a
+ *                          shortage. The server works the shortfall out again
+ *                          from the order's outstanding quantity and ignores a
+ *                          reason it does not need. A resumed receipt is not
+ *                          created again, so it is not asked for.
  *   quality_check          the five checklist rows, moisture, visual score, defect notes,
  *                          and up to five Quality Check Photos (BR-303)
  *   quality_summary        M2-07 Quality Summary: the checklist counts
@@ -81,7 +91,8 @@ import { UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
 
 import { adminErrorKey } from '../../../api/errors';
 import type { Grade } from '../../../api/inventory';
-import type { CounterOfferCreate, CounterOfferDto, GoodsReceiptCreate, GoodsReceiptDto, QualityCheckCreate, QualityCheckResultDto } from '../../../api/receiving';
+import type { CounterOfferCreate, CounterOfferDto, GoodsReceiptCreate, GoodsReceiptDto, QualityCheckCreate, QualityCheckResultDto, ShortfallReason } from '../../../api/receiving';
+import { SHORTFALL_REASONS } from '../../../api/receiving';
 import { t, type TranslationKey } from '../../../i18n';
 import { formatKg, parseKgToGrams } from '../../../money/quantity';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
@@ -89,6 +100,9 @@ import { formatAdminDate, formatAdminDay } from '../../../utils/datetime';
 import { gradeLabel } from '../inventory/mappers';
 import {
   QC_DRAFT_PROBLEM_MESSAGE,
+  SHORTFALL_NOTE_MAX,
+  SHORTFALL_PROBLEM_MESSAGE,
+  SHORTFALL_REASON_LABEL,
   buildCounterOfferBody,
   buildGoodsReceiptBody,
   buildQualityCheckBody,
@@ -99,6 +113,7 @@ import {
   receiptResultLabel,
   receiptResultOf,
   receivingWarehouseFilter,
+  shortfallDraftProblem,
   type GradeVerification,
   type QcDraft,
   type WarehouseNaming,
@@ -390,6 +405,17 @@ export function GoodsReceivingWizardScreen({
   const [grossInput, setGrossInput] = useState('');
   const grossGrams = pendingReceipt === undefined ? positiveGrams(grossInput) : resumedGross;
 
+  // Shortfall reason (BR-310): asked while the typed weight is below the ordered
+  // one, from the same figures the quantity steps show. A resumed receipt is
+  // already recorded, so nothing is asked for it.
+  const [shortfallReason, setShortfallReason] = useState<ShortfallReason | undefined>(undefined);
+  const [shortfallNote, setShortfallNote] = useState('');
+  const quantityDetail = quantityDetailOf(expectedGrams, grossGrams);
+  const shortageGrams = pendingReceipt === undefined && quantityDetail.status === 'Shortage' ? quantityDetail.absGrams : null;
+  const shortfallProblem = shortfallDraftProblem(shortageGrams, shortfallReason, shortfallNote);
+  /** Continue on the quantity steps: a weight is typed and, when short, a valid reason is given. */
+  const quantityBlocked = grossGrams === null || shortfallProblem !== null;
+
   // Quality check
   const [qcStatusMap, setQcStatusMap] = useState<Record<QcCriterionId, QcResult>>(ALL_PASS);
   const qcIssueCount = QC_CRITERIA.filter(c => qcStatusMap[c.id] !== 'pass').length;
@@ -482,10 +508,10 @@ export function GoodsReceivingWizardScreen({
   const grossLocked = pendingReceipt !== undefined || submission.receipt !== null || submission.createUnknown;
 
   const handleConfirmGoodsReceipt = async () => {
-    if (submittingRef.current || draftProblem !== null || qcPhotosHold !== null || grossGrams === null) return;
+    if (submittingRef.current || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null || grossGrams === null) return;
     submittingRef.current = true;
     setIsSubmitting(true);
-    const createBody = buildGoodsReceiptBody({ purchaseOrderId: ship.purchaseOrderId, warehouseId, grossGrams, vehicleNumber });
+    const createBody = buildGoodsReceiptBody({ purchaseOrderId: ship.purchaseOrderId, warehouseId, grossGrams, vehicleNumber, shortageGrams, shortfallReason, shortfallNote });
     // BR-303: the finished photos' upload ids only; a retry re-sends the same ids, nothing is uploaded again.
     const qcBody = canQc ? withQcPhotos(buildQualityCheckBody(qcDraft), qcPhotoUploadIds(qcPhotos)) : null;
     const outcome = await submitReceiving(
@@ -536,7 +562,7 @@ export function GoodsReceivingWizardScreen({
    * its storage location, BR-106), so the copy says what this submit does.
    */
   const confirmSubmit = () => {
-    if (submittingRef.current || draftProblem !== null || qcPhotosHold !== null || grossGrams === null) return;
+    if (submittingRef.current || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null || grossGrams === null) return;
     const confirmation = receivingSubmitConfirmation({
       canQc,
       grossGrams,
@@ -558,6 +584,60 @@ export function GoodsReceivingWizardScreen({
     if (isAllowed('batch_assignment') && willStock) goToStep('batch_assignment');
     else confirmSubmit();
   };
+
+  /**
+   * BR-310: the shortfall reason and its note, on both quantity steps while the
+   * delivery is short. Locked like the gross once a create was sent, so a
+   * retry sends the same body.
+   */
+  const shortfallSection = () =>
+    shortageGrams === null ? null : (
+      <>
+        <Text style={styles.sectionHeader}>{t('receiving.shortfall.title')}</Text>
+        <Text style={styles.shortfallHint}>{t('receiving.shortfall.hint', { qty: kg(shortageGrams) })}</Text>
+        <View style={styles.issueTypeListCard}>
+          {SHORTFALL_REASONS.map((reason, idx) => {
+            const isSelected = reason === shortfallReason;
+            return (
+              <TouchableOpacity
+                key={reason}
+                style={[styles.issueTypeRow, idx === SHORTFALL_REASONS.length - 1 && styles.noBorder]}
+                onPress={() => setShortfallReason(reason)}
+                disabled={grossLocked}
+                activeOpacity={0.75}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: isSelected, disabled: grossLocked }}
+              >
+                <View style={[styles.radioOuterCircle, isSelected && styles.radioOuterCircleSelected]}>
+                  {isSelected && <View style={styles.radioInnerCircle} />}
+                </View>
+                <Text style={[styles.issueTypeText, isSelected && styles.issueTypeTextSelected]}>{t(SHORTFALL_REASON_LABEL[reason])}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Text style={styles.inputLabel}>
+          {t(shortfallReason === 'OTHER' ? 'receiving.shortfall.noteLabelRequired' : 'receiving.shortfall.noteLabel')}
+        </Text>
+        <TextInput
+          style={[styles.describeIssueInput, grossLocked && styles.readOnlyInput]}
+          multiline
+          numberOfLines={3}
+          maxLength={SHORTFALL_NOTE_MAX}
+          value={shortfallNote}
+          onChangeText={setShortfallNote}
+          editable={!grossLocked}
+          placeholder={t('receiving.shortfall.notePlaceholder')}
+          placeholderTextColor={adminColors.placeholder}
+        />
+      </>
+    );
+
+  /** Why Continue on a quantity step is held for the shortfall reason, or nothing. */
+  const shortfallGate = () =>
+    grossGrams !== null && shortfallProblem !== null ? (
+      <Text style={styles.gateHint}>{t(SHORTFALL_PROBLEM_MESSAGE[shortfallProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
+    ) : null;
 
   const pickFrom = (title: string, options: readonly { label: string; onPick: () => void }[]) => {
     Alert.alert(title, undefined, [
@@ -651,6 +731,22 @@ export function GoodsReceivingWizardScreen({
       <View style={styles.decisionTableRow}>
         <Text style={styles.decisionTableLabel}>Received</Text>
         <Text style={styles.decisionTableValue}>{kg(grossGrams)}</Text>
+      </View>
+      <View style={styles.decisionTableRow}>
+        <Text style={styles.decisionTableLabel}>{t('receiving.qtyDetail.difference')}</Text>
+        <Text
+          style={[
+            styles.decisionTableValue,
+            quantityDetail.status === 'Shortage' && styles.valueDanger,
+            quantityDetail.status === 'Match' && styles.valueSuccess,
+          ]}
+        >
+          {quantityDetail.status === null
+            ? '—'
+            : quantityDetail.status === 'Match'
+              ? t(QTY_STATUS_LABEL.Match)
+              : `${t(QTY_STATUS_LABEL[quantityDetail.status])} ${kg(quantityDetail.absGrams)}`}
+        </Text>
       </View>
       <View style={styles.decisionTableRow}>
         <Text style={styles.decisionTableLabel}>Accepted</Text>
@@ -874,14 +970,17 @@ export function GoodsReceivingWizardScreen({
 
           <NoticeBox text={t('receiving.wizard.differenceNotice')} />
 
+          {shortfallSection()}
+
           <View style={{ height: 100 }} />
         </ScrollView>
 
         <View style={styles.bottomBar}>
+          {shortfallGate()}
           <TouchableOpacity
-            style={[styles.primaryCtaBtn, grossGrams === null && styles.primaryCtaBtnDisabled]}
+            style={[styles.primaryCtaBtn, quantityBlocked && styles.primaryCtaBtnDisabled]}
             activeOpacity={0.85}
-            disabled={grossGrams === null}
+            disabled={quantityBlocked}
             onPress={() => goToStep(canQc ? 'quality_check' : 'receipt_summary')}
           >
             <Text style={styles.primaryCtaText}>
@@ -944,14 +1043,17 @@ export function GoodsReceivingWizardScreen({
           {detail.status === null ? <NoticeBox text={t('receiving.qtyDetail.notYet')} /> : null}
           <NoticeBox text={t('receiving.wizard.differenceNotice')} />
 
+          {shortfallSection()}
+
           <View style={styles.bottomSpacer} />
         </ScrollView>
 
         <View style={styles.bottomBar}>
+          {shortfallGate()}
           <TouchableOpacity
-            style={[styles.primaryCtaBtn, grossGrams === null && styles.primaryCtaBtnDisabled]}
+            style={[styles.primaryCtaBtn, quantityBlocked && styles.primaryCtaBtnDisabled]}
             activeOpacity={0.85}
-            disabled={grossGrams === null}
+            disabled={quantityBlocked}
             onPress={() => goToStep(canQc ? 'quality_check' : 'receipt_summary')}
           >
             <Text style={styles.primaryCtaText}>
@@ -1616,7 +1718,7 @@ export function GoodsReceivingWizardScreen({
      ────────────────────────────────────────────────────────── */
   if (currentStep === 'receipt_summary') {
     const goesToBatch = isAllowed('batch_assignment') && willStock;
-    const blocked = isSubmitting || draftProblem !== null || qcPhotosHold !== null;
+    const blocked = isSubmitting || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null;
     return (
       <View style={styles.container}>
         {header('Receipt Summary')}
@@ -1724,6 +1826,9 @@ export function GoodsReceivingWizardScreen({
           ) : null}
 
           {draftProblem !== null ? <Text style={styles.problemText}>{t(QC_DRAFT_PROBLEM_MESSAGE[draftProblem])}</Text> : null}
+          {shortfallProblem !== null ? (
+            <Text style={styles.problemText}>{t(SHORTFALL_PROBLEM_MESSAGE[shortfallProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
+          ) : null}
           {qcPhotosHold !== null ? <Text style={styles.problemText}>{t(QC_PHOTO_BLOCKER_TEXT[qcPhotosHold])}</Text> : null}
 
           <View style={{ height: 100 }} />
@@ -1769,8 +1874,6 @@ export function GoodsReceivingWizardScreen({
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           {stepper('Batch')}
 
-          <NoticeBox text={t('receiving.batchAssign.notice')} />
-
           <Text style={styles.sectionHeader}>{t('receiving.batchAssign.info')}</Text>
           <View style={styles.whiteCard}>
             <View style={styles.summaryMetaGrid}>
@@ -1804,12 +1907,13 @@ export function GoodsReceivingWizardScreen({
             </View>
           </View>
 
-          <Text style={styles.sectionHeader}>{t('receiving.batchAssign.storage')}</Text>
+          {/* A warehouse with no storage locations has nothing to choose: the section is left out (the receipt can be confirmed without one). */}
+          {storageLocationsLoading || storageLocations.length > 0 ? (
+            <Text style={styles.sectionHeader}>{t('receiving.batchAssign.storage')}</Text>
+          ) : null}
           {storageLocationsLoading ? (
             <ActivityIndicator color={adminColors.brand} />
-          ) : storageLocations.length === 0 ? (
-            <NoticeBox text={t('receiving.wizard.storageEmpty')} />
-          ) : (
+          ) : storageLocations.length === 0 ? null : (
             <View style={styles.issueTypeListCard}>
               {storageLocations.map((bay, idx) => {
                 const isSelected = bay.code === selectedLocationCode;
@@ -1836,8 +1940,6 @@ export function GoodsReceivingWizardScreen({
               })}
             </View>
           )}
-
-          <NoticeBox text={t('receiving.batchAssign.traceNotice')} />
 
           {draftProblem !== null ? <Text style={styles.problemText}>{t(QC_DRAFT_PROBLEM_MESSAGE[draftProblem])}</Text> : null}
 
@@ -1868,7 +1970,7 @@ export function GoodsReceivingWizardScreen({
      the server's (BATCH-<year>-<seq>), shown only after the submit.
      ────────────────────────────────────────────────────────── */
   if (currentStep === 'batch_review') {
-    const blocked = isSubmitting || draftProblem !== null || qcPhotosHold !== null;
+    const blocked = isSubmitting || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null;
     const rows: [string, string][] = [
       [t('receiving.batchAssign.product'), expectedProduct],
       [t('receiving.batchAssign.grade'), actualGrade],
@@ -1899,6 +2001,9 @@ export function GoodsReceivingWizardScreen({
           <NoticeBox text={t('receiving.batchReview.codeNotice')} />
 
           {draftProblem !== null ? <Text style={styles.problemText}>{t(QC_DRAFT_PROBLEM_MESSAGE[draftProblem])}</Text> : null}
+          {shortfallProblem !== null ? (
+            <Text style={styles.problemText}>{t(SHORTFALL_PROBLEM_MESSAGE[shortfallProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
+          ) : null}
           {qcPhotosHold !== null ? <Text style={styles.problemText}>{t(QC_PHOTO_BLOCKER_TEXT[qcPhotosHold])}</Text> : null}
 
           <View style={styles.bottomSpacer} />
@@ -3615,6 +3720,7 @@ const styles = StyleSheet.create({
   noBorder: { borderBottomWidth: 0 },
   bottomSpacer: { height: BOTTOM_BAR_CLEARANCE },
   gateHint: { ...adminType.caption, color: adminColors.muted, textAlign: 'center', marginBottom: adminSpacing.sm },
+  shortfallHint: { ...adminType.body, color: adminColors.muted, marginBottom: adminSpacing.sm },
   confirmationActionBtn: { justifyContent: 'flex-start', paddingHorizontal: adminSpacing.lg, gap: adminSpacing.md, marginBottom: 0 },
   errorBody: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: adminSpacing.xl },
   errorBadge: { backgroundColor: adminColors.danger.bg, width: 68, height: 68, borderRadius: 34, marginBottom: adminSpacing.lg },

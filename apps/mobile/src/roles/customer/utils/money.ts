@@ -77,8 +77,10 @@ export function formatRupees(money: string | null | undefined, options: { symbol
 }
 
 /** `"1.5 kg"`, `"2 kg"`, `"0.25 kg"`: trailing zeros trimmed. */
-export function formatKg(qty: string | null | undefined, unit = 'kg'): string {
+export function formatKg(qty: string | number | null | undefined, unit = 'kg'): string {
   if (qty === null || qty === undefined) return '';
+  // An invoice line's `qty` is a JSON number (docs/openapi.yaml InvoiceLine), every other quantity a string.
+  if (typeof qty === 'number') qty = Number.isFinite(qty) ? String(qty) : '';
   const grams = qtyToGrams(qty);
   if (grams === null) return `${qty} ${unit}`;
   const whole = Math.trunc(grams / 1000);

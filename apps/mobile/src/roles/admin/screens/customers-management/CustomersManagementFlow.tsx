@@ -2,7 +2,12 @@
  * CustomersManagementFlow: host for the Tohfa Admin's Customers area.
  * Sub-screens: management hub → customer directory → add customer, and the
  * shared customer-detail flow (warehouse/customers/CustomersFlow) opened on
- * 'CustomerDetails' for whichever customer was tapped.
+ * 'CustomerDetails' for whichever customer was tapped. The GST & Business list
+ * opens its own full-page GST & Business Details (BR-312), not the profile.
+ *
+ * Android back (useFlowBack): the GST & Business pages step back inside the
+ * flow (details -> list -> hub); every other sub-screen keeps falling through
+ * to the host's listener as before.
  */
 import React, { useMemo, useState } from 'react';
 import type { Can } from '../../permissions/can';
@@ -15,12 +20,14 @@ import { SalesFlow } from '../warehouse/sales-direct';
 import { WalletFlow, walletParamsForCustomer } from '../warehouse/wallet-cashtopup';
 import { CustomerDirectoryScreen } from './CustomerDirectoryScreen';
 import { CustomersManagementScreen } from './CustomersManagementScreen';
+import { useFlowBack } from '../warehouse/useFlowBack';
+import { GstBusinessDetailScreen } from './GstBusinessDetailScreen';
 import { GstBusinessScreen } from './GstBusinessScreen';
 
-type SubScreen = 'management' | 'directory' | 'gstBusiness' | 'add' | 'detail';
+type SubScreen = 'management' | 'directory' | 'gstBusiness' | 'gstDetail' | 'add' | 'detail';
 
 /** Where the detail flow was opened from, so its back returns there. */
-type DetailOrigin = 'management' | 'directory' | 'gstBusiness';
+type DetailOrigin = 'management' | 'directory';
 
 /**
  * A Tohfa Admin is not scoped to one warehouse: an empty scope means the
@@ -75,6 +82,25 @@ export function CustomersManagementFlow({ can, onBack }: CustomersManagementFlow
   const [subScreen, setSubScreen] = useState<SubScreen>('management');
   const [detailOrigin, setDetailOrigin] = useState<DetailOrigin>('management');
   const [selected, setSelected] = useState<{ id: string; name?: string | undefined } | undefined>(undefined);
+  const [gstCustomerId, setGstCustomerId] = useState<string | undefined>(undefined);
+
+  // BR-312 pages and Add Customer handle the hardware back themselves; anything else falls through (returns false).
+  useFlowBack(() => {
+    if (subScreen === 'gstDetail') {
+      setSubScreen('gstBusiness');
+      return true;
+    }
+    if (subScreen === 'gstBusiness') {
+      setSubScreen('management');
+      return true;
+    }
+    // Add Customer goes back to the directory it was opened from, as its on-screen arrow does.
+    if (subScreen === 'add') {
+      setSubScreen('directory');
+      return true;
+    }
+    return false;
+  });
 
   const detailParams: CustomersRouteParams = useMemo(
     () => ({ customer: selected === undefined ? undefined : { id: selected.id, name: selected.name } }),
@@ -162,12 +188,19 @@ export function CustomersManagementFlow({ can, onBack }: CustomersManagementFlow
     );
   }
 
-  if (subScreen === 'gstBusiness') {
+  if (subScreen === 'gstDetail' && gstCustomerId !== undefined) {
+    return <GstBusinessDetailScreen can={can} customerId={gstCustomerId} onBack={() => setSubScreen('gstBusiness')} />;
+  }
+
+  if (subScreen === 'gstBusiness' || subScreen === 'gstDetail') {
     return (
       <GstBusinessScreen
         can={can}
         onBack={() => setSubScreen('management')}
-        onSelectCustomer={openCustomer('gstBusiness')}
+        onSelectBusiness={(customer) => {
+          setGstCustomerId(customer.id);
+          setSubScreen('gstDetail');
+        }}
       />
     );
   }

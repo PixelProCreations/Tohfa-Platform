@@ -51,6 +51,8 @@ import { useAdminQuery } from '../../api/hooks';
 import { adminKeys } from '../../api/queryKeys';
 import { getFarmerSummary } from '../../api/farmers';
 import { listCustomers } from '../../api/customers';
+import { listAdminAccounts } from '../../api/adminAccounts';
+import { countActiveStaff } from '../../api/staff';
 import { listNotifications } from '../../api/notifications';
 import { useListingQueue } from '../../api/listingsHooks';
 import { listApprovals } from '../../api/approvals';
@@ -1307,6 +1309,7 @@ interface SuperAdminHomeData {
 function useSuperAdminHomeData(can: Can): SuperAdminHomeData {
   const summaryAllowed = can('farmer.profile.view_all');
   const customersAllowed = can('customer.list.view');
+  const staffListAllowed = can('admin.staff.list_view');
   const listingsAllowed = can('listing.queue.view_pending');
   const unreadAllowed = can('notification.own.view');
   const tasksAllowed = can('task.own.view');
@@ -1320,6 +1323,15 @@ function useSuperAdminHomeData(can: Can): SuperAdminHomeData {
   // limit 1: only `summary.total` (the whole visible set) is read, never the page.
   const customers = useAdminQuery(['admin', 'customers', 'homeTotal'], (signal) => listCustomers({ limit: 1 }, signal), {
     enabled: customersAllowed,
+  });
+  // Staff & Admins: active admin accounts (limit 1: only `summary.total` is read) + the active staff roster.
+  const adminAccounts = useAdminQuery(
+    ['admin', 'accounts', 'homeTotal'],
+    (signal) => listAdminAccounts({ status: 'ACTIVE', limit: 1 }, signal),
+    { enabled: staffListAllowed },
+  );
+  const staffRoster = useAdminQuery(['admin', 'staff', 'homeTotal'], (signal) => countActiveStaff(signal), {
+    enabled: staffListAllowed,
   });
   const listings = useListingQueue(undefined, { enabled: listingsAllowed });
   // Same key as notifications' useUnreadNotificationCount, so the bell and the list agree.
@@ -1355,6 +1367,8 @@ function useSuperAdminHomeData(can: Can): SuperAdminHomeData {
   const kpis = saHomeKpiValues({
     farmerSummary: summaryOk ? summary.data : undefined,
     customerTotal: customersOk ? customers.data.summary.total : undefined,
+    adminTotal: staffListAllowed && adminAccounts.status === 'success' ? adminAccounts.data.summary.total : undefined,
+    staffTotal: staffListAllowed && staffRoster.status === 'success' ? (staffRoster.data ?? undefined) : undefined,
     pendingListings: listingsAllowed ? exactCount(listings) : null,
   });
   const updatedAt = [

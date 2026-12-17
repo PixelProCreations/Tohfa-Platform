@@ -5,6 +5,7 @@ import {
   StyleSheet,
   ScrollView,
   Image,
+  Pressable,
   TouchableOpacity,
   Animated,
   StatusBar,
@@ -165,6 +166,11 @@ const CATEGORY_CIRCLES: CategoryCircleItem[] = [
   { id: 'c18', label: 'Flowers', image: CategoryImages.flowers, emoji: '🌸' },
 ];
 
+/** BR-313: a Home rail's side picture is the category's own uploaded image URL, or none. */
+export function railPictureSource(imageUrl: string | null | undefined): { uri: string } | undefined {
+  return imageUrl ? { uri: imageUrl } : undefined;
+}
+
 export function resolveCategoryImage(cat: {
   id?: string;
   name: string;
@@ -293,7 +299,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
   };
   const [selectedProductForModal, setSelectedProductForModal] = useState<Product | null>(null);
   const [selectedProductForReviews, setSelectedProductForReviews] = useState<Product | null>(null);
-  const [selectedBannerFilter, setSelectedBannerFilter] = useState<'latest_harvest' | 'fresh_drops' | 'recent_orders' | null>('latest_harvest');
+  const [selectedBannerFilter, setSelectedBannerFilter] = useState<'latest_harvest' | 'fresh_drops' | 'recent_orders' | null>(null);
 
   const handleToggleBannerFilter = (filter: 'latest_harvest' | 'fresh_drops' | 'recent_orders') => {
     setSelectedBannerFilter((prev) => (prev === filter ? null : filter));
@@ -327,22 +333,14 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
     return allHomeProducts.slice(-10).reverse();
   }, [selectedBannerFilter, allHomeProducts, homeCategories]);
 
+  // BR-313: a cart line's own picture (the cart line's signed crop image, else the product's first photo),
+  // or null for an empty tile. Never a bundled photo picked by the product's name.
   const cartThumbnails = useMemo(() => {
     if (!cart?.items || cart.items.length === 0) return [];
     return cart.items.slice(0, 2).map((item) => {
+      if (item.imageUrl) return { uri: item.imageUrl };
       const matched = allHomeProducts.find((p) => p.id === item.productId);
-      if (matched?.photos?.[0]) {
-        return { uri: matched.photos[0] };
-      }
-      const name = (item.name || '').toLowerCase();
-      if (name.includes('strawberr')) return ProductImages.foryouStrawberries;
-      if (name.includes('watermel')) return ProductImages.foryouWatermelon;
-      if (name.includes('apple')) return ProductImages.fruitApple;
-      if (name.includes('banana')) return ProductImages.fruitBanana;
-      if (name.includes('carrot')) return ProductImages.vegCarrot;
-      if (name.includes('potato')) return ProductImages.vegPotato;
-      if (name.includes('tomato')) return ProductImages.exoticCherryTomato;
-      return null;
+      return matched?.photos?.[0] ? { uri: matched.photos[0] } : null;
     });
   }, [cart?.items, allHomeProducts]);
 
@@ -558,28 +556,24 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
               </View>
             </View>
 
-            {/* 3 Circular Category Filter Touch Targets */}
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => handleToggleBannerFilter('latest_harvest')}
-              style={styles.circleTouch1}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.home.a11y.latestHarvest')}
-            />
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => handleToggleBannerFilter('fresh_drops')}
-              style={styles.circleTouch2}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.home.a11y.freshDrops')}
-            />
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => handleToggleBannerFilter('recent_orders')}
-              style={styles.circleTouch3}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.home.a11y.recentOrders')}
-            />
+            {/* 3 Circular Category Filter Touch Targets. The circles are part of the banner picture, so a tap
+                shows no overlay of its own. */}
+            {(
+              [
+                { filter: 'latest_harvest', style: styles.circleTouch1, a11y: 'customer.home.a11y.latestHarvest', badgeLeft: '44.0%' },
+                { filter: 'fresh_drops', style: styles.circleTouch2, a11y: 'customer.home.a11y.freshDrops', badgeLeft: '68.8%' },
+                { filter: 'recent_orders', style: styles.circleTouch3, a11y: 'customer.home.a11y.recentOrders', badgeLeft: '91.4%' },
+              ] as const
+            ).map((c) => (
+              <Pressable
+                  key={c.filter}
+                  onPress={() => handleToggleBannerFilter(c.filter)}
+                  style={c.style}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(c.a11y)}
+                  accessibilityState={{ selected: selectedBannerFilter === c.filter }}
+                />
+            ))}
 
             {/* Active Close Badge positioned exactly over the corner badge */}
             {selectedBannerFilter && (
@@ -809,9 +803,16 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
             )}
 
             {/* ── ADMIN-CURATED RAILS (sections, BR-152) ─────────────────────── */}
-            {sections.map((section) => (
+            {sections.map((section, sectionIndex) => (
               <View key={section.id} style={styles.sectionWrap} testID={`home-section-${section.id}`}>
-                {renderSectionHeader(section.title)}
+                {renderSectionHeader(
+                  section.title,
+                  // One picture per rail on alternating sides (the first rail on the right, the next on the
+                  // left, and so on). BR-313: only the category's own admin-uploaded imageUrl; a category
+                  // without one gets no rail picture, never bundled category art.
+                  railPictureSource(homeCategories.find((c) => c.id === section.id || c.name === section.title)?.imageUrl),
+                  sectionIndex % 2 === 0 ? 'right' : 'left',
+                )}
                 {!!section.subtitle && <Text style={styles.footerSubtitle}>{section.subtitle}</Text>}
                 <ScrollView
                   horizontal
@@ -1134,28 +1135,31 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 22,
   },
+  // The three circles and their captions are part of the banner picture. Each tap area is centred on its
+  // circle and runs from above the circle to below the caption, so touching the picture, the badge on its
+  // corner or the label all open the section.
   circleTouch1: {
     position: 'absolute',
-    left: '20.8%',
-    top: '46.0%',
+    left: '22.5%',
+    top: '40.0%',
     width: '25.0%',
-    height: '38.0%',
+    height: '51.0%',
     zIndex: 15,
   },
   circleTouch2: {
     position: 'absolute',
-    left: '46.4%',
-    top: '46.0%',
+    left: '47.5%',
+    top: '40.0%',
     width: '25.0%',
-    height: '38.0%',
+    height: '51.0%',
     zIndex: 15,
   },
   circleTouch3: {
     position: 'absolute',
-    left: '70.8%',
-    top: '46.0%',
+    left: '72.5%',
+    top: '40.0%',
     width: '25.0%',
-    height: '38.0%',
+    height: '51.0%',
     zIndex: 15,
   },
   activeCloseBadge: {

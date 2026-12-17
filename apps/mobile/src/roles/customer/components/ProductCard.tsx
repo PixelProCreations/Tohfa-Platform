@@ -218,7 +218,7 @@ export function ProductCard({
 
         <View style={[styles.imageCenter, compact && styles.imageCenterCompact]}>
           {image ? (
-            <Image source={image} style={[compact ? styles.imageCompact : styles.image, visual.dimImage && styles.imageGreyed]} resizeMode="contain" />
+            <Image source={image} style={[compact ? styles.imageCompact : styles.image, visual.dimImage && styles.imageGreyed]} resizeMode="cover" />
           ) : (
             <View style={[compact ? styles.imageCompact : styles.image, styles.imagePlaceholder]} />
           )}
@@ -335,17 +335,21 @@ const styles = StyleSheet.create({
     height: 82,
     alignItems: 'center',
     justifyContent: 'center',
+    // The photo fills the card's width instead of floating small in the middle of it.
+    alignSelf: 'stretch',
   },
   imageCenterCompact: {
     height: 64,
   },
   image: {
-    width: 104,
-    height: 80,
+    width: '100%',
+    height: 82,
+    borderRadius: 12,
   },
   imageCompact: {
-    width: '90%',
-    height: 60,
+    width: '100%',
+    height: 64,
+    borderRadius: 10,
   },
   imageGreyed: {
     opacity: 0.6,

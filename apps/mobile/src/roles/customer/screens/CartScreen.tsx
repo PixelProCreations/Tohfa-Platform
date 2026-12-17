@@ -196,8 +196,13 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
     points,
     addressPin ? null : (address?.nearestPickupPointId ?? serverCart?.warehouseId ?? null),
   );
-  const customPoint = points?.find((p) => p.id === customPointId) ?? nearest;
-  const pickupPoint = deliveryState === 'customize' ? customPoint : nearest;
+  // The items are reserved at the cart's warehouse (BR-22). Pickup defaults to that point while the
+  // cart holds a line; the geographically nearest point may not stock these items, and checkout
+  // there would be refused as sold out.
+  const stockPoint = items.length > 0 ? points?.find((p) => p.id === serverCart?.warehouseId) : undefined;
+  const pickupDefault = stockPoint ?? nearest;
+  const customPoint = points?.find((p) => p.id === customPointId) ?? pickupDefault;
+  const pickupPoint = deliveryState === 'customize' ? customPoint : pickupDefault;
   const warehouseId =
     deliveryState === 'home' ? (serverCart?.warehouseId ?? nearest?.id ?? null) : (pickupPoint?.id ?? null);
   const deliveryDate = istDate(dayOffset);
@@ -562,10 +567,10 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
           <View style={styles.deliveryStatesCard}>
             <View style={styles.deliveryStatesHeader}>
               <Text style={styles.deliveryStatesTitle}>{t('customer.cart.screen.mode.title')}</Text>
-              {nearest && (
+              {pickupDefault && (
                 <View style={styles.nearMarketHeaderRight}>
                   <Text style={styles.nearMarketHeaderLabel}>{t('customer.cart.screen.mode.yourNear')}</Text>
-                  <Text style={styles.nearMarketHeaderGreen} numberOfLines={1}>{nearest.name}</Text>
+                  <Text style={styles.nearMarketHeaderGreen} numberOfLines={1}>{pickupDefault.name}</Text>
                 </View>
               )}
             </View>
@@ -656,10 +661,10 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
 
               {deliveryState === 'pickup' && (
                 <View style={styles.deliveryContentBox} testID="pickup-nearest">
-                  {pointInfo(nearest)}
-                  {nearest && (
+                  {pointInfo(pickupPoint)}
+                  {pickupPoint && (
                     <View style={styles.yourNearSolidBadge}>
-                      <Text style={styles.yourNearSolidBadgeText}>{nearest.name}</Text>
+                      <Text style={styles.yourNearSolidBadgeText}>{pickupPoint.name}</Text>
                     </View>
                   )}
                 </View>

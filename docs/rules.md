@@ -358,12 +358,14 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 ### BR-17 — Wallet-first checkout
 | | |
 |---|---|
-| **Source** | Requirements v1.0 §2.3, FR-C04 |
-| **Status** | LOCKED |
+| **Source** | Requirements v1.0 §2.3, FR-C04. **Amended by owner decision 2026-12-15 (all payment methods wanted)**: gateway methods added beside the wallet (BR-304..BR-308) |
+| **Status** | LOCKED (as amended 2026-12-15) |
 | **Layer** | Server-side, checkout service |
 | **Scope** | Track 1 |
 
-**Rule.** The wallet is the primary payment method. Checkout debits the wallet first; if the balance is insufficient the response instructs a top-up for the shortfall. An order is never confirmed with an unpaid balance.
+**Rule.** The wallet is the primary payment method and is still the first one offered. A WALLET checkout debits the wallet; if the balance is insufficient the response instructs a top-up for the shortfall. Since the 2026-12-15 amendment the customer may instead pay the order by UPI, card or net banking through the payment gateway (BR-304..BR-306); CASH is not offered for customer checkout (BR-307). Whatever the method, an order is never confirmed with an unpaid balance: a gateway order stays `PENDING_PAYMENT` until the server has verified the captured payment (BR-305, BR-308).
+
+**Amendment note (2026-12-15).** Before the amendment every non-wallet method was refused with 501 ("WALLET only, Track 1"). UPI / CARD / NETBANKING are now accepted by `POST /orders` and `POST /orders/quote`; CASH is refused with 422 `PAYMENT_METHOD_DISABLED`. The WALLET path (debit, invoice, `order.confirmed`, replay) is unchanged.
 
 **Failure mode if unenforced.** Orders confirm against money that does not exist; the wallet ledger and order ledger diverge and reconciliation becomes manual forever.
 
@@ -1992,7 +1994,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 | **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/`; `warehouse_staff` (`0056_warehouse_staff.sql`) |
 | **Scope** | Track 1 |
 
-**Rule.** A staff member belongs to exactly one warehouse and is NOT a user (no login). A row outside the caller's scope is 404, by id and when a warehouse or staff id is used as a read filter for a confined caller. Deactivation is soft (status `INACTIVE`); attendance stays; no hard delete. The phone is personal data: never logged, never in an audit image. Create, update and deactivate each write one masked audit row (ids, staff code `STF-nnnn`, warehouse, status; changed field names) in the same transaction; a no-op `PATCH` or a repeat deactivate writes none. Permissions: reads `admin.staff.list_view` (existing; Sub `own` since 2026-12-11, see below); writes `admin.staff.manage` (new: Super Admin and TOHFA Admin all, Main own, Sub none; a spec gap, contradiction 27). The legacy bank-account, documents and emergency-contact sub-resource READS are gated on `admin.staff.manage` (since 2026-12-11; identical holders to `admin.staff.list_view` for every role except Sub), so the Sub roster grant reaches no full bank account number and no family member's mobile. **Change 2026-12-11 (owner instruction, AWAITING OWNER SIGN-OFF):** the owner decision of 2026-10-11 ("a Sub Warehouse Admin cannot list staff") is overturned so that a Sub Warehouse Admin can take the attendance of its own floor staff: Sub holds `admin.staff.list_view`, `admin.staff.attendance.view` and `admin.staff.attendance.mark` at `own` (its one assigned warehouse; another warehouse's staff is absent from lists and 404 by id or as a filter, BR-84r) and still none of `admin.staff.manage` (create, edit, deactivate, bank, documents, emergency contact stay 403). Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses); a Main Warehouse Admin with an assigned warehouse is confined to it.
+**Rule.** A staff member belongs to exactly one warehouse and is NOT a user (no login). A row outside the caller's scope is 404, by id and when a warehouse or staff id is used as a read filter for a confined caller. Deactivation is soft (status `INACTIVE`); attendance stays; no hard delete. The phone is personal data: never logged, never in an audit image. Create, update and deactivate each write one masked audit row (ids, staff code `STF-nnnn`, warehouse, status; changed field names) in the same transaction; a no-op `PATCH` or a repeat deactivate writes none. Permissions: reads `admin.staff.list_view` (existing; Sub `own` since 2026-12-11, see below); writes `admin.staff.manage` (new: Super Admin and TOHFA Admin all, Main own, Sub none; a spec gap, contradiction 27). The legacy bank-account, documents and emergency-contact sub-resource READS are gated on `admin.staff.manage` (since 2026-12-11; identical holders to `admin.staff.list_view` for every role except Sub), so the Sub roster grant reaches no full bank account number and no family member's mobile. **Change 2026-12-11 (owner instruction, AWAITING OWNER SIGN-OFF):** the owner decision of 2026-10-11 ("a Sub Warehouse Admin cannot list staff") is overturned so that a Sub Warehouse Admin can take the attendance of its own floor staff: Sub holds `admin.staff.list_view`, `admin.staff.attendance.view` and `admin.staff.attendance.mark` at `own` (its one assigned warehouse; another warehouse's staff is absent from lists and 404 by id or as a filter, BR-84r) and still none of `admin.staff.manage` (create, edit, deactivate, bank, documents, emergency contact stay 403). **Narrowed by the owner decision of 2026-12-16 (the Sub access itself is approved):** a caller without `admin.staff.manage` for the staff member's warehouse sees a staff member's name, designation and attendance ONLY. The roster row and the detail read (`GET /admin/warehouse-staff/{id}`) answer it `WarehouseStaffLimited` = `id`, `fullName`, `designation`: no staff code, warehouse id, phone, joined date, status, timestamps, date of birth, address, ID proof, employment, photo, documents, bank account or emergency contact, not even as an empty or null key. The server builds it with an explicit allow-list (a pick of named fields, never a delete of known ones), so a field added to the internal record can never reach it; the app's hiding of sections is display only. Super Admin, TOHFA Admin and Main keep the full shapes unchanged (BR-84r). Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses); a Main Warehouse Admin with an assigned warehouse is confined to it.
 
 **Failure mode if unenforced.** A Sub Warehouse Admin obtains the staff list through a roster or attendance route, an admin confined to one warehouse sees or edits another warehouse's staff, a staff phone number leaks through logs or audit, or deactivating a person erases their attendance.
 
@@ -2022,7 +2024,7 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 | **Layer** | Server-side, `apps/api/src/modules/warehouse-staff/`; `staff_attendance`, `staff_attendance_history` and its trigger (`0056_warehouse_staff.sql`, `0057_staff_attendance_history.sql`); `system_config.staff_attendance_max_range_days` |
 | **Scope** | Track 1 |
 
-**Rule.** There is one `staff_attendance` row per staff member per Asia/Kolkata day. A re-mark updates it in place, and every creation and real change is copied by a database trigger into the append-only `staff_attendance_history`. Statuses are exactly `PRESENT`, `ABSENT`, `LEAVE` (no half-day in the design). Times are allowed only for `PRESENT`; check-out needs a check-in and cannot precede it. A future day is 422; a deactivated staff member is 409; another warehouse's staff is 404 for an admin confined to one warehouse. A bulk mark (max 200) is all-or-nothing. An identical replay writes no update, history or audit row. Summaries are exact integer counts; a span is capped by `system_config.staff_attendance_max_range_days` (366, an UNCONFIRMED default). Permissions `admin.staff.attendance.view` (Super Admin and TOHFA Admin all, Main own, Sub own) and `admin.staff.attendance.mark` (Super Admin all, TOHFA Admin none, Main own, Sub own) are both new spec gaps (contradiction 27), and so is `admin.staff.attendance.correct` (Super Admin all, Main own; TOHFA Admin, Sub and everyone else none). **Change 2026-12-11 (owner instruction, AWAITING OWNER SIGN-OFF):** the owner decision of 2026-10-11 that Sub is none on both (no attendance access because Sub could not list staff) is overturned. A Sub Warehouse Admin now lists the staff of its OWN warehouse and reads and marks their attendance, confined by the server to its one assigned warehouse (`own` resolves to the assigned warehouse for Sub, and to all four for an unconfined Main): another warehouse's staff is absent from every list, roll call and summary, 404 by id on detail, mark and history and when named as a filter, and a bulk mark naming any of them is refused whole (BR-84r). **Today only for Sub (BR-84q):** marking or correcting a day BEFORE today (Asia/Kolkata) additionally needs `admin.staff.attendance.correct`, which the route resolves for the same actor and the service checks before any SQL; without it the request is 403 `ATTENDANCE_PAST_DAY_LOCKED` and nothing is read or written. The rule is a permission in `docs/rbac.json` (so a Super Admin may lift it per role in-app under BR-265, at `own` at most for Sub), not a role name in code. Super Admin and Main keep correcting past days exactly as before; a future day stays 422 for everyone. **No correction for Sub, today included (BR-84t; change 2026-12-11 on the user's instruction "for sub warehouse admin can't do attendance correction in it - remove that in the attendance detail screen", AWAITING OWNER SIGN-OFF):** a CORRECTION is any mark that changes an already-recorded fact of the day: a different status (PRESENT to ABSENT, ABSENT to PRESENT, LEAVE to anything, and so on), or a check-in, check-out or note that is already set being overwritten or cleared. It needs `admin.staff.attendance.correct` reaching the staff member's warehouse; without it the single or bulk mark is 403 `ATTENDANCE_CORRECTION_LOCKED`, decided on the day's row locked for update and before any update, history or audit row (a bulk is refused whole, so "mark the unmarked as present" works only while every entry is unmarked or repeats its mark). NOT a correction, so allowed to every holder of `admin.staff.attendance.mark`: the first mark of the day (PRESENT or ABSENT), filling in a missing check-in or check-out ("Check in now" on a PRESENT row with no times, "Check out now" after the check-in) and a first note. An identical replay stays a no-op for everyone (no update, history or audit row, never a 403). The note is counted as a recorded fact (a decision taken here, the instruction names status and times only: confirm with the owner). Main and Super Admin, who hold the code, correct exactly as before. Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses). No payroll or salary.
+**Rule.** There is one `staff_attendance` row per staff member per Asia/Kolkata day. A re-mark updates it in place, and every creation and real change is copied by a database trigger into the append-only `staff_attendance_history`. Statuses are exactly `PRESENT`, `ABSENT`, `LEAVE` (no half-day in the design). Times are allowed only for `PRESENT`; check-out needs a check-in and cannot precede it. A future day is 422; a deactivated staff member is 409; another warehouse's staff is 404 for an admin confined to one warehouse. A bulk mark (max 200) is all-or-nothing. An identical replay writes no update, history or audit row. Summaries are exact integer counts; a span is capped by `system_config.staff_attendance_max_range_days` (366, an UNCONFIRMED default). Permissions `admin.staff.attendance.view` (Super Admin and TOHFA Admin all, Main own, Sub own) and `admin.staff.attendance.mark` (Super Admin all, TOHFA Admin none, Main own, Sub own) are both new spec gaps (contradiction 27), and so is `admin.staff.attendance.correct` (Super Admin all, Main own; TOHFA Admin, Sub and everyone else none). **Change 2026-12-11 (owner instruction, AWAITING OWNER SIGN-OFF):** the owner decision of 2026-10-11 that Sub is none on both (no attendance access because Sub could not list staff) is overturned. A Sub Warehouse Admin now lists the staff of its OWN warehouse and reads and marks their attendance, confined by the server to its one assigned warehouse (`own` resolves to the assigned warehouse for Sub, and to all four for an unconfined Main): another warehouse's staff is absent from every list, roll call and summary, 404 by id on detail, mark and history and when named as a filter, and a bulk mark naming any of them is refused whole (BR-84r). **What the Sub sees (BR-84r, owner decision 2026-12-16):** name, designation and attendance only. Every attendance read and mark response is decided by `admin.staff.manage` reaching the staff member's warehouse, which the route resolves for the same actor (like `admin.staff.attendance.correct`); without it the server answers allow-list shapes: an attendance row (single mark, bulk `items`, attendance list) is `StaffAttendanceLimited` = `staffId`, `staffName`, `designation`, `workDate`, `status`, `checkIn`, `checkOut`, `note` (no row id, staff code, warehouse, `markedBy` or timestamps); a roll-call row is `staffId`, `staffName`, `designation` and `attendance` {`status`, `checkIn`, `checkOut`, `note`} or null (no staff code, warehouse, staff status or attendance id); a summary row is `staffId`, `staffName`, `designation` and the four counts; a history change is the from/to values, `action` and `createdAt` (no row id, no `changedBy`). Counts, totals, dates and paging are unchanged. Main, Super Admin and TOHFA Admin keep the full shapes. **Today only for Sub (BR-84q):** marking or correcting a day BEFORE today (Asia/Kolkata) additionally needs `admin.staff.attendance.correct`, which the route resolves for the same actor and the service checks before any SQL; without it the request is 403 `ATTENDANCE_PAST_DAY_LOCKED` and nothing is read or written. The rule is a permission in `docs/rbac.json` (so a Super Admin may lift it per role in-app under BR-265, at `own` at most for Sub), not a role name in code. Super Admin and Main keep correcting past days exactly as before; a future day stays 422 for everyone. **No correction for Sub, today included (BR-84t; change 2026-12-11 on the user's instruction "for sub warehouse admin can't do attendance correction in it - remove that in the attendance detail screen", AWAITING OWNER SIGN-OFF):** a CORRECTION is any mark that changes an already-recorded fact of the day: a different status (PRESENT to ABSENT, ABSENT to PRESENT, LEAVE to anything, and so on), or a check-in, check-out or note that is already set being overwritten or cleared. It needs `admin.staff.attendance.correct` reaching the staff member's warehouse; without it the single or bulk mark is 403 `ATTENDANCE_CORRECTION_LOCKED`, decided on the day's row locked for update and before any update, history or audit row (a bulk is refused whole, so "mark the unmarked as present" works only while every entry is unmarked or repeats its mark). NOT a correction, so allowed to every holder of `admin.staff.attendance.mark`: the first mark of the day (PRESENT or ABSENT), filling in a missing check-in or check-out ("Check in now" on a PRESENT row with no times, "Check out now" after the check-in) and a first note. An identical replay stays a no-op for everyone (no update, history or audit row, never a 403). The note is counted as a recorded fact (a decision taken here, the instruction names status and times only: confirm with the owner). Main and Super Admin, who hold the code, correct exactly as before. Main `own` means all four warehouses (confirmed by the owner 2026-10-11: a Main Warehouse Admin sees all four warehouses). No payroll or salary.
 
 **Failure mode if unenforced.** A correction erases what was first recorded, a future or half-written day is accepted, a partial bulk leaves attendance half applied, a Sub Warehouse Admin reads or marks another warehouse's attendance (or rewrites a past day's record), or an admin confined to one warehouse marks another warehouse's staff.
 
@@ -2043,10 +2045,10 @@ BR-73 — withdrawn 2026-10-11: expense approval, cancellation and category mana
 - `BR-84n` A Main admin confined to one warehouse marks its own warehouse (201, then 200 on replay and correction); another warehouse's staff is 404 on mark, bulk, history and filters; an unconfined Main reaches both.
 - `BR-84o` Bad attendance input is 422 and writes nothing (`HALF_DAY`, times on an absent day, future or impossible date, duplicate in bulk, invalid cursor or range).
 - `BR-84p` Bulk, roll call, summary and list answer with their documented shapes for a Main admin confined to one warehouse, and a bulk request is applied entirely or not at all.
-- `BR-84q` (2026-12-11) Without `admin.staff.attendance.correct` a past day is 403 `ATTENDANCE_PAST_DAY_LOCKED` for a single and a bulk mark, before any SQL (mocked repo) and with nothing written (database, real router); a scope for another permission does not unlock it; a future day stays 422; a Sub Warehouse Admin marks and replays TODAY (its correction of today is BR-84t since 2026-12-11); Main and Super Admin still mark and correct past days; the grant follows `docs/rbac.json` (Super all, Main own, Sub and TOHFA none); and under BR-265 the Sub staff grants can never be raised to `all` and the correction can be added for Sub at `own` only (`src/rbac/grantOverrides.test.ts`).
-- `BR-84r` (2026-12-11) A Sub Warehouse Admin lists, reads and marks its own warehouse only: another warehouse's staff is absent from the roster, roll call, attendance list and summary, 404 on detail, mark, history and as a staff or warehouse filter, and a bulk mark naming one of them writes nothing (service and real router, both Sub tokens); it still gets 403 on every staff write and on the bank / documents / emergency-contact reads.
-- `BR-84t` (2026-12-11, user instruction, awaiting owner sign-off) Without `admin.staff.attendance.correct` a correction of TODAY is 403 `ATTENDANCE_CORRECTION_LOCKED` with nothing written (no update, history or audit row): a changed status (every pair of PRESENT, ABSENT, LEAVE), an overwritten or cleared check-in or check-out, an overwritten or cleared note, and a bulk with one such entry (refused whole, its unmarked entries not kept); a Sub Warehouse Admin still first-marks (PRESENT, ABSENT, with or without a check-in), checks in on a PRESENT row with no times, checks out after the check-in and adds a first note; an identical replay (single and bulk) is a 200 no-op; a scope for another permission, or a correction grant not reaching the staff member's warehouse, does not unlock it; Main and Super Admin still correct today. Tested with a mocked repo, against the database and through the real router (`warehouse-staff.test.ts`, "BR-84t"). Mobile (`staff_sub_warehouse_br84.test.ts`, "BR-84t"): `canCorrectAttendance` and `attendanceActionsFor` offer a holder of mark without correct only the first Present / Absent of an unmarked day, "Check in now" on a PRESENT row with no times and "Check out now" after the check-in, never a status change or the Attendance Correction entry, and show the read-only hint on a marked record; `ATTENDANCE_CORRECTION_LOCKED` has an English and a Tamil message.
-- `BR-84s` (2026-12-11, mobile display only; the server rules are BR-84q and BR-84r) The admin app's staff module for a Sub Warehouse Admin shows no admin-account rows (they need `admin.staff.manage`), no Add / Edit / Deactivate staff and no Roles / Assign Access shortcuts. Mobile tests (`apps/mobile/src/roles/admin/tests/staff_sub_warehouse_br84.test.ts`, `availability.test.ts`, `mappers_staffAttendance.test.ts`, `staff_accounts_merge.test.ts`) reuse the ids: `BR-84r` a Sub sees the Staff menu row and is locked to its own warehouse; `BR-84q` it can mark today but a past day is locked, and `ATTENDANCE_PAST_DAY_LOCKED` has an English and a Tamil message; `BR-84s` as above.
+- `BR-84q` (2026-12-11) Without `admin.staff.attendance.correct` a past day is 403 `ATTENDANCE_PAST_DAY_LOCKED` for a single and a bulk mark, before any SQL (mocked repo) and with nothing written (database, real router); a scope for another permission does not unlock it; a future day stays 422; a Sub Warehouse Admin marks and replays TODAY (its correction of today is BR-84t since 2026-12-11) and since 2026-12-16 reads back name, designation and attendance only: its `GET /admin/warehouse-staff/{id}` is exactly `{id, fullName, designation}` with no bank, IFSC, emergency, document, date-of-birth, address or phone key at any depth (deep-key denylist; mocked repo `warehouse-staff.test.ts` "BR-84q: Sub gets name, designation and attendance only", and through the real router for detail, roster, roll call, list, summary, history, single and bulk mark); Main and Super Admin still mark and correct past days; the grant follows `docs/rbac.json` (Super all, Main own, Sub and TOHFA none); and under BR-265 the Sub staff grants can never be raised to `all` and the correction can be added for Sub at `own` only (`src/rbac/grantOverrides.test.ts`).
+- `BR-84r` (2026-12-11) A Sub Warehouse Admin lists, reads and marks its own warehouse only: another warehouse's staff is absent from the roster, roll call, attendance list and summary, 404 on detail, mark, history and as a staff or warehouse filter, and a bulk mark naming one of them writes nothing (service and real router, both Sub tokens); it still gets 403 on every staff write and on the bank / documents / emergency-contact reads. Since 2026-12-16 (mocked repo, "BR-84r limited staff view"): without `admin.staff.manage` the roster rows and detail are `WarehouseStaffLimited`, the roll call, attendance list, summary and per-staff history rows are their limited allow-list shapes (field lists in the rule above) with no denylisted key or personal value at any depth; a scope for another permission, or a manage grant not reaching the warehouse, does not unlock the full shape; Main and Super Admin (holding `admin.staff.manage`) still get every full shape exactly as before; the limited zod schemas are `.strict()` (an extra key fails them).
+- `BR-84t` (2026-12-11, user instruction, awaiting owner sign-off) Without `admin.staff.attendance.correct` a correction of TODAY is 403 `ATTENDANCE_CORRECTION_LOCKED` with nothing written (no update, history or audit row): a changed status (every pair of PRESENT, ABSENT, LEAVE), an overwritten or cleared check-in or check-out, an overwritten or cleared note, and a bulk with one such entry (refused whole, its unmarked entries not kept); a Sub Warehouse Admin still first-marks (PRESENT, ABSENT, with or without a check-in), checks in on a PRESENT row with no times, checks out after the check-in and adds a first note; an identical replay (single and bulk) is a 200 no-op; a scope for another permission, or a correction grant not reaching the staff member's warehouse, does not unlock it; Main and Super Admin still correct today. Since 2026-12-16 a Sub's single and bulk mark RESPONSE is `StaffAttendanceLimited` (BR-84r; marking itself unchanged). Tested with a mocked repo, against the database and through the real router (`warehouse-staff.test.ts`, "BR-84t"). Mobile (`staff_sub_warehouse_br84.test.ts`, "BR-84t"): `canCorrectAttendance` and `attendanceActionsFor` offer a holder of mark without correct only the first Present / Absent of an unmarked day, "Check in now" on a PRESENT row with no times and "Check out now" after the check-in, never a status change or the Attendance Correction entry, and show the read-only hint on a marked record; `ATTENDANCE_CORRECTION_LOCKED` has an English and a Tamil message.
+- `BR-84s` (2026-12-11, mobile display only; the server rules are BR-84q and BR-84r) The admin app's staff module for a Sub Warehouse Admin shows no admin-account rows (they need `admin.staff.manage`), no Add / Edit / Deactivate staff and no Roles / Assign Access shortcuts. Mobile tests (`apps/mobile/src/roles/admin/tests/staff_sub_warehouse_br84.test.ts`, `availability.test.ts`, `mappers_staffAttendance.test.ts`, `staff_accounts_merge.test.ts`) reuse the ids: `BR-84r` a Sub sees the Staff menu row and is locked to its own warehouse; `BR-84q` it can mark today but a past day is locked, and `ATTENDANCE_PAST_DAY_LOCKED` has an English and a Tamil message; `BR-84s` as above. Since 2026-12-16 (`staff_sub_limited_view.test.ts`, "BR-84r"): the app types the limited shapes, its mappers invent no field for a limited row, and the staff detail shows a section only when the user holds `admin.staff.manage` AND the response carries its data, so a Sub sees no empty bank, contact, emergency, document, personal or employment section.
 
 ---
 
@@ -3895,16 +3897,12 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Layer** | Server-side: `apps/api/src/modules/orders/` |
 | **Scope** | Track 1 |
 
+**Amended 2026-12-15: the per-line maths below is superseded by BR-309** (owner decision). The old definition compared the ordered quantity with the shelf after checkout had already taken the order's stock off it, so it reported shortages that did not exist. Items 1 and 3 stand; the field meanings are BR-309 item 4.
+
 **Rule.**
 `GET /admin/orders/{id}/stock-check`:
 1. Requires `order.list.view_all` within caller's warehouse scope.
-2. Computes per order line in the fulfilling warehouse:
-   - `orderedKg`: quantity ordered.
-   - `availableStockKg`: physical stock on warehouse shelves (`qty_available` across active batches).
-   - `reservedKg`: stock held by other pending reservations in that warehouse.
-   - `availableKg`: effective pickable stock = $\max(0, \text{availableStockKg} - \text{reservedKg})$.
-   - `shortageKg`: $\max(0, \text{orderedKg} - \text{availableKg})$.
-   - `status`: `'IN_STOCK'` if `shortageKg == 0`, else `'SHORTAGE'`.
+2. ~~Computes per order line in the fulfilling warehouse: `availableStockKg` = shelf `qty_available`; `reservedKg` = allocation reservations; `availableKg` = max(0, availableStockKg − reservedKg); `shortageKg` = max(0, orderedKg − availableKg).~~ Superseded: see BR-309.
 3. Returns overall status: `'AVAILABLE'` if all lines are in stock; `'INSUFFICIENT'` if any line has a shortage.
 
 **Test contract.**
@@ -4097,6 +4095,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
    - Authorized by `order.list.view_all` permission.
    - Returns order counts aggregated by `status` and `warehouseId`.
    - Strictly confined by the caller's warehouse scope (Sub Warehouse Admin sees only its own warehouse).
+   - Also returns `stockShortageOrders` (added 2026-12-15): the CONFIRMED orders in the same scope and filters with a stock shortage, defined by BR-309.
 
 **Test contract.**
 - `BR-163a`: Returns accurate counts grouped by status and warehouse with scope isolation.
@@ -4636,7 +4635,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Status** | DERIVED |
 | **Layer** | `apps/api/src/modules/` (see test contract) |
 
-**Rule.** Each row of `GET /v1/orders` has `itemCount` and `thumbnails[]` (at most 3, largest line first): `productName` and `imageUrl`. The image URL is built only from the catalog CDN base and the product icon key (the same helper as the catalog, `catalog/catalog.image.ts`), never from a listing or upload, so it carries no farm information (BR-16).
+**Rule.** Each row of `GET /v1/orders` has `itemCount` and `thumbnails[]` (at most 3, largest line first): `productName` and `imageUrl`. The image URL is built only from the catalog CDN base and the product icon key (the same helper as the catalog, `catalog/catalog.image.ts`), never from a listing or upload, so it carries no farm information (BR-16). **Amended by BR-263 / BR-313 (2026-12-16):** `imageUrl` is now the crop type's signed admin-uploaded image, or `null` when it has none; the icon-key CDN URL is no longer emitted (it pointed at a picture nobody uploaded).
 
 **Test contract.** `orders/orders.test.ts` (BR-195 DB case).
 
@@ -5366,7 +5365,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-260d` An attached upload the caller did not sign, or a deleted one, is never signed (404).
 - `BR-260e` The signed URL keeps the stored file extension.
 
-### BR-261 — Active admin crops with no sellable stock are listed as "Restocking soon" and are never purchasable
+### BR-261 — Active admin crops with no sellable stock are listed as "Coming soon" (owner wording change 2026-12-15; the `RESTOCKING_SOON` availability value is unchanged) and are never purchasable
 
 | | |
 |---|---|
@@ -6061,7 +6060,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 4. **Employee id** is unique case-insensitively among ACTIVE staff across all warehouses (partial unique index on `lower(employee_id)`); a deactivated holder frees it. A duplicate on create, on `PATCH`, or on reactivating a former holder is 409 `STAFF_EMPLOYEE_ID_TAKEN`.
 5. The staff row, the optional bank account, the optional emergency contact and ONE `staff.create` audit row are written in a single transaction: if any insert fails nothing is kept. The audit row carries the masked BR-83 image plus `changedFields` naming the details provided (e.g. `dateOfBirth`, `bankAccount`), never a value.
 6. `PATCH` takes the same scalars (`null` clears one); bank account and emergency contact are changed through their own routes, not `PATCH`. A real change audits the changed field NAMES only; a no-op `PATCH` writes nothing (BR-83g).
-7. Permissions and scope are BR-83's: writes `admin.staff.manage`, reads `admin.staff.list_view`; Sub Warehouse Admin 403; cross-scope 404. **The list rows gain no field**: the details are returned only by the detail read (`GET /admin/warehouse-staff/{id}`) and as the result of `POST` and `PATCH`. The detail read shows the date of birth (and every other detail) to anyone holding `admin.staff.list_view` (Super Admin, Tohfa Admin, Main Warehouse Admin): flagged for the owner.
+7. Permissions and scope are BR-83's: writes `admin.staff.manage`, reads `admin.staff.list_view`; Sub Warehouse Admin 403; cross-scope 404. **The list rows gain no field**: the details are returned only by the detail read (`GET /admin/warehouse-staff/{id}`) and as the result of `POST` and `PATCH`. The detail read shows the date of birth (and every other detail) only to a caller holding `admin.staff.manage` for the staff member's warehouse (Super Admin, Tohfa Admin, Main Warehouse Admin); any other holder of `admin.staff.list_view` (a Sub Warehouse Admin) gets the BR-84r limited shape (id, name, designation) since the owner decision of 2026-12-16.
 
 **Failure mode if unenforced.** The form's inputs are silently dropped; a full bank account number or a government ID number is stored and later leaks; personal data appears in the staff list or an audit row; two active staff share an employee id; a failed bank insert leaves a half-created staff member.
 
@@ -6315,6 +6314,267 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 **Test contract.** `apps/api/src/modules/goods-receipts/goods-receipts.qc-photos.test.ts` (`BR-303a`..`BR-303g`); mobile `apps/mobile/src/roles/admin/tests/qc_photo_upload.test.ts` (`BR-303`: the body sends only finished uploads, at most five).
 
 **Open owner items.** (1) The per-item `QualityCheckItemCreate.photoKeys` is still a free-string array stored as-is and returned as-is (no UI sends it); it should get the same treatment before anything uses it. (2) `GoodsReceiptCreate.photos` (GRN photos) likewise stores free strings and returns them raw. (3) No orphan sweep removes a QC photo that was uploaded but never attached.
+
+---
+
+### BR-304 — A UPI / card / net-banking checkout creates a PENDING_PAYMENT order with a gateway order for the server total
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (all payment methods wanted). Amends BR-17; reuses BR-200 (one pricing path), BR-22 (cart hold), BR-251 (invoice), BR-16, BR-20 |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/orders/orders.service.ts` (`checkout` → `placeGatewayOrder`), `orders.payment.service.ts`, `orders.payment.repo.ts`, `orders.repo.ts` (`createOrder` `pending`), `src/payments/` (gateway provider: `mock` / `razorpay`). Migration `0255_order_gateway_payments.sql`. Mobile client: `apps/mobile/src/roles/customer/api/orderPayment.ts` (cites this rule as "BR-220") |
+| **Scope** | Track 1 (Customer app) |
+
+**Rule.**
+1. `POST /orders` with `paymentMethod` `UPI`, `CARD` or `NETBANKING` (Idempotency-Key required) prices the cart through the same path as WALLET and the quote (BR-200), opens a gateway order (Razorpay Orders API) for **exactly the server total in integer paise**, receipt = the order number, and stores the order `PENDING_PAYMENT` / `paymentStatus PENDING` with one `payments` row (`ref_type ORDER`).
+2. The response is the `Order` plus a `payment` block: `gateway RAZORPAY`, `gatewayOrderId`, `razorpayKeyId` (the PUBLIC key id; the secret never leaves the API), `amount` (= `totalAmount`), `currency INR`, `expiresAt`. The block is present only while the order is `PENDING_PAYMENT`. The client never sends an amount.
+3. **Stock hold.** The cart's allocation reservation (`allocations.reserved_qty`, BR-22) becomes the order's hold: the cart is converted, the reservation is NOT released, and nothing is written to the stock ledger. `shelfAvailability` already counts every reservation as a claim, so the held stock cannot be sold twice. No wallet row, no SALE ledger row, no invoice and no `order.confirmed` event exist until the payment is confirmed (BR-305).
+4. **Replay.** The same Idempotency-Key returns the same order and the same `gatewayOrderId`, and opens no second gateway order (the key is stored on the order, unique per customer; a concurrent duplicate gets the winner's order).
+5. **Unavailable.** When the gateway has no configured key id / secret, when the gateway refuses or does not answer, or when `system_config.checkout.gateway_payment_window_minutes` is missing or not a positive whole number, checkout is 503 `PAYMENT_GATEWAY_UNAVAILABLE` and nothing is written (the app shows its "online payment unavailable" path). Under `PAYMENT_PROVIDER=mock` the gateway order id and key id are synthetic, but the signature scheme is the real HMAC (mock secret), so the same verify code runs.
+6. The order response is the same allow-list serializer as every customer order: no farm identity (BR-16), no handover OTP or its hash (BR-20).
+
+**Failure mode if unenforced.** An amount chosen by the client is charged; a retried request opens a second gateway order or a second order; the held stock is sold to someone else while the customer pays; an unpaid order looks like a purchase.
+
+**Test contract.** `apps/api/src/modules/orders/orders.gateway-payment.test.ts` (`BR-304: …`, unit, fakes) and `orders.gateway-payment.db.test.ts` (`BR-304 / BR-305 (DB)`, PostgreSQL, needs migration 0255).
+
+---
+
+### BR-305 — Only a verified, captured payment confirms a gateway order, through ONE confirm function shared by verify and the webhook
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (all payment methods wanted). Extends BR-251, BR-163, BR-36 |
+| **Status** | DERIVED |
+| **Layer** | API: `orders.payment.service.ts` (`verify`, `confirmCapture`, `handleWebhookEvent`), `POST /orders/{id}/payment/verify` (`orders.routes.ts`), `POST /webhooks/razorpay` (`topup.service.ts` hands non-top-up events to the order payment service), `src/payments/checkoutSignature.ts`. Mobile client cites this rule as "BR-221" |
+| **Scope** | Track 1 (Customer app) |
+
+**Rule.**
+1. `POST /orders/{id}/payment/verify` takes the Razorpay handler response (`razorpayOrderId`, `razorpayPaymentId`, `razorpaySignature`). The signature must equal HMAC-SHA256(`<gatewayOrderId>|<paymentId>`, key secret) for **this order's** gateway order; otherwise 422 `PAYMENT_SIGNATURE_INVALID` and nothing changes.
+2. Under the `razorpay` provider the server then reads the payment from Razorpay: a different gateway order is 422 `PAYMENT_SIGNATURE_INVALID`; an amount other than the server total is 409 `PAYMENT_AMOUNT_MISMATCH`; a payment only `authorized` (or Razorpay unreachable) is **202** `{code: PAYMENT_PENDING, orderId}` — not an Order, the app polls `GET /orders/{id}`.
+3. A captured payment for the right amount runs `confirmCapture`, which locks the order row and, only while it is `PENDING_PAYMENT`: converts the held reservation into SALE stock-ledger rows exactly as wallet checkout does, sets `CONFIRMED` / `PAID`, marks the `payments` row `CAPTURED` with the gateway payment id, writes `order_status_history`, issues the BR-251 invoice (payment reference: none from the wallet) and an `audit_log` row in the same transaction, and publishes `order.confirmed` after commit. A second verify, or a webhook for the same capture, changes nothing (200 with the Order / `duplicate: true`).
+4. The `payment.captured` webhook (signature checked with `RAZORPAY_WEBHOOK_SECRET`, as for top-ups) calls the same `confirmCapture`, so a payment the app never verified still confirms the order.
+5. A capture for an order that is already `CANCELLED` (expired or cancelled, BR-306) never re-confirms it: `paymentStatus` becomes `REFUND_DUE` (a person refunds it) and verify answers 409 `ORDER_PAYMENT_EXPIRED`. If the held stock is gone when the capture arrives (the SALE row is refused), the order is cancelled, its hold released, and the payment marked `REFUND_DUE` the same way.
+6. Another customer's order is 404 (never 403, BR-36). A WALLET order has nothing to verify: 409 `ORDER_NOT_AWAITING_PAYMENT`.
+
+**Failure mode if unenforced.** A forged or replayed client callback confirms an unpaid order; verify and the webhook each convert stock and issue an invoice (double sale); a late capture silently resurrects a cancelled order or is silently kept.
+
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-305: …`), `orders.gateway-payment.db.test.ts`, `apps/api/src/modules/topup/topup.order-webhook.test.ts` (`BR-305: …` webhook routing).
+
+---
+
+### BR-306 — An unpaid gateway order is cancelled by the customer or expires after a configured window, releasing its hold and slot
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (all payment methods wanted). Extends BR-247 (customer cancel), BR-22 (hold release) |
+| **Status** | DERIVED |
+| **Layer** | API: `orders.service.ts` (`cancelOwnOrder`), `orders.payment.service.ts` (`cancelPendingInTx`, `expireUnpaidOrders`), job `order-payment-expiry-sweep` (`src/jobs/queue.ts`, `worker.ts`). Config `system_config.checkout.gateway_payment_window_minutes` (migration 0255, seeded 15). Mobile client cites this rule as "BR-222" |
+| **Scope** | Track 1 (Customer app) |
+
+**Rule.**
+1. `payment.expiresAt` = order time + `checkout.gateway_payment_window_minutes` (system_config, never a literal), stored on the order (`payment_expires_at`).
+2. `POST /orders/{id}/cancel` on the caller's own UPI/CARD/NETBANKING order while `PENDING_PAYMENT`: `CANCELLED`, the held reservation goes back to its allocations exactly once, a booked delivery slot is released, history + `audit_log` in the same transaction, `order.cancelled` after commit; the response is the full `Order`. No money moves and no stock-ledger row is written (none was).
+3. For a UPI/CARD/NETBANKING order in any other status the cancel is 409 `ORDER_NOT_AWAITING_PAYMENT`: a paid gateway order is not cancelled through the wallet-refund path of BR-247 (its money is at the gateway). WALLET orders keep BR-247 unchanged.
+4. The `order-payment-expiry-sweep` job (every minute) cancels each ONLINE order still `PENDING_PAYMENT` past `payment_expires_at`, the same way (actor `JOB`, action `order.payment.expire`). It re-checks under the row lock and is idempotent: a second run expires nothing.
+5. A capture that arrives for an order still `PENDING_PAYMENT` but past `expiresAt` and not yet swept is confirmed (its hold was never released). After expiry/cancel it becomes `REFUND_DUE` (BR-305.5).
+
+**Failure mode if unenforced.** An abandoned payment holds stock and a slot forever; a double cancel releases the hold twice (phantom stock); a paid UPI order is cancelled with no refund.
+
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-306: …`), `orders.gateway-payment.db.test.ts` (`BR-306 (DB)`).
+
+**Open owner items.** (1) Refunds of `REFUND_DUE` order payments are manual (no automatic gateway refund for orders yet). (2) A customer cannot self-cancel a CONFIRMED order paid by UPI/card/net banking (needs a gateway refund flow). (3) Admin cancel (`POST /admin/orders/{id}/cancel`) and warehouse reassignment of a `PENDING_PAYMENT` online order do not release or move the hold (`fulfilment.service.ts` was not changed); only the customer cancel and the expiry sweep release it. Until that is decided, staff should let such an order expire rather than cancel or reassign it.
+
+---
+
+### BR-307 — CASH is not a customer checkout method
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (all payment methods wanted, cash excluded for online orders). Supersedes the Track-1 501 for CASH (BR-15/BR-17) |
+| **Status** | DERIVED |
+| **Layer** | API: `orders.service.ts` `assertPaymentMethod` (checkout and quote). Mobile client cites this rule as "BR-223" |
+| **Scope** | Track 1 (Customer app) |
+
+**Rule.** `POST /orders` and `POST /orders/quote` with `paymentMethod: CASH` are 422 `PAYMENT_METHOD_DISABLED`, checked before anything is read or written. (Counter sales keep their own CASH rules, BR-94.)
+
+**Failure mode if unenforced.** A cash-on-delivery order is confirmed with nothing paid, contradicting BR-17.
+
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-307: …`), `orders.test.ts` (`BR-307: rejects CASH payment method with 422 PAYMENT_METHOD_DISABLED`, formerly the BR-15 501 test).
+
+---
+
+### BR-308 — Only a server-CONFIRMED order is shown to the customer as a successful purchase
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (all payment methods wanted) |
+| **Status** | DERIVED |
+| **Layer** | API: order status is only ever set `CONFIRMED` for a gateway order by `confirmCapture` (BR-305); `GET /orders/{id}` exposes `status`, `paymentStatus` and the `payment` block. Client: `apps/mobile/src/roles/customer/api/orderPayment.ts` `outcomeForOrder`, `CheckoutScreen` (cites this rule as "BR-224") |
+| **Scope** | Track 1 (Customer app) |
+
+**Rule.** The app shows success only for an order whose server `status` is `CONFIRMED`; an SDK "success" alone is never success. Server side: a gateway order stays `PENDING_PAYMENT` (with its `payment` block) until a verified capture; verify answers 202 `PAYMENT_PENDING` while the payment is only authorized; pending/unpaid orders are not purchases (customer purchase stats and catalog "bought" signals already exclude `PENDING_PAYMENT`).
+
+**Failure mode if unenforced.** A customer is told an order is placed when the payment failed, or an unpaid order is packed.
+
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-308: …`, `BR-305 / BR-308: … authorized -> pending`).
+
+### BR-309 — The order stock check counts what checkout already set aside for the order, plus the free shelf; the dashboard counts CONFIRMED orders that are short
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (the stock check reported shortages that were not real, and the admin app showed `—` because no rule was agreed). Supersedes the per-line maths of BR-156; extends BR-163 and BR-100 |
+| **Status** | DERIVED (the rule is the owner's decision of 2026-12-15; two details are UNCONFIRMED implementer defaults, see *Not covered*) |
+| **Layer** | API: `GET /admin/orders/{id}/stock-check` and the `stockShortageOrders` field of `GET /admin/orders/summary` (`fulfilmentService.checkStock` / `getOrdersSummary`), both reading ONE shared statement (`apps/api/src/modules/orders/stockCheck.repo.ts` `stockCheckFiguresSql`) and ONE rule function (`stockCheck.rule.ts` `evaluateOrderStock` / `countShortOrders`). Client: `apps/mobile/src/roles/admin/screens/warehouse/orders/StockCheckScreen.tsx` and the Orders dashboard "Stock Shortage" card |
+| **Scope** | Track 1 (Admin app, Main and Sub Warehouse) |
+
+**Rule.**
+1. **Why the old maths was wrong.** At checkout the order's stock already leaves the shelf: `convertAllocationsAndAppendStockLedger` (and the DIRECT/MARKET confirm) writes `SALE` rows (`ref_type` `ORDER`, `ref_id` the order) and the ledger trigger lowers `qty_available`. BR-156 then compared the ordered quantity with that already-reduced shelf, so a fully stocked order could read as short (a batch the order emptied read 0).
+2. **Per line**, at the order's warehouse, for the line's crop and grade, in integer grams:
+   - `orderedKg` = the line's `qty_kg`;
+   - `setAsideKg` = what was already taken for THIS order: the absolute sum of its `SALE` rows on batches of that crop and grade at that warehouse, net of the `RETURN_IN` rows a cancellation (`ref_type` `ORDER_CANCEL`, the order) or a refunded return (`ref_type` `return_request`, a return of the order) put back (BR-249); never below zero. The ledger is read only (BR-37);
+   - `freeShelfKg` = what is on the shelf now and claimed by nothing else: the BR-100 effective shelf (`shelfFreeSql`: `qty_available` less cart holds and pending DIRECT/MARKET sale lines) summed over the `ACTIVE` batches of that crop and grade at that warehouse;
+   - `coveredKg` = min(`orderedKg`, `setAsideKg` + `freeShelfKg`); `shortageKg` = `orderedKg` − `coveredKg` (≥ 0);
+   - line `status` = `SHORTAGE` when `shortageKg` > 0, else `IN_STOCK`; order `status` = `INSUFFICIENT` when any line is short, else `AVAILABLE`.
+3. **Several lines of one crop and grade** (a DIRECT sale split across batches) share one set-aside and one free shelf, handed out in line order (set-aside first, then free shelf), because checkout does not record which line a `SALE` row is for. The group is short exactly when its total ordered quantity exceeds set-aside + free shelf.
+4. **Response fields** (names kept so existing consumers do not break): `orderedKg`; `reservedKg` = the set-aside counted for the line; `availableStockKg` = `freeShelfKg` of the line's crop and grade; `availableKg` = `coveredKg`; `shortageKg`; `status`. Every quantity is a kg string with three decimals.
+5. **Any status answers.** A check on a `PACKED` or later (`PACKED`, `READY_FOR_PICKUP`, `DISPATCHED`, `OUT_FOR_DELIVERY`, `DELIVERED`, `PICKED_UP`, `RETURNED`), `CANCELLED` or `PENDING_PAYMENT` order is answered (not 404), but only a `CONFIRMED` order (still to be packed) can be short in a way that matters.
+6. **Dashboard count.** `GET /admin/orders/summary` returns `stockShortageOrders`: the number of `CONFIRMED` orders inside the same scope and the same `warehouseId` / `from` / `to` filters as its other counts that have at least one `SHORTAGE` line, computed from the same statement and the same rule function as the single-order check (one query for all orders, no per-order call), so the two can never disagree.
+7. **Scope and privacy.** Permission `order.list.view_all` for both; an order outside the caller's warehouse scope is 404 like an unknown id, and a summary `warehouseId` outside it answers zeros, never 403 (BR-30). Read-only, no audit row. No batch, farmer or farm field is read or returned (BR-16).
+8. **Bounded queries.** The check is two statements whatever the number of lines (the order, then the figures); the summary count is one statement whatever the number of orders.
+
+**Not covered — UNCONFIRMED implementer defaults.**
+- A `PENDING_PAYMENT` order's own hold (a cart reservation for a gateway order, or its pending DIRECT/MARKET sale lines) is a claim inside BR-100's free shelf and is not part of its set-aside, so such an order can read short against its own hold. It is never counted on the dashboard.
+- The line-order hand-out of item 3.
+- **Reassigned orders.** Only stock set aside at the order's CURRENT warehouse counts. An order reassigned after checkout (`POST /admin/orders/{id}/assign-warehouse`, BR-27) keeps its `SALE` rows at the original warehouse, so at the new warehouse it reads short unless that warehouse's free shelf covers it. This follows the owner's wording ("from that warehouse's batches"); the dev data of 2026-12-15 has two such orders (placed at Kotagiri, reassigned to Ooty, already past packing). Whether a reassignment should move the set-aside is an owner question.
+
+**Failure mode if unenforced.** Warehouse staff see shortages for orders whose stock is already set aside (and the dashboard inflates the count), chase stock that is not missing or hold up packing; or, read the other way, an order without its stock is packed as if covered.
+
+**Test contract.** `apps/api/src/modules/orders/fulfilment.stockcheck.test.ts` (unit: `BR-309: …` covered by set-aside; free shelf fills the gap; real shortage; cancelled/restocked netting; exact grams; same crop+grade lines; summary counts only CONFIRMED orders with a shortage; out-of-scope order 404 and out-of-scope summary filter 0), `apps/api/src/modules/orders/fulfilment.stockcheck.db.test.ts` (PostgreSQL, rolled back: the shared SQL on a real ledger, ORDER_CANCEL netting, summary agrees with the single-order check), `apps/mobile/src/roles/admin/tests/orders_stock_check.test.ts` (mappers and wiring).
+
+---
+
+### BR-310 — A farmer delivery received short of what the purchase order still expects records the shortfall and a reason, moves the order to PARTIALLY_RECEIVED, tells the farmer, and can be closed short
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-15 ("yes, draft and implement": the Quantity Verification step showed Expected / Received / Difference / Shortage and nothing was saved, explained, reflected on the purchase order or told to the farmer). Wording and behaviour follow the transfer receipt precedent (BR-102 item 5: a short line records the variance and needs a note; BR-126), which is NOT changed. Interacts with BR-106 (stocking), BR-10 (quality counter-offer), BR-30, BR-35, BR-118 |
+| **Status** | DERIVED (the rule is the owner's request; every default listed under *Not covered* is an UNCONFIRMED implementer default) |
+| **Layer** | API: `POST /admin/goods-receipts` (`goodsReceiptsService.createGoodsReceipt`, `receiptShortfallGrams`; repo `findReceiptIntake`, `setPurchaseOrderStatus`), the receipt reads (`GET /admin/goods-receipts`, `/{id}`, the receipts nested in `GET /admin/purchase-orders/{id}`), `POST /admin/purchase-orders/{id}/close-short` (`purchaseOrdersService.closeShort`, permission `purchase.order.close_short`); `db/migrations/0256_goods_receipt_shortfall.sql`; event `goods.receipt.short` -> template `GOODS_RECEIPT_SHORT`. Client: the admin Goods Receiving wizard (Quantity Verification / Quantity detail), Receiving History detail, Shipment detail "Close as short" |
+| **Scope** | Track 1 (Admin app, Main and Sub Warehouse; farmer in-app notification) |
+
+**Rule.**
+1. **Expected vs received.** For a new goods receipt, `expectedKg` = the purchase order's `quantity_kg` minus the `gross_qty_kg` of ALL its earlier receipts (whatever their quality-check outcome: the same "received so far" the admin app's "Received X of Y" sums), never below 0. `shortfallKg` = max(0, `expectedKg` - `grossQtyKg`). Computed by the SERVER in integer grams from the stored order and receipts, with the purchase order row locked (`FOR UPDATE`) so two receipts of one order are measured one after the other. Never taken from the client.
+2. **Reason.** A receipt with `shortfallKg` > 0 requires `shortfallReason` in `TRANSIT_LOSS`, `WEIGHING_DIFFERENCE`, `PARTIAL_HARVEST`, `FARMER_NOT_DELIVERED_BALANCE`, `OTHER`; when `OTHER`, a non-empty `shortfallNote` (trimmed, at most 500 characters; optional for the other reasons). Missing reason: 422 `VALIDATION_FAILED` on `body.shortfallReason`; `OTHER` without a note: 422 on `body.shortfallNote`; nothing is written (no receipt, purchase-order change, audit row, idempotency claim or notification). A receipt that is NOT short **ignores** a reason or note it was sent (all three columns NULL), because the app compares with the ordered quantity and may ask for a reason on a later receipt the server finds is not short (see *Not covered*).
+3. **Persisted and read back.** `goods_receipts.shortfall_qty_kg`, `shortfall_reason`, `shortfall_note` (nullable; a quantity always with its reason; `OTHER` always with a note: CHECK constraints). Returned as `shortfallQtyKg` / `shortfallReason` / `shortfallNote` on the create response, the list rows, the detail and the receipts nested in the purchase-order detail. Receipts recorded before 0256 keep NULL: nothing is computed retroactively.
+4. **Purchase order.** After the receipt, an `ISSUED` or `PARTIALLY_RECEIVED` order becomes `RECEIVED` when the gross received in total covers `quantity_kg`, else `PARTIALLY_RECEIVED` (existing `po_status` values; no enum value is added). A `RECEIVED` or `CANCELLED` order keeps its status. The receipt's audit row carries `purchaseOrderStatus: { before, after }`.
+5. **Close short.** `POST /admin/purchase-orders/{id}/close-short` (`purchase.order.close_short`) with `{ reason, note? }` (same reason set; note required for `OTHER`) moves a `PARTIALLY_RECEIVED` order to `RECEIVED` and stores `short_closed_at`, `short_closed_by`, `short_close_reason`, `short_close_note`, with one `purchase.order.close_short` audit row in the same transaction (BR-35). Any other status: 409 `INVALID_STATE_TRANSITION`, nothing written. Another warehouse's order is the same 404 as an unknown one (BR-30). A closed-short order is no longer an incoming shipment and a new receipt on it is 409 `INVALID_STATE_TRANSITION`.
+6. **Farmer notification.** After commit, best-effort (the BR-163 pattern), never failing the receipt: the farmer of the order gets `goods.receipt.short` (template `GOODS_RECEIPT_SHORT`: GRN number, produce name, shortfall kg, reason CODE). Never the admin's note, never another farmer's data. A replay (BR-118) notifies nobody again.
+7. **Money and stock unchanged.** Nothing here touches payouts (price x `accepted_qty_kg`), the stock ledger or BR-106 stocking.
+
+**Not covered — UNCONFIRMED implementer defaults.**
+- The reason set, the 500-character note bound, and the farmer seeing the reason as its code (no translated label in the notification).
+- "Received so far" counts every earlier receipt's gross, including one the quality check rejected (matches the app's existing figure); a re-delivery to replace rejected goods is therefore not expected by the order.
+- A reason sent on a receipt that is not short is ignored rather than refused (422), because the wizard's "expected" is the ordered quantity, not the outstanding one.
+- A receipt that covers the order moves it to `RECEIVED` (the first code path that moves a purchase order past `ISSUED`); an extra delivery on a `RECEIVED` order (not closed short) is still recorded, as before. Whether a `CANCELLED` order may take a receipt is not re-decided here.
+- Permission `purchase.order.close_short` grants mirror `purchase.order.view` (SUPER, TOHFA, MAIN `all`; SUB `own`); a Main admin with assigned warehouses is confined to them.
+- Close short has no Idempotency-Key (no money moves; a repeat is the 409) and does not notify the farmer.
+
+**Failure mode if unenforced.** A short farmer delivery leaves no record of how much was missing or why, the purchase order still looks fully open, the farmer never learns the warehouse received less, and an order whose balance will never come sits in the incoming queue forever; or a client-side figure decides the shortfall.
+
+**Test contract.** `apps/api/src/modules/goods-receipts/goods-receipts.shortfall.test.ts` (unit, `BR-310: …`: server-computed shortfall from the outstanding quantity including a second receipt on the same order, exact grams, missing reason 422, OTHER needs a note, reason ignored when not short, closed-short order 409, audit carries the purchase-order move, notification after commit with the code and never the note, notification failure does not fail the receipt), `apps/api/src/modules/purchase-orders/purchase-orders.close-short.test.ts` (unit: close moves to RECEIVED with an audit row, 409 from any other status, out-of-scope 404, audit failure rolls back, body rules), `apps/api/src/rbac/rbac.test.ts` (grant rows), `apps/mobile/src/roles/admin/tests/receiving_shortfall.test.ts` (mappers and wiring). The SQL runs only against a database with 0256 applied (the existing DATABASE_URL-gated goods-receipt suites exercise it).
+
+### BR-311 — Home shows one rail per category that has products, after the curated rails
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-16 (the customer Home should show every category as its own row of products, as in the Figma home design) |
+| **Status** | DERIVED (the rule is the owner's request; the rail size and ordering are UNCONFIRMED implementer defaults) |
+| **Layer** | API: `GET /catalog/home` (`CatalogService.getCatalogHome`, `categoryRails`) |
+| **Scope** | Track 1 (customer app Home) |
+
+**Rule.**
+1. After the admin-curated rails (BR-152), `sections` carries one rail per active category that has at least one sellable product, in the category order the catalog already returns. The rail's `id` is the category id, its `title` the category name, its `subtitle` null.
+2. A category a curated rail already targets (a BR-152 `CATEGORY` rail) is not repeated.
+3. Items are the category's products through the BR-16 serializer, filtered by the caller's warehouse like the other catalog reads, name order, at most 10 per rail (a layout size, UNCONFIRMED). A category with no products gets no rail.
+
+**Failure mode if unenforced.** A customer sees only "For You" and the few curated rails and has to open Categories to find anything else; or a curated category shows twice.
+
+**Test contract.** `apps/api/src/modules/catalog/catalog.test.ts` (`BR-311: …`: a rail per category with products and none for an empty one, titles/ids, at most 10 items, no farm identity; a curated category is not repeated).
+
+---
+
+### BR-312 — A business customer's GST & business record is "Recorded" only when every required item is present; a GSTIN is format-checked and recorded, never marked verified
+
+| | |
+|---|---|
+| **Source** | Owner design 2026-12-16 (Figma frames "GST & Business" list and "M12-574a Edit GST & Business Details") |
+| **Status** | DERIVED (the Recorded/Incomplete split and the field list are the owner's design; the defaults marked UNCONFIRMED below are implementer choices) |
+| **Layer** | API: `GET /admin/customers` (items, `summary.businessIncomplete`, `segment`, `gstRecord`), `GET /admin/customers/{customerId}`, `PATCH /admin/customers/{customerId}`; pure function `gstRecord()` in `apps/api/src/modules/customers/gstRecord.ts` (mirrored in SQL by `GST_INCOMPLETE_SQL` in `customers.repo.ts` for the summary count and the filter). Mobile: Super Admin Customers Management, "GST & Business" list and "GST & Business Details" page. |
+| **Scope** | Track 1 (admin app) |
+
+**Rule.**
+1. The record applies to business customers only (`customerType` B2B or HORECA). A RETAIL customer has no GST record: `gstRecordStatus` is `null` and `missingRequired` is `[]`, and it never appears on the GST & Business list (`segment=BUSINESS`).
+2. A business customer's record is `RECORDED` only when ALL of these are present: the legal/business name (`businessName`, non-blank), the business type (`businessType`, non-blank), a format-valid GSTIN (`^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$`, the same pattern as the `customers_gstin_format_chk` constraint and the app's `isValidGstin`) and a billing address with line 1, city, state and a 6-digit pincode. Otherwise it is `INCOMPLETE`.
+3. `missingRequired` lists exactly the missing items, as codes in this fixed order: `BUSINESS_NAME`, `BUSINESS_TYPE`, `GSTIN` (absent or not format-valid), `BILLING_ADDRESS`. It is `[]` exactly when the record is `RECORDED`. The app turns the codes into display text; the API never sends display text.
+4. ONE pure function computes status and missing items for the list items and the detail. The list `summary.business` (existing) and `summary.businessIncomplete` count the whole visible set (BR-91e), not the page or the filters; the `gstRecord` list filter and the count use an SQL predicate that mirrors the function item for item.
+5. GST is recorded, not verified: this release integrates no GST verification service. The GST & Business page shows a fixed "Not verified (no verification service is integrated)" and "Verification reference or date: Not supported", and has no verified toggle. `customers.gst_verified` and the `gstVerified` request/response field are KEPT for compatibility (other clients and the existing BR-160 PATCH contract); the app never sends `gstVerified`, and `gstVerified` plays no part in the Recorded/Incomplete status.
+6. New editable fields on `PATCH /admin/customers/{customerId}` (`customer.profile.edit`): `contactPerson`, `businessPhone` (`^\+?[0-9]{10,15}$`, the BR-180 contact-phone pattern), `businessEmail` (an e-mail, at most 254 characters), `businessAddress` (a `CustomerAddressInput`, or `null` to clear). `gstin`, `gstVerified`, `registeredBusinessName` and `gstRegisteredAddress` additionally require a non-`view` `customer.gst_details.manage` scope (403 `FORBIDDEN` otherwise, as BR-160e already does for `gstin`). A malformed field is 422 `VALIDATION_FAILED` with `errors["body.<field>"]`.
+7. The billing address is stored like the existing create-time `businessAddress`: a `customer_addresses` row (label `OFFICE` when none is given, never the default address), now pointed at by `customers.billing_address_id` (migration 0257). Replacing it inserts a new row and soft-deletes the previous billing row only when it is not the default address and no order uses it as a delivery address (an order's address is never rewritten).
+8. The audit row (`customer.profile.edit`, same transaction) lists the changed field NAMES in `after.changedFields`; it never carries the values of the contact person, business phone, business e-mail or any address (personal data), and nothing logs them.
+9. Masking (BR-92): for an `own` (masked) actor `businessPhone`, `businessEmail` and `businessAddress` are ABSENT; the status is still computed from the full record.
+10. `invoicesIssued` (detail only) counts the customer's invoices with status `ISSUED` or `CREDIT_NOTED` that are not credit notes. `updatedAt` is `customers.updated_at`, or `createdAt` when the row was never updated.
+
+**UNCONFIRMED defaults (owner to confirm).** (a) Contact person, business phone, business e-mail, registered business name and GST registered address are optional (not part of "Recorded"). (b) "Invoices issued" excludes DRAFT, CANCELLED and credit notes. (c) Existing business customers get no billing address backfilled: they show "No billing address recorded" until an admin records one. (d) Country is shown as India and is not stored (`customer_addresses` has no country column). (e) Registered business name and GST registered address are GST fields (need `customer.gst_details.manage`). (f) The dashboard `detailsPending` count (BR-160 era, which still counts an unverified GSTIN as pending) is NOT changed by this rule.
+
+**Failure mode if unenforced.** An admin believes a B2B buyer's GST record is complete when the GSTIN or billing address is missing and invoices go out without them; or the app shows a "verified" GSTIN that nobody verified.
+
+**Test contract.** `apps/api/src/modules/customers/customers.gst-business.test.ts` (`BR-312: …`: every missing combination and GSTIN format; RETAIL has no record; list items and detail carry the status; summary count passed through; PATCH accepts and rejects the new fields with 422 on the field; GST fields need the GST scope; audit image has field names and no values; masked actor; out-of-scope 404). Mobile: `apps/mobile/src/roles/admin/tests/gst_business_logic.test.ts` and `gst_business_wiring.test.ts`.
+
+---
+
+### BR-313 — No invented or default pictures: a product, cart line, order thumbnail or listing crop shows its own admin-uploaded picture or an empty neutral tile
+
+| | |
+|---|---|
+| **Source** | Owner review of PR #209 on 2026-12-16 ("No fallback for pictures") |
+| **Status** | DERIVED (the rule is the owner's review instruction) |
+| **Layer** | API: `serializeProduct` / `serializeRestockingProduct` (`catalog.service.ts`, `photos`), order thumbnails (`orders.service.ts`, `thumbnails[].imageUrl`), cart lines (`cart.service.ts`, `items[].imageUrl`). Mobile: farmer Create Listing steps 1 and 2; customer product card, product detail and modals, cart bar, Checkout cart pill, Home category rails, cart, order history and tracking. |
+| **Scope** | Track 1 (customer app, farmer listing flow) |
+
+**Rule.**
+1. A product's `photos` is its own `photo_url` when it has one, else the crop type's signed admin-uploaded image (BR-263), else `[]`. The API never builds a picture URL that nobody uploaded (for example from the icon key or the crop id).
+2. An order thumbnail's `imageUrl` is the crop type's signed image, or `null`. A cart line's `imageUrl` is the crop type's signed image, or `null`.
+3. The app renders a picture only from those URLs (and, on the Home category rails, only from the category's own `imageUrl`). With no picture, or a picture that fails to load, it shows an empty neutral tile in the existing placeholder style: never a bundled stock or "matching" photo picked by name, slug or position.
+4. The farmer Create Listing steps show the crop type's own image or an empty neutral tile; never a bundled stock crop photo.
+
+**Failure mode if unenforced.** A customer or farmer sees a photo that is not of the product being sold (a stock strawberry on a cart holding carrots), or a broken link to a file nobody uploaded, and trusts it as the real produce.
+
+**Test contract.** `apps/api/src/modules/catalog/catalog.test.ts` (`BR-313: …`: in-stock and restocking products with no photo and no crop image have `photos` `[]`, the restocking product carries only its own signed image, both pass the response schema), `apps/api/src/modules/orders/orders.thumbnails.test.ts` (`BR-313: …`: a thumbnail without a crop image carries `imageUrl: null` and passes the order summary schema), `apps/api/src/modules/cart/cart.image.test.ts` (`BR-313: …`: a cart line without a crop image carries `imageUrl: null`). Mobile: `apps/mobile/src/tests/br-313_no_invented_pictures.test.ts` (source-reading: the listing screens, product card, Home, modals, grid, detail, cart, checkout and order screens reference no stock-photo fallback; the Home rails use only the category's own `imageUrl`; the cart bar has no default fruit pictures; the order thumbnail type allows `null` and is guarded).
+
+---
+
+### BR-314 — The admin invoice detail shows each figure from its real source (the invoice row and the order it names), to admin readers only; a figure with no source stays the dash
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-16 (fill the admin invoice detail's dashes with real data wherever a source exists); extends BR-128 (buyer), BR-36 / BR-30 (visibility unchanged), BR-92 (no mobile), BR-251 (checkout invoice); `docs/rbac.json` `invoice.view_own` (existing code, unchanged) |
+| **Status** | DERIVED (the "Generated by" classification below is an implementer reading of the issuing paths, awaiting owner confirmation) |
+| **Layer** | API: `invoicesService.getInvoice` (`toInvoiceAdminContext`, gate on the resolved visibility), `invoicesRepo.findAdminContext`, `invoicesRepo.listInvoices` (same-query joins). Mobile: `billing-invoices/mappers.ts` (`toInvoiceDetail`), `InvoiceDetailScreen.tsx`, `screens/finance/InvoicesGstBillingScreen.tsx`. No schema change. |
+| **Scope** | Track 1 (admin app: Finance "Create or View Invoice", an order's View Invoice, the warehouse billing area) |
+
+**Rule.**
+1. `GET /invoices/{id}` always carries `adminContext`. It is an object only when the caller's `invoice.view_own` grant resolves to an admin visibility (`all`; or a Sub Warehouse Admin's `warehouses`, for an invoice of its own warehouse's order, which is the only kind it can read); for a customer or farmer reading their own invoice it is `null`. The decision is made on the server from the resolved visibility, never by hiding in the app.
+2. The block is an explicit allow-list built from the invoice row and the order it names: `createdAt` (`invoices.created_at`), `generatedBy`, `customerCode` (the invoice customer's `customers.customer_code`, or `null`), and `order` (`orders.order_number`, `channel`, `warehouse_id` with `warehouses.name`, `payment_status`, `payment_method`, `discount`, `placed_at`), or `order: null` when the invoice names no order. No farm, farmer or batch field, no mobile, no address and no OTP is read or returned, at any depth.
+3. `generatedBy` is `{ source: SYSTEM }` when the invoice was issued on the checkout path (idempotency key `order-invoice:<orderId>`, BR-251), by the buyer's own action (the issuing user is the invoice customer's user, e.g. a cancellation credit note) or with no issuer; a customer's name is never shown as the issuer. It is `{ source: STAFF, staffName }` (the issuing user's `users.full_name`) when the issuing user holds a staff role assignment (any role other than CUSTOMER and FARMER). Otherwise it is `null`.
+4. `GET /invoices` rows carry `buyerName` (the BR-128 rule) and `orderNumber` (the named order's number; `null` on a farmer-side invoice), read in the same query as the rows (no per-row read), with the list's visibility unchanged.
+5. The admin detail screen shows: Order No. = `adminContext.order.orderNumber` (else the number of the order the screen was opened from when the invoice names that order, else the dash); Sales channel, Warehouse, Payment status and Payment method from `adminContext.order` (else the dash); Bill To = the buyer's name and, when known, "Customer ID: <customer code>", never a mobile (BR-92); each line's unit from `InvoiceDetail.lines[].unit` (the grade stays inside the description, as issued); Discount = the order's discount, the row hidden when the invoice names no order (never an invented 0); the timeline's "Invoice Generated" = `createdAt`, "Invoice Linked to Order" = `order.placedAt`, that step hidden when there is no order; Generated By = "System" (an i18n string) or the staff name, else the dash. The Finance invoice list's title and subtitle show the row's `orderNumber` and `buyerName`, else the dash.
+
+**Failure mode if unenforced.** The admin sees dashes for facts the system holds; or a customer reading their own invoice receives TOHFA-internal fields (warehouse, staff names); or a customer's name is shown as the staff member who generated an invoice; or a mobile reaches the invoice view.
+
+**Test contract.** API (`apps/api/src/modules/invoices/invoice-admin-context.test.ts`, fake repo / fake executor): `BR-314a` every admin visibility gets the block built from the source and it parses with the strict schema; extra source columns (farm, batch, mobile, address, OTP) never reach it at any depth. `BR-314b` a customer and a farmer reading their own invoice get `adminContext: null` and the source is never read. `BR-314c` a Sub admin's warehouse visibility is handed to `findById`; an invoice outside it is 404 and no block is read. `BR-314d` an invoice that names no order has `order: null`. `BR-314e` the "generated by" classification. `BR-314f` the list is one statement and maps `buyerName` / `orderNumber` by allow-list. The DB-backed key-set test `BR-128a` lists `adminContext`. Mobile (`apps/mobile/src/roles/admin/tests/br-314_invoice_admin_detail.test.ts`): the detail mapper fills every figure from the block, hides the discount and linked-to-order rows without an order, never emits a mobile, applies the "Generated by" rule, and the screens are wired to those fields (source-reading checks).
+
+---
 
 ## Open contradictions — DO NOT GUESS
 

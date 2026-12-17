@@ -39,8 +39,6 @@ vi.mock('@tohfa/mobile-ui', () => ({
   Skeleton: 'Skeleton',
 }));
 
-vi.mock('../screens/listings/cropImages', () => ({ cropPhotoFor: () => null }));
-
 const listingsApi = vi.hoisted(() => ({ listGrowableCrops: vi.fn() }));
 vi.mock('../api/listings', () => listingsApi);
 

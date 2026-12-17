@@ -29,8 +29,9 @@
  * Cancel (M5S17), order issues (M5S16) and dispatch (M5S14) are wired to their
  * writes (POST .../cancel, .../issues, .../dispatch) through useOrderAction,
  * exactly like pack and verify-otp: each reaches its success step only after a
- * 2xx. The stock check (M5S05) only reads the live order and shows
- * ADMIN_NO_VALUE where a figure has no source.
+ * 2xx. The stock check (M5S05) reads the live order and GET
+ * /admin/orders/{id}/stock-check (BR-309), and is gated on order.list.view_all
+ * (availability.ts 'orderStockCheck').
  * Delivery preparation and dispatch (M5S13, M5S14) are wired but availability.ts
  * takes delivery out of the app (pickup only, BR-21), so the flow refuses those
  * two routes and renders the dashboard; they stay in code.
@@ -78,7 +79,15 @@ import type {
   WarehouseScope,
   WarehouseTab,
 } from './types';
-import { useDeliveryPartners, useOrder, useOrderAction, useOrderList, useOrderTaskCounts } from './useOrdersData';
+import {
+  useDeliveryPartners,
+  useOrder,
+  useOrderAction,
+  useOrderList,
+  useOrderStockCheck,
+  useOrderTaskCounts,
+  useOrderTotals,
+} from './useOrdersData';
 
 /** Route params passed between order screens. Loose on purpose: they come from deep links. */
 export type OrdersRouteParams = Record<string, any> | null;
@@ -165,11 +174,17 @@ function LiveSubDashboardRoute({ base, warehouseId }: LiveRouteProps) {
 function LiveMainDashboardRoute({ base, warehouseId, selector }: LiveRouteProps) {
   const tasks = useOrderTaskCounts(warehouseId);
   const recent = useOrderList(warehouseId);
+  const allWarehouseIds = (selector.warehouseOptions ?? []).flatMap((w) => (w.warehouseId === undefined ? [] : [w.warehouseId]));
+  const totals = useOrderTotals(warehouseId, allWarehouseIds, base.can('warehouse.issue.view'));
   return (
     <OrdersDashboardScreen
       {...base}
       {...selector}
       counts={tasks.counts}
+      totalOrders={totals.totalOrders}
+      warehouseOrderCounts={totals.byWarehouse}
+      openIssues={totals.openIssues}
+      stockShortageOrders={totals.stockShortageOrders}
       recentOrders={recent.items}
       isLoading={tasks.isLoading}
       error={tasks.error}
@@ -323,17 +338,25 @@ function LivePickupRoute({ base, warehouseId, params }: LiveRouteProps) {
 const STOCK_CHECK_STEPS: readonly StockCheckStep[] = ['check', 'shortage'];
 
 function LiveStockCheckRoute({ base, warehouseId, params }: LiveRouteProps) {
-  const live = useOrder(warehouseId, orderIdParam(params));
+  const orderId = orderIdParam(params);
+  const live = useOrder(warehouseId, orderId);
+  // BR-309: the figures and statuses come from the server's stock check, loaded with the order.
+  const stock = useOrderStockCheck(warehouseId, orderId);
+  const refresh = () => {
+    live.refresh();
+    stock.refresh();
+  };
   return (
     <StockCheckScreen
       {...base}
       initialStep={stepParam(params, STOCK_CHECK_STEPS)}
       order={live.order}
-      isLoading={live.isLoading}
-      error={live.error}
-      onRetry={live.refresh}
-      onRefresh={live.refresh}
-      isRefreshing={live.isRefreshing}
+      stock={stock.stock}
+      isLoading={live.isLoading || stock.isLoading}
+      error={live.error ?? stock.error}
+      onRetry={refresh}
+      onRefresh={refresh}
+      isRefreshing={live.isRefreshing || stock.isRefreshing}
     />
   );
 }
@@ -451,7 +474,7 @@ export function OrdersFlow({
   // scope ignores it; ordersWarehouseFilter always sends its own warehouse.
   const [selectedWarehouseId, setSelectedWarehouseId] = useState<string | undefined>(undefined);
   const warehouseId = ordersWarehouseFilter(scope, selectedWarehouseId);
-  /** False for a route of an order area with no API (cancel, issues, stock check, delivery), or the invoice without invoice.view_own. */
+  /** False for delivery (no API offered, BR-21), the invoice without invoice.view_own, or the stock check without order.list.view_all. */
   const isRouteAvailable = (screen: string): boolean => {
     const area = ordersRouteArea(screen);
     return area === undefined || isAreaAvailable(area, can);

@@ -1,16 +1,18 @@
 import { fromPaise, parseMoney, toPaise } from '@tohfa/shared-types';
 import { writeAuditLog } from '../../audit/auditLog.js';
 import type { Actor } from '../../auth/requireAuth.js';
-import { pool, type Executor } from '../../db/pool.js';
+import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { amountForGramsPaise, gramsToKg, kgToGrams } from '../sales/sales.math.js';
+import { confineToAssignedWarehouses } from '../warehouse-ops/scope.js';
 import {
   purchaseOrdersRepo,
   type PurchaseOrdersRepo,
   type PurchaseOrderRow,
 } from './purchase-orders.repo.js';
 import type {
+  CloseShortBody,
   ListPurchaseOrdersQuery,
   ListPurchaseOrdersResponse,
   ProduceGrade,
@@ -55,6 +57,26 @@ export interface PurchaseOrdersService {
     scope: ResolvedScope,
     query: ListPurchaseOrdersQuery,
   ): Promise<ListPurchaseOrdersResponse>;
+
+  /**
+   * BR-310: close a PARTIALLY_RECEIVED order short (the balance will not be delivered). It becomes
+   * RECEIVED, so it is no longer an incoming shipment and takes no new receipt. 409 from any other
+   * status; another warehouse's order is the same 404 as an unknown one. Payout maths is untouched.
+   */
+  closeShort(
+    actor: Actor,
+    scope: ResolvedScope,
+    id: string,
+    body: CloseShortBody,
+  ): Promise<PurchaseOrderDetailResponse>;
+}
+
+export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
+
+function purchaseOrderNotFound(id: string): AppError {
+  return new AppError('NOT_FOUND', {
+    detail: `Purchase order "${id}" was not found or is outside your assigned warehouse scope.`,
+  });
 }
 
 export function formatPoRowToResponse(row: PurchaseOrderRow): PurchaseOrderResponse {
@@ -87,6 +109,7 @@ export function calculateTotalAmountPaise(pricePerKg: string, quantityKg: string
 
 export function createPurchaseOrdersService(
   repo: PurchaseOrdersRepo = purchaseOrdersRepo,
+  runTx: TransactionRunner = withTransaction,
 ): PurchaseOrdersService {
   return {
     async createForListing(
@@ -166,6 +189,53 @@ export function createPurchaseOrdersService(
           hasMore: res.hasMore,
         },
       };
+    },
+
+    async closeShort(
+      actor: Actor,
+      scope: ResolvedScope,
+      id: string,
+      body: CloseShortBody,
+    ): Promise<PurchaseOrderDetailResponse> {
+      // BR-30: a caller with assigned warehouses reaches only those, whatever its grant level.
+      const confined = confineToAssignedWarehouses(scope);
+      return runTx(async (tx) => {
+        const po = await repo.lockPurchaseOrderForClose(tx, id, confined);
+        if (po === null) throw purchaseOrderNotFound(id);
+        if (po.status !== 'PARTIALLY_RECEIVED') {
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            detail: `Only a PARTIALLY_RECEIVED purchase order can be closed short (current status: ${po.status}).`,
+            meta: { purchaseOrderStatus: po.status },
+          });
+        }
+        const note = body.note ?? null;
+        await repo.markClosedShort(tx, id, { closedBy: actor.userId, reason: body.reason, note });
+
+        // Same transaction (BR-35): a close that rolls back leaves no audit row claiming it.
+        const outstandingGrams = Math.max(0, kgToGrams(po.quantityKg) - kgToGrams(po.receivedGrossQtyKg));
+        await repo.recordAudit(tx, {
+          actorId: actor.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'purchase.order.close_short',
+          entityType: 'purchase_order',
+          entityId: id,
+          warehouseId: po.warehouseId,
+          before: { status: po.status },
+          after: {
+            status: 'RECEIVED',
+            reason: body.reason,
+            note,
+            orderedQtyKg: gramsToKg(kgToGrams(po.quantityKg)),
+            receivedGrossQtyKg: gramsToKg(kgToGrams(po.receivedGrossQtyKg)),
+            outstandingQtyKg: gramsToKg(outstandingGrams),
+          },
+          changedFields: ['status', 'short_closed_at', 'short_closed_by', 'short_close_reason', 'short_close_note'],
+        });
+
+        const closed = await repo.findPurchaseOrderById(tx, id, confined);
+        if (closed === null) throw purchaseOrderNotFound(id);
+        return closed;
+      });
     },
   };
 }

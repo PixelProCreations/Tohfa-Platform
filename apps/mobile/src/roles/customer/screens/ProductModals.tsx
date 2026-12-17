@@ -19,7 +19,6 @@ import {
 } from 'react-native';
 import { EmptyState } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
-import { ProductImages } from '../assets/images/products';
 import { t } from '../../../i18n/customer';
 import { gradeLabel, useProductDetail, useProductReviews, type Product, type ProductDetail, type SellableGrade } from '../api/catalog';
 import { useAddToCart, type Cart } from '../api/cart';
@@ -378,42 +377,32 @@ export interface CartToastProps {
 export function CartToast({ visible, itemCount, totalPrice, thumbUri, thumbnails, hasFab = true, onViewCart }: CartToastProps) {
   if (!visible || itemCount <= 0) return null;
 
-  // Resolve thumbnail sources:
-  const thumbs: ImageSourcePropType[] = [];
-  if (thumbnails && thumbnails.length > 0) {
-    for (const t of thumbnails) {
-      if (typeof t === 'string' && t.length > 0) thumbs.push({ uri: t });
-      else if (t && typeof t === 'object' && 'uri' in t) thumbs.push(t as ImageSourcePropType);
-      else if (typeof t === 'number') thumbs.push(t);
-    }
-  }
-  if (thumbUri && thumbs.length === 0) {
-    thumbs.push({ uri: thumbUri });
-  }
-  // Default fallback images matching Figma spec (Watermelon, Strawberries)
-  if (thumbs.length === 0) {
-    thumbs.push(ProductImages.foryouWatermelon);
-  }
-  if (thumbs.length === 1 && itemCount > 1) {
-    thumbs.push(ProductImages.foryouStrawberries);
-  }
+  // BR-313: one tile per cart line shown (at most two). A tile holds that line's own picture, or stays an
+  // empty neutral circle; never a default fruit picture standing in for it.
+  const toSource = (t: ImageSourcePropType | string | null | undefined): ImageSourcePropType | null => {
+    if (typeof t === 'string') return t.length > 0 ? { uri: t } : null;
+    if (typeof t === 'number') return t;
+    if (t && typeof t === 'object' && 'uri' in t && t.uri) return t;
+    return null;
+  };
+  const slots: (ImageSourcePropType | null)[] =
+    thumbnails && thumbnails.length > 0 ? thumbnails.slice(0, 2).map(toSource) : [toSource(thumbUri)];
+  if (slots.length === 1 && itemCount > 1) slots.push(null);
 
-  const firstThumb = thumbs[0];
-  const secondThumb = thumbs.length > 1 ? thumbs[1] : null;
+  const firstThumb = slots[0] ?? null;
+  const secondThumb = slots.length > 1 ? slots[1] ?? null : undefined;
 
   return (
     <View style={[styles.toastContainer, !hasFab && styles.toastContainerFull]} pointerEvents="box-none">
       <TouchableOpacity style={styles.toastCard} activeOpacity={0.9} onPress={onViewCart} testID="cart-bar">
         {/* Overlapping Thumbnails Stack matching Figma spec */}
         <View style={styles.toastThumbsRow}>
-          {firstThumb && (
-            <View style={[styles.toastThumbCircle, { zIndex: 1 }]}>
-              <Image source={firstThumb} style={styles.toastThumbImg} resizeMode="contain" />
-            </View>
-          )}
-          {secondThumb && (
+          <View style={[styles.toastThumbCircle, { zIndex: 1 }]}>
+            {firstThumb ? <Image source={firstThumb} style={styles.toastThumbImg} resizeMode="contain" /> : null}
+          </View>
+          {secondThumb !== undefined && (
             <View style={[styles.toastThumbCircle, styles.toastThumbOverlap, { zIndex: 2 }]}>
-              <Image source={secondThumb} style={styles.toastThumbImg} resizeMode="contain" />
+              {secondThumb ? <Image source={secondThumb} style={styles.toastThumbImg} resizeMode="contain" /> : null}
             </View>
           )}
         </View>

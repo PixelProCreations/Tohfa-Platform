@@ -4,8 +4,8 @@ import type {
   CatalogRepo,
   RawCatalogProductRow,
 } from './catalog.repo.js';
-import { CatalogService, serializeProduct } from './catalog.service.js';
-import { listProductsQuery } from './catalog.schema.js';
+import { CatalogService, serializeProduct, serializeRestockingProduct } from './catalog.service.js';
+import { listProductsQuery, productSchema } from './catalog.schema.js';
 import type {
   CategoryView,
   ListProductsQuery,
@@ -503,5 +503,68 @@ describe('BR-263: the crop image reaches the app through photos', () => {
   });
   it('BR-263: keeps the product photo when there is one', () => {
     expect(serializeProduct({ ...base, photo_url: 'https://p.example/x.jpg' } as typeof base, 'https://signed.example/onion.jpg').photos).toEqual(['https://p.example/x.jpg']);
+  });
+});
+
+describe('BR-313: no invented or default pictures', () => {
+  // An icon key IS set: the old serializer turned it into a made-up cdn.tohfa.in/products/<key>.jpg.
+  const inStock = { crop_id: '20000000-0000-4000-8000-000000000313', name: 'Onion', category_id: '30000000-0000-4000-8000-000000000313', grade: 'GRADE_1', price_per_kg: '40.00', available_qty: '10', photo_url: null, icon_key: 'onion' } as unknown as Parameters<typeof serializeProduct>[0];
+  const restocking = {
+    crop_id: '20000000-0000-4000-8000-000000000314', name: 'Leek', category_id: '30000000-0000-4000-8000-000000000313', icon_key: 'leek', taste_notes: null, shelf_life_days: null,
+    harvest_season: null, origin_region: null, farming_type: null, pack_size: null, pack_unit: null,
+    compare_at_price: null, is_coming_soon: false, coming_tomorrow: false, is_unsalable: false,
+    rating_average: null, rating_count: 0,
+  } as Parameters<typeof serializeRestockingProduct>[0];
+
+  it('BR-313: an in-stock product with no photo and no crop image has no photos at all', () => {
+    const p = serializeProduct(inStock, null);
+    expect(p.photos).toEqual([]);
+    expect(p.imageUrl).toBeNull();
+  });
+
+  it('BR-313: a restocking-soon product with no crop image has no photos at all', () => {
+    const p = serializeRestockingProduct(restocking, null);
+    expect(p.photos).toEqual([]);
+    expect(p.imageUrl).toBeNull();
+  });
+
+  it('BR-313: a restocking-soon product shows its own signed crop image, and only that', () => {
+    expect(serializeRestockingProduct(restocking, 'https://signed.example/leek.jpg').photos).toEqual(['https://signed.example/leek.jpg']);
+  });
+
+  it('BR-313: the in-stock and restocking photos pass the response schema when empty', () => {
+    expect(productSchema.safeParse(serializeProduct(inStock, null)).success).toBe(true);
+    expect(productSchema.safeParse(serializeRestockingProduct(restocking, null)).success).toBe(true);
+  });
+});
+
+describe('BR-311: Home shows one rail per category that has products', () => {
+  it('BR-311: every category with products gets a rail titled by the category, and a category with none is left out', async () => {
+    const { service, repo } = createTestService();
+    const res = await service.getCatalogHome();
+    const withProducts = repo.categories.filter((c) => repo.products.some((p) => p.category_id === c.id && (p.grade as string) !== 'REJECT'));
+    expect(res.sections!.map((s) => s.title)).toEqual(withProducts.map((c) => c.name));
+    for (const rail of res.sections!) {
+      const cat = repo.categories.find((c) => c.name === rail.title)!;
+      expect(rail.id).toBe(cat.id);
+      expect(rail.items.length).toBeGreaterThan(0);
+      expect(rail.items.length).toBeLessThanOrEqual(10);
+      expect(rail.items.every((i) => i.categoryId === cat.id)).toBe(true);
+    }
+    assertNoDenylistKeys(res);
+  });
+
+  it('BR-311: a category a curated BR-152 rail already shows is not repeated', async () => {
+    const repo = new MockCatalogRepo();
+    const home = {
+      listActiveSections: async () => [
+        { id: 'curated-1', title: 'Green picks', subtitle: null, target_type: 'CATEGORY', target_category_id: IDS.categoryVeg, product_ids: [], max_items: 5 },
+      ],
+      listActiveBanners: async () => [],
+    };
+    const service = new CatalogService(repo, home as never);
+    const res = await service.getCatalogHome();
+    expect(res.sections![0]!.id).toBe('curated-1');
+    expect(res.sections!.some((s) => s.id === IDS.categoryVeg)).toBe(false);
   });
 });

@@ -34,7 +34,10 @@ describe('OrdersService Unit Tests', () => {
     });
   });
 
-  it('BR-15: rejects CASH payment method with 501 Not Implemented', async () => {
+  // Was "BR-15: rejects CASH payment method with 501 Not Implemented" (Track 1, wallet only). The
+  // owner decision of 2026-12-15 (all payment methods wanted) keeps CASH refused but as a domain
+  // error the app can branch on: 422 PAYMENT_METHOD_DISABLED (BR-307), not a 501.
+  it('BR-307: rejects CASH payment method with 422 PAYMENT_METHOD_DISABLED', async () => {
     const service = createOrdersService();
     const actor = {
       userId: newId(),
@@ -50,7 +53,8 @@ describe('OrdersService Unit Tests', () => {
         paymentMethod: 'CASH',
       }),
     ).rejects.toMatchObject({
-      status: 501,
+      code: 'PAYMENT_METHOD_DISABLED',
+      status: 422,
     });
   });
 });

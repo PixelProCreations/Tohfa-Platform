@@ -150,6 +150,7 @@ export const SUPER_ADMIN_PERMISSIONS: readonly string[] = [
   'pricing.retail_price.set',
   'pricing.retail_price.view',
   'produce.calendar.view_consolidated',
+  'purchase.order.close_short',
   'purchase.order.create',
   'purchase.order.view',
   'report.bulk_data_export',

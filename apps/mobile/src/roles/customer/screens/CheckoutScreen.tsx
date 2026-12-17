@@ -23,7 +23,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, NetworkError } from '../../../shell/api/client';
 import { t } from '../../../i18n/customer';
 import { tohfaMarketLogo } from '../assets/images';
-import { ProductImages } from '../assets/images/products';
 import { ChooseBankModal, POPULAR_BANKS } from './ChooseBankModal';
 import { ModalCloseCrossSvg } from './ProductModals';
 import {
@@ -484,6 +483,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
   const quote = quoteQuery.data;
   const wallet = useWalletBalance();
   const cartQuery = useCart();
+  const cartThumbUri = cartQuery.data?.items?.[0]?.imageUrl ?? null;
   const addressesQuery = useAddresses(isHomeDelivery);
   const pickupQuery = usePickupPoints();
   const paymentM = useOrderPayment();
@@ -588,6 +588,13 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
       checkoutDraftStore.patchDraft({ deliverySlot: undefined });
       setShowWalletModal(false);
       backToCart(p.message);
+      return;
+    }
+    if (err instanceof ApiError && err.status === 501 && inp.paymentMethod !== 'WALLET') {
+      // The server only takes WALLET for now (Track 1): say so, rather than blaming home delivery.
+      setShowWalletModal(false);
+      setSelectedMethod(null);
+      setErrorText(t('customer.checkout.screen.err.methodUnavailable'));
       return;
     }
     if (err instanceof ApiError && err.status === 501) {
@@ -780,8 +787,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
         {/* ── 2. CART SUMMARY FLOATING DARK PILL ────────────────────────────── */}
         <TouchableOpacity activeOpacity={0.9} onPress={() => (onGoBack ? onGoBack() : onNavigate?.('Cart'))} style={styles.darkCartPill}>
           <View style={styles.darkCartLeft}>
+            {/* BR-313: the first cart line's own picture, or this empty neutral circle; never a stock photo. */}
             <View style={styles.cartThumbnailCircle}>
-              <Image source={ProductImages.exoticCherryTomato} style={styles.cartThumbnailImage} resizeMode="contain" />
+              {cartThumbUri ? <Image source={{ uri: cartThumbUri }} style={styles.cartThumbnailImage} resizeMode="contain" /> : null}
             </View>
             <View style={styles.darkCartTexts}>
               <Text style={styles.darkCartTitle}>{quote ? t(quote.itemCount === 1 ? 'customer.checkout.screen.cartItem' : 'customer.checkout.screen.cartItems', { count: quote.itemCount }) : t('customer.checkout.screen.yourCart')}</Text>

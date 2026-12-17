@@ -23,9 +23,11 @@ import type {
   AdminWalletTransaction,
   CustomerDashboardPeriod,
   CustomerRegistrationTrendBucket,
+  CustomerSegment,
   CustomerSort,
   CustomerStatusFilter,
 } from './customers.schema.js';
+import type { GstRecordStatus } from './gstRecord.js';
 
 // ---------------------------------------------------------------------------
 // Domain rows handed to the service (unmasked; the service's serializers mask)
@@ -50,6 +52,16 @@ export interface CustomerRow {
   isActive: boolean;
   isNew: boolean;
   createdAt: string;
+  /** BR-312 business contact and GST registration details (migration 0257). */
+  contactPerson: string | null;
+  businessPhone: string | null;
+  businessEmail: string | null;
+  registeredBusinessName: string | null;
+  gstRegisteredAddress: string | null;
+  /** BR-312: the live `customer_addresses` row `customers.billing_address_id` points at, or null. */
+  businessAddress: AddressRow | null;
+  /** `customers.updated_at`, or `created_at` when never updated. */
+  updatedAt: string;
 }
 
 /** A row of the customer list: the customer plus its BR-115 counts and keyset value. */
@@ -182,6 +194,10 @@ export interface ListCustomersArgs {
   /** Inclusive Asia/Kolkata days of `orders.placed_at`. */
   from?: string;
   to?: string;
+  /** BR-312: RETAIL only, or B2B + HORECA only. */
+  segment?: CustomerSegment;
+  /** BR-312: business customers whose record is RECORDED / INCOMPLETE (`GST_INCOMPLETE_SQL`). */
+  gstRecord?: GstRecordStatus;
   /** Default `name`. */
   sort?: CustomerSort;
   /** Keyset for the default `name` sort (the pre-BR-115 cursor). */
@@ -220,7 +236,7 @@ export interface CustomersRepo {
     db: Executor,
     access: CustomerAccess,
     windowDays: number,
-  ): Promise<{ total: number; active: number; new: number; individual: number; business: number }>;
+  ): Promise<{ total: number; active: number; new: number; individual: number; business: number; businessIncomplete: number }>;
   dashboard(db: Executor, access: CustomerAccess, period: CustomerDashboardPeriod): Promise<CustomerDashboardRow>;
   findCustomer(db: Executor, customerId: string, access: CustomerAccess, windowDays: number): Promise<CustomerRow | null>;
   /** BR-91: is the customer inside the access? Used by every sub-resource before it reads. */
@@ -301,8 +317,21 @@ export interface CustomersRepo {
       gstin?: string | null | undefined;
       gstVerified?: boolean | undefined;
       preferredWarehouseId?: string | null | undefined;
+      contactPerson?: string | null | undefined;
+      businessPhone?: string | null | undefined;
+      businessEmail?: string | null | undefined;
+      registeredBusinessName?: string | null | undefined;
+      gstRegisteredAddress?: string | null | undefined;
+      billingAddressId?: string | null | undefined;
     },
   ): Promise<void>;
+  /** BR-312 rule 10: ISSUED / CREDIT_NOTED invoices of the customer, credit notes excluded. */
+  countIssuedInvoices(db: Executor, customerId: string): Promise<number>;
+  /**
+   * BR-312 rule 7: soft-delete a replaced billing address row, but only when it is not the default
+   * address and no order delivers to it (an order's address is never rewritten). Otherwise a no-op.
+   */
+  retireBillingAddress(db: Executor, customerId: string, addressId: string): Promise<void>;
   updateUser(db: Executor, userId: string, data: { fullName?: string | undefined; email?: string | null | undefined }): Promise<void>;
 }
 
@@ -386,6 +415,14 @@ interface CustomerDbRow {
   is_active: boolean;
   is_new: boolean;
   created_at: Date;
+  contact_person: string | null;
+  business_phone: string | null;
+  business_email: string | null;
+  registered_business_name: string | null;
+  gst_registered_address: string | null;
+  /** json_build_object of the billing address row (camelCase keys), or null. */
+  business_address: AddressRow | null;
+  updated_at: Date;
 }
 
 function toCustomer(row: CustomerDbRow): CustomerRow {
@@ -409,8 +446,43 @@ function toCustomer(row: CustomerDbRow): CustomerRow {
     isActive: row.is_active,
     isNew: row.is_new,
     createdAt: row.created_at.toISOString(),
+    contactPerson: row.contact_person,
+    businessPhone: row.business_phone,
+    businessEmail: row.business_email,
+    registeredBusinessName: row.registered_business_name,
+    gstRegisteredAddress: row.gst_registered_address,
+    businessAddress: row.business_address,
+    updatedAt: row.updated_at.toISOString(),
   };
 }
+
+/**
+ * BR-312: the business columns of `customers` (alias `c`) plus the billing address as one JSON
+ * object (camelCase, the `AddressRow` shape) or NULL, for every query that builds a CustomerRow.
+ */
+const BUSINESS_SELECT = `c.contact_person, c.business_phone, c.business_email, c.registered_business_name,
+             c.gst_registered_address, COALESCE(c.updated_at, c.created_at) AS updated_at,
+             (SELECT json_build_object('id', ba.id, 'label', ba.label, 'line1', ba.line1, 'line2', ba.line2,
+                                       'city', ba.city, 'state', ba.state, 'pincode', ba.pincode,
+                                       'isDefault', ba.is_default)
+                FROM customer_addresses ba
+               WHERE ba.id = c.billing_address_id AND ba.customer_id = c.id AND ba.deleted_at IS NULL) AS business_address`;
+
+/**
+ * BR-312: the SQL mirror of `gstRecord()` (gstRecord.ts) over the `classified` CTE columns: TRUE for
+ * a B2B/HORECA customer missing the business name, the business type, a format-valid GSTIN or a
+ * billing address with line 1, city, state and a 6-digit pincode. Change both together.
+ */
+const GST_INCOMPLETE_SQL = `(customer_type IN ('B2B', 'HORECA') AND (
+      business_name IS NULL OR btrim(business_name) = ''
+      OR business_type IS NULL OR btrim(business_type) = ''
+      OR gstin IS NULL OR gstin !~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$'
+      OR business_address IS NULL
+      OR btrim(business_address->>'line1') = ''
+      OR btrim(business_address->>'city') = ''
+      OR btrim(COALESCE(business_address->>'state', '')) = ''
+      OR (business_address->>'pincode') !~ '^[1-9][0-9]{5}$'
+    ))`;
 
 /**
  * The visible customers with their derived activity. Order and top-up aggregates are confined to
@@ -427,6 +499,7 @@ function classifiedCte(access: CustomerAccess, windowDays: number, add: Add, ext
   return `
     base AS (
       SELECT c.id, c.user_id, c.customer_code, c.customer_type, c.business_name, c.business_type, c.gstin, c.gst_verified, c.preferred_warehouse_id, c.created_at,
+             ${BUSINESS_SELECT},
              u.full_name, u.mobile, u.email,
              agg.total_orders, agg.lifetime_value, agg.last_order_at,
              GREATEST(agg.last_completed_at, tp.last_topup_at) AS last_activity_at
@@ -492,7 +565,8 @@ function purchaseFilter(args: ListCustomersArgs, alias: string, add: Add): strin
 }
 
 const CUSTOMER_COLUMNS = `id, user_id, customer_code, customer_type, business_name, business_type, gstin, gst_verified, preferred_warehouse_id, full_name, mobile,
-  email, total_orders, lifetime_value, last_order_at, last_activity_at, is_active, is_new, created_at`;
+  email, total_orders, lifetime_value, last_order_at, last_activity_at, is_active, is_new, created_at,
+  contact_person, business_phone, business_email, registered_business_name, gst_registered_address, business_address, updated_at`;
 
 // ---------------------------------------------------------------------------
 // Implementation
@@ -537,6 +611,10 @@ export const customersRepo: CustomersRepo = {
     if (args.status === 'ACTIVE') outer.push('is_active');
     if (args.status === 'INACTIVE') outer.push('NOT is_active');
     if (args.status === 'NEW') outer.push('is_new');
+    if (args.segment === 'INDIVIDUAL') outer.push(`customer_type = 'RETAIL'`);
+    if (args.segment === 'BUSINESS') outer.push(`customer_type IN ('B2B', 'HORECA')`);
+    if (args.gstRecord === 'INCOMPLETE') outer.push(GST_INCOMPLETE_SQL);
+    if (args.gstRecord === 'RECORDED') outer.push(`customer_type IN ('B2B', 'HORECA') AND NOT ${GST_INCOMPLETE_SQL}`);
     if (sort === 'name' && args.after !== undefined) {
       outer.push(`(full_name, id) > (${p.add(args.after.name)}::text, ${p.add(args.after.id)}::uuid)`);
     } else if (args.afterSort !== undefined && args.afterSort.sort === sort) {
@@ -584,13 +662,15 @@ export const customersRepo: CustomersRepo = {
       new: number;
       individual: number;
       business: number;
+      business_incomplete: number;
     }>(
       `WITH ${cte}
        SELECT count(*)::int AS total,
               count(*) FILTER (WHERE is_active)::int AS active,
               count(*) FILTER (WHERE is_new)::int AS new,
               count(*) FILTER (WHERE customer_type = 'RETAIL')::int AS individual,
-              count(*) FILTER (WHERE customer_type IN ('B2B', 'HORECA'))::int AS business
+              count(*) FILTER (WHERE customer_type IN ('B2B', 'HORECA'))::int AS business,
+              count(*) FILTER (WHERE ${GST_INCOMPLETE_SQL})::int AS business_incomplete
          FROM classified`,
       p.values,
     );
@@ -601,6 +681,7 @@ export const customersRepo: CustomersRepo = {
       new: row?.new ?? 0,
       individual: row?.individual ?? 0,
       business: row?.business ?? 0,
+      businessIncomplete: row?.business_incomplete ?? 0,
     };
   },
 
@@ -1334,6 +1415,7 @@ export const customersRepo: CustomersRepo = {
     const res = await db.query<CustomerDbRow>(
       `SELECT c.id, c.user_id, c.customer_code, c.customer_type, c.business_name, c.business_type,
               c.gstin, c.gst_verified, c.preferred_warehouse_id, c.created_at,
+              ${BUSINESS_SELECT},
               u.full_name, u.mobile, u.email,
               c.total_orders, c.lifetime_value::text AS lifetime_value,
               NULL::timestamptz AS last_order_at, NULL::timestamptz AS last_activity_at,
@@ -1358,7 +1440,36 @@ export const customersRepo: CustomersRepo = {
     if (data.gstin !== undefined) setClauses.push(`gstin = ${p.add(data.gstin)}`);
     if (data.gstVerified !== undefined) setClauses.push(`gst_verified = ${p.add(data.gstVerified)}`);
     if (data.preferredWarehouseId !== undefined) setClauses.push(`preferred_warehouse_id = ${p.add(data.preferredWarehouseId)}`);
+    if (data.contactPerson !== undefined) setClauses.push(`contact_person = ${p.add(data.contactPerson)}`);
+    if (data.businessPhone !== undefined) setClauses.push(`business_phone = ${p.add(data.businessPhone)}`);
+    if (data.businessEmail !== undefined) setClauses.push(`business_email = ${p.add(data.businessEmail)}`);
+    if (data.registeredBusinessName !== undefined) setClauses.push(`registered_business_name = ${p.add(data.registeredBusinessName)}`);
+    if (data.gstRegisteredAddress !== undefined) setClauses.push(`gst_registered_address = ${p.add(data.gstRegisteredAddress)}`);
+    if (data.billingAddressId !== undefined) setClauses.push(`billing_address_id = ${p.add(data.billingAddressId)}::uuid`);
     await db.query(`UPDATE customers SET ${setClauses.join(', ')} WHERE id = ${idParam}::uuid`, p.values);
+  },
+
+  async countIssuedInvoices(db, customerId) {
+    const res = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n
+         FROM invoices
+        WHERE customer_id = $1
+          AND status IN ('ISSUED', 'CREDIT_NOTED')
+          AND invoice_type::text <> 'CREDIT_NOTE'`,
+      [customerId],
+    );
+    return res.rows[0]?.n ?? 0;
+  },
+
+  async retireBillingAddress(db, customerId, addressId) {
+    await db.query(
+      `UPDATE customer_addresses a
+          SET deleted_at = now(), updated_at = now()
+        WHERE a.id = $2 AND a.customer_id = $1 AND a.deleted_at IS NULL AND NOT a.is_default
+          AND NOT EXISTS (SELECT 1 FROM customers dc WHERE dc.default_address_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.delivery_address_id = a.id)`,
+      [customerId, addressId],
+    );
   },
 
   async updateUser(db, userId, data) {

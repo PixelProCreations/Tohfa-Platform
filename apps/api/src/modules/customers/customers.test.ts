@@ -80,6 +80,14 @@ function aCustomerRow(overrides: Partial<CustomerRow> = {}): CustomerRow {
     isActive: true,
     isNew: false,
     createdAt: '2026-01-01T00:00:00.000Z',
+    // BR-312 (migration 0257): a RETAIL fixture has no business contact or billing address.
+    contactPerson: null,
+    businessPhone: null,
+    businessEmail: null,
+    registeredBusinessName: null,
+    gstRegisteredAddress: null,
+    businessAddress: null,
+    updatedAt: '2026-01-01T00:00:00.000Z',
     ...overrides,
   };
 }
@@ -135,7 +143,7 @@ function stubRepo(overrides: Partial<CustomersRepo> = {}): CustomersRepo {
   return {
     readActiveWindowDays: vi.fn(async () => 90),
     listCustomers: vi.fn(async () => ({ rows: [aListRow()], hasMore: false })),
-    summarize: vi.fn(async () => ({ total: 1, active: 1, new: 0, individual: 1, business: 0 })),
+    summarize: vi.fn(async () => ({ total: 1, active: 1, new: 0, individual: 1, business: 0, businessIncomplete: 0 })),
     dashboard: vi.fn(async () => ({
       total: 3,
       individual: 2,
@@ -188,6 +196,8 @@ function stubRepo(overrides: Partial<CustomersRepo> = {}): CustomersRepo {
     getCustomerById: vi.fn(async () => aCustomerRow()),
     updateCustomer: vi.fn(async () => {}),
     updateUser: vi.fn(async () => {}),
+    countIssuedInvoices: vi.fn(async () => 0),
+    retireBillingAddress: vi.fn(async () => {}),
     ...overrides,
   };
 }
@@ -362,14 +372,14 @@ describe('customers service: list and detail (BR-91, BR-92, BR-98)', () => {
   });
 
   it('BR-91: the list hands the repo the resolved access (confined + masked for own) and returns the repo summary', async () => {
-    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 7, active: 4, new: 2, individual: 5, business: 2 })) });
+    const repo = stubRepo({ summarize: vi.fn(async () => ({ total: 7, active: 4, new: 2, individual: 5, business: 2, businessIncomplete: 1 })) });
     const res = await service(repo).list(subOoty(), { limit: 20, q: 'lak', status: 'ACTIVE' });
     expect(repo.listCustomers).toHaveBeenCalledWith(
       expect.anything(),
       expect.objectContaining({ access: { warehouseIds: [OOTY], denyAll: false, masked: true }, q: 'lak', status: 'ACTIVE', limit: 20, windowDays: 90 }),
     );
     expect(repo.summarize).toHaveBeenCalledWith(expect.anything(), { warehouseIds: [OOTY], denyAll: false, masked: true }, 90);
-    expect(res.summary).toEqual({ total: 7, active: 4, new: 2, individual: 5, business: 2 });
+    expect(res.summary).toEqual({ total: 7, active: 4, new: 2, individual: 5, business: 2, businessIncomplete: 1 });
   });
 
   it('BR-91: dashboard forwards resolved access and period, returning validated counts and trend', async () => {

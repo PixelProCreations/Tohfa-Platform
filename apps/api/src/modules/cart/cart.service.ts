@@ -254,7 +254,11 @@ export function createCartService(opts: {
           grade,
         );
 
-        const targetWarehouseId = input.warehouseId ?? cart.warehouse_id;
+        // A cart is pinned to one warehouse only while it holds a line (BR-22). An emptied cart keeps
+        // its old warehouse_id, and honouring that would refuse stock that sits in another warehouse
+        // ("sold out") for a customer whose cart is empty.
+        const heldItems = input.warehouseId === undefined || input.warehouseId === null ? await repo.getCartItems(tx, cart.id) : [];
+        const targetWarehouseId = input.warehouseId ?? (heldItems.length > 0 ? cart.warehouse_id : null);
         if (targetWarehouseId !== null && repo.isWarehouseMarketOpen) {
           const open = await repo.isWarehouseMarketOpen(tx, targetWarehouseId);
           if (!open) throw marketClosedError(targetWarehouseId);

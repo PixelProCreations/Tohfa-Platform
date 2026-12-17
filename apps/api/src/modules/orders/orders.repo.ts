@@ -76,6 +76,8 @@ export interface OrderRecord {
   paymentStatus: PaymentStatus;
   status: OrderStatus;
   deliveryOtpHash: string | null;
+  /** The customer's SALE_RETAIL invoice for this order (BR-251); null until one is issued. */
+  invoiceId?: string | null;
   itemCount: number;
   placedAt: Date;
   createdAt: Date;
@@ -175,6 +177,17 @@ export interface OrdersRepo {
       deliveryOtpPlaintext: string;
       items: CartCheckoutItem[];
       actorUserId: string;
+      /**
+       * BR-304: a gateway (UPI/CARD/NETBANKING) order. It is stored PENDING_PAYMENT / PENDING with
+       * its checkout Idempotency-Key (replay lookup), its payment deadline and the GST rate it was
+       * priced at (so the invoice issued at the capture says what checkout charged). Absent for
+       * WALLET, whose insert is unchanged: CONFIRMED / PAID.
+       */
+      pending?: {
+        checkoutIdempotencyKey: string;
+        paymentExpiresAt: Date;
+        gstRateBasisPoints: number;
+      } | undefined;
     },
   ): Promise<{ order: OrderRecord; items: OrderItemRecord[] }>;
 
@@ -183,7 +196,8 @@ export interface OrdersRepo {
     items: CartCheckoutItem[],
     orderId: string,
     warehouseId: string,
-    actorUserId: string,
+    /** Null only for a gateway capture confirmed by the webhook with no resolvable customer user. */
+    actorUserId: string | null,
   ): Promise<void>;
 
   /**
@@ -335,6 +349,8 @@ export const ordersRepo: OrdersRepo = {
               o.discount::text AS discount, o.gst_amount::text AS "gstAmount",
               o.total_amount::text AS "totalAmount", o.payment_method AS "paymentMethod",
               o.payment_status AS "paymentStatus", o.status, o.delivery_otp_hash AS "deliveryOtpHash",
+              (SELECT i.id FROM invoices i WHERE i.order_id = o.id AND i.invoice_type = 'SALE_RETAIL'
+                ORDER BY i.created_at ASC LIMIT 1) AS "invoiceId",
               (SELECT COUNT(*)::int FROM order_items WHERE order_id = o.id) AS "itemCount",
               o.placed_at AS "placedAt", o.created_at AS "createdAt", o.updated_at AS "updatedAt"
          FROM orders o
@@ -389,6 +405,8 @@ export const ordersRepo: OrdersRepo = {
               o.discount::text AS discount, o.gst_amount::text AS "gstAmount",
               o.total_amount::text AS "totalAmount", o.payment_method AS "paymentMethod",
               o.payment_status AS "paymentStatus", o.status, o.delivery_otp_hash AS "deliveryOtpHash",
+              (SELECT i.id FROM invoices i WHERE i.order_id = o.id AND i.invoice_type = 'SALE_RETAIL'
+                ORDER BY i.created_at ASC LIMIT 1) AS "invoiceId",
               (SELECT COUNT(*)::int FROM order_items WHERE order_id = o.id) AS "itemCount",
               o.placed_at AS "placedAt", o.created_at AS "createdAt", o.updated_at AS "updatedAt"
          FROM orders o
@@ -507,19 +525,7 @@ export const ordersRepo: OrdersRepo = {
         ? 'DELIVERY'
         : 'PICKUP';
 
-    const orderRes = await db.query<OrderRecord>(
-      `INSERT INTO orders (
-         order_number, customer_id, warehouse_id, cart_id, channel,
-         fulfilment_type, delivery_address_id, delivery_date, delivery_slot,
-         subtotal, delivery_fee, discount, gst_amount, total_amount,
-         payment_method, payment_status, status, delivery_otp_hash, placed_at, handling_fee
-       )
-       VALUES (
-         $1, $2, $3, $4, $5, $6, $7, $8, $9,
-         $10::numeric, $11::numeric, $12::numeric, $13::numeric, $14::numeric,
-         $15, 'PAID', 'CONFIRMED', $16, now(), $18::numeric
-       )
-       RETURNING id, order_number AS "orderNumber", customer_id AS "customerId",
+    const returning = `RETURNING id, order_number AS "orderNumber", customer_id AS "customerId",
                  warehouse_id AS "warehouseId", cart_id AS "cartId", channel,
                  fulfilment_type AS "fulfillmentType", delivery_address_id AS "deliveryAddressId",
                  delivery_slot AS "deliverySlot", delivery_date::text AS "deliveryDate",
@@ -529,8 +535,8 @@ export const ordersRepo: OrdersRepo = {
                  total_amount::text AS "totalAmount", payment_method AS "paymentMethod",
                  payment_status AS "paymentStatus", status, delivery_otp_hash AS "deliveryOtpHash",
                  $17::int AS "itemCount", placed_at AS "placedAt",
-                 created_at AS "createdAt", updated_at AS "updatedAt"`,
-      [
+                 created_at AS "createdAt", updated_at AS "updatedAt"`;
+    const values: unknown[] = [
         params.orderNumber,
         params.customerId,
         params.warehouseId,
@@ -549,8 +555,49 @@ export const ordersRepo: OrdersRepo = {
         otpHash,
         params.items.length,
         params.handlingFee,
-      ],
-    );
+    ];
+    // WALLET: the statement is exactly the one checkout has always run (CONFIRMED / PAID). A gateway
+    // order (BR-304) is the same row, PENDING_PAYMENT / PENDING, plus its three payment columns
+    // (migration 0255). Two literal statements rather than one interpolated one, so neither can be
+    // assembled wrong at runtime.
+    const orderRes = params.pending
+      ? await db.query<OrderRecord>(
+          `INSERT INTO orders (
+             order_number, customer_id, warehouse_id, cart_id, channel,
+             fulfilment_type, delivery_address_id, delivery_date, delivery_slot,
+             subtotal, delivery_fee, discount, gst_amount, total_amount,
+             payment_method, payment_status, status, delivery_otp_hash, placed_at, handling_fee,
+             checkout_idempotency_key, payment_expires_at, gst_rate_basis_points
+           )
+           VALUES (
+             $1, $2, $3, $4, $5, $6, $7, $8, $9,
+             $10::numeric, $11::numeric, $12::numeric, $13::numeric, $14::numeric,
+             $15, 'PENDING', 'PENDING_PAYMENT', $16, now(), $18::numeric,
+             $19, $20::timestamptz, $21::int
+           )
+           ${returning}`,
+          [
+            ...values,
+            params.pending.checkoutIdempotencyKey,
+            params.pending.paymentExpiresAt.toISOString(),
+            params.pending.gstRateBasisPoints,
+          ],
+        )
+      : await db.query<OrderRecord>(
+          `INSERT INTO orders (
+             order_number, customer_id, warehouse_id, cart_id, channel,
+             fulfilment_type, delivery_address_id, delivery_date, delivery_slot,
+             subtotal, delivery_fee, discount, gst_amount, total_amount,
+             payment_method, payment_status, status, delivery_otp_hash, placed_at, handling_fee
+           )
+           VALUES (
+             $1, $2, $3, $4, $5, $6, $7, $8, $9,
+             $10::numeric, $11::numeric, $12::numeric, $13::numeric, $14::numeric,
+             $15, 'PAID', 'CONFIRMED', $16, now(), $18::numeric
+           )
+           ${returning}`,
+          values,
+        );
     const order = orderRes.rows[0]!;
 
     const insertedItems: OrderItemRecord[] = [];
@@ -577,13 +624,24 @@ export const ordersRepo: OrdersRepo = {
     }
 
     // Record status history
-    await db.query(
-      `INSERT INTO order_status_history (order_id, from_status, to_status, changed_by, note)
-       VALUES ($1, NULL, 'CONFIRMED', $2, 'Order placed via wallet checkout')`,
-      [order.id, params.actorUserId],
-    );
+    if (params.pending) {
+      await db.query(
+        `INSERT INTO order_status_history (order_id, from_status, to_status, changed_by, note)
+         VALUES ($1, NULL, 'PENDING_PAYMENT', $2, 'Order placed; awaiting online payment')`,
+        [order.id, params.actorUserId],
+      );
+    } else {
+      await db.query(
+        `INSERT INTO order_status_history (order_id, from_status, to_status, changed_by, note)
+         VALUES ($1, NULL, 'CONFIRMED', $2, 'Order placed via wallet checkout')`,
+        [order.id, params.actorUserId],
+      );
+    }
 
-    // Mark cart and cart_items as CONVERTED
+    // Mark cart and cart_items as CONVERTED. For a gateway order (BR-304) this is what turns the
+    // cart's reservation into the order's hold: allocations.reserved_qty is NOT released here, and
+    // the cart-lock reaper only sweeps ACTIVE/LOCKED carts, so the reserved quantity stays held
+    // (and counted by shelfAvailability's claims) until the capture converts it or BR-306 releases it.
     await db.query(
       `UPDATE cart_items SET status = 'CONVERTED', updated_at = now() WHERE cart_id = $1 AND status = 'HELD'`,
       [params.cartId],

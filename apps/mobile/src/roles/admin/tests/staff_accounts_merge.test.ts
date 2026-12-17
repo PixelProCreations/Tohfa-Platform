@@ -154,7 +154,8 @@ describe('mergeStaffAccounts', () => {
     const disabled = rows.find((r) => r.id === 'a6');
     expect(disabled).toBeDefined();
     expect(disabled?.active).toBe(false);
-    expect(labelOf(disabled!.statusKey)).toBe('Disabled');
+    // statusKey is nullable on the union since BR-84r (a limited floor staff row has none); an admin row always has one.
+    expect(labelOf(disabled!.statusKey!)).toBe('Disabled');
     expect(disabled?.tone).toBe('danger');
     const active = rows.find((r) => r.id === 'a1');
     expect(active?.active).toBe(true);
@@ -166,7 +167,7 @@ describe('mergeStaffAccounts', () => {
     const zara = rows.find((r) => r.id === 's3');
     expect(zara?.active).toBe(false);
     expect(zara?.tone).toBe('danger');
-    expect(labelOf(zara!.statusKey)).toBe(labels['staffList.statusInactive']);
+    expect(labelOf(zara!.statusKey!)).toBe(labels['staffList.statusInactive']);
   });
 
   it('one source forbidden or failed (empty): the other is still listed', () => {

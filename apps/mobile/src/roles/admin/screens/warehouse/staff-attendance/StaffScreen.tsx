@@ -52,6 +52,8 @@ import {
   istToday,
   STAFF_CODES,
   staffHubShowsRoles,
+  staffRowA11yLabel,
+  staffRowMeta,
   staffStatusLabel,
   staffStatusTone,
   staffWarehouseFilter,
@@ -265,20 +267,17 @@ export function StaffScreen({
         onPress={onSelectStaff ? () => onSelectStaff(staff) : undefined}
         activeOpacity={0.85}
         accessibilityRole="button"
-        accessibilityLabel={t('staff.list.rowA11y', { name: staff.name, code: staff.staffCode })}
+        accessibilityLabel={staffRowA11yLabel(staff)}
       >
         <View style={styles.cardHeader}>
           <StaffAvatar />
           <View style={styles.cardInfo}>
             <Text style={styles.name}>{staff.name}</Text>
-            <Text style={styles.meta}>
-              {isMain
-                ? t('staff.list.metaWithWarehouse', { code: staff.staffCode, designation: staff.designation, warehouse: staff.warehouseName })
-                : t('staff.list.meta', { code: staff.staffCode, designation: staff.designation })}
-            </Text>
+            {/* BR-84r: a limited member (no admin.staff.manage) reads its designation alone. */}
+            <Text style={styles.meta}>{staffRowMeta(staff, isMain)}</Text>
             <View style={styles.badgeRow}>
               <StatusBadge label={t('staffAccounts.type.floorStaff')} tone="info" />
-              <StatusBadge label={staffStatusLabel(staff.status)} tone={staffStatusTone(staff.status)} />
+              {staff.status !== undefined ? <StatusBadge label={staffStatusLabel(staff.status)} tone={staffStatusTone(staff.status)} /> : null}
               {attendanceAllowed && mark !== undefined ? (
                 <StatusBadge label={attendanceStatusLabel(mark)} tone={attendanceStatusTone(mark)} />
               ) : null}

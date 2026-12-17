@@ -6,8 +6,8 @@ import type {
   InvoiceDetailResponse,
   InvoiceDetailView,
   InvoiceLineItem,
+  InvoiceListItem,
   InvoiceSummaryQuery,
-  InvoiceSummaryResponse,
   ListInvoicesQuery,
 } from "./invoices.schema.js";
 
@@ -202,6 +202,38 @@ function visibilitySql(visibility: InvoiceVisibility, values: unknown[]): string
   }
 }
 
+/**
+ * BR-314: the raw facts the ADMIN invoice detail block is built from (the service's
+ * `toInvoiceAdminContext` picks from this by name). Read by invoice id only: the caller has already
+ * proved the invoice visible through `findById`. Selected column by column (an allow-list): nothing
+ * of batches, allocations, farms or farmers, no mobile, no address and no OTP is read.
+ */
+export interface InvoiceAdminSource {
+  /** `invoices.created_at`. */
+  createdAt: Date;
+  /** The invoice was issued on the checkout path (its idempotency key is `order-invoice:<orderId>`, BR-251). */
+  checkoutIssued: boolean;
+  issuedBy: string | null;
+  /** The issuing user is the invoice's own customer (their checkout or cancellation). */
+  issuerIsBuyer: boolean;
+  /** The issuing user holds a staff (non-CUSTOMER, non-FARMER) role assignment. */
+  issuerIsStaff: boolean;
+  /** `users.full_name` of the issuing user. */
+  issuerName: string | null;
+  /** `customers.customer_code` of the invoice's customer. */
+  customerCode: string | null;
+  order: {
+    orderNumber: string;
+    channel: string;
+    warehouseId: string;
+    warehouseName: string;
+    paymentStatus: string;
+    paymentMethod: string;
+    discount: Money;
+    placedAt: Date;
+  } | null;
+}
+
 export interface OrderForInvoiceRow {
   id: string;
   warehouseId: string;
@@ -221,6 +253,8 @@ export interface InvoicesRepo {
   createInvoice(db: Executor, input: CreateInvoiceInput): Promise<InvoiceDetailResponse>;
   /** The invoice when it exists AND `visibility` covers it; otherwise null (one answer for both). */
   findById(db: Executor, id: string, visibility: InvoiceVisibility): Promise<InvoiceDetailView | null>;
+  /** BR-314: the admin block's source for an invoice the caller can already see; null if it does not exist. */
+  findAdminContext(db: Executor, id: string): Promise<InvoiceAdminSource | null>;
   findByIdempotencyKey(db: Executor, key: string): Promise<InvoiceDetailView | null>;
   findOrderForInvoice(db: Executor, orderId: string, scopeWarehouseIds: string[] | null): Promise<OrderForInvoiceRow | null>;
   /** BR-251: the order, its lines and its buyer for the checkout invoice (allow-listed columns only). */
@@ -235,7 +269,7 @@ export interface InvoicesRepo {
     db: Executor,
     visibility: InvoiceVisibility,
     query: ListInvoicesQuery,
-  ): Promise<{ items: InvoiceSummaryResponse[]; page: { nextCursor: string | null; hasMore: boolean } }>;
+  ): Promise<{ items: InvoiceListItem[]; page: { nextCursor: string | null; hasMore: boolean } }>;
   /**
    * One row per (status, type) present among the invoices `visibility` covers, after the list's
    * filters. Same predicate as `listInvoices` (`visibilitySql` + `listFilterSql`), so the summary
@@ -257,15 +291,16 @@ function listFilterSql(query: InvoiceSummaryQuery, values: unknown[]): string[] 
   const conditions: string[] = [];
   if (query.type) {
     values.push(query.type);
-    conditions.push("invoice_type = $" + values.length);
+    conditions.push("invoices.invoice_type = $" + values.length);
   }
+  // Qualified: the list joins orders / customers / users (BR-314).
   if (query.fromDate) {
     values.push(query.fromDate);
-    conditions.push("issue_date >= $" + values.length);
+    conditions.push("invoices.issue_date >= $" + values.length);
   }
   if (query.toDate) {
     values.push(query.toDate);
-    conditions.push("issue_date <= $" + values.length);
+    conditions.push("invoices.issue_date <= $" + values.length);
   }
   return conditions;
 }
@@ -499,6 +534,75 @@ export const invoicesRepo: InvoicesRepo = {
       buyerName: invoice.buyer_name,
       buyerGstin: invoice.buyer_gstin,
       seller: await readSeller(db),
+      // BR-314: never built here. Only the service adds it, and only for an admin reader, so no
+      // internal read (checkout, credit note, replay, signed PDF) can carry it to a customer.
+      adminContext: null,
+    };
+  },
+
+  async findAdminContext(db: Executor, id: string): Promise<InvoiceAdminSource | null> {
+    // Allow-list (BR-16, BR-92): every column is named. The issuer is classified, never returned
+    // as an id, and the only name read is the issuer's own `full_name` (used for staff only).
+    const res = await db.query<{
+      created_at: Date;
+      checkout_issued: boolean;
+      issued_by: string | null;
+      issuer_is_buyer: boolean;
+      issuer_is_staff: boolean;
+      issuer_name: string | null;
+      customer_code: string | null;
+      order_number: string | null;
+      channel: string | null;
+      warehouse_id: string | null;
+      warehouse_name: string | null;
+      payment_status: string | null;
+      payment_method: string | null;
+      discount: string | null;
+      placed_at: Date | null;
+    }>(
+      `SELECT i.created_at,
+              COALESCE(i.idempotency_key LIKE 'order-invoice:%', false) AS checkout_issued,
+              i.issued_by,
+              (i.issued_by IS NOT NULL AND i.issued_by = bc.user_id) AS issuer_is_buyer,
+              EXISTS (SELECT 1 FROM user_roles ur
+                       WHERE ur.user_id = i.issued_by
+                         AND ur.role_code NOT IN ('CUSTOMER', 'FARMER')) AS issuer_is_staff,
+              iu.full_name AS issuer_name,
+              bc.customer_code,
+              o.order_number, o.channel::text AS channel, o.warehouse_id, w.name AS warehouse_name,
+              o.payment_status::text AS payment_status, o.payment_method::text AS payment_method,
+              o.discount::text AS discount, o.placed_at
+         FROM invoices i
+    LEFT JOIN customers bc ON bc.id = i.customer_id
+    LEFT JOIN users iu ON iu.id = i.issued_by
+    LEFT JOIN orders o ON o.id = i.order_id
+    LEFT JOIN warehouses w ON w.id = o.warehouse_id
+        WHERE i.id = $1`,
+      [id],
+    );
+    const r = res.rows[0];
+    if (r === undefined) return null;
+    return {
+      createdAt: r.created_at,
+      checkoutIssued: r.checkout_issued,
+      issuedBy: r.issued_by,
+      issuerIsBuyer: r.issuer_is_buyer,
+      issuerIsStaff: r.issuer_is_staff,
+      issuerName: r.issuer_name,
+      customerCode: r.customer_code,
+      order:
+        r.order_number === null || r.warehouse_id === null || r.placed_at === null
+          ? null
+          : {
+              orderNumber: r.order_number,
+              channel: r.channel ?? '',
+              warehouseId: r.warehouse_id,
+              warehouseName: r.warehouse_name ?? '',
+              paymentStatus: r.payment_status ?? '',
+              paymentMethod: r.payment_method ?? '',
+              discount: money(r.discount),
+              placedAt: r.placed_at,
+            },
     };
   },
 
@@ -716,23 +820,33 @@ export const invoicesRepo: InvoicesRepo = {
     db: Executor,
     visibility: InvoiceVisibility,
     query: ListInvoicesQuery,
-  ): Promise<{ items: InvoiceSummaryResponse[]; page: { nextCursor: string | null; hasMore: boolean } }> {
+  ): Promise<{ items: InvoiceListItem[]; page: { nextCursor: string | null; hasMore: boolean } }> {
     const values: unknown[] = [];
     const conditions: string[] = [visibilitySql(visibility, values), ...listFilterSql(query, values)];
 
     if (query.cursor) {
       values.push(query.cursor);
-      conditions.push("created_at < $" + values.length);
+      conditions.push("invoices.created_at < $" + values.length);
     }
 
     const whereClause = "WHERE " + conditions.join(" AND ");
     const limitPlusOne = query.limit + 1;
     values.push(limitPlusOne);
 
-    const result = await db.query<InvoiceDbRow>(
-      "SELECT * FROM invoices " +
-      whereClause +
-      " ORDER BY created_at DESC LIMIT $" + values.length,
+    // BR-314: the row's buyer (the BR-128 rule, as findById) and its order's number, joined in this
+    // one query so a page is one statement. A farmer-side invoice gets neither. The visibility
+    // predicate is unchanged, so a row is still only ever one the caller may see.
+    const result = await db.query<InvoiceDbRow & { buyer_name: string | null; order_number: string | null }>(
+      "SELECT invoices.*, " +
+        "CASE WHEN invoices.customer_id IS NOT NULL THEN lu.full_name " +
+        "WHEN invoices.farmer_id IS NULL THEN lo.walk_in_name END AS buyer_name, " +
+        "CASE WHEN invoices.farmer_id IS NULL THEN lo.order_number END AS order_number " +
+        "FROM invoices " +
+        "LEFT JOIN customers lc ON lc.id = invoices.customer_id " +
+        "LEFT JOIN users lu ON lu.id = lc.user_id " +
+        "LEFT JOIN orders lo ON lo.id = invoices.order_id " +
+        whereClause +
+        " ORDER BY invoices.created_at DESC LIMIT $" + values.length,
       values,
     );
 
@@ -740,7 +854,7 @@ export const invoicesRepo: InvoicesRepo = {
     const rows = hasMore ? result.rows.slice(0, query.limit) : result.rows;
     const nextCursor = hasMore && rows.length > 0 ? rows[rows.length - 1]!.created_at.toISOString() : null;
 
-    const items: InvoiceSummaryResponse[] = rows.map((r) => ({
+    const items: InvoiceListItem[] = rows.map((r) => ({
       id: r.id,
       invoiceNumber: r.invoice_number,
       invoiceType: r.invoice_type,
@@ -753,6 +867,8 @@ export const invoicesRepo: InvoicesRepo = {
       gstApplicable: r.invoice_type === "SALE_B2B" || toPaise(parseMoney(r.taxable_amount)) > 0,
       status: r.status,
       pdfUrl: "/v1/invoices/" + r.id + "/download",
+      buyerName: r.buyer_name ?? null,
+      orderNumber: r.order_number ?? null,
     }));
 
     return {

@@ -145,6 +145,18 @@ export const ErrorCode = {
   PAYMENT_PENDING: 'PAYMENT_PENDING',
   /** CASH amount received is below the sale total (BR-94). */
   PAYMENT_AMOUNT_INSUFFICIENT: 'PAYMENT_AMOUNT_INSUFFICIENT',
+  /** Customer checkout named a payment method that is switched off (CASH, BR-307). HTTP 422. */
+  PAYMENT_METHOD_DISABLED: 'PAYMENT_METHOD_DISABLED',
+  /** The payment gateway is not configured or did not answer, so a gateway checkout cannot start (BR-304). HTTP 503. */
+  PAYMENT_GATEWAY_UNAVAILABLE: 'PAYMENT_GATEWAY_UNAVAILABLE',
+  /** The Razorpay checkout signature does not verify for this order's gateway order (BR-305). HTTP 422. */
+  PAYMENT_SIGNATURE_INVALID: 'PAYMENT_SIGNATURE_INVALID',
+  /** The captured gateway amount differs from the order's server total (BR-305). HTTP 409. */
+  PAYMENT_AMOUNT_MISMATCH: 'PAYMENT_AMOUNT_MISMATCH',
+  /** The order was cancelled (payment window passed, or stock gone) before the payment was confirmed; a capture is marked REFUND_DUE (BR-305, BR-306). HTTP 409. */
+  ORDER_PAYMENT_EXPIRED: 'ORDER_PAYMENT_EXPIRED',
+  /** The order is not a gateway order awaiting payment, so it cannot be verified or payment-cancelled (BR-306). HTTP 409. */
+  ORDER_NOT_AWAITING_PAYMENT: 'ORDER_NOT_AWAITING_PAYMENT',
   /** HORECA/B2B sale creation is not available in Track 1 — HTTP 501 (BR-13, BR-85). */
   SALE_CHANNEL_NOT_SUPPORTED: 'SALE_CHANNEL_NOT_SUPPORTED',
   /** A DIRECT/MARKET counter sale is bound to the warehouse that made it and cannot be reassigned (BR-85i). HTTP 409. */

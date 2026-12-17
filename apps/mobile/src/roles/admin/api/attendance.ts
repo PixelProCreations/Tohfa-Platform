@@ -8,6 +8,14 @@
  *   PUT /admin/staff-attendance/dates/{date}                     admin.staff.attendance.mark
  *
  * view: SA/TOHFA all, MAIN own, SUB own. mark: SA all, MAIN own, SUB own, TOHFA none.
+ *
+ * BR-84r: every read and both marks answer by permission. A caller WITH
+ * admin.staff.manage gets the full rows below; a caller without it (the Sub
+ * Warehouse Admin) gets the `...Limited` rows: name, designation and the
+ * attendance itself, with the staff code, warehouse, staff status, row ids and
+ * markers ABSENT (not null). The wrappers (page, summary, counts) are the same.
+ * The functions return the union so every caller handles both; the is* guards
+ * tell them apart.
  * A day before today also needs admin.staff.attendance.correct (SA all, MAIN own; SUB
  * none): otherwise 403 ATTENDANCE_PAST_DAY_LOCKED, so a Sub marks today only (BR-84).
  *
@@ -50,6 +58,23 @@ export interface AttendanceDto {
   updatedAt: string | null;
 }
 
+/**
+ * docs/openapi.yaml `StaffAttendanceLimited` (BR-84r): an attendance row for a
+ * caller without admin.staff.manage. No id, staff code, warehouse or markers.
+ */
+export type AttendanceLimitedDto = Pick<
+  AttendanceDto,
+  'staffId' | 'staffName' | 'designation' | 'workDate' | 'status' | 'checkIn' | 'checkOut' | 'note'
+>;
+
+/** An attendance row as the server may answer it (BR-84r). */
+export type AttendanceRowDto = AttendanceDto | AttendanceLimitedDto;
+
+/** BR-84r: true for the full row (only a holder of admin.staff.manage receives it). */
+export function isFullAttendanceDto(dto: AttendanceRowDto): dto is AttendanceDto {
+  return 'id' in dto;
+}
+
 export interface RollCallMarkDto {
   id: string;
   status: AttendanceStatusCode;
@@ -69,10 +94,27 @@ export interface RollCallItemDto {
   attendance: RollCallMarkDto | null;
 }
 
+/** BR-84r: the mark of a limited roll-call row (no id). */
+export type RollCallMarkLimitedDto = Omit<RollCallMarkDto, 'id'>;
+
+/** docs/openapi.yaml `StaffRollCallItemLimited` (BR-84r): no staff code, warehouse or staff status. */
+export interface RollCallItemLimitedDto {
+  staffId: string;
+  staffName: string;
+  designation: string;
+  /** null: not marked yet ("Not Checked In"). */
+  attendance: RollCallMarkLimitedDto | null;
+}
+
+/** BR-84r: true for the full roll-call row. */
+export function isFullRollCallItem(item: RollCallItemDto | RollCallItemLimitedDto): item is RollCallItemDto {
+  return 'staffCode' in item;
+}
+
 /** docs/openapi.yaml `StaffRollCall`. */
 export interface RollCallDto {
   date: string;
-  items: RollCallItemDto[];
+  items: (RollCallItemDto | RollCallItemLimitedDto)[];
   summary: { present: number; absent: number; leave: number; notMarked: number; total: number };
 }
 
@@ -92,17 +134,24 @@ export interface StaffAttendanceCounts extends AttendanceCounts {
   warehouseId: string;
 }
 
+/** BR-84r: a summary row for a caller without admin.staff.manage (no staff code, no warehouse). */
+export interface StaffAttendanceCountsLimited extends AttendanceCounts {
+  staffId: string;
+  staffName: string;
+  designation: string;
+}
+
 /** docs/openapi.yaml `StaffAttendanceSummary`. */
 export interface AttendanceSummaryDto {
   from: string;
   to: string;
   totals: AttendanceCounts;
-  byStaff: StaffAttendanceCounts[];
+  byStaff: (StaffAttendanceCounts | StaffAttendanceCountsLimited)[];
 }
 
 /** GET /admin/staff-attendance: a page plus exact counts over every matching row. */
 export interface AttendanceListDto {
-  items: AttendanceDto[];
+  items: AttendanceRowDto[];
   summary: { present: number; absent: number; leave: number; total: number };
   page: PageMeta;
 }
@@ -122,8 +171,16 @@ export interface AttendanceHistoryItemDto {
   createdAt: string;
 }
 
+/** BR-84r: a history change for a caller without admin.staff.manage (no id, no changedBy). */
+export type AttendanceHistoryItemLimitedDto = Omit<AttendanceHistoryItemDto, 'id' | 'changedBy'>;
+
+/** BR-84r: true for the full history change. */
+export function isFullHistoryItem(item: AttendanceHistoryItemDto | AttendanceHistoryItemLimitedDto): item is AttendanceHistoryItemDto {
+  return 'id' in item;
+}
+
 export interface AttendanceHistoryDto {
-  items: AttendanceHistoryItemDto[];
+  items: (AttendanceHistoryItemDto | AttendanceHistoryItemLimitedDto)[];
 }
 
 /** docs/openapi.yaml `StaffAttendanceMark`. Times only on a PRESENT day; checkOut needs checkIn. */
@@ -146,7 +203,7 @@ export interface BulkAttendanceBody {
 
 export interface BulkAttendanceResultDto {
   date: string;
-  items: AttendanceDto[];
+  items: AttendanceRowDto[];
   created: number;
   updated: number;
   unchanged: number;
@@ -240,8 +297,8 @@ export function getAttendanceHistory(staffId: string, date: string, signal?: Abo
 }
 
 /** Mark or correct one staff member's day (201 created, 200 updated or unchanged). */
-export function markAttendance(staffId: string, date: string, body: MarkAttendanceBody): Promise<AttendanceDto> {
-  return adminPut<AttendanceDto>(staffDayPath(staffId, date), body);
+export function markAttendance(staffId: string, date: string, body: MarkAttendanceBody): Promise<AttendanceRowDto> {
+  return adminPut<AttendanceRowDto>(staffDayPath(staffId, date), body);
 }
 
 /** Mark many staff members for one day, all or nothing. */

@@ -5,13 +5,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import type { AdminCustomerDashboardDto, AdminCustomerListItemDto } from '../api/customers';
-import {
-  filterGstBusinessCustomers,
-  hasCompleteBusinessDetails,
-  isBusinessCustomer,
-  isValidGstin,
-  normalizeGstinInput,
-} from '../screens/customers-management/gstBusinessLogic';
+import { isValidGstin, normalizeGstinInput } from '../screens/customers-management/gstBusinessLogic';
 import {
   CUSTOMERS_MGMT_DASH,
   METRIC_KEYS,
@@ -161,41 +155,9 @@ describe('Customers Management dashboard KPIs and registration trend', () => {
 });
 
 describe('GST & Business logic', () => {
-  it('filters business customers by All, Pending, and Verified', () => {
-    const retail = row({ id: 'r1', customerType: 'RETAIL' });
-    const pendingB2b = row({
-      id: 'b1',
-      customerType: 'B2B',
-      businessName: 'Mari hotel',
-      gstin: null,
-      gstVerified: false,
-    });
-    const unverifiedHoreca = row({
-      id: 'h1',
-      customerType: 'HORECA',
-      businessName: 'Nilgiri Cafe',
-      gstin: '33AABCT1332L1ZZ',
-      gstVerified: false,
-    });
-    const verifiedB2b = row({
-      id: 'b2',
-      customerType: 'B2B',
-      businessName: 'Green Mart',
-      gstin: '33AABCT1332L2ZY',
-      gstVerified: true,
-    });
-    const items = [retail, pendingB2b, unverifiedHoreca, verifiedB2b];
-
-    expect(isBusinessCustomer(retail)).toBe(false);
-    expect(isBusinessCustomer(pendingB2b)).toBe(true);
-    expect(hasCompleteBusinessDetails(verifiedB2b)).toBe(true);
-    expect(hasCompleteBusinessDetails(unverifiedHoreca)).toBe(false);
-
-    expect(filterGstBusinessCustomers(items, 'All').map((x) => x.id)).toEqual(['b1', 'h1', 'b2']);
-    expect(filterGstBusinessCustomers(items, 'Pending').map((x) => x.id)).toEqual(['b1', 'h1']);
-    expect(filterGstBusinessCustomers(items, 'Verified').map((x) => x.id)).toEqual(['b2']);
-  });
-
+  // The All / Pending / Verified filter and the manual "verified" rule were replaced by the
+  // server's Recorded / Incomplete status (BR-312, owner design 2026-12-16): see
+  // gst_business_logic.test.ts.
   it('normalizes and validates Indian 15-character GSTINs', () => {
     expect(normalizeGstinInput('  ')).toBeNull();
     expect(normalizeGstinInput(' 33aabct1332l1zz ')).toBe('33AABCT1332L1ZZ');

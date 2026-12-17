@@ -15,7 +15,10 @@
  */
 import {
   MAX_BULK_ATTENDANCE,
-  type AttendanceDto,
+  isFullAttendanceDto,
+  isFullHistoryItem,
+  isFullRollCallItem,
+  type AttendanceRowDto,
   type AttendanceHistoryDto,
   type AttendanceStatusCode,
   type AttendanceSummaryDto,
@@ -27,8 +30,10 @@ import {
   STAFF_DESIGNATION_MAX,
   STAFF_NAME_MAX,
   STAFF_PHONE_PATTERN,
+  isFullStaffDto,
   type CreateStaffBody,
-  type StaffDto,
+  type StaffDetailDto,
+  type StaffReadDto,
   type StaffStatus,
   type UpdateStaffBody,
 } from '../../../api/staff';
@@ -131,7 +136,7 @@ export function canManageStaff(can: PermissionCheck): boolean {
   return can(STAFF_CODES.manage);
 }
 
-/** Deactivate is offered only for an ACTIVE member (a repeat is a server no-op anyway). */
+/** Deactivate is offered only for an ACTIVE member (a repeat is a server no-op anyway); an unknown status (BR-84r) never. */
 export function canDeactivateStaff(can: PermissionCheck, member: Pick<StaffMember, 'status'>): boolean {
   return can(STAFF_CODES.manage) && member.status === 'ACTIVE';
 }
@@ -483,7 +488,13 @@ export function makeWarehouseNameOf(
   };
 }
 
-export function toStaffMember(dto: StaffDto, nameOf: WarehouseNameOf): StaffMember {
+/**
+ * BR-84r: a limited DTO (no admin.staff.manage) maps to id, name and
+ * designation only; every other field stays undefined, never '' or a
+ * placeholder, so a screen cannot draw a value the server did not send.
+ */
+export function toStaffMember(dto: StaffReadDto, nameOf: WarehouseNameOf): StaffMember {
+  if (!isFullStaffDto(dto)) return { id: dto.id, name: dto.fullName, designation: dto.designation };
   return {
     id: dto.id,
     staffCode: dto.staffCode,
@@ -500,20 +511,113 @@ export function toStaffMember(dto: StaffDto, nameOf: WarehouseNameOf): StaffMemb
   };
 }
 
+// ─── BR-84r: what Staff Detail and the roster rows may draw ──────────────────
+
+/** Which Staff Detail sections and lines to draw. Each needs admin.staff.manage AND its data in the response. */
+export interface StaffDetailSections {
+  /** The staff code line and the code in the header. */
+  staffCode: boolean;
+  /** The status line and the header's status badge. */
+  status: boolean;
+  warehouse: boolean;
+  joinedOn: boolean;
+  phone: boolean;
+  /** The "only these fields are held" note (it speaks about the bank account, so only with the full record). */
+  hrNote: boolean;
+  /** BR-295 personal, contact, employment, bank and emergency details. */
+  profileDetails: boolean;
+  /** BR-299 photo. */
+  photo: boolean;
+  /** BR-299 documents. */
+  documents: boolean;
+  /** The created / joined / updated timeline. */
+  activity: boolean;
+}
+
+/** The detail read with the BR-295 / BR-299 fields (the full detail shape, not a list row or a limited read). */
+function isProfileRead(dto: StaffReadDto | StaffDetailDto | undefined): dto is StaffDetailDto {
+  return dto !== undefined && isFullStaffDto(dto) && 'employeeId' in dto;
+}
+
+/**
+ * BR-84r: the Staff Detail sections to draw for `member` (the mapped list row or
+ * detail read) and `detailDto` (the detail read, undefined until loaded). A Sub
+ * Warehouse Admin (no admin.staff.manage) gets none of them: the server sends it
+ * name, designation and attendance only, and no empty bank / contact / document
+ * card or blank line is drawn in their place. With manage, each section still
+ * needs its data: a section the response did not carry is not drawn.
+ */
+export function staffDetailSections(
+  member: StaffMember,
+  detailDto: StaffReadDto | StaffDetailDto | undefined,
+  can: PermissionCheck,
+): StaffDetailSections {
+  const manage = can(STAFF_CODES.manage);
+  const full = manage && member.staffCode !== undefined;
+  const profile = manage && isProfileRead(detailDto);
+  return {
+    staffCode: full,
+    status: manage && member.status !== undefined,
+    warehouse: manage && member.warehouseName !== undefined,
+    joinedOn: manage && member.joinedOnText !== undefined,
+    phone: manage && member.phone !== undefined,
+    hrNote: full,
+    profileDetails: profile,
+    photo: profile,
+    documents: profile,
+    activity: manage && member.createdAtText !== undefined,
+  };
+}
+
+export interface StaffInfoRow {
+  labelKey: TranslationKey;
+  value: string;
+}
+
+/** The Basic Information lines `sections` allows, in the screen's order. Name and designation always. */
+export function staffBasicInfoRows(member: StaffMember, sections: StaffDetailSections): StaffInfoRow[] {
+  const rows: StaffInfoRow[] = [{ labelKey: 'staff.field.name', value: member.name }];
+  if (sections.staffCode && member.staffCode !== undefined) rows.push({ labelKey: 'staff.field.staffCode', value: member.staffCode });
+  rows.push({ labelKey: 'staff.field.designation', value: member.designation });
+  if (sections.status && member.status !== undefined) rows.push({ labelKey: 'staff.field.status', value: staffStatusLabel(member.status) });
+  if (sections.warehouse && member.warehouseName !== undefined) rows.push({ labelKey: 'staff.field.warehouse', value: member.warehouseName });
+  if (sections.joinedOn && member.joinedOnText !== undefined) rows.push({ labelKey: 'staff.field.joinedOn', value: member.joinedOnText });
+  if (sections.phone && member.phone !== undefined) rows.push({ labelKey: 'staff.field.phone', value: member.phone ?? t(STAFF_NONE_KEY) });
+  return rows;
+}
+
+/**
+ * A roster row's meta line: "STF-0001 · Loader" (plus the warehouse when asked
+ * and known); a limited member (BR-84r) reads its designation alone.
+ */
+export function staffRowMeta(member: StaffMember, withWarehouse: boolean): string {
+  if (member.staffCode === undefined) return member.designation;
+  if (withWarehouse && member.warehouseName !== undefined) {
+    return t('staff.list.metaWithWarehouse', { code: member.staffCode, designation: member.designation, warehouse: member.warehouseName });
+  }
+  return t('staff.list.meta', { code: member.staffCode, designation: member.designation });
+}
+
+/** A roster row's accessibility label: name and staff code, or the name alone for a limited member (BR-84r). */
+export function staffRowA11yLabel(member: StaffMember): string {
+  return member.staffCode === undefined ? member.name : t('staff.list.rowA11y', { name: member.name, code: member.staffCode });
+}
+
 function timeText(iso: string | null, now: Date): string | null {
   if (iso === null) return null;
   const text = formatAdminDate(iso, now);
   return text === '' ? null : text;
 }
 
+/** BR-84r: a limited roll-call row carries no staff code or warehouse, so the row leaves them undefined. */
 export function toRollCallRows(dto: RollCallDto, nameOf: WarehouseNameOf, now: Date): RollCallRow[] {
   return dto.items.map((item) => ({
     staffId: item.staffId,
-    staffCode: item.staffCode,
+    ...(isFullRollCallItem(item)
+      ? { staffCode: item.staffCode, warehouseId: item.warehouseId, warehouseName: nameOf(item.warehouseId) }
+      : {}),
     name: item.staffName,
     designation: item.designation,
-    warehouseId: item.warehouseId,
-    warehouseName: nameOf(item.warehouseId),
     status: item.attendance?.status ?? null,
     checkIn: item.attendance?.checkIn ?? null,
     checkOut: item.attendance?.checkOut ?? null,
@@ -530,7 +634,9 @@ export function filterRollCall(rows: readonly RollCallRow[], filter: AttendanceF
     if (!matchesDashboardFilter(filter, row.status)) return false;
     if (q === '') return true;
     return (
-      row.name.toLowerCase().includes(q) || row.staffCode.toLowerCase().includes(q) || row.designation.toLowerCase().includes(q)
+      row.name.toLowerCase().includes(q) ||
+      (row.staffCode?.toLowerCase().includes(q) ?? false) ||
+      row.designation.toLowerCase().includes(q)
     );
   });
 }
@@ -540,14 +646,19 @@ export function attendanceByStaff(rows: readonly RollCallRow[]): ReadonlyMap<str
   return new Map(rows.map((row) => [row.staffId, row.status]));
 }
 
-export function toHistoryEntry(dto: AttendanceDto, now: Date): AttendanceHistoryEntry {
+/** A key for a limited attendance row (BR-84r: no id): one row per staff member per day, so staff + day is unique. */
+export function attendanceRowKey(staffId: string, workDate: string): string {
+  return `${staffId}:${workDate}`;
+}
+
+export function toHistoryEntry(dto: AttendanceRowDto, now: Date): AttendanceHistoryEntry {
   const checkIn = timeText(dto.checkIn, now);
   const checkOut = timeText(dto.checkOut, now);
   let timeRange: string | null = null;
   if (checkIn !== null && checkOut !== null) timeRange = t('staff.attendance.timeRange', { from: checkIn, to: checkOut });
   else if (checkIn !== null) timeRange = t('staff.attendance.checkedInAt', { time: checkIn });
   return {
-    id: dto.id,
+    id: isFullAttendanceDto(dto) ? dto.id : attendanceRowKey(dto.staffId, dto.workDate),
     staffId: dto.staffId,
     date: dto.workDate,
     dateText: formatIsoDate(dto.workDate),
@@ -581,9 +692,13 @@ export function toSummaryRows(dto: AttendanceSummaryDto): StaffAttendanceSummary
   }));
 }
 
+/**
+ * BR-84r: a limited change has no id; its key is its position in the server's
+ * (append-only, oldest-first) list plus its action and time, stable across reads.
+ */
 export function toAttendanceChanges(dto: AttendanceHistoryDto, now: Date): AttendanceChange[] {
-  return dto.items.map((item) => ({
-    id: item.id,
+  return dto.items.map((item, index) => ({
+    id: isFullHistoryItem(item) ? item.id : `${index}:${item.action}:${item.createdAt}`,
     action: item.action,
     fromStatus: item.fromStatus,
     toStatus: item.toStatus,
@@ -628,8 +743,9 @@ export function staffFormOf(member: StaffMember): StaffForm {
     fullName: member.name,
     designation: member.designation,
     phone: member.phone ?? '',
-    joinedOn: member.joinedOn,
-    status: member.status,
+    // Edit needs admin.staff.manage, whose reads are always full (BR-84r); a missing date fails checkForm, never a guess.
+    joinedOn: member.joinedOn ?? '',
+    status: member.status ?? 'ACTIVE',
   };
 }
 

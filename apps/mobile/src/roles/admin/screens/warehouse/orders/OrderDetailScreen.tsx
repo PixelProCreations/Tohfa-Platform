@@ -100,14 +100,6 @@ function TimelineCheckDot() {
   );
 }
 
-function TimelinePendingDot() {
-  return (
-    <Svg width={18} height={18} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="9" stroke={adminColors.muted} strokeWidth="2" fill={adminColors.canvas} />
-    </Svg>
-  );
-}
-
 function ChecklistIcon() {
   return (
     <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
@@ -438,7 +430,7 @@ export function OrderDetailScreen({
               <View key={event.key} style={styles.timelineRow}>
                 <View style={styles.timelineIndicatorCol}>
                   <TimelineCheckDot />
-                  <View style={index < timelinePreview.length - 1 ? styles.timelineDoneLine : styles.timelinePendingLine} />
+                  {index < timelinePreview.length - 1 ? <View style={styles.timelineDoneLine} /> : null}
                 </View>
                 <View style={styles.timelineTextCol}>
                   <Text style={styles.timelineTitle}>{event.label}</Text>
@@ -446,15 +438,6 @@ export function OrderDetailScreen({
                 </View>
               </View>
             ))}
-            <View style={styles.timelineRow}>
-              <View style={styles.timelineIndicatorCol}>
-                <TimelinePendingDot />
-              </View>
-              <View style={styles.timelineTextCol}>
-                <Text style={styles.timelineTitlePending}>{t('ordersLive.detail.stockChecked')}</Text>
-                <Text style={styles.timelineTime}>{ADMIN_NO_VALUE}</Text>
-              </View>
-            </View>
           </View>
         </ScrollView>
 
@@ -741,8 +724,6 @@ const styles = StyleSheet.create({
   pickerOptionActive: { backgroundColor: adminColors.brandTint },
   pickerOptionText: { ...adminType.body, color: adminColors.ink },
   pickerOptionTextActive: { color: adminColors.brand, fontWeight: '700' },
-  timelinePendingLine: { width: 2, flex: 1, backgroundColor: adminColors.border, marginVertical: 3 },
-  timelineTitlePending: { ...adminType.body, fontWeight: '700', color: adminColors.muted },
   menuOverlay: { flex: 1, justifyContent: 'flex-end' },
   menuSheet: {
     backgroundColor: adminColors.card,

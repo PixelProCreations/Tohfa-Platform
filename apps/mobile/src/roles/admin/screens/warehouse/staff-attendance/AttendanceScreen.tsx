@@ -182,7 +182,8 @@ export function AttendanceScreen({ scope, can, onBack, onTabChange, initialFilte
     <ListRow
       key={row.staffId}
       title={row.name}
-      subtitle={isMain ? t('staff.attendance.rowMeta', { designation: row.designation, warehouse: row.warehouseName }) : row.designation}
+      // BR-84r: a limited roll call carries no warehouse; the designation stands alone then.
+      subtitle={isMain && row.warehouseName !== undefined ? t('staff.attendance.rowMeta', { designation: row.designation, warehouse: row.warehouseName }) : row.designation}
       leading={<StaffAvatar tone={row.status === 'PRESENT' ? undefined : attendanceStatusTone(dashboardStatusOf(row.status))} />}
       trailing={
         <View style={styles.trailingRow}>

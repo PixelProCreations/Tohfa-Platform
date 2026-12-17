@@ -17,12 +17,15 @@
  * as list_view for every other role) so the Sub roster grant reaches no full bank account number
  * and no family member's mobile. The grants in docs/rbac.json are the single source of truth: no
  * role check lives in the service.
+ * BR-84r (owner decision 2026-12-16): every roster and attendance READ, and every mark response,
+ * also resolves admin.staff.manage for the same actor and hands it to the service, which answers a
+ * caller without it (a Sub Warehouse Admin) with name, designation and attendance only.
  */
 import { Router } from 'express';
 import { requireActor, requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
-import { requirePermission, requireScope, resolveScope } from '../../rbac/requirePermission.js';
+import { requirePermission, requireScope, resolveScope, type ResolvedScope } from '../../rbac/requirePermission.js';
 import {
   attendanceDateParams,
   attendanceSummaryQuery,
@@ -39,10 +42,15 @@ import {
   staffIdParams,
   updateStaffBody,
 } from './warehouse-staff.schema.js';
-import { CORRECT_PERMISSION, warehouseStaffService } from './warehouse-staff.service.js';
+import { CORRECT_PERMISSION, MANAGE_PERMISSION, warehouseStaffService } from './warehouse-staff.service.js';
 
 export const adminWarehouseStaffRouter: Router = Router();
 export const adminStaffAttendanceRouter: Router = Router();
+
+/** BR-84r: the actor's admin.staff.manage scope (null when not held) decides full or limited responses. */
+function manageScopeOf(req: { actor?: Parameters<typeof requireActor>[0] }): ResolvedScope | null {
+  return resolveScope(requireActor(req.actor), MANAGE_PERMISSION);
+}
 
 // POST /v1/admin/warehouse-staff
 adminWarehouseStaffRouter.post(
@@ -64,7 +72,7 @@ adminWarehouseStaffRouter.get(
   validate({ query: listStaffQuery }),
   asyncHandler(async (req, res) => {
     const query = getValidated(req, 'query', listStaffQuery);
-    res.json(await warehouseStaffService.listStaff(requireScope(req.scope), query));
+    res.json(await warehouseStaffService.listStaff(requireScope(req.scope), query, manageScopeOf(req)));
   }),
 );
 
@@ -76,7 +84,7 @@ adminWarehouseStaffRouter.get(
   validate({ params: staffIdParams }),
   asyncHandler(async (req, res) => {
     const { id } = getValidated(req, 'params', staffIdParams);
-    res.json(await warehouseStaffService.getStaff(requireScope(req.scope), id));
+    res.json(await warehouseStaffService.getStaff(requireScope(req.scope), id, manageScopeOf(req)));
   }),
 );
 
@@ -201,7 +209,7 @@ adminStaffAttendanceRouter.get(
   validate({ query: rollCallQuery }),
   asyncHandler(async (req, res) => {
     const query = getValidated(req, 'query', rollCallQuery);
-    res.json(await warehouseStaffService.rollCall(requireScope(req.scope), query));
+    res.json(await warehouseStaffService.rollCall(requireScope(req.scope), query, manageScopeOf(req)));
   }),
 );
 
@@ -213,7 +221,7 @@ adminStaffAttendanceRouter.get(
   validate({ query: attendanceSummaryQuery }),
   asyncHandler(async (req, res) => {
     const query = getValidated(req, 'query', attendanceSummaryQuery);
-    res.json(await warehouseStaffService.attendanceSummary(requireScope(req.scope), query));
+    res.json(await warehouseStaffService.attendanceSummary(requireScope(req.scope), query, manageScopeOf(req)));
   }),
 );
 
@@ -225,7 +233,7 @@ adminStaffAttendanceRouter.get(
   validate({ query: listAttendanceQuery }),
   asyncHandler(async (req, res) => {
     const query = getValidated(req, 'query', listAttendanceQuery);
-    res.json(await warehouseStaffService.listAttendance(requireScope(req.scope), query));
+    res.json(await warehouseStaffService.listAttendance(requireScope(req.scope), query, manageScopeOf(req)));
   }),
 );
 
@@ -241,7 +249,7 @@ adminStaffAttendanceRouter.put(
     // BR-84q / BR-84t: the service refuses a past day, or a change to an already-recorded mark,
     // unless the actor also holds the correction code.
     const correctScope = resolveScope(requireActor(req.actor), CORRECT_PERMISSION);
-    res.json(await warehouseStaffService.markAttendanceBulk(requireScope(req.scope), date, body, correctScope));
+    res.json(await warehouseStaffService.markAttendanceBulk(requireScope(req.scope), date, body, correctScope, manageScopeOf(req)));
   }),
 );
 
@@ -257,7 +265,7 @@ adminStaffAttendanceRouter.put(
     // BR-84q / BR-84t: the service refuses a past day, or a change to an already-recorded mark,
     // unless the actor also holds the correction code.
     const correctScope = resolveScope(requireActor(req.actor), CORRECT_PERMISSION);
-    const { attendance, created } = await warehouseStaffService.markAttendance(requireScope(req.scope), staffId, date, body, correctScope);
+    const { attendance, created } = await warehouseStaffService.markAttendance(requireScope(req.scope), staffId, date, body, correctScope, manageScopeOf(req));
     res.status(created ? 201 : 200).json(attendance);
   }),
 );
@@ -270,6 +278,6 @@ adminStaffAttendanceRouter.get(
   validate({ params: staffDayParams }),
   asyncHandler(async (req, res) => {
     const { staffId, date } = getValidated(req, 'params', staffDayParams);
-    res.json(await warehouseStaffService.attendanceHistory(requireScope(req.scope), staffId, date));
+    res.json(await warehouseStaffService.attendanceHistory(requireScope(req.scope), staffId, date, manageScopeOf(req)));
   }),
 );

@@ -82,6 +82,7 @@ import auditDetailsRecordsEn from './auditDetailsRecords.en.json';
 import ordersWorkflowEn from './ordersWorkflow.en.json';
 // Warehouse order dashboard, detail, status history and ready-for-pickup screens catalogue.
 import ordersLiveEn from './ordersLive.en.json';
+import ordersLiveTa from './ordersLive.ta.json';
 // Community & Knowledge (Learning Hub) screens catalogue.
 import communityEn from './community.en.json';
 // Zone Management screens catalogue.
@@ -118,6 +119,12 @@ import marketControlTa from './marketControl.ta.json';
 // Receiving wizard "Quality Check Photos" (BR-303).
 import receivingQcPhotosEn from './receivingQcPhotos.en.json';
 import receivingQcPhotosTa from './receivingQcPhotos.ta.json';
+// Receiving short delivery: shortfall reason, receipt shortfall, close-short (BR-310).
+import receivingShortfallEn from './receivingShortfall.en.json';
+import receivingShortfallTa from './receivingShortfall.ta.json';
+// Customers Management "GST & Business" list and details (BR-312).
+import gstBusinessEn from './gstBusiness.en.json';
+import gstBusinessTa from './gstBusiness.ta.json';
 
 export const en = {
   ...errorsEn,
@@ -170,6 +177,8 @@ export const en = {
   ...staffAccountsEn,
   ...marketControlEn,
   ...receivingQcPhotosEn,
+  ...receivingShortfallEn,
+  ...gstBusinessEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -193,12 +202,15 @@ const ta: Record<string, string> = {
   ...notificationsCenterTa,
   ...marketControlTa,
   ...receivingQcPhotosTa,
+  ...receivingShortfallTa,
+  ...ordersLiveTa,
   ...adminAccountsTa,
   ...adminAccountCreateTa,
   ...adminProfileTa,
   ...adminGovernanceTa,
   ...staffAccountCreateTa,
   ...staffAccountsTa,
+  ...gstBusinessTa,
 };
 
 export type TranslationKey = keyof typeof en;

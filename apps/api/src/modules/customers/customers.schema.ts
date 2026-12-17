@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 import { walletTxnStatuses } from '../wallet/wallet.schema.js';
+import { gstMissingItems, gstRecordStatuses } from './gstRecord.js';
 
 const moneySchema = z.string().regex(/^-?[0-9]{1,10}(\.[0-9]{1,2})?$/);
 const quantitySchema = z.string().regex(/^-?[0-9]{1,9}(\.[0-9]{1,3})?$/);
@@ -44,6 +45,10 @@ export type CustomerSort = (typeof customerSorts)[number];
 
 const produceGrades = ['GRADE_1', 'GRADE_2', 'GRADE_3', 'REJECT'] as const;
 
+/** BR-312: `BUSINESS` = B2B and HORECA, `INDIVIDUAL` = RETAIL. */
+export const customerSegments = ['INDIVIDUAL', 'BUSINESS'] as const;
+export type CustomerSegment = (typeof customerSegments)[number];
+
 /** A real calendar date, `YYYY-MM-DD` (2026-02-30 is refused, not rolled over). */
 const calendarDate = z
   .string()
@@ -64,6 +69,10 @@ export const listCustomersQuery = z
     from: calendarDate.optional(),
     to: calendarDate.optional(),
     sort: z.enum(customerSorts).default('name'),
+    /** BR-312: only individual (RETAIL) or only business (B2B + HORECA) customers. */
+    segment: z.enum(customerSegments).optional(),
+    /** BR-312: only business customers whose GST & business record is RECORDED / INCOMPLETE. */
+    gstRecord: z.enum(gstRecordStatuses).optional(),
     cursor: cursorField,
     limit: limitField,
   })
@@ -152,6 +161,9 @@ export const createCustomerBody = z
   );
 export type CreateCustomerBody = z.infer<typeof createCustomerBody>;
 
+/** BR-312 / BR-180: the customer_addresses.contact_phone pattern, reused for the business phone. */
+export const BUSINESS_PHONE_PATTERN = /^\+?[0-9]{10,15}$/;
+
 export const updateCustomerBody = z
   .object({
     name: z.string().trim().min(1).max(100).optional(),
@@ -168,6 +180,18 @@ export const updateCustomerBody = z
     gstVerified: z.boolean().optional(),
     preferredWarehouseId: z.string().uuid().optional().nullable(),
     address: customerAddressInputSchema.optional().nullable(),
+    // BR-312: business contact, GST registration and billing address. null clears.
+    contactPerson: z.string().trim().min(1).max(100).optional().nullable(),
+    businessPhone: z
+      .string()
+      .trim()
+      .regex(BUSINESS_PHONE_PATTERN, 'Must be 10 to 15 digits, optionally starting with +')
+      .optional()
+      .nullable(),
+    businessEmail: z.string().trim().max(254).email('Invalid email address').optional().nullable(),
+    registeredBusinessName: z.string().trim().min(1).max(200).optional().nullable(),
+    gstRegisteredAddress: z.string().trim().min(1).max(500).optional().nullable(),
+    businessAddress: customerAddressInputSchema.optional().nullable(),
   })
   .strict();
 export type UpdateCustomerBody = z.infer<typeof updateCustomerBody>;
@@ -180,6 +204,36 @@ export type PageMeta = z.infer<typeof pageMetaSchema>;
 
 const customerType = z.enum(['RETAIL', 'B2B', 'HORECA']);
 const customerStatus = z.enum(['ACTIVE', 'INACTIVE']);
+
+export const adminCustomerAddressSchema = z
+  .object({
+    id: z.string().uuid(),
+    label: z.string().nullable(),
+    line1: z.string(),
+    line2: z.string().nullable(),
+    city: z.string(),
+    state: z.string().nullable(),
+    pincode: z.string(),
+    isDefault: z.boolean(),
+  })
+  .strict();
+export type AdminCustomerAddress = z.infer<typeof adminCustomerAddressSchema>;
+
+/**
+ * BR-312: the GST & business keys shared by the list item and the detail. `businessPhone`,
+ * `businessEmail` and `businessAddress` are personal data: ABSENT for a masked actor (BR-92).
+ */
+const gstBusinessFields = {
+  contactPerson: z.string().nullable(),
+  businessPhone: z.string().nullable().optional(),
+  businessEmail: z.string().nullable().optional(),
+  registeredBusinessName: z.string().nullable(),
+  gstRegisteredAddress: z.string().nullable(),
+  businessAddress: adminCustomerAddressSchema.nullable().optional(),
+  gstRecordStatus: z.enum(gstRecordStatuses).nullable(),
+  missingRequired: z.array(z.enum(gstMissingItems)),
+  updatedAt: isoDateTime,
+};
 
 export const adminCustomerListItemSchema = z
   .object({
@@ -205,6 +259,7 @@ export const adminCustomerListItemSchema = z
     issueCount: z.number().int().min(0),
     /** BR-115: the number of rows `/support-tickets` lists (the customer's support tickets). */
     ticketCount: z.number().int().min(0),
+    ...gstBusinessFields,
   })
   .strict();
 export type AdminCustomerListItem = z.infer<typeof adminCustomerListItemSchema>;
@@ -220,6 +275,8 @@ export const adminCustomerListResponseSchema = z
         new: z.number().int().min(0),
         individual: z.number().int().min(0),
         business: z.number().int().min(0),
+        /** BR-312: business customers whose GST & business record is INCOMPLETE (whole visible set). */
+        businessIncomplete: z.number().int().min(0),
       })
       .strict(),
   })
@@ -250,20 +307,6 @@ export const adminCustomerDashboardResponseSchema = z
   .strict();
 export type AdminCustomerDashboardResponse = z.infer<typeof adminCustomerDashboardResponseSchema>;
 
-export const adminCustomerAddressSchema = z
-  .object({
-    id: z.string().uuid(),
-    label: z.string().nullable(),
-    line1: z.string(),
-    line2: z.string().nullable(),
-    city: z.string(),
-    state: z.string().nullable(),
-    pincode: z.string(),
-    isDefault: z.boolean(),
-  })
-  .strict();
-export type AdminCustomerAddress = z.infer<typeof adminCustomerAddressSchema>;
-
 export const adminCustomerDetailSchema = z
   .object({
     id: z.string().uuid(),
@@ -288,6 +331,9 @@ export const adminCustomerDetailSchema = z
     lastActivityAt: isoDateTime.nullable(),
     piiMasked: z.boolean(),
     createdAt: isoDateTime,
+    ...gstBusinessFields,
+    /** BR-312: the customer's ISSUED / CREDIT_NOTED invoices, credit notes excluded. */
+    invoicesIssued: z.number().int().min(0),
   })
   .strict();
 export type AdminCustomerDetail = z.infer<typeof adminCustomerDetailSchema>;

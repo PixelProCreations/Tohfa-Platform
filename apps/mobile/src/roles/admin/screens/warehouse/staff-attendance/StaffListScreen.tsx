@@ -305,6 +305,8 @@ function StaffRow({
   onPress?: (() => void) | undefined;
 }) {
   const isActive = staff.status === 'ACTIVE';
+  // BR-84r: a limited read (no admin.staff.manage) carries no status or warehouse: neither is drawn.
+  const statusKnown = staff.status !== undefined;
 
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.85} accessibilityRole="button">
@@ -315,17 +317,19 @@ function StaffRow({
         <View style={styles.cardInfo}>
           <Text style={styles.cardName}>{staff.name}</Text>
           <Text style={styles.cardSub}>
-            {showWarehouse
+            {showWarehouse && staff.warehouseName !== undefined
               ? `${staff.warehouseName} · ${staff.designation}`
               : staff.designation}
           </Text>
           <Text style={styles.typeTag}>{t('staffAccounts.type.floorStaff')}</Text>
         </View>
-        <View style={[styles.badge, isActive ? styles.badgeActive : styles.badgeInactive]}>
-          <Text style={[styles.badgeText, isActive ? styles.badgeTextActive : styles.badgeTextInactive]}>
-            {isActive ? t('staffList.statusActive') : t('staffList.statusInactive')} ›
-          </Text>
-        </View>
+        {statusKnown ? (
+          <View style={[styles.badge, isActive ? styles.badgeActive : styles.badgeInactive]}>
+            <Text style={[styles.badgeText, isActive ? styles.badgeTextActive : styles.badgeTextInactive]}>
+              {isActive ? t('staffList.statusActive') : t('staffList.statusInactive')} ›
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.divider} />

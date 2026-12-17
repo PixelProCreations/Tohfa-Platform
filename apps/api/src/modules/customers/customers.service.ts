@@ -15,6 +15,9 @@
  *           more than four of its digits) or e-mail in ticket text either: a customer types them
  *           into tickets ("call me on ..."), and the ticket shapes are otherwise contact-free.
  *  - BR-98  the active window is read from system_config on every request.
+ *  - BR-312 the GST & business record status (`gstRecord()`, one function for list and detail);
+ *           GST registration fields need `customer.gst_details.manage`; the audit image names the
+ *           changed fields and never carries contact or address values.
  */
 import { fromPaise, parseMoney, type Money } from '@tohfa/shared-types';
 import { writeAuditLog } from '../../audit/auditLog.js';
@@ -39,9 +42,12 @@ import {
   type Redactor,
   type TimeKey,
 } from './customers.policy.js';
+import { gstRecord } from './gstRecord.js';
 import {
   customersRepo,
   type CustomerListRow,
+  type CustomerRow,
+  type WalletSummaryRow,
   type CustomersRepo,
   type Fetched,
   type IssueRow,
@@ -80,6 +86,9 @@ import type {
  * invalid. The configured value always wins; this is never used while the row exists.
  */
 export const DEFAULT_ACTIVE_CUSTOMER_WINDOW_DAYS = 90;
+
+/** BR-312 rule 7: the `customer_addresses.label` a billing address gets when none is given. */
+const BILLING_ADDRESS_LABEL = 'OFFICE';
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
 
@@ -137,6 +146,38 @@ const ticketNotFound = (): AppError =>
 // ---------------------------------------------------------------------------
 // Serializers (allow-lists)
 // ---------------------------------------------------------------------------
+type GstBusinessKeys =
+  | 'contactPerson'
+  | 'businessPhone'
+  | 'businessEmail'
+  | 'registeredBusinessName'
+  | 'gstRegisteredAddress'
+  | 'businessAddress'
+  | 'gstRecordStatus'
+  | 'missingRequired'
+  | 'updatedAt';
+
+/**
+ * BR-312: the GST & business keys of a list item or detail. The status is computed from the full
+ * row for every actor; the business phone, e-mail and billing address are personal data and are
+ * ABSENT (not null) for a masked actor (BR-92).
+ */
+function gstBusiness(row: CustomerRow, masked: boolean): Pick<AdminCustomerDetail, GstBusinessKeys> {
+  const out: Pick<AdminCustomerDetail, GstBusinessKeys> = {
+    contactPerson: row.contactPerson,
+    registeredBusinessName: row.registeredBusinessName,
+    gstRegisteredAddress: row.gstRegisteredAddress,
+    ...gstRecord(row),
+    updatedAt: row.updatedAt,
+  };
+  if (!masked) {
+    out.businessPhone = row.businessPhone;
+    out.businessEmail = row.businessEmail;
+    out.businessAddress = row.businessAddress;
+  }
+  return out;
+}
+
 function listItem(row: CustomerListRow, masked: boolean): AdminCustomerListItem {
   const item: AdminCustomerListItem = {
     id: row.id,
@@ -157,6 +198,7 @@ function listItem(row: CustomerListRow, masked: boolean): AdminCustomerListItem 
     createdAt: row.createdAt,
     issueCount: row.issueCount,
     ticketCount: row.ticketCount,
+    ...gstBusiness(row, masked),
   };
   // BR-92: for a masked actor the keys are ABSENT, not null.
   if (!masked) {
@@ -429,11 +471,15 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         }
 
         if (body.businessAddress) {
-          await repo.insertCustomerAddress(tx, {
+          // BR-312 rule 7: customer_addresses.label is NOT NULL, so an unlabelled business
+          // address is OFFICE; the row becomes the customer's billing address.
+          const billingAddressId = await repo.insertCustomerAddress(tx, {
             customerId,
             ...body.businessAddress,
+            label: body.businessAddress.label ?? BILLING_ADDRESS_LABEL,
             isDefault: false,
           });
+          await repo.updateCustomer(tx, customerId, { billingAddressId });
         }
 
         const auditAction = linkedToExistingUser ? 'customer.role_attached' : 'customer.record.create';
@@ -488,10 +534,12 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       const existing = await repo.getCustomerById(db, customerId);
       if (existing === null) throw customerNotFound();
 
-      if (body.gstin !== undefined || body.gstVerified !== undefined) {
+      // BR-160e / BR-312: GST registration fields need a mutating customer.gst_details.manage scope.
+      const touchesGst = GST_FIELDS.some((field) => body[field] !== undefined);
+      if (touchesGst) {
         if (gstScope === null || gstScope.level === ScopeLevel.VIEW) {
           throw new AppError('FORBIDDEN', {
-            detail: 'Requires customer.gst_details.manage permission to edit GSTIN or verification status',
+            detail: 'Requires customer.gst_details.manage permission to edit GST details or verification status',
           });
         }
         if (body.gstin !== undefined && body.gstin !== null) {
@@ -508,6 +556,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       if (body.gstVerified === true && (!resultingGstin || resultingGstin.trim() === '')) {
         throw new AppError('VALIDATION_FAILED', {
           detail: 'GSTIN is required before marking GST verified',
+          errors: { 'body.gstVerified': ['GSTIN is required before marking GST verified'] },
         });
       }
 
@@ -516,6 +565,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         if (!whValid) {
           throw new AppError('VALIDATION_FAILED', {
             detail: 'Preferred warehouse not found or inactive',
+            errors: { 'body.preferredWarehouseId': ['Preferred warehouse not found or inactive'] },
           });
         }
       }
@@ -525,6 +575,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       if (resultingType !== 'RETAIL' && (!resultingBusinessName || resultingBusinessName.trim() === '')) {
         throw new AppError('VALIDATION_FAILED', {
           detail: 'Business name is required for B2B and HORECA customers',
+          errors: { 'body.businessName': ['Business name is required for B2B and HORECA customers'] },
         });
       }
 
@@ -543,6 +594,20 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           gstVerified = body.gstVerified;
         }
 
+        // BR-312 rule 7: the billing address stays a customer_addresses row (never the default);
+        // a replacement is a new row, and the old one is retired only if nothing else uses it.
+        let billingAddressId: string | null | undefined = undefined;
+        if (body.businessAddress === null) {
+          billingAddressId = null;
+        } else if (body.businessAddress !== undefined) {
+          billingAddressId = await repo.insertCustomerAddress(tx, {
+            customerId,
+            ...body.businessAddress,
+            label: body.businessAddress.label ?? BILLING_ADDRESS_LABEL,
+            isDefault: false,
+          });
+        }
+
         await repo.updateCustomer(tx, customerId, {
           customerType: body.customerType,
           businessName: body.businessName,
@@ -550,7 +615,18 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           gstin: body.gstin,
           gstVerified,
           preferredWarehouseId: body.preferredWarehouseId,
+          contactPerson: body.contactPerson,
+          businessPhone: body.businessPhone,
+          businessEmail: body.businessEmail,
+          registeredBusinessName: body.registeredBusinessName,
+          gstRegisteredAddress: body.gstRegisteredAddress,
+          billingAddressId,
         });
+
+        const previousBilling = existing.businessAddress;
+        if (billingAddressId !== undefined && previousBilling !== null && previousBilling.id !== billingAddressId) {
+          await repo.retireBillingAddress(tx, customerId, previousBilling.id);
+        }
 
         if (body.address) {
           const addrId = await repo.insertCustomerAddress(tx, {
@@ -561,12 +637,16 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           await repo.setDefaultAddress(tx, customerId, addrId);
         }
 
+        // BR-312 rule 8: field NAMES only for personal data and addresses; the pre-existing
+        // non-personal keys (name, type, business name, GSTIN, verified) keep their before/after.
+        const changedFields = Object.keys(body).filter((key) => body[key as keyof UpdateCustomerBody] !== undefined);
         await writeAuditLog(tx, {
           actorId: scope.userId,
           actorRole: scope.roleCode,
           actionCode: 'customer.profile.edit',
           entityType: 'customer',
           entityId: customerId,
+          changedFields,
           before: {
             name: existing.fullName,
             customerType: existing.customerType,
@@ -580,41 +660,15 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
             businessName: resultingBusinessName,
             gstin: body.gstin !== undefined ? body.gstin : existing.gstin,
             gstVerified: gstVerified !== undefined ? gstVerified : existing.gstVerified,
+            changedFields,
+            valueFreeFields: changedFields.filter((field) => VALUE_FREE_AUDIT_FIELDS.has(field)),
           },
         });
 
         const updated = await repo.findCustomer(tx, customerId, customerAccess(scope), await windowDays(tx));
         if (updated === null) throw customerNotFound();
         const wallet = await repo.findWallet(tx, customerId);
-
-        const access = customerAccess(scope);
-        const detail: AdminCustomerDetail = {
-          id: updated.id,
-          customerCode: updated.customerCode,
-          name: updated.fullName,
-          mobileMasked: maskMobile(updated.mobile),
-          customerType: updated.customerType,
-          businessName: updated.businessName,
-          businessType: updated.businessType,
-          gstin: updated.gstin,
-          gstVerified: updated.gstVerified,
-          status: updated.isActive ? 'ACTIVE' : 'INACTIVE',
-          isNew: updated.isNew,
-          preferredWarehouseId: updated.preferredWarehouseId,
-          totalOrders: updated.totalOrders,
-          lifetimeValue: parseMoney(updated.lifetimeValue),
-          walletBalance: parseMoney(wallet?.ledgerBalance ?? '0'),
-          lastOrderAt: updated.lastOrderAt,
-          lastActivityAt: updated.lastActivityAt,
-          piiMasked: access.masked,
-          createdAt: updated.createdAt,
-        };
-        if (!access.masked) {
-          detail.mobile = updated.mobile;
-          detail.email = updated.email;
-          detail.addresses = await repo.listAddresses(tx, customerId);
-        }
-        return detail;
+        return detailOf(repo, tx, updated, wallet, customerAccess(scope).masked);
       });
     },
 
@@ -640,6 +694,8 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         ...(query.grade === undefined ? {} : { grade: query.grade }),
         ...(query.from === undefined ? {} : { from: query.from }),
         ...(query.to === undefined ? {} : { to: query.to }),
+        ...(query.segment === undefined ? {} : { segment: query.segment }),
+        ...(query.gstRecord === undefined ? {} : { gstRecord: query.gstRecord }),
         ...(sort === 'name' ? {} : { sort }),
         ...cursorArgs,
       });
@@ -673,33 +729,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       const row = await repo.findCustomer(db, customerId, access, await windowDays(db));
       if (row === null) throw customerNotFound();
       const wallet = await repo.findWallet(db, customerId);
-      const detail: AdminCustomerDetail = {
-        id: row.id,
-        customerCode: row.customerCode,
-        name: row.fullName,
-        mobileMasked: maskMobile(row.mobile),
-        customerType: row.customerType,
-        businessName: row.businessName,
-        businessType: row.businessType,
-        gstin: row.gstin,
-        gstVerified: row.gstVerified,
-        status: row.isActive ? 'ACTIVE' : 'INACTIVE',
-        isNew: row.isNew,
-        preferredWarehouseId: row.preferredWarehouseId,
-        totalOrders: row.totalOrders,
-        lifetimeValue: parseMoney(row.lifetimeValue),
-        walletBalance: parseMoney(wallet?.ledgerBalance ?? '0'),
-        lastOrderAt: row.lastOrderAt,
-        lastActivityAt: row.lastActivityAt,
-        piiMasked: access.masked,
-        createdAt: row.createdAt,
-      };
-      if (!access.masked) {
-        detail.mobile = row.mobile;
-        detail.email = row.email;
-        detail.addresses = await repo.listAddresses(db, customerId);
-      }
-      return detail;
+      return detailOf(repo, db, row, wallet, access.masked);
     },
 
     async listPurchases(scope, customerId, query) {
@@ -839,6 +869,54 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
     },
   };
 }
+
+/** The detail allow-list, shared by GET and PATCH. `addresses` is read only for an unmasked actor. */
+async function detailOf(
+  repo: CustomersRepo,
+  executor: Executor,
+  row: CustomerRow,
+  wallet: WalletSummaryRow | null,
+  masked: boolean,
+): Promise<AdminCustomerDetail> {
+  const detail: AdminCustomerDetail = {
+    id: row.id,
+    customerCode: row.customerCode,
+    name: row.fullName,
+    mobileMasked: maskMobile(row.mobile),
+    customerType: row.customerType,
+    businessName: row.businessName,
+    businessType: row.businessType,
+    gstin: row.gstin,
+    gstVerified: row.gstVerified,
+    status: row.isActive ? 'ACTIVE' : 'INACTIVE',
+    isNew: row.isNew,
+    preferredWarehouseId: row.preferredWarehouseId,
+    totalOrders: row.totalOrders,
+    lifetimeValue: parseMoney(row.lifetimeValue),
+    walletBalance: parseMoney(wallet?.ledgerBalance ?? '0'),
+    lastOrderAt: row.lastOrderAt,
+    lastActivityAt: row.lastActivityAt,
+    piiMasked: masked,
+    createdAt: row.createdAt,
+    ...gstBusiness(row, masked),
+    invoicesIssued: await repo.countIssuedInvoices(executor, row.id),
+  };
+  if (!masked) {
+    detail.mobile = row.mobile;
+    detail.email = row.email;
+    detail.addresses = await repo.listAddresses(executor, row.id);
+  }
+  return detail;
+}
+
+/** BR-312: PATCH fields that are GST registration details (need `customer.gst_details.manage`). */
+const GST_FIELDS = ['gstin', 'gstVerified', 'registeredBusinessName', 'gstRegisteredAddress'] as const;
+
+/**
+ * BR-312 rule 8: the audit image names changed fields; these are personal data or addresses and
+ * their VALUES never enter audit_log (or a log line).
+ */
+const VALUE_FREE_AUDIT_FIELDS = new Set(['email', 'contactPerson', 'businessPhone', 'businessEmail', 'gstRegisteredAddress', 'address', 'businessAddress']);
 
 function optionalAfter(cursor: string | undefined): { after?: TimeKey } {
   return cursor === undefined ? {} : { after: decodeTimeKey(cursor) };

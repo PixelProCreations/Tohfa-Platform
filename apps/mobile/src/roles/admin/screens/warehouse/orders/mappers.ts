@@ -233,12 +233,14 @@ export function toOrderListRow(dto: OrderSummaryDto, now: Date): OrderListRow {
     placedLabel: formatAdminDate(dto.placedAt, now),
     placedAgo: relativeTime(dto.placedAt, now),
     warehouseId: dto.warehouseId ?? null,
+    buyerName: typeof dto.customerName === 'string' && dto.customerName.trim() !== '' ? dto.customerName : null,
   };
 }
 
 // ─── Detail ──────────────────────────────────────────────────────────────────
 
-const PAYMENT_STATUS_LABEL: Readonly<Record<string, TranslationKey>> = {
+/** orders.payment_status -> its label key. Exported for the invoice detail (BR-314), so there is one table. */
+export const PAYMENT_STATUS_LABEL: Readonly<Record<string, TranslationKey>> = {
   PENDING: 'orders.payment.status.PENDING',
   PAID: 'orders.payment.status.PAID',
   PARTIALLY_PAID: 'orders.payment.status.PARTIALLY_PAID',
@@ -246,7 +248,8 @@ const PAYMENT_STATUS_LABEL: Readonly<Record<string, TranslationKey>> = {
   FAILED: 'orders.payment.status.FAILED',
 };
 
-const PAYMENT_METHOD_LABEL: Readonly<Record<string, TranslationKey>> = {
+/** docs/openapi.yaml PaymentMethod -> its label key. Exported for the invoice detail (BR-314). */
+export const PAYMENT_METHOD_LABEL: Readonly<Record<string, TranslationKey>> = {
   WALLET: 'orders.payment.method.WALLET',
   UPI: 'orders.payment.method.UPI',
   CARD: 'orders.payment.method.CARD',
@@ -461,6 +464,12 @@ export function orderTaskCounts(summary: TaskSummaryDto | undefined): OrderTaskC
     toMarkReady: countOf(summary, 'ORDER_DISPATCH'),
     awaitingPickup: countOf(summary, 'ORDER_PICKUP_OTP'),
   };
+}
+
+/** The open (OPEN + IN_PROGRESS) order issues over some warehouses; undefined until every count has loaded. */
+export function openIssueTotal(counts: Readonly<Record<string, number>> | undefined): number | undefined {
+  if (counts === undefined) return undefined;
+  return Object.values(counts).reduce((sum, n) => sum + n, 0);
 }
 
 // ─── Actions ─────────────────────────────────────────────────────────────────

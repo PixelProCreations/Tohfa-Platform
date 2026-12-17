@@ -12,8 +12,11 @@
  *   - cart holds: reserved_qty of every allocation row of the batch (BR-22). A row's own reservation
  *     is already outside its available_qty but is still physically on the shelf, so all rows count;
  *   - pending UPI DIRECT and MARKET sales: their order_items name the batch but write the SALE
- *     ledger row only at the confirm (BR-94). Online checkout writes its ledger row immediately, so
- *     no ONLINE order is a hold.
+ *     ledger row only at the confirm (BR-94). A wallet online checkout writes its ledger row
+ *     immediately. A UPI/CARD/NETBANKING online order (BR-304) that is still PENDING_PAYMENT holds
+ *     its stock through the cart reservation it converted (allocations.reserved_qty, counted in
+ *     the first term above), not through order_items, so it needs no clause of its own here and
+ *     is never counted twice; the capture converts that reservation to SALE rows (BR-305).
  *
  * One batch has at most one allocation row per channel (UNIQUE (batch_id, channel)), so capping a
  * single channel's row is capping that channel's per-batch figure. A figure summed over several

@@ -1,7 +1,9 @@
+import { writeAuditLog, type AuditEntry } from '../../audit/auditLog.js';
 import type { Executor } from '../../db/pool.js';
 import { scopedWhere, type ResolvedScope } from '../../rbac/requirePermission.js';
 import type {
   GoodsReceiptSummary,
+  ShortfallReason,
   ListPurchaseOrdersQuery,
   PoStatus,
   ProduceGrade,
@@ -82,6 +84,22 @@ export interface InsertPurchaseOrderData {
   expectedDeliveryDate?: string | null | undefined;
 }
 
+/** BR-310: the order a close-short decides on, read with its row locked. */
+export interface PurchaseOrderForClose {
+  id: string;
+  status: PoStatus;
+  warehouseId: string;
+  quantityKg: string;
+  /** Gross of every receipt of the order (the "received so far" of BR-310). */
+  receivedGrossQtyKg: string;
+}
+
+export interface MarkClosedShortData {
+  closedBy: string;
+  reason: ShortfallReason;
+  note: string | null;
+}
+
 export interface PurchaseOrdersRepo {
   nextPoNumber(tx: Executor): Promise<string>;
   insertPurchaseOrder(tx: Executor, data: InsertPurchaseOrderData): Promise<PurchaseOrderRow>;
@@ -97,6 +115,22 @@ export interface PurchaseOrdersRepo {
     query: ListPurchaseOrdersQuery,
   ): Promise<{ items: PurchaseOrderListItem[]; nextCursor: string | null; hasMore: boolean }>;
   findGoodsReceiptsByPoId(tx: Executor, poId: string): Promise<GoodsReceiptSummary[]>;
+  /** BR-310: the order (FOR UPDATE), only when `scope` reaches its warehouse; null otherwise (404). */
+  lockPurchaseOrderForClose(tx: Executor, id: string, scope: ResolvedScope): Promise<PurchaseOrderForClose | null>;
+  /** BR-310: PARTIALLY_RECEIVED -> RECEIVED with who, when and why it was closed short. */
+  markClosedShort(tx: Executor, id: string, data: MarkClosedShortData): Promise<void>;
+  recordAudit(tx: Executor, entry: AuditEntry): Promise<string>;
+}
+
+/** BR-310: the close-short columns of `po`, as every purchase-order read returns them. */
+const SHORT_CLOSE_COLUMNS = `
+        po.short_closed_at AS "shortClosedAt",
+        po.short_close_reason AS "shortCloseReason",
+        po.short_close_note AS "shortCloseNote"`;
+
+function isoOrNull(value: Date | string | null | undefined): string | null {
+  if (value === null || value === undefined) return null;
+  return value instanceof Date ? value.toISOString() : value;
 }
 
 export const purchaseOrdersRepo: PurchaseOrdersRepo = {
@@ -237,7 +271,7 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
         po.issued_at AS "issuedAt",
         u.full_name AS "farmerName",
         f.tohfa_farmer_id AS "tohfaFarmerId",
-        cm.name AS "cropName"
+        cm.name AS "cropName",${SHORT_CLOSE_COLUMNS}
       FROM purchase_orders po
       LEFT JOIN farmers f ON f.id = po.farmer_id
       LEFT JOIN users u ON u.id = f.user_id
@@ -247,7 +281,10 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
     `;
 
     const result = await tx.query<
-      Omit<PurchaseOrderDetailResponse, 'issuedAt' | 'goodsReceipts'> & { issuedAt: Date }
+      Omit<PurchaseOrderDetailResponse, 'issuedAt' | 'goodsReceipts' | 'shortClosedAt'> & {
+        issuedAt: Date;
+        shortClosedAt: Date | null;
+      }
     >(sql, [id, ...scopeFilter.params]);
     const row = result.rows[0];
     if (!row) return null;
@@ -257,6 +294,9 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
       ...row,
       cropName: row.cropName ?? null,
       issuedAt: row.issuedAt.toISOString(),
+      shortClosedAt: isoOrNull(row.shortClosedAt),
+      shortCloseReason: row.shortCloseReason ?? null,
+      shortCloseNote: row.shortCloseNote ?? null,
       goodsReceipts: receipts,
     };
   },
@@ -342,7 +382,7 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
         po.issued_at AS "issuedAt",
         to_char(po.issued_at AT TIME ZONE 'UTC', ${CURSOR_TS}) AS "cursorIssuedAt",
         u.full_name AS "farmerName",
-        cm.name AS "cropName"
+        cm.name AS "cropName",${SHORT_CLOSE_COLUMNS}
       FROM purchase_orders po
       -- Display names for the admin list, joined here so a page is one query (no per-row lookup).
       -- LEFT JOINs: a missing farmer, user or crop row yields null names, never a dropped PO.
@@ -355,7 +395,11 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
     `;
 
     const result = await tx.query<
-      Omit<PurchaseOrderListItem, 'issuedAt'> & { issuedAt: Date; cursorIssuedAt: string }
+      Omit<PurchaseOrderListItem, 'issuedAt' | 'shortClosedAt'> & {
+        issuedAt: Date;
+        cursorIssuedAt: string;
+        shortClosedAt: Date | null;
+      }
     >(sql, params);
     const hasMore = result.rows.length > limit;
     const rawItems = hasMore ? result.rows.slice(0, limit) : result.rows;
@@ -366,6 +410,9 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
       farmerName: row.farmerName ?? null,
       cropName: row.cropName ?? null,
       issuedAt: row.issuedAt.toISOString(),
+      shortClosedAt: isoOrNull(row.shortClosedAt),
+      shortCloseReason: row.shortCloseReason ?? null,
+      shortCloseNote: row.shortCloseNote ?? null,
     }));
 
     return { items, nextCursor, hasMore };
@@ -385,7 +432,10 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
         gr.rejected_qty_kg::text AS "rejectedQtyKg",
         gr.status,
         gr.created_at AS "receivedAt",
-        cm.name AS "cropName"
+        cm.name AS "cropName",
+        gr.shortfall_qty_kg::text AS "shortfallQtyKg",
+        gr.shortfall_reason AS "shortfallReason",
+        gr.shortfall_note AS "shortfallNote"
       FROM goods_receipts gr
       JOIN purchase_orders po ON po.id = gr.purchase_order_id
       LEFT JOIN crop_master cm ON cm.id = po.crop_id
@@ -401,5 +451,46 @@ export const purchaseOrdersRepo: PurchaseOrdersRepo = {
       cropName: row.cropName ?? null,
       receivedAt: row.receivedAt.toISOString(),
     }));
+  },
+
+  async lockPurchaseOrderForClose(
+    tx: Executor,
+    id: string,
+    scope: ResolvedScope,
+  ): Promise<PurchaseOrderForClose | null> {
+    const scopeFilter = scopedWhere(scope, { warehouseColumn: 'po.warehouse_id', startIndex: 2 });
+    const result = await tx.query<PurchaseOrderForClose>(
+      `SELECT po.id,
+              po.status,
+              po.warehouse_id AS "warehouseId",
+              po.quantity_kg::text AS "quantityKg",
+              (SELECT COALESCE(sum(gr.gross_qty_kg), 0)::numeric(12,3)::text
+                 FROM goods_receipts gr
+                WHERE gr.purchase_order_id = po.id) AS "receivedGrossQtyKg"
+         FROM purchase_orders po
+        WHERE po.id = $1 AND ${scopeFilter.sql}
+          FOR UPDATE OF po`,
+      [id, ...scopeFilter.params],
+    );
+    return result.rows[0] ?? null;
+  },
+
+  async markClosedShort(tx: Executor, id: string, data: MarkClosedShortData): Promise<void> {
+    // The status guard repeats the service's check under the row lock it already holds.
+    await tx.query(
+      `UPDATE purchase_orders
+          SET status = 'RECEIVED',
+              short_closed_at = now(),
+              short_closed_by = $2,
+              short_close_reason = $3,
+              short_close_note = $4,
+              updated_at = now()
+        WHERE id = $1 AND status = 'PARTIALLY_RECEIVED'`,
+      [id, data.closedBy, data.reason, data.note],
+    );
+  },
+
+  async recordAudit(tx: Executor, entry: AuditEntry): Promise<string> {
+    return writeAuditLog(tx, entry);
   },
 };

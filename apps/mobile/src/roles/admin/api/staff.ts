@@ -1,12 +1,22 @@
 /**
  * Warehouse floor staff roster (docs/openapi.yaml /admin/warehouse-staff, BR-83):
- *   GET  /admin/warehouse-staff                  admin.staff.list_view  (SA/TOHFA all, MAIN own, SUB own: its warehouse, BR-84)
- *   GET  /admin/warehouse-staff/{id}             admin.staff.list_view  (404 outside scope)
+ *   GET  /admin/warehouse-staff                  admin.staff.list_view  (SA/TOHFA all, MAIN own, SUB own: its warehouse, BR-84; limited rows without manage, BR-84r)
+ *   GET  /admin/warehouse-staff/{id}             admin.staff.list_view  (404 outside scope; limited without manage, BR-84r)
  *   POST /admin/warehouse-staff                  admin.staff.manage     (SA/TOHFA all, MAIN own, SUB none)
  *   PATCH /admin/warehouse-staff/{id}            admin.staff.manage
  *   POST /admin/warehouse-staff/{id}/deactivate  admin.staff.manage     (soft, idempotent)
  *
  * Shapes mirror apps/api/src/modules/warehouse-staff/warehouse-staff.schema.ts.
+ *
+ * BR-84r: the two reads answer by permission, not by role name. A caller WITH
+ * admin.staff.manage (Super Admin, TOHFA Admin, Main Warehouse Admin) gets the
+ * full `WarehouseStaff` / `WarehouseStaffDetail`; a caller without it (the Sub
+ * Warehouse Admin) gets `WarehouseStaffLimited`: id, name and designation only,
+ * with every other key ABSENT (not null). So listStaff / getStaff return the
+ * union and isFullStaffDto tells them apart; a screen must never read a field
+ * the limited shape lacks without that check. The writes need manage, so they
+ * always answer with the full shape.
+ *
  * A staff member is NOT a user (no login): there is no staff type (driver /
  * warehouse), no vehicle and no delivery figures, so this module carries none
  * of them. The BR-295 details (personal, contact, employment, bank, emergency
@@ -42,6 +52,25 @@ export interface StaffDto {
   status: StaffStatus;
   createdAt: string;
   updatedAt: string | null;
+}
+
+/**
+ * docs/openapi.yaml `WarehouseStaffLimited` (BR-84r): what a caller without
+ * admin.staff.manage receives from the list and the detail read. Nothing else
+ * is present, not even as null.
+ */
+export interface StaffLimitedDto {
+  id: string;
+  fullName: string;
+  designation: string;
+}
+
+/** A list row as the server may answer it: full with admin.staff.manage, limited without. */
+export type StaffReadDto = StaffDto | StaffLimitedDto;
+
+/** BR-84r: true for the full shape (only a holder of admin.staff.manage receives it). */
+export function isFullStaffDto<T extends StaffDto>(dto: T | StaffLimitedDto): dto is T {
+  return 'staffCode' in dto;
 }
 
 // ─── BR-295: personal, contact, employment, bank and emergency details ───────
@@ -278,10 +307,32 @@ function staffPath(id: string): string {
   return `${BASE}/${encodeURIComponent(id)}`;
 }
 
-/** The roster in name order, cursor paged. A blank search is not sent (the server needs 1+ chars). */
-export function listStaff(params: ListStaffParams = {}, signal?: AbortSignal): Promise<Page<StaffDto>> {
+/** Most pages a head count reads (a layout of 100 per page): beyond it the count is "unknown", never a partial. */
+const STAFF_COUNT_MAX_PAGES = 20;
+
+/**
+ * The exact number of ACTIVE staff in the caller's scope. The roster list has no total, so this reads
+ * it page by page; a roster longer than STAFF_COUNT_MAX_PAGES pages gives null (never an undercount).
+ */
+export async function countActiveStaff(signal?: AbortSignal): Promise<number | null> {
+  let cursor: string | undefined;
+  let count = 0;
+  for (let i = 0; i < STAFF_COUNT_MAX_PAGES; i += 1) {
+    const page = await listStaff({ status: 'ACTIVE', limit: 100, cursor }, signal);
+    count += page.items.length;
+    if (!page.page.hasMore || page.page.nextCursor === null) return count;
+    cursor = page.page.nextCursor;
+  }
+  return null;
+}
+
+/**
+ * The roster in name order, cursor paged. A blank search is not sent (the server needs 1+ chars).
+ * BR-84r: rows are limited (StaffLimitedDto) for a caller without admin.staff.manage.
+ */
+export function listStaff(params: ListStaffParams = {}, signal?: AbortSignal): Promise<Page<StaffReadDto>> {
   const q = params.q?.trim();
-  return adminGet<Page<StaffDto>>(
+  return adminGet<Page<StaffReadDto>>(
     BASE,
     {
       warehouseId: params.warehouseId,
@@ -294,9 +345,12 @@ export function listStaff(params: ListStaffParams = {}, signal?: AbortSignal): P
   );
 }
 
-/** The detail read: the BR-295 details are on this one, never on list rows. */
-export function getStaff(id: string, signal?: AbortSignal): Promise<StaffDetailDto> {
-  return adminGet<StaffDetailDto>(staffPath(id), undefined, signal);
+/**
+ * The detail read: the BR-295 details are on this one, never on list rows.
+ * BR-84r: a caller without admin.staff.manage gets StaffLimitedDto instead (no details, photo or documents).
+ */
+export function getStaff(id: string, signal?: AbortSignal): Promise<StaffDetailDto | StaffLimitedDto> {
+  return adminGet<StaffDetailDto | StaffLimitedDto>(staffPath(id), undefined, signal);
 }
 
 export function createStaff(body: CreateStaffBody): Promise<StaffDetailDto> {

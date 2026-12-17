@@ -428,7 +428,8 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
         {/* ── TOP CARD: first item + order total ───────────────────────────── */}
         <View style={[styles.topProductCard, customerShadow.subtle]}>
           <View style={styles.productThumbBox}>
-            {firstThumb ? <Image source={{ uri: firstThumb.imageUrl }} style={styles.productHeroImage} resizeMode="contain" /> : null}
+            {/* BR-313: the crop's own picture, or the empty tile. */}
+            {firstThumb?.imageUrl ? <Image source={{ uri: firstThumb.imageUrl }} style={styles.productHeroImage} resizeMode="contain" /> : null}
           </View>
           <View style={styles.productDetailsCol}>
             <View style={styles.productTitleRow}>

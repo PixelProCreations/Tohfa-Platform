@@ -18,8 +18,8 @@ import {
   listAttendance,
   markAttendance,
   markAttendanceBulk,
-  type AttendanceDto,
   type AttendanceListDto,
+  type AttendanceRowDto,
   type BulkAttendanceBody,
   type MarkAttendanceBody,
 } from '../../../api/attendance';
@@ -32,7 +32,7 @@ import {
   listStaff,
   updateStaff,
   type CreateStaffBody,
-  type StaffDto,
+  type StaffReadDto,
   type StaffStatus,
   type UpdateStaffBody,
 } from '../../../api/staff';
@@ -89,7 +89,7 @@ export function useStaffList(
   nameOf: WarehouseNameOf,
   enabled: boolean,
 ) {
-  const map = useCallback((dto: StaffDto) => toStaffMember(dto, nameOf), [nameOf]);
+  const map = useCallback((dto: StaffReadDto) => toStaffMember(dto, nameOf), [nameOf]);
   return useCursorList(
     adminKeys.scoped(STAFF_MODULE, scope.warehouseId, { resource: 'list', ...filters }),
     (cursor, signal) => listStaff({ ...filters, cursor, limit: PAGE_LIMIT }, signal),
@@ -133,7 +133,7 @@ export function useStaffDetail(scope: WarehouseScope, staffId: string | undefine
   const member = useMemo(() => (query.data === undefined ? undefined : toStaffMember(query.data, nameOf)), [query.data, nameOf]);
   return {
     member,
-    /** The detail read itself: carries the BR-295 details the list rows do not. */
+    /** The detail read itself: carries the BR-295 details the list rows do not (none in a limited read, BR-84r). */
     detailDto: query.data,
     isLoading: on && query.isPending,
     error: query.error,
@@ -197,8 +197,8 @@ export function useAttendanceList(
   now: Date,
   enabled: boolean,
 ) {
-  const map = useCallback((dto: AttendanceDto) => toHistoryEntry(dto, now), [now]);
-  return useCursorList<AttendanceDto, ReturnType<typeof toHistoryEntry>, AttendanceListDto>(
+  const map = useCallback((dto: AttendanceRowDto) => toHistoryEntry(dto, now), [now]);
+  return useCursorList<AttendanceRowDto, ReturnType<typeof toHistoryEntry>, AttendanceListDto>(
     adminKeys.scoped(ATTENDANCE_MODULE, scope.warehouseId, { resource: 'list', ...params }),
     (cursor, signal) => listAttendance({ ...params, cursor, limit: PAGE_LIMIT }, signal),
     map,

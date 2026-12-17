@@ -78,8 +78,35 @@ export type SupportTicketCategory = 'QUALITY' | 'QUANTITY' | 'MISSING' | 'WRONG_
 /** docs/openapi.yaml AdminCustomerSupportTicket.priority. */
 export type SupportTicketPriority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
 
+/** docs/openapi.yaml GstRecordStatus (BR-312): recorded, never "verified". */
+export type GstRecordStatus = 'RECORDED' | 'INCOMPLETE';
+
+/** docs/openapi.yaml GstMissingItem (BR-312): codes, turned into text by the screen. */
+export type GstMissingItem = 'BUSINESS_NAME' | 'BUSINESS_TYPE' | 'GSTIN' | 'BILLING_ADDRESS';
+
+/** docs/openapi.yaml `segment` list filter (BR-312). */
+export type CustomerSegment = 'INDIVIDUAL' | 'BUSINESS';
+
+/**
+ * BR-312 keys shared by the list item and the detail. `businessPhone`,
+ * `businessEmail` and `businessAddress` are personal data: ABSENT when
+ * `piiMasked` is true (BR-92).
+ */
+export interface GstBusinessFieldsDto {
+  contactPerson: string | null;
+  businessPhone?: string | null;
+  businessEmail?: string | null;
+  registeredBusinessName: string | null;
+  gstRegisteredAddress: string | null;
+  businessAddress?: AdminCustomerAddressDto | null;
+  /** null for a RETAIL customer. */
+  gstRecordStatus: GstRecordStatus | null;
+  missingRequired: GstMissingItem[];
+  updatedAt: string;
+}
+
 /** docs/openapi.yaml AdminCustomerListItem: an allow-list with no farm field (BR-16). */
-export interface AdminCustomerListItemDto {
+export interface AdminCustomerListItemDto extends Partial<GstBusinessFieldsDto> {
   id: string;
   customerCode: string;
   name: string;
@@ -111,6 +138,8 @@ export interface CustomerListSummaryDto {
   new: number;
   individual?: number | undefined;
   business?: number | undefined;
+  /** BR-312: business customers whose GST & business record is INCOMPLETE (whole visible set). */
+  businessIncomplete?: number | undefined;
 }
 
 export type CustomerDashboardPeriod = 'thisWeek' | 'lastWeek' | 'thisMonth' | 'last30Days' | 'allTime';
@@ -151,7 +180,7 @@ export interface AdminCustomerAddressDto {
 }
 
 /** docs/openapi.yaml AdminCustomerDetail: an allow-list with no farm field (BR-16, BR-92). */
-export interface AdminCustomerDetailDto {
+export interface AdminCustomerDetailDto extends Partial<GstBusinessFieldsDto> {
   id: string;
   customerCode: string;
   name: string;
@@ -161,6 +190,12 @@ export interface AdminCustomerDetailDto {
   addresses?: AdminCustomerAddressDto[];
   customerType: CustomerType;
   businessName: string | null;
+  businessType?: string | null;
+  gstin?: string | null;
+  /** Kept for compatibility (BR-312): never set by this app; no verification service exists. */
+  gstVerified?: boolean;
+  /** BR-312: the customer's issued invoices (credit notes excluded). */
+  invoicesIssued?: number;
   status: CustomerStatus;
   isNew: boolean;
   preferredWarehouseId: string | null;
@@ -308,6 +343,10 @@ export interface ListCustomersParams {
   /** Name or customer code (mobile only for scope `all`, BR-92h); 1-100 characters after trimming. */
   q?: string | undefined;
   status?: CustomerStatusFilter | undefined;
+  /** BR-312: RETAIL only, or B2B + HORECA only. */
+  segment?: CustomerSegment | undefined;
+  /** BR-312: only business customers whose record has this status. */
+  gstRecord?: GstRecordStatus | undefined;
   cursor?: string | undefined;
   /** 1-100, server default 20. */
   limit?: number | undefined;
@@ -392,7 +431,14 @@ function pageQuery(params: CustomerPageParams): { cursor: string | undefined; li
 export function listCustomers(params: ListCustomersParams = {}, signal?: AbortSignal): Promise<CustomerListPage> {
   return adminGet<CustomerListPage>(
     BASE,
-    { q: params.q, status: params.status, cursor: params.cursor, limit: params.limit },
+    {
+      q: params.q,
+      status: params.status,
+      segment: params.segment,
+      gstRecord: params.gstRecord,
+      cursor: params.cursor,
+      limit: params.limit,
+    },
     signal,
   );
 }
@@ -516,6 +562,15 @@ export interface UpdateAdminCustomerBody {
   gstVerified?: boolean | undefined;
   preferredWarehouseId?: string | null | undefined;
   address?: CustomerAddressInput | null | undefined;
+  /** BR-312 business contact (customer.profile.edit). */
+  contactPerson?: string | null | undefined;
+  businessPhone?: string | null | undefined;
+  businessEmail?: string | null | undefined;
+  /** BR-312 GST registration (also needs customer.gst_details.manage). */
+  registeredBusinessName?: string | null | undefined;
+  gstRegisteredAddress?: string | null | undefined;
+  /** BR-312 billing address; null clears it. */
+  businessAddress?: CustomerAddressInput | null | undefined;
 }
 
 /**
