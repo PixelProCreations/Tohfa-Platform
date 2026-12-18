@@ -5,6 +5,9 @@
  * 'CustomerDetails' for whichever customer was tapped. The GST & Business list
  * opens its own full-page GST & Business Details (BR-312), not the profile.
  *
+ * BR-317: 'supportInbox' opens the shared customer flow on 'SupportInbox' (every
+ * visible customer's tickets); a row opens that customer's ticket detail there.
+ *
  * Android back (useFlowBack): the GST & Business pages step back inside the
  * flow (details -> list -> hub); every other sub-screen keeps falling through
  * to the host's listener as before.
@@ -24,7 +27,7 @@ import { useFlowBack } from '../warehouse/useFlowBack';
 import { GstBusinessDetailScreen } from './GstBusinessDetailScreen';
 import { GstBusinessScreen } from './GstBusinessScreen';
 
-type SubScreen = 'management' | 'directory' | 'gstBusiness' | 'gstDetail' | 'add' | 'detail';
+type SubScreen = 'management' | 'directory' | 'gstBusiness' | 'gstDetail' | 'add' | 'detail' | 'supportInbox';
 
 /** Where the detail flow was opened from, so its back returns there. */
 type DetailOrigin = 'management' | 'directory';
@@ -165,6 +168,17 @@ export function CustomersManagementFlow({ can, onBack }: CustomersManagementFlow
     );
   }
 
+  if (subScreen === 'supportInbox') {
+    return (
+      <CustomersFlow
+        scope={TOHFA_ADMIN_SCOPE}
+        can={can}
+        initialScreen="SupportInbox"
+        onBack={() => setSubScreen('management')}
+      />
+    );
+  }
+
   if (subScreen === 'add') {
     return (
       <AddCustomerScreen
@@ -211,6 +225,7 @@ export function CustomersManagementFlow({ can, onBack }: CustomersManagementFlow
       onBack={onBack}
       onOpenDirectory={() => setSubScreen('directory')}
       onOpenGstBusiness={() => setSubScreen('gstBusiness')}
+      onOpenSupportInbox={() => setSubScreen('supportInbox')}
       onSelectCustomer={openCustomer('management')}
     />
   );

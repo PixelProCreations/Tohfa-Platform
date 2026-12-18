@@ -14,6 +14,13 @@
  *  - BR-92a / BR-97g  the same masked actor never sees the customer's own stored mobile (no run of
  *           more than four of its digits) or e-mail in ticket text either: a customer types them
  *           into tickets ("call me on ..."), and the ticket shapes are otherwise contact-free.
+ *  - BR-317 the central support inbox: every visible customer's tickets in one list, the BR-91
+ *           predicate applied in SQL for `own`, each row redacted with its own customer's BR-97
+ *           redaction (the same `ticket()` / `message()` serializers as the per-customer list).
+ *  - BR-318 assigning a customer ticket to an admin (`support.ticket.manage_any`): the farmer
+ *           help-desk pattern (support-tickets.service.ts assignTicket) on `support_tickets`: row
+ *           locked, CLOSED refused, the assignee must be a live admin holding the same code, the
+ *           audit row on the same transaction. Every ticket shape carries `assignedTo`.
  *  - BR-98  the active window is read from system_config on every request.
  *  - BR-312 the GST & business record status (`gstRecord()`, one function for list and detail);
  *           GST registration fields need `customer.gst_details.manage`; the audit image names the
@@ -50,6 +57,7 @@ import {
   type WalletSummaryRow,
   type CustomersRepo,
   type Fetched,
+  type InboxTicketRow,
   type IssueRow,
   type MessageRow,
   type OrderRow,
@@ -64,12 +72,14 @@ import type {
   AdminCustomerListResponse,
   AdminCustomerOrder,
   AdminCustomerPurchase,
+  AdminCustomerSupportInboxItem,
   AdminCustomerSupportMessage,
   AdminCustomerSupportTicket,
   AdminCustomerSupportTicketDetail,
   AdminCustomerWalletSummary,
   AdminTicketStatus,
   AdminWalletTransaction,
+  AssignTicketBody,
   CreateCustomerBody,
   CreateCustomerResponse,
   CustomerDashboardPeriod,
@@ -78,6 +88,7 @@ import type {
   PageQuery,
   Paged,
   ReplyBody,
+  SupportInboxQuery,
   UpdateCustomerBody,
 } from './customers.schema.js';
 
@@ -119,6 +130,8 @@ export interface CustomersService {
   listIssues(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerIssue>>;
   listSupportTickets(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerSupportTicket>>;
   getSupportTicket(scope: ResolvedScope, customerId: string, ticketId: string): Promise<AdminCustomerSupportTicketDetail>;
+  /** BR-317: every visible customer's support tickets, newest first (`customer.support_history.view`). */
+  listAllSupportTickets(scope: ResolvedScope, query: SupportInboxQuery): Promise<Paged<AdminCustomerSupportInboxItem>>;
   /**
    * `respondScope` is `support.ticket.respond` (authorises the write, names the actor);
    * `visibilityScope` is `customer.support_history.view` (decides which customers are visible).
@@ -130,7 +143,21 @@ export interface CustomersService {
     ticketId: string,
     body: ReplyBody,
   ): Promise<AdminCustomerSupportMessage>;
+  /**
+   * BR-318: assign the ticket to an admin, or un-assign it with null. `scope` is
+   * `support.ticket.manage_any`; it also decides customer visibility (BR-91), so an out-of-scope
+   * customer is the same 404 as an unknown ticket.
+   */
+  assignSupportTicket(
+    scope: ResolvedScope,
+    customerId: string,
+    ticketId: string,
+    body: AssignTicketBody,
+  ): Promise<AdminCustomerSupportTicketDetail>;
 }
+
+/** BR-318: the code an assignee must hold (docs/rbac.json: SUPER_ADMIN and TOHFA_ADMIN). */
+export const SUPPORT_ASSIGN_PERMISSION = 'support.ticket.manage_any';
 
 // ---------------------------------------------------------------------------
 // Errors. One detail per resource for "unknown" and "outside your scope" (BR-91c).
@@ -267,6 +294,11 @@ function ticketStatus(dbStatus: string): AdminTicketStatus {
   return dbStatus === 'INVESTIGATING' ? 'IN_PROGRESS' : (dbStatus as AdminTicketStatus);
 }
 
+/** The inverse of `ticketStatus`, for a status filter (BR-317). */
+function storedTicketStatus(apiStatus: AdminTicketStatus): string {
+  return apiStatus === 'IN_PROGRESS' ? 'INVESTIGATING' : apiStatus;
+}
+
 /**
  * What a masked (`own`) actor's ticket text goes through. `farmer` alone decides whether an
  * internal note is dropped (BR-97); `text` (farmer identity + the customer's own contact details,
@@ -286,6 +318,8 @@ function ticket(r: TicketRow, messageCount: number, redaction: TicketRedaction |
     subject: redaction === null ? r.subject : redaction.text.redact(r.subject).text,
     status: ticketStatus(r.status),
     priority: r.priority as AdminCustomerSupportTicket['priority'],
+    // BR-318: id and display name only. Not redacted: it names an admin, never a farmer or the customer.
+    assignedTo: r.assignedToUserId === null ? null : { id: r.assignedToUserId, name: r.assignedToName ?? '' },
     messageCount,
     resolvedAt: r.resolvedAt,
     createdAt: r.createdAt,
@@ -390,6 +424,25 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       emails: contact === null || contact.email === null ? [] : [contact.email],
     });
     return { farmer, text: composeRedactors(farmer, contactRedactor) };
+  }
+
+  /** The detail allow-list of one ticket (BR-97 redaction for a masked actor), shared by GET and assign. */
+  async function ticketDetail(
+    executor: Executor,
+    access: CustomerAccess,
+    customerId: string,
+    row: TicketRow,
+  ): Promise<AdminCustomerSupportTicketDetail> {
+    const redaction = await redactionFor(access, customerId, row.orderId === null ? [] : [row.orderId]);
+    const messages = (await repo.listMessages(executor, [row.id]))
+      .map((m) => message(m, redaction))
+      .filter((m): m is AdminCustomerSupportMessage => m !== null);
+    const description = row.description ?? '';
+    return {
+      ...ticket(row, messages.length, redaction),
+      description: redaction === null ? description : redaction.text.redact(description).text,
+      messages,
+    };
   }
 
   return {
@@ -802,16 +855,49 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       const access = await visibleAccess(db, scope, customerId);
       const row = await repo.findTicket(db, customerId, ticketId);
       if (row === null) throw ticketNotFound();
-      const redaction = await redactionFor(access, customerId, row.orderId === null ? [] : [row.orderId]);
-      const messages = (await repo.listMessages(db, [row.id]))
-        .map((m) => message(m, redaction))
-        .filter((m): m is AdminCustomerSupportMessage => m !== null);
-      const description = row.description ?? '';
-      return {
-        ...ticket(row, messages.length, redaction),
-        description: redaction === null ? description : redaction.text.redact(description).text,
-        messages,
-      };
+      return ticketDetail(db, access, customerId, row);
+    },
+
+    async listAllSupportTickets(scope, query) {
+      const access = customerAccess(scope);
+      // Fail closed without a query: a scope that confines to nothing sees an empty inbox, not 403.
+      if (access.denyAll) return { items: [], page: { nextCursor: null, hasMore: false } };
+      const rows = await repo.listAllTickets(db, {
+        access,
+        limit: query.limit,
+        ...(query.status === undefined ? {} : { status: storedTicketStatus(query.status) }),
+        // BR-318: `me` is the caller (from the resolved scope, never from the query).
+        ...(query.assignee === undefined
+          ? {}
+          : { assignedTo: query.assignee === 'me' ? scope.userId : query.assignee === 'unassigned' ? null : query.assignee }),
+        ...optionalAfter(query.cursor),
+      });
+
+      // BR-97 / BR-92a: the redaction list is per customer (their farmers, their contact), so a
+      // masked actor's page is redacted customer by customer, never with one merged list.
+      const redactions = new Map<string, TicketRedaction | null>();
+      for (const customerId of new Set(rows.rows.map((r) => r.customerId))) {
+        const orderIds = rows.rows.flatMap((r) => (r.customerId === customerId && r.orderId !== null ? [r.orderId] : []));
+        redactions.set(customerId, await redactionFor(access, customerId, orderIds));
+      }
+      const redactionOf = (r: InboxTicketRow): TicketRedaction | null => redactions.get(r.customerId) ?? null;
+
+      const customerOf = new Map(rows.rows.map((r) => [r.id, r.customerId]));
+      const visibleCount = new Map<string, number>();
+      for (const m of await repo.listMessages(db, rows.rows.map((r) => r.id))) {
+        const redaction = redactions.get(customerOf.get(m.ticketId) ?? '') ?? null;
+        if (message(m, redaction) !== null) visibleCount.set(m.ticketId, (visibleCount.get(m.ticketId) ?? 0) + 1);
+      }
+      return page(
+        rows,
+        (r): AdminCustomerSupportInboxItem => ({
+          ...ticket(r, visibleCount.get(r.id) ?? 0, redactionOf(r)),
+          customerId: r.customerId,
+          customerName: r.customerName,
+          customerCode: r.customerCode,
+        }),
+        (r) => timeCursor(r, r.id),
+      );
     },
 
     async reply(respondScope, visibilityScope, customerId, ticketId, body) {
@@ -865,6 +951,55 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           attachmentUrl: attachmentKey,
           createdAt: stored.createdAt,
         };
+      });
+    },
+
+    async assignSupportTicket(scope, customerId, ticketId, body) {
+      const assigneeId = body.assignedToUserId;
+      return transaction(async (tx) => {
+        const access = customerAccess(scope);
+        if (!(await repo.isVisible(tx, customerId, access))) throw customerNotFound();
+        // Locked first so the CLOSED check and the write see the same row (a concurrent close cannot slip in).
+        const row = await repo.findTicket(tx, customerId, ticketId, true);
+        if (row === null) throw ticketNotFound();
+        if (row.status === 'CLOSED') {
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            detail: 'Cannot change the assignee of a closed support ticket.',
+          });
+        }
+
+        // null un-assigns. A non-null assignee must be a live admin who can work the queue; checked
+        // here so a bad id is a clear 422 rather than a foreign-key 500.
+        if (assigneeId !== null && !(await repo.userHoldsPermission(tx, assigneeId, SUPPORT_ASSIGN_PERMISSION))) {
+          throw new AppError('VALIDATION_FAILED', {
+            detail: 'assignedToUserId must be an active admin user who can manage support tickets.',
+            errors: { 'body.assignedToUserId': ['Must be an active admin who holds support.ticket.manage_any.'] },
+          });
+        }
+
+        // Same assignee again: nothing changes, so nothing is written and nothing is audited (the
+        // audit trail records changes, and a replayed request must not look like a second action).
+        if (row.assignedToUserId === assigneeId) return ticketDetail(tx, access, customerId, row);
+
+        if (!(await repo.updateTicketAssignment(tx, customerId, ticketId, assigneeId))) throw ticketNotFound();
+
+        // BR-35: one audit row, ids only, on the same transaction as the update.
+        const [warehouseId] = scope.warehouseIds;
+        await writeAuditLog(tx, {
+          actorId: scope.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'customer_support_ticket.assign',
+          entityType: 'support_ticket',
+          entityId: row.id,
+          ...(warehouseId === undefined ? {} : { warehouseId }),
+          before: { assignedToUserId: row.assignedToUserId, customerId },
+          after: { assignedToUserId: assigneeId, customerId },
+          changedFields: ['assignedToUserId'],
+        });
+
+        const updated = await repo.findTicket(tx, customerId, ticketId);
+        if (updated === null) throw ticketNotFound();
+        return ticketDetail(tx, access, customerId, updated);
       });
     },
   };

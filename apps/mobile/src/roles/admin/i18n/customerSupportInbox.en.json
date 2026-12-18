@@ -1,0 +1,23 @@
+{
+  "customers.support.status.cancelled": "Cancelled",
+  "customers.supportInbox.title": "Customer Support",
+  "customers.supportInbox.subtitle": "Tickets raised by customers",
+  "customers.supportInbox.entry": "Support Tickets",
+  "customers.supportInbox.entryA11y": "Open all customer support tickets",
+  "customers.supportInbox.filter.all": "All",
+  "customers.supportInbox.filter.open": "Open",
+  "customers.supportInbox.filter.inProgress": "In Progress",
+  "customers.supportInbox.filter.resolved": "Resolved",
+  "customers.supportInbox.filter.closed": "Closed",
+  "customers.supportInbox.searchPlaceholder": "Search ticket ID, subject or customer",
+  "customers.supportInbox.empty": "No customer support tickets",
+  "customers.supportInbox.emptyFiltered": "No tickets match your search",
+  "customers.supportInbox.messageCount": "{{count}} messages",
+  "customers.supportInbox.reply.heading": "Reply to customer",
+  "customers.supportInbox.reply.placeholder": "Type your reply",
+  "customers.supportInbox.reply.send": "Send Reply",
+  "customers.supportInbox.reply.sending": "Sending…",
+  "customers.supportInbox.reply.sent": "Reply sent",
+  "customers.supportInbox.reply.failed": "The reply was not sent",
+  "customers.supportInbox.reply.closed": "This ticket is closed and takes no further replies."
+}

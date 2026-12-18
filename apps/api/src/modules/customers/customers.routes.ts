@@ -7,7 +7,8 @@
  *
  * BR-93: the wallet paths are GET-only. There is deliberately no POST/PUT/PATCH/DELETE on any
  * wallet path, so a write falls through to the 404 handler; the test suite asserts the route
- * table. The only mutating route here is the support reply.
+ * table. The mutating routes are create, profile edit, the support reply and the support ticket
+ * assignment (BR-318, `support.ticket.manage_any`: SUPER_ADMIN and TOHFA_ADMIN only).
  *
  * The reply route resolves TWO scopes. `support.ticket.respond` is granted at `all` to the
  * warehouse admins in docs/rbac.json (it predates the per-warehouse customer surface), so it
@@ -22,12 +23,14 @@ import { getValidated, validate } from '../../http/validate.js';
 import { requirePermission, requireScope, resolveScope, type ResolvedScope } from '../../rbac/requirePermission.js';
 import { customersService, type CustomersService } from './customers.service.js';
 import {
+  assignTicketBody,
   createCustomerBody,
   customerDashboardQuery,
   customerIdParams,
   listCustomersQuery,
   pageQuery,
   replyBody,
+  supportInboxQuery,
   ticketParams,
   updateCustomerBody,
   walletTxnParams,
@@ -74,6 +77,19 @@ export function createCustomersRouter(service: CustomersService = customersServi
     asyncHandler(async (req, res) => {
       const { period } = getValidated(req, 'query', customerDashboardQuery);
       res.json(await service.dashboard(requireScope(req.scope), period));
+    }),
+  );
+
+  // BR-317: the central support inbox. Registered before '/:customerId' so the literal segment is
+  // never read as a customer id. Visibility is `customer.support_history.view` (BR-91), the same
+  // code as the per-customer ticket routes; the service applies the scope in SQL.
+  router.get(
+    '/support-tickets',
+    requireAuth,
+    requirePermission('customer.support_history.view'),
+    validate({ query: supportInboxQuery }),
+    asyncHandler(async (req, res) => {
+      res.json(await service.listAllSupportTickets(requireScope(req.scope), getValidated(req, 'query', supportInboxQuery)));
     }),
   );
 
@@ -212,6 +228,21 @@ export function createCustomersRouter(service: CustomersService = customersServi
         getValidated(req, 'body', replyBody),
       );
       res.status(201).json(message);
+    }),
+  );
+
+  // BR-318: only `support.ticket.manage_any` (SUPER_ADMIN, TOHFA_ADMIN) may assign. Its resolved
+  // scope also decides customer visibility in the service (out of scope = 404, never 403).
+  router.patch(
+    '/:customerId/support-tickets/:ticketId/assign',
+    requireAuth,
+    requirePermission('support.ticket.manage_any'),
+    validate({ params: ticketParams, body: assignTicketBody }),
+    asyncHandler(async (req, res) => {
+      const { customerId, ticketId } = getValidated(req, 'params', ticketParams);
+      res.json(
+        await service.assignSupportTicket(requireScope(req.scope), customerId, ticketId, getValidated(req, 'body', assignTicketBody)),
+      );
     }),
   );
 

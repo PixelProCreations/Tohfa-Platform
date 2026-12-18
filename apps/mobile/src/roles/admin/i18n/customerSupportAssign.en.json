@@ -1,0 +1,21 @@
+{
+  "customers.supportAssign.heading": "Assignment",
+  "customers.supportAssign.assignedTo": "Assigned to",
+  "customers.supportAssign.unassigned": "Unassigned",
+  "customers.supportAssign.assign": "Assign",
+  "customers.supportAssign.reassign": "Reassign",
+  "customers.supportAssign.unassign": "Unassign",
+  "customers.supportAssign.cancel": "Cancel",
+  "customers.supportAssign.pickTitle": "Choose an admin",
+  "customers.supportAssign.current": "Current",
+  "customers.supportAssign.loadingAdmins": "Loading admins…",
+  "customers.supportAssign.noAdmins": "No eligible admins found",
+  "customers.supportAssign.adminsFailed": "The admin list could not be loaded",
+  "customers.supportAssign.saving": "Saving…",
+  "customers.supportAssign.saved": "Assignment saved",
+  "customers.supportAssign.failed": "The assignment was not saved",
+  "customers.supportAssign.closed": "This ticket is closed and cannot be reassigned.",
+  "customers.supportAssign.filter.any": "All",
+  "customers.supportAssign.filter.me": "Assigned to me",
+  "customers.supportAssign.filter.unassigned": "Unassigned"
+}

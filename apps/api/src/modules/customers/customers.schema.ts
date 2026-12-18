@@ -487,6 +487,13 @@ export type AdminTicketStatus = (typeof ticketStatuses)[number];
 /** `support_tickets.category` CHECK list (0008), returned as `categoryCode`. */
 export const ticketCategories = ['QUALITY', 'QUANTITY', 'MISSING', 'WRONG_ITEM', 'DAMAGED', 'LATE', 'PAYMENT', 'OTHER'] as const;
 
+/**
+ * BR-318: the admin a ticket is assigned to (`support_tickets.assigned_to`). The id and the
+ * display name (`users.full_name`) only: no contact detail, no role, no farmer data.
+ */
+export const supportTicketAssigneeSchema = z.object({ id: z.string().uuid(), name: z.string() }).strict();
+export type SupportTicketAssignee = z.infer<typeof supportTicketAssigneeSchema>;
+
 /** No `closedAt`: support_tickets records no close time, so the key is not part of the shape. */
 export const adminCustomerSupportTicketSchema = z
   .object({
@@ -496,6 +503,8 @@ export const adminCustomerSupportTicketSchema = z
     subject: z.string(),
     status: z.enum(ticketStatuses),
     priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']),
+    /** BR-318: null while unassigned. Visible to every reader of the ticket. */
+    assignedTo: supportTicketAssigneeSchema.nullable(),
     messageCount: z.number().int().min(0),
     resolvedAt: isoDateTime.nullable(),
     createdAt: isoDateTime,
@@ -503,6 +512,15 @@ export const adminCustomerSupportTicketSchema = z
   })
   .strict();
 export type AdminCustomerSupportTicket = z.infer<typeof adminCustomerSupportTicketSchema>;
+
+/**
+ * BR-317: one row of the central support inbox: the per-customer ticket shape plus the customer it
+ * belongs to (id, name, code: what BR-92 lets a masked actor see). No contact field at all.
+ */
+export const adminCustomerSupportInboxItemSchema = adminCustomerSupportTicketSchema
+  .extend({ customerId: z.string().uuid(), customerName: z.string(), customerCode: z.string() })
+  .strict();
+export type AdminCustomerSupportInboxItem = z.infer<typeof adminCustomerSupportInboxItemSchema>;
 
 export const adminCustomerSupportMessageSchema = z
   .object({
@@ -528,3 +546,33 @@ export interface Paged<T> {
   items: T[];
   page: PageMeta;
 }
+
+export const adminCustomerSupportInboxResponseSchema = z
+  .object({ items: z.array(adminCustomerSupportInboxItemSchema), page: pageMetaSchema })
+  .strict();
+
+/**
+ * BR-317: query of the central support inbox (`GET /admin/customers/support-tickets`). `status` is
+ * the API vocabulary (`ticketStatuses`); the service maps IN_PROGRESS to the stored INVESTIGATING.
+ * Strict, so a `warehouseId` cannot be sent (BR-30: the server derives the scope).
+ */
+export const supportInboxQuery = z
+  .object({
+    cursor: cursorField,
+    limit: limitField,
+    status: z.enum(ticketStatuses).optional(),
+    /**
+     * BR-318: `me` (the caller, resolved by the service from the actor), `unassigned`, or one
+     * admin's user id. Narrows within the BR-91 visibility; it never widens it.
+     */
+    assignee: z.union([z.literal('me'), z.literal('unassigned'), z.string().uuid()]).optional(),
+  })
+  .strict();
+export type SupportInboxQuery = z.infer<typeof supportInboxQuery>;
+
+/**
+ * BR-318: body of `PATCH /admin/customers/{customerId}/support-tickets/{ticketId}/assign`. The key
+ * is REQUIRED (null un-assigns) so an empty body is a 422, never an accidental un-assignment.
+ */
+export const assignTicketBody = z.object({ assignedToUserId: z.string().uuid().nullable() }).strict();
+export type AssignTicketBody = z.infer<typeof assignTicketBody>;

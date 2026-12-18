@@ -25,6 +25,12 @@
  * nothing opens them from a live screen: the API cannot filter by any of
  * their fields, so applying them only returns.
  *
+ * BR-317: 'SupportInbox' lists every visible customer's support tickets in one
+ * place (GET /admin/customers/support-tickets). The customers list offers it
+ * only with customer.support_history.view (canOpenSupportInbox); a row opens
+ * the same 'SupportDetail' route as a customer's Support tab, for that row's
+ * customer, where the reply composer is offered under the BR-97d double gate.
+ *
  * Screens outside the customer area (wallet, cash top-up, new sale, order
  * detail, RMA) are opened through the host: a shell that can draw them inline
  * passes `renderExternalScreen` (they join this flow's back stack); App.tsx,
@@ -44,10 +50,13 @@ import { CustomerOrdersScreen } from './CustomerOrdersScreen';
 import { CustomersListScreen } from './CustomersListScreen';
 import { RecentCard, StatusBadge } from './CustomersParts';
 import { CustomerSupportDetailScreen } from './CustomerSupportDetailScreen';
+import { CustomerSupportInboxScreen } from './CustomerSupportInboxScreen';
 import { customerIdParam, customerSearchQuery, uuidParam } from './mappers';
 import { OrderFiltersScreen } from './OrderFiltersScreen';
 import { PurchaseHistoryScreen } from './PurchaseHistoryScreen';
 import { SupportHistoryScreen } from './SupportHistoryScreen';
+import { canAssignTicket, type SupportInboxAssigneeFilter } from './supportAssign';
+import { canOpenSupportInbox, type SupportInboxFilter } from './supportInbox';
 import type {
   CustomerRef,
   CustomersExternalRoute,
@@ -64,8 +73,12 @@ import {
   useCustomerList,
   useCustomerOrders,
   useCustomerPurchases,
+  useCustomerSupportInbox,
   useCustomerSupportTicket,
   useCustomerSupportTickets,
+  useAssignableSupportAdmins,
+  useSupportAssign,
+  useSupportReply,
 } from './useCustomersData';
 
 const EXTERNAL_ROUTES: readonly CustomersExternalRoute[] = [
@@ -166,6 +179,7 @@ function LiveListRoute({
         })
       }
       onNavigateToNotifications={onNavigateToNotifications}
+      onOpenSupportInbox={canOpenSupportInbox(base.can) ? () => navigate('SupportInbox') : undefined}
       isLoading={list.isLoading}
       error={list.error}
       onRetry={list.refresh}
@@ -380,9 +394,39 @@ function LiveSupportRoute({ base, warehouseId, customer, customerId, navigate }:
   );
 }
 
+/** BR-317: the central inbox; a row opens the ticket detail with ITS customer in focus. */
+function LiveSupportInboxRoute({ base, warehouseId, navigate }: LiveRouteProps) {
+  const [filter, setFilter] = useState<SupportInboxFilter>('all');
+  const [assignee, setAssignee] = useState<SupportInboxAssigneeFilter>('any');
+  const list = useCustomerSupportInbox(warehouseId, filter, assignee);
+  return (
+    <CustomerSupportInboxScreen
+      {...base}
+      rows={list.items}
+      filter={filter}
+      onFilterChange={setFilter}
+      assigneeFilter={assignee}
+      onAssigneeFilterChange={setAssignee}
+      onSelectTicket={(row) => navigate('SupportDetail', { customer: row.customer, ticket: row })}
+      isLoading={list.isLoading}
+      error={list.error}
+      onRetry={list.refresh}
+      onRefresh={list.refresh}
+      isRefreshing={list.isRefreshing}
+      onLoadMore={list.loadMore}
+      hasMore={list.hasMore}
+    />
+  );
+}
+
 function LiveSupportDetailRoute({ base, warehouseId, customer, customerId, params }: LiveRouteProps) {
   const ticketId = uuidParam(params.ticket?.id);
   const live = useCustomerSupportTicket(warehouseId, customerId, ticketId);
+  const reply = useSupportReply(warehouseId, customerId, ticketId);
+  // BR-318: the mutation is always wired; the screen offers it only via canAssignTicket. The picker
+  // (the /admin/accounts directory) is fetched only for a holder of support.ticket.manage_any.
+  const assign = useSupportAssign(warehouseId, customerId, ticketId);
+  const assignable = useAssignableSupportAdmins(canAssignTicket(base.can, 'open'));
   return (
     <CustomerSupportDetailScreen
       {...base}
@@ -395,6 +439,15 @@ function LiveSupportDetailRoute({ base, warehouseId, customer, customerId, param
       onRetry={live.refresh}
       onRefresh={live.refresh}
       isRefreshing={live.isRefreshing}
+      onSendReply={(body, onDone) => reply.run(body, onDone)}
+      replyPending={reply.isPending}
+      replyError={reply.error}
+      onAssign={(assignedToUserId, onDone) => assign.run(assignedToUserId, onDone)}
+      assignPending={assign.isPending}
+      assignError={assign.error}
+      assignableAdmins={assignable.admins}
+      assignableLoading={assignable.isLoading}
+      assignableError={assignable.error}
     />
   );
 }
@@ -506,6 +559,8 @@ export function CustomersFlow({
       return <LiveSupportRoute {...live} />;
     case 'SupportDetail':
       return <LiveSupportDetailRoute {...live} />;
+    case 'SupportInbox':
+      return <LiveSupportInboxRoute {...live} />;
     default:
       return null;
   }

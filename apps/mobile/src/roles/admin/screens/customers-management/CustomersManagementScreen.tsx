@@ -11,6 +11,10 @@
  * (filtered by the period modal), plus the Recent customers cards and search box
  * via GET /admin/customers (mobile masked as sent, BR-92).
  *
+ * BR-317: the "Support Tickets" quick action opens the central customer support
+ * inbox. Drawn only with customer.support_history.view (canOpenSupportInbox)
+ * and when the host passes `onOpenSupportInbox`.
+ *
  * Access: `customer.list.view`, fail closed. Without it the header and a
  * not-available state draw and the list hook fetches nothing (the server still
  * decides, root CLAUDE.md 2.1).
@@ -24,6 +28,7 @@ import type { OverviewCardTone } from '../../components/overviewDashboardCardSty
 import { t, type TranslationKey } from '../../i18n';
 import type { Can } from '../../permissions/can';
 import { adminColors } from '../../theme';
+import { canOpenSupportInbox } from '../warehouse/customers/supportInbox';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import {
   BackArrowWhiteIcon,
@@ -88,6 +93,8 @@ export interface CustomersManagementScreenProps {
   /** Quick action "GST & Business". Undefined until that screen exists: the card still draws. */
   onOpenGstBusiness?: (() => void) | undefined;
   onSelectCustomer?: ((customer: { id: string; name: string }) => void) | undefined;
+  /** BR-317: quick action "Support Tickets" (the central customer support inbox). */
+  onOpenSupportInbox?: (() => void) | undefined;
 }
 
 function useDebounced(value: string, ms: number): string {
@@ -105,6 +112,7 @@ export function CustomersManagementScreen({
   onOpenDirectory,
   onOpenGstBusiness,
   onSelectCustomer,
+  onOpenSupportInbox,
 }: CustomersManagementScreenProps) {
   const canView = can?.(CUSTOMER_LIST_PERMISSION) === true;
   const [search, setSearch] = useState('');
@@ -316,6 +324,20 @@ export function CustomersManagementScreen({
               <GstBuildingActionIcon size={26} color={adminColors.brand} />
               <Text style={styles.quickActionText}>{t('customersMgmt.quick.gstBusiness')}</Text>
             </TouchableOpacity>
+
+            {onOpenSupportInbox !== undefined && canOpenSupportInbox(can) ? (
+              <TouchableOpacity
+                style={styles.quickActionCard}
+                onPress={onOpenSupportInbox}
+                activeOpacity={0.75}
+                accessibilityRole="button"
+                accessibilityLabel={t('customers.supportInbox.entryA11y')}
+                testID="customersMgmt.quick.supportInbox"
+              >
+                <ClipboardMetricIcon size={26} color={adminColors.brand} />
+                <Text style={styles.quickActionText}>{t('customers.supportInbox.entry')}</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
 
           <View style={styles.bottomSpacer} />

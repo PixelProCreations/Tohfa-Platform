@@ -125,6 +125,12 @@ import receivingShortfallTa from './receivingShortfall.ta.json';
 // Customers Management "GST & Business" list and details (BR-312).
 import gstBusinessEn from './gstBusiness.en.json';
 import gstBusinessTa from './gstBusiness.ta.json';
+// Customer support inbox: every visible customer's tickets in one list, and the reply (BR-317).
+import customerSupportInboxEn from './customerSupportInbox.en.json';
+import customerSupportInboxTa from './customerSupportInbox.ta.json';
+// Customer support ticket assignment: assignee row, assign control, inbox chips (BR-318).
+import customerSupportAssignEn from './customerSupportAssign.en.json';
+import customerSupportAssignTa from './customerSupportAssign.ta.json';
 
 export const en = {
   ...errorsEn,
@@ -179,6 +185,8 @@ export const en = {
   ...receivingQcPhotosEn,
   ...receivingShortfallEn,
   ...gstBusinessEn,
+  ...customerSupportInboxEn,
+  ...customerSupportAssignEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -211,6 +219,8 @@ const ta: Record<string, string> = {
   ...staffAccountCreateTa,
   ...staffAccountsTa,
   ...gstBusinessTa,
+  ...customerSupportInboxTa,
+  ...customerSupportAssignTa,
 };
 
 export type TranslationKey = keyof typeof en;

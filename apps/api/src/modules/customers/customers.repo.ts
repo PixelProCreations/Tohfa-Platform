@@ -166,10 +166,30 @@ export interface TicketRow {
   description: string | null;
   status: string;
   priority: string;
+  /** BR-318: `support_tickets.assigned_to`, and that user's `full_name` (null while unassigned). */
+  assignedToUserId: string | null;
+  assignedToName: string | null;
   resolvedAt: string | null;
   createdAt: string;
   updatedAt: string;
   cursorTs: string;
+}
+
+/** BR-317: a ticket of the central inbox, with the customer it belongs to (name and code only, BR-92). */
+export interface InboxTicketRow extends TicketRow {
+  customerId: string;
+  customerName: string;
+  customerCode: string;
+}
+
+export interface ListAllTicketsArgs {
+  access: CustomerAccess;
+  /** A stored `support_tickets.status` value (the service maps the API vocabulary). */
+  status?: string;
+  /** BR-318: absent = any assignee; null = unassigned only; a user id = that admin's tickets only. */
+  assignedTo?: string | null;
+  after?: TimeKey;
+  limit: number;
 }
 
 export interface MessageRow {
@@ -249,7 +269,19 @@ export interface CustomersRepo {
   findWalletTransaction(db: Executor, walletId: string, txnId: string): Promise<AdminWalletTransaction | null>;
   listIssues(db: Executor, customerId: string, args: PageArgs<TimeKey>): Promise<Fetched<IssueRow>>;
   listTickets(db: Executor, customerId: string, after: TimeKey | undefined, limit: number): Promise<Fetched<TicketRow>>;
+  /**
+   * BR-317: every CUSTOMER ticket whose customer is inside the access (the BR-91 predicate), newest
+   * first. Farmer tickets in the same table (customer_id NULL) are never listed.
+   */
+  listAllTickets(db: Executor, args: ListAllTicketsArgs): Promise<Fetched<InboxTicketRow>>;
   findTicket(db: Executor, customerId: string, ticketId: string, forUpdate?: boolean): Promise<TicketRow | null>;
+  /**
+   * BR-318: set (or clear, with null) `support_tickets.assigned_to` and bump `updated_at`, for the
+   * ticket only when it is this customer's. False when no such row.
+   */
+  updateTicketAssignment(db: Executor, customerId: string, ticketId: string, assignedToUserId: string | null): Promise<boolean>;
+  /** BR-318: an ACTIVE, live user holding a current role that grants `permissionCode` at a scope other than none. */
+  userHoldsPermission(db: Executor, userId: string, permissionCode: string): Promise<boolean>;
   /** Oldest first. */
   listMessages(db: Executor, ticketIds: string[]): Promise<MessageRow[]>;
   /**
@@ -1163,6 +1195,41 @@ export const customersRepo: CustomersRepo = {
     return fetched(res.rows.map(toTicket), limit);
   },
 
+  async listAllTickets(db, args) {
+    const p = params();
+    // The inner join drops farmer tickets (customer_id NULL) and binds every row to a live customer
+    // the BR-91 predicate is evaluated against, exactly as the per-customer routes' isVisible does.
+    const visible = customerVisibility(args.access, 'c', p.add);
+    const status = args.status === undefined ? 'TRUE' : `st.status = ${p.add(args.status)}`;
+    const assignee =
+      args.assignedTo === undefined
+        ? 'TRUE'
+        : args.assignedTo === null
+          ? 'st.assigned_to IS NULL'
+          : `st.assigned_to = ${p.add(args.assignedTo)}::uuid`;
+    const cond = timeKeyCondition(args.after, 'st.created_at', 'st.id', p.add);
+    const lim = p.add(args.limit + 1);
+    const res = await db.query<TicketDbRow & { customer_id: string; customer_name: string; customer_code: string }>(
+      `SELECT ${TICKET_COLUMNS}, c.id AS customer_id, u.full_name AS customer_name, c.customer_code
+         FROM support_tickets st
+         JOIN customers c ON c.id = st.customer_id
+         JOIN users u ON u.id = c.user_id
+        WHERE c.deleted_at IS NULL AND ${visible} AND ${status} AND ${assignee} AND ${cond}
+        ORDER BY st.created_at DESC, st.id DESC
+        LIMIT ${lim}`,
+      p.values,
+    );
+    return fetched(
+      res.rows.map((row) => ({
+        ...toTicket(row),
+        customerId: row.customer_id,
+        customerName: row.customer_name,
+        customerCode: row.customer_code,
+      })),
+      args.limit,
+    );
+  },
+
   async findTicket(db, customerId, ticketId, forUpdate = false) {
     const res = await db.query<TicketDbRow>(
       `SELECT ${TICKET_COLUMNS}
@@ -1173,6 +1240,38 @@ export const customersRepo: CustomersRepo = {
     );
     const row = res.rows[0];
     return row === undefined ? null : toTicket(row);
+  },
+
+  async updateTicketAssignment(db, customerId, ticketId, assignedToUserId) {
+    const res = await db.query(
+      `UPDATE support_tickets
+          SET assigned_to = $3::uuid, updated_at = now()
+        WHERE id = $1 AND customer_id = $2`,
+      [ticketId, customerId, assignedToUserId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  },
+
+  // The same eligibility lookup as the farmer help-desk assignment (support-tickets.repo.ts): the
+  // user must be live and ACTIVE and hold a current (not expired) role that grants the code.
+  async userHoldsPermission(db, userId, permissionCode) {
+    const res = await db.query<{ ok: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           JOIN permissions p ON p.id = rp.permission_id
+          WHERE u.id = $1
+            AND u.status = 'ACTIVE'
+            AND u.deleted_at IS NULL
+            AND (ur.valid_to IS NULL OR ur.valid_to > now())
+            AND p.code = $2
+            AND rp.scope <> 'none'
+       ) AS ok`,
+      [userId, permissionCode],
+    );
+    return res.rows[0]?.ok === true;
   },
 
   async listMessages(db, ticketIds) {
@@ -1493,14 +1592,19 @@ interface TicketDbRow {
   description: string | null;
   status: string;
   priority: string;
+  assigned_to: string | null;
+  assigned_to_name: string | null;
   resolved_at: Date | null;
   created_at: Date;
   updated_at: Date;
   cursor_ts: string;
 }
 
+// BR-318: the assignee's display name is a scalar subquery (not a join) so `findTicket ... FOR UPDATE`
+// locks only the ticket row, never the assignee's users row.
 const TICKET_COLUMNS = `st.id, st.ticket_number, st.order_id, st.category, st.subject, st.description, st.status,
-  st.priority, st.resolved_at, st.created_at, COALESCE(st.updated_at, st.created_at) AS updated_at,
+  st.priority, st.assigned_to, (SELECT au.full_name FROM users au WHERE au.id = st.assigned_to) AS assigned_to_name,
+  st.resolved_at, st.created_at, COALESCE(st.updated_at, st.created_at) AS updated_at,
   ${microTs('st.created_at')} AS cursor_ts`;
 
 function toTicket(row: TicketDbRow): TicketRow {
@@ -1513,6 +1617,8 @@ function toTicket(row: TicketDbRow): TicketRow {
     description: row.description,
     status: row.status,
     priority: row.priority,
+    assignedToUserId: row.assigned_to,
+    assignedToName: row.assigned_to_name,
     resolvedAt: iso(row.resolved_at),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),
