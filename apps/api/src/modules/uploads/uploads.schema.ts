@@ -76,6 +76,9 @@ export function uploadPurposeOfStorageKey(storageKey: string): UploadPurpose | n
 export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
   UploadPurpose.CROP_IMAGE,
   UploadPurpose.ARTICLE_IMAGE,
+  // BR-303: a quality check photo is attached only if it is a JPEG/PNG/WebP, so a PDF is refused
+  // at signing rather than after its bytes were sent.
+  UploadPurpose.QC_PHOTO,
 ]);
 
 /**
@@ -92,12 +95,14 @@ export const AUDIO_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
  * a CROP_IMAGE can only become a crop type's image, which only `admin.crop_taxonomy.manage` may set;
  * an ARTICLE_IMAGE can only become a learning article's photo, which only `learning.admin.manage`
  * may set (BR-269); a DIARY_VOICE_NOTE may only be recorded/attached by a user with
- * `farmer.diary.create_own` (BR-272).
+ * `farmer.diary.create_own` (BR-272); a QC_PHOTO can only become a quality check's photo, which only
+ * `inventory.quality_check.perform` may record (BR-303).
  */
 export const PURPOSE_SIGN_PERMISSION: Readonly<Partial<Record<UploadPurpose, string>>> = {
   [UploadPurpose.CROP_IMAGE]: 'admin.crop_taxonomy.manage',
   [UploadPurpose.ARTICLE_IMAGE]: 'learning.admin.manage',
   [UploadPurpose.DIARY_VOICE_NOTE]: 'farmer.diary.create_own',
+  [UploadPurpose.QC_PHOTO]: 'inventory.quality_check.perform',
 };
 
 export const signUploadBody = z.object({

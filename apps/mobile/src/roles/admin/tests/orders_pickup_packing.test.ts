@@ -144,7 +144,7 @@ describe('M5-10 Pickup Verification: the Payment row (AdminOrderDetail.paymentSt
   });
 });
 
-describe('M5-10 Pickup Verification: the verification checklist (display only)', () => {
+describe('M5-10 Pickup Verification: the verification checklist (Customer identified gates Continue)', () => {
   it('Customer identified is the clerk\'s own tick; Order packed comes from the order status', () => {
     const ready = toOrderDetail(detail({ status: 'READY_FOR_PICKUP' }), NOW);
     expect(pickupVerificationChecklist(ready, false)).toEqual([
@@ -163,10 +163,11 @@ describe('M5-10 Pickup Verification: the verification checklist (display only)',
     expect(pickupVerificationChecklist(packed, false)[1]?.checked).toBe(true);
   });
 
-  it('records nothing and gates nothing: the verify step makes no request and Continue stays ungated', () => {
+  it('records nothing but gates Continue: the verify step makes no request, and Continue to OTP needs the Customer identified tick', () => {
     const verify = functionBody(PICKUP, 'VerifyStep');
     expect(verify).toMatch(/pickupVerificationChecklist\(order, customerIdentified\)/);
-    expect(verify).not.toMatch(/\.run\(|useOrderAction|onContinue=\{.*customerIdentified/);
+    expect(verify).not.toMatch(/\.run\(|useOrderAction/);
+    expect(verify).toMatch(/disabled=\{!customerIdentified\}/);
     expect(verify).toMatch(/onPress=\{onContinue\}/);
   });
 });

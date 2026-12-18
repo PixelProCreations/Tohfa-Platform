@@ -11,6 +11,7 @@ import { queryViewState } from '../shared/queryViewState';
 import type { BatchRow, InventoryLiveStateProps, InventoryScreenBaseProps } from './types';
 import Svg, { Path } from 'react-native-svg';
 import { SWAHeader } from '../../swa/components';
+import { useWarehouseOptions } from '../shared/useWarehouseOptions';
 
 export interface BatchDetailScreenProps extends InventoryScreenBaseProps, InventoryLiveStateProps {
   /** The batch named by the route's batchId (GET /admin/batches/{id}). */
@@ -58,8 +59,12 @@ export function BatchDetailScreen({
   onRefresh,
   isRefreshing = false,
 }: BatchDetailScreenProps) {
-  // The batch carries only a warehouse uuid; the name is the viewer's own scope's.
-  const warehouse = scope.warehouseName?.replace(' Warehouse', '') ?? t('inventory.noValue');
+  // The batch carries only a warehouse uuid. A Sub admin's own scope names it; a
+  // Main/Super admin (no warehouse in scope) resolves it from the warehouse list.
+  const { options: warehouseOptions } = useWarehouseOptions({ enabled: can('warehouse.all.view') });
+  const warehouseName =
+    warehouseOptions.find((w) => w.warehouseId === batch?.warehouseId)?.warehouseName ?? scope.warehouseName ?? null;
+  const warehouse = warehouseName?.replace(' Warehouse', '') ?? t('inventory.noValue');
   // Counting (BR-107) and adjusting (BR-37) this batch are shown only with their
   // permission (availability.ts); the server checks each again.
   const canVerify = isAreaAvailable('stockCounts', can);
@@ -162,11 +167,11 @@ export function BatchDetailScreen({
             <View style={[styles.gridRow, { marginBottom: 0 }]}>
               <View style={styles.gridCol}>
                 <Text style={styles.fieldLabel}>{t('inventory.batchDetail.field.goodsReceipt')}</Text>
-                <Text style={styles.fieldValue}>{t('inventory.noValue')}</Text>
+                <Text style={styles.fieldValue}>{batch.goodsReceiptNumber ?? t('inventory.noValue')}</Text>
               </View>
               <View style={styles.gridCol}>
                 <Text style={styles.fieldLabel}>{t('inventory.batchDetail.field.sourceFarmer')}</Text>
-                <Text style={styles.fieldValue}>{t('inventory.noValue')}</Text>
+                <Text style={styles.fieldValue}>{batch.sourceFarmerName ?? t('inventory.noValue')}</Text>
               </View>
             </View>
           </View>

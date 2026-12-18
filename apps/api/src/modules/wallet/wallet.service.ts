@@ -11,6 +11,7 @@ import {
   toWalletResponse,
   toWalletTransactionResponse,
   type WalletRepo,
+  type WalletRow,
   type WalletTxnCursorKey,
 } from './wallet.repo.js';
 import type {
@@ -63,36 +64,42 @@ export function createWalletService(
   const db = deps.db ?? pool;
   const runTx = deps.runTx ?? (deps.db ? <T>(fn: (executor: Executor) => Promise<T>) => fn(deps.db!) : withTransaction);
 
+  /** The caller's own wallet row, created on first use. */
+  async function loadOwnWallet(actor: Actor): Promise<WalletRow> {
+    let ownerType: 'CUSTOMER' | 'FARMER';
+    let ownerId: string;
+
+    if (actor.customerId) {
+      ownerType = 'CUSTOMER';
+      ownerId = actor.customerId;
+    } else if (actor.farmerId) {
+      ownerType = 'FARMER';
+      ownerId = actor.farmerId;
+    } else {
+      throw new AppError('FORBIDDEN', {
+        detail: 'Only customer or farmer accounts have wallets.',
+      });
+    }
+
+    return await runTx(async (tx) => {
+      const wallet = await repo.findWalletByOwner(tx, ownerType, ownerId);
+      if (wallet) {
+        return wallet;
+      }
+      return await repo.createWallet(tx, ownerType, ownerId);
+    });
+  }
+
   return {
     async getWalletWithLimits(actor): Promise<WalletResponse> {
-      const wallet = await this.getWalletForActor(actor);
-      return { ...wallet, topupLimits: await readTopupLimits(db) };
+      const row = await loadOwnWallet(actor);
+      // BR-316: the own wallet ID is added here only, so the admin serializers stay unchanged.
+      const walletCode = typeof row.wallet_code === 'string' ? row.wallet_code : null;
+      return { ...toWalletResponse(row), walletCode, topupLimits: await readTopupLimits(db) };
     },
 
     async getWalletForActor(actor): Promise<WalletResponse> {
-      let ownerType: 'CUSTOMER' | 'FARMER';
-      let ownerId: string;
-
-      if (actor.customerId) {
-        ownerType = 'CUSTOMER';
-        ownerId = actor.customerId;
-      } else if (actor.farmerId) {
-        ownerType = 'FARMER';
-        ownerId = actor.farmerId;
-      } else {
-        throw new AppError('FORBIDDEN', {
-          detail: 'Only customer or farmer accounts have wallets.',
-        });
-      }
-
-      return await runTx(async (tx) => {
-        const wallet = await repo.findWalletByOwner(tx, ownerType, ownerId);
-        if (wallet) {
-          return toWalletResponse(wallet);
-        }
-        const newWallet = await repo.createWallet(tx, ownerType, ownerId);
-        return toWalletResponse(newWallet);
-      });
+      return toWalletResponse(await loadOwnWallet(actor));
     },
 
     async listTransactionsForActor(actor, query): Promise<ListTransactionsResponse> {

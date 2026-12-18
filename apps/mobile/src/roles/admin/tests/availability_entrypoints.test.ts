@@ -206,11 +206,12 @@ describe('Orders: cancel, issues, stock check and delivery (no API, phase 5); th
     'PickupOtpScreen',
   ].map((name) => ({ name, source: read(`${ORDERS}/${name}.tsx`) }));
   // M5S13/M5S14 delivery: the only order area availability.ts takes out of the
-  // app (AREAS_WITHOUT_API = orderDelivery). Stock check (M5S05), issues
-  // (M5S16) and cancel (M5S17) are offered under the owner's 2026-10-14 policy
-  // ("nothing is hidden for having no server API"); OrdersFlow still decides
-  // whether each route opens (the test above). M5S18 (order invoice) is live
-  // and gated; see the next test.
+  // app (AREAS_WITHOUT_API = orderDelivery). Issues (M5S16) and cancel (M5S17)
+  // are offered under the owner's 2026-10-14 policy ("nothing is hidden for
+  // having no server API"); OrdersFlow still decides whether each route opens
+  // (the test above). M5S18 (order invoice) and, since BR-309, the stock check
+  // (M5S05, order.list.view_all) are live and gated; see the next test and
+  // orders_stock_check.test.ts.
   const HIDDEN_ROUTE = /'M5S(13|14)'/;
 
   it('OrdersFlow refuses a hidden route (navigate and initial screen) and opens the dashboard', () => {

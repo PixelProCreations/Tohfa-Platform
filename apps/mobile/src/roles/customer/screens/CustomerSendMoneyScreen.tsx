@@ -1,225 +1,278 @@
-import React, { useEffect, useState } from 'react';
+/**
+ * "Send Money" (BR-150, BR-316; owner Figma designs 2026-12-17, six frames):
+ *  1. empty form: From (TOHFA Wallet + real balance), Send to [Mobile Number | Wallet ID], the
+ *     recipient field (contacts icon -> frame 2), Amount, Note, disabled Send Money;
+ *  2. "Search person": the caller's own recent recipients from the API, filterable;
+ *  3./4. filled: the recipient is looked up automatically (debounced) once the entry is complete,
+ *     and shown on a green card; Send Money is enabled by the BR-316 rules (utils/sendMoney.ts);
+ *  5. Confirm Transfer sheet: server quote (amount, fee, total) and the OTP sent to the caller's
+ *     own mobile (hidden by default, eye toggle);
+ *  6. Money Sent Successfully!: the real txnCode, IST date-time and balanceAfter.
+ * Limits, fee and the OTP switch come from GET /wallets/me/transfers/config, never constants.
+ * Vector icons only (BR-313: no pictures).
+ */
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  View,
-  Text,
-  StyleSheet,
-  TouchableOpacity,
-  TextInput,
   Modal,
-  ScrollView,
   Platform,
+  ScrollView,
   StatusBar,
+  StyleSheet,
+  Text,
+  TextInput,
+  TouchableOpacity,
+  View,
 } from 'react-native';
-import { EmptyState } from '@tohfa/mobile-ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import Svg, { Path, Circle, Rect } from 'react-native-svg';
+import Svg, { Circle, Path, Rect } from 'react-native-svg';
+import type { Money } from '@tohfa/shared-types';
 import { ApiError } from '../../../shell/api/client';
 import { useWallet } from '../api/wallet';
 import { mapProblem } from '../api/problem';
 import {
   useLookupRecipient,
+  useRecentRecipients,
+  useRequestTransferOtp,
   useSendTransfer,
-  useTransfers,
+  useTransferConfig,
   type CreatedTransfer,
-  type TransferRecipient,
+  type TransferOtpQuote,
 } from '../api/transfers';
+import { formatInr, formatIstDateTime, normalizeIndianMobile, sanitizeAmountText } from '../api/walletMoney';
 import {
-  checkAmount,
-  exceedsBalance,
-  formatInr,
-  formatIstDateTime,
-  normalizeIndianMobile,
-  sanitizeAmountText,
-  txnCodeFromId,
-} from '../api/walletMoney';
+  avatarToneFor,
+  buildTransferTarget,
+  canSendMoney,
+  checkSendAmount,
+  filterRecipients,
+  formatIndianMobile,
+  initialsOf,
+  lookupIdentifier,
+  normalizeWalletCodeInput,
+  recipientDetailLine,
+  successMessage,
+  toggleOtpVisibility,
+  type AvatarTone,
+  type RecentRecipient,
+  type RecipientMode,
+} from '../utils/sendMoney';
 import { t } from '../../../i18n/customer';
-import { customerColors } from '../theme';
+import { customerColors, customerFonts, customerRadius, customerSpacing, customerType } from '../theme';
 
 export interface CustomerSendMoneyScreenProps {
   onBack?: (() => void) | undefined;
   onNavigate?: ((screen: string, params?: Record<string, unknown>) => void) | undefined;
 }
 
-// ── SVG ICONS ─────────────────────────────────────────────────────────────────
+/** Wait after the last keystroke before looking a recipient up (UI timing, not a business rule). */
+const LOOKUP_DEBOUNCE_MS = 350;
 
-const BackArrowSvg = ({ color = customerColors.legacy.nearBlack, size = 18 }: { color?: string; size?: number }) => (
+// ── Avatar tones (pastel fill + darker initials) ──────────────────────────────
+// green / orange / blue are Field Guide status pairs; pink and teal have no Field Guide pair yet,
+// so they use the customer palette swatches (pending design review, see theme/index.ts).
+const TONE_COLORS: Record<AvatarTone, { bg: string; fg: string }> = {
+  green: { bg: customerColors.status.success.bg, fg: customerColors.status.success.text },
+  orange: { bg: customerColors.status.warning.bg, fg: customerColors.status.warning.text },
+  pink: { bg: customerColors.palette.red.rose, fg: customerColors.palette.red.raspberry },
+  blue: { bg: customerColors.status.info.bg, fg: customerColors.status.info.text },
+  teal: { bg: customerColors.palette.blue.skyWash, fg: customerColors.palette.blue.teal },
+};
+
+// ── Vector icons ──────────────────────────────────────────────────────────────
+
+type IconProps = { color?: string; size?: number };
+
+const BackArrowIcon = ({ color = customerColors.heading, size = 18 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M19 12H5M5 12L12 19M5 12L12 5"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <Path d="M19 12H5M5 12L12 19M5 12L12 5" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
-const WalletBookSvg = ({ color = customerColors.primary, size = 20 }: { color?: string; size?: number }) => (
+const WalletIcon = ({ color = customerColors.white, size = 20 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20M4 19.5A2.5 2.5 0 0 0 6.5 22H20V2H6.5A2.5 2.5 0 0 0 4 4.5v15z"
-      stroke={color}
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
-    <Path d="M9 7h6M9 11h4" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    <Rect x={3} y={6} width={18} height={14} rx={3} stroke={color} strokeWidth={1.8} />
+    <Path d="M3 10h13a2 2 0 0 1 2 2v0a2 2 0 0 1-2 2H3" stroke={color} strokeWidth={1.8} />
+    <Path d="M6 6l9-3 1 3" stroke={color} strokeWidth={1.8} strokeLinejoin="round" />
   </Svg>
 );
 
-const PhoneCallSvg = ({ color = customerColors.muted, size = 18 }: { color?: string; size?: number }) => (
+const PhoneIcon = ({ color = customerColors.muted, size = 18 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"
-      stroke={color}
-      strokeWidth={1.8}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <Rect x={6} y={2} width={12} height={20} rx={2.5} stroke={color} strokeWidth={1.8} />
+    <Path d="M10.5 18.5h3" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
   </Svg>
 );
 
-const WalletIdCardSvg = ({ color = customerColors.muted, size = 18 }: { color?: string; size?: number }) => (
+const ContactsIcon = ({ color = customerColors.primary, size = 20 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Rect x={3} y={5} width={18} height={14} rx={3} stroke={color} strokeWidth={1.8} />
-    <Path d="M3 10h18" stroke={color} strokeWidth={1.8} />
-    <Circle cx={16} cy={14} r={1.5} fill={color} />
+    <Rect x={4} y={2} width={16} height={20} rx={2.5} stroke={color} strokeWidth={1.8} />
+    <Circle cx={12} cy={10} r={3} stroke={color} strokeWidth={1.8} />
+    <Path d="M7.5 17.5c.8-2 2.5-3 4.5-3s3.7 1 4.5 3M2 7h2M2 12h2M2 17h2" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
   </Svg>
 );
 
-const GreenCheckmarkSvg = ({ size = 18 }: { size?: number }) => (
+const ClearIcon = ({ color = customerColors.muted, size = 18 }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx={12} cy={12} r={9} stroke={color} strokeWidth={1.6} />
+    <Path d="M9 9l6 6M15 9l-6 6" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+  </Svg>
+);
+
+const SearchIcon = ({ color = customerColors.muted, size = 18 }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx={11} cy={11} r={7} stroke={color} strokeWidth={1.8} />
+    <Path d="M20 20l-4-4" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+  </Svg>
+);
+
+const CheckCircleIcon = ({ size = 22 }: { size?: number }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <Circle cx={12} cy={12} r={10} fill={customerColors.primary} />
-    <Path
-      d="M8 12.5l2.5 2.5 5.5-5.5"
-      stroke={customerColors.white}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <Path d="M8 12.5l2.5 2.5 5.5-5.5" stroke={customerColors.white} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
-const SendPaperPlaneSvg = ({ color = customerColors.white, size = 18 }: { color?: string; size?: number }) => (
+const PaperPlaneIcon = ({ color = customerColors.white, size = 18 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <Path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
-const CloseCrossSvg = ({ color = customerColors.muted, size = 16 }: { color?: string; size?: number }) => (
+const CloseIcon = ({ color = customerColors.muted, size = 14 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M18 6L6 18M6 6l12 12"
-      stroke={color}
-      strokeWidth={2}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    />
+    <Path d="M18 6L6 18M6 6l12 12" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
-const ReceiptDocSvg = ({ color = customerColors.primary, size = 16 }: { color?: string; size?: number }) => (
+const LockIcon = ({ color = customerColors.heading, size = 16 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <Path
-      d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"
-      stroke={color}
-      strokeWidth={1.8}
-    />
-    <Path d="M14 2v6h6M16 13H8M16 17H8M10 9H8" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+    <Rect x={4} y={10} width={16} height={11} rx={2.5} stroke={color} strokeWidth={1.8} />
+    <Path d="M8 10V7a4 4 0 0 1 8 0v3" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
   </Svg>
 );
 
-const CalendarSvg = ({ color = customerColors.primary, size = 16 }: { color?: string; size?: number }) => (
+const EyeIcon = ({ open, color = customerColors.muted, size = 18 }: IconProps & { open: boolean }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z" stroke={color} strokeWidth={1.8} strokeLinejoin="round" />
+    <Circle cx={12} cy={12} r={3} stroke={color} strokeWidth={1.8} />
+    {open ? null : <Path d="M4 4l16 16" stroke={color} strokeWidth={1.8} strokeLinecap="round" />}
+  </Svg>
+);
+
+const ReceiptIcon = ({ color = customerColors.primary, size = 16 }: IconProps) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" stroke={color} strokeWidth={1.8} />
+    <Path d="M14 2v6h6M16 13H8M16 17H8" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
+  </Svg>
+);
+
+const CalendarIcon = ({ color = customerColors.primary, size = 16 }: IconProps) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <Rect x={3} y={4} width={18} height={18} rx={2} stroke={color} strokeWidth={1.8} />
     <Path d="M16 2v4M8 2v4M3 10h18" stroke={color} strokeWidth={1.8} strokeLinecap="round" />
   </Svg>
 );
 
-const CelebrationPlaneSvg = () => (
-  <View style={styles.planeCircle}>
-    <Svg width={36} height={36} viewBox="0 0 48 48" fill="none">
-      <Circle cx={24} cy={24} r={22} fill={customerColors.legacy.greenTint} />
-      <Path
-        d="M36 12L19 27M36 12L25 36l-5-9-9-4 25-11z"
-        stroke={customerColors.primary}
-        strokeWidth={2.4}
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        fill={customerColors.legacy.greenWash}
-      />
-      <Circle cx={12} cy={16} r={2} fill={customerColors.legacy.amber} />
-      <Circle cx={36} cy={34} r={2.5} fill={customerColors.palette.blue.bright} />
-      <Circle cx={14} cy={32} r={1.5} fill={customerColors.palette.green.emeraldBright} />
-    </Svg>
+const SuccessPlane = () => (
+  <View style={styles.successIconCircle}>
+    <PaperPlaneIcon color={customerColors.primary} size={34} />
   </View>
 );
+
+// ── Error mapping ─────────────────────────────────────────────────────────────
 
 interface SendProblem {
   message: string;
   /** Shortfall (Money string) when the wallet is too low -> offer "Add money". */
   shortfall?: string | undefined;
-  /** Not-retryable-by-user-edit: keep the confirm modal open for a same-key retry. */
-  retryable: boolean;
   waitSeconds?: number | undefined;
+  code?: string | undefined;
 }
 
-function describeSendError(err: unknown): SendProblem | null {
+function describeProblem(err: unknown, mode: RecipientMode): SendProblem | null {
   const p = mapProblem(err);
   if (p.silent) return null;
   if (err instanceof ApiError) {
-    if (err.status === 404) return { message: t('customer.wallet.send.error.noAccount'), retryable: false };
-    if (err.is('WALLET_INSUFFICIENT')) {
-      return { message: p.message, shortfall: err.walletShortfall?.shortfall, retryable: false };
+    if (err.status === 404) {
+      return { message: t(mode === 'wallet' ? 'customer.wallet.send.error.noWallet' : 'customer.wallet.send.error.noAccount'), code: 'NOT_FOUND' };
     }
-    if (err.is('WALLET_TRANSFER_LIMIT_EXCEEDED') && err.detail) {
-      return { message: err.detail, retryable: false };
-    }
+    if (err.is('WALLET_INSUFFICIENT')) return { message: p.message, shortfall: err.walletShortfall?.shortfall, code: err.code };
+    if (err.is('WALLET_TRANSFER_LIMIT_EXCEEDED') && err.detail) return { message: err.detail, code: err.code };
     if (p.action === 'wait' && p.retryAfterSeconds !== null) {
-      return { message: p.message, retryable: false, waitSeconds: p.retryAfterSeconds };
+      return { message: p.message, waitSeconds: p.retryAfterSeconds, code: err.code };
     }
-    return { message: p.message, retryable: p.action === 'retry' };
+    return { message: p.message, code: err.code };
   }
-  return { message: p.message, retryable: p.action === 'retry' };
+  return { message: p.message };
 }
 
-const initialsOf = (displayName: string): string =>
-  displayName
-    .split(' ')
-    .map((part) => part.charAt(0))
-    .join('')
-    .slice(0, 2)
-    .toUpperCase();
+// ── Recipient state ───────────────────────────────────────────────────────────
+
+interface ResolvedRecipient {
+  mode: RecipientMode;
+  displayName: string;
+  /** E.164 the user typed or picked (mobile mode), never one returned by lookup. */
+  mobile?: string | undefined;
+  walletCode?: string | undefined;
+}
+
+const Avatar = ({ name, tone, large }: { name: string; tone: AvatarTone; large?: boolean }) => (
+  <View style={[large ? styles.avatarTile : styles.avatarCircle, { backgroundColor: TONE_COLORS[tone].bg }]}>
+    <Text style={[styles.avatarText, { color: TONE_COLORS[tone].fg }]}>{initialsOf(name)}</Text>
+  </View>
+);
+
+const RecipientCard = ({ r }: { r: ResolvedRecipient }) => {
+  const line = recipientDetailLine(r);
+  return (
+    <View style={styles.recipientCard}>
+      <Avatar name={r.displayName} tone="green" large />
+      <View style={styles.flex1}>
+        <Text style={styles.recipientName}>{r.displayName}</Text>
+        <Text style={styles.recipientDetail}>{'text' in line ? line.text : t(line.key, line.params)}</Text>
+      </View>
+      <CheckCircleIcon size={22} />
+    </View>
+  );
+};
 
 export const CustomerSendMoneyScreen: React.FC<CustomerSendMoneyScreenProps> = ({ onBack, onNavigate }) => {
   const insets = useSafeAreaInsets();
   const headerTopPadding = insets.top > 0
-    ? insets.top + 8
-    : (Platform.OS === 'android' ? (StatusBar.currentHeight ? StatusBar.currentHeight + 12 : 44) : 16);
+    ? insets.top + customerSpacing.sm
+    : (Platform.OS === 'android' ? (StatusBar.currentHeight ?? customerSpacing.xxl) + customerSpacing.md : customerSpacing.base);
 
   const walletQuery = useWallet();
   const balance = walletQuery.data?.balance ?? null;
+  const configQuery = useTransferConfig();
+  const config = configQuery.data ?? null;
   const lookup = useLookupRecipient();
+  const otpRequest = useRequestTransferOtp();
   const send = useSendTransfer();
-  const history = useTransfers();
 
-  const [mobileInput, setMobileInput] = useState<string>('');
-  const [recipient, setRecipient] = useState<(TransferRecipient & { mobile: string }) | null>(null);
+  const [mode, setMode] = useState<RecipientMode>('mobile');
+  const [recipientInput, setRecipientInput] = useState<string>('');
+  const [recipient, setRecipient] = useState<ResolvedRecipient | null>(null);
   const [lookupError, setLookupError] = useState<string | null>(null);
   const [waitSeconds, setWaitSeconds] = useState<number>(0);
   const [amountInput, setAmountInput] = useState<string>('');
   const [noteInput, setNoteInput] = useState<string>('');
   const [sendError, setSendError] = useState<SendProblem | null>(null);
 
-  const [showPaymentDetailsModal, setShowPaymentDetailsModal] = useState<boolean>(false);
-  const [done, setDone] = useState<CreatedTransfer | null>(null);
+  const [showSearch, setShowSearch] = useState<boolean>(false);
+  const [searchText, setSearchText] = useState<string>('');
+  const people = useRecentRecipients(showSearch);
+
+  const [quote, setQuote] = useState<(TransferOtpQuote & { key: string }) | null>(null);
+  const [sheetOpen, setSheetOpen] = useState<boolean>(false);
+  const [otpCode, setOtpCode] = useState<string>('');
+  const [otpSecure, setOtpSecure] = useState<boolean>(true);
+  const [now, setNow] = useState<number>(Date.now());
+  const [done, setDone] = useState<{ created: CreatedTransfer; recipient: ResolvedRecipient } | null>(null);
+
+  /** The identifier the latest lookup was started for; older answers are ignored. */
+  const lookupFor = useRef<string>('');
 
   useEffect(() => {
     if (waitSeconds <= 0) return undefined;
@@ -227,48 +280,141 @@ export const CustomerSendMoneyScreen: React.FC<CustomerSendMoneyScreenProps> = (
     return () => clearInterval(id);
   }, [waitSeconds > 0]);
 
-  const normalizedMobile = normalizeIndianMobile(mobileInput);
-  const amountCheck = checkAmount(amountInput);
-  const tooMuch = amountCheck.ok && exceedsBalance(amountCheck.amount, balance);
-  const canSend = recipient !== null && amountCheck.ok && !tooMuch && !send.isPending;
-  const canVerify = normalizedMobile !== null && !lookup.isPending && waitSeconds === 0;
+  // Resend countdown while the confirm sheet is open.
+  useEffect(() => {
+    if (!sheetOpen) return undefined;
+    const id = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [sheetOpen]);
 
-  const handleVerify = async () => {
+  const identifier = lookupIdentifier(mode, recipientInput);
+  const identifierKey = identifier === null ? '' : 'mobile' in identifier ? identifier.mobile : identifier.walletCode;
+
+  // Frames 3/4: look the recipient up by itself once the entry is complete (debounced).
+  useEffect(() => {
+    if (identifier === null || waitSeconds > 0) return undefined;
+    if (recipient !== null && (recipient.mobile === identifierKey || recipient.walletCode === identifierKey)) return undefined;
+    const key = identifierKey;
+    const timer = setTimeout(() => {
+      lookupFor.current = key;
+      setLookupError(null);
+      lookup
+        .mutateAsync(identifier)
+        .then((found) => {
+          if (lookupFor.current !== key) return;
+          setRecipient({
+            mode,
+            displayName: found.displayName,
+            mobile: 'mobile' in identifier ? identifier.mobile : undefined,
+            walletCode: 'walletCode' in identifier ? identifier.walletCode : undefined,
+          });
+          if ('mobile' in identifier) setRecipientInput(formatIndianMobile(identifier.mobile));
+        })
+        .catch((err: unknown) => {
+          if (lookupFor.current !== key) return;
+          const problem = describeProblem(err, mode);
+          if (problem === null) return;
+          setLookupError(problem.message);
+          if (problem.waitSeconds !== undefined) setWaitSeconds(problem.waitSeconds);
+        });
+    }, LOOKUP_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [identifierKey, mode, waitSeconds > 0]);
+
+  const amountCheck = checkSendAmount(amountInput, config, balance);
+  const target = recipient === null ? null : buildTransferTarget(recipient);
+  const busy = otpRequest.isPending || send.isPending;
+  const canSend = canSendMoney({ recipientResolved: target !== null, amount: amountCheck, busy });
+  const fingerprint = target === null || !amountCheck.ok ? '' : `${JSON.stringify(target)}|${amountCheck.amount}`;
+
+  const amountHint = (() => {
+    if (amountCheck.ok || amountInput.trim() === '' || config === null) return null;
+    if (amountCheck.reason === 'below_min') return t('customer.wallet.send.error.belowMin', { amount: formatInr(config.minAmount) });
+    if (amountCheck.reason === 'above_max') return t('customer.wallet.send.error.aboveMax', { amount: formatInr(config.maxPerTxn) });
+    if (amountCheck.reason === 'exceeds_balance') return t('customer.wallet.send.error.exceedsBalance');
+    return null;
+  })();
+
+  const resetRecipient = () => {
+    lookupFor.current = '';
+    setRecipient(null);
     setLookupError(null);
-    if (normalizedMobile === null) {
-      setLookupError(t('customer.wallet.send.error.invalidMobile'));
-      return;
-    }
+    setSendError(null);
+  };
+
+  const switchMode = (next: RecipientMode) => {
+    if (next === mode) return;
+    setMode(next);
+    setRecipientInput('');
+    resetRecipient();
+  };
+
+  const pickPerson = (p: RecentRecipient) => {
+    lookupFor.current = '';
+    setRecipient({ mode, displayName: p.displayName, mobile: p.mobile, walletCode: p.walletCode });
+    setRecipientInput(mode === 'mobile' ? formatIndianMobile(p.mobile) : p.walletCode);
+    setLookupError(null);
+    setSendError(null);
+    setShowSearch(false);
+    setSearchText('');
+  };
+
+  /** Frame 5: get the server quote (and the OTP) for exactly this recipient and amount. */
+  const requestQuote = async (): Promise<boolean> => {
+    if (target === null || !amountCheck.ok) return false;
     try {
-      const found = await lookup.mutateAsync(normalizedMobile);
-      setRecipient({ ...found, mobile: normalizedMobile });
+      const q = await otpRequest.mutateAsync({ target, amount: amountCheck.amount });
+      setQuote({ ...q, key: fingerprint });
+      // The mock SMS transport (dev only) returns the code in the reply, so the field is pre-filled like the
+      // login OTP screen does; a real SMS transport never sends `_mockCode`, and the field starts empty.
+      setOtpCode(q._mockCode !== undefined && /^\d{4,8}$/.test(q._mockCode) ? q._mockCode : '');
+      setNow(Date.now());
+      return true;
     } catch (err) {
-      setRecipient(null);
-      const problem = describeSendError(err);
-      if (problem === null) return;
-      setLookupError(problem.message);
-      if (problem.waitSeconds !== undefined) setWaitSeconds(problem.waitSeconds);
+      const problem = describeProblem(err, mode);
+      if (problem !== null) setSendError(problem);
+      return false;
     }
   };
 
-  const handleConfirmTransfer = async () => {
-    if (recipient === null || !amountCheck.ok) return;
+  const openConfirm = async () => {
+    if (!canSend) return;
     setSendError(null);
+    const stillValid = quote !== null && quote.key === fingerprint
+      && (quote.expiresAt === null || Date.parse(quote.expiresAt) > Date.now());
+    if (stillValid || (await requestQuote())) setSheetOpen(true);
+  };
+
+  const handleConfirmTransfer = async () => {
+    if (target === null || !amountCheck.ok || quote === null) return;
+    setSendError(null);
+    if (quote.otpRequired && otpCode.trim() === '') {
+      setSendError({ message: t('customer.wallet.send.otp.required') });
+      return;
+    }
     try {
       const created = await send.mutateAsync({
-        recipientMobile: recipient.mobile,
+        target,
         amount: amountCheck.amount,
         note: noteInput,
+        otp: quote.otpRequired && quote.challengeId !== null ? { challengeId: quote.challengeId, code: otpCode.trim() } : undefined,
       });
-      setShowPaymentDetailsModal(false);
-      setDone(created);
-      void history.refetch();
+      setSheetOpen(false);
+      setQuote(null);
+      setOtpCode('');
+      setDone({ created, recipient: recipient! });
     } catch (err) {
-      const problem = describeSendError(err);
+      const problem = describeProblem(err, mode);
       if (problem === null) return;
       setSendError(problem);
-      // Failures the user can only fix by editing (limits, self, insufficient funds...) close the review step.
-      if (!problem.retryable && problem.shortfall === undefined) setShowPaymentDetailsModal(false);
+      // A spent, expired or locked code cannot be retried: the user needs a new one.
+      if (problem.code === 'OTP_EXPIRED' || problem.code === 'OTP_LOCKED') setOtpCode('');
+      // Problems only an edit can fix (limits, self, unknown recipient) close the sheet.
+      const keepSheet = problem.code !== undefined && problem.code.startsWith('OTP_');
+      if (!keepSheet && problem.shortfall === undefined) {
+        setSheetOpen(false);
+        setQuote(null);
+      }
     }
   };
 
@@ -277,7 +423,13 @@ export const CustomerSendMoneyScreen: React.FC<CustomerSendMoneyScreenProps> = (
     onBack?.();
   };
 
-  const transfers = (history.data?.pages ?? []).flatMap((pg) => pg.items);
+  const resendInSeconds = quote?.resendAvailableAt ? Math.max(0, Math.ceil((Date.parse(quote.resendAvailableAt) - now) / 1000)) : 0;
+  const filteredPeople = useMemo(() => filterRecipients(people.data?.items ?? [], searchText), [people.data, searchText]);
+  const noteMax = config?.noteMaxLength;
+  const success = done === null ? null : successMessage(
+    { amount: done.created.amount as Money, displayName: done.created.counterparty.displayName },
+    done.recipient,
+  );
 
   return (
     <View style={styles.container}>
@@ -285,94 +437,105 @@ export const CustomerSendMoneyScreen: React.FC<CustomerSendMoneyScreenProps> = (
 
       {/* ── HEADER ──────────────────────────────────────────────────────────── */}
       <View style={[styles.headerRow, { paddingTop: headerTopPadding }]}>
-        <TouchableOpacity
-          activeOpacity={0.7}
-          onPress={onBack}
-          style={styles.circleIconButton}
-          accessibilityLabel={t('customer.wallet.back')}
-        >
-          <BackArrowSvg color={customerColors.legacy.nearBlack} size={18} />
+        <TouchableOpacity activeOpacity={0.7} onPress={onBack} style={styles.circleIconButton} accessibilityLabel={t('customer.wallet.back')}>
+          <BackArrowIcon />
         </TouchableOpacity>
         <Text style={styles.headerTitle}>{t('customer.wallet.sendMoney')}</Text>
       </View>
 
-      <ScrollView
-        style={styles.scrollView}
-        contentContainerStyle={styles.scrollContent}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        {/* ── FROM SECTION ────────────────────────────────────────────────────── */}
-        <Text style={styles.fieldLabel}>{t('customer.wallet.send.from')}</Text>
-        <View style={styles.fromCard}>
-          <View style={styles.fromIconBox}>
-            <WalletBookSvg color={customerColors.primary} size={20} />
+      <ScrollView style={styles.flex1} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {/* ── FROM ────────────────────────────────────────────────────────── */}
+        <Text style={styles.sectionLabel}>{t('customer.wallet.send.from')}</Text>
+        <View style={styles.card}>
+          <View style={styles.walletIconBox}>
+            <WalletIcon />
           </View>
-          <View style={styles.fromTextWrap}>
-            <Text style={styles.fromTitle}>{t('customer.wallet.send.walletName')}</Text>
-            <Text style={styles.fromSubtitle}>{t('customer.wallet.send.balance', { amount: formatInr(balance) })}</Text>
+          <View style={styles.flex1}>
+            <Text style={styles.cardTitle}>{t('customer.wallet.send.walletName')}</Text>
+            <Text style={styles.cardSubtitle}>{t('customer.wallet.send.balance', { amount: formatInr(balance) })}</Text>
           </View>
         </View>
 
-        {/* ── RECIPIENT (mobile number only: the API has no wallet-id / directory lookup) ─────── */}
-        <Text style={[styles.fieldLabel, { marginTop: 18 }]}>{t('customer.wallet.send.mobileLabel')}</Text>
-        <View style={styles.inputWrap}>
-          <PhoneCallSvg color={customerColors.muted} size={18} />
+        {/* ── SEND TO (segmented) ─────────────────────────────────────────── */}
+        <Text style={[styles.sectionLabel, styles.gapTop]}>{t('customer.wallet.send.sendTo')}</Text>
+        <View style={styles.segmentRow}>
+          {(['mobile', 'wallet'] as const).map((m) => {
+            const active = mode === m;
+            const color = active ? customerColors.primary : customerColors.muted;
+            return (
+              <TouchableOpacity
+                key={m}
+                activeOpacity={0.8}
+                onPress={() => switchMode(m)}
+                style={[styles.segment, active && styles.segmentActive]}
+                accessibilityRole="button"
+                accessibilityState={{ selected: active }}
+                accessibilityLabel={t(m === 'mobile' ? 'customer.wallet.send.mode.mobile' : 'customer.wallet.send.mode.wallet')}
+              >
+                {m === 'mobile' ? <PhoneIcon color={color} /> : <WalletIcon color={color} size={18} />}
+                <Text style={[styles.segmentText, active && styles.segmentTextActive]}>
+                  {t(m === 'mobile' ? 'customer.wallet.send.mode.mobile' : 'customer.wallet.send.mode.wallet')}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
+        {/* ── RECIPIENT FIELD ─────────────────────────────────────────────── */}
+        <Text style={[styles.fieldLabel, styles.gapTop]}>
+          {t(mode === 'mobile' ? 'customer.wallet.send.mobileLabel' : 'customer.wallet.send.walletIdLabel')}
+        </Text>
+        <View style={styles.underlineRow}>
+          {mode === 'mobile' ? <PhoneIcon /> : <WalletIcon color={customerColors.muted} size={18} />}
           <TextInput
-            style={styles.textInput}
-            value={mobileInput}
-            placeholder={t('customer.wallet.send.mobilePlaceholder')}
-            placeholderTextColor={customerColors.neutral.neutral500}
-            keyboardType="phone-pad"
-            maxLength={16}
-            accessibilityLabel={t('customer.wallet.send.mobileA11y')}
+            style={styles.lineInput}
+            value={recipientInput}
+            placeholder={t(mode === 'mobile' ? 'customer.wallet.send.mobilePlaceholder' : 'customer.wallet.send.walletIdPlaceholder')}
+            placeholderTextColor={customerColors.placeholder}
+            keyboardType={mode === 'mobile' ? 'phone-pad' : 'default'}
+            autoCapitalize="characters"
+            autoCorrect={false}
+            maxLength={mode === 'mobile' ? 16 : 14}
+            accessibilityLabel={t(mode === 'mobile' ? 'customer.wallet.send.mobileA11y' : 'customer.wallet.send.walletIdA11y')}
             onChangeText={(text) => {
-              setMobileInput(text);
-              setRecipient(null);
-              setLookupError(null);
-              setSendError(null);
+              setRecipientInput(mode === 'mobile' ? text : normalizeWalletCodeInput(text));
+              resetRecipient();
             }}
           />
-          <TouchableOpacity
-            activeOpacity={0.7}
-            disabled={!canVerify}
-            onPress={() => void handleVerify()}
-            style={styles.rightIconPress}
-            accessibilityLabel={t('customer.wallet.send.verifyA11y')}
-          >
-            {lookup.isPending ? (
-              <ActivityIndicator />
-            ) : (
-              <Text style={{ color: canVerify ? customerColors.primary : customerColors.neutral.neutral500, fontWeight: '700', fontSize: 13 }}>
-                {waitSeconds > 0 ? `${waitSeconds}s` : t('customer.wallet.send.verify')}
-              </Text>
-            )}
-          </TouchableOpacity>
+          {lookup.isPending ? <ActivityIndicator accessibilityLabel={t('customer.wallet.send.checkingA11y')} /> : null}
+          {mode === 'wallet' && recipientInput !== '' ? (
+            <TouchableOpacity
+              onPress={() => {
+                setRecipientInput('');
+                resetRecipient();
+              }}
+              style={styles.iconButton}
+              accessibilityLabel={t('customer.wallet.send.clearA11y')}
+            >
+              <ClearIcon />
+            </TouchableOpacity>
+          ) : (
+            <TouchableOpacity onPress={() => setShowSearch(true)} style={styles.iconButton} accessibilityLabel={t('customer.wallet.send.contactsA11y')}>
+              <ContactsIcon />
+            </TouchableOpacity>
+          )}
         </View>
         {lookupError !== null ? (
-          <Text style={{ color: customerColors.shared.error, fontSize: 12, marginTop: 6 }} accessibilityRole="alert">
-            {lookupError}
+          <Text style={styles.errorText} accessibilityRole="alert">
+            {waitSeconds > 0 ? `${lookupError} (${waitSeconds}s)` : lookupError}
           </Text>
+        ) : mode === 'mobile' && recipientInput.replace(/\D/g, '').length >= 10 && normalizeIndianMobile(recipientInput) === null ? (
+          <Text style={styles.errorText}>{t('customer.wallet.send.error.invalidMobile')}</Text>
+        ) : mode === 'wallet' && recipientInput.length === 14 && identifier === null ? (
+          <Text style={styles.errorText}>{t('customer.wallet.send.error.invalidWalletId')}</Text>
         ) : null}
 
-        {/* ── VERIFIED RECIPIENT BADGE (masked by the API) ────────────────────── */}
-        {recipient !== null ? (
-          <View style={styles.verifiedCard}>
-            <View style={[styles.avatarCircle, { backgroundColor: customerColors.legacy.greenTint }]}>
-              <Text style={[styles.avatarText, { color: customerColors.legacy.greenDeep }]}>{initialsOf(recipient.displayName)}</Text>
-            </View>
-            <View style={styles.verifiedTextWrap}>
-              <Text style={styles.verifiedName}>{recipient.displayName}</Text>
-              <Text style={styles.verifiedDetail}>{recipient.mobileMasked}</Text>
-            </View>
-            <GreenCheckmarkSvg size={20} />
-          </View>
-        ) : null}
+        {recipient !== null ? <RecipientCard r={recipient} /> : null}
 
-        {/* ── AMOUNT SECTION ─────────────────────────────────────────────────── */}
-        <Text style={[styles.fieldLabel, { marginTop: 22 }]}>{t('customer.wallet.topup.amountLabel')}</Text>
-        <View style={styles.amountInputRow}>
-          <Text style={styles.rupeeSymbol}>₹</Text>
+        {/* ── AMOUNT ──────────────────────────────────────────────────────── */}
+        <Text style={[styles.fieldLabel, styles.gapTopLarge]}>{t('customer.wallet.topup.amountLabel')}</Text>
+        <View style={styles.amountRow}>
+          <Text style={styles.rupee}>₹</Text>
           <TextInput
             style={styles.amountInput}
             value={amountInput}
@@ -382,237 +545,260 @@ export const CustomerSendMoneyScreen: React.FC<CustomerSendMoneyScreenProps> = (
             }}
             keyboardType="decimal-pad"
             placeholder="0.00"
-            placeholderTextColor={customerColors.neutral.neutral500}
+            placeholderTextColor={customerColors.placeholder}
             accessibilityLabel={t('customer.wallet.topup.amountLabel')}
           />
         </View>
-        <View style={styles.amountUnderline} />
-        {tooMuch ? (
-          <Text style={{ color: customerColors.shared.error, fontSize: 12, marginTop: 6 }}>
-            {t('customer.wallet.send.error.exceedsBalance')}
-          </Text>
-        ) : null}
+        {amountHint !== null ? <Text style={styles.errorText}>{amountHint}</Text> : null}
 
-        {/* ── NOTE (OPTIONAL) SECTION ────────────────────────────────────────── */}
-        <Text style={[styles.fieldLabel, { marginTop: 20 }]}>{t('customer.wallet.send.noteLabel')}</Text>
-        <TextInput
-          style={styles.noteInput}
-          placeholder={t('customer.wallet.send.notePlaceholder')}
-          placeholderTextColor={customerColors.neutral.neutral500}
-          value={noteInput}
-          onChangeText={setNoteInput}
-          maxLength={100}
-          accessibilityLabel={t('customer.wallet.send.noteA11y')}
-        />
-        <View style={styles.noteUnderline} />
-        <Text style={{ fontSize: 11, color: customerColors.neutral.neutral500, textAlign: 'right', marginTop: 4 }}>{noteInput.length}/100</Text>
+        {/* ── NOTE ────────────────────────────────────────────────────────── */}
+        <Text style={[styles.fieldLabel, styles.gapTopLarge]}>{t('customer.wallet.send.noteLabel')}</Text>
+        <View style={styles.underlineRow}>
+          <TextInput
+            style={styles.lineInput}
+            placeholder={t('customer.wallet.send.notePlaceholder')}
+            placeholderTextColor={customerColors.placeholder}
+            value={noteInput}
+            onChangeText={(text) => {
+              setNoteInput(text);
+              setSendError(null);
+            }}
+            {...(noteMax !== undefined ? { maxLength: noteMax } : {})}
+            accessibilityLabel={t('customer.wallet.send.noteA11y')}
+          />
+          {noteMax !== undefined ? <Text style={styles.counter}>{`${noteInput.length}/${noteMax}`}</Text> : null}
+        </View>
 
-        {sendError !== null && !showPaymentDetailsModal ? (
-          <View style={{ marginTop: 12 }} accessibilityRole="alert">
-            <Text style={{ color: customerColors.shared.error, fontSize: 12 }}>{sendError.message}</Text>
+        {sendError !== null && !sheetOpen ? (
+          <View style={styles.gapTopSmall} accessibilityRole="alert">
+            <Text style={styles.errorText}>{sendError.message}</Text>
             {sendError.shortfall !== undefined ? (
-              <TouchableOpacity
-                onPress={() => onNavigate?.('Topup', { shortfall: sendError.shortfall })}
-                accessibilityLabel={t('customer.wallet.send.addMoney')}
-              >
-                <Text style={{ color: customerColors.primary, fontWeight: '700', marginTop: 6 }}>{t('customer.wallet.send.addMoney')}</Text>
+              <TouchableOpacity onPress={() => onNavigate?.('Topup', { shortfall: sendError.shortfall })} accessibilityLabel={t('customer.wallet.send.addMoney')}>
+                <Text style={styles.linkText}>{t('customer.wallet.send.addMoney')}</Text>
               </TouchableOpacity>
             ) : null}
           </View>
         ) : null}
+        {configQuery.isError ? <Text style={styles.errorText}>{mapProblem(configQuery.error).message}</Text> : null}
 
-        {/* ── SEND MONEY BUTTON ──────────────────────────────────────────────── */}
+        {/* ── SEND MONEY ──────────────────────────────────────────────────── */}
         <TouchableOpacity
           activeOpacity={0.8}
           disabled={!canSend}
-          onPress={() => {
-            setSendError(null);
-            setShowPaymentDetailsModal(true);
-          }}
-          style={[styles.sendMoneyMainBtn, !canSend && styles.sendMoneyMainBtnDisabled]}
+          onPress={() => void openConfirm()}
+          style={[styles.primaryButton, !canSend && styles.primaryButtonDisabled]}
           accessibilityLabel={t('customer.wallet.sendMoney')}
+          accessibilityState={{ disabled: !canSend }}
         >
-          <SendPaperPlaneSvg color={canSend ? customerColors.white : customerColors.neutral.neutral500} size={18} />
-          <Text style={[styles.sendMoneyMainBtnText, !canSend && styles.sendMoneyMainBtnTextDisabled]}>
-            {t('customer.wallet.sendMoney')}
-          </Text>
+          {otpRequest.isPending ? (
+            <ActivityIndicator color={customerColors.white} />
+          ) : (
+            <>
+              <PaperPlaneIcon color={canSend ? customerColors.white : customerColors.disabledText} />
+              <Text style={[styles.primaryButtonText, !canSend && styles.primaryButtonTextDisabled]}>{t('customer.wallet.sendMoney')}</Text>
+            </>
+          )}
         </TouchableOpacity>
-
-        {/* ── TRANSFER HISTORY ───────────────────────────────────────────────── */}
-        <Text style={[styles.fieldLabel, { marginTop: 28 }]}>{t('customer.wallet.send.recent')}</Text>
-        {history.isLoading ? (
-          <ActivityIndicator accessibilityLabel={t('customer.wallet.send.loadingTransfers')} />
-        ) : history.isError ? (
-          <TouchableOpacity onPress={() => void history.refetch()} accessibilityLabel={t('customer.wallet.send.retryTransfers')}>
-            <Text style={{ color: customerColors.primary, fontWeight: '700' }}>{t('customer.wallet.send.loadError')}</Text>
-          </TouchableOpacity>
-        ) : transfers.length === 0 ? (
-          <EmptyState variant="compact" iconName="swap_horiz" title={t('customer.wallet.send.empty')} />
-        ) : (
-          <>
-            {transfers.map((tr) => (
-              <View key={tr.id} style={styles.summaryItemRow}>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.summaryItemValueBold}>
-                    {tr.direction === 'SENT'
-                      ? t('customer.wallet.send.sentTo', { name: tr.counterparty.displayName })
-                      : t('customer.wallet.send.receivedFrom', { name: tr.counterparty.displayName })}
-                  </Text>
-                  <Text style={styles.summaryItemLabel}>{formatIstDateTime(tr.createdAt)}</Text>
-                </View>
-                <Text style={[styles.summaryItemValueBold, { color: tr.direction === 'SENT' ? customerColors.shared.error : customerColors.legacy.greenDeep }]}>
-                  {tr.direction === 'SENT' ? '-' : '+'} {formatInr(tr.amount)}
-                </Text>
-              </View>
-            ))}
-            {history.hasNextPage ? (
-              <TouchableOpacity onPress={() => void history.fetchNextPage()} accessibilityLabel={t('customer.wallet.send.loadMoreA11y')}>
-                <Text style={{ color: customerColors.primary, fontWeight: '700', marginTop: 8 }}>{t('customer.wallet.tx.loadMore')}</Text>
-              </TouchableOpacity>
-            ) : null}
-          </>
-        )}
       </ScrollView>
 
-      {/* ── CONFIRM MODAL ─────────────────────────────────────────────────────── */}
-      <Modal visible={showPaymentDetailsModal} animationType="fade" transparent={true}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.paymentModalCard}>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={() => setShowPaymentDetailsModal(false)}
-              style={styles.modalCloseBtn}
-              accessibilityLabel={t('customer.wallet.close')}
-            >
-              <CloseCrossSvg color={customerColors.muted} size={14} />
+      {/* ── FRAME 2: SEARCH PERSON ──────────────────────────────────────────── */}
+      <Modal visible={showSearch} animationType="slide" onRequestClose={() => setShowSearch(false)}>
+        <View style={styles.container}>
+          <View style={[styles.headerRow, { paddingTop: headerTopPadding }]}>
+            <TouchableOpacity activeOpacity={0.7} onPress={() => setShowSearch(false)} style={styles.circleIconButton} accessibilityLabel={t('customer.wallet.back')}>
+              <BackArrowIcon />
             </TouchableOpacity>
-
-            {recipient !== null ? (
-              <View style={styles.modalRecipientBadge}>
-                <View style={[styles.avatarCircle, { backgroundColor: customerColors.legacy.greenTint }]}>
-                  <Text style={[styles.avatarText, { color: customerColors.legacy.greenDeep }]}>{initialsOf(recipient.displayName)}</Text>
-                </View>
-                <View style={styles.verifiedTextWrap}>
-                  <Text style={styles.verifiedName}>{recipient.displayName}</Text>
-                  <Text style={styles.verifiedDetail}>{recipient.mobileMasked}</Text>
-                </View>
-                <GreenCheckmarkSvg size={18} />
-              </View>
-            ) : null}
-
-            <Text style={styles.modalSectionTitle}>{t('customer.wallet.send.paymentDetails')}</Text>
-
-            <View style={styles.detailRow}>
-              <Text style={styles.detailLabel}>{t('customer.wallet.topup.amountLabel')}</Text>
-              <Text style={styles.detailValue}>{amountCheck.ok ? formatInr(amountCheck.amount) : '—'}</Text>
+            <View style={styles.searchField}>
+              <SearchIcon />
+              <TextInput
+                style={styles.lineInput}
+                value={searchText}
+                onChangeText={setSearchText}
+                placeholder={t('customer.wallet.send.search.placeholder')}
+                placeholderTextColor={customerColors.placeholder}
+                autoCorrect={false}
+                accessibilityLabel={t('customer.wallet.send.search.placeholder')}
+              />
+              <ContactsIcon size={18} />
             </View>
-            {noteInput.trim() !== '' ? (
-              <View style={styles.detailRow}>
-                <Text style={styles.detailLabel}>{t('customer.wallet.send.note')}</Text>
-                <Text style={styles.detailValue}>{noteInput.trim()}</Text>
-              </View>
-            ) : null}
-            <View style={[styles.detailRow, styles.totalRow]}>
-              <Text style={styles.totalLabel}>{t('customer.wallet.send.totalPayable')}</Text>
-              <Text style={styles.totalValue}>{amountCheck.ok ? formatInr(amountCheck.amount) : '—'}</Text>
-            </View>
+          </View>
+          <ScrollView style={styles.flex1} contentContainerStyle={styles.scrollContent} keyboardShouldPersistTaps="handled">
+            <Text style={styles.searchSection}>{t('customer.wallet.send.search.section')}</Text>
+            {people.isLoading ? (
+              <ActivityIndicator />
+            ) : people.isError ? (
+              <TouchableOpacity onPress={() => void people.refetch()} accessibilityLabel={t('customer.wallet.send.search.loadError')}>
+                <Text style={styles.linkText}>{t('customer.wallet.send.search.loadError')}</Text>
+              </TouchableOpacity>
+            ) : filteredPeople.length === 0 ? (
+              <Text style={styles.emptyText}>
+                {t((people.data?.items.length ?? 0) === 0 ? 'customer.wallet.send.search.empty' : 'customer.wallet.send.search.noMatch')}
+              </Text>
+            ) : (
+              filteredPeople.map((p, i) => (
+                <TouchableOpacity key={p.walletCode} activeOpacity={0.7} onPress={() => pickPerson(p)} style={styles.personRow} accessibilityLabel={p.displayName}>
+                  <Avatar name={p.displayName} tone={avatarToneFor(i)} />
+                  <View style={styles.flex1}>
+                    <Text style={styles.personName}>{p.displayName}</Text>
+                    <Text style={styles.personMobile}>{formatIndianMobile(p.mobile)}</Text>
+                  </View>
+                </TouchableOpacity>
+              ))
+            )}
+          </ScrollView>
+        </View>
+      </Modal>
 
-            {sendError !== null ? (
-              <View style={{ marginTop: 10 }} accessibilityRole="alert">
-                <Text style={{ color: customerColors.shared.error, fontSize: 12 }}>{sendError.message}</Text>
-                {sendError.shortfall !== undefined ? (
+      {/* ── FRAME 5: CONFIRM TRANSFER ───────────────────────────────────────── */}
+      <Modal visible={sheetOpen} animationType="slide" transparent={true} onRequestClose={() => setSheetOpen(false)}>
+        <View style={styles.sheetBackdrop}>
+          <View style={styles.sheet}>
+            <TouchableOpacity activeOpacity={0.7} onPress={() => setSheetOpen(false)} style={styles.modalClose} accessibilityLabel={t('customer.wallet.close')}>
+              <CloseIcon />
+            </TouchableOpacity>
+            <ScrollView keyboardShouldPersistTaps="handled">
+              {recipient !== null ? <RecipientCard r={recipient} /> : null}
+              <View style={styles.dashed} />
+              <Text style={styles.sheetHeading}>{t('customer.wallet.send.paymentDetails')}</Text>
+              {quote !== null ? (
+                <>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>{t('customer.wallet.topup.amountLabel')}</Text>
+                    <Text style={styles.detailValue}>{formatInr(quote.amount)}</Text>
+                  </View>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.detailLabel}>{t('customer.wallet.send.fee')}</Text>
+                    <Text style={styles.detailValue}>{formatInr(quote.fee)}</Text>
+                  </View>
+                  <View style={styles.detailRow}>
+                    <Text style={styles.totalLabel}>{t('customer.wallet.send.totalPayable')}</Text>
+                    <Text style={styles.totalLabel}>{formatInr(quote.total)}</Text>
+                  </View>
+                </>
+              ) : null}
+
+              {quote?.otpRequired ? (
+                <>
+                  <View style={styles.dashed} />
+                  <View style={styles.otpTitleRow}>
+                    <LockIcon />
+                    <Text style={styles.otpTitle}>{t('customer.wallet.send.otp.title')}</Text>
+                  </View>
+                  <Text style={styles.otpHelper}>{t('customer.wallet.send.otp.helper')}</Text>
+                  <View style={styles.otpField}>
+                    <PhoneIcon />
+                    <TextInput
+                      style={styles.lineInput}
+                      value={otpCode}
+                      onChangeText={(text) => {
+                        setOtpCode(text.replace(/\D/g, '').slice(0, 8));
+                        setSendError(null);
+                      }}
+                      placeholder={t('customer.wallet.send.otp.placeholder')}
+                      placeholderTextColor={customerColors.placeholder}
+                      keyboardType="number-pad"
+                      secureTextEntry={otpSecure}
+                      textContentType="oneTimeCode"
+                      autoComplete="sms-otp"
+                      accessibilityLabel={t('customer.wallet.send.otp.placeholder')}
+                    />
+                    <TouchableOpacity
+                      onPress={() => setOtpSecure(toggleOtpVisibility)}
+                      style={styles.iconButton}
+                      accessibilityLabel={t(otpSecure ? 'customer.wallet.send.otp.show' : 'customer.wallet.send.otp.hide')}
+                    >
+                      <EyeIcon open={!otpSecure} />
+                    </TouchableOpacity>
+                  </View>
                   <TouchableOpacity
-                    onPress={() => {
-                      setShowPaymentDetailsModal(false);
-                      onNavigate?.('Topup', { shortfall: sendError.shortfall });
-                    }}
-                    accessibilityLabel={t('customer.wallet.send.addMoney')}
+                    disabled={resendInSeconds > 0 || otpRequest.isPending}
+                    onPress={() => void requestQuote()}
+                    accessibilityLabel={t('customer.wallet.send.otp.resend')}
                   >
-                    <Text style={{ color: customerColors.primary, fontWeight: '700', marginTop: 6 }}>{t('customer.wallet.send.addMoney')}</Text>
+                    <Text style={[styles.resendText, resendInSeconds > 0 && styles.resendTextDisabled]}>
+                      {resendInSeconds > 0
+                        ? t('customer.wallet.send.otp.resendIn', { seconds: String(resendInSeconds) })
+                        : t('customer.wallet.send.otp.resend')}
+                    </Text>
                   </TouchableOpacity>
-                ) : null}
-              </View>
-            ) : null}
+                </>
+              ) : null}
 
-            <TouchableOpacity
-              activeOpacity={0.8}
-              disabled={send.isPending}
-              onPress={() => void handleConfirmTransfer()}
-              style={styles.confirmTransferBtn}
-              accessibilityLabel={t('customer.wallet.send.confirm')}
-            >
-              {send.isPending ? (
-                <ActivityIndicator color={customerColors.white} />
-              ) : (
-                <Text style={styles.confirmTransferBtnText}>
-                  {sendError?.retryable ? t('customer.wallet.send.retryTransfer') : t('customer.wallet.send.confirm')}
-                </Text>
-              )}
-            </TouchableOpacity>
+              {sendError !== null ? (
+                <View style={styles.gapTopSmall} accessibilityRole="alert">
+                  <Text style={styles.errorText}>{sendError.message}</Text>
+                  {sendError.shortfall !== undefined ? (
+                    <TouchableOpacity
+                      onPress={() => {
+                        setSheetOpen(false);
+                        onNavigate?.('Topup', { shortfall: sendError.shortfall });
+                      }}
+                      accessibilityLabel={t('customer.wallet.send.addMoney')}
+                    >
+                      <Text style={styles.linkText}>{t('customer.wallet.send.addMoney')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              ) : null}
+
+              <TouchableOpacity
+                activeOpacity={0.8}
+                disabled={send.isPending}
+                onPress={() => void handleConfirmTransfer()}
+                style={styles.confirmButton}
+                accessibilityLabel={t('customer.wallet.send.confirm')}
+              >
+                {send.isPending ? <ActivityIndicator color={customerColors.white} /> : <Text style={styles.primaryButtonText}>{t('customer.wallet.send.confirm')}</Text>}
+              </TouchableOpacity>
+            </ScrollView>
           </View>
         </View>
       </Modal>
 
-      {/* ── MONEY SENT SUCCESSFULLY MODAL ─────────────────────────────────────── */}
-      <Modal visible={done !== null} animationType="fade" transparent={true}>
-        <View style={styles.modalBackdrop}>
-          <View style={styles.successModalCard}>
-            <TouchableOpacity
-              activeOpacity={0.7}
-              onPress={handleCloseSuccess}
-              style={styles.modalCloseBtn}
-              accessibilityLabel={t('customer.wallet.close')}
-            >
-              <CloseCrossSvg color={customerColors.muted} size={14} />
+      {/* ── FRAME 6: MONEY SENT SUCCESSFULLY ────────────────────────────────── */}
+      <Modal visible={done !== null} animationType="fade" transparent={true} onRequestClose={handleCloseSuccess}>
+        <View style={styles.centerBackdrop}>
+          <View style={styles.successCard}>
+            <TouchableOpacity activeOpacity={0.7} onPress={handleCloseSuccess} style={styles.modalClose} accessibilityLabel={t('customer.wallet.close')}>
+              <CloseIcon />
             </TouchableOpacity>
-
-            <CelebrationPlaneSvg />
-
+            <SuccessPlane />
             <Text style={styles.successTitle}>{t('customer.wallet.send.successTitle')}</Text>
-
-            {done !== null ? (
+            {done !== null && success !== null ? (
               <>
-                <Text style={styles.successSubtext}>
-                  {t('customer.wallet.send.sentToLine', { amount: formatInr(done.amount) })}{'\n'}
-                  <Text style={styles.boldText}>{done.counterparty.displayName}</Text>
-                  {'\n'}({done.counterparty.mobileMasked}).
+                <Text style={styles.successBody}>
+                  {t('customer.wallet.send.sentToLine', { amount: success.amount })}
+                  {'\n'}
+                  <Text style={styles.successName}>{success.name}</Text>
+                  {success.contact !== '' ? `\n(${success.contact}).` : null}
                 </Text>
-
-                <View style={styles.successSummaryCard}>
-                  <View style={styles.summaryItemRow}>
-                    <View style={styles.summaryItemLeft}>
-                      <ReceiptDocSvg color={customerColors.primary} size={15} />
-                      <Text style={styles.summaryItemLabel}>{t('customer.wallet.result.transactionId')}</Text>
+                <View style={styles.detailsCard}>
+                  <View style={styles.summaryRow}>
+                    <View style={styles.summaryLeft}>
+                      <ReceiptIcon />
+                      <Text style={styles.detailLabel}>{t('customer.wallet.result.transactionId')}</Text>
                     </View>
-                    <Text style={styles.summaryItemValueBold}>{txnCodeFromId(done.id)}</Text>
+                    <Text style={styles.summaryValueBold}>{done.created.txnCode}</Text>
                   </View>
-
-                  <View style={styles.summaryItemRow}>
-                    <View style={styles.summaryItemLeft}>
-                      <CalendarSvg color={customerColors.primary} size={15} />
-                      <Text style={styles.summaryItemLabel}>{t('customer.wallet.send.dateTime')}</Text>
+                  <View style={styles.summaryRow}>
+                    <View style={styles.summaryLeft}>
+                      <CalendarIcon />
+                      <Text style={styles.detailLabel}>{t('customer.wallet.send.dateTime')}</Text>
                     </View>
-                    <Text style={styles.summaryItemValue}>{formatIstDateTime(done.createdAt)}</Text>
+                    <Text style={styles.detailValue}>{formatIstDateTime(done.created.createdAt)}</Text>
                   </View>
-
-                  <View style={styles.summaryItemRow}>
-                    <View style={styles.summaryItemLeft}>
-                      <WalletIdCardSvg color={customerColors.primary} size={15} />
-                      <Text style={styles.summaryItemLabel}>{t('customer.wallet.send.updatedBalance')}</Text>
+                  <View style={styles.summaryRow}>
+                    <View style={styles.summaryLeft}>
+                      <WalletIcon color={customerColors.primary} size={16} />
+                      <Text style={styles.detailLabel}>{t('customer.wallet.send.updatedBalance')}</Text>
                     </View>
-                    <Text style={styles.summaryItemValueBold}>{formatInr(done.balanceAfter)}</Text>
+                    <Text style={styles.summaryValueBold}>{formatInr(done.created.balanceAfter)}</Text>
                   </View>
                 </View>
               </>
             ) : null}
-
-            <TouchableOpacity
-              activeOpacity={0.8}
-              onPress={handleCloseSuccess}
-              style={styles.closeOutlineBtn}
-              accessibilityLabel={t('customer.wallet.close')}
-            >
-              <Text style={styles.closeOutlineBtnText}>{t('customer.wallet.close')}</Text>
+            <TouchableOpacity activeOpacity={0.8} onPress={handleCloseSuccess} style={styles.outlineButton} accessibilityLabel={t('customer.wallet.send.closeSuccessA11y')}>
+              <Text style={styles.outlineButtonText}>{t('customer.wallet.close')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -621,516 +807,240 @@ export const CustomerSendMoneyScreen: React.FC<CustomerSendMoneyScreenProps> = (
   );
 };
 
+const AVATAR_SIZE = customerSpacing[48] - customerSpacing.xs * 2;
+
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: customerColors.white,
-  },
+  container: { flex: 1, backgroundColor: customerColors.canvas },
+  flex1: { flex: 1 },
   headerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 14,
-    backgroundColor: customerColors.white,
-    borderBottomWidth: 1,
-    borderBottomColor: customerColors.neutral.neutral100,
+    paddingHorizontal: customerSpacing.base,
+    paddingBottom: customerSpacing.md,
+    gap: customerSpacing.md,
+    backgroundColor: customerColors.canvas,
   },
   circleIconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: customerSpacing[32] + customerSpacing.xs,
+    height: customerSpacing[32] + customerSpacing.xs,
+    borderRadius: customerRadius.full,
     borderWidth: 1,
-    borderColor: customerColors.neutral.neutral300,
+    borderColor: customerColors.borderDecorative,
     backgroundColor: customerColors.white,
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
   },
-  headerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-  },
-  scrollView: {
-    flex: 1,
-  },
-  scrollContent: {
-    paddingHorizontal: 20,
-    paddingTop: 16,
-    paddingBottom: 40,
-  },
-  fieldLabel: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: customerColors.muted,
-    marginBottom: 6,
-  },
-
-  // From Card
-  fromCard: {
+  headerTitle: { ...customerType.title, fontFamily: customerFonts.editorial, fontWeight: '400', color: customerColors.heading },
+  scrollContent: { paddingHorizontal: customerSpacing.lg, paddingTop: customerSpacing.sm, paddingBottom: customerSpacing.xxl + customerSpacing.base },
+  sectionLabel: { ...customerType.support, fontWeight: '700', color: customerColors.heading, marginBottom: customerSpacing.sm },
+  fieldLabel: { ...customerType.support, color: customerColors.muted, marginBottom: customerSpacing.xs },
+  gapTop: { marginTop: customerSpacing.lg },
+  gapTopLarge: { marginTop: customerSpacing.xl },
+  gapTopSmall: { marginTop: customerSpacing.md },
+  card: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: customerColors.white,
-    borderRadius: 12,
+    gap: customerSpacing.md,
+    backgroundColor: customerColors.card,
+    borderRadius: customerRadius.card,
     borderWidth: 1,
-    borderColor: customerColors.neutral.neutral300,
-    padding: 12,
+    borderColor: customerColors.borderDecorative,
+    padding: customerSpacing.md,
   },
-  fromIconBox: {
-    width: 38,
-    height: 38,
-    borderRadius: 8,
-    backgroundColor: customerColors.shared.primaryLight,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 12,
-  },
-  fromTextWrap: {
-    flex: 1,
-  },
-  fromTitle: {
-    fontSize: 14.5,
-    fontWeight: '600',
-    color: customerColors.legacy.nearBlack,
-    marginBottom: 2,
-  },
-  fromSubtitle: {
-    fontSize: 12.5,
-    color: customerColors.muted,
-  },
-
-  // Tabs
-  tabsRow: {
-    flexDirection: 'row',
-    gap: 12,
-  },
-  tabButton: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: customerColors.neutral.neutral300,
-    backgroundColor: customerColors.white,
-    gap: 8,
-  },
-  tabButtonActive: {
-    borderColor: customerColors.primary,
-    backgroundColor: customerColors.legacy.greenWash,
-  },
-  tabText: {
-    fontSize: 13,
-    fontWeight: '500',
-    color: customerColors.muted,
-  },
-  tabTextActive: {
-    color: customerColors.primary,
-    fontWeight: '600',
-  },
-
-  // Input
-  inputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: customerColors.neutral.neutral300,
-    borderRadius: 10,
-    backgroundColor: customerColors.white,
-    height: 48,
-    paddingHorizontal: 12,
-    gap: 8,
-  },
-  textInput: {
-    flex: 1,
-    fontSize: 14,
-    color: customerColors.legacy.nearBlack,
-    paddingVertical: 0,
-  },
-  rightIconPress: {
-    padding: 4,
-  },
-
-  // Verified Badge
-  verifiedCard: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: customerColors.legacy.greenWash,
-    borderRadius: 10,
-    padding: 10,
-    marginTop: 10,
-    borderWidth: 1,
-    borderColor: customerColors.palette.green.mintSoft,
-  },
-  avatarCircle: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-  },
-  avatarText: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  verifiedTextWrap: {
-    flex: 1,
-  },
-  verifiedName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: customerColors.legacy.nearBlack,
-    marginBottom: 2,
-  },
-  verifiedDetail: {
-    fontSize: 11.5,
-    color: customerColors.muted,
-  },
-
-  // Amount
-  amountInputRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginTop: 4,
-  },
-  rupeeSymbol: {
-    fontSize: 22,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-    marginRight: 8,
-  },
-  amountInput: {
-    flex: 1,
-    fontSize: 22,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-    paddingVertical: 2,
-  },
-  amountUnderline: {
-    height: 1,
-    backgroundColor: customerColors.neutral.neutral300,
-    marginTop: 6,
-  },
-
-  // Note
-  noteInput: {
-    fontSize: 13,
-    color: customerColors.legacy.nearBlack,
-    paddingVertical: 6,
-  },
-  noteUnderline: {
-    height: 1,
-    backgroundColor: customerColors.neutral.neutral300,
-    marginTop: 4,
-  },
-
-  // Send Money Main Button
-  sendMoneyMainBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
+  walletIconBox: {
+    width: AVATAR_SIZE,
+    height: AVATAR_SIZE,
+    borderRadius: customerRadius.input,
     backgroundColor: customerColors.primary,
-    height: 50,
-    borderRadius: 25,
-    marginTop: 32,
-    gap: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  sendMoneyMainBtnDisabled: {
-    backgroundColor: customerColors.neutral.neutral400,
-  },
-  sendMoneyMainBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: customerColors.white,
-  },
-  sendMoneyMainBtnTextDisabled: {
-    color: customerColors.neutral.neutral500,
-  },
-
-  // Contacts Modal
-  contactsModalContainer: {
+  cardTitle: { ...customerType.support, fontWeight: '700', color: customerColors.heading },
+  cardSubtitle: { ...customerType.meta, fontWeight: '400', color: customerColors.muted },
+  segmentRow: { flexDirection: 'row', gap: customerSpacing.md },
+  segment: {
     flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: customerSpacing.sm,
+    paddingVertical: customerSpacing.md,
+    borderRadius: customerRadius.input,
+    borderWidth: 1,
+    borderColor: customerColors.borderDecorative,
     backgroundColor: customerColors.white,
   },
-  contactsSearchRow: {
+  segmentActive: { borderColor: customerColors.primary, backgroundColor: customerColors.selected },
+  segmentText: { ...customerType.support, color: customerColors.muted },
+  segmentTextActive: { color: customerColors.primary, fontWeight: '700' },
+  underlineRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: 16,
-    paddingBottom: 12,
-  },
-  contactsSearchInputWrap: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    backgroundColor: customerColors.neutral.neutral100,
-    borderRadius: 10,
-    height: 42,
-    paddingHorizontal: 12,
-    gap: 8,
-  },
-  contactsSearchInput: {
-    flex: 1,
-    fontSize: 14,
-    color: customerColors.legacy.nearBlack,
-    paddingVertical: 0,
-  },
-  contactsSectionHeading: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: customerColors.legacy.nearBlack,
-    paddingHorizontal: 16,
-    marginTop: 12,
-    marginBottom: 8,
-  },
-  contactsList: {
-    flex: 1,
-    paddingHorizontal: 16,
-  },
-  contactRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
+    gap: customerSpacing.sm,
     borderBottomWidth: 1,
-    borderBottomColor: customerColors.neutral.neutral100,
+    borderBottomColor: customerColors.borderDecorative,
+    paddingVertical: customerSpacing.xs,
   },
-  contactAvatar: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
+  lineInput: { flex: 1, ...customerType.support, color: customerColors.body, paddingVertical: customerSpacing.xs },
+  iconButton: { padding: customerSpacing.xs },
+  counter: { ...customerType.meta, fontWeight: '400', color: customerColors.muted },
+  errorText: { ...customerType.meta, fontWeight: '400', color: customerColors.error, marginTop: customerSpacing.xs },
+  linkText: { ...customerType.support, fontWeight: '700', color: customerColors.primary, marginTop: customerSpacing.xs },
+  recipientCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: customerSpacing.md,
+    backgroundColor: customerColors.selected,
+    borderRadius: customerRadius.card,
+    borderWidth: 1,
+    borderColor: customerColors.status.success.border,
+    padding: customerSpacing.md,
+    marginTop: customerSpacing.md,
+  },
+  avatarTile: { width: AVATAR_SIZE, height: AVATAR_SIZE, borderRadius: customerRadius.input, alignItems: 'center', justifyContent: 'center' },
+  avatarCircle: { width: AVATAR_SIZE, height: AVATAR_SIZE, borderRadius: customerRadius.full, alignItems: 'center', justifyContent: 'center' },
+  avatarText: { ...customerType.support, fontWeight: '700' },
+  recipientName: { ...customerType.support, fontWeight: '700', color: customerColors.heading },
+  recipientDetail: { ...customerType.meta, fontWeight: '400', color: customerColors.muted },
+  amountRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: customerSpacing.sm,
+    borderBottomWidth: 1,
+    borderBottomColor: customerColors.borderDecorative,
+  },
+  rupee: { ...customerType.title, color: customerColors.heading },
+  amountInput: { flex: 1, ...customerType.title, color: customerColors.heading, paddingVertical: customerSpacing.xs },
+  primaryButton: {
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginRight: 12,
+    gap: customerSpacing.sm,
+    height: customerSpacing[48],
+    borderRadius: customerRadius.action,
+    backgroundColor: customerColors.primaryPressed,
+    marginTop: customerSpacing.xxl,
   },
-  contactAvatarText: {
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  contactInfo: {
+  primaryButtonDisabled: { backgroundColor: customerColors.surfaceDisabled },
+  primaryButtonText: { ...customerType.control, color: customerColors.white },
+  primaryButtonTextDisabled: { color: customerColors.disabledText },
+  searchField: {
     flex: 1,
-  },
-  contactName: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: customerColors.legacy.nearBlack,
-    marginBottom: 2,
-  },
-  contactPhone: {
-    fontSize: 12,
-    color: customerColors.muted,
-  },
-
-  // Modal Backdrop & Cards
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: customerColors.overlay.scrim50,
+    flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  paymentModalCard: {
-    width: '100%',
-    maxWidth: 360,
+    gap: customerSpacing.sm,
     backgroundColor: customerColors.white,
-    borderRadius: 18,
-    padding: 20,
-    position: 'relative',
+    borderRadius: customerRadius.action,
+    borderWidth: 1,
+    borderColor: customerColors.borderDecorative,
+    paddingHorizontal: customerSpacing.md,
   },
-  modalCloseBtn: {
+  searchSection: { ...customerType.support, fontWeight: '700', color: customerColors.heading, marginBottom: customerSpacing.sm },
+  emptyText: { ...customerType.support, color: customerColors.muted, textAlign: 'center', marginTop: customerSpacing.xl },
+  personRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: customerSpacing.md,
+    paddingVertical: customerSpacing.md,
+    borderBottomWidth: 1,
+    borderBottomColor: customerColors.divider,
+  },
+  personName: { ...customerType.support, fontWeight: '700', color: customerColors.heading },
+  personMobile: { ...customerType.meta, fontWeight: '400', color: customerColors.muted },
+  sheetBackdrop: { flex: 1, backgroundColor: customerColors.overlay.scrim50, justifyContent: 'flex-end' },
+  sheet: {
+    maxHeight: '90%',
+    backgroundColor: customerColors.white,
+    borderTopLeftRadius: customerRadius.sheet,
+    borderTopRightRadius: customerRadius.sheet,
+    padding: customerSpacing.lg,
+    paddingTop: customerSpacing.xxl + customerSpacing.sm,
+  },
+  modalClose: {
     position: 'absolute',
-    top: 14,
-    right: 14,
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    top: customerSpacing.md,
+    right: customerSpacing.md,
+    width: customerSpacing[32] - customerSpacing.xs,
+    height: customerSpacing[32] - customerSpacing.xs,
+    borderRadius: customerRadius.full,
     backgroundColor: customerColors.neutral.neutral100,
     alignItems: 'center',
     justifyContent: 'center',
-    zIndex: 10,
+    zIndex: 1,
   },
-  modalRecipientBadge: {
+  dashed: {
+    borderBottomWidth: 1,
+    borderStyle: 'dashed',
+    borderBottomColor: customerColors.borderControl,
+    marginVertical: customerSpacing.base,
+  },
+  sheetHeading: { ...customerType.section, fontFamily: customerFonts.editorial, fontWeight: '400', color: customerColors.heading, marginBottom: customerSpacing.sm },
+  detailRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: customerSpacing.xs },
+  detailLabel: { ...customerType.support, color: customerColors.muted },
+  detailValue: { ...customerType.support, color: customerColors.body },
+  totalLabel: { ...customerType.support, fontWeight: '700', color: customerColors.heading },
+  otpTitleRow: { flexDirection: 'row', alignItems: 'center', gap: customerSpacing.sm },
+  otpTitle: { ...customerType.support, fontWeight: '700', color: customerColors.heading },
+  otpHelper: { ...customerType.meta, fontWeight: '400', color: customerColors.muted, marginTop: customerSpacing.xs, marginBottom: customerSpacing.md },
+  otpField: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: customerColors.legacy.greenWash,
-    borderRadius: 10,
-    padding: 10,
+    gap: customerSpacing.sm,
     borderWidth: 1,
-    borderColor: customerColors.palette.green.mintSoft,
-    marginTop: 12,
+    borderColor: customerColors.borderDecorative,
+    borderRadius: customerRadius.input,
+    paddingHorizontal: customerSpacing.md,
   },
-  modalSectionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-    marginTop: 16,
-    marginBottom: 10,
-  },
-  detailRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingVertical: 4,
-  },
-  detailLabel: {
-    fontSize: 13,
-    color: customerColors.muted,
-  },
-  detailValue: {
-    fontSize: 13,
-    color: customerColors.legacy.nearBlack,
-    fontWeight: '500',
-  },
-  totalRow: {
-    borderTopWidth: 1,
-    borderTopColor: customerColors.neutral.neutral100,
-    paddingTop: 8,
-    marginTop: 4,
-  },
-  totalLabel: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-  },
-  totalValue: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-  },
-  modalDivider: {
-    height: 1,
-    backgroundColor: customerColors.neutral.neutral300,
-    marginVertical: 14,
-  },
-  otpHeaderRow: {
-    flexDirection: 'row',
+  resendText: { ...customerType.meta, color: customerColors.primary, textAlign: 'right', marginTop: customerSpacing.sm },
+  resendTextDisabled: { color: customerColors.muted },
+  confirmButton: {
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 4,
-  },
-  otpHeading: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-  },
-  otpSubtext: {
-    fontSize: 11.5,
-    color: customerColors.muted,
-    lineHeight: 16,
-    marginBottom: 10,
-  },
-  otpInputWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderColor: customerColors.neutral.neutral300,
-    borderRadius: 8,
-    height: 44,
-    paddingHorizontal: 12,
-    gap: 8,
-  },
-  otpInput: {
-    flex: 1,
-    fontSize: 14,
-    color: customerColors.legacy.nearBlack,
-    paddingVertical: 0,
-  },
-  confirmTransferBtn: {
+    justifyContent: 'center',
+    height: customerSpacing[48],
+    borderRadius: customerRadius.action,
     backgroundColor: customerColors.primary,
-    height: 46,
-    borderRadius: 23,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginTop: 18,
+    marginTop: customerSpacing.lg,
   },
-  confirmTransferBtnText: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: customerColors.white,
-  },
-
-  // Success Modal
-  successModalCard: {
+  centerBackdrop: { flex: 1, backgroundColor: customerColors.overlay.scrim50, alignItems: 'center', justifyContent: 'center', padding: customerSpacing.lg },
+  successCard: {
     width: '100%',
-    maxWidth: 360,
     backgroundColor: customerColors.white,
-    borderRadius: 18,
-    padding: 22,
+    borderRadius: customerRadius.card,
+    padding: customerSpacing.xl,
     alignItems: 'center',
-    position: 'relative',
   },
-  planeCircle: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
+  successIconCircle: {
+    width: customerSpacing[64] + customerSpacing.base,
+    height: customerSpacing[64] + customerSpacing.base,
+    borderRadius: customerRadius.full,
+    backgroundColor: customerColors.selected,
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 6,
-    marginBottom: 8,
+    marginBottom: customerSpacing.md,
   },
-  successTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-    textAlign: 'center',
-    marginBottom: 8,
-  },
-  successSubtext: {
-    fontSize: 13,
-    color: customerColors.muted,
-    textAlign: 'center',
-    lineHeight: 19,
-  },
-  boldText: {
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-  },
-  successSummaryCard: {
-    backgroundColor: customerColors.neutral.neutral50,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: customerColors.neutral.neutral100,
-    padding: 12,
+  successTitle: { ...customerType.section, fontFamily: customerFonts.editorial, fontWeight: '400', color: customerColors.heading, textAlign: 'center' },
+  successBody: { ...customerType.support, color: customerColors.muted, textAlign: 'center', marginTop: customerSpacing.sm },
+  successName: { fontWeight: '700', color: customerColors.heading },
+  detailsCard: {
     width: '100%',
-    marginTop: 16,
-    gap: 8,
+    backgroundColor: customerColors.neutral.neutral50,
+    borderRadius: customerRadius.input,
+    padding: customerSpacing.md,
+    gap: customerSpacing.sm,
+    marginTop: customerSpacing.base,
   },
-  summaryItemRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  summaryItemLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  summaryItemLabel: {
-    fontSize: 12,
-    color: customerColors.muted,
-  },
-  summaryItemValue: {
-    fontSize: 12,
-    color: customerColors.legacy.nearBlack,
-  },
-  summaryItemValueBold: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: customerColors.legacy.nearBlack,
-  },
-  closeOutlineBtn: {
+  summaryRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  summaryLeft: { flexDirection: 'row', alignItems: 'center', gap: customerSpacing.sm },
+  summaryValueBold: { ...customerType.support, fontWeight: '700', color: customerColors.heading },
+  outlineButton: {
+    width: '100%',
+    height: customerSpacing[48] - customerSpacing.xs,
+    borderRadius: customerRadius.action,
     borderWidth: 1,
     borderColor: customerColors.primary,
-    height: 44,
-    borderRadius: 22,
-    width: '100%',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 18,
+    marginTop: customerSpacing.lg,
   },
-  closeOutlineBtnText: {
-    fontSize: 14,
-    fontWeight: '700',
-    color: customerColors.primary,
-  },
+  outlineButtonText: { ...customerType.control, color: customerColors.primary },
 });

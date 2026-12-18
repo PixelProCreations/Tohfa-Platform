@@ -58,6 +58,8 @@ function detailFrom(input: CreateInvoiceInput, id = '00000000-0000-4000-8000-000
     buyerName: null,
     buyerGstin: null,
     seller: { legalName: '', gstin: '', address: '', stateCode: '' },
+    // BR-314: repo reads never build the admin block.
+    adminContext: null,
   };
 }
 

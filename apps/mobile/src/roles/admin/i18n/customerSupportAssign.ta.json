@@ -1,0 +1,21 @@
+{
+  "customers.supportAssign.heading": "பணி ஒதுக்கீடு",
+  "customers.supportAssign.assignedTo": "ஒதுக்கப்பட்டவர்",
+  "customers.supportAssign.unassigned": "ஒதுக்கப்படவில்லை",
+  "customers.supportAssign.assign": "ஒதுக்கு",
+  "customers.supportAssign.reassign": "மீண்டும் ஒதுக்கு",
+  "customers.supportAssign.unassign": "ஒதுக்கீட்டை நீக்கு",
+  "customers.supportAssign.cancel": "ரத்து செய்",
+  "customers.supportAssign.pickTitle": "ஒரு நிர்வாகியைத் தேர்ந்தெடுக்கவும்",
+  "customers.supportAssign.current": "தற்போதையவர்",
+  "customers.supportAssign.loadingAdmins": "நிர்வாகிகள் ஏற்றப்படுகின்றனர்…",
+  "customers.supportAssign.noAdmins": "தகுதியான நிர்வாகிகள் இல்லை",
+  "customers.supportAssign.adminsFailed": "நிர்வாகிகள் பட்டியலை ஏற்ற முடியவில்லை",
+  "customers.supportAssign.saving": "சேமிக்கப்படுகிறது…",
+  "customers.supportAssign.saved": "ஒதுக்கீடு சேமிக்கப்பட்டது",
+  "customers.supportAssign.failed": "ஒதுக்கீடு சேமிக்கப்படவில்லை",
+  "customers.supportAssign.closed": "இந்த டிக்கெட் மூடப்பட்டுள்ளது; மீண்டும் ஒதுக்க முடியாது.",
+  "customers.supportAssign.filter.any": "அனைத்தும்",
+  "customers.supportAssign.filter.me": "எனக்கு ஒதுக்கப்பட்டவை",
+  "customers.supportAssign.filter.unassigned": "ஒதுக்கப்படாதவை"
+}

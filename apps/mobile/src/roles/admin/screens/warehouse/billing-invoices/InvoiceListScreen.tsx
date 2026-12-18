@@ -13,9 +13,10 @@
  * the invoices of orders placed at its own warehouse, and nothing here filters
  * by warehouse. Gates: read-only; View / Preview need invoice.view_own.
  *
- * Every designed element is drawn. One the API cannot back renders the dash:
- * the customer name and order number on a card and the time of day (the invoice
- * row carries neither, and the issue date is a calendar date). The filter
+ * Every designed element is drawn. The customer name and order number come
+ * from the row (BR-314: buyerName / orderNumber, the dash when null). One the
+ * API cannot back renders the dash: the time of day (the issue date is a
+ * calendar date). The filter
  * button opens the filters screen (status, customer, order, amount and sort
  * have no query parameter; the type filter is the chips). The Main
  * all-warehouses selector is drawn from GET /warehouses; the API cannot
@@ -135,7 +136,7 @@ export function InvoiceListScreen({
           <Text style={styles.invoiceId}>{inv.invoiceNumber}</Text>
           <ToneBadge label={inv.statusLabel} tone={inv.tone} />
         </View>
-        <Text style={styles.metaText}>{t('billing.list.customerOrder', { customer: dash, order: dash })}</Text>
+        <Text style={styles.metaText}>{t('billing.list.customerOrder', { customer: inv.buyerName ?? dash, order: inv.orderNumber ?? dash })}</Text>
         <View style={[styles.rowBetween, styles.cardMidRow]}>
           <Text style={styles.metaText}>{inv.typeLabel}</Text>
           <Text style={styles.amountText}>{inv.amountLabel}</Text>
@@ -178,7 +179,7 @@ export function InvoiceListScreen({
         <Text style={styles.invoiceId}>{inv.invoiceNumber}</Text>
         <ToneBadge label={inv.statusLabel} tone={inv.tone} />
       </View>
-      <Text style={styles.metaText}>{dash}</Text>
+      <Text style={styles.metaText}>{inv.buyerName ?? dash}</Text>
       <View style={[styles.rowBetween, styles.cardMidRow]}>
         <Text style={styles.metaText}>{t('billing.list.typeTime', { type: inv.typeLabel, time: dash })}</Text>
         <Text style={styles.amountText}>{inv.amountLabel}</Text>

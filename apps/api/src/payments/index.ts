@@ -6,6 +6,7 @@ import { razorpayPaymentGateway } from './razorpay.gateway.js';
 export * from './gateway.js';
 export * from './mock.gateway.js';
 export * from './razorpay.gateway.js';
+export * from './checkoutSignature.js';
 
 export function getPaymentGateway(): PaymentGateway {
   if (config.PAYMENT_PROVIDER === 'razorpay') {

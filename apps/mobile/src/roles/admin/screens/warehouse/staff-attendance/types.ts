@@ -8,11 +8,16 @@
  * server enforces every action again, CLAUDE.md 2.1).
  *
  * Permissions (docs/rbac.json, owner decision 2026-10-11):
- *   - admin.staff.list_view       roster list and detail   (SA/TOHFA all, MAIN own, SUB none)
+ *   - admin.staff.list_view       roster list and detail   (SA/TOHFA all, MAIN own, SUB own)
  *   - admin.staff.manage          create, edit, deactivate (SA/TOHFA all, MAIN own, SUB none)
- *   - admin.staff.attendance.view roll call, history, summary (SA/TOHFA all, MAIN own, SUB none)
- *   - admin.staff.attendance.mark mark one / bulk          (SA all, MAIN own, TOHFA none, SUB none)
- * A Sub Warehouse Admin holds none of them: it cannot list staff (BR-83).
+ *   - admin.staff.attendance.view roll call, history, summary (SA/TOHFA all, MAIN own, SUB own)
+ *   - admin.staff.attendance.mark mark one / bulk          (SA all, MAIN own, SUB own today only, TOHFA none)
+ *   - admin.staff.attendance.correct a day before today (SA all, MAIN own; TOHFA, SUB none; BR-84)
+ * A Sub Warehouse Admin holds list_view, attendance.view and attendance.mark at
+ * `own` (BR-84) but not manage, so the server answers it with the limited
+ * shapes (BR-84r: name, designation and attendance only). The view models below
+ * therefore leave every other field optional: undefined means "the response did
+ * not carry it", never a value to draw.
  *
  * The staff record has no type (driver / warehouse staff), email, vehicle or
  * delivery figures, so none of those exist here; `designation` is the free-text
@@ -31,23 +36,28 @@ export type {
 } from '../finance-expenses/types';
 export type { AttendanceStatusCode, StaffStatus };
 
-/** One roster member, ready to render. */
+/**
+ * One roster member, ready to render. BR-84r: id, name and designation are
+ * always present; every other field is undefined when the server answered with
+ * the limited shape (a caller without admin.staff.manage). Never fill them in.
+ */
 export interface StaffMember {
   id: string;
   /** STF-nnnn. */
-  staffCode: string;
+  staffCode?: string | undefined;
   name: string;
   designation: string;
-  phone: string | null;
+  /** null: the full record has no phone; undefined: not in the response. */
+  phone?: string | null | undefined;
   /** YYYY-MM-DD, for the edit form. */
-  joinedOn: string;
+  joinedOn?: string | undefined;
   /** "12 Aug 2026". */
-  joinedOnText: string;
-  status: StaffStatus;
-  warehouseId: string;
-  warehouseName: string;
-  createdAtText: string;
-  updatedAtText: string | null;
+  joinedOnText?: string | undefined;
+  status?: StaffStatus | undefined;
+  warehouseId?: string | undefined;
+  warehouseName?: string | undefined;
+  createdAtText?: string | undefined;
+  updatedAtText?: string | null | undefined;
 }
 
 /** Filter chips of the Attendance overview. 'NotMarked' is the roll call's null mark. */
@@ -56,11 +66,12 @@ export type AttendanceFilter = 'All' | 'Present' | 'Absent' | 'On Leave' | 'Not 
 /** One roll-call row: an active staff member and their mark for the day (null = not marked). */
 export interface RollCallRow {
   staffId: string;
-  staffCode: string;
+  /** BR-84r: undefined in a limited roll call (no admin.staff.manage). */
+  staffCode?: string | undefined;
   name: string;
   designation: string;
-  warehouseId: string;
-  warehouseName: string;
+  warehouseId?: string | undefined;
+  warehouseName?: string | undefined;
   status: AttendanceStatusCode | null;
   /** ISO instants, kept for a correction that must not drop them. */
   checkIn: string | null;
@@ -81,6 +92,7 @@ export interface AttendanceRecordRef {
 
 /** One attendance row of the history list. */
 export interface AttendanceHistoryEntry {
+  /** The server's row id, or `${staffId}:${date}` for a limited row (BR-84r); a React key. */
   id: string;
   staffId: string;
   /** YYYY-MM-DD. */
@@ -106,6 +118,7 @@ export interface StaffAttendanceSummaryRow {
 
 /** One change of a day's attendance (GET .../history). */
 export interface AttendanceChange {
+  /** The server's change id, or a key from its position, action and time for a limited change (BR-84r). */
   id: string;
   action: 'CREATED' | 'UPDATED';
   fromStatus: AttendanceStatusCode | null;

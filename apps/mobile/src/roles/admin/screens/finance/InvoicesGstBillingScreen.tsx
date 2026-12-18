@@ -17,7 +17,7 @@ import {
   getInvoiceDownloadUrl,
   getInvoiceSummary,
   listInvoices,
-  type InvoiceDto,
+  type InvoiceListItemDto,
   type InvoiceStatus,
 } from '../../api/invoices';
 import { t, type TranslationKey } from '../../i18n';
@@ -27,6 +27,7 @@ import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { useAdminDocumentPreview } from '../../utils/useAdminDocumentPreview';
 import { countText, moneyText } from '../dashboard/saOverviewFormat';
 import { LiveInvoiceDetail } from '../warehouse/billing-invoices';
+import { invoiceListBuyer, invoiceListOrderNumber } from '../warehouse/billing-invoices/mappers';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import { TransactionHistoryScreen } from './TransactionHistoryScreen';
 
@@ -103,8 +104,9 @@ export interface InvoicesGstBillingScreenProps {
 /**
  * Invoices & GST billing on GET /invoices (the caller's scope, newest first)
  * and GET /invoices/summary for the counter (R4: never one page's length).
- * The list row carries no buyer and no order number, so those slots are
- * dashed (R9: the order UUID is never shown in their place). Details opens
+ * Each row shows its buyer and order number from the list row (BR-314:
+ * buyerName / orderNumber), else the dash (R9: the order UUID is never shown
+ * in their place). Details opens
  * the live invoice detail by its real id; Preview (the designed Download slot)
  * asks for a fresh signed PDF URL on every tap and shows it in the in-app viewer.
  */
@@ -121,12 +123,12 @@ export function InvoicesGstBillingScreen({ onBack, can = () => false }: Invoices
   );
   const summaryQuery = useAdminQuery(['admin', 'invoices', 'summary'], (signal) => getInvoiceSummary({}, signal));
 
-  const rows = (listQuery.data?.items ?? []).map((dto: InvoiceDto) => ({
+  const rows = (listQuery.data?.items ?? []).map((dto: InvoiceListItemDto) => ({
     dto,
-    title: t('wiringFinance.invoices.title', { number: dto.invoiceNumber, order: ADMIN_NO_VALUE }),
+    title: t('wiringFinance.invoices.title', { number: dto.invoiceNumber, order: invoiceListOrderNumber(dto) ?? ADMIN_NO_VALUE }),
     status: STATUS_LABEL[dto.status],
     subtitle: t('wiringFinance.invoices.subtitle', {
-      buyer: ADMIN_NO_VALUE,
+      buyer: invoiceListBuyer(dto) ?? ADMIN_NO_VALUE,
       type: t(`wiringFinance.invoices.type.${dto.invoiceType}` as TranslationKey),
       amount: moneyText(dto.totalAmount),
       date: formatAdminDay(dto.issueDate) || ADMIN_NO_VALUE,

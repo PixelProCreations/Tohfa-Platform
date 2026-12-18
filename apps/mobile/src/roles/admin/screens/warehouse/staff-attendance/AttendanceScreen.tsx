@@ -1,6 +1,6 @@
 /**
  * Attendance overview: one day's roll call, live from GET
- * /admin/staff-attendance/roll-call (admin.staff.attendance.view; SUB none).
+ * /admin/staff-attendance/roll-call (admin.staff.attendance.view; SUB own: its warehouse, BR-84).
  *
  * The day starts at today's Asia/Kolkata date from the real clock and moves
  * with the arrows or the month picker; a day after today cannot be chosen (the
@@ -9,8 +9,9 @@
  *
  * KPI tiles are the roll call's own exact counts. Rows open Attendance Detail,
  * where a single day is marked or corrected. With admin.staff.attendance.mark
- * (SA, MAIN; TOHFA and SUB none) the screen also offers "Mark unmarked as
- * present", a bulk PUT /dates/{date} for the staff with no mark yet; it never
+ * (SA, MAIN, SUB; TOHFA none) the screen also offers "Mark unmarked as
+ * present" (a past day only with admin.staff.attendance.correct: a Sub marks
+ * today only, BR-84), a bulk PUT /dates/{date} for the staff with no mark yet; it never
  * overwrites an existing Absent or Leave. The marks are upserts, and the spec
  * declares no Idempotency-Key on them.
  */
@@ -41,7 +42,7 @@ import {
   attendanceStatusTone,
   bulkPresentChunks,
   calendarMonthOf,
-  canMarkAttendance,
+  canMarkAttendanceOn,
   canViewAttendance,
   clampToToday,
   dayOf,
@@ -157,7 +158,8 @@ export function AttendanceScreen({ scope, can, onBack, onTabChange, initialFilte
   const summary = rollCall.summary;
   const kpi = (value: number | undefined) => (value === undefined ? t('staff.kpi.unknown') : String(value));
   const chunks = bulkPresentChunks(rollCall.rows);
-  const showBulk = canMarkAttendance(can) && chunks.length > 0;
+  // BR-84: a past day needs admin.staff.attendance.correct too (a Sub marks today only).
+  const showBulk = canMarkAttendanceOn(date, today, can) && chunks.length > 0;
 
   const makeRecordRef = (row: RollCallRow): AttendanceRecordRef => ({
     staffId: row.staffId,
@@ -180,7 +182,8 @@ export function AttendanceScreen({ scope, can, onBack, onTabChange, initialFilte
     <ListRow
       key={row.staffId}
       title={row.name}
-      subtitle={isMain ? t('staff.attendance.rowMeta', { designation: row.designation, warehouse: row.warehouseName }) : row.designation}
+      // BR-84r: a limited roll call carries no warehouse; the designation stands alone then.
+      subtitle={isMain && row.warehouseName !== undefined ? t('staff.attendance.rowMeta', { designation: row.designation, warehouse: row.warehouseName }) : row.designation}
       leading={<StaffAvatar tone={row.status === 'PRESENT' ? undefined : attendanceStatusTone(dashboardStatusOf(row.status))} />}
       trailing={
         <View style={styles.trailingRow}>

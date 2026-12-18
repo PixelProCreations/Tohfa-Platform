@@ -165,7 +165,7 @@ describe('App.tsx: every admin and warehouse sign-out ends the session', () => {
     const hostsSeen = new Set(props.map(([host]) => host));
     for (const host of ADMIN_HOSTS) expect({ host, seen: hostsSeen.has(host) }).toEqual({ host, seen: true });
     for (const [host, value] of props) {
-      expect({ host, value, ends: /^\(\) => signOutTo\('(Login|Welcome)'\)$/.test(value) }).toEqual({
+      expect({ host, value, ends: /^\(\) => signOutTo\('RoleSelection'\)$/.test(value) }).toEqual({
         host,
         value,
         ends: true,
@@ -236,12 +236,12 @@ describe('App.tsx: no sign-out handler only navigates', () => {
   it('every onSignOut= / onLogout= prop in App.tsx is signOutTo(...)', () => {
     const values = [...APP_SOURCE.matchAll(/on(?:SignOut|Logout)=\{([^\n]*)\}\s*$/gm)].map((m) => m[1]);
     expect(values.length).toBeGreaterThan(0);
-    for (const v of values) expect(v).toMatch(/^\(\) => signOutTo\('(Login|Welcome)'\)$/);
+    for (const v of values) expect(v).toMatch(/^\(\) => signOutTo\('RoleSelection'\)$/);
   });
 
   it('the farmer SettingsScreen, CustomerMainApp and the admin shells all end the session', () => {
-    expect(APP_SOURCE).toMatch(/<SettingsScreen[\s\S]*?onSignOut=\{\(\) => signOutTo\('Welcome'\)\}/);
-    expect(APP_SOURCE).toMatch(/<CustomerMainApp[\s\S]*?onSignOut=\{\(\) => signOutTo\('Welcome'\)\}/);
+    expect(APP_SOURCE).toMatch(/<SettingsScreen[\s\S]*?onSignOut=\{\(\) => signOutTo\('RoleSelection'\)\}/);
+    expect(APP_SOURCE).toMatch(/<CustomerMainApp[\s\S]*?onSignOut=\{\(\) => signOutTo\('RoleSelection'\)\}/);
   });
 
   it('the farmers list cannot leave the session from its Profile tab (phase 3A: no App.tsx farmers route)', () => {

@@ -19,6 +19,7 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
   const people: Record<'a' | 'b' | 'c' | 'd', { userId: string; customerId: string; walletId: string; mobile: string; token: string }> = {} as never;
   let adminTok: string;
   let enabledBefore: unknown;
+  let otpRequiredBefore: unknown;
 
   const q = async <T>(sql: string, p: unknown[] = []) => (await pool.query(sql, p)).rows as T[];
   const auth = (k: keyof typeof people) => ({ Authorization: `Bearer ${people[k].token}` });
@@ -52,6 +53,10 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
   beforeAll(async () => {
     app = createApp();
     enabledBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet_transfer.enabled'`))[0]?.value;
+    // BR-316: these BR-150 cases exercise the money path with the OTP switch off (needs 0258);
+    // the OTP confirmation itself is unit-tested in wallet-transfers.br316.test.ts.
+    otpRequiredBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet.transfer_otp_required'`))[0]?.value;
+    await q(`UPDATE system_config SET value = 'false'::jsonb WHERE key = 'wallet.transfer_otp_required'`);
     // Lookup buckets are per IP too; start every run with a clean IP window for 127.0.0.1.
     const stale = await redis.keys('wallet-transfer-lookup:ip:*');
     if (stale.length > 0) await redis.del(...stale);
@@ -67,16 +72,17 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
 
   afterAll(async () => {
     await q(`UPDATE system_config SET value = $1::jsonb WHERE key = 'wallet_transfer.enabled'`, [JSON.stringify(enabledBefore ?? true)]);
+    await q(`UPDATE system_config SET value = $1::jsonb WHERE key = 'wallet.transfer_otp_required'`, [JSON.stringify(otpRequiredBefore ?? true)]);
   });
 
   it('BR-150a: migration 0150 turned the feature on', () => {
     expect(enabledBefore).toBe(true);
   });
 
-  it('BR-150g/f: lookup masks a real customer; disabled and unknown numbers get the identical 404', async () => {
+  it('BR-150g/f (amended by BR-316): lookup names a real customer, masks the mobile; disabled and unknown numbers get the identical 404', async () => {
     const ok = await request(app).post('/v1/wallets/me/transfers/lookup').set(auth('a')).send({ mobile: people.b.mobile });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(ok.body).toEqual({ displayName: 'B*** K***', mobileMasked: expect.stringMatching(/^\*+\d{4}$/) });
+    expect(ok.body).toEqual({ displayName: 'Bala Kumar', mobileMasked: expect.stringMatching(/^\*+\d{4}$/) });
     const pick = (b: Record<string, unknown>) => ({ code: b['code'], status: b['status'], title: b['title'], detail: b['detail'] });
     const disabled = await request(app).post('/v1/wallets/me/transfers/lookup').set(auth('a')).send({ mobile: people.d.mobile });
     const unknown = await request(app).post('/v1/wallets/me/transfers/lookup').set(auth('a')).send({ mobile: `+9198799${tail}` });
@@ -96,7 +102,8 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
     const body = { recipientMobile: people.b.mobile, amount: '25.50', note: '  rent <b>share</b> ' };
     const first = await send('a', key, body);
     expect(first.status, JSON.stringify(first.body)).toBe(201);
-    expect(first.body).toMatchObject({ direction: 'SENT', amount: '25.50', balanceAfter: '74.50', note: 'rent b share /b', status: 'COMPLETED' });
+    expect(first.body).toMatchObject({ direction: 'SENT', amount: '25.50', balanceAfter: '74.50', note: 'rent b share /b', status: 'COMPLETED', fee: '0.00', total: '25.50' });
+    expect(first.body.txnCode).toMatch(/^TXN-[0-9A-F]{10}$/);
     const replay = await send('a', key, body);
     expect(replay.status).toBe(201);
     expect(replay.body).toEqual(first.body);

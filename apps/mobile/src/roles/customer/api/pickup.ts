@@ -40,7 +40,9 @@ export const usePickupPoints = (coords?: Coords | null) =>
   useQuery({
     queryKey: pickupQueryKeys.points(coords),
     queryFn: ({ signal }) => fetchPickupPoints(coords, signal),
-    staleTime: 5 * 60_000,
+    // An empty list is never trusted for 5 minutes: it usually means the points were not public yet
+    // (BR-170), and the customer would otherwise be stuck on "No pickup point available".
+    staleTime: (query) => ((query.state.data?.length ?? 0) > 0 ? 5 * 60_000 : 0),
   });
 
 /** The pickup point to preselect: `preferredId` if listed, else `isNearest`, else the first. */

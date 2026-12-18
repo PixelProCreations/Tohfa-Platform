@@ -8,8 +8,7 @@
  * The warehouse dropdown is populated from GET /warehouses when
  * warehouse.all.view is in scope; without it the field is hidden.
  *
- * customerType mapping: design shows Individual/B2B but the API accepts
- * RETAIL / B2B / HORECA. "Individual" → RETAIL.
+ * customerType: a business customer is B2B or HORECA (no Individual option here).
  */
 import React, { useState } from 'react';
 import {
@@ -21,11 +20,12 @@ import {
   View,
 } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 
 import { adminErrorKey } from '../../api/errors';
 import { ApiError } from '../../../../shell/api/client';
 import { useAdminMutation } from '../../api/hooks';
+import { adminKeys } from '../../api/queryKeys';
 import {
   createCustomer,
   type CreateAdminCustomerBody,
@@ -70,11 +70,8 @@ function ChevronDownIcon({ size = 16, color = adminColors.muted }: { size?: numb
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
-type CustomerTypeOption = 'Individual' | 'B2B' | 'HORECA';
-
-function toApiCustomerType(opt: CustomerTypeOption): 'RETAIL' | 'B2B' | 'HORECA' {
-  return opt === 'Individual' ? 'RETAIL' : opt;
-}
+// An admin creates BUSINESS customers only (owner decision 2026-12-16): there is no 'Individual' option.
+type CustomerTypeOption = 'B2B' | 'HORECA';
 
 export interface AddCustomerScreenProps {
   can?: Can | undefined;
@@ -92,7 +89,7 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
   const [customerName, setCustomerName] = useState('');
   const [mobileNumber, setMobileNumber] = useState('');
   const [email, setEmail] = useState('');
-  const [customerType, setCustomerType] = useState<CustomerTypeOption>('Individual');
+  const [customerType, setCustomerType] = useState<CustomerTypeOption>('B2B');
 
   const [addressLine1, setAddressLine1] = useState('');
   const [addressLine2, setAddressLine2] = useState('');
@@ -119,10 +116,16 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
 
   const mutation = useAdminMutation<CreateAdminCustomerBody, CreateAdminCustomerResponseDto>({
     mutationFn: createCustomer,
+    invalidates: [
+      adminKeys.module('customersManagement'),
+      ['admin', 'customersDirectory'],
+      adminKeys.module('customers'),
+    ],
   });
 
   if (!can('customer.record.create')) {
     return (
+      <SafeAreaView style={styles.safeArea}>
       <View style={styles.root}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
         <View style={styles.headerBanner}>
@@ -137,14 +140,15 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
           <Text style={styles.permissionDeniedText}>{t('addCustomer.noPermission')}</Text>
         </View>
       </View>
+      </SafeAreaView>
     );
   }
 
   const cycleCustomerType = () => {
-    const types: CustomerTypeOption[] = ['Individual', 'B2B', 'HORECA'];
+    const types: CustomerTypeOption[] = ['B2B', 'HORECA'];
     setCustomerType((prev) => {
       const idx = types.indexOf(prev);
-      return types[(idx + 1) % types.length] ?? 'Individual';
+      return types[(idx + 1) % types.length] ?? 'B2B';
     });
     setTypeMenuOpen(false);
   };
@@ -164,8 +168,7 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
       return;
     }
 
-    const isB2B = customerType !== 'Individual';
-    if (isB2B && !businessName.trim()) {
+    if (!businessName.trim()) {
       void import('react-native').then(({ Alert }) => Alert.alert('', t('addCustomer.validation.businessName')));
       return;
     }
@@ -174,7 +177,7 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
       name: customerName.trim(),
       mobile: mobileE164,
       email: email.trim() !== '' ? email.trim() : null,
-      customerType: toApiCustomerType(customerType),
+      customerType,
       businessName: businessName.trim() !== '' ? businessName.trim() : null,
       businessType: businessType.trim() !== '' ? businessType.trim() : null,
       gstin: gstin.trim() !== '' ? gstin.trim() : null,
@@ -205,10 +208,10 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
     });
   };
 
-  const customerTypeLabel =
-    customerType === 'Individual' ? t('addCustomer.customerType.individual') : customerType === 'B2B' ? t('addCustomer.customerType.b2b') : t('addCustomer.customerType.horeca');
+  const customerTypeLabel = customerType === 'B2B' ? t('addCustomer.customerType.b2b') : t('addCustomer.customerType.horeca');
 
   return (
+    <SafeAreaView style={styles.safeArea}>
     <View style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
 
@@ -405,12 +408,18 @@ export function AddCustomerScreen({ can = DENY_ALL, onBack, onSuccess }: AddCust
         </TouchableOpacity>
       </View>
     </View>
+    </SafeAreaView>
   );
 }
 
 // ─── Styles — mirrors customerStyles from origin/Superadmin-main ──────────────
 
 const styles = StyleSheet.create({
+  // The header sits below the status bar / notch (a plain View put its back arrow underneath them).
+  safeArea: {
+    flex: 1,
+    backgroundColor: adminColors.brand,
+  },
   root: {
     flex: 1,
     backgroundColor: adminColors.canvas,

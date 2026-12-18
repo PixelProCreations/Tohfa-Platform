@@ -4047,5 +4047,15 @@
   "farmer.payment.payoutHistory.emptyFiltered": "{{status}} நிலையில் பணம் செலுத்துதல்கள் இல்லை.",
   "farmer.payment.payoutHistory.titlePaid": "பணம் அனுப்பப்பட்டது",
   "farmer.payment.payoutHistory.sourceWallet": "வாலட் தீர்வு",
-  "farmer.payment.payoutDetail.notFound": "காண்பிக்க பணம் செலுத்துதல் விவரங்கள் இல்லை."
+  "farmer.payment.payoutDetail.notFound": "காண்பிக்க பணம் செலுத்துதல் விவரங்கள் இல்லை.",
+  "farmer.auth.roleSelect.title": "TOHFA-வில் சேருங்கள்",
+  "farmer.auth.roleSelect.subtitle": "நீங்கள் எப்படி சேர விரும்புகிறீர்கள் என்பதைத் தேர்ந்தெடுக்கவும்",
+  "farmer.auth.roleSelect.customer.title": "வாடிக்கையாளராகச் சேருங்கள்",
+  "farmer.auth.roleSelect.customer.desc": "நீலகிரி விவசாயிகளிடமிருந்து நேரடியாக புதிய இயற்கை விளைபொருட்களை வாங்குங்கள்",
+  "farmer.auth.roleSelect.farmer.title": "விவசாயியாக விண்ணப்பிக்கவும்",
+  "farmer.auth.roleSelect.farmer.desc": "உங்கள் இயற்கை விளைபொருட்களை TOHFA சந்தை மூலம் விற்கவும்",
+  "farmer.auth.roleSelect.haveAccount": "ஏற்கனவே கணக்கு உள்ளதா?",
+  "farmer.auth.roleSelect.login": "உள்நுழைக",
+  "farmer.auth.roleSelect.languageA11y": "மொழியை மாற்று",
+  "farmer.auth.roleSelect.backA11y": "பின்செல்"
 }

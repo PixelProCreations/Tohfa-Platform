@@ -46,6 +46,16 @@ const hooks = vi.hoisted(() => ({
   useSendCounterOffer: vi.fn(),
 }));
 vi.mock('../api/listingsHooks', () => hooks);
+// The "Deliver to warehouse" picker reads the warehouse list through TanStack Query; these tests mount the
+// screen without a QueryClientProvider, so the list is stubbed (one warehouse, loaded).
+vi.mock('../screens/warehouse/shared/useWarehouseOptions', () => ({
+  useWarehouseOptions: () => ({
+    options: [{ warehouseId: 'wh-ooty', warehouseName: 'Ooty Warehouse', warehouseCode: 'WH-OOTY', type: 'MAIN', city: 'Ooty', isActive: true }],
+    isLoading: false,
+    error: null,
+    refresh: () => undefined,
+  }),
+}));
 
 import { ApiError } from '../../../shell/api/client';
 import type { ListingQueueRow } from '../api/listings';

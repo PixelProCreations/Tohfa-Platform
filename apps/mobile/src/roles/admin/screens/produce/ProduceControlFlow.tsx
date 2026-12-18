@@ -52,6 +52,8 @@ export interface ProduceControlFlowProps {
 export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: ProduceControlFlowProps): React.JSX.Element {
   const [activeSubScreen, setActiveSubScreen] = useState<ProduceControlSubScreen>(initialScreen);
   const [selectedCropItem, setSelectedCropItem] = useState<CropTypeItem | undefined>(undefined);
+  // View opens the crop type read-only; Edit and Add open the form.
+  const [cropReadOnly, setCropReadOnly] = useState(false);
   const [farmRecordTab, setFarmRecordTab] = useState<AddRecordTab>('Diary');
   // Set only while a Diary category is being edited (card Edit); undefined means the form is in add mode.
   const [selectedDiaryCategory, setSelectedDiaryCategory] = useState<DiaryCategoryWithSubsDto | undefined>(undefined);
@@ -114,8 +116,9 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
         initialSegment={cropDataSegment}
         onSegmentChange={setCropDataSegment}
         onBack={initialScreen === 'cropData' ? onBack : backToCalendar}
-        onNavigateToAddCropType={(crop) => {
+        onNavigateToAddCropType={(crop, mode) => {
           setSelectedCropItem(crop);
+          setCropReadOnly(mode === 'view');
           setActiveSubScreen('addCropType');
         }}
         onNavigateToCreateEvent={(event) => {
@@ -137,7 +140,7 @@ export function ProduceControlFlow({ can, initialScreen = 'calendar', onBack }: 
   }
 
   if (activeSubScreen === 'addCropType') {
-    return <AddCropTypeScreen can={can} crop={selectedCropItem} onBack={backToCropData} onSuccess={backToCropData} />;
+    return <AddCropTypeScreen can={can} crop={selectedCropItem} readOnly={cropReadOnly} onBack={backToCropData} onSuccess={backToCropData} />;
   }
 
   // The full Farm Records form. Plant, Crops, Livestock and Assets are design only (Save disabled until their

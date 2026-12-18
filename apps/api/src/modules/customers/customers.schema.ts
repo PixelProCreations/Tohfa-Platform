@@ -8,6 +8,7 @@
  */
 import { z } from 'zod';
 import { walletTxnStatuses } from '../wallet/wallet.schema.js';
+import { gstMissingItems, gstRecordStatuses } from './gstRecord.js';
 
 const moneySchema = z.string().regex(/^-?[0-9]{1,10}(\.[0-9]{1,2})?$/);
 const quantitySchema = z.string().regex(/^-?[0-9]{1,9}(\.[0-9]{1,3})?$/);
@@ -44,6 +45,10 @@ export type CustomerSort = (typeof customerSorts)[number];
 
 const produceGrades = ['GRADE_1', 'GRADE_2', 'GRADE_3', 'REJECT'] as const;
 
+/** BR-312: `BUSINESS` = B2B and HORECA, `INDIVIDUAL` = RETAIL. */
+export const customerSegments = ['INDIVIDUAL', 'BUSINESS'] as const;
+export type CustomerSegment = (typeof customerSegments)[number];
+
 /** A real calendar date, `YYYY-MM-DD` (2026-02-30 is refused, not rolled over). */
 const calendarDate = z
   .string()
@@ -64,6 +69,10 @@ export const listCustomersQuery = z
     from: calendarDate.optional(),
     to: calendarDate.optional(),
     sort: z.enum(customerSorts).default('name'),
+    /** BR-312: only individual (RETAIL) or only business (B2B + HORECA) customers. */
+    segment: z.enum(customerSegments).optional(),
+    /** BR-312: only business customers whose GST & business record is RECORDED / INCOMPLETE. */
+    gstRecord: z.enum(gstRecordStatuses).optional(),
     cursor: cursorField,
     limit: limitField,
   })
@@ -74,6 +83,16 @@ export const listCustomersQuery = z
   });
 /** `sort` is optional for in-process callers (jobs, tests); the service defaults it to `name`. */
 export type ListCustomersQuery = Omit<z.output<typeof listCustomersQuery>, 'sort'> & { sort?: CustomerSort | undefined };
+
+export const customerDashboardPeriods = ['thisWeek', 'lastWeek', 'thisMonth', 'last30Days', 'allTime'] as const;
+export type CustomerDashboardPeriod = (typeof customerDashboardPeriods)[number];
+
+export const customerDashboardQuery = z
+  .object({
+    period: z.enum(customerDashboardPeriods).default('thisWeek'),
+  })
+  .strict();
+export type CustomerDashboardQuery = z.infer<typeof customerDashboardQuery>;
 
 export const pageQuery = z.object({ cursor: cursorField, limit: limitField }).strict();
 export type PageQuery = z.infer<typeof pageQuery>;
@@ -130,6 +149,7 @@ export const createCustomerBody = z
       .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/, 'Must be a valid 15-character GSTIN')
       .optional()
       .nullable(),
+    gstVerified: z.boolean().optional(),
     preferredWarehouseId: z.string().uuid().optional().nullable(),
     address: customerAddressInputSchema.optional().nullable(),
     businessAddress: customerAddressInputSchema.optional().nullable(),
@@ -140,6 +160,9 @@ export const createCustomerBody = z
     { message: 'Business name is required for B2B and HORECA customers', path: ['businessName'] },
   );
 export type CreateCustomerBody = z.infer<typeof createCustomerBody>;
+
+/** BR-312 / BR-180: the customer_addresses.contact_phone pattern, reused for the business phone. */
+export const BUSINESS_PHONE_PATTERN = /^\+?[0-9]{10,15}$/;
 
 export const updateCustomerBody = z
   .object({
@@ -154,8 +177,21 @@ export const updateCustomerBody = z
       .regex(/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/, 'Must be a valid 15-character GSTIN')
       .optional()
       .nullable(),
+    gstVerified: z.boolean().optional(),
     preferredWarehouseId: z.string().uuid().optional().nullable(),
     address: customerAddressInputSchema.optional().nullable(),
+    // BR-312: business contact, GST registration and billing address. null clears.
+    contactPerson: z.string().trim().min(1).max(100).optional().nullable(),
+    businessPhone: z
+      .string()
+      .trim()
+      .regex(BUSINESS_PHONE_PATTERN, 'Must be 10 to 15 digits, optionally starting with +')
+      .optional()
+      .nullable(),
+    businessEmail: z.string().trim().max(254).email('Invalid email address').optional().nullable(),
+    registeredBusinessName: z.string().trim().min(1).max(200).optional().nullable(),
+    gstRegisteredAddress: z.string().trim().min(1).max(500).optional().nullable(),
+    businessAddress: customerAddressInputSchema.optional().nullable(),
   })
   .strict();
 export type UpdateCustomerBody = z.infer<typeof updateCustomerBody>;
@@ -168,42 +204,6 @@ export type PageMeta = z.infer<typeof pageMetaSchema>;
 
 const customerType = z.enum(['RETAIL', 'B2B', 'HORECA']);
 const customerStatus = z.enum(['ACTIVE', 'INACTIVE']);
-
-export const adminCustomerListItemSchema = z
-  .object({
-    id: z.string().uuid(),
-    customerCode: z.string(),
-    name: z.string(),
-    mobileMasked: maskedMobileSchema,
-    mobile: z.string().optional(),
-    email: z.string().nullable().optional(),
-    customerType,
-    businessName: z.string().nullable(),
-    status: customerStatus,
-    isNew: z.boolean(),
-    preferredWarehouseId: z.string().uuid().nullable(),
-    totalOrders: z.number().int().min(0),
-    lastActivityAt: isoDateTime.nullable(),
-    piiMasked: z.boolean(),
-    createdAt: isoDateTime,
-    /** BR-115: the number of rows `/issues` lists for this actor (return requests). */
-    issueCount: z.number().int().min(0),
-    /** BR-115: the number of rows `/support-tickets` lists (the customer's support tickets). */
-    ticketCount: z.number().int().min(0),
-  })
-  .strict();
-export type AdminCustomerListItem = z.infer<typeof adminCustomerListItemSchema>;
-
-export const adminCustomerListResponseSchema = z
-  .object({
-    items: z.array(adminCustomerListItemSchema),
-    page: pageMetaSchema,
-    summary: z
-      .object({ total: z.number().int().min(0), active: z.number().int().min(0), new: z.number().int().min(0) })
-      .strict(),
-  })
-  .strict();
-export type AdminCustomerListResponse = z.infer<typeof adminCustomerListResponseSchema>;
 
 export const adminCustomerAddressSchema = z
   .object({
@@ -218,6 +218,94 @@ export const adminCustomerAddressSchema = z
   })
   .strict();
 export type AdminCustomerAddress = z.infer<typeof adminCustomerAddressSchema>;
+
+/**
+ * BR-312: the GST & business keys shared by the list item and the detail. `businessPhone`,
+ * `businessEmail` and `businessAddress` are personal data: ABSENT for a masked actor (BR-92).
+ */
+const gstBusinessFields = {
+  contactPerson: z.string().nullable(),
+  businessPhone: z.string().nullable().optional(),
+  businessEmail: z.string().nullable().optional(),
+  registeredBusinessName: z.string().nullable(),
+  gstRegisteredAddress: z.string().nullable(),
+  businessAddress: adminCustomerAddressSchema.nullable().optional(),
+  gstRecordStatus: z.enum(gstRecordStatuses).nullable(),
+  missingRequired: z.array(z.enum(gstMissingItems)),
+  updatedAt: isoDateTime,
+};
+
+export const adminCustomerListItemSchema = z
+  .object({
+    id: z.string().uuid(),
+    customerCode: z.string(),
+    name: z.string(),
+    mobileMasked: maskedMobileSchema,
+    mobile: z.string().optional(),
+    email: z.string().nullable().optional(),
+    customerType,
+    businessName: z.string().nullable(),
+    businessType: z.string().nullable(),
+    gstin: z.string().nullable(),
+    gstVerified: z.boolean(),
+    status: customerStatus,
+    isNew: z.boolean(),
+    preferredWarehouseId: z.string().uuid().nullable(),
+    totalOrders: z.number().int().min(0),
+    lastActivityAt: isoDateTime.nullable(),
+    piiMasked: z.boolean(),
+    createdAt: isoDateTime,
+    /** BR-115: the number of rows `/issues` lists for this actor (return requests). */
+    issueCount: z.number().int().min(0),
+    /** BR-115: the number of rows `/support-tickets` lists (the customer's support tickets). */
+    ticketCount: z.number().int().min(0),
+    ...gstBusinessFields,
+  })
+  .strict();
+export type AdminCustomerListItem = z.infer<typeof adminCustomerListItemSchema>;
+
+export const adminCustomerListResponseSchema = z
+  .object({
+    items: z.array(adminCustomerListItemSchema),
+    page: pageMetaSchema,
+    summary: z
+      .object({
+        total: z.number().int().min(0),
+        active: z.number().int().min(0),
+        new: z.number().int().min(0),
+        individual: z.number().int().min(0),
+        business: z.number().int().min(0),
+        /** BR-312: business customers whose GST & business record is INCOMPLETE (whole visible set). */
+        businessIncomplete: z.number().int().min(0),
+      })
+      .strict(),
+  })
+  .strict();
+export type AdminCustomerListResponse = z.infer<typeof adminCustomerListResponseSchema>;
+
+export const customerRegistrationTrendBucketSchema = z
+  .object({
+    label: z.string(),
+    startDate: calendarDate,
+    endDate: calendarDate,
+    count: z.number().int().min(0),
+  })
+  .strict();
+export type CustomerRegistrationTrendBucket = z.infer<typeof customerRegistrationTrendBucketSchema>;
+
+export const adminCustomerDashboardResponseSchema = z
+  .object({
+    period: z.enum(customerDashboardPeriods),
+    total: z.number().int().min(0),
+    individual: z.number().int().min(0),
+    business: z.number().int().min(0),
+    detailsPending: z.number().int().min(0),
+    newRegistrations: z.number().int().min(0),
+    recentOrders: z.number().int().min(0),
+    registrationsTrend: z.array(customerRegistrationTrendBucketSchema),
+  })
+  .strict();
+export type AdminCustomerDashboardResponse = z.infer<typeof adminCustomerDashboardResponseSchema>;
 
 export const adminCustomerDetailSchema = z
   .object({
@@ -243,6 +331,9 @@ export const adminCustomerDetailSchema = z
     lastActivityAt: isoDateTime.nullable(),
     piiMasked: z.boolean(),
     createdAt: isoDateTime,
+    ...gstBusinessFields,
+    /** BR-312: the customer's ISSUED / CREDIT_NOTED invoices, credit notes excluded. */
+    invoicesIssued: z.number().int().min(0),
   })
   .strict();
 export type AdminCustomerDetail = z.infer<typeof adminCustomerDetailSchema>;
@@ -396,6 +487,13 @@ export type AdminTicketStatus = (typeof ticketStatuses)[number];
 /** `support_tickets.category` CHECK list (0008), returned as `categoryCode`. */
 export const ticketCategories = ['QUALITY', 'QUANTITY', 'MISSING', 'WRONG_ITEM', 'DAMAGED', 'LATE', 'PAYMENT', 'OTHER'] as const;
 
+/**
+ * BR-318: the admin a ticket is assigned to (`support_tickets.assigned_to`). The id and the
+ * display name (`users.full_name`) only: no contact detail, no role, no farmer data.
+ */
+export const supportTicketAssigneeSchema = z.object({ id: z.string().uuid(), name: z.string() }).strict();
+export type SupportTicketAssignee = z.infer<typeof supportTicketAssigneeSchema>;
+
 /** No `closedAt`: support_tickets records no close time, so the key is not part of the shape. */
 export const adminCustomerSupportTicketSchema = z
   .object({
@@ -405,6 +503,8 @@ export const adminCustomerSupportTicketSchema = z
     subject: z.string(),
     status: z.enum(ticketStatuses),
     priority: z.enum(['LOW', 'NORMAL', 'HIGH', 'URGENT']),
+    /** BR-318: null while unassigned. Visible to every reader of the ticket. */
+    assignedTo: supportTicketAssigneeSchema.nullable(),
     messageCount: z.number().int().min(0),
     resolvedAt: isoDateTime.nullable(),
     createdAt: isoDateTime,
@@ -412,6 +512,15 @@ export const adminCustomerSupportTicketSchema = z
   })
   .strict();
 export type AdminCustomerSupportTicket = z.infer<typeof adminCustomerSupportTicketSchema>;
+
+/**
+ * BR-317: one row of the central support inbox: the per-customer ticket shape plus the customer it
+ * belongs to (id, name, code: what BR-92 lets a masked actor see). No contact field at all.
+ */
+export const adminCustomerSupportInboxItemSchema = adminCustomerSupportTicketSchema
+  .extend({ customerId: z.string().uuid(), customerName: z.string(), customerCode: z.string() })
+  .strict();
+export type AdminCustomerSupportInboxItem = z.infer<typeof adminCustomerSupportInboxItemSchema>;
 
 export const adminCustomerSupportMessageSchema = z
   .object({
@@ -437,3 +546,33 @@ export interface Paged<T> {
   items: T[];
   page: PageMeta;
 }
+
+export const adminCustomerSupportInboxResponseSchema = z
+  .object({ items: z.array(adminCustomerSupportInboxItemSchema), page: pageMetaSchema })
+  .strict();
+
+/**
+ * BR-317: query of the central support inbox (`GET /admin/customers/support-tickets`). `status` is
+ * the API vocabulary (`ticketStatuses`); the service maps IN_PROGRESS to the stored INVESTIGATING.
+ * Strict, so a `warehouseId` cannot be sent (BR-30: the server derives the scope).
+ */
+export const supportInboxQuery = z
+  .object({
+    cursor: cursorField,
+    limit: limitField,
+    status: z.enum(ticketStatuses).optional(),
+    /**
+     * BR-318: `me` (the caller, resolved by the service from the actor), `unassigned`, or one
+     * admin's user id. Narrows within the BR-91 visibility; it never widens it.
+     */
+    assignee: z.union([z.literal('me'), z.literal('unassigned'), z.string().uuid()]).optional(),
+  })
+  .strict();
+export type SupportInboxQuery = z.infer<typeof supportInboxQuery>;
+
+/**
+ * BR-318: body of `PATCH /admin/customers/{customerId}/support-tickets/{ticketId}/assign`. The key
+ * is REQUIRED (null un-assigns) so an empty body is a 422, never an accidental un-assignment.
+ */
+export const assignTicketBody = z.object({ assignedToUserId: z.string().uuid().nullable() }).strict();
+export type AssignTicketBody = z.infer<typeof assignTicketBody>;

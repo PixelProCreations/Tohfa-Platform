@@ -121,6 +121,13 @@ function isSellableGrade(g: string): g is SellablePricingGrade {
 
 type GradeText = Partial<Record<SellablePricingGrade, string>>;
 
+/** The calendar day after an ISO date (YYYY-MM-DD); UTC arithmetic, so no timezone shifts it. */
+function nextDayIso(iso: string): string {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + 1);
+  return d.toISOString().slice(0, 10);
+}
+
 export function EditRetailPriceScreen({
   onBack,
   can,
@@ -241,6 +248,9 @@ export function EditRetailPriceScreen({
     ceilingByGrade.get(g) ?? presetFor(g)?.ceilingPrice ?? null;
 
   const effectiveFrom = todayInIndia();
+  // BR-282d: a second retail price on the date the current one started is a 409, but one from the next day
+  // is accepted (and ends the current one). So a grade whose price already started today is sent for tomorrow.
+  const tomorrow = nextDayIso(effectiveFrom);
   const dash = t('pricingUpdate.noValue');
 
   const productLabel = lockedToPreset
@@ -272,6 +282,7 @@ export function EditRetailPriceScreen({
         : aboveCeiling
           ? 'pricingUpdate.fair.retailAboveCeiling'
           : null;
+    const startsTomorrow = current !== null && current.effectiveFrom === effectiveFrom;
     // Markup and GST flag carry over from the grade's current retail price, as the one-grade form did.
     const body =
       typed && errorKey === null
@@ -279,12 +290,12 @@ export function EditRetailPriceScreen({
             cropId: activeCropId,
             grade: g,
             priceInput: raw,
-            effectiveFrom,
+            effectiveFrom: startsTomorrow ? tomorrow : effectiveFrom,
             ...(current?.markupPct == null ? {} : { markupPct: current.markupPct }),
             ...(current?.gstInclusive == null ? {} : { gstInclusive: current.gstInclusive }),
           })
         : null;
-    return { grade: g, raw, typed, ceiling, current, aboveCeiling, errorKey, body };
+    return { grade: g, raw, typed, ceiling, current, aboveCeiling, errorKey, body, startsTomorrow };
   });
 
   // Grade order (rows follow SELLABLE_PRICING_GRADES), so a refusal stops the sends at a predictable row.
@@ -501,6 +512,11 @@ export function EditRetailPriceScreen({
                     {r.current !== null && savedMoney === undefined ? (
                       <Text style={styles.rowNoteLine}>
                         {t('pricingUpdate.retail.rowSince', { date: r.current.effectiveFrom })}
+                      </Text>
+                    ) : null}
+                    {r.typed && r.startsTomorrow && savedMoney === undefined ? (
+                      <Text style={styles.rowNoteLine} testID={`editRetail.startsTomorrow.${g}`}>
+                        {t('pricingUpdate.retail.rowStartsTomorrow', { date: tomorrow })}
                       </Text>
                     ) : null}
                   </View>

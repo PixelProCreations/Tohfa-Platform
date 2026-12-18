@@ -4,6 +4,7 @@ import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
 import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
 import {
+  closeShortBody,
   listPurchaseOrdersQuery,
   purchaseOrderIdParams,
 } from './purchase-orders.schema.js';
@@ -39,6 +40,23 @@ purchaseOrdersRouter.get(
     const { id } = getValidated(req, 'params', purchaseOrderIdParams);
 
     const result = await purchaseOrdersService.getById(actor, scope, id);
+    res.json(result);
+  }),
+);
+
+// POST /v1/admin/purchase-orders/:id/close-short — BR-310: close a partially received order short
+purchaseOrdersRouter.post(
+  '/:id/close-short',
+  requireAuth,
+  requirePermission('purchase.order.close_short'),
+  validate({ params: purchaseOrderIdParams, body: closeShortBody }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const scope = requireScope(req.scope);
+    const { id } = getValidated(req, 'params', purchaseOrderIdParams);
+    const body = getValidated(req, 'body', closeShortBody);
+
+    const result = await purchaseOrdersService.closeShort(actor, scope, id, body);
     res.json(result);
   }),
 );

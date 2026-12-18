@@ -10,8 +10,9 @@
  *
  * Floor staff roster:
  *
- * Gate: `admin.staff.list_view` (SA/TOHFA all, MAIN own, SUB none: a Sub
- * Warehouse Admin cannot list staff, BR-83). Without it the screen renders a
+ * Gate: `admin.staff.list_view` (SA/TOHFA all, MAIN own, SUB own: its one
+ * warehouse, BR-84 owner instruction 2026-12-11). A Sub gets no admin-account
+ * rows, no Add Staff and no Roles / Assign Access shortcuts (staffHubShowsRoles). Without it the screen renders a
  * not-available note and sends no request. The Main scope (warehouseId
  * undefined) gets the warehouse selector, fed by GET /warehouses; a confined
  * scope gets its locked pill.
@@ -50,11 +51,13 @@ import {
   canViewAttendance,
   istToday,
   STAFF_CODES,
+  staffHubShowsRoles,
+  staffRowA11yLabel,
+  staffRowMeta,
   staffStatusLabel,
   staffStatusTone,
   staffWarehouseFilter,
 } from './mappers';
-import { canViewRoles } from './accessMappers';
 import { absentTotal } from './staffAbsentTotal';
 import { ChevronRightIcon, HistoryIcon, PersonIcon, StaffAvatar, StaffGroupIcon } from './StaffParts';
 import type { StaffStatusFilter } from './StaffFiltersScreen';
@@ -67,6 +70,8 @@ import {
   sourceCount,
   sourceNotices,
   staffAccountSources,
+  staffCountsKey,
+  isFloorStaffOnly,
   type AdminAccountRow,
   type StaffAccountRow,
 } from './staffAccountsMerge';
@@ -161,7 +166,7 @@ export function StaffScreen({
     [list.items, admins.items, search, statusFilter, pickedWarehouseId],
   );
   const staffState = { enabled: sources.staff, isLoading: list.isLoading, failed: sources.staff && list.error != null };
-  const adminState = { enabled: sources.admins, isLoading: admins.isLoading, failed: sources.admins && admins.error != null };
+  const adminState = { enabled: sources.admins, quiet: isFloorStaffOnly(sources), isLoading: admins.isLoading, failed: sources.admins && admins.error != null };
   const notices = sourceNotices({ staff: staffState, admins: adminState });
   const retrySource = (source: 'staff' | 'admins') => (source === 'staff' ? list.refresh() : admins.refresh());
 
@@ -214,7 +219,7 @@ export function StaffScreen({
     adminsHasMore: admins.hasMore,
     warehousePicked: pickedWarehouseId !== undefined,
   });
-  const countsLine = t('staffAccounts.counts', { staff: kpi(floorStaffCount), admins: kpi(adminCount) });
+  const countsLine = t(staffCountsKey(sources), { staff: kpi(floorStaffCount), admins: kpi(adminCount) });
 
   const renderAdminCard = (row: AdminAccountRow) => (
     <TouchableOpacity
@@ -262,20 +267,17 @@ export function StaffScreen({
         onPress={onSelectStaff ? () => onSelectStaff(staff) : undefined}
         activeOpacity={0.85}
         accessibilityRole="button"
-        accessibilityLabel={t('staff.list.rowA11y', { name: staff.name, code: staff.staffCode })}
+        accessibilityLabel={staffRowA11yLabel(staff)}
       >
         <View style={styles.cardHeader}>
           <StaffAvatar />
           <View style={styles.cardInfo}>
             <Text style={styles.name}>{staff.name}</Text>
-            <Text style={styles.meta}>
-              {isMain
-                ? t('staff.list.metaWithWarehouse', { code: staff.staffCode, designation: staff.designation, warehouse: staff.warehouseName })
-                : t('staff.list.meta', { code: staff.staffCode, designation: staff.designation })}
-            </Text>
+            {/* BR-84r: a limited member (no admin.staff.manage) reads its designation alone. */}
+            <Text style={styles.meta}>{staffRowMeta(staff, isMain)}</Text>
             <View style={styles.badgeRow}>
               <StatusBadge label={t('staffAccounts.type.floorStaff')} tone="info" />
-              <StatusBadge label={staffStatusLabel(staff.status)} tone={staffStatusTone(staff.status)} />
+              {staff.status !== undefined ? <StatusBadge label={staffStatusLabel(staff.status)} tone={staffStatusTone(staff.status)} /> : null}
               {attendanceAllowed && mark !== undefined ? (
                 <StatusBadge label={attendanceStatusLabel(mark)} tone={attendanceStatusTone(mark)} />
               ) : null}
@@ -429,7 +431,7 @@ export function StaffScreen({
         </View>
       ) : null}
 
-      {canViewRoles(can) && (onNavigateToRoles || onNavigateToAssignAccess) ? (
+      {staffHubShowsRoles(can) && (onNavigateToRoles || onNavigateToAssignAccess) ? (
         <View style={styles.actionRow}>
           {onNavigateToRoles ? (
             <TouchableOpacity style={styles.actionCard} onPress={onNavigateToRoles} activeOpacity={0.8} accessibilityRole="button">

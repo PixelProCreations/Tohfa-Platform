@@ -19,6 +19,11 @@ export interface WalletRow {
   version: number;
   created_at: Date;
   updated_at: Date | null;
+  /**
+   * BR-316: public wallet ID (migration 0258). Optional because the wallet is read with SELECT *:
+   * on a database without 0258 the key is absent and GET /wallets/me reports null.
+   */
+  wallet_code?: string | null;
 }
 
 export interface WalletTransactionRow {
@@ -90,6 +95,29 @@ export function ledgerOrderNumber(row: {
   if (row.order_number) return row.order_number;
   if (row.type === 'ORDER_DEBIT' && row.cart_order_numbers?.length === 1) return row.cart_order_numbers[0] ?? null;
   return null;
+}
+
+/**
+ * BR-315: the other party of a wallet transfer, as the wallet owner sees it. The query returns both
+ * parties' names and wallet ids for a WALLET_TRANSFER row; the side is chosen here by comparing the
+ * row's wallet with the transfer's wallets (not by reading the txn type), so a row that is neither
+ * side, or a blank name, gives null rather than a guessed party. Only the trimmed name leaves this
+ * function: never an id, email or mobile.
+ */
+export function transferCounterparty(row: {
+  wallet_id: string;
+  ref_type: string | null;
+  xfer_sender_wallet_id: string | null;
+  xfer_recipient_wallet_id: string | null;
+  xfer_sender_name: string | null;
+  xfer_recipient_name: string | null;
+}): { displayName: string } | null {
+  if (row.ref_type !== 'WALLET_TRANSFER') return null;
+  let name: string | null = null;
+  if (row.xfer_recipient_wallet_id !== null && row.wallet_id === row.xfer_recipient_wallet_id) name = row.xfer_sender_name;
+  else if (row.xfer_sender_wallet_id !== null && row.wallet_id === row.xfer_sender_wallet_id) name = row.xfer_recipient_name;
+  const trimmed = name?.trim() ?? '';
+  return trimmed === '' ? null : { displayName: trimmed };
 }
 
 export interface InsertTransactionData {
@@ -295,13 +323,23 @@ export const walletRepo: WalletRepo = {
     // ORDER_DEBIT stores the CART id in ref_id instead, and the ledger is append-only, so the order
     // is found at read time through orders.cart_id (`cart_orders`), limited to the wallet owner's
     // own orders. Only the order number is read: nothing about farms reaches this row (BR-16).
+    // BR-315: a WALLET_TRANSFER row joins its transfer (ref_id) and both parties' users rows, in this
+    // same statement, reading only the two names and the two wallet ids (never mobile or email).
+    // `transferCounterparty` then picks the side that is not the owner's wallet.
     const querySql = `
       SELECT t.*, tu.fiscal_cash_tag, tu.warehouse_id, o.order_number AS order_number,
              cart_orders.numbers AS cart_order_numbers,
+             xf.sender_wallet_id AS xfer_sender_wallet_id, xf.recipient_wallet_id AS xfer_recipient_wallet_id,
+             xsu.full_name AS xfer_sender_name, xru.full_name AS xfer_recipient_name,
              to_char(t.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS cursor_ts
         FROM wallet_transactions t
         JOIN wallets w ON w.id = t.wallet_id
         LEFT JOIN topups tu ON tu.wallet_txn_id = t.id
+        LEFT JOIN wallet_transfers xf ON t.ref_type = 'WALLET_TRANSFER' AND xf.id = t.ref_id
+        LEFT JOIN customers xsc ON xsc.id = xf.sender_customer_id
+        LEFT JOIN users xsu ON xsu.id = xsc.user_id
+        LEFT JOIN customers xrc ON xrc.id = xf.recipient_customer_id
+        LEFT JOIN users xru ON xru.id = xrc.user_id
         LEFT JOIN orders o ON upper(t.ref_type) = 'ORDER' AND o.id = t.ref_id
         LEFT JOIN LATERAL (
           SELECT array_agg(oc.order_number ORDER BY oc.order_number) AS numbers
@@ -318,7 +356,15 @@ export const walletRepo: WalletRepo = {
     `;
 
     const result = await db.query<
-      WalletTransactionRow & { cursor_ts: string; order_number: string | null; cart_order_numbers: string[] | null }
+      WalletTransactionRow & {
+        cursor_ts: string;
+        order_number: string | null;
+        cart_order_numbers: string[] | null;
+        xfer_sender_wallet_id: string | null;
+        xfer_recipient_wallet_id: string | null;
+        xfer_sender_name: string | null;
+        xfer_recipient_name: string | null;
+      }
     >(querySql, params);
     const rows = result.rows;
     const hasMore = rows.length > limit;
@@ -332,6 +378,7 @@ export const walletRepo: WalletRepo = {
         ...toWalletTransactionResponse(r),
         txnCode: walletTxnCode(r.id),
         orderNumber: ledgerOrderNumber(r),
+        counterparty: transferCounterparty(r),
       })),
       nextCursor,
       hasMore,

@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { ErrorState, Skeleton, SafeAreaView, EmptyState } from '@tohfa/mobile-ui';
 import { getLocale, t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import { listGrowableCrops, type GrowableCrop, type ListingCropChoice } from '../../api/listings';
-import { cropPhotoFor } from './cropImages';
+import { CropThumb } from '../farm/crops/CropThumb';
 import { CropCategoryChips } from '../farm/crops/CropCategoryChips';
 import {
   cropCategoryLabel,
@@ -113,7 +113,12 @@ export function CreateListingScreen({
 
   const handleNext = () => {
     if (selectedCrop === null) return;
-    onNext?.({ id: selectedCrop.id, slug: selectedCrop.slug, displayName: displayNameOf(selectedCrop) });
+    onNext?.({
+      id: selectedCrop.id,
+      slug: selectedCrop.slug,
+      displayName: displayNameOf(selectedCrop),
+      imageUrl: selectedCrop.imageUrl ?? null,
+    });
   };
 
   return (
@@ -198,7 +203,6 @@ export function CreateListingScreen({
         ) : (
           visibleCrops.map((crop) => {
             const isSelected = crop.id === selectedCrop?.id;
-            const photo = cropPhotoFor(crop.slug, crop.name);
             const categoryLabel = cropCategoryLabel(crop);
             return (
               <TouchableOpacity
@@ -209,8 +213,10 @@ export function CreateListingScreen({
                 accessibilityRole="radio"
                 accessibilityState={{ selected: isSelected }}
               >
+                {/* BR-263 / BR-313: the crop type's own image (admin upload, signed URL), or this empty
+                    neutral tile. Never a bundled stock photo. */}
                 <View style={[styles.cropIconBox, { backgroundColor: colors.brandGreenLight }]}>
-                  {photo !== null ? <Image source={photo} style={styles.realCropImg} /> : null}
+                  <CropThumb uri={crop.imageUrl} label={displayNameOf(crop)} fallback={null} style={styles.realCropImg} />
                 </View>
                 <View style={styles.cropTextCol}>
                   <View style={styles.cropTitleRow}>

@@ -1,0 +1,17 @@
+{
+  "receiving.qc.photos.title": "தர சோதனை புகைப்படங்கள்",
+  "receiving.qc.photos.add": "புகைப்படம் சேர்",
+  "receiving.qc.photos.addLabel": "தர சோதனை புகைப்படம் சேர்க்கவும்",
+  "receiving.qc.photos.hint": "அதிகபட்சம் {{max}} புகைப்படங்கள். JPEG, PNG அல்லது WebP, ஒவ்வொன்றும் {{maxMb}} MB வரை.",
+  "receiving.qc.photos.photoLabel": "தர சோதனை புகைப்படம் {{n}}",
+  "receiving.qc.photos.uploading": "{{pct}}%",
+  "receiving.qc.photos.retry": "மீண்டும் முயல்",
+  "receiving.qc.photos.retryLabel": "புகைப்படம் {{n}} ஐ மீண்டும் பதிவேற்று",
+  "receiving.qc.photos.remove": "×",
+  "receiving.qc.photos.removeLabel": "புகைப்படம் {{n}} ஐ நீக்கு",
+  "receiving.qc.photos.error.tooLarge": "அந்தப் புகைப்படம் மிகப் பெரியது. சிறியதைத் தேர்ந்தெடுக்கவும்.",
+  "receiving.qc.photos.error.wrongType": "JPEG, PNG அல்லது WebP புகைப்படங்களை மட்டுமே சேர்க்க முடியும்.",
+  "receiving.qc.photos.error.failed": "ஒரு புகைப்படம் பதிவேறவில்லை. மீண்டும் முயலவும் அல்லது நீக்கவும்.",
+  "receiving.qc.photos.blockedUploading": "புகைப்படங்கள் பதிவேறும் வரை காத்திருக்கவும்.",
+  "receiving.qc.photos.blockedFailed": "ஒரு புகைப்படம் பதிவேறவில்லை. தொடர, மீண்டும் முயலவும் அல்லது நீக்கவும்."
+}

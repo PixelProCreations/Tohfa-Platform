@@ -15,7 +15,10 @@
  */
 import {
   MAX_BULK_ATTENDANCE,
-  type AttendanceDto,
+  isFullAttendanceDto,
+  isFullHistoryItem,
+  isFullRollCallItem,
+  type AttendanceRowDto,
   type AttendanceHistoryDto,
   type AttendanceStatusCode,
   type AttendanceSummaryDto,
@@ -27,8 +30,10 @@ import {
   STAFF_DESIGNATION_MAX,
   STAFF_NAME_MAX,
   STAFF_PHONE_PATTERN,
+  isFullStaffDto,
   type CreateStaffBody,
-  type StaffDto,
+  type StaffDetailDto,
+  type StaffReadDto,
   type StaffStatus,
   type UpdateStaffBody,
 } from '../../../api/staff';
@@ -48,18 +53,31 @@ import type {
   StaffRoute,
   WarehouseScope,
 } from './types';
-import { matchesDashboardFilter } from './attendanceDashboard';
+import { matchesDashboardFilter, SELECTABLE_ATTENDANCE_STATUSES } from './attendanceDashboard';
 
-/** docs/rbac.json codes the staff & attendance screens check. */
+/**
+ * docs/rbac.json codes the staff & attendance screens check. BR-84 (owner
+ * instruction 2026-12-11, awaiting sign-off): a Sub Warehouse Admin holds the
+ * roster read, attendance view and mark at `own` (its one warehouse), but not
+ * manage and not correct, so it marks TODAY only.
+ */
 export const STAFF_CODES = {
-  /** Roster list and detail. SA/TOHFA all, MAIN own, SUB none. */
+  /** Roster list and detail. SA/TOHFA all, MAIN own, SUB own (its warehouse). */
   listView: 'admin.staff.list_view',
   /** Create, edit, deactivate. SA/TOHFA all, MAIN own, SUB none. */
   manage: 'admin.staff.manage',
-  /** Roll call, history, summary. SA/TOHFA all, MAIN own, SUB none. */
+  /** Roll call, history, summary. SA/TOHFA all, MAIN own, SUB own. */
   attendanceView: 'admin.staff.attendance.view',
-  /** Mark one or many. SA all, MAIN own, TOHFA none, SUB none. */
+  /** Mark one or many. SA all, MAIN own, SUB own (today only), TOHFA none. */
   attendanceMark: 'admin.staff.attendance.mark',
+  /**
+   * Mark or correct a day BEFORE today (Asia/Kolkata), on top of attendanceMark,
+   * and correct a recorded mark on any day (change its status, overwrite or clear
+   * a time or note already set). SA all, MAIN own; TOHFA and SUB none. Without it
+   * the server answers 403 ATTENDANCE_PAST_DAY_LOCKED for a past day (BR-84q) and
+   * 403 ATTENDANCE_CORRECTION_LOCKED for a correction (BR-84t).
+   */
+  attendanceCorrect: 'admin.staff.attendance.correct',
   /** The warehouse master list (Main picker and names). SUB none. */
   warehouseList: 'warehouse.all.view',
   /** Role definitions (Roles, Assign Access). SA/TOHFA all; FA, MAIN, SUB view. */
@@ -95,7 +113,7 @@ const ROUTE_CODE: Record<SingleCodeRoute, string> = {
   AssignAccess: STAFF_CODES.roleView,
 };
 
-/** The code a route needs. Every staff and attendance route needs one (BR-83: Sub holds none). */
+/** The code a route needs. Every staff and attendance route needs one (BR-83, BR-84). */
 export function staffRouteCode(route: SingleCodeRoute): string {
   return ROUTE_CODE[route];
 }
@@ -107,6 +125,8 @@ export function canOpenCreateStaffAccount(can: PermissionCheck): boolean {
 
 export function canOpenStaffRoute(route: StaffRoute, can: PermissionCheck): boolean {
   if (route === 'CreateStaffAccount') return canOpenCreateStaffAccount(can);
+  // BR-84t: the correction screen changes recorded marks, so it needs `correct` on top of `mark`.
+  if (route === 'AttendanceCorrection') return canCorrectAttendance(can);
   // GET /admin/accounts/{id}: admin.staff.list_view | role.definition.view.
   if (route === 'AdminAccount') return canOpenAdminDirectory(can);
   return can(ROUTE_CODE[route]);
@@ -116,7 +136,7 @@ export function canManageStaff(can: PermissionCheck): boolean {
   return can(STAFF_CODES.manage);
 }
 
-/** Deactivate is offered only for an ACTIVE member (a repeat is a server no-op anyway). */
+/** Deactivate is offered only for an ACTIVE member (a repeat is a server no-op anyway); an unknown status (BR-84r) never. */
 export function canDeactivateStaff(can: PermissionCheck, member: Pick<StaffMember, 'status'>): boolean {
   return can(STAFF_CODES.manage) && member.status === 'ACTIVE';
 }
@@ -129,11 +149,103 @@ export function canMarkAttendance(can: PermissionCheck): boolean {
   return can(STAFF_CODES.attendanceMark);
 }
 
+/** BR-84: may this caller mark or correct a day before today? Needs mark AND correct. */
+export function canCorrectPastAttendance(can: PermissionCheck): boolean {
+  return can(STAFF_CODES.attendanceMark) && can(STAFF_CODES.attendanceCorrect);
+}
+
+/**
+ * BR-84: may this caller mark or correct attendance for `date` ("YYYY-MM-DD",
+ * Asia/Kolkata) given `today`? Never a future day; today with
+ * admin.staff.attendance.mark; a past day only with admin.staff.attendance.correct
+ * as well (so a Sub Warehouse Admin marks today only). Display only: the server
+ * refuses a past day with 403 ATTENDANCE_PAST_DAY_LOCKED.
+ */
+export function canMarkAttendanceOn(date: string, today: string, can: PermissionCheck): boolean {
+  if (!canMarkAttendance(can)) return false;
+  if (date > today) return false;
+  if (date === today) return true;
+  return can(STAFF_CODES.attendanceCorrect);
+}
+
+/**
+ * BR-84t: may this caller CORRECT attendance, i.e. change a recorded status, or
+ * overwrite or clear a check-in, check-out or note already set? Needs mark AND
+ * correct (SA, MAIN; a Sub Warehouse Admin cannot). Display only: the server
+ * refuses a correction with 403 ATTENDANCE_CORRECTION_LOCKED.
+ */
+export function canCorrectAttendance(can: PermissionCheck): boolean {
+  return can(STAFF_CODES.attendanceMark) && can(STAFF_CODES.attendanceCorrect);
+}
+
+/** What the Attendance Detail screen offers for one staff member's day. */
+export interface AttendanceActions {
+  /** Status buttons to draw (empty: none). */
+  statuses: readonly AttendanceStatusCode[];
+  /** "Check in now" (today, unmarked or PRESENT without a check-in). */
+  checkIn: boolean;
+  /** "Check out now" (today, PRESENT with a check-in and no check-out). */
+  checkOut: boolean;
+  /** The entry to Attendance Correction. */
+  openCorrection: boolean;
+  /** A read-only note shown instead of the missing actions, or null. */
+  hint: TranslationKey | null;
+}
+
+/**
+ * BR-84q / BR-84t: the actions for `record` (null = not marked yet) on `date`
+ * given `today` ("YYYY-MM-DD", Asia/Kolkata). Without `correct` (a Sub
+ * Warehouse Admin) only the day-flow is offered: the first Present / Absent of
+ * an unmarked day, "Check in now" and "Check out now" to fill a missing time;
+ * a marked record shows the read-only hint instead of any status change or
+ * correction. With `correct` (SA, MAIN) nothing changes. Display only.
+ */
+export function attendanceActionsFor(
+  record: Pick<RollCallRow, 'status' | 'checkIn' | 'checkOut'> | null,
+  date: string,
+  today: string,
+  can: PermissionCheck,
+): AttendanceActions {
+  if (!canMarkAttendanceOn(date, today, can)) {
+    const pastDayLocked = canMarkAttendance(can) && date < today;
+    return { statuses: [], checkIn: false, checkOut: false, openCorrection: false, hint: pastDayLocked ? 'staff.attendanceDetail.pastDayLocked' : 'staff.attendanceDetail.viewOnly' };
+  }
+  const isToday = date === today;
+  const present = record !== null && record.status === 'PRESENT';
+  const checkIn = isToday && (record === null || (present && record.checkIn === null));
+  const checkOut = isToday && present && record.checkIn !== null && record.checkOut === null;
+  if (canCorrectAttendance(can)) {
+    return { statuses: SELECTABLE_ATTENDANCE_STATUSES, checkIn, checkOut, openCorrection: true, hint: null };
+  }
+  if (record === null) return { statuses: SELECTABLE_ATTENDANCE_STATUSES, checkIn, checkOut, openCorrection: false, hint: null };
+  return { statuses: [], checkIn, checkOut, openCorrection: false, hint: 'staff.attendanceDetail.correctionLocked' };
+}
+
+/** The earliest day a date picker for marking may offer: today without `correct`, else no lower bound. */
+export function attendanceEarliestEditableDate(today: string, can: PermissionCheck): string | undefined {
+  return canCorrectPastAttendance(can) ? undefined : today;
+}
+
+/**
+ * Roles / Assign Access shortcuts on the Staff hub, and admin-account rows in the
+ * staff list (see staffAccountSources), are offered only to roster maintainers
+ * (admin.staff.manage: SA, TOHFA, MAIN). A Sub Warehouse Admin opens the module to
+ * run its own warehouse's floor staff (BR-84), not to browse admin accounts or roles.
+ */
+export function staffHubShowsRoles(can: PermissionCheck): boolean {
+  return can(STAFF_CODES.manage) && can(STAFF_CODES.roleView);
+}
+
+/** A scope bound to one warehouse (a Sub, or a Main with an assigned warehouse) gets no warehouse picker. */
+export function isStaffWarehouseLocked(scope: Pick<WarehouseScope, 'warehouseId'>): boolean {
+  return scope.warehouseId !== undefined;
+}
+
 /**
  * The warehouse a read or write is narrowed to: the one picked in Main's
  * selector, else the scope's own (undefined = all the caller may see).
  */
-export function staffWarehouseFilter(scope: WarehouseScope, selectedWarehouseId: string | undefined): string | undefined {
+export function staffWarehouseFilter(scope: Pick<WarehouseScope, 'warehouseId'>, selectedWarehouseId: string | undefined): string | undefined {
   return scope.warehouseId ?? selectedWarehouseId;
 }
 
@@ -376,7 +488,13 @@ export function makeWarehouseNameOf(
   };
 }
 
-export function toStaffMember(dto: StaffDto, nameOf: WarehouseNameOf): StaffMember {
+/**
+ * BR-84r: a limited DTO (no admin.staff.manage) maps to id, name and
+ * designation only; every other field stays undefined, never '' or a
+ * placeholder, so a screen cannot draw a value the server did not send.
+ */
+export function toStaffMember(dto: StaffReadDto, nameOf: WarehouseNameOf): StaffMember {
+  if (!isFullStaffDto(dto)) return { id: dto.id, name: dto.fullName, designation: dto.designation };
   return {
     id: dto.id,
     staffCode: dto.staffCode,
@@ -393,20 +511,113 @@ export function toStaffMember(dto: StaffDto, nameOf: WarehouseNameOf): StaffMemb
   };
 }
 
+// ─── BR-84r: what Staff Detail and the roster rows may draw ──────────────────
+
+/** Which Staff Detail sections and lines to draw. Each needs admin.staff.manage AND its data in the response. */
+export interface StaffDetailSections {
+  /** The staff code line and the code in the header. */
+  staffCode: boolean;
+  /** The status line and the header's status badge. */
+  status: boolean;
+  warehouse: boolean;
+  joinedOn: boolean;
+  phone: boolean;
+  /** The "only these fields are held" note (it speaks about the bank account, so only with the full record). */
+  hrNote: boolean;
+  /** BR-295 personal, contact, employment, bank and emergency details. */
+  profileDetails: boolean;
+  /** BR-299 photo. */
+  photo: boolean;
+  /** BR-299 documents. */
+  documents: boolean;
+  /** The created / joined / updated timeline. */
+  activity: boolean;
+}
+
+/** The detail read with the BR-295 / BR-299 fields (the full detail shape, not a list row or a limited read). */
+function isProfileRead(dto: StaffReadDto | StaffDetailDto | undefined): dto is StaffDetailDto {
+  return dto !== undefined && isFullStaffDto(dto) && 'employeeId' in dto;
+}
+
+/**
+ * BR-84r: the Staff Detail sections to draw for `member` (the mapped list row or
+ * detail read) and `detailDto` (the detail read, undefined until loaded). A Sub
+ * Warehouse Admin (no admin.staff.manage) gets none of them: the server sends it
+ * name, designation and attendance only, and no empty bank / contact / document
+ * card or blank line is drawn in their place. With manage, each section still
+ * needs its data: a section the response did not carry is not drawn.
+ */
+export function staffDetailSections(
+  member: StaffMember,
+  detailDto: StaffReadDto | StaffDetailDto | undefined,
+  can: PermissionCheck,
+): StaffDetailSections {
+  const manage = can(STAFF_CODES.manage);
+  const full = manage && member.staffCode !== undefined;
+  const profile = manage && isProfileRead(detailDto);
+  return {
+    staffCode: full,
+    status: manage && member.status !== undefined,
+    warehouse: manage && member.warehouseName !== undefined,
+    joinedOn: manage && member.joinedOnText !== undefined,
+    phone: manage && member.phone !== undefined,
+    hrNote: full,
+    profileDetails: profile,
+    photo: profile,
+    documents: profile,
+    activity: manage && member.createdAtText !== undefined,
+  };
+}
+
+export interface StaffInfoRow {
+  labelKey: TranslationKey;
+  value: string;
+}
+
+/** The Basic Information lines `sections` allows, in the screen's order. Name and designation always. */
+export function staffBasicInfoRows(member: StaffMember, sections: StaffDetailSections): StaffInfoRow[] {
+  const rows: StaffInfoRow[] = [{ labelKey: 'staff.field.name', value: member.name }];
+  if (sections.staffCode && member.staffCode !== undefined) rows.push({ labelKey: 'staff.field.staffCode', value: member.staffCode });
+  rows.push({ labelKey: 'staff.field.designation', value: member.designation });
+  if (sections.status && member.status !== undefined) rows.push({ labelKey: 'staff.field.status', value: staffStatusLabel(member.status) });
+  if (sections.warehouse && member.warehouseName !== undefined) rows.push({ labelKey: 'staff.field.warehouse', value: member.warehouseName });
+  if (sections.joinedOn && member.joinedOnText !== undefined) rows.push({ labelKey: 'staff.field.joinedOn', value: member.joinedOnText });
+  if (sections.phone && member.phone !== undefined) rows.push({ labelKey: 'staff.field.phone', value: member.phone ?? t(STAFF_NONE_KEY) });
+  return rows;
+}
+
+/**
+ * A roster row's meta line: "STF-0001 · Loader" (plus the warehouse when asked
+ * and known); a limited member (BR-84r) reads its designation alone.
+ */
+export function staffRowMeta(member: StaffMember, withWarehouse: boolean): string {
+  if (member.staffCode === undefined) return member.designation;
+  if (withWarehouse && member.warehouseName !== undefined) {
+    return t('staff.list.metaWithWarehouse', { code: member.staffCode, designation: member.designation, warehouse: member.warehouseName });
+  }
+  return t('staff.list.meta', { code: member.staffCode, designation: member.designation });
+}
+
+/** A roster row's accessibility label: name and staff code, or the name alone for a limited member (BR-84r). */
+export function staffRowA11yLabel(member: StaffMember): string {
+  return member.staffCode === undefined ? member.name : t('staff.list.rowA11y', { name: member.name, code: member.staffCode });
+}
+
 function timeText(iso: string | null, now: Date): string | null {
   if (iso === null) return null;
   const text = formatAdminDate(iso, now);
   return text === '' ? null : text;
 }
 
+/** BR-84r: a limited roll-call row carries no staff code or warehouse, so the row leaves them undefined. */
 export function toRollCallRows(dto: RollCallDto, nameOf: WarehouseNameOf, now: Date): RollCallRow[] {
   return dto.items.map((item) => ({
     staffId: item.staffId,
-    staffCode: item.staffCode,
+    ...(isFullRollCallItem(item)
+      ? { staffCode: item.staffCode, warehouseId: item.warehouseId, warehouseName: nameOf(item.warehouseId) }
+      : {}),
     name: item.staffName,
     designation: item.designation,
-    warehouseId: item.warehouseId,
-    warehouseName: nameOf(item.warehouseId),
     status: item.attendance?.status ?? null,
     checkIn: item.attendance?.checkIn ?? null,
     checkOut: item.attendance?.checkOut ?? null,
@@ -423,7 +634,9 @@ export function filterRollCall(rows: readonly RollCallRow[], filter: AttendanceF
     if (!matchesDashboardFilter(filter, row.status)) return false;
     if (q === '') return true;
     return (
-      row.name.toLowerCase().includes(q) || row.staffCode.toLowerCase().includes(q) || row.designation.toLowerCase().includes(q)
+      row.name.toLowerCase().includes(q) ||
+      (row.staffCode?.toLowerCase().includes(q) ?? false) ||
+      row.designation.toLowerCase().includes(q)
     );
   });
 }
@@ -433,14 +646,19 @@ export function attendanceByStaff(rows: readonly RollCallRow[]): ReadonlyMap<str
   return new Map(rows.map((row) => [row.staffId, row.status]));
 }
 
-export function toHistoryEntry(dto: AttendanceDto, now: Date): AttendanceHistoryEntry {
+/** A key for a limited attendance row (BR-84r: no id): one row per staff member per day, so staff + day is unique. */
+export function attendanceRowKey(staffId: string, workDate: string): string {
+  return `${staffId}:${workDate}`;
+}
+
+export function toHistoryEntry(dto: AttendanceRowDto, now: Date): AttendanceHistoryEntry {
   const checkIn = timeText(dto.checkIn, now);
   const checkOut = timeText(dto.checkOut, now);
   let timeRange: string | null = null;
   if (checkIn !== null && checkOut !== null) timeRange = t('staff.attendance.timeRange', { from: checkIn, to: checkOut });
   else if (checkIn !== null) timeRange = t('staff.attendance.checkedInAt', { time: checkIn });
   return {
-    id: dto.id,
+    id: isFullAttendanceDto(dto) ? dto.id : attendanceRowKey(dto.staffId, dto.workDate),
     staffId: dto.staffId,
     date: dto.workDate,
     dateText: formatIsoDate(dto.workDate),
@@ -474,9 +692,13 @@ export function toSummaryRows(dto: AttendanceSummaryDto): StaffAttendanceSummary
   }));
 }
 
+/**
+ * BR-84r: a limited change has no id; its key is its position in the server's
+ * (append-only, oldest-first) list plus its action and time, stable across reads.
+ */
 export function toAttendanceChanges(dto: AttendanceHistoryDto, now: Date): AttendanceChange[] {
-  return dto.items.map((item) => ({
-    id: item.id,
+  return dto.items.map((item, index) => ({
+    id: isFullHistoryItem(item) ? item.id : `${index}:${item.action}:${item.createdAt}`,
     action: item.action,
     fromStatus: item.fromStatus,
     toStatus: item.toStatus,
@@ -521,8 +743,9 @@ export function staffFormOf(member: StaffMember): StaffForm {
     fullName: member.name,
     designation: member.designation,
     phone: member.phone ?? '',
-    joinedOn: member.joinedOn,
-    status: member.status,
+    // Edit needs admin.staff.manage, whose reads are always full (BR-84r); a missing date fails checkForm, never a guess.
+    joinedOn: member.joinedOn ?? '',
+    status: member.status ?? 'ACTIVE',
   };
 }
 
@@ -591,17 +814,24 @@ export function markStatusBody(status: AttendanceStatusCode, row: Pick<RollCallR
   return { status };
 }
 
-/** "Check in now": PRESENT with the real current instant. */
-export function checkInNowBody(now: Date): MarkAttendanceBody {
-  return { status: 'PRESENT', checkIn: now.toISOString() };
+/**
+ * "Check in now": PRESENT with the real current instant. Keeps the day's note:
+ * dropping it would clear a recorded fact, which the server treats as a
+ * correction (BR-84t).
+ */
+export function checkInNowBody(now: Date, note?: string | null): MarkAttendanceBody {
+  return { status: 'PRESENT', checkIn: now.toISOString(), ...(note == null ? {} : { note }) };
 }
 
-/** "Check out now": keeps the check-in (a check-out needs one and cannot precede it). Null when there is no check-in. */
-export function checkOutNowBody(row: Pick<RollCallRow, 'checkIn'>, now: Date): MarkAttendanceBody | null {
+/**
+ * "Check out now": keeps the check-in (a check-out needs one and cannot precede it)
+ * and the note (BR-84t: clearing it would be a correction). Null when there is no check-in.
+ */
+export function checkOutNowBody(row: Pick<RollCallRow, 'checkIn'> & { note?: string | null }, now: Date): MarkAttendanceBody | null {
   if (row.checkIn === null) return null;
   const checkInMs = Date.parse(row.checkIn);
   if (!Number.isFinite(checkInMs) || now.getTime() < checkInMs) return null;
-  return { status: 'PRESENT', checkIn: row.checkIn, checkOut: now.toISOString() };
+  return { status: 'PRESENT', checkIn: row.checkIn, checkOut: now.toISOString(), ...(row.note == null ? {} : { note: row.note }) };
 }
 
 /**

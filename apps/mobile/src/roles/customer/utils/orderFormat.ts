@@ -50,7 +50,7 @@ function istDay(now: number, addDays: number): string {
   return new Date(now + 330 * 60_000 + addDays * 86_400_000).toISOString().slice(0, 10);
 }
 
-/** The pill on an active order row: "Arrive today/tomorrow", "Ready to collect", or the status. */
+/** The pill on an active order row: "Arrive today/tomorrow", "Ready for pickup", or the status. */
 export function activeOrderBadge(
   o: { status: string; fulfillmentType?: string | null | undefined; deliveryDate?: string | null | undefined },
   now: number = Date.now(),

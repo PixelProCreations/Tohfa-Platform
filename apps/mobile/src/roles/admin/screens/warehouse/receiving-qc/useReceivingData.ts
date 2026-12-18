@@ -19,6 +19,7 @@
 import { useCallback, useMemo } from 'react';
 import { useAdminMutation, useAdminQuery, useCursorList, type CursorList } from '../../../api/hooks';
 import {
+  closeShortPurchaseOrder,
   createCounterOffer,
   createGoodsReceipt,
   getGoodsReceipt,
@@ -30,12 +31,13 @@ import {
   type GoodsReceiptCreate,
   type GoodsReceiptDto,
   type GoodsReceiptStatus,
+  type PurchaseOrderCloseShort,
   type QualityCheckCreate,
   type PurchaseOrderDetailDto,
   type PurchaseOrderDto,
 } from '../../../api/receiving';
 import { getBatch, type BatchDto } from '../../../api/inventory';
-import { adminKeys } from '../../../api/queryKeys';
+import { PURCHASE_ORDERS_MODULE, adminKeys } from '../../../api/queryKeys';
 import { listStorageLocations } from '../../../api/warehouses';
 import { collectPages } from '../../../../../shell/api/pagination';
 import {
@@ -329,4 +331,18 @@ export function useReceivingWrites(): ReceivingWrites {
     }),
     [createAsync, qcAsync, counterAsync],
   );
+}
+
+/**
+ * BR-310: close a partly received purchase order short. A success refetches
+ * every receiving query (the order, its list rows, the dashboard) and the
+ * Purchase Orders screens' queries, so the order shows RECEIVED at once.
+ */
+export function useCloseShortPurchaseOrder(): (purchaseOrderId: string, body: PurchaseOrderCloseShort) => Promise<PurchaseOrderDetailDto> {
+  const mutation = useAdminMutation({
+    mutationFn: ({ id, body }: { id: string; body: PurchaseOrderCloseShort }) => closeShortPurchaseOrder(id, body),
+    invalidates: [adminKeys.module(RECEIVING), adminKeys.module(PURCHASE_ORDERS_MODULE)],
+  });
+  const closeAsync = mutation.mutateAsync;
+  return useCallback((id: string, body: PurchaseOrderCloseShort) => closeAsync({ id, body }), [closeAsync]);
 }

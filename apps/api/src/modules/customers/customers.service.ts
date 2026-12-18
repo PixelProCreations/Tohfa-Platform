@@ -14,7 +14,17 @@
  *  - BR-92a / BR-97g  the same masked actor never sees the customer's own stored mobile (no run of
  *           more than four of its digits) or e-mail in ticket text either: a customer types them
  *           into tickets ("call me on ..."), and the ticket shapes are otherwise contact-free.
+ *  - BR-317 the central support inbox: every visible customer's tickets in one list, the BR-91
+ *           predicate applied in SQL for `own`, each row redacted with its own customer's BR-97
+ *           redaction (the same `ticket()` / `message()` serializers as the per-customer list).
+ *  - BR-318 assigning a customer ticket to an admin (`support.ticket.manage_any`): the farmer
+ *           help-desk pattern (support-tickets.service.ts assignTicket) on `support_tickets`: row
+ *           locked, CLOSED refused, the assignee must be a live admin holding the same code, the
+ *           audit row on the same transaction. Every ticket shape carries `assignedTo`.
  *  - BR-98  the active window is read from system_config on every request.
+ *  - BR-312 the GST & business record status (`gstRecord()`, one function for list and detail);
+ *           GST registration fields need `customer.gst_details.manage`; the audit image names the
+ *           changed fields and never carries contact or address values.
  */
 import { fromPaise, parseMoney, type Money } from '@tohfa/shared-types';
 import { writeAuditLog } from '../../audit/auditLog.js';
@@ -39,11 +49,15 @@ import {
   type Redactor,
   type TimeKey,
 } from './customers.policy.js';
+import { gstRecord } from './gstRecord.js';
 import {
   customersRepo,
   type CustomerListRow,
+  type CustomerRow,
+  type WalletSummaryRow,
   type CustomersRepo,
   type Fetched,
+  type InboxTicketRow,
   type IssueRow,
   type MessageRow,
   type OrderRow,
@@ -51,25 +65,30 @@ import {
   type TicketRow,
 } from './customers.repo.js';
 import type {
+  AdminCustomerDashboardResponse,
   AdminCustomerDetail,
   AdminCustomerIssue,
   AdminCustomerListItem,
   AdminCustomerListResponse,
   AdminCustomerOrder,
   AdminCustomerPurchase,
+  AdminCustomerSupportInboxItem,
   AdminCustomerSupportMessage,
   AdminCustomerSupportTicket,
   AdminCustomerSupportTicketDetail,
   AdminCustomerWalletSummary,
   AdminTicketStatus,
   AdminWalletTransaction,
+  AssignTicketBody,
   CreateCustomerBody,
   CreateCustomerResponse,
+  CustomerDashboardPeriod,
   ListCustomersQuery,
   PageMeta,
   PageQuery,
   Paged,
   ReplyBody,
+  SupportInboxQuery,
   UpdateCustomerBody,
 } from './customers.schema.js';
 
@@ -78,6 +97,9 @@ import type {
  * invalid. The configured value always wins; this is never used while the row exists.
  */
 export const DEFAULT_ACTIVE_CUSTOMER_WINDOW_DAYS = 90;
+
+/** BR-312 rule 7: the `customer_addresses.label` a billing address gets when none is given. */
+const BILLING_ADDRESS_LABEL = 'OFFICE';
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
 
@@ -98,6 +120,7 @@ export interface CustomersService {
     body: UpdateCustomerBody,
   ): Promise<AdminCustomerDetail>;
   list(scope: ResolvedScope, query: ListCustomersQuery): Promise<AdminCustomerListResponse>;
+  dashboard(scope: ResolvedScope, period: CustomerDashboardPeriod): Promise<AdminCustomerDashboardResponse>;
   get(scope: ResolvedScope, customerId: string): Promise<AdminCustomerDetail>;
   listPurchases(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerPurchase>>;
   listOrders(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerOrder>>;
@@ -107,6 +130,8 @@ export interface CustomersService {
   listIssues(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerIssue>>;
   listSupportTickets(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerSupportTicket>>;
   getSupportTicket(scope: ResolvedScope, customerId: string, ticketId: string): Promise<AdminCustomerSupportTicketDetail>;
+  /** BR-317: every visible customer's support tickets, newest first (`customer.support_history.view`). */
+  listAllSupportTickets(scope: ResolvedScope, query: SupportInboxQuery): Promise<Paged<AdminCustomerSupportInboxItem>>;
   /**
    * `respondScope` is `support.ticket.respond` (authorises the write, names the actor);
    * `visibilityScope` is `customer.support_history.view` (decides which customers are visible).
@@ -118,7 +143,21 @@ export interface CustomersService {
     ticketId: string,
     body: ReplyBody,
   ): Promise<AdminCustomerSupportMessage>;
+  /**
+   * BR-318: assign the ticket to an admin, or un-assign it with null. `scope` is
+   * `support.ticket.manage_any`; it also decides customer visibility (BR-91), so an out-of-scope
+   * customer is the same 404 as an unknown ticket.
+   */
+  assignSupportTicket(
+    scope: ResolvedScope,
+    customerId: string,
+    ticketId: string,
+    body: AssignTicketBody,
+  ): Promise<AdminCustomerSupportTicketDetail>;
 }
+
+/** BR-318: the code an assignee must hold (docs/rbac.json: SUPER_ADMIN and TOHFA_ADMIN). */
+export const SUPPORT_ASSIGN_PERMISSION = 'support.ticket.manage_any';
 
 // ---------------------------------------------------------------------------
 // Errors. One detail per resource for "unknown" and "outside your scope" (BR-91c).
@@ -134,6 +173,38 @@ const ticketNotFound = (): AppError =>
 // ---------------------------------------------------------------------------
 // Serializers (allow-lists)
 // ---------------------------------------------------------------------------
+type GstBusinessKeys =
+  | 'contactPerson'
+  | 'businessPhone'
+  | 'businessEmail'
+  | 'registeredBusinessName'
+  | 'gstRegisteredAddress'
+  | 'businessAddress'
+  | 'gstRecordStatus'
+  | 'missingRequired'
+  | 'updatedAt';
+
+/**
+ * BR-312: the GST & business keys of a list item or detail. The status is computed from the full
+ * row for every actor; the business phone, e-mail and billing address are personal data and are
+ * ABSENT (not null) for a masked actor (BR-92).
+ */
+function gstBusiness(row: CustomerRow, masked: boolean): Pick<AdminCustomerDetail, GstBusinessKeys> {
+  const out: Pick<AdminCustomerDetail, GstBusinessKeys> = {
+    contactPerson: row.contactPerson,
+    registeredBusinessName: row.registeredBusinessName,
+    gstRegisteredAddress: row.gstRegisteredAddress,
+    ...gstRecord(row),
+    updatedAt: row.updatedAt,
+  };
+  if (!masked) {
+    out.businessPhone = row.businessPhone;
+    out.businessEmail = row.businessEmail;
+    out.businessAddress = row.businessAddress;
+  }
+  return out;
+}
+
 function listItem(row: CustomerListRow, masked: boolean): AdminCustomerListItem {
   const item: AdminCustomerListItem = {
     id: row.id,
@@ -142,6 +213,9 @@ function listItem(row: CustomerListRow, masked: boolean): AdminCustomerListItem 
     mobileMasked: maskMobile(row.mobile),
     customerType: row.customerType,
     businessName: row.businessName,
+    businessType: row.businessType,
+    gstin: row.gstin,
+    gstVerified: row.gstVerified,
     status: row.isActive ? 'ACTIVE' : 'INACTIVE',
     isNew: row.isNew,
     preferredWarehouseId: row.preferredWarehouseId,
@@ -151,6 +225,7 @@ function listItem(row: CustomerListRow, masked: boolean): AdminCustomerListItem 
     createdAt: row.createdAt,
     issueCount: row.issueCount,
     ticketCount: row.ticketCount,
+    ...gstBusiness(row, masked),
   };
   // BR-92: for a masked actor the keys are ABSENT, not null.
   if (!masked) {
@@ -219,6 +294,11 @@ function ticketStatus(dbStatus: string): AdminTicketStatus {
   return dbStatus === 'INVESTIGATING' ? 'IN_PROGRESS' : (dbStatus as AdminTicketStatus);
 }
 
+/** The inverse of `ticketStatus`, for a status filter (BR-317). */
+function storedTicketStatus(apiStatus: AdminTicketStatus): string {
+  return apiStatus === 'IN_PROGRESS' ? 'INVESTIGATING' : apiStatus;
+}
+
 /**
  * What a masked (`own`) actor's ticket text goes through. `farmer` alone decides whether an
  * internal note is dropped (BR-97); `text` (farmer identity + the customer's own contact details,
@@ -238,6 +318,8 @@ function ticket(r: TicketRow, messageCount: number, redaction: TicketRedaction |
     subject: redaction === null ? r.subject : redaction.text.redact(r.subject).text,
     status: ticketStatus(r.status),
     priority: r.priority as AdminCustomerSupportTicket['priority'],
+    // BR-318: id and display name only. Not redacted: it names an admin, never a farmer or the customer.
+    assignedTo: r.assignedToUserId === null ? null : { id: r.assignedToUserId, name: r.assignedToName ?? '' },
     messageCount,
     resolvedAt: r.resolvedAt,
     createdAt: r.createdAt,
@@ -344,6 +426,25 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
     return { farmer, text: composeRedactors(farmer, contactRedactor) };
   }
 
+  /** The detail allow-list of one ticket (BR-97 redaction for a masked actor), shared by GET and assign. */
+  async function ticketDetail(
+    executor: Executor,
+    access: CustomerAccess,
+    customerId: string,
+    row: TicketRow,
+  ): Promise<AdminCustomerSupportTicketDetail> {
+    const redaction = await redactionFor(access, customerId, row.orderId === null ? [] : [row.orderId]);
+    const messages = (await repo.listMessages(executor, [row.id]))
+      .map((m) => message(m, redaction))
+      .filter((m): m is AdminCustomerSupportMessage => m !== null);
+    const description = row.description ?? '';
+    return {
+      ...ticket(row, messages.length, redaction),
+      description: redaction === null ? description : redaction.text.redact(description).text,
+      messages,
+    };
+  }
+
   return {
     async create(scope, body) {
       if (body.customerType !== 'RETAIL' && (!body.businessName || body.businessName.trim() === '')) {
@@ -423,11 +524,15 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         }
 
         if (body.businessAddress) {
-          await repo.insertCustomerAddress(tx, {
+          // BR-312 rule 7: customer_addresses.label is NOT NULL, so an unlabelled business
+          // address is OFFICE; the row becomes the customer's billing address.
+          const billingAddressId = await repo.insertCustomerAddress(tx, {
             customerId,
             ...body.businessAddress,
+            label: body.businessAddress.label ?? BILLING_ADDRESS_LABEL,
             isDefault: false,
           });
+          await repo.updateCustomer(tx, customerId, { billingAddressId });
         }
 
         const auditAction = linkedToExistingUser ? 'customer.role_attached' : 'customer.record.create';
@@ -482,13 +587,15 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       const existing = await repo.getCustomerById(db, customerId);
       if (existing === null) throw customerNotFound();
 
-      if (body.gstin !== undefined) {
+      // BR-160e / BR-312: GST registration fields need a mutating customer.gst_details.manage scope.
+      const touchesGst = GST_FIELDS.some((field) => body[field] !== undefined);
+      if (touchesGst) {
         if (gstScope === null || gstScope.level === ScopeLevel.VIEW) {
           throw new AppError('FORBIDDEN', {
-            detail: 'Requires customer.gst_details.manage permission to edit GSTIN',
+            detail: 'Requires customer.gst_details.manage permission to edit GST details or verification status',
           });
         }
-        if (body.gstin !== null) {
+        if (body.gstin !== undefined && body.gstin !== null) {
           const conflict = await repo.findCustomerGstinConflict(db, body.gstin, customerId);
           if (conflict) {
             throw new AppError('CONFLICT', {
@@ -498,11 +605,20 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         }
       }
 
+      const resultingGstin = body.gstin !== undefined ? body.gstin : existing.gstin;
+      if (body.gstVerified === true && (!resultingGstin || resultingGstin.trim() === '')) {
+        throw new AppError('VALIDATION_FAILED', {
+          detail: 'GSTIN is required before marking GST verified',
+          errors: { 'body.gstVerified': ['GSTIN is required before marking GST verified'] },
+        });
+      }
+
       if (body.preferredWarehouseId !== undefined && body.preferredWarehouseId !== null) {
         const whValid = await repo.checkWarehouseActive(db, body.preferredWarehouseId);
         if (!whValid) {
           throw new AppError('VALIDATION_FAILED', {
             detail: 'Preferred warehouse not found or inactive',
+            errors: { 'body.preferredWarehouseId': ['Preferred warehouse not found or inactive'] },
           });
         }
       }
@@ -512,6 +628,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       if (resultingType !== 'RETAIL' && (!resultingBusinessName || resultingBusinessName.trim() === '')) {
         throw new AppError('VALIDATION_FAILED', {
           detail: 'Business name is required for B2B and HORECA customers',
+          errors: { 'body.businessName': ['Business name is required for B2B and HORECA customers'] },
         });
       }
 
@@ -525,7 +642,23 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
 
         let gstVerified: boolean | undefined = undefined;
         if (body.gstin !== undefined && body.gstin !== existing.gstin) {
-          gstVerified = false;
+          gstVerified = body.gstVerified === true && resultingGstin ? true : false;
+        } else if (body.gstVerified !== undefined) {
+          gstVerified = body.gstVerified;
+        }
+
+        // BR-312 rule 7: the billing address stays a customer_addresses row (never the default);
+        // a replacement is a new row, and the old one is retired only if nothing else uses it.
+        let billingAddressId: string | null | undefined = undefined;
+        if (body.businessAddress === null) {
+          billingAddressId = null;
+        } else if (body.businessAddress !== undefined) {
+          billingAddressId = await repo.insertCustomerAddress(tx, {
+            customerId,
+            ...body.businessAddress,
+            label: body.businessAddress.label ?? BILLING_ADDRESS_LABEL,
+            isDefault: false,
+          });
         }
 
         await repo.updateCustomer(tx, customerId, {
@@ -535,7 +668,18 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           gstin: body.gstin,
           gstVerified,
           preferredWarehouseId: body.preferredWarehouseId,
+          contactPerson: body.contactPerson,
+          businessPhone: body.businessPhone,
+          businessEmail: body.businessEmail,
+          registeredBusinessName: body.registeredBusinessName,
+          gstRegisteredAddress: body.gstRegisteredAddress,
+          billingAddressId,
         });
+
+        const previousBilling = existing.businessAddress;
+        if (billingAddressId !== undefined && previousBilling !== null && previousBilling.id !== billingAddressId) {
+          await repo.retireBillingAddress(tx, customerId, previousBilling.id);
+        }
 
         if (body.address) {
           const addrId = await repo.insertCustomerAddress(tx, {
@@ -546,12 +690,16 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           await repo.setDefaultAddress(tx, customerId, addrId);
         }
 
+        // BR-312 rule 8: field NAMES only for personal data and addresses; the pre-existing
+        // non-personal keys (name, type, business name, GSTIN, verified) keep their before/after.
+        const changedFields = Object.keys(body).filter((key) => body[key as keyof UpdateCustomerBody] !== undefined);
         await writeAuditLog(tx, {
           actorId: scope.userId,
           actorRole: scope.roleCode,
           actionCode: 'customer.profile.edit',
           entityType: 'customer',
           entityId: customerId,
+          changedFields,
           before: {
             name: existing.fullName,
             customerType: existing.customerType,
@@ -565,41 +713,15 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
             businessName: resultingBusinessName,
             gstin: body.gstin !== undefined ? body.gstin : existing.gstin,
             gstVerified: gstVerified !== undefined ? gstVerified : existing.gstVerified,
+            changedFields,
+            valueFreeFields: changedFields.filter((field) => VALUE_FREE_AUDIT_FIELDS.has(field)),
           },
         });
 
         const updated = await repo.findCustomer(tx, customerId, customerAccess(scope), await windowDays(tx));
         if (updated === null) throw customerNotFound();
         const wallet = await repo.findWallet(tx, customerId);
-
-        const access = customerAccess(scope);
-        const detail: AdminCustomerDetail = {
-          id: updated.id,
-          customerCode: updated.customerCode,
-          name: updated.fullName,
-          mobileMasked: maskMobile(updated.mobile),
-          customerType: updated.customerType,
-          businessName: updated.businessName,
-          businessType: updated.businessType,
-          gstin: updated.gstin,
-          gstVerified: updated.gstVerified,
-          status: updated.isActive ? 'ACTIVE' : 'INACTIVE',
-          isNew: updated.isNew,
-          preferredWarehouseId: updated.preferredWarehouseId,
-          totalOrders: updated.totalOrders,
-          lifetimeValue: parseMoney(updated.lifetimeValue),
-          walletBalance: parseMoney(wallet?.ledgerBalance ?? '0'),
-          lastOrderAt: updated.lastOrderAt,
-          lastActivityAt: updated.lastActivityAt,
-          piiMasked: access.masked,
-          createdAt: updated.createdAt,
-        };
-        if (!access.masked) {
-          detail.mobile = updated.mobile;
-          detail.email = updated.email;
-          detail.addresses = await repo.listAddresses(tx, customerId);
-        }
-        return detail;
+        return detailOf(repo, tx, updated, wallet, customerAccess(scope).masked);
       });
     },
 
@@ -625,6 +747,8 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         ...(query.grade === undefined ? {} : { grade: query.grade }),
         ...(query.from === undefined ? {} : { from: query.from }),
         ...(query.to === undefined ? {} : { to: query.to }),
+        ...(query.segment === undefined ? {} : { segment: query.segment }),
+        ...(query.gstRecord === undefined ? {} : { gstRecord: query.gstRecord }),
         ...(sort === 'name' ? {} : { sort }),
         ...cursorArgs,
       });
@@ -638,38 +762,27 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       return { ...paged, summary };
     },
 
+    async dashboard(scope, period) {
+      const access = customerAccess(scope);
+      const data = await repo.dashboard(db, access, period);
+      return {
+        period,
+        total: data.total,
+        individual: data.individual,
+        business: data.business,
+        detailsPending: data.detailsPending,
+        newRegistrations: data.newRegistrations,
+        recentOrders: data.recentOrders,
+        registrationsTrend: data.registrationsTrend,
+      };
+    },
+
     async get(scope, customerId) {
       const access = customerAccess(scope);
       const row = await repo.findCustomer(db, customerId, access, await windowDays(db));
       if (row === null) throw customerNotFound();
       const wallet = await repo.findWallet(db, customerId);
-      const detail: AdminCustomerDetail = {
-        id: row.id,
-        customerCode: row.customerCode,
-        name: row.fullName,
-        mobileMasked: maskMobile(row.mobile),
-        customerType: row.customerType,
-        businessName: row.businessName,
-        businessType: row.businessType,
-        gstin: row.gstin,
-        gstVerified: row.gstVerified,
-        status: row.isActive ? 'ACTIVE' : 'INACTIVE',
-        isNew: row.isNew,
-        preferredWarehouseId: row.preferredWarehouseId,
-        totalOrders: row.totalOrders,
-        lifetimeValue: parseMoney(row.lifetimeValue),
-        walletBalance: parseMoney(wallet?.ledgerBalance ?? '0'),
-        lastOrderAt: row.lastOrderAt,
-        lastActivityAt: row.lastActivityAt,
-        piiMasked: access.masked,
-        createdAt: row.createdAt,
-      };
-      if (!access.masked) {
-        detail.mobile = row.mobile;
-        detail.email = row.email;
-        detail.addresses = await repo.listAddresses(db, customerId);
-      }
-      return detail;
+      return detailOf(repo, db, row, wallet, access.masked);
     },
 
     async listPurchases(scope, customerId, query) {
@@ -742,16 +855,49 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       const access = await visibleAccess(db, scope, customerId);
       const row = await repo.findTicket(db, customerId, ticketId);
       if (row === null) throw ticketNotFound();
-      const redaction = await redactionFor(access, customerId, row.orderId === null ? [] : [row.orderId]);
-      const messages = (await repo.listMessages(db, [row.id]))
-        .map((m) => message(m, redaction))
-        .filter((m): m is AdminCustomerSupportMessage => m !== null);
-      const description = row.description ?? '';
-      return {
-        ...ticket(row, messages.length, redaction),
-        description: redaction === null ? description : redaction.text.redact(description).text,
-        messages,
-      };
+      return ticketDetail(db, access, customerId, row);
+    },
+
+    async listAllSupportTickets(scope, query) {
+      const access = customerAccess(scope);
+      // Fail closed without a query: a scope that confines to nothing sees an empty inbox, not 403.
+      if (access.denyAll) return { items: [], page: { nextCursor: null, hasMore: false } };
+      const rows = await repo.listAllTickets(db, {
+        access,
+        limit: query.limit,
+        ...(query.status === undefined ? {} : { status: storedTicketStatus(query.status) }),
+        // BR-318: `me` is the caller (from the resolved scope, never from the query).
+        ...(query.assignee === undefined
+          ? {}
+          : { assignedTo: query.assignee === 'me' ? scope.userId : query.assignee === 'unassigned' ? null : query.assignee }),
+        ...optionalAfter(query.cursor),
+      });
+
+      // BR-97 / BR-92a: the redaction list is per customer (their farmers, their contact), so a
+      // masked actor's page is redacted customer by customer, never with one merged list.
+      const redactions = new Map<string, TicketRedaction | null>();
+      for (const customerId of new Set(rows.rows.map((r) => r.customerId))) {
+        const orderIds = rows.rows.flatMap((r) => (r.customerId === customerId && r.orderId !== null ? [r.orderId] : []));
+        redactions.set(customerId, await redactionFor(access, customerId, orderIds));
+      }
+      const redactionOf = (r: InboxTicketRow): TicketRedaction | null => redactions.get(r.customerId) ?? null;
+
+      const customerOf = new Map(rows.rows.map((r) => [r.id, r.customerId]));
+      const visibleCount = new Map<string, number>();
+      for (const m of await repo.listMessages(db, rows.rows.map((r) => r.id))) {
+        const redaction = redactions.get(customerOf.get(m.ticketId) ?? '') ?? null;
+        if (message(m, redaction) !== null) visibleCount.set(m.ticketId, (visibleCount.get(m.ticketId) ?? 0) + 1);
+      }
+      return page(
+        rows,
+        (r): AdminCustomerSupportInboxItem => ({
+          ...ticket(r, visibleCount.get(r.id) ?? 0, redactionOf(r)),
+          customerId: r.customerId,
+          customerName: r.customerName,
+          customerCode: r.customerCode,
+        }),
+        (r) => timeCursor(r, r.id),
+      );
     },
 
     async reply(respondScope, visibilityScope, customerId, ticketId, body) {
@@ -807,8 +953,105 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         };
       });
     },
+
+    async assignSupportTicket(scope, customerId, ticketId, body) {
+      const assigneeId = body.assignedToUserId;
+      return transaction(async (tx) => {
+        const access = customerAccess(scope);
+        if (!(await repo.isVisible(tx, customerId, access))) throw customerNotFound();
+        // Locked first so the CLOSED check and the write see the same row (a concurrent close cannot slip in).
+        const row = await repo.findTicket(tx, customerId, ticketId, true);
+        if (row === null) throw ticketNotFound();
+        if (row.status === 'CLOSED') {
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            detail: 'Cannot change the assignee of a closed support ticket.',
+          });
+        }
+
+        // null un-assigns. A non-null assignee must be a live admin who can work the queue; checked
+        // here so a bad id is a clear 422 rather than a foreign-key 500.
+        if (assigneeId !== null && !(await repo.userHoldsPermission(tx, assigneeId, SUPPORT_ASSIGN_PERMISSION))) {
+          throw new AppError('VALIDATION_FAILED', {
+            detail: 'assignedToUserId must be an active admin user who can manage support tickets.',
+            errors: { 'body.assignedToUserId': ['Must be an active admin who holds support.ticket.manage_any.'] },
+          });
+        }
+
+        // Same assignee again: nothing changes, so nothing is written and nothing is audited (the
+        // audit trail records changes, and a replayed request must not look like a second action).
+        if (row.assignedToUserId === assigneeId) return ticketDetail(tx, access, customerId, row);
+
+        if (!(await repo.updateTicketAssignment(tx, customerId, ticketId, assigneeId))) throw ticketNotFound();
+
+        // BR-35: one audit row, ids only, on the same transaction as the update.
+        const [warehouseId] = scope.warehouseIds;
+        await writeAuditLog(tx, {
+          actorId: scope.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'customer_support_ticket.assign',
+          entityType: 'support_ticket',
+          entityId: row.id,
+          ...(warehouseId === undefined ? {} : { warehouseId }),
+          before: { assignedToUserId: row.assignedToUserId, customerId },
+          after: { assignedToUserId: assigneeId, customerId },
+          changedFields: ['assignedToUserId'],
+        });
+
+        const updated = await repo.findTicket(tx, customerId, ticketId);
+        if (updated === null) throw ticketNotFound();
+        return ticketDetail(tx, access, customerId, updated);
+      });
+    },
   };
 }
+
+/** The detail allow-list, shared by GET and PATCH. `addresses` is read only for an unmasked actor. */
+async function detailOf(
+  repo: CustomersRepo,
+  executor: Executor,
+  row: CustomerRow,
+  wallet: WalletSummaryRow | null,
+  masked: boolean,
+): Promise<AdminCustomerDetail> {
+  const detail: AdminCustomerDetail = {
+    id: row.id,
+    customerCode: row.customerCode,
+    name: row.fullName,
+    mobileMasked: maskMobile(row.mobile),
+    customerType: row.customerType,
+    businessName: row.businessName,
+    businessType: row.businessType,
+    gstin: row.gstin,
+    gstVerified: row.gstVerified,
+    status: row.isActive ? 'ACTIVE' : 'INACTIVE',
+    isNew: row.isNew,
+    preferredWarehouseId: row.preferredWarehouseId,
+    totalOrders: row.totalOrders,
+    lifetimeValue: parseMoney(row.lifetimeValue),
+    walletBalance: parseMoney(wallet?.ledgerBalance ?? '0'),
+    lastOrderAt: row.lastOrderAt,
+    lastActivityAt: row.lastActivityAt,
+    piiMasked: masked,
+    createdAt: row.createdAt,
+    ...gstBusiness(row, masked),
+    invoicesIssued: await repo.countIssuedInvoices(executor, row.id),
+  };
+  if (!masked) {
+    detail.mobile = row.mobile;
+    detail.email = row.email;
+    detail.addresses = await repo.listAddresses(executor, row.id);
+  }
+  return detail;
+}
+
+/** BR-312: PATCH fields that are GST registration details (need `customer.gst_details.manage`). */
+const GST_FIELDS = ['gstin', 'gstVerified', 'registeredBusinessName', 'gstRegisteredAddress'] as const;
+
+/**
+ * BR-312 rule 8: the audit image names changed fields; these are personal data or addresses and
+ * their VALUES never enter audit_log (or a log line).
+ */
+const VALUE_FREE_AUDIT_FIELDS = new Set(['email', 'contactPerson', 'businessPhone', 'businessEmail', 'gstRegisteredAddress', 'address', 'businessAddress']);
 
 function optionalAfter(cursor: string | undefined): { after?: TimeKey } {
   return cursor === undefined ? {} : { after: decodeTimeKey(cursor) };

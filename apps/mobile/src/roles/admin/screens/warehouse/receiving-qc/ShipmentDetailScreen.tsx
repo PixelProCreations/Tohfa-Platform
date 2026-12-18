@@ -24,22 +24,33 @@
  * received), or resumes the receipt awaiting its quality check, so a delivery
  * is never recorded twice.
  *
+ * Close as short (BR-310): a PARTIALLY_RECEIVED order (the server's own status)
+ * can be closed short of its quantity by a holder of
+ * purchase.order.close_short (Sub = own warehouse): a reason, a note (required
+ * for Other), a confirmation, then POST .../close-short. The order becomes
+ * RECEIVED (Completed here), so it is no longer receivable; the host refetches
+ * the order and the lists. An order closed short shows when and why.
+ *
  * Scope: an order of another warehouse is a 404, shown as "not found", never as
  * a forbidden state (CLAUDE.md 2.1). Gates: viewing needs inventory.batch.view
  * or inventory.goods_receipt.record; Start Receiving needs
  * inventory.goods_receipt.record, resuming also inventory.quality_check.perform.
  */
-import React from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useRef, useState } from 'react';
+import { Alert, RefreshControl, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { format } from '@tohfa/shared-types';
 
+import { adminErrorKey } from '../../../api/errors';
+import { SHORTFALL_REASONS, type PurchaseOrderCloseShort, type ShortfallReason } from '../../../api/receiving';
 import { t } from '../../../i18n';
 import { formatKg } from '../../../money/quantity';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { formatAdminDate } from '../../../utils/datetime';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import {
+  ChipGroup,
   InfoCard,
+  InfoNote,
   ScopeHeader,
   SectionTitle,
   WalletButton,
@@ -48,7 +59,14 @@ import {
   walletLayout,
   type InfoField,
 } from '../wallet-cashtopup/WalletParts';
-import { isReceivable } from './mappers';
+import {
+  SHORTFALL_NOTE_MAX,
+  SHORTFALL_PROBLEM_MESSAGE,
+  SHORTFALL_REASON_LABEL,
+  buildCloseShortBody,
+  isReceivable,
+  shortfallReasonProblem,
+} from './mappers';
 import { PermissionNote, RECEIVING_CODES, RightArrowIcon, canViewReceiving } from './ReceivingParts';
 import { actualArrivalOf, shipmentProgressOf, shipmentTimelineOf } from './receivingViews';
 import type { IncomingShipment, ReceivingLiveStateProps, ReceivingRecord, WarehouseScreenBaseProps } from './types';
@@ -68,6 +86,8 @@ export interface ShipmentDetailScreenProps extends WarehouseScreenBaseProps, Rec
   onOpenTimeline?: (() => void) | undefined;
   /** Start Receiving, or resume the receipt awaiting QC (`resume`); the host opens the wizard. */
   onStartReceiving: (shipment: IncomingShipment, resume: boolean) => void;
+  /** BR-310: close the order short (POST .../close-short); the host refetches the order and the lists. */
+  onCloseShort?: ((body: PurchaseOrderCloseShort) => Promise<unknown>) | undefined;
 }
 
 function kg(value: number | null): string {
@@ -93,7 +113,18 @@ export function ShipmentDetailScreen({
   onOpenProduct,
   onOpenTimeline,
   onStartReceiving,
+  onCloseShort,
 }: ShipmentDetailScreenProps) {
+  // Close as short (BR-310). State lives above the early returns (hooks order).
+  const [closeOpen, setCloseOpen] = useState(false);
+  const [closeReason, setCloseReason] = useState<ShortfallReason | undefined>(undefined);
+  const [closeNote, setCloseNote] = useState('');
+  const [closeSending, setCloseSending] = useState(false);
+  const [closeError, setCloseError] = useState<unknown>(null);
+  const [closeDone, setCloseDone] = useState(false);
+  /** A second tap in the same frame must not send a second close. */
+  const closingRef = useRef(false);
+
   const canView = canViewReceiving(can);
   const canRecord = can(RECEIVING_CODES.receiptRecord);
   const canQc = can(RECEIVING_CODES.qualityCheck);
@@ -125,6 +156,45 @@ export function ShipmentDetailScreen({
   const productName = s.cropName ?? s.produce;
   const progress = shipmentProgressOf(s.expectedGrams, records);
   const arrival = actualArrivalOf(records);
+  const offerCloseShort =
+    onCloseShort !== undefined && s.apiStatus === 'PARTIALLY_RECEIVED' && can(RECEIVING_CODES.purchaseOrderCloseShort);
+  const closeProblem = shortfallReasonProblem(closeReason, closeNote);
+
+  const resetCloseShort = () => {
+    setCloseOpen(false);
+    setCloseReason(undefined);
+    setCloseNote('');
+    setCloseError(null);
+  };
+
+  const sendCloseShort = async () => {
+    if (closingRef.current || onCloseShort === undefined) return;
+    closingRef.current = true;
+    setCloseSending(true);
+    setCloseError(null);
+    try {
+      await onCloseShort(buildCloseShortBody(closeReason, closeNote));
+      setCloseDone(true);
+      resetCloseShort();
+    } catch (err) {
+      setCloseError(err);
+    } finally {
+      closingRef.current = false;
+      setCloseSending(false);
+    }
+  };
+
+  const confirmCloseShort = () => {
+    if (closeProblem !== null || closeReason === undefined || closingRef.current) return;
+    Alert.alert(
+      t('receiving.shortfall.closeShort.confirmTitle', { po: s.code }),
+      t('receiving.shortfall.closeShort.confirmBody', { reason: t(SHORTFALL_REASON_LABEL[closeReason]) }),
+      [
+        { text: t('receiving.shortfall.closeShort.cancel'), style: 'cancel' },
+        { text: t('receiving.shortfall.closeShort.confirm'), style: 'destructive', onPress: () => void sendCloseShort() },
+      ],
+    );
+  };
 
   const subtitle = [s.code, s.statusLabel, s.from !== '' ? `${s.from} → ${destination}` : destination].filter((part) => part !== '').join(' · ');
   const refresh = onRefresh ? (
@@ -271,6 +341,85 @@ export function ShipmentDetailScreen({
             <Text style={styles.meta}>{t('receiving.detail.receiptCount', { count: String(progress.receiptCount) })}</Text>
           </View>
         </View>
+
+        {closeDone ? <InfoNote tone="success">{t('receiving.shortfall.closeShort.success')}</InfoNote> : null}
+
+        {/* BR-310: an order closed short says when and why. */}
+        {s.shortClosedAt !== undefined ? (
+          <>
+            <SectionTitle>{t('receiving.shortfall.closeShort.closedTitle')}</SectionTitle>
+            <View style={styles.card}>
+              <Text style={styles.rowTitle}>
+                {t('receiving.shortfall.closeShort.closedLine', {
+                  date: formatAdminDate(s.shortClosedAt, now),
+                  reason: s.shortCloseReason === undefined ? t('inventory.noValue') : t(SHORTFALL_REASON_LABEL[s.shortCloseReason]),
+                })}
+              </Text>
+              {s.shortCloseNote !== undefined ? <Text style={styles.meta}>{s.shortCloseNote}</Text> : null}
+            </View>
+          </>
+        ) : null}
+
+        {/* BR-310: close a partly received order short; the server checks the status and the scope again. */}
+        {offerCloseShort ? (
+          <>
+            <SectionTitle>{t('receiving.shortfall.closeShort.title')}</SectionTitle>
+            <View style={styles.card}>
+              <Text style={styles.meta}>{t('receiving.shortfall.closeShort.hint')}</Text>
+              {!closeOpen ? (
+                <View style={styles.closeActions}>
+                  <WalletButton
+                    variant="outline"
+                    label={t('receiving.shortfall.closeShort.action')}
+                    onPress={() => {
+                      setCloseDone(false);
+                      setCloseOpen(true);
+                    }}
+                  />
+                </View>
+              ) : (
+                <>
+                  <Text style={styles.fieldLabel}>{t('receiving.shortfall.title')}</Text>
+                  <ChipGroup<ShortfallReason | ''>
+                    options={SHORTFALL_REASONS}
+                    value={closeReason ?? ''}
+                    onChange={(next) => {
+                      if (next !== '') setCloseReason(next);
+                    }}
+                    labelOf={(reason) => (reason === '' ? '' : t(SHORTFALL_REASON_LABEL[reason]))}
+                  />
+                  <Text style={styles.fieldLabel}>
+                    {t(closeReason === 'OTHER' ? 'receiving.shortfall.noteLabelRequired' : 'receiving.shortfall.noteLabel')}
+                  </Text>
+                  <TextInput
+                    style={styles.noteInput}
+                    multiline
+                    numberOfLines={3}
+                    maxLength={SHORTFALL_NOTE_MAX}
+                    value={closeNote}
+                    onChangeText={setCloseNote}
+                    editable={!closeSending}
+                    placeholder={t('receiving.shortfall.notePlaceholder')}
+                    placeholderTextColor={adminColors.placeholder}
+                  />
+                  {closeProblem !== null ? (
+                    <Text style={styles.meta}>{t(SHORTFALL_PROBLEM_MESSAGE[closeProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
+                  ) : null}
+                  {closeError !== null ? <Text style={styles.errorText}>{t(adminErrorKey(closeError))}</Text> : null}
+                  <View style={[styles.closeActions, styles.buttonRow]}>
+                    <WalletButton flex variant="neutral" label={t('receiving.shortfall.closeShort.cancel')} onPress={resetCloseShort} disabled={closeSending} />
+                    <WalletButton
+                      flex
+                      label={t(closeSending ? 'receiving.shortfall.closeShort.sending' : 'receiving.shortfall.closeShort.confirm')}
+                      onPress={confirmCloseShort}
+                      disabled={closeSending || closeProblem !== null}
+                    />
+                  </View>
+                </>
+              )}
+            </View>
+          </>
+        ) : null}
       </ScrollView>
     </WalletScreen>
   );
@@ -326,5 +475,19 @@ const styles = StyleSheet.create({
   barFill: { height: BAR_HEIGHT, backgroundColor: adminColors.brand },
   progressStats: { flexDirection: 'row', justifyContent: 'space-between', marginTop: adminSpacing.xs },
   timelineRow: { flexDirection: 'row', alignItems: 'flex-start', gap: adminSpacing.md, paddingVertical: adminSpacing.sm },
+  fieldLabel: { ...adminType.caption, color: adminColors.ink, fontWeight: '700', marginTop: adminSpacing.md, marginBottom: adminSpacing.xs },
+  noteInput: {
+    ...adminType.body,
+    color: adminColors.ink,
+    backgroundColor: adminColors.card,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    borderRadius: adminRadius.md,
+    padding: adminSpacing.md,
+    textAlignVertical: 'top',
+  },
+  errorText: { ...adminType.rowMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
+  closeActions: { marginTop: adminSpacing.md },
+  buttonRow: { flexDirection: 'row', gap: adminSpacing.sm },
   divider: { borderTopWidth: 1, borderTopColor: adminColors.border },
 });

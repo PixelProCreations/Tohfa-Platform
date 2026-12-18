@@ -5,8 +5,12 @@
  * full directory).
  *
  * Which source is requested is decided only from docs/rbac.json codes:
- *   floor staff     admin.staff.list_view                       (SA/TOHFA all, MAIN own; FA, SUB none)
- *   admin accounts  admin.staff.list_view | role.definition.view (every admin role)
+ *   floor staff     admin.staff.list_view                       (SA/TOHFA all, MAIN own, SUB own; FA none)
+ *   admin accounts  admin.staff.manage AND (admin.staff.list_view | role.definition.view)
+ * Admin rows are for roster maintainers only (SA, TOHFA, MAIN hold manage): a Sub
+ * Warehouse Admin holds the roster read since BR-84 (2026-12-11) to run its own
+ * warehouse's floor staff, and gets no admin-account rows here. GET /admin/accounts
+ * itself is unchanged (the separate Admin Accounts module, role.definition.view).
  * A source the caller may not request is never sent, and the screen says so in
  * a notice instead of going blank. The server enforces both again.
  *
@@ -50,6 +54,8 @@ export const ADMIN_DIRECTORY_MAX_PAGES = 5;
 
 /** The floor-staff roster code (docs/rbac.json). */
 const STAFF_LIST_CODE = 'admin.staff.list_view';
+/** Roster maintenance (docs/rbac.json): gates the admin-account rows of this list. */
+const STAFF_MANAGE_CODE = 'admin.staff.manage';
 
 export type StaffAccountStatusFilter = 'All' | 'ACTIVE' | 'INACTIVE';
 /** 'FLOOR_STAFF' or one admin role badge (the highest role the server reports). */
@@ -81,20 +87,30 @@ interface RowBase {
   name: string;
   /** The type tag: Floor staff, or the admin's role label. */
   typeKey: TranslationKey;
-  statusKey: TranslationKey;
-  tone: StaffAccountTone;
-  active: boolean;
-  /** A floor staff member's phone as the roster returns it; always null for an admin. */
-  phone: string | null;
 }
 
+/**
+ * BR-84r: a floor staff row of a limited read (no admin.staff.manage) has no
+ * status or phone: statusKey / tone / active are null and phone undefined, so
+ * no badge is drawn for a status the server did not send.
+ */
 export interface FloorStaffRow extends RowBase {
   kind: 'staff';
+  statusKey: TranslationKey | null;
+  tone: StaffAccountTone | null;
+  active: boolean | null;
+  /** The phone as the roster returns it (null: none); undefined in a limited read. */
+  phone: string | null | undefined;
   staff: StaffMember;
 }
 
 export interface AdminAccountRow extends RowBase {
   kind: 'admin';
+  statusKey: TranslationKey;
+  tone: StaffAccountTone;
+  active: boolean;
+  /** Always null: the admin directory sends no phone. */
+  phone: null;
   admin: AdminAccountData;
   /** Farmer Admin zone names, '' when none. */
   zonesText: string;
@@ -112,10 +128,11 @@ export interface StaffAccountFilters {
 
 /** Which source the caller may request (docs/rbac.json codes only). */
 export function staffAccountSources(can: Can): { staff: boolean; admins: boolean } {
-  return { staff: can(STAFF_LIST_CODE), admins: canOpenAdminDirectory(can) };
+  return { staff: can(STAFF_LIST_CODE), admins: can(STAFF_MANAGE_CODE) && canOpenAdminDirectory(can) };
 }
 
 function staffRow(staff: StaffMember): FloorStaffRow {
+  const known = staff.status !== undefined;
   const active = staff.status === 'ACTIVE';
   return {
     kind: 'staff',
@@ -123,9 +140,9 @@ function staffRow(staff: StaffMember): FloorStaffRow {
     id: staff.id,
     name: staff.name,
     typeKey: 'staffAccounts.type.floorStaff',
-    statusKey: active ? 'staffList.statusActive' : 'staffList.statusInactive',
-    tone: active ? 'success' : 'danger',
-    active,
+    statusKey: !known ? null : active ? 'staffList.statusActive' : 'staffList.statusInactive',
+    tone: !known ? null : active ? 'success' : 'danger',
+    active: known ? active : null,
     phone: staff.phone,
     staff,
   };
@@ -154,7 +171,7 @@ function adminRow(dto: AdminAccountListItemDto): AdminAccountRow | null {
 function matchesSearch(row: StaffAccountRow, q: string, labelOf: (key: TranslationKey) => string): boolean {
   if (q === '') return true;
   const fields = [row.name, labelOf(row.typeKey)];
-  if (row.kind === 'staff') fields.push(row.staff.staffCode, row.staff.designation);
+  if (row.kind === 'staff') fields.push(...(row.staff.staffCode === undefined ? [] : [row.staff.staffCode]), row.staff.designation);
   else for (const code of row.admin.roleCodes ?? []) fields.push(code);
   return fields.some((f) => f.toLowerCase().includes(q));
 }
@@ -167,6 +184,8 @@ function matchesType(row: StaffAccountRow, type: StaffAccountTypeFilter): boolea
 
 function matchesStatus(row: StaffAccountRow, status: StaffAccountStatusFilter): boolean {
   if (status === 'All') return true;
+  // BR-84r: a limited row has no status; the server already applied the status filter to the request.
+  if (row.active === null) return true;
   return status === 'ACTIVE' ? row.active : !row.active;
 }
 
@@ -187,7 +206,8 @@ export function mergeStaffAccounts(input: {
   const { filters, labelOf } = input;
   const q = filters.q.trim().toLowerCase();
   const rows: StaffAccountRow[] = input.staff
-    .filter((s) => filters.warehouseId === undefined || s.warehouseId === filters.warehouseId)
+    // A limited row (BR-84r) has no warehouse; the request itself was narrowed to the picked one.
+    .filter((s) => filters.warehouseId === undefined || s.warehouseId === undefined || s.warehouseId === filters.warehouseId)
     .map(staffRow);
   if (filters.warehouseId === undefined) {
     for (const dto of input.admins) {
@@ -248,6 +268,22 @@ export function activeAccountCount(input: {
 export interface SourceState {
   enabled: boolean;
   failed: boolean;
+  /**
+   * The source is outside this caller's Staff list by design, not missing: no
+   * "not listed for your account" notice. Set for the admin directory when the
+   * caller lists floor staff only (a Sub Warehouse Admin, BR-84).
+   */
+  quiet?: boolean | undefined;
+}
+
+/** Floor staff only (a Sub Warehouse Admin, BR-84): the admin directory is not part of its list. */
+export function isFloorStaffOnly(sources: { staff: boolean; admins: boolean }): boolean {
+  return sources.staff && !sources.admins;
+}
+
+/** The counts line: floor staff alone when the list has no admin source by design. */
+export function staffCountsKey(sources: { staff: boolean; admins: boolean }): TranslationKey {
+  return isFloorStaffOnly(sources) ? 'staffAccounts.countsStaffOnly' : 'staffAccounts.counts';
 }
 
 export interface SourceNotice {
@@ -266,6 +302,7 @@ export function sourceNotices(input: { staff: SourceState; admins: SourceState }
   const notices: SourceNotice[] = [];
   for (const source of ['staff', 'admins'] as const) {
     const state = input[source];
+    if (!state.enabled && state.quiet === true) continue;
     const reason = !state.enabled ? 'forbidden' : state.failed ? 'failed' : null;
     if (reason !== null) notices.push({ source, reason, key: NOTICE_KEY[source][reason] });
   }
