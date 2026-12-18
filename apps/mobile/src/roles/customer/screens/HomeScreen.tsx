@@ -5,7 +5,9 @@ import {
   StyleSheet,
   ScrollView,
   Image,
+  ActivityIndicator,
   Pressable,
+  TextInput,
   TouchableOpacity,
   Animated,
   StatusBar,
@@ -221,11 +223,14 @@ import {
   ModalCloseCrossSvg,
 } from './ProductModals';
 import { useCatalogHome, productKey, type Category, type Product } from '../api/catalog';
+import { sortInStockFirst } from '../utils/productAvailability';
 import { cartLineCount, useCart } from '../api/cart';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
 import { useWalletBalance } from '../api/wallet';
 import { ProductCard } from '../components/ProductCard';
 import { t } from '../../../i18n/customer';
+import { SEARCH_MAX_LENGTH, normalizeSearchQuery, useSearchResults } from '../api/search';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 /** Banner deeplink: `/categories/{id}`, `/products/{id}`, an http(s) URL, or null. */
 export function resolveHomeDeeplink(deeplink: string | null | undefined): { screen: string; params?: Record<string, unknown> } | { url: string } | null {
@@ -300,6 +305,13 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
   const [selectedProductForModal, setSelectedProductForModal] = useState<Product | null>(null);
   const [selectedProductForReviews, setSelectedProductForReviews] = useState<Product | null>(null);
   const [selectedBannerFilter, setSelectedBannerFilter] = useState<'latest_harvest' | 'fresh_drops' | 'recent_orders' | null>(null);
+
+  // Inline search: the bar on Home is a real input; matches show right here instead of opening another screen.
+  const [homeSearchText, setHomeSearchText] = useState('');
+  const debouncedHomeSearchText = useDebouncedValue(homeSearchText, 300);
+  const homeSearch = useSearchResults(debouncedHomeSearchText);
+  const searching = normalizeSearchQuery(homeSearchText).length > 0;
+  const searchItems: Product[] = sortInStockFirst(homeSearch.data?.pages.flatMap((pg) => pg.items) ?? []);
 
   const handleToggleBannerFilter = (filter: 'latest_harvest' | 'fresh_drops' | 'recent_orders') => {
     setSelectedBannerFilter((prev) => (prev === filter ? null : filter));
@@ -647,27 +659,74 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
         {!isLoadingBuffer && (
           <View style={styles.catalogSectionsWrap}>
             {/* ── SEARCH BAR (FIGMA EXACT HOME SEARCH) ────────────────────── */}
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => onNavigate?.('Search')}
-              style={styles.homeSearchBar}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.account.help.searchPlaceholder') || 'Search...'}
-            >
-              <Text style={styles.homeSearchPlaceholder}>
-                {t('customer.account.help.searchPlaceholder') || 'Search...'}
-              </Text>
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                <Path
-                  d="M21 21L16.65 16.65M19 11C19 15.4183 15.4183 19 11 19C6.58172 19 3 15.4183 3 11C3 6.58172 6.58172 3 11 3C15.4183 3 19 6.58172 19 11Z"
-                  stroke={customerColors.neutral.neutral600}
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </Svg>
-            </TouchableOpacity>
+            <View style={styles.homeSearchBar}>
+              <TextInput
+                value={homeSearchText}
+                onChangeText={setHomeSearchText}
+                placeholder={t('customer.account.help.searchPlaceholder') || 'Search...'}
+                placeholderTextColor={customerColors.neutral.neutral600}
+                style={styles.homeSearchInput}
+                maxLength={SEARCH_MAX_LENGTH}
+                returnKeyType="search"
+                autoCorrect={false}
+                accessibilityLabel={t('customer.account.help.searchPlaceholder') || 'Search...'}
+                testID="home-search-input"
+              />
+              {searching ? (
+                <TouchableOpacity
+                  onPress={() => setHomeSearchText('')}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('customer.account.filter.clear')}
+                  testID="home-search-clear"
+                >
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                    <Path d="M6 6L18 18M18 6L6 18" stroke={customerColors.neutral.neutral600} strokeWidth={2} strokeLinecap="round" />
+                  </Svg>
+                </TouchableOpacity>
+              ) : (
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M21 21L16.65 16.65M19 11C19 15.4183 15.4183 19 11 19C6.58172 19 3 15.4183 3 11C3 6.58172 6.58172 3 11 3C15.4183 3 19 6.58172 19 11Z"
+                    stroke={customerColors.neutral.neutral600}
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              )}
+            </View>
 
+            {/* ── INLINE SEARCH RESULTS (replace the home sections while a search is typed) ─────────── */}
+            {searching ? (
+              <View style={styles.sectionWrap} testID="home-search-results">
+                {homeSearch.isLoading ? (
+                  <ActivityIndicator color={customerColors.primary} style={styles.homeSearchStatus} />
+                ) : homeSearch.isError ? (
+                  <TouchableOpacity onPress={() => void homeSearch.refetch()} style={styles.homeSearchStatus}>
+                    <Text style={styles.homeSearchStatusText}>{t('customer.search.error')} · {t('customer.search.tapRetry')}</Text>
+                  </TouchableOpacity>
+                ) : searchItems.length === 0 ? (
+                  <Text style={[styles.homeSearchStatus, styles.homeSearchStatusText]}>
+                    {t('customer.search.noMatch', { query: normalizeSearchQuery(homeSearchText) })}
+                  </Text>
+                ) : (
+                  <>
+                    <View style={styles.homeSearchGrid}>{searchItems.map(renderProductCard)}</View>
+                    {homeSearch.hasNextPage ? (
+                      <TouchableOpacity onPress={() => void homeSearch.fetchNextPage()} style={styles.homeSearchStatus}>
+                        <Text style={styles.homeSearchStatusText}>
+                          {homeSearch.isFetchingNextPage ? t('customer.common.loading') : t('customer.search.showMore')}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </>
+                )}
+              </View>
+            ) : null}
+
+            {!searching ? (
+            <>
             {/* ── FILTERED BANNER RAIL (SHOWN WHEN ACTIVE) ────────────────── */}
             {selectedBannerFilter && (
               <View style={[styles.sectionWrap, styles.forYouSectionWrap]}>
@@ -839,6 +898,8 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
                 {t('customer.home.footer')}
               </Text>
             </View>
+            </>
+            ) : null}
           </View>
         )}
       </Animated.ScrollView>
@@ -1205,6 +1266,30 @@ const styles = StyleSheet.create({
     shadowRadius: 6,
     elevation: 2,
   },
+  homeSearchInput: {
+    flex: 1,
+    paddingVertical: 0,
+    fontSize: 15,
+    color: customerColors.neutral.neutral950,
+    fontFamily: customerFonts.regular,
+  },
+  homeSearchGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    rowGap: 16,
+  },
+  homeSearchStatus: {
+    paddingVertical: 24,
+    alignItems: 'center',
+    textAlign: 'center',
+  },
+  homeSearchStatusText: {
+    fontSize: 14,
+    color: customerColors.neutral.neutral600,
+    fontFamily: customerFonts.regular,
+  },
   homeSearchPlaceholder: {
     fontFamily: customerFonts.regular,
     fontSize: 15,
@@ -1266,8 +1351,8 @@ const styles = StyleSheet.create({
   sectionWrap: {
     marginBottom: 24,
   },
+  // No band of its own: the rail sits on the page colour like every other row.
   forYouSectionWrap: {
-    backgroundColor: customerColors.palette.amber.ivory,
     paddingVertical: 14,
     marginBottom: 24,
   },

@@ -9,6 +9,33 @@ export interface TransferConfigRaw {
   maxMonthly: unknown;
   /** 0150: number of transfers per Asia/Kolkata calendar day. */
   maxDailyCount: unknown;
+  /** 0258 `wallet.transfer_otp_required`: boolean; anything else means required (BR-316). */
+  otpRequired: unknown;
+  /** 0258 `wallet_transfer.fee`: money string >= 0; missing means 0.00 (BR-316). */
+  fee: unknown;
+}
+
+/** BR-316: one recent recipient of the caller's own sent transfers. Never an id or email. */
+export interface RecentRecipientRow {
+  full_name: string;
+  mobile: string;
+  wallet_code: string;
+}
+
+/** BR-316: the otp_verifications columns the transfer confirmation reads (0002 + 0258 context_hash). */
+export interface OtpChallengeRow {
+  id: string;
+  user_id: string | null;
+  mobile: string;
+  purpose: string;
+  code_hash: string;
+  attempts: number;
+  max_attempts: number;
+  locked_at: Date | null;
+  expires_at: Date;
+  consumed_at: Date | null;
+  /** sha256 of the sender + recipient + amount the OTP was requested for. */
+  context_hash: string | null;
 }
 
 export interface LookupLimitsRaw {
@@ -96,6 +123,8 @@ export interface WalletTransfersRepo {
   getLookupLimits(db: Executor): Promise<LookupLimitsRaw>;
   /** An active, non-deleted customer (whose wallet, if any, is ACTIVE) with this exact mobile. */
   findCustomerByMobile(db: Executor, mobile: string): Promise<CustomerIdentityRow | null>;
+  /** BR-316: the same eligibility as by mobile, found by the public wallet code of a CUSTOMER wallet. */
+  findCustomerByWalletCode(db: Executor, walletCode: string): Promise<CustomerIdentityRow | null>;
   findCustomerById(db: Executor, customerId: string): Promise<CustomerIdentityRow | null>;
   /** Status of the customer, its user and its wallet, whatever they are. */
   findEligibility(db: Executor, customerId: string): Promise<CustomerEligibilityRow | null>;
@@ -117,7 +146,24 @@ export interface WalletTransfersRepo {
     after: { ts: string; id: string } | undefined,
     limit: number,
   ): Promise<AdminTransferRow[]>;
+  /**
+   * BR-316: distinct recipients of transfers this customer SENT (never people who sent to them),
+   * newest first, still eligible to receive. Reads only name, mobile and wallet code.
+   */
+  listRecentRecipients(db: Executor, senderCustomerId: string, limit: number): Promise<RecentRecipientRow[]>;
+  findOtpChallenge(db: Executor, challengeId: string): Promise<OtpChallengeRow | null>;
+  bindOtpChallenge(db: Executor, challengeId: string, contextHash: string): Promise<void>;
+  /** Counts a wrong code; locks the challenge when `lock`. Runs on the pool so a rollback keeps it. */
+  countOtpFailure(db: Executor, challengeId: string, lock: boolean): Promise<void>;
+  /** Single use: false when the challenge was already consumed (a concurrent send lost). */
+  consumeOtpChallenge(db: Executor, challengeId: string): Promise<boolean>;
 }
+
+/** Same recipient eligibility as findCustomerByMobile (BR-150f/j), for the joined users u / customers c. */
+const RECIPIENT_ELIGIBLE = `u.deleted_at IS NULL AND u.status = 'ACTIVE' AND c.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM wallets w2
+                           WHERE w2.owner_type = 'CUSTOMER' AND w2.customer_id = c.id AND w2.status <> 'ACTIVE')`;
+const OTP_COLUMNS = `id, user_id, mobile, purpose, code_hash, attempts, max_attempts, locked_at, expires_at, consumed_at, context_hash`;
 
 const IST_TODAY = `(date_trunc('day', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`;
 const IST_MONTH = `(date_trunc('month', now() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')`;
@@ -128,7 +174,8 @@ export const walletTransfersRepo: WalletTransfersRepo = {
       `SELECT key, value FROM system_config
         WHERE key IN ('wallet_transfer.enabled', 'wallet_transfer.min_amount',
                       'wallet_transfer.max_per_txn', 'wallet_transfer.max_daily',
-                      'wallet_transfer.max_per_month', 'wallet_transfer.max_daily_count')`,
+                      'wallet_transfer.max_per_month', 'wallet_transfer.max_daily_count',
+                      'wallet.transfer_otp_required', 'wallet_transfer.fee')`,
     );
     const m = new Map(res.rows.map((r) => [r.key, r.value]));
     return {
@@ -138,6 +185,8 @@ export const walletTransfersRepo: WalletTransfersRepo = {
       maxDaily: m.get('wallet_transfer.max_daily') ?? null,
       maxMonthly: m.get('wallet_transfer.max_per_month') ?? null,
       maxDailyCount: m.get('wallet_transfer.max_daily_count') ?? null,
+      otpRequired: m.get('wallet.transfer_otp_required') ?? null,
+      fee: m.get('wallet_transfer.fee') ?? null,
     };
   },
 
@@ -163,6 +212,20 @@ export const walletTransfersRepo: WalletTransfersRepo = {
                            WHERE w.owner_type = 'CUSTOMER' AND w.customer_id = c.id AND w.status <> 'ACTIVE')
         LIMIT 1`,
       [mobile],
+    );
+    return res.rows[0] ?? null;
+  },
+
+  async findCustomerByWalletCode(db, walletCode) {
+    // wallets.wallet_code exists from migration 0258; this path is new and only runs after it.
+    const res = await db.query<CustomerIdentityRow>(
+      `SELECT c.id AS customer_id, u.id AS user_id, u.full_name, u.mobile
+         FROM wallets w
+         JOIN customers c ON c.id = w.customer_id
+         JOIN users u ON u.id = c.user_id
+        WHERE w.wallet_code = $1 AND w.owner_type = 'CUSTOMER' AND ${RECIPIENT_ELIGIBLE}
+        LIMIT 1`,
+      [walletCode],
     );
     return res.rows[0] ?? null;
   },
@@ -282,5 +345,59 @@ export const walletTransfersRepo: WalletTransfersRepo = {
       params,
     );
     return res.rows;
+  },
+
+  async listRecentRecipients(db, senderCustomerId, limit) {
+    const res = await db.query<RecentRecipientRow>(
+      `SELECT btrim(u.full_name) AS full_name, u.mobile, w.wallet_code
+         FROM (SELECT recipient_customer_id, max(created_at) AS last_sent_at
+                 FROM wallet_transfers
+                WHERE sender_customer_id = $1
+                GROUP BY recipient_customer_id) s
+         JOIN customers c ON c.id = s.recipient_customer_id
+         JOIN users u ON u.id = c.user_id
+         JOIN wallets w ON w.owner_type = 'CUSTOMER' AND w.customer_id = c.id
+        WHERE ${RECIPIENT_ELIGIBLE}
+        ORDER BY s.last_sent_at DESC, c.id
+        LIMIT $2`,
+      [senderCustomerId, limit],
+    );
+    return res.rows;
+  },
+
+  async findOtpChallenge(db, challengeId) {
+    const res = await db.query<OtpChallengeRow>(
+      `SELECT ${OTP_COLUMNS} FROM otp_verifications WHERE id = $1 LIMIT 1`,
+      [challengeId],
+    );
+    return res.rows[0] ?? null;
+  },
+
+  async bindOtpChallenge(db, challengeId, contextHash) {
+    await db.query(
+      `UPDATE otp_verifications SET context_hash = $2, updated_at = now() WHERE id = $1`,
+      [challengeId, contextHash],
+    );
+  },
+
+  async countOtpFailure(db, challengeId, lock) {
+    await db.query(
+      `UPDATE otp_verifications
+          SET attempts = attempts + 1,
+              locked_at = CASE WHEN $2 THEN now() ELSE locked_at END,
+              updated_at = now()
+        WHERE id = $1`,
+      [challengeId, lock],
+    );
+  },
+
+  async consumeOtpChallenge(db, challengeId) {
+    const res = await db.query<{ id: string }>(
+      `UPDATE otp_verifications SET consumed_at = now(), updated_at = now()
+        WHERE id = $1 AND consumed_at IS NULL
+        RETURNING id`,
+      [challengeId],
+    );
+    return res.rows.length === 1;
   },
 };

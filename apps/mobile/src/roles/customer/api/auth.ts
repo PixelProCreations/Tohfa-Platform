@@ -13,6 +13,7 @@
  * three response shapes is a separate, reviewed change.
  */
 import { setAccessToken } from '../../../shell/api/client';
+import { queryClient } from '../../../shell/api/queryClient';
 import { needsCustomerOnboarding } from '../../../shell/auth/customerOnboarding';
 import { forgetEntryRole, rememberEntryRole } from '../../../shell/auth/entryRole';
 import { unregisterPushForSession } from '../../../shell/notifications/push';
@@ -296,6 +297,8 @@ export async function verifyCustomerLoginOtp(input: VerifyCustomerLoginInput): P
   });
   await saveTokens(response.accessToken, response.refreshToken);
   setAccessToken(response.accessToken);
+  // A new customer session starts from an empty cache: nothing the previous account loaded may be shown.
+  queryClient.clear();
   // BR-135: this is the customer entry. A FARMER + CUSTOMER account signed in
   // here (the server issues it a CUSTOMER-only session) must reopen the
   // customer side on a cold start, not the farmer side /auth/me also lists.

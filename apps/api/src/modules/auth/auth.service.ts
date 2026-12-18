@@ -32,7 +32,7 @@ import type {
   OAuthProviderCode,
   RegisterCustomerBody,
   ResetPasswordBody,
-  SendOtpBody,
+  OtpIssueInput,
   SetPasswordBody,
   SwitchRoleBody,
   UpdateMeBody,
@@ -156,7 +156,7 @@ export interface SendOtpOptions {
 
 export interface AuthService {
   registerCustomer(input: RegisterCustomerBody): Promise<unknown>;
-  sendOtp(input: SendOtpBody, options?: SendOtpOptions): Promise<unknown>;
+  sendOtp(input: OtpIssueInput, options?: SendOtpOptions): Promise<unknown>;
   verifyOtp(input: VerifyOtpBody, ip?: string, userAgent?: string): Promise<unknown>;
   login(input: LoginBody, ip?: string, userAgent?: string): Promise<unknown>;
   refreshToken(refreshTokenString: string): Promise<unknown>;

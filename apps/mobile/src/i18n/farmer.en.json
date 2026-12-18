@@ -4325,5 +4325,15 @@
   "farmer.payment.payoutHistory.emptyFiltered": "No {{status}} payouts yet.",
   "farmer.payment.payoutHistory.titlePaid": "Payout Released",
   "farmer.payment.payoutHistory.sourceWallet": "Wallet Settlement",
-  "farmer.payment.payoutDetail.notFound": "No payout details to display."
+  "farmer.payment.payoutDetail.notFound": "No payout details to display.",
+  "farmer.auth.roleSelect.title": "Join TOHFA",
+  "farmer.auth.roleSelect.subtitle": "Pick how you want to join",
+  "farmer.auth.roleSelect.customer.title": "Join as Customer",
+  "farmer.auth.roleSelect.customer.desc": "Buy fresh organic produce directly from Nilgiris farmers",
+  "farmer.auth.roleSelect.farmer.title": "Apply as Farmer",
+  "farmer.auth.roleSelect.farmer.desc": "Sell your organic produce through the TOHFA marketplace",
+  "farmer.auth.roleSelect.haveAccount": "Already have an account?",
+  "farmer.auth.roleSelect.login": "Login",
+  "farmer.auth.roleSelect.languageA11y": "Change language",
+  "farmer.auth.roleSelect.backA11y": "Back"
 }

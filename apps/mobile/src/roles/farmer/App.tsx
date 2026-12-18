@@ -4,6 +4,7 @@ import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-c
 import Svg, { Path } from 'react-native-svg';
 import { configureTokenStorage, setOnAuthFailure } from '../../shell/api/client';
 import { SessionQueryProvider } from '../../shell/api/SessionQueryProvider';
+import { queryClient as sharedQueryClient } from '../../shell/api/queryClient';
 import { configureApiFromEnv } from '../../shell/config/env';
 import { tokenStorage } from './storage/tokenStorage';
 import { fetchMe, hasSessionCredentials, logout, resolveRouteAfterLogin, switchAccountWithProfile } from './api/auth';
@@ -682,7 +683,7 @@ export default function App(): React.JSX.Element {
         return;
       }
 
-      // Sign-in ('AdminMain') and sign-out ('Login') also start a fresh stack, so
+      // Sign-in ('AdminMain') and sign-out ('RoleSelection') also start a fresh stack, so
       // back from the Sub warehouse dashboard never pops to the Login screen.
       if (resetsHistoryOn(nextScreen)) {
         setHistory([]);
@@ -697,6 +698,10 @@ export default function App(): React.JSX.Element {
   );
 
   /**
+   * Every sign-out (admin, warehouse, farmer and customer) lands on 'RoleSelection', the "Join TOHFA" screen
+   * (Join as Customer / Apply as Farmer): the same place a cold start with no session opens, never on the
+   * farmer login screen.
+   *
    * Every admin and warehouse sign-out. Revokes the server session and clears
    * the Keychain tokens (api/auth `logout`), drops the account's cached state,
    * then leaves for `target`. If the server call fails (offline) the tokens are
@@ -705,11 +710,14 @@ export default function App(): React.JSX.Element {
    * (SplashScreen) restored the previous admin.
    */
   const signOutTo = useCallback(
-    (target: 'Login' | 'Welcome') => {
+    (target: 'RoleSelection') => {
       void endSession({
         revoke: logout,
         forget: () => {
           setLastAdminRole(undefined);
+          // The customer app reads through the shared client (it mounts its own provider), which a sign-out
+          // used to leave full of the last account's profile, cart and orders: the next login showed them.
+          sharedQueryClient.clear();
           setSessionEpoch((n) => n + 1);
         },
         leave: () => navigate(target),
@@ -772,7 +780,7 @@ export default function App(): React.JSX.Element {
       subScope={warehouseSession.subScope}
       failed={warehouseSession.subScopeFailed}
       onRetry={warehouseSession.retry}
-      onSignOut={() => signOutTo('Login')}
+      onSignOut={() => signOutTo('RoleSelection')}
     >
       {render}
     </WarehouseScopeGate>
@@ -993,17 +1001,17 @@ export default function App(): React.JSX.Element {
         ) : screen === 'AdminMain' && adminShell !== null ? (
           adminShell === 'TOHFA_ADMIN' ? (
             <TohfaAdminDashboardScreen
-              onSignOut={() => signOutTo('Welcome')}
+              onSignOut={() => signOutTo('RoleSelection')}
               onNavigate={(s) => navigate(s as ScreenName)}
             />
           ) : adminShell === 'FARMER_ADMIN' ? (
             <FarmerAdminDashboardScreen
-              onSignOut={() => signOutTo('Welcome')}
+              onSignOut={() => signOutTo('RoleSelection')}
               onNavigate={(s) => navigate(s as ScreenName)}
             />
           ) : adminShell === 'MAIN_WH_ADMIN' ? (
             <MainWarehouseAdminDashboardScreen
-              onSignOut={() => signOutTo('Welcome')}
+              onSignOut={() => signOutTo('RoleSelection')}
               onNavigate={(s) => navigate(s as ScreenName)}
             />
           ) : adminShell === 'SUB_WH_ADMIN' ? (
@@ -1011,7 +1019,7 @@ export default function App(): React.JSX.Element {
               <SubWarehouseAdminDashboardScreen
                 scope={subScope}
                 can={warehouseCan}
-                onSignOut={() => signOutTo('Welcome')}
+                onSignOut={() => signOutTo('RoleSelection')}
                 onNavigate={(s, p) => navigate(s as ScreenName, p)}
                 onBack={goBack}
                 {...subDashboardParams(params)}
@@ -1021,36 +1029,36 @@ export default function App(): React.JSX.Element {
           ) : (
             // adminShell is 'SUPER_ADMIN' here: null never reaches this branch.
             <SuperAdminDashboardScreen
-              onSignOut={() => signOutTo('Welcome')}
+              onSignOut={() => signOutTo('RoleSelection')}
               onNavigate={(s) => navigate(s as ScreenName)}
             />
           )
         ) : screen === 'SuperAdminDashboard' ? (
           <SuperAdminDashboardScreen
-            onSignOut={() => signOutTo('Welcome')}
+            onSignOut={() => signOutTo('RoleSelection')}
             onNavigate={(s) => navigate(s as ScreenName)}
           />
         ) : screen === 'TohfaAdminDashboard' ? (
           <TohfaAdminDashboardScreen
             initialTab={params['initialTab'] === 'Profile' ? 'Profile' : undefined}
-            onSignOut={() => signOutTo('Welcome')}
+            onSignOut={() => signOutTo('RoleSelection')}
             onNavigate={(s) => navigate(s as ScreenName)}
           />
         ) : screen === 'FarmerAdminDashboard' ? (
           <FarmerAdminDashboardScreen
-            onSignOut={() => signOutTo('Welcome')}
+            onSignOut={() => signOutTo('RoleSelection')}
             onNavigate={(s) => navigate(s as ScreenName)}
           />
         ) : screen === 'MainWarehouseAdminDashboard' ? (
           <MainWarehouseAdminDashboardScreen
-            onSignOut={() => signOutTo('Welcome')}
+            onSignOut={() => signOutTo('RoleSelection')}
             onNavigate={(s) => navigate(s as ScreenName)}
           />
         ) : screen === 'SubWarehouseAdminDashboard' || screen === 'SubWarehouseTodayOverview' || screen === 'SubWarehouseRecentActivity' ? (
           // 'SubWarehouseTodayOverview' kept as a key: that screen was absorbed by the shell's Home (FINAL_LIST 26).
           params?.['adminRole'] === 'MAIN_WH_ADMIN' || lastAdminRole === 'MAIN_WH_ADMIN' ? (
             <MainWarehouseAdminDashboardScreen
-              onSignOut={() => signOutTo('Welcome')}
+              onSignOut={() => signOutTo('RoleSelection')}
               onNavigate={(s) => navigate(s as ScreenName)}
             />
           ) : (
@@ -1061,7 +1069,7 @@ export default function App(): React.JSX.Element {
                 {...subDashboardParams(params)}
                 initialShowOrders={!!params['showOrders']}
                 initialShowTodayOverview={screen === 'SubWarehouseTodayOverview' || !!params['showTodayOverview']}
-                onSignOut={() => signOutTo('Welcome')}
+                onSignOut={() => signOutTo('RoleSelection')}
                 onNavigate={(s, p) => navigate(s as ScreenName, p)}
                 onBack={goBack}
               />
@@ -1202,7 +1210,7 @@ export default function App(): React.JSX.Element {
               can={warehouseCan}
               initialScreen={PROFILE_ROUTE_ENTRY[screen]}
               onBack={goBack}
-              onLogout={() => signOutTo('Login')}
+              onLogout={() => signOutTo('RoleSelection')}
               onReportIssue={() => navigate('SubWarehouseReportIssue')}
               onSelectStorageLocation={(id) => navigate('SubWarehouseStorageLocationDetail', { locationId: id })}
               onTabChange={openWarehouseTab}
@@ -1234,7 +1242,7 @@ export default function App(): React.JSX.Element {
               onNavigateToWarehouseOperations={() => navigate('SubWarehouseWarehouseOperations')}
               onNavigateToStorageLocations={() => navigate('SubWarehouseStorageInfo')}
               onNavigateToSettings={() => navigate('SubWarehouseSettings')}
-              onLogout={() => signOutTo('Login')}
+              onLogout={() => signOutTo('RoleSelection')}
             />
           ))
         ) : CUSTOMERS_ROUTE_ENTRY[screen] !== undefined ? (
@@ -1760,7 +1768,7 @@ export default function App(): React.JSX.Element {
           <CustomerLoadingMarketScreen onNavigate={(s) => navigate(s as ScreenName)} />
         ) : screen === 'CustomerMain' ? (
           <CustomerMainApp
-            onSignOut={() => signOutTo('Welcome')}
+            onSignOut={() => signOutTo('RoleSelection')}
             onSwitchAccount={switchAvailable ? () => switchAccountTo('FARMER') : undefined}
           />
         ) : screen === 'Unsupported' || screen === 'AdminMain' ? (
@@ -1778,7 +1786,7 @@ export default function App(): React.JSX.Element {
                 styles.unsupportedButton,
                 pressed && styles.unsupportedButtonPressed,
               ]}
-              onPress={() => signOutTo('Welcome')}
+              onPress={() => signOutTo('RoleSelection')}
             >
               <Text style={styles.unsupportedButtonText}>
                 Sign Out & Return to Login
@@ -1817,7 +1825,7 @@ export default function App(): React.JSX.Element {
             onNavigateToProfile={() => navigate('PersonalDetails')}
             onNavigateToChangePassword={() => navigate('ChangePassword')}
             onNavigateToAboutSupport={() => navigate('AboutSupport')}
-            onSignOut={() => signOutTo('Welcome')}
+            onSignOut={() => signOutTo('RoleSelection')}
             onSwitchAccount={switchAvailable ? () => switchAccountTo('CUSTOMER') : undefined}
           />
         ) : (
@@ -1908,7 +1916,7 @@ export default function App(): React.JSX.Element {
                   onNavigateToSettings={() => navigate('Settings')}
                   onNavigateToAboutSupport={() => navigate('AboutSupport')}
                   onNavigateToBankPayment={() => navigate('BankPayment')}
-                  onSignOut={() => signOutTo('Welcome')}
+                  onSignOut={() => signOutTo('RoleSelection')}
                 />
               )}
             </View>

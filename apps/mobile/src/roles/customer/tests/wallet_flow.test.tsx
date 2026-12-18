@@ -14,6 +14,7 @@ vi.mock('react-native', () => ({
   TouchableOpacity: 'TouchableOpacity',
   View: 'View',
   StatusBar: 'StatusBar',
+  Share: { share: vi.fn(async () => ({ action: 'sharedAction' })) },
   Modal: (props: any) => (props.visible ? React.createElement('Modal', props, props.children) : null),
 }));
 vi.mock('react-native-safe-area-context', () => ({
@@ -38,6 +39,9 @@ const h = vi.hoisted(() => ({
   topup: { mutateAsync: vi.fn(), isPending: false },
   lookup: { mutateAsync: vi.fn(), isPending: false },
   send: { mutateAsync: vi.fn(), isPending: false },
+  otp: { mutateAsync: vi.fn(), isPending: false },
+  config: { data: undefined as any, isError: false, error: null as any },
+  people: { data: undefined as any, isLoading: false, isError: false, refetch: vi.fn() },
   history: { data: { pages: [{ items: [] }] }, isLoading: false, isError: false, refetch: vi.fn(), hasNextPage: false, fetchNextPage: vi.fn() },
   fetchTopupReceipt: vi.fn(),
 }));
@@ -52,6 +56,9 @@ vi.mock('../api/transfers', () => ({
   useLookupRecipient: () => h.lookup,
   useSendTransfer: () => h.send,
   useTransfers: () => h.history,
+  useTransferConfig: () => h.config,
+  useRecentRecipients: () => h.people,
+  useRequestTransferOtp: () => h.otp,
 }));
 
 import { ApiError } from '../../../shell/api/client';
@@ -124,6 +131,10 @@ beforeEach(() => {
   h.topup.isPending = false;
   h.lookup.isPending = false;
   h.send.isPending = false;
+  h.otp.isPending = false;
+  h.config.data = { minAmount: '10.00', maxPerTxn: '2000.00', fee: '0.00', otpRequired: true, noteMaxLength: 100 };
+  h.config.isError = false;
+  h.people.data = { items: [] };
   h.history.data = { pages: [{ items: [] }] };
 });
 
@@ -165,6 +176,14 @@ describe('walletMoney helpers', () => {
 });
 
 describe('CustomerWalletScreen', () => {
+  it('BR-316: shows the own wallet ID when the API returns one, and nothing before migration 0258', async () => {
+    h.wallet.data = { ...h.wallet.data, walletCode: 'TOHFA123456782' };
+    const out = json(await mount(<CustomerWalletScreen />));
+    expect(out).toContain('Your wallet ID');
+    expect(out).toContain('TOHFA123456782');
+    h.wallet.data = { ...h.wallet.data, walletCode: null };
+    expect(json(await mount(<CustomerWalletScreen />))).not.toContain('Your wallet ID');
+  });
   it('shows the server balance and ledger rows', async () => {
     const tree = await mount(<CustomerWalletScreen />);
     const out = json(tree);
@@ -257,79 +276,159 @@ describe('CustomerWalletScreen', () => {
   });
 });
 
-describe('CustomerSendMoneyScreen', () => {
-  const fill = async (tree: any) => {
+describe('CustomerSendMoneyScreen (BR-316 owner designs 2026-12-17)', () => {
+  /** Lets the debounced recipient lookup fire. */
+  const settle = async () => {
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 400));
+    });
+  };
+  const quote = (over: Record<string, unknown> = {}) => ({
+    otpRequired: true, challengeId: '0b6f1c1e-4a5e-4c8e-9d7e-2f1a3b4c5d6e', expiresAt: '2099-01-01T00:00:00Z',
+    resendAvailableAt: '2000-01-01T00:00:00Z', attemptsRemaining: 3, amount: '250.00', fee: '0.00', total: '250.00', ...over,
+  });
+  const created = {
+    id: 'abcdef12-0000-4000-8000-0000000000aa',
+    direction: 'SENT',
+    amount: '250.00',
+    counterparty: { displayName: 'Ramesh Kumar', mobileMasked: '******3210' },
+    note: null,
+    status: 'COMPLETED',
+    createdAt: '2026-11-12T04:54:00Z',
+    balanceAfter: '1000.00',
+    txnCode: 'TXN-ABCDEF1299',
+    fee: '0.00',
+    total: '250.00',
+  };
+  const fillMobile = async (tree: any) => {
+    h.lookup.mutateAsync.mockResolvedValueOnce({ displayName: 'Ramesh Kumar', mobileMasked: '******3210' });
     await typeInto(tree, 'Recipient mobile number', '98765 43210');
-    h.lookup.mutateAsync.mockResolvedValueOnce({ displayName: 'B*** K***', mobileMasked: '******3210' });
-    await press(tree, 'Verify recipient');
+    await settle();
     await typeInto(tree, 'Amount', '250');
   };
+  const sendButton = (tree: any) => tree.root.findByProps({ accessibilityLabel: 'Send Money', accessibilityRole: undefined, activeOpacity: 0.8 });
 
-  it('has no wallet-id tab, contacts list, mock recipient or OTP', async () => {
-    const out = json(await mount(<CustomerSendMoneyScreen />));
-    expect(out).not.toContain('Wallet ID');
-    expect(out).not.toContain('Ramesh');
-    expect(out).not.toContain('OTP');
-    expect(out).toContain('1,250.00');
-  });
-  it('verifies a recipient (masked) then sends with receipt from the response', async () => {
-    h.send.mutateAsync.mockResolvedValue({
-      id: 'abcdef12-0000-4000-8000-0000000000aa',
-      direction: 'SENT',
-      amount: '250.00',
-      counterparty: { displayName: 'B*** K***', mobileMasked: '******3210' },
-      note: null,
-      status: 'COMPLETED',
-      createdAt: '2026-11-12T04:54:00Z',
-      balanceAfter: '1000.00',
-    });
+  it('frame 1: From shows the real balance, both Send-to options, and Send Money starts disabled', async () => {
     const tree = await mount(<CustomerSendMoneyScreen />);
-    await fill(tree);
-    expect(h.lookup.mutateAsync).toHaveBeenCalledWith('+919876543210');
-    expect(json(tree)).toContain('B*** K***');
-    await press(tree, 'Send Money');
-    await press(tree, 'Confirm Transfer');
-    expect(h.send.mutateAsync).toHaveBeenCalledWith({ recipientMobile: '+919876543210', amount: '250.00', note: '' });
     const out = json(tree);
-    expect(out).toContain('Money Sent successfully!');
-    expect(out).toContain('1,000.00');
-    expect(out).toContain('TXN-ABCDEF1200'.slice(0, 4));
+    expect(out).toContain('1,250.00');
+    expect(out).toContain('Wallet ID');
+    expect(out).toContain('0/100');
+    expect(sendButton(tree).props.disabled).toBe(true);
   });
-  it('blocks amounts above the balance client-side', async () => {
+
+  it('frame 3: a complete mobile is looked up by itself, shown as +91 98765 43210 on a green card, and enables Send Money', async () => {
     const tree = await mount(<CustomerSendMoneyScreen />);
-    await fill(tree);
-    await typeInto(tree, 'Amount', '5000');
-    expect(tree.root.findByProps({ accessibilityLabel: 'Send Money', disabled: true })).toBeTruthy();
+    await fillMobile(tree);
+    expect(h.lookup.mutateAsync).toHaveBeenCalledWith({ mobile: '+919876543210' });
+    const out = json(tree);
+    expect(out).toContain('Ramesh Kumar');
+    expect(out).toContain('+91 98765 43210');
+    expect(sendButton(tree).props.disabled).toBe(false);
   });
-  it('maps lookup 404 and 429 (disables verify with countdown)', async () => {
+
+  it('frame 4: wallet ID mode looks up by wallet code and shows "TOHFA Wallet • code"', async () => {
     const tree = await mount(<CustomerSendMoneyScreen />);
-    await typeInto(tree, 'Recipient mobile number', '9876543210');
-    h.lookup.mutateAsync.mockRejectedValueOnce(problem(404, 'NOT_FOUND'));
-    await press(tree, 'Verify recipient');
-    expect(json(tree)).toContain('No TOHFA account found');
-    h.lookup.mutateAsync.mockRejectedValueOnce(problem(429, 'RATE_LIMITED', { retryAfterSeconds: 45 }));
-    await press(tree, 'Verify recipient');
-    expect(tree.root.findByProps({ accessibilityLabel: 'Verify recipient' }).props.disabled).toBe(true);
-    expect(json(tree)).toContain('45');
+    await press(tree, 'Wallet ID');
+    h.lookup.mutateAsync.mockResolvedValueOnce({ displayName: 'Ramesh Kumar', mobileMasked: '******3210' });
+    await typeInto(tree, 'Recipient wallet ID', 'tohfa123456782');
+    await settle();
+    expect(h.lookup.mutateAsync).toHaveBeenCalledWith({ walletCode: 'TOHFA123456782' });
+    expect(json(tree)).toContain('TOHFA Wallet • TOHFA123456782');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Clear' })).toBeTruthy();
   });
-  it('402 offers Add money with the shortfall', async () => {
-    const nav = vi.fn();
-    const tree = await mount(<CustomerSendMoneyScreen onNavigate={nav} />);
-    await fill(tree);
-    h.send.mutateAsync.mockRejectedValueOnce(
-      problem(402, 'WALLET_INSUFFICIENT', { shortfall: '50.00', balance: '200.00', required: '250.00' }),
-    );
+
+  it('frame 2: Search person lists own recent recipients; picking one resolves it without a lookup', async () => {
+    h.people.data = { items: [
+      { displayName: 'Ramesh Kumar', mobile: '+919876543210', walletCode: 'TOHFA123456782' },
+      { displayName: 'Priya Sharma', mobile: '+919812345678', walletCode: 'TOHFA000000000' },
+    ] };
+    const tree = await mount(<CustomerSendMoneyScreen />);
+    await press(tree, "Choose from people you've sent money to");
+    expect(json(tree)).toContain("People you've sent money to");
+    await typeInto(tree, 'Search name or mobile', 'priya');
+    expect(json(tree)).not.toContain('Ramesh Kumar');
+    await press(tree, 'Priya Sharma');
+    await settle();
+    expect(h.lookup.mutateAsync).not.toHaveBeenCalled();
+    expect(json(tree)).toContain('+91 98123 45678');
+  });
+
+  it('frames 5 and 6: Send Money requests the OTP quote, Confirm sends with the OTP, success shows txnCode and balance', async () => {
+    h.otp.mutateAsync.mockResolvedValueOnce(quote());
+    h.send.mutateAsync.mockResolvedValueOnce(created);
+    const tree = await mount(<CustomerSendMoneyScreen />);
+    await fillMobile(tree);
     await press(tree, 'Send Money');
+    expect(h.otp.mutateAsync).toHaveBeenCalledWith({ target: { recipientMobile: '+919876543210' }, amount: '250.00' });
+    let out = json(tree);
+    expect(out).toContain('Transaction Fee');
+    expect(out).toContain('Enter OTP');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Enter OTP' }).props.secureTextEntry).toBe(true);
+    await press(tree, 'Show OTP');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Enter OTP' }).props.secureTextEntry).toBe(false);
+    await press(tree, 'Confirm Transfer');
+    expect(h.send.mutateAsync).not.toHaveBeenCalled(); // no OTP typed yet
+    await typeInto(tree, 'Enter OTP', '482913');
+    await press(tree, 'Confirm Transfer');
+    expect(h.send.mutateAsync).toHaveBeenCalledWith({
+      target: { recipientMobile: '+919876543210' }, amount: '250.00', note: '',
+      otp: { challengeId: '0b6f1c1e-4a5e-4c8e-9d7e-2f1a3b4c5d6e', code: '482913' },
+    });
+    out = json(tree);
+    expect(out).toContain('Money Sent Successfully!');
+    expect(out).toContain('TXN-ABCDEF1299');
+    expect(out).toContain('1,000.00');
+  });
+
+  it('a wrong OTP keeps the sheet open with the error', async () => {
+    h.otp.mutateAsync.mockResolvedValueOnce(quote());
+    h.send.mutateAsync.mockRejectedValueOnce(problem(422, 'OTP_INVALID', { attemptsRemaining: 2 }));
+    const tree = await mount(<CustomerSendMoneyScreen />);
+    await fillMobile(tree);
+    await press(tree, 'Send Money');
+    await typeInto(tree, 'Enter OTP', '000000');
+    await press(tree, 'Confirm Transfer');
+    expect(json(tree)).toContain('Confirm Transfer');
+    expect(tree.root.findByProps({ accessibilityLabel: 'Enter OTP' })).toBeTruthy();
+  });
+
+  it('blocks amounts above the balance and below the server minimum', async () => {
+    const tree = await mount(<CustomerSendMoneyScreen />);
+    await fillMobile(tree);
+    await typeInto(tree, 'Amount', '5000');
+    expect(sendButton(tree).props.disabled).toBe(true);
+    await typeInto(tree, 'Amount', '5');
+    expect(json(tree)).toContain('minimum transfer');
+    expect(sendButton(tree).props.disabled).toBe(true);
+  });
+
+  it('maps lookup 404 to the no-account message', async () => {
+    const tree = await mount(<CustomerSendMoneyScreen />);
+    h.lookup.mutateAsync.mockRejectedValueOnce(problem(404, 'NOT_FOUND'));
+    await typeInto(tree, 'Recipient mobile number', '9876543210');
+    await settle();
+    expect(json(tree)).toContain('No TOHFA account found');
+  });
+
+  it('402 on confirm offers Add money with the shortfall', async () => {
+    const nav = vi.fn();
+    h.otp.mutateAsync.mockResolvedValueOnce(quote());
+    h.send.mutateAsync.mockRejectedValueOnce(problem(402, 'WALLET_INSUFFICIENT', { shortfall: '50.00', balance: '200.00', required: '250.00' }));
+    const tree = await mount(<CustomerSendMoneyScreen onNavigate={nav} />);
+    await fillMobile(tree);
+    await press(tree, 'Send Money');
+    await typeInto(tree, 'Enter OTP', '482913');
     await press(tree, 'Confirm Transfer');
     await press(tree, 'Add money');
     expect(nav).toHaveBeenCalledWith('Topup', { shortfall: '50.00' });
   });
-  it('422 limit error shows the server detail and closes the review step', async () => {
+
+  it('422 limit error from the quote shows the server detail', async () => {
+    h.otp.mutateAsync.mockRejectedValueOnce(problem(422, 'WALLET_TRANSFER_LIMIT_EXCEEDED', { detail: 'Max per transfer is 2000.00' }));
     const tree = await mount(<CustomerSendMoneyScreen />);
-    await fill(tree);
-    h.send.mutateAsync.mockRejectedValueOnce(problem(422, 'WALLET_TRANSFER_LIMIT_EXCEEDED', { detail: 'Max per transfer is 2000.00' }));
+    await fillMobile(tree);
     await press(tree, 'Send Money');
-    await press(tree, 'Confirm Transfer');
     expect(json(tree)).toContain('Max per transfer is 2000.00');
   });
 });

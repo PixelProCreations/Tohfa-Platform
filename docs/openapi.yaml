@@ -17968,9 +17968,9 @@ paths:
       tags: [Wallet]
       operationId: getMyWallet
       summary: Own wallet balance
-      description: The balance is derived from the append-only ledger, never edited directly. Also returns `topupLimits` (min and max per digital top-up, from system_config `topup_min_amount` / `topup_max_amount`, defaults 100.00 / 50000.00; BR-193).
+      description: The balance is derived from the append-only ledger, never edited directly. Also returns `topupLimits` (min and max per digital top-up, from system_config `topup_min_amount` / `topup_max_amount`, defaults 100.00 / 50000.00; BR-193) and `walletCode`, the caller's own public wallet ID (BR-316; null on a database without migration 0258).
       x-permission: wallet.own.view
-      x-business-rules: [BR-36]
+      x-business-rules: [BR-36, BR-193, BR-316]
       responses:
         '200':
           description: Wallet.
@@ -17985,6 +17985,7 @@ paths:
                 status: ACTIVE
                 updatedAt: '2026-08-18T06:31:00Z'
                 topupLimits: { min: '100.00', max: '50000.00' }
+                walletCode: TOHFA123456782
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -17999,9 +18000,11 @@ paths:
         descending; the opaque `cursor` carries both columns, so paging never skips or repeats a
         row. A `cursor` this endpoint did not issue is 422 `VALIDATION_FAILED`. Every row carries
         `status: COMPLETED`, true by construction: only settled movements are written to the
-        ledger (BR-129).
+        ledger (BR-129). A wallet-transfer row (`TRANSFER_IN` / `TRANSFER_OUT`) carries
+        `counterparty`, the other party's display name only; every other row has
+        `counterparty: null` (BR-315).
       x-permission: wallet.own.view
-      x-business-rules: [BR-36, BR-129]
+      x-business-rules: [BR-36, BR-129, BR-315]
       parameters:
         - $ref: '#/components/parameters/CursorParam'
         - $ref: '#/components/parameters/LimitParam'
@@ -18032,32 +18035,40 @@ paths:
     post:
       tags: [Wallet]
       operationId: lookupTransferRecipient
-      summary: Find a transfer recipient by mobile
+      summary: Find a transfer recipient by mobile or wallet ID
       description: |
-        Exact E.164 match against active customer accounts. Returns only a masked name and masked
-        mobile (BR-150g). Rate limited per customer (`wallet_transfer.lookup_per_hour`, default 10)
+        Exactly one of `mobile` (exact E.164 match) or `walletCode` (public wallet ID, BR-316)
+        against active customer accounts; both or neither is 422. A wallet ID must match
+        `^TOHFA[0-9]{9}$` and pass its Luhn check digit (422 otherwise). Returns the recipient's
+        full, trimmed name (BR-316, owner decision 2026-12-17, UNCONFIRMED; previously masked under
+        BR-150g) and the masked mobile, never the full mobile or any id. Rate limited per customer (`wallet_transfer.lookup_per_hour`, default 10)
         and per client IP (`wallet_transfer.lookup_ip_per_hour`, default 30) over a sliding hour:
         429 `RATE_LIMITED` with `Retry-After`. Unknown, disabled, deleted and frozen-wallet numbers
         all get the identical 404, and every lookup is padded to the same minimum latency, so the
         response does not reveal why a number is not eligible. 403 `WALLET_TRANSFER_DISABLED` while
         the ops kill switch `system_config.wallet_transfer.enabled` is not `true` (ON since 0150);
         403 `FORBIDDEN` when the caller's own account or wallet is not active; 422
-        `WALLET_TRANSFER_SELF` for the caller's own number.
+        `WALLET_TRANSFER_SELF` for the caller's own number or own wallet ID. An unknown wallet ID is
+        the same 404 as an unknown number.
       x-permission: wallet.transfer.send
-      x-business-rules: [BR-150]
+      x-business-rules: [BR-150, BR-316]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [mobile]
+              description: Exactly one of mobile or walletCode.
               additionalProperties: false
               properties:
                 mobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                walletCode: { $ref: '#/components/schemas/WalletCode' }
+            examples:
+              byMobile: { value: { mobile: '+919876543210' } }
+              byWalletCode: { value: { walletCode: TOHFA123456782 } }
       responses:
         '200':
-          description: Masked recipient.
+          description: Recipient (full name, masked mobile).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TransferRecipient' }
@@ -18067,6 +18078,140 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
+
+  /wallets/me/transfers/config:
+    get:
+      tags: [Wallet]
+      operationId: getWalletTransferConfig
+      summary: Transfer limits, fee and OTP switch for the Send Money screen
+      description: |
+        BR-316. Read from system_config: `minAmount` / `maxPerTxn` (`wallet_transfer.min_amount`,
+        `wallet_transfer.max_per_txn`), `fee` (`wallet_transfer.fee`, a missing key is 0.00),
+        `otpRequired` (`wallet.transfer_otp_required`; anything but `false` is true) and the note
+        limit. The app enables "Send Money" from these, never from constants; the server still checks
+        every limit on the transfer itself. 403 `WALLET_TRANSFER_DISABLED` while the kill switch is off.
+      x-permission: wallet.transfer.send
+      x-business-rules: [BR-316, BR-150]
+      responses:
+        '200':
+          description: Transfer settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [minAmount, maxPerTxn, fee, otpRequired, noteMaxLength]
+                additionalProperties: false
+                properties:
+                  minAmount: { $ref: '#/components/schemas/Money' }
+                  maxPerTxn: { $ref: '#/components/schemas/Money' }
+                  fee: { $ref: '#/components/schemas/Money' }
+                  otpRequired: { type: boolean }
+                  noteMaxLength: { type: integer, minimum: 1 }
+              example: { minAmount: '10.00', maxPerTxn: '2000.00', fee: '0.00', otpRequired: true, noteMaxLength: 100 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /wallets/me/transfers/recipients:
+    get:
+      tags: [Wallet]
+      operationId: listRecentTransferRecipients
+      summary: People the caller has sent money to
+      description: |
+        BR-316. Distinct recipients of the caller's OWN sent transfers, newest transfer first,
+        limited to recipients still eligible to receive. Each item is the full trimmed name, the
+        E.164 mobile (a number the caller already sent to) and the wallet ID; never an id or email,
+        and never anyone who only sent money TO the caller. A caller without a customer profile gets
+        an empty list. Needs migration 0258 (wallets.wallet_code).
+      x-permission: wallet.transfer.send
+      x-business-rules: [BR-316]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        '200':
+          description: Recent recipients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [displayName, mobile, walletCode]
+                      additionalProperties: false
+                      properties:
+                        displayName: { type: string }
+                        mobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                        walletCode: { $ref: '#/components/schemas/WalletCode' }
+              example: { items: [{ displayName: Ramesh Kumar, mobile: '+919876543210', walletCode: TOHFA123456782 }] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /wallets/me/transfers/otp:
+    post:
+      tags: [Wallet]
+      operationId: requestWalletTransferOtp
+      summary: Quote a transfer and send its confirmation OTP
+      description: |
+        BR-316. Validates the recipient (exactly one of `recipientMobile` / `recipientWalletCode`,
+        the same 404 / 422 `WALLET_TRANSFER_SELF` as lookup) and the per-transfer limits, then
+        returns the server quote (`amount`, `fee`, `total` = amount + fee). While
+        `wallet.transfer_otp_required` is true it sends a one-time code to the CALLER's own
+        registered mobile through the BR-32 OTP machinery (purpose `WALLET_TRANSFER`: 60 s resend
+        cooldown, 429 `OTP_RESEND_TOO_SOON`; three attempts; expiry) and binds the challenge to this
+        recipient identifier and amount. When the switch is off no SMS is sent and the challenge
+        fields are null. `_mockCode` appears only under the local provider over the mock SMS
+        transport, exactly as on the auth OTP endpoints. Shares the lookup rate limit (it resolves
+        the recipient like lookup does). Needs migration 0258.
+      x-permission: wallet.transfer.send
+      x-business-rules: [BR-316, BR-32, BR-150]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of recipientMobile or recipientWalletCode.
+              required: [amount]
+              additionalProperties: false
+              properties:
+                recipientMobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                recipientWalletCode: { $ref: '#/components/schemas/WalletCode' }
+                amount: { $ref: '#/components/schemas/Money' }
+            example: { recipientWalletCode: TOHFA123456782, amount: '500.00' }
+      responses:
+        '202':
+          description: Quote, and the OTP challenge when one was sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [otpRequired, challengeId, expiresAt, resendAvailableAt, attemptsRemaining, amount, fee, total]
+                additionalProperties: false
+                properties:
+                  otpRequired: { type: boolean }
+                  challengeId: { type: [string, 'null'], format: uuid }
+                  expiresAt: { type: [string, 'null'], format: date-time }
+                  resendAvailableAt: { type: [string, 'null'], format: date-time }
+                  attemptsRemaining: { type: [integer, 'null'] }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  fee: { $ref: '#/components/schemas/Money' }
+                  total: { $ref: '#/components/schemas/Money' }
+                  _mockCode: { type: string, description: Dev/test mock SMS transport only. }
+              example: { otpRequired: true, challengeId: 0b6f1c1e-4a5e-4c8e-9d7e-2f1a3b4c5d6e, expiresAt: '2026-12-17T04:16:00Z', resendAvailableAt: '2026-12-17T04:12:00Z', attemptsRemaining: 3, amount: '500.00', fee: '0.00', total: '500.00' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '502': { $ref: '#/components/responses/ServerError' }
 
   /wallets/me/transfers:
     post:
@@ -18088,8 +18233,21 @@ paths:
         whose wallet is not ACTIVE 403 `FORBIDDEN`. `note` is plain text: control, zero-width and bidi
         characters and angle brackets are stripped and whitespace collapsed. After commit the recipient
         gets `wallet.credited` and the sender an in-app `wallet.debited` notification.
+
+        BR-316: the recipient is exactly one of `recipientMobile` or `recipientWalletCode` (422
+        otherwise; own wallet ID 422 `WALLET_TRANSFER_SELF`; unknown wallet ID 404). While
+        `system_config.wallet.transfer_otp_required` is not `false` the body must carry `otp` from
+        `POST /wallets/me/transfers/otp` (missing: 422 `VALIDATION_FAILED` on `body.otp`). The OTP
+        must be the caller's own unused `WALLET_TRANSFER` challenge, requested for this same
+        recipient identifier and amount: otherwise 422 `OTP_INVALID` (a wrong code also carries
+        `attemptsRemaining`), 410 `OTP_EXPIRED`, 429 `OTP_LOCKED` after the third wrong code. It
+        is used once; a transfer that fails after it (balance, caps) rolls back and leaves it usable.
+        A replay of the same Idempotency-Key and payload returns the first 201 without any OTP check.
+        The sender is debited `total` = `amount` + `fee` (`system_config.wallet_transfer.fee`,
+        default 0.00) and the recipient credited `amount`. The response adds `txnCode` (BR-197 code
+        of the sender's debit row), `fee`, `total`, and the recipient's full name.
       x-permission: wallet.transfer.send
-      x-business-rules: [BR-150, BR-36]
+      x-business-rules: [BR-150, BR-36, BR-316]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -18097,13 +18255,23 @@ paths:
           application/json:
             schema:
               type: object
-              required: [recipientMobile, amount]
+              description: Exactly one of recipientMobile or recipientWalletCode.
+              required: [amount]
               additionalProperties: false
               properties:
                 recipientMobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                recipientWalletCode: { $ref: '#/components/schemas/WalletCode' }
                 amount: { $ref: '#/components/schemas/Money' }
                 note: { type: string, maxLength: 100, description: Plain text shown to the recipient; sanitised, blank treated as absent. }
-            example: { recipientMobile: '+919800000002', amount: '250.00', note: Veg share }
+                otp:
+                  type: object
+                  description: Required while wallet.transfer_otp_required is true (BR-316).
+                  required: [challengeId, code]
+                  additionalProperties: false
+                  properties:
+                    challengeId: { type: string, format: uuid }
+                    code: { type: string, pattern: '^[0-9]{4,8}$' }
+            example: { recipientMobile: '+919800000002', amount: '250.00', note: Veg share, otp: { challengeId: 0b6f1c1e-4a5e-4c8e-9d7e-2f1a3b4c5d6e, code: '482913' } }
       responses:
         '201':
           description: Transfer completed (or the replayed original).
@@ -18113,9 +18281,12 @@ paths:
                 allOf:
                   - { $ref: '#/components/schemas/WalletTransfer' }
                   - type: object
-                    required: [balanceAfter]
+                    required: [balanceAfter, txnCode, fee, total]
                     properties:
                       balanceAfter: { $ref: '#/components/schemas/Money' }
+                      txnCode: { type: string, description: 'BR-197 display code of the sender''s debit ledger row, e.g. TXN-0B6F1C1E4A.' }
+                      fee: { $ref: '#/components/schemas/Money' }
+                      total: { $ref: '#/components/schemas/Money', description: amount + fee; exactly what the sender was debited. }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '402':
           description: Insufficient wallet balance (`WALLET_INSUFFICIENT`), carrying `shortfall`, `balance` and `required` (BR-192).
@@ -24102,6 +24273,65 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/customers/support-tickets:
+    get:
+      tags: [Customers]
+      operationId: listAdminCustomerSupportInbox
+      summary: Central customer support inbox (every visible customer's tickets)
+      description: |
+        Every support ticket raised by a customer the caller can see, newest first
+        (`created_at` DESC, id DESC), in one list, so an admin does not have to open each customer
+        (BR-317). Scope `all` (SUPER_ADMIN, TOHFA_ADMIN) lists every customer's tickets; scope `own`
+        (MAIN_WH_ADMIN, SUB_WH_ADMIN) lists only the tickets of customers visible under BR-91 (an
+        order or a top-up at the actor's warehouse, or `preferred_warehouse_id` equal to it), applied
+        in SQL. Out-of-scope tickets are simply absent: the page is empty, never 403. Farmer tickets
+        (`support_tickets.customer_id` NULL, and `/admin/support-tickets`) are never listed here.
+        Each row is the `AdminCustomerSupportTicket` shape with the same BR-97 redaction (per
+        customer, for an `own` actor) plus the customer's id, name and code; no contact field (BR-92).
+        Open a row with `GET /admin/customers/{customerId}/support-tickets/{ticketId}`; replies go to
+        `POST .../replies` (double-gated, BR-97d).
+        Each row carries `assignedTo` (BR-318), and `assignee` narrows the list by it, always
+        inside the BR-91 visibility (it never widens it).
+      x-permission: customer.support_history.view
+      x-business-rules: [BR-317, BR-318, BR-91, BR-97, BR-92]
+      parameters:
+        - { $ref: '#/components/parameters/CursorParam' }
+        - { $ref: '#/components/parameters/LimitParam' }
+        - in: query
+          name: status
+          required: false
+          description: 'Only tickets in this status (API vocabulary; `IN_PROGRESS` matches the stored `INVESTIGATING`).'
+          schema:
+            type: string
+            enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED, CANCELLED]
+        - in: query
+          name: assignee
+          required: false
+          description: |
+            BR-318: `me` = tickets assigned to the caller (resolved from the access token, never
+            from a parameter); `unassigned` = tickets with no assignee; a user id = tickets assigned
+            to that admin. Any other value is 422.
+          schema:
+            oneOf:
+              - { type: string, enum: [me, unassigned] }
+              - { type: string, format: uuid }
+      responses:
+        '200':
+          description: A page of tickets across the visible customers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AdminCustomerSupportInboxItem' } }
+                  page: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/customers/{customerId}:
     get:
       tags: [Customers]
@@ -24457,6 +24687,55 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
           description: '`VALIDATION_FAILED`: invalid body, or the reply names a farmer identity (BR-97c).'
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/customers/{customerId}/support-tickets/{ticketId}/assign:
+    patch:
+      tags: [Customers]
+      operationId: assignAdminCustomerSupportTicket
+      summary: Assign a customer support ticket to an admin (or un-assign it)
+      description: |
+        Sets `support_tickets.assigned_to` (BR-318), the customer-ticket counterpart of
+        `PATCH /admin/support-tickets/{id}/assign` (farmer help-desk). Only
+        `support.ticket.manage_any` may assign (SUPER_ADMIN and TOHFA_ADMIN, both scope `all`);
+        every other role is 403. The resolved scope also decides customer visibility (BR-91).
+
+        `assignedToUserId` is required: a user id assigns, `null` un-assigns. A user id must be an
+        ACTIVE, not deleted user holding a current role that grants `support.ticket.manage_any`
+        (422 `VALIDATION_FAILED` with `errors["body.assignedToUserId"]` otherwise). The ticket row is
+        locked for the change; a `CLOSED` ticket cannot be (re)assigned (409
+        `INVALID_STATE_TRANSITION`). `updated_at` is set, and one audit row
+        `customer_support_ticket.assign` (entity `support_ticket`, before / after assignee id and
+        the customer id, no names) is written in the same transaction. Sending the current assignee
+        again changes nothing: no write and no audit row, the same detail is returned (a safe replay).
+
+        Errors: 404 `NOT_FOUND` when the customer is outside the scope or the ticket is not this
+        customer's (never 403, BR-91). Returns the ticket detail after the change.
+      x-permission: support.ticket.manage_any
+      x-business-rules: [BR-318, BR-91, BR-35]
+      parameters:
+        - { $ref: '#/components/parameters/CustomerIdPathParam' }
+        - { name: ticketId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminCustomerSupportAssignRequest' }
+      responses:
+        '200':
+          description: The ticket after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCustomerSupportTicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`INVALID_STATE_TRANSITION`: the ticket is CLOSED.'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+          description: '`VALIDATION_FAILED`: invalid body, or the assignee is not an active admin holding `support.ticket.manage_any`.'
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/sales/summary:
@@ -27481,13 +27760,19 @@ components:
       type: string
       enum: [RECEIPT, SALE, TRANSFER_OUT, TRANSFER_IN, ADJUSTMENT, WASTAGE, RETURN_IN, RESERVATION, RELEASE]
 
+    WalletCode:
+      type: string
+      description: 'BR-316 public wallet ID: TOHFA + 8 random digits + a Luhn check digit.'
+      pattern: '^TOHFA[0-9]{9}$'
+      example: TOHFA123456782
+
     TransferRecipient:
       type: object
-      description: A transfer counterparty, masked (BR-150g). Never a customer id.
+      description: A transfer counterparty. Never a customer id, never a full mobile.
       required: [displayName, mobileMasked]
       additionalProperties: false
       properties:
-        displayName: { type: string, description: 'Initial of each name part followed by ***, e.g. "B*** K***".' }
+        displayName: { type: string, description: 'On lookup and on the create response the full, trimmed name (BR-316, UNCONFIRMED owner decision); in the GET /wallets/me/transfers history the initial of each name part followed by ***, e.g. "B*** K***" (BR-150g/i).' }
         mobileMasked: { type: string, description: All but the last four digits replaced by *. }
 
     WalletTransfer:
@@ -35055,6 +35340,11 @@ components:
           properties:
             min: { $ref: '#/components/schemas/Money' }
             max: { $ref: '#/components/schemas/Money' }
+        walletCode:
+          description: Only on `GET /wallets/me`, the caller's own public wallet ID (BR-316); null before migration 0258.
+          oneOf:
+            - { $ref: '#/components/schemas/WalletCode' }
+            - { type: 'null' }
 
     WalletTransaction:
       type: object
@@ -35076,6 +35366,15 @@ components:
         remarks: { type: [string, 'null'] }
         txnCode: { type: string, example: TXN-9F3A1C7B20, description: 'Own ledger (`GET /wallets/me/transactions`) only (BR-197). Display code derived from the ledger id: `TXN-` plus ten upper-case hex characters.' }
         orderNumber: { type: [string, 'null'], description: 'Own ledger only (BR-197). Number of the order a row refers to (`refType` ORDER), null otherwise. An online-checkout `ORDER_DEBIT` row references the cart (`refId` is the cart id), so its order is resolved at read time through the order(s) that cart produced: the number when it produced exactly one order, null when none or several. Only the order number is exposed (BR-16).' }
+        counterparty:
+          description: 'Own ledger only (BR-315). On a wallet-transfer row (`refType` WALLET_TRANSFER: `TRANSFER_IN` / `TRANSFER_OUT`) the other party of the transfer: the sender on the received leg, the recipient on the sent leg, chosen by comparing this row''s wallet with the transfer''s wallets. Their display name (`users.full_name`, trimmed) only: never their id, email or mobile. `null` on every other row, and on a transfer row whose other party has no name.'
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [displayName]
+              additionalProperties: false
+              properties:
+                displayName: { type: string, minLength: 1, example: Ganesh }
         status:
           type: string
           enum: [COMPLETED]
@@ -38252,7 +38551,7 @@ components:
       description: |
         A customer's support ticket (`support_tickets`, migration 0008). Allow-list with no farmer
         field (BR-97, BR-16). There is no `closedAt`: the table records no close time.
-      required: [id, ticketNumber, categoryCode, subject, status, priority, messageCount, resolvedAt, createdAt, updatedAt]
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -38267,10 +38566,44 @@ components:
             `INVESTIGATING` for the second state; it is returned as `IN_PROGRESS`. The other values
             are returned as stored.
         priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-318: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
         messageCount: { type: integer, minimum: 0, description: 'Messages the caller can see: for an `own` actor, internal notes removed under BR-97 are not counted.' }
         resolvedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time, description: '`support_tickets.updated_at`, or `createdAt` when the ticket was never updated (the column is nullable).' }
+
+    AdminCustomerSupportInboxItem:
+      type: object
+      description: |
+        One row of the central support inbox (BR-317): every `AdminCustomerSupportTicket` field, with
+        the same BR-97 redaction and `messageCount` rule, plus the customer the ticket belongs to.
+        Only what BR-92 lets a masked actor see of the customer (id, name, code); no mobile, e-mail
+        or address, and no farmer field (BR-16).
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt, customerId, customerName, customerCode]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        ticketNumber: { type: string }
+        categoryCode: { type: string, enum: [QUALITY, QUANTITY, MISSING, WRONG_ITEM, DAMAGED, LATE, PAYMENT, OTHER] }
+        subject: { type: string, description: 'For an `own` actor, farmer-identifying text and the customer''s own contact details are replaced by `[redacted]` (BR-97, BR-92a).' }
+        status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED, CANCELLED], description: 'As `AdminCustomerSupportTicket.status`.' }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-318: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
+        messageCount: { type: integer, minimum: 0, description: 'As `AdminCustomerSupportTicket.messageCount`.' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string, description: '`users.full_name` of the customer.' }
+        customerCode: { type: string, description: '`customers.customer_code` (e.g. `CUS-…`), a display code, never a key.' }
 
     AdminCustomerSupportMessage:
       type: object
@@ -38306,7 +38639,7 @@ components:
       description: |
         `AdminCustomerSupportTicket` plus `description` and the thread (oldest first). Same
         allow-list rules (BR-97, BR-16).
-      required: [id, ticketNumber, categoryCode, subject, status, priority, messageCount, resolvedAt, createdAt, updatedAt, description, messages]
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt, description, messages]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -38315,12 +38648,38 @@ components:
         subject: { type: string }
         status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED], description: 'DB `INVESTIGATING` is returned as `IN_PROGRESS` (see `AdminCustomerSupportTicket.status`).' }
         priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-318: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
         messageCount: { type: integer, minimum: 0 }
         resolvedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         description: { type: string, description: '`support_tickets.description`, or an empty string when it is NULL; redacted like `subject` for an `own` actor.' }
         messages: { type: array, items: { $ref: '#/components/schemas/AdminCustomerSupportMessage' } }
+
+    SupportTicketAssignee:
+      type: object
+      description: |
+        BR-318: the admin a customer support ticket is assigned to. The user id and display name
+        (`users.full_name`) only: no mobile, e-mail, role or any farmer field.
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    AdminCustomerSupportAssignRequest:
+      type: object
+      description: |
+        Body of `PATCH /admin/customers/{customerId}/support-tickets/{ticketId}/assign` (BR-318).
+        `assignedToUserId` is required so an empty body is 422, never an accidental un-assignment.
+      required: [assignedToUserId]
+      additionalProperties: false
+      properties:
+        assignedToUserId: { type: [string, 'null'], format: uuid, description: 'An admin holding `support.ticket.manage_any`, or null to un-assign.' }
 
     AdminCustomerSupportReplyRequest:
       type: object

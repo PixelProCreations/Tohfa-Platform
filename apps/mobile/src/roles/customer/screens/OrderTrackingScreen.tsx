@@ -445,20 +445,24 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
           </View>
         </View>
 
-        {/* ── DELIVERY STATES ROW ───────────────────────────────────────────── */}
-        <View style={styles.deliveryStatesRow}>
-          <Text style={styles.deliveryStatesLabel}>{pickup ? t('customer.orders.tracking.pickupStates') : t('customer.orders.tracking.deliveryStates')}</Text>
-          <View style={styles.deliveryStatesRight}>
-            {!pickup && !!(tracking?.estimatedArrival ?? order.deliveryDate) && (
-              <Text style={styles.deliveryDateText}>{formatIstDate(tracking?.estimatedArrival ?? order.deliveryDate)}</Text>
-            )}
-            <View style={styles.arriveTomorrowPill}>
-              <Text style={styles.arriveTomorrowPillText} testID="order-status-pill">
-                {isActiveStatus(status) ? activeOrderBadge({ status: status ?? '', fulfillmentType: order.fulfillmentType, deliveryDate: order.deliveryDate }) : orderStatusLabel(status)}
-              </Text>
+        {/* ── DELIVERY STATES ROW (delivery orders only) ─────────────────────────────────
+            A pickup order has no "Pickup states" row or status pill: its progress is the steps below, and the
+            pill ("Ready to collect") read oddly next to "Order collected". */}
+        {!pickup && (
+          <View style={styles.deliveryStatesRow}>
+            <Text style={styles.deliveryStatesLabel}>{t('customer.orders.tracking.deliveryStates')}</Text>
+            <View style={styles.deliveryStatesRight}>
+              {!!(tracking?.estimatedArrival ?? order.deliveryDate) && (
+                <Text style={styles.deliveryDateText}>{formatIstDate(tracking?.estimatedArrival ?? order.deliveryDate)}</Text>
+              )}
+              <View style={styles.arriveTomorrowPill}>
+                <Text style={styles.arriveTomorrowPillText} testID="order-status-pill">
+                  {isActiveStatus(status) ? activeOrderBadge({ status: status ?? '', fulfillmentType: order.fulfillmentType, deliveryDate: order.deliveryDate }) : orderStatusLabel(status)}
+                </Text>
+              </View>
             </View>
           </View>
-        </View>
+        )}
 
         <View style={styles.dashedDivider} />
 
@@ -586,7 +590,9 @@ export const OrderTrackingScreen: React.FC<OrderTrackingScreenProps> = ({ orderI
                         <Text style={styles.completedPillText}>{t('customer.orders.tracking.completed')}</Text>
                       </View>
                     )}
-                    {step.state === 'active' && (
+                    {/* No pill on a pickup order's last step: it has not happened yet (the customer collects it),
+                        and "Order collected" next to "In progress" or "Ready to collect" reads as a contradiction. */}
+                    {step.state === 'active' && step.status !== 'PICKED_UP' && (
                       <View style={styles.inProgressPill}>
                         <Text style={styles.inProgressPillText}>{t('customer.orders.tracking.inProgress')}</Text>
                       </View>
