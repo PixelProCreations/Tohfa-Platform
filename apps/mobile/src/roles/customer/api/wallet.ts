@@ -118,7 +118,8 @@ export type WalletTransactionType =
   | 'SUBSCRIPTION_DEBIT'
   | 'ADJUSTMENT'
   | 'TRANSFER_OUT'
-  | 'TRANSFER_IN';
+  | 'TRANSFER_IN'
+  | 'TRANSFER_FEE';
 
 /** `WalletTransaction`: `amount` is signed (negative = debit). */
 export interface WalletTransaction {

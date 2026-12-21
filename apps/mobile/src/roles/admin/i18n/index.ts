@@ -80,6 +80,7 @@ import auditsTierConfigEn from './auditsTierConfig.en.json';
 import auditDetailsRecordsEn from './auditDetailsRecords.en.json';
 // Warehouse order workflow screens (stock check, cancel, issue, delivery prep, dispatch) catalogue.
 import ordersWorkflowEn from './ordersWorkflow.en.json';
+import ordersWorkflowTa from './ordersWorkflow.ta.json';
 // Warehouse order dashboard, detail, status history and ready-for-pickup screens catalogue.
 import ordersLiveEn from './ordersLive.en.json';
 import ordersLiveTa from './ordersLive.ta.json';
@@ -229,6 +230,7 @@ const ta: Record<string, string> = {
   ...zonesTa,
   ...receivingQcPhotosTa,
   ...receivingShortfallTa,
+  ...ordersWorkflowTa,
   ...ordersLiveTa,
   ...adminAccountsTa,
   ...adminAccountCreateTa,

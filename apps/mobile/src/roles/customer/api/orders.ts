@@ -160,6 +160,11 @@ export interface OrderGatewayPayment {
   currency: 'INR';
   /** ISO time after which the server cancels the order and releases stock. */
   expiresAt: string;
+  /**
+   * BR-330: `EXPIRED` = the server closed this payment (order cancelled, or its stock moved): never
+   * open the Razorpay sheet for it. Absent on a server that predates the field (treat as open).
+   */
+  status?: 'OPEN' | 'EXPIRED';
 }
 
 export interface OrderLine {
@@ -325,7 +330,8 @@ export interface VerifyOrderPaymentBody {
  * POST /orders/{id}/payment/verify. 200 -> the Order (CONFIRMED once captured);
  * 202 PAYMENT_PENDING -> the body is not an Order (still `authorized`), so the
  * caller polls GET /orders/{id}. Errors: 422 PAYMENT_SIGNATURE_INVALID,
- * 409 PAYMENT_AMOUNT_MISMATCH / ORDER_PAYMENT_EXPIRED, 404 not own order.
+ * 409 PAYMENT_AMOUNT_MISMATCH / ORDER_PAYMENT_EXPIRED (BR-330: also when the order was cancelled
+ * or its stock moved after the sheet opened), 404 not own order.
  */
 export function verifyOrderPayment(id: string, body: VerifyOrderPaymentBody): Promise<Order | { code?: string }> {
   return api.post<Order | { code?: string }>(`/orders/${encodeURIComponent(id)}/payment/verify`, body, undefined, { timeoutMs: 20_000 });

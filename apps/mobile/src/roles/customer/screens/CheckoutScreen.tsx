@@ -40,6 +40,7 @@ import {
   type Order,
   type PaymentMethod,
 } from '../api/orders';
+import { onAppForeground } from '../state/onForeground';
 import { outcomeForOrder, useCancelPendingOrder, useOrderPayment, type OrderPaymentOutcome } from '../api/orderPayment';
 import { useWalletBalance } from '../api/wallet';
 import { formatAddressLine, useAddresses } from '../api/addresses';
@@ -419,7 +420,7 @@ type UiPaymentMethod = 'upi' | 'card' | 'cod' | 'netbanking' | 'wallets';
 type PaymentNotice =
   | { kind: 'pending'; order: Order }
   | { kind: 'retryable'; order: Order; message: string }
-  | { kind: 'closed'; message: string };
+  | { kind: 'closed'; message: string; /** BR-330: the order the expired payment belonged to (a way back to it). */ orderId?: string };
 
 function methodLabel(order: Order | null): string {
   if (order?.paymentMethodLabel) return order.paymentMethodLabel;
@@ -640,7 +641,8 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
         });
         return;
       case 'expired':
-        setPaymentNotice({ kind: 'closed', message: t('customer.checkout.screen.pay.expired') });
+        // BR-330: the payment can no longer be made; never reopen the gateway for this order.
+        setPaymentNotice({ kind: 'closed', message: t('customer.checkout.screen.pay.paymentExpired'), orderId: outcome.order.id });
         return;
     }
   };
@@ -706,6 +708,17 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
       setErrorText(mapProblem(err).message);
     }
   };
+
+  // BR-330: back in the foreground the unpaid order is re-read, so a payment page that went stale while
+  // the app was away (order cancelled, stock moved) turns into the expired notice instead of Retry.
+  // Skipped while a payment call is running: that call reads the server state itself.
+  useEffect(() => {
+    if (paymentNotice === null || paymentNotice.kind === 'closed' || busy) return undefined;
+    const unpaid = paymentNotice.order;
+    return onAppForeground(() => {
+      void handleCheckStatus(unpaid);
+    });
+  }, [paymentNotice, busy]);
 
   // Quote failures (SLOT_FULL, 501, 404 address...) use the same recovery as checkout.
   useEffect(() => {
@@ -1022,6 +1035,17 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
             {paymentNotice.kind === 'closed' && (
               <>
                 <Text style={styles.policyText}>{paymentNotice.message}</Text>
+                {!!paymentNotice.orderId && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      checkoutDraftStore.setDraft(null);
+                      onNavigate?.('OrderTracking', { orderId: paymentNotice.orderId });
+                    }}
+                    testID="checkout-view-expired-order"
+                  >
+                    <Text style={styles.readPolicyLink}>{t('customer.checkout.screen.success.viewOrder')}</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity onPress={() => backToCart(null)} testID="checkout-back-to-cart">
                   <Text style={styles.readPolicyLink}>{t('customer.checkout.screen.goToCart')}</Text>
                 </TouchableOpacity>

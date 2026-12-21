@@ -1352,5 +1352,15 @@
   "admin.error.ATTENDANCE_CORRECTION_LOCKED": "இந்த வருகை ஏற்கனவே பதிவு செய்யப்பட்டுள்ளது. முதன்மைக் கிடங்கு நிர்வாகி மட்டுமே இதைத் திருத்த முடியும்.",
   "staff.attendanceDetail.pastDayLocked": "இது கடந்த நாள். உங்கள் பங்கு இன்றைய வருகையை மட்டுமே குறிக்க முடியும்.",
   "staff.attendanceDetail.correctionLocked": "வருகை ஏற்கனவே குறிக்கப்பட்டுள்ளது. முதன்மைக் கிடங்கு நிர்வாகி மட்டுமே வருகையைத் திருத்த முடியும்.",
-  "staffAccess.correction.todayOnly": "உங்கள் பங்கு இன்றைய வருகையை மட்டுமே குறிக்க முடியும், எனவே தேதி இன்றைக்கு நிலையானது."
+  "staffAccess.correction.todayOnly": "உங்கள் பங்கு இன்றைய வருகையை மட்டுமே குறிக்க முடியும், எனவே தேதி இன்றைக்கு நிலையானது.",
+  "customersMgmt.chart.noRegistrations": "இந்தக் காலத்தில் வாடிக்கையாளர் பதிவுகள் எதுவும் இல்லை.",
+  "produce.addCrop.close": "மூடு",
+  "produce.addCrop.titleView": "பயிர் வகை விவரங்கள்",
+  "receiving.batchAssign.goodsReceiptPending": "உறுதிப்படுத்தும்போது எண் வழங்கப்படும்",
+  "wallet.topup.enterAmount": "தொகையை உள்ளிடவும்",
+  "wallet.topup.currencySymbol": "₹",
+  "listingsAdmin.deliverTo": "கிடங்குக்கு வழங்கு",
+  "listingsAdmin.deliverToLoading": "கிடங்குகள் ஏற்றப்படுகின்றன…",
+  "listingsAdmin.deliverToNone": "தேர்ந்தெடுக்க கிடங்குகள் எதுவும் இல்லை.",
+  "listingsAdmin.deliverToPick": "அங்கீகரிக்க, விநியோகக் கிடங்கைத் தேர்ந்தெடுக்கவும்."
 }

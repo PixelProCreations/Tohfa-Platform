@@ -134,6 +134,8 @@ describe('startOrderPayment (BR-220 / BR-221 / BR-224)', () => {
     expect(out.status).toBe('cancelled');
     expect(d.verifyOrderPayment).not.toHaveBeenCalled();
     open.mockResolvedValueOnce({ status: 'success', paymentId: 'pay_2', orderId: 'order_rzp_1', signature: 'sig_2' });
+    // BR-330: a retry re-reads the order first (it must still be payable); then verify + poll confirm it.
+    vi.mocked(d.fetchOrder!).mockResolvedValueOnce(PENDING);
     const retried = await payPendingOrder(out.order, {}, d);
     expect(retried.status).toBe('confirmed');
     expect(open.mock.calls[1]?.[0]).toMatchObject({ orderId: 'order_rzp_1' });
@@ -242,6 +244,8 @@ describe('CheckoutScreen gateway payment (BR-220..BR-224)', () => {
     expect(hasTestId(root, 'order-success')).toBe(false);
     expect(hasTestId(root, 'checkout-payment-retryable')).toBe(true);
 
+    // BR-330: Retry payment first re-reads the order, which is still awaiting payment here.
+    routesWith({ ...PENDING, paymentMethod: 'NETBANKING' });
     await press(root, 'checkout-retry-payment');
     expect(sdkOpen).toHaveBeenCalledTimes(2);
     expect(sdkOpen.mock.calls[1]?.[0]).toMatchObject({ order_id: 'order_rzp_1', method: 'netbanking' });

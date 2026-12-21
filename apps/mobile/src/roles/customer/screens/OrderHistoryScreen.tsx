@@ -314,7 +314,7 @@ const styles = StyleSheet.create({
   productThumb: {
     width: 56,
     height: 56,
-    borderRadius: 12,
+    borderRadius: customerRadius.input,
     overflow: 'hidden',
     backgroundColor: customerColors.neutral.neutral100,
   },

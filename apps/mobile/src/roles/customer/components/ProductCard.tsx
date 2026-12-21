@@ -18,7 +18,7 @@ import { cartQueryKeys, useAddToCart } from '../api/cart';
 import { mapProblem } from '../api/problem';
 import { clampKg, formatRupees, type Quantity } from '../utils/money';
 import { isPurchasable, productCardVisual } from '../utils/productAvailability';
-import { customerFonts, customerColors } from '../theme';
+import { customerFonts, customerColors, customerRadius } from '../theme';
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
@@ -344,7 +344,7 @@ const styles = StyleSheet.create({
   image: {
     width: '100%',
     height: 82,
-    borderRadius: 12,
+    borderRadius: customerRadius.input,
   },
   imageCompact: {
     width: '100%',

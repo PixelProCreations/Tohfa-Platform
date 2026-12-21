@@ -20,6 +20,8 @@ import Svg, { Path, Circle } from 'react-native-svg';
 import {
   customerColors,
   customerFonts,
+  customerSpacing,
+  customerType,
 } from '../theme';
 import { CustomerFloatingNav, type CustomerActiveTab, CustomerDeliveryAddressModal } from '../components';
 import { ServiceAreaRequestCard, prefillFromAddress } from '../components/ServiceAreaRequestFlow';
@@ -663,13 +665,13 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
               <TextInput
                 value={homeSearchText}
                 onChangeText={setHomeSearchText}
-                placeholder={t('customer.account.help.searchPlaceholder') || 'Search...'}
+                placeholder={t('customer.account.help.searchPlaceholder')}
                 placeholderTextColor={customerColors.neutral.neutral600}
                 style={styles.homeSearchInput}
                 maxLength={SEARCH_MAX_LENGTH}
                 returnKeyType="search"
                 autoCorrect={false}
-                accessibilityLabel={t('customer.account.help.searchPlaceholder') || 'Search...'}
+                accessibilityLabel={t('customer.account.help.searchPlaceholder')}
                 testID="home-search-input"
               />
               {searching ? (
@@ -1277,16 +1279,16 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    rowGap: 16,
+    paddingHorizontal: customerSpacing[16],
+    rowGap: customerSpacing[16],
   },
   homeSearchStatus: {
-    paddingVertical: 24,
+    paddingVertical: customerSpacing[24],
     alignItems: 'center',
     textAlign: 'center',
   },
   homeSearchStatusText: {
-    fontSize: 14,
+    fontSize: customerType.support.fontSize,
     color: customerColors.neutral.neutral600,
     fontFamily: customerFonts.regular,
   },

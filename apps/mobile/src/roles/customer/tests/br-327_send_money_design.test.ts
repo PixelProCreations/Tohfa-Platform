@@ -115,23 +115,26 @@ describe('BR-327: payloads', () => {
   });
 
   it('BR-327: the success message names the amount, the recipient and the number or wallet ID used', () => {
-    expect(successMessage({ amount: '500.00' as Money, displayName: 'Ramesh Kumar' }, { mode: 'mobile', mobile: '+919876543210' }))
-      .toEqual({ amount: '₹ 500.00', name: 'Ramesh Kumar', contact: '+91 98765 43210' });
-    expect(successMessage({ amount: '500.00' as Money, displayName: 'Ramesh Kumar' }, { mode: 'wallet', walletCode: 'TOHFA123456782' }))
-      .toEqual({ amount: '₹ 500.00', name: 'Ramesh Kumar', contact: 'TOHFA123456782' });
+    // BR-150g: the server only ever sends the MASKED name to a customer, so that is what the card shows.
+    expect(successMessage({ amount: '500.00' as Money, displayName: 'R*** K***' }, { mode: 'mobile', mobile: '+919876543210' }))
+      .toEqual({ amount: '₹ 500.00', name: 'R*** K***', contact: '+91 98765 43210' });
+    expect(successMessage({ amount: '500.00' as Money, displayName: 'R*** K***' }, { mode: 'wallet', walletCode: 'TOHFA123456782' }))
+      .toEqual({ amount: '₹ 500.00', name: 'R*** K***', contact: 'TOHFA123456782' });
   });
 });
 
 describe('BR-327: Search person', () => {
   const people = [
-    { displayName: 'Ramesh Kumar', mobile: '+919876543210', walletCode: 'TOHFA123456782' },
-    { displayName: 'Priya Sharma', mobile: '+919812345678', walletCode: 'TOHFA000000000' },
+    // BR-150g: recent recipients carry the masked name (e.g. 'R*** K***'), so a name search can only match its letters.
+    { displayName: 'R*** K***', mobile: '+919876543210', walletCode: 'TOHFA123456782' },
+    { displayName: 'P*** S***', mobile: '+919812345678', walletCode: 'TOHFA000000000' },
   ];
-  it('BR-327: typing filters by name (any case) or by digits', () => {
+  it('BR-327: typing filters by the (masked) name (any case) or by digits', () => {
     expect(filterRecipients(people, '')).toEqual(people);
-    expect(filterRecipients(people, 'priya').map((p) => p.displayName)).toEqual(['Priya Sharma']);
-    expect(filterRecipients(people, '98765').map((p) => p.displayName)).toEqual(['Ramesh Kumar']);
-    expect(filterRecipients(people, '+91 98123').map((p) => p.displayName)).toEqual(['Priya Sharma']);
+    expect(filterRecipients(people, 'p')).toEqual([people[1]]);
+    expect(filterRecipients(people, 'R*')).toEqual([people[0]]);
+    expect(filterRecipients(people, '98765').map((p) => p.displayName)).toEqual(['R*** K***']);
+    expect(filterRecipients(people, '+91 98123').map((p) => p.displayName)).toEqual(['P*** S***']);
     expect(filterRecipients(people, 'nobody')).toEqual([]);
   });
 });

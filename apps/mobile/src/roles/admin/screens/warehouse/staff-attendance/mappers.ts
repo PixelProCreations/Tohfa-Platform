@@ -57,7 +57,7 @@ import { matchesDashboardFilter, SELECTABLE_ATTENDANCE_STATUSES } from './attend
 
 /**
  * docs/rbac.json codes the staff & attendance screens check. BR-84 (owner
- * instruction 2026-12-11, awaiting sign-off): a Sub Warehouse Admin holds the
+ * instruction 2026-12-11, owner-approved (confirmed by the owner in review, Dec 2026)): a Sub Warehouse Admin holds the
  * roster read, attendance view and mark at `own` (its one warehouse), but not
  * manage and not correct, so it marks TODAY only.
  */

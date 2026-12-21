@@ -509,12 +509,12 @@ export function AddCropTypeScreen({ can, crop, readOnly = false, onBack, onSucce
         >
           <Text style={styles.sectionHeading}>{t('produce.addCrop.formHeading')}</Text>
 
-          {/* View mode: pointerEvents none stops every field, picker and button inside; the ScrollView still scrolls. */}
-          <View pointerEvents={readOnly ? 'none' : 'auto'}>
-
+          {/* View mode: each card (and the image box) sets pointerEvents none, which stops every field, picker and
+              button inside while the ScrollView still scrolls. Set per card, not on a wrapper View, so the cards
+              stay direct siblings of the Save / Cancel row (the spacing the form was designed with). */}
           {/* Section 1 · Basic crop information */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section1')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             <Text style={styles.fieldLabel}>{t('produce.addCrop.name')} *</Text>
             <TextInput
               testID="addCrop.input.name"
@@ -582,21 +582,23 @@ export function AddCropTypeScreen({ can, crop, readOnly = false, onBack, onSucce
 
           {/* Upload Crop Image (BR-263): pick, upload as CROP_IMAGE, thumbnail, Replace / Remove */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.uploadImage')}</Text>
-          <CropImageField
-            image={image}
-            enabled={canManage}
-            look={{
-              box: styles.dashedUploadBox,
-              unavailable: styles.actionUnavailable,
-              innerBtn: styles.uploadInnerBtn,
-              innerBtnText: styles.uploadInnerBtnText,
-              helper: styles.helperText,
-            }}
-          />
+          <View pointerEvents={readOnly ? 'none' : 'auto'}>
+            <CropImageField
+              image={image}
+              enabled={canManage}
+              look={{
+                box: styles.dashedUploadBox,
+                unavailable: styles.actionUnavailable,
+                innerBtn: styles.uploadInnerBtn,
+                innerBtnText: styles.uploadInnerBtnText,
+                helper: styles.helperText,
+              }}
+            />
+          </View>
 
           {/* Section 2 · Botanical & classification */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section2')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             {renderSelect({
               fieldKey: 'scientificName',
               label: t('produce.addCrop.scientificName'),
@@ -629,7 +631,7 @@ export function AddCropTypeScreen({ can, crop, readOnly = false, onBack, onSucce
 
           {/* Section 3 · Growing information */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section3')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             {renderSelect({
               fieldKey: 'season',
               label: t('produce.addCrop.season'),
@@ -679,7 +681,7 @@ export function AddCropTypeScreen({ can, crop, readOnly = false, onBack, onSucce
           {/* Section 4 · Growth stages */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section4')}</Text>
           <Text style={[styles.helperText, styles.helperTextBeforeCard]}>{t('produce.addCrop.stagesHint')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             {/* BR-264: a growth pattern fills the stage rows below; no "+ Add" (patterns are server reference data). */}
             {renderSelect({
               fieldKey: 'growthPattern',
@@ -788,8 +790,6 @@ export function AddCropTypeScreen({ can, crop, readOnly = false, onBack, onSucce
                 {t('produce.addCrop.total', { days: stageTotal(form.stages) })}
               </Text>
             </View>
-          </View>
-
           </View>
 
           {readOnly ? (

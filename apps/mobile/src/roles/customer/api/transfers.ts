@@ -2,8 +2,8 @@
  * Wallet-to-wallet transfers (BR-150, BR-327).
  *
  * The recipient is named by exactly ONE of mobile (E.164) or public wallet ID (`TOHFA` + 9
- * digits). Lookup returns the recipient's full name and a masked mobile (BR-327, owner decision,
- * UNCONFIRMED). The limits, the fee and whether an OTP is needed come from
+ * digits). Lookup, the create response and the recent list carry the recipient's MASKED name and a
+ * masked mobile (BR-150g: a customer never sees another customer's full name). The limits, the fee and whether an OTP is needed come from
  * `GET /wallets/me/transfers/config` (system_config), never from app constants.
  *
  * Flow: lookup -> `POST /transfers/otp` (server quote amount / fee / total, and an OTP to the

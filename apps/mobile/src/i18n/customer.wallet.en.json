@@ -30,6 +30,7 @@
   "customer.wallet.tx.title.adjustment": "Adjustment",
   "customer.wallet.tx.title.moneySent": "Money Sent",
   "customer.wallet.tx.title.moneyReceived": "Money Received",
+  "customer.wallet.tx.title.transferFee": "Transfer fee",
   "customer.wallet.tx.title.other": "Transaction",
   "customer.wallet.tx.from": "From {{name}}",
   "customer.wallet.tx.to": "To {{name}}",

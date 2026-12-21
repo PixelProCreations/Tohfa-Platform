@@ -142,7 +142,7 @@
   "customer.checkout.screen.pay.cancelled": "Payment was not completed. Your items are held for a few minutes: retry the payment or cancel the order.",
   "customer.checkout.screen.pay.checkStatus": "Check status",
   "customer.checkout.screen.pay.confirming": "Confirming your payment",
-  "customer.checkout.screen.pay.expired": "The payment window has closed and this order was cancelled. If money was debited it will be refunded.",
+  "customer.checkout.screen.pay.paymentExpired": "This payment has expired because the order was cancelled or changed. It can no longer be paid. If money was debited it will be refunded.",
   "customer.checkout.screen.pay.failed": "The payment did not go through. You can retry the payment or cancel the order.",
   "customer.checkout.screen.pay.orderCancelled": "Order cancelled. Your items have been released.",
   "customer.checkout.screen.pay.pendingBody": "We have not received confirmation from the bank yet. Your order is confirmed as soon as the payment lands. Check the order for updates.",

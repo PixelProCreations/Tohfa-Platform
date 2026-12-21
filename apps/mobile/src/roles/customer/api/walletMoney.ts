@@ -144,6 +144,8 @@ const TITLES: Record<WalletTransactionType, [string, TxVisual]> = {
   ADJUSTMENT: ['Adjustment', 'other'],
   TRANSFER_OUT: ['Money Sent', 'transfer_out'],
   TRANSFER_IN: ['Money Received', 'transfer_in'],
+  // BR-327: the sender-only fee debit row of a wallet transfer.
+  TRANSFER_FEE: ['Transfer fee', 'other'],
 };
 
 export function presentTransaction(

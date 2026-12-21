@@ -235,6 +235,7 @@ const TX_TITLE_KEYS: Record<WalletTransactionType, TranslationKey> = {
   ADJUSTMENT: 'customer.wallet.tx.title.adjustment',
   TRANSFER_OUT: 'customer.wallet.tx.title.moneySent',
   TRANSFER_IN: 'customer.wallet.tx.title.moneyReceived',
+  TRANSFER_FEE: 'customer.wallet.tx.title.transferFee',
 };
 
 function amountErrorText(reason: 'empty' | 'invalid' | 'below_min' | 'above_max', limits?: { min: string; max: string } | null): string | null {

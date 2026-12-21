@@ -193,7 +193,8 @@ export function resumePendingOrderPayment(overrides: Partial<ResumeOrderPaymentD
       if (state.pending?.orderId !== p.orderId) return null; // cleared or replaced
       try {
         const order = await deps.fetchOrder(p.orderId);
-        if (order.status !== 'PENDING_PAYMENT') {
+        // BR-330: a closed payment attempt is as final as a cancelled order for what the UI may say.
+        if (order.status !== 'PENDING_PAYMENT' || order.payment?.status === 'EXPIRED') {
           if (state.pending?.orderId !== p.orderId) return null;
           await clearPendingOrderPayment(p.orderId);
           emit({ resolved: order });

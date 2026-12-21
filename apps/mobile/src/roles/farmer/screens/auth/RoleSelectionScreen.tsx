@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, ScrollView, Image } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
-import { useTheme, authPalette as P, typography } from '../../theme';
+import { useTheme, authPalette as P, typography, spacing, MIN_TOUCH_TARGET } from '../../theme';
 import customerCardImage from '../../assets/customer.jpg';
 import farmerCardImage from '../../assets/farmer.jpg';
 import { t, getLocale, setLocale } from '../../../../i18n/farmer';
@@ -33,7 +33,7 @@ export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }
       <View style={styles.header}>
         <TouchableOpacity
           activeOpacity={0.7}
-          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          hitSlop={{ top: spacing.sm, bottom: spacing.sm, left: spacing.sm, right: spacing.sm }}
           accessibilityRole="button"
           accessibilityLabel={t('farmer.auth.roleSelect.backA11y')}
           style={[
@@ -133,9 +133,9 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   backButtonCircle: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: MIN_TOUCH_TARGET / 2,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
@@ -144,8 +144,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    height: 44,
-    borderRadius: 22,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: MIN_TOUCH_TARGET / 2,
     borderWidth: 1.5,
   },
   localeText: {

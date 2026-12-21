@@ -61,7 +61,11 @@ export type OrderPaymentOutcome =
       code?: string;
       description?: string;
     }
-  /** The server cancelled the order (payment window passed / late capture => REFUND_DUE). */
+  /**
+   * The payment can no longer be made (BR-330): the server cancelled the order (window passed, the
+   * customer or an admin cancelled it) or closed the payment because its stock moved. The sheet is
+   * never opened for it again. A late capture is refunded server-side.
+   */
   | { status: 'expired'; order: Order };
 
 export interface PaySheetOptions {
@@ -115,11 +119,14 @@ function methodHint(order: Order, fallback?: string): string | undefined {
   return fallback;
 }
 
+/** BR-330: the server closed this order's payment attempt (the order itself may still read PENDING_PAYMENT). */
+export const isPaymentExpired = (order: Order): boolean => order.payment?.status === 'EXPIRED';
+
 /** The terminal outcome a server order status maps to, or null while still awaiting payment. */
 export function outcomeForOrder(order: Order): OrderPaymentOutcome | null {
   if (order.status === 'CONFIRMED') return { status: 'confirmed', order };
   if (order.status === 'CANCELLED') return { status: 'expired', order };
-  if (order.status === 'PENDING_PAYMENT') return null;
+  if (order.status === 'PENDING_PAYMENT') return isPaymentExpired(order) ? { status: 'expired', order } : null;
   // Already past CONFIRMED (e.g. a replay of an old key): not a fresh success; let the UI link to the order.
   return { status: 'pending', order };
 }
@@ -152,11 +159,41 @@ export async function pollOrderPayment(
  * PENDING_PAYMENT, then verify + poll. Reuses the order's own gatewayOrderId.
  */
 export async function payPendingOrder(
-  order: Order,
-  options: PaySheetOptions & { methodHint?: string } = {},
+  initialOrder: Order,
+  options: PaySheetOptions & {
+    methodHint?: string;
+    /**
+     * BR-330: re-read the order from the server before the sheet opens, so a stale payment page
+     * (order cancelled / stock moved while the app was away) can never be used. Default true; the
+     * first attempt right after checkout passes false (the order was read a moment ago).
+     */
+    recheck?: boolean;
+  } = {},
   overrides: Partial<OrderPaymentDeps> = {},
 ): Promise<OrderPaymentOutcome> {
   const deps: OrderPaymentDeps = { ...defaultDeps, ...overrides };
+  let order = initialOrder;
+  if (isPaymentExpired(order)) {
+    await clearPendingOrderPayment(order.id);
+    return { status: 'expired', order };
+  }
+  if (options.recheck !== false) {
+    try {
+      const fresh = await deps.fetchOrder(order.id);
+      const out = outcomeForOrder(fresh);
+      if (out !== null) {
+        if (out.status !== 'pending') await clearPendingOrderPayment(order.id);
+        return out;
+      }
+      order = fresh;
+    } catch (err) {
+      if (err instanceof ApiError && (err.status === 404 || err.status === 403)) {
+        await clearPendingOrderPayment(order.id);
+        return { status: 'expired', order };
+      }
+      // Offline / 5xx: carry on with the order we have; verify is the authority and answers 409 if it expired.
+    }
+  }
   const payment = order.payment;
   if (payment == null || !payment.razorpayKeyId || !payment.gatewayOrderId) {
     return { status: 'failed', order, reason: 'unavailable' };
@@ -239,7 +276,7 @@ export async function startOrderPayment(
   }
   const m = input.checkout.paymentMethod;
   const hint = m === 'UPI' || m === 'CARD' || m === 'NETBANKING' ? METHOD_HINT[m] : undefined;
-  return payPendingOrder(order, { ...input, ...(hint !== undefined ? { methodHint: hint } : {}) }, deps);
+  return payPendingOrder(order, { ...input, recheck: false, ...(hint !== undefined ? { methodHint: hint } : {}) }, deps);
 }
 
 /** One key per cancel tap on a given order. */

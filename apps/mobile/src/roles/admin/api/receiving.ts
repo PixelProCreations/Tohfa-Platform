@@ -117,6 +117,7 @@ export interface GoodsReceiptDto {
   rejectedQtyKg?: QuantityKg;
   rejectionReason?: string | null;
   vehicleNumber?: string | null;
+  /** BR-314: the receipt's photos as short-lived signed read URLs (never storage keys). */
   photos?: string[];
   status: GoodsReceiptStatus;
   /** A user uuid only; the spec carries no name. */
@@ -150,6 +151,12 @@ export interface GoodsReceiptCreate {
   warehouseId: string;
   grossQtyKg: QuantityKg;
   vehicleNumber?: string;
+  /**
+   * BR-314: up to 5 ids of the admin's own GRN_PHOTO uploads (`SignedUploadTarget.id`).
+   * The old `photos` field is not sent: the server refuses anything in it. No screen
+   * attaches receipt photos yet (the wizard has no photo section on its receipt step).
+   */
+  photoUploadIds?: string[];
   photos?: string[];
   remarks?: string;
   /** BR-321: required by the server when the gross is below what the order still expects. */
@@ -171,6 +178,11 @@ export type QualityCheckParameter = 'APPEARANCE' | 'SIZE_UNIFORMITY' | 'MOISTURE
 export interface QualityCheckItem {
   parameter: QualityCheckParameter;
   passed: boolean;
+  /**
+   * BR-314: up to 5 ids of the admin's own QC_ITEM_PHOTO uploads for this point. No screen
+   * attaches them yet (the checklist rows have no photo section).
+   */
+  photoUploadIds?: string[];
 }
 
 /** docs/openapi.yaml `QualityCheckCreate`, plus the server-required `items`. */

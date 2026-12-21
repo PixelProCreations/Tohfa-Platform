@@ -1,5 +1,5 @@
 /**
- * BR-84 (owner instruction 2026-12-11, awaiting sign-off): the warehouse Staff
+ * BR-84 (owner instruction 2026-12-11, owner-approved (confirmed by the owner in review, Dec 2026)): the warehouse Staff
  * module is opened to the Sub Warehouse Admin, confined to its own warehouse,
  * mainly so it can mark today's attendance of its floor staff.
  *
