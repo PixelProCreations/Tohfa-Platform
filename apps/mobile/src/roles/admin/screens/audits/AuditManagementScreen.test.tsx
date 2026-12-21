@@ -13,7 +13,6 @@ import type { AuditSummaryDto } from '../../api/audits';
 
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
-  SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   StatusBar: 'StatusBar',
   StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s },
@@ -24,7 +23,7 @@ vi.mock('react-native', () => ({
 vi.mock('react-native-svg', () => ({ default: 'Svg', Circle: 'Circle', Line: 'Line', Path: 'Path', Rect: 'Rect' }));
 // The screen renders ScreenStatusBar; the real module pulls in react-native's
 // Platform and react-native-safe-area-context, neither of which this file mocks.
-vi.mock('@tohfa/mobile-ui', () => ({ ScreenStatusBar: 'ScreenStatusBar' }));
+vi.mock('@tohfa/mobile-ui', () => ({ SafeAreaView: 'SafeAreaView', ScreenStatusBar: 'ScreenStatusBar' }));
 
 const hooks = vi.hoisted(() => ({ useAuditCompliance: vi.fn(), useAuditList: vi.fn() }));
 vi.mock('./useAuditsData', () => hooks);

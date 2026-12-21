@@ -16,6 +16,7 @@ vi.mock('react-native', async () => {
   const R = await import('react');
   return {
     Alert: { alert: () => undefined },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) =>
       visible ? R.createElement('Modal', { visible }, children) : null,
     Pressable: 'Pressable',
@@ -217,7 +218,7 @@ describe('Farm Data bottom clearance', () => {
     expect(spacerHeight(tree)).toBe(121);
   });
 
-  it('the bar puts a token gap between stacked buttons', async () => {
+  it('the bar puts a token gap between the two buttons', async () => {
     const tree = await mount('plants');
     const [bar] = byTestId(tree, 'cropData.bottomBar');
     const style = bar!.props.style as Record<string, unknown>;

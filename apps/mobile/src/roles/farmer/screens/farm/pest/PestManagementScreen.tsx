@@ -1,14 +1,16 @@
 import React, { useState } from 'react';
-import { SafeAreaView, StatusBar } from 'react-native';
-import { appAlert } from '@tohfa/mobile-ui';
+import { StatusBar } from 'react-native';
+import { appAlert, SafeAreaView } from '@tohfa/mobile-ui';
 import { t } from '../../../../../i18n/farmer';
 import { PestLibraryScreen } from './PestLibraryScreen';
 import { TreatmentScheduleScreen } from './TreatmentScheduleScreen';
 import { WeatherRiskAnalyticsScreen } from './WeatherRiskAnalyticsScreen';
+import { useInputApplications } from '../crops/inputApplications';
 import { showStatusAlert } from './pestManagement/alerts';
 import { DetectionDetailView } from './pestManagement/DetectionDetailView';
 import { DetectionLogView } from './pestManagement/DetectionLogView';
 import { PestHubView } from './pestManagement/PestHubView';
+import type { PestLogContext } from './pestManagement/PestActivitySections';
 import { ReportDetectionModal } from './pestManagement/ReportDetectionModal';
 import { styles } from './pestManagement/styles';
 import { usePestDetections } from './pestManagement/usePestDetections';
@@ -29,6 +31,11 @@ export interface PestManagementScreenProps {
   onNavigateToSchedule?: ((farmId: string) => void) | undefined;
   onNavigateToPestLibrary?: ((farmId: string) => void) | undefined;
   onNavigateToWeatherRisk?: ((farmId: string) => void) | undefined;
+  /**
+   * Opens Log Pest Treatment (moved here from Input Management's "Pest Mgmt" card). A pest
+   * reminder's "Log now" passes the reminder's zone so the treatment saves against it.
+   */
+  onNavigateToLogPestTreatment?: ((context?: PestLogContext) => void) | undefined;
 }
 
 type PestView = 'hub' | 'log' | 'detail' | 'library' | 'schedule' | 'weatherRisk';
@@ -39,8 +46,20 @@ export function PestManagementScreen({
   onNavigateToSchedule,
   onNavigateToPestLibrary,
   onNavigateToWeatherRisk,
+  onNavigateToLogPestTreatment,
 }: PestManagementScreenProps): React.JSX.Element {
   const [currentView, setCurrentView] = useState<PestView>('hub');
+
+  // Open pest reminders + recent pest treatments, from the same loader Input Management
+  // used for them (BR-56h, BR-38). The route remounts this screen when the farmer comes
+  // back from Log Pest Treatment, so a fresh mount refetches and shows what was logged.
+  const pestActivity = useInputApplications('recent', null, 'pest');
+
+  const openLogTreatment = (context?: PestLogContext) => {
+    if (!onNavigateToLogPestTreatment) return;
+    if (context) onNavigateToLogPestTreatment(context);
+    else onNavigateToLogPestTreatment();
+  };
 
   const data = usePestDetections(farmId, currentView === 'detail');
   const { resolvedFarmId, plotId, selectedDetection, applyDetectionUpdate } = data;
@@ -126,6 +145,8 @@ export function PestManagementScreen({
           onOpenSchedule={openSchedule}
           onOpenWeatherRisk={openWeatherRisk}
           onReport={openReport}
+          pestActivity={pestActivity}
+          onLogTreatment={openLogTreatment}
         />
       )}
 

@@ -20,7 +20,6 @@ vi.mock('react-native', () => ({
   Alert: { alert: vi.fn() },
   Modal: 'Modal',
   Platform: { OS: 'android', select: (o: Record<string, unknown>) => o['android'] ?? o['default'] },
-  SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   StatusBar: 'StatusBar',
   StyleSheet: { create: (s: Record<string, unknown>) => s, flatten: (s: unknown) => s, absoluteFill: {} },
@@ -31,6 +30,7 @@ vi.mock('react-native', () => ({
 }));
 
 vi.mock('@tohfa/mobile-ui', () => ({
+  SafeAreaView: 'SafeAreaView',
   ScreenStatusBar: 'ScreenStatusBar',
 }));
 

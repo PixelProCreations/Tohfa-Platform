@@ -278,3 +278,112 @@ describe('CropNPKContributionScreen (BR-56f)', () => {
     expect(textOf(tree)).toContain(t('farmer.npkContribution.amountKg', { amount: '16.5' }));
   });
 });
+
+describe('BR-307: CropNPKContributionScreen shows the crop reference values, in their own units', () => {
+  const REFERENCE = {
+    soilPhMin: 6,
+    soilPhMax: 7.5,
+    nKgPerHa: 120,
+    pKgPerHa: 60,
+    kKgPerHa: 80,
+    note: null,
+  };
+  const referenceValues = (tree: renderer.ReactTestRenderer): string[] =>
+    tree.root
+      .findAllByProps({ testID: 'npkContribution.referenceValue' })
+      .filter((n) => typeof n.type === 'string')
+      .map((n) => renderedText(n.children as unknown as ReactTestRendererJSON[]).join(''));
+  const blocks = (tree: renderer.ReactTestRenderer) =>
+    tree.root.findAllByProps({ testID: 'npkContribution.referenceBlock' }).filter((n) => typeof n.type === 'string');
+
+  it('BR-307: the reference block lists pH, then N, P and K with kg/ha', async () => {
+    cropsApi.getNpkContribution.mockResolvedValue({ ...NPK, reference: REFERENCE, plotAreaAcres: 0.5 });
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop()} />);
+
+    expect(blocks(tree)).toHaveLength(1);
+    expect(textOf(tree)).toContain(t('farmer.npkContribution.reference.title'));
+    expect(referenceValues(tree)).toEqual([
+      t('farmer.cropReference.phRange', { min: '6', max: '7.5' }),
+      t('farmer.npkContribution.reference.amountKgPerHa', { amount: '120' }),
+      t('farmer.npkContribution.reference.amountKgPerHa', { amount: '60' }),
+      t('farmer.npkContribution.reference.amountKgPerHa', { amount: '80' }),
+    ]);
+    expect(referenceValues(tree)).toEqual(['6–7.5', '120 kg/ha', '60 kg/ha', '80 kg/ha']);
+  });
+
+  it('BR-307: a value the admin did not set reads "—", never an estimate', async () => {
+    cropsApi.getNpkContribution.mockResolvedValue({
+      ...NPK,
+      reference: { ...REFERENCE, soilPhMin: null, soilPhMax: null, pKgPerHa: null },
+    });
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop()} />);
+
+    expect(referenceValues(tree)).toEqual(['—', '120 kg/ha', '—', '80 kg/ha']);
+  });
+
+  it('BR-307: no block when the crop has no reference values (reference null)', async () => {
+    cropsApi.getNpkContribution.mockResolvedValue({ ...NPK, reference: null });
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop()} />);
+
+    expect(blocks(tree)).toHaveLength(0);
+    expect(textOf(tree)).not.toContain(t('farmer.npkContribution.reference.title'));
+  });
+
+  it('BR-307: no block when the server sent no reference at all (older server)', async () => {
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop()} />);
+
+    expect(blocks(tree)).toHaveLength(0);
+  });
+
+  it('BR-307: no block when every reference value is null', async () => {
+    cropsApi.getNpkContribution.mockResolvedValue({
+      ...NPK,
+      reference: { soilPhMin: null, soilPhMax: null, nKgPerHa: null, pKgPerHa: null, kKgPerHa: null, note: null },
+    });
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop()} />);
+
+    expect(blocks(tree)).toHaveLength(0);
+  });
+
+  it('BR-307: the applied totals stay in kg (whole planting) next to the kg/ha reference, not converted', async () => {
+    cropsApi.getNpkContribution.mockResolvedValue({ ...NPK, reference: REFERENCE, plotAreaAcres: 0.5 });
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop()} />);
+    const text = textOf(tree);
+
+    expect(text).toContain(t('farmer.npkContribution.amountKg', { amount: '16.5' }));
+    expect(text).toContain(t('farmer.npkContribution.amountKg', { amount: '12' }));
+    expect(text).toContain(t('farmer.npkContribution.amountKg', { amount: '4.25' }));
+    expect(text).toContain('16.5 kg');
+    // The applied totals never read as per-hectare, and the reference is not rescaled by the plot area (0.5 acres).
+    expect(text).not.toContain('16.5 kg/ha');
+    expect(referenceValues(tree)).toEqual(['6–7.5', '120 kg/ha', '60 kg/ha', '80 kg/ha']);
+    expect(text).toContain(t('farmer.npkContribution.reference.unitsCaption'));
+  });
+});
+
+describe('BR-263: CropNPKContributionScreen header picture is the crop type\'s own, never a stock photo', () => {
+  const SIGNED = 'https://example.test/beans.png';
+  const pictures = (tree: renderer.ReactTestRenderer) =>
+    tree.root.findAll((n) => (n.type as unknown) === 'Image');
+
+  it('BR-263: a crop with an imageUrl shows that picture', async () => {
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop({ imageUrl: SIGNED })} />);
+    const shown = pictures(tree);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.props.source).toEqual({ uri: SIGNED });
+  });
+
+  it('BR-263: a crop without an imageUrl shows the empty tile, no <Image> (no default carrot photo)', async () => {
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop({ imageUrl: null })} />);
+    expect(pictures(tree)).toHaveLength(0);
+  });
+
+  it('BR-263: a picture that fails to load leaves the empty tile', async () => {
+    const tree = await mount(<CropNPKContributionScreen crop={makeCrop({ imageUrl: SIGNED })} />);
+    act(() => {
+      pictures(tree)[0]!.props.onError({ nativeEvent: { error: 'HTTP 403' } });
+    });
+    expect(pictures(tree)).toHaveLength(0);
+  });
+});
+

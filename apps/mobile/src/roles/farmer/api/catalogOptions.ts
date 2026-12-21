@@ -20,6 +20,10 @@ export const catalogOptionKinds = [
   'EQUIPMENT',
   'MACHINERY',
   'FUEL_TYPE',
+  // BR-306: crop-input application methods (the log stores the NAME; code is
+  // null) and input purposes (the log stores the CODE).
+  'APPLICATION_METHOD',
+  'INPUT_PURPOSE',
 ] as const;
 export type CatalogOptionKind = (typeof catalogOptionKinds)[number];
 
@@ -28,6 +32,12 @@ export interface CatalogOption {
   kind: CatalogOptionKind;
   /** LIVESTOCK_BREED: the species option's id. Null for every other kind. */
   parentId: string | null;
+  /**
+   * The stable value a coded kind stores (LIVESTOCK_SPECIES, INPUT_PURPOSE).
+   * Kinds that store the name have no code: the server sends null (e.g.
+   * APPLICATION_METHOD) and older kinds may send a code nobody stores; either
+   * way the app reads it as ''.
+   */
   code: string;
   name: string;
   nameTa: string | null;
@@ -48,13 +58,16 @@ export class MalformedCatalogOptionsError extends Error {
 function isCatalogOption(value: unknown): value is CatalogOption {
   if (typeof value !== 'object' || value === null) return false;
   const o = value as Record<string, unknown>;
-  return typeof o['id'] === 'string' && typeof o['code'] === 'string' && typeof o['name'] === 'string';
+  // `code` may be null (APPLICATION_METHOD stores the name, BR-306).
+  const codeOk = typeof o['code'] === 'string' || o['code'] === null || o['code'] === undefined;
+  return typeof o['id'] === 'string' && codeOk && typeof o['name'] === 'string';
 }
 
 /**
  * GET /farmers/me/catalog-options?kind=&parentId=
  *
- * Rows missing an id / code / name are dropped rather than shown blank. A
+ * Rows missing an id / name are dropped rather than shown blank (a null code
+ * is kept and read as ''). A
  * body without an `items` array throws, so the caller falls back to free text.
  */
 export async function listCatalogOptions(
@@ -73,7 +86,7 @@ export async function listCatalogOptions(
       id: o.id,
       kind: o.kind,
       parentId: typeof o.parentId === 'string' ? o.parentId : null,
-      code: o.code,
+      code: typeof o.code === 'string' ? o.code : '',
       name: o.name,
       nameTa: typeof o.nameTa === 'string' && o.nameTa.trim() !== '' ? o.nameTa : null,
     })),

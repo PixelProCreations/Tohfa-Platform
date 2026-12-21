@@ -21,6 +21,7 @@ vi.mock('react-native', async () => {
   const R = await import('react');
   return {
     Alert: { alert: () => undefined },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) =>
       visible ? R.createElement('Modal', { visible }, children) : null,
     Pressable: 'Pressable',
@@ -257,7 +258,7 @@ describe('Farm Data tab row', () => {
     expect(onForm).toHaveBeenCalledTimes(3);
   });
 
-  it('Plants shows only the search box and its master-list section: no crop list, no crop count, no KPIs, no filter', async () => {
+  it('Plants without catalog permission shows only the search box and its master-list no-access line: no crop list, no crop count, no KPI strip, no filter', async () => {
     const tree = await mount();
     await pressPill(tree, 'plants');
     expect(byTestId(tree, 'catalog.noAccess')).toHaveLength(1);

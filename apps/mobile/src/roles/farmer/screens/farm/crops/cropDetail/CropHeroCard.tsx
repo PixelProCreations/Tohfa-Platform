@@ -1,16 +1,15 @@
 import React from 'react';
 import {
   Image,
-  ImageBackground,
   type ImageSourcePropType,
   Platform,
-  SafeAreaView,
   StatusBar,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from '@tohfa/mobile-ui';
 import { t } from '../../../../../../i18n/farmer';
 import { authPalette as P, radius, spacing, typography } from '../../../../theme';
 import { ArrowBackIcon, PencilEditIcon } from './icons';
@@ -21,9 +20,8 @@ import type { HarvestedStats } from './linkedRecords';
 
 export interface CropHeroCardProps {
   /**
-   * The crop's stock photo (cropPhotoFor), or null for a crop with no bundled
-   * photo: the hero then shows the neutral tinted background and an empty
-   * thumbnail box, never another crop's picture.
+   * The crop item's own photo (never a bundled stock photo), or null: the hero
+   * then shows the neutral tinted background.
    */
   photo: ImageSourcePropType | null;
   /**
@@ -69,11 +67,13 @@ export function CropHeroCard({
   showEdit = true,
 }: CropHeroCardProps): React.JSX.Element {
   return (
-    <ImageBackground
-      source={photo ?? undefined}
-      style={styles.background}
-      imageStyle={styles.backgroundImage}
-    >
+    // View + absolute-fill Image instead of RN's deprecated ImageBackground,
+    // which renders exactly this (owner 2026-12-14: no dev-console warning).
+    <View accessibilityIgnoresInvertColors style={styles.background}>
+      <Image
+        source={photo ?? undefined}
+        style={[StyleSheet.absoluteFill, styles.backgroundImage]}
+      />
       {/* Dark gradient overlay */}
       <View style={styles.overlay}>
         <SafeAreaView style={styles.safeArea}>
@@ -111,7 +111,7 @@ export function CropHeroCard({
               <CropThumb
                 uri={imageUrl}
                 label={cropName ?? title}
-                fallback={photo !== null ? <Image source={photo} style={styles.thumbnail} /> : null}
+                fallback={null}
               />
             </View>
 
@@ -131,7 +131,7 @@ export function CropHeroCard({
           <CropStatGrid daysOld={daysOld} daysToHarvest={daysToHarvest} grade={grade} harvested={harvested} />
         </SafeAreaView>
       </View>
-    </ImageBackground>
+    </View>
   );
 }
 
@@ -154,7 +154,7 @@ const styles = StyleSheet.create({
   background: {
     width: '100%',
     minHeight: HERO_MIN_HEIGHT,
-    // Shows (under the scrim) when the crop has no bundled photo; same tint as
+    // Shows (under the scrim) when the crop has no photo of its own; same tint as
     // the dashboard's empty crop-photo box.
     backgroundColor: P.twGray100,
   },
@@ -218,11 +218,6 @@ const styles = StyleSheet.create({
     borderWidth: THUMB_BORDER_WIDTH,
     borderColor: heroOverlayColors.thumbBorder,
     backgroundColor: P.twGray100,
-  },
-  thumbnail: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
   },
   titleCol: {
     marginLeft: TITLE_LEFT_GAP,

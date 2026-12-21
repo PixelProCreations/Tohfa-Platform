@@ -279,7 +279,8 @@ describe('BR-290h: TOHFA Calendar crop detail', () => {
   it('BR-290h: today\'s max price per grade, GRADE_1 first, asked with the crop id', async () => {
     routeApi();
     const tree = await mount(params('Beans'));
-    expect(calls('/fair-prices')).toEqual([`/fair-prices?cropId=${BEANS}`]);
+    // '/fair-prices?': the ceilings call only (the price history is /fair-prices/history, tested in tohfa_calendar_fair_prices).
+    expect(calls('/fair-prices?')).toEqual([`/fair-prices?cropId=${BEANS}`]);
     const rows = tree.root
       .findAll((n) => typeof n.props.testID === 'string' && (n.props.testID as string).startsWith('tohfaCalendar.crop.price.GRADE') && typeof n.type === 'string')
       .map(textIn);

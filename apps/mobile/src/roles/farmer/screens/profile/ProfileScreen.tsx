@@ -1,13 +1,10 @@
 import React, { useCallback, useState } from 'react';
 import {
   LayoutAnimation,
-  Platform,
-  SafeAreaView,
   ScrollView,
   Share,
   Text,
   TouchableOpacity,
-  UIManager,
   View,
 } from 'react-native';
 import {
@@ -16,6 +13,7 @@ import {
   ScreenStatusBar,
   type FarmBoundaryMapLoadError,
   appAlert,
+  SafeAreaView,
 } from '@tohfa/mobile-ui';
 import { logout } from '../../api/auth';
 import { updateMyFarmerProfile } from '../../api/farmer';
@@ -139,12 +137,9 @@ export function ProfileScreen({
   });
 
   const toggleSection = useCallback((id: ProfileSectionId) => {
-    if (
-      Platform.OS === 'android' &&
-      typeof UIManager?.setLayoutAnimationEnabledExperimental === 'function'
-    ) {
-      UIManager.setLayoutAnimationEnabledExperimental(true);
-    }
+    // No UIManager.setLayoutAnimationEnabledExperimental here: the app runs only
+    // the New Architecture, where that call is a no-op that logs a warning on
+    // every toggle, and LayoutAnimation works without it (owner 2026-12-14).
     if (typeof LayoutAnimation?.configureNext === 'function') {
       LayoutAnimation.configureNext(LayoutAnimation.Presets.easeInEaseOut);
     }

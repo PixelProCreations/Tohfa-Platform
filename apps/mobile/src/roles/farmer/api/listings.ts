@@ -62,6 +62,10 @@ export interface FairPriceCeiling {
   ceilingPrice: string;
   frequency?: string | undefined;
   effectiveFrom: string;
+  /** Last day in force, inclusive; null while the window is open (docs/openapi.yaml FairPrice). */
+  effectiveTo?: string | null | undefined;
+  /** Short-lived signed crop-master picture URL on the GET list and history. */
+  imageUrl?: string | null | undefined;
   notes?: string | null | undefined;
 }
 
@@ -242,6 +246,44 @@ export async function getFairPriceCeilings(
   if (grade) parts.push(`grade=${encodeURIComponent(grade)}`);
   const path = parts.length > 0 ? `/fair-prices?${parts.join('&')}` : '/fair-prices';
   return await api.get<FairPriceListResponse>(path, signal);
+}
+
+const FAIR_PRICE_PAGE_SIZE = 100; // LimitParam maximum in docs/openapi.yaml
+const MAX_FAIR_PRICE_PAGES = 20; // a safety stop: ~100 crops x 4 grades is a single page
+
+/**
+ * BR-07 / BR-280: every ceiling in force today, across all crops, walking the
+ * cursor to the end (the endpoint's default page is only 20 rows). Money stays
+ * the server's decimal string.
+ */
+export async function listAllFairPriceCeilings(signal?: AbortSignal): Promise<FairPriceCeiling[]> {
+  const items: FairPriceCeiling[] = [];
+  let cursor: string | undefined;
+  for (let i = 0; i < MAX_FAIR_PRICE_PAGES; i += 1) {
+    const path =
+      `/fair-prices?limit=${FAIR_PRICE_PAGE_SIZE}` + (cursor === undefined ? '' : `&cursor=${encodeURIComponent(cursor)}`);
+    const page = await api.get<FairPriceListResponse>(path, signal);
+    items.push(...page.items);
+    if (!page.page.hasMore || page.page.nextCursor === null) break;
+    cursor = page.page.nextCursor;
+  }
+  return items;
+}
+
+/**
+ * BR-08: the ceiling windows recorded for one crop (every grade unless `grade`
+ * is given), newest first, as the server returns them. First page only (up to
+ * the LimitParam maximum): the screen shows the most recent windows.
+ */
+export async function getFairPriceHistory(
+  cropId: string,
+  grade?: Grade,
+  signal?: AbortSignal,
+): Promise<FairPriceListResponse> {
+  const parts = [`cropId=${encodeURIComponent(cropId)}`];
+  if (grade) parts.push(`grade=${encodeURIComponent(grade)}`);
+  parts.push(`limit=${FAIR_PRICE_PAGE_SIZE}`);
+  return await api.get<FairPriceListResponse>(`/fair-prices/history?${parts.join('&')}`, signal);
 }
 
 /**

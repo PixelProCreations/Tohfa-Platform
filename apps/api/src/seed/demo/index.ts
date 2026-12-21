@@ -14,8 +14,9 @@ import { stageB } from './stageB.js';
 import { stageC } from './stageC.js';
 import { stageD } from './stageD.js';
 import { stageE } from './stageE.js';
+import { stageF } from './stageF.js';
 
-export const DEMO_STAGES: readonly DemoStage[] = [stageA, stageB, stageC, stageD, stageE];
+export const DEMO_STAGES: readonly DemoStage[] = [stageA, stageB, stageC, stageD, stageE, stageF];
 
 export interface RunDemoSeedOptions {
   /** Stage keys to run; default all, in order. */
@@ -46,5 +47,6 @@ export { stageB } from './stageB.js';
 export { stageC } from './stageC.js';
 export { stageD } from './stageD.js';
 export { stageE } from './stageE.js';
+export { stageF } from './stageF.js';
 export { demoId, demoIdempotencyKey } from './ids.js';
 export type { DemoSeedContext, DemoStage } from './context.js';

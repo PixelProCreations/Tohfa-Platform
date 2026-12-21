@@ -65,6 +65,8 @@ export interface InputApplication {
   purpose: string | null;
   targetPest: string | null;
   appliedBy: string | null;
+  /** The next application date the farmer picked (YYYY-MM-DD), or null; always null for a pest log. */
+  nextApplicationDate: string | null;
 }
 
 export interface DueReminder {
@@ -134,6 +136,7 @@ export function fromCropInput(input: CropInputResponse, cropName: string | null,
     purpose: input.purpose ?? null,
     targetPest: input.targetPest ?? null,
     appliedBy: input.appliedBy ?? null,
+    nextApplicationDate: input.nextApplicationDate ? input.nextApplicationDate.slice(0, 10) : null,
   };
 }
 
@@ -158,6 +161,7 @@ export function fromPestLog(
     purpose: null,
     targetPest: null,
     appliedBy: null,
+    nextApplicationDate: null,
   };
 }
 
@@ -301,6 +305,17 @@ export function dueLabel(daysUntilDue: number): string {
   return t('farmer.inputManagement.reminder.overdueDays', { count: -daysUntilDue });
 }
 
+/**
+ * The due line of a fertigation reminder: "Due 20 Dec", "Due today", "Overdue by 3 days".
+ * `daysUntilDue` is India-day math (daysUntil against todayInKolkata), never device time.
+ */
+export function fertigationDueLabel(nextApplicationDate: string, daysUntilDue: number): string {
+  if (daysUntilDue === 0) return t('farmer.inputManagement.fertReminder.dueToday');
+  if (daysUntilDue > 0) return t('farmer.inputManagement.fertReminder.dueOn', { date: formatAppliedDate(nextApplicationDate) });
+  if (daysUntilDue === -1) return t('farmer.inputManagement.fertReminder.overdueOne');
+  return t('farmer.inputManagement.fertReminder.overdueDays', { count: -daysUntilDue });
+}
+
 // ── Loading ──────────────────────────────────────────────────────────────────
 
 /** Rows Input Management shows under RECENT APPLICATIONS (a layout choice, not a business threshold). */
@@ -324,6 +339,16 @@ export interface LoadApplicationsOptions {
   mode: 'recent' | 'history';
   /** Restrict to one crop (Crop Detail → Inputs Applied). Omitted = every own crop, harvested ones included. */
   crop?: HistoryCrop | null | undefined;
+  /**
+   * Restrict the rows to one kind, before the 'recent' slice, so a screen that shows only
+   * one topic still gets up to RECENT_APPLICATIONS_LIMIT rows of that topic:
+   *  - 'fertigation' (Input Management): crop inputs only. Pest treatment logs and
+   *    reminders are not requested at all, since nothing on that screen shows them.
+   *  - 'pest' (Pest Management hub): PESTICIDE crop inputs (the farm-wide endpoint's own
+   *    `inputType` filter) plus every zone's pest treatment logs and open reminders.
+   * Omitted = both kinds, as before (history screens, Crop Detail).
+   */
+  kind?: ApplicationKind | undefined;
 }
 
 export interface InputApplicationsData {
@@ -368,6 +393,7 @@ async function loadInputs(
   mode: LoadApplicationsOptions['mode'],
   singleCrop: HistoryCrop | null,
   signal: AbortSignal | undefined,
+  inputType?: CropInputType,
 ): Promise<{ apps: InputApplication[]; cropNames: Array<[string, string]>; complete: boolean }> {
   if (singleCrop !== null) {
     const r = await walkPages<CropInputResponse>(mode, (q) => listCropInputs(singleCrop.id, q, signal));
@@ -377,7 +403,9 @@ async function loadInputs(
       complete: r.complete,
     };
   }
-  const r = await walkPages<FarmCropInputResponse>(mode, (q) => listFarmCropInputs(q, signal));
+  const r = await walkPages<FarmCropInputResponse>(mode, (q) =>
+    listFarmCropInputs(inputType === undefined ? q : { ...q, inputType }, signal),
+  );
   return {
     apps: r.items.map((i) => fromCropInput(i, i.cropName, i.plotName)),
     cropNames: r.items.map((i) => [i.farmCropId, i.cropName]),
@@ -390,11 +418,14 @@ export async function loadInputApplications(
   signal?: AbortSignal,
 ): Promise<InputApplicationsData> {
   const singleCrop = options.crop ?? null;
+  const kind = options.kind;
+  // Input Management ('fertigation') shows no pest data, so none is requested for it.
+  const wantPest = kind !== 'fertigation';
 
   // Active-crop names label pest treatment logs that carry a farmCropId (pest logs have no
   // farm-wide endpoint and no crop name of their own). Not needed for a single crop.
   const activeCropNamesPromise: Promise<Array<[string, string]>> =
-    singleCrop !== null
+    singleCrop !== null || !wantPest
       ? Promise.resolve([])
       : listAllActiveFarmCrops(signal).then((r) => r.items.map(({ crop }) => [crop.id, crop.cropName]));
 
@@ -406,7 +437,7 @@ export async function loadInputApplications(
   // the farm list still fail the load, since without them there is nothing
   // meaningful to show.
   let partial = false;
-  const plotsPromise = getFarms(signal).then(async (farms) => {
+  const plotsPromise: Promise<Plot[]> = !wantPest ? Promise.resolve([]) : getFarms(signal).then(async (farms) => {
     const settled = await Promise.allSettled(farms.map((farm) => getPlots(farm.id, signal)));
     return settled.flatMap((r) => {
       if (r.status === 'fulfilled') return r.value;
@@ -415,10 +446,10 @@ export async function loadInputApplications(
     });
   });
 
-  const wantReminders = options.mode === 'recent';
+  const wantReminders = options.mode === 'recent' && wantPest;
 
   const [inputs, activeCropNames, pestPerPlot] = await Promise.all([
-    loadInputs(options.mode, singleCrop, signal),
+    loadInputs(options.mode, singleCrop, signal, kind === 'pest' && singleCrop === null ? 'PESTICIDE' : undefined),
     activeCropNamesPromise,
     plotsPromise.then((plots) => Promise.all(
       plots.map(async (plot) => {
@@ -446,6 +477,7 @@ export async function loadInputApplications(
   );
 
   let applications = [...inputs.apps, ...pestApps].sort(compareApplications);
+  if (kind !== undefined) applications = applications.filter((app) => app.kind === kind);
   if (options.mode === 'recent') applications = applications.slice(0, RECENT_APPLICATIONS_LIMIT);
 
   const reminders = wantReminders
@@ -481,6 +513,7 @@ export interface InputApplicationsState {
 export function useInputApplications(
   mode: LoadApplicationsOptions['mode'],
   crop?: HistoryCrop | null,
+  kind?: ApplicationKind,
 ): InputApplicationsState {
   const [state, setState] = useState<ApplicationsLoadState>('loading');
   const [data, setData] = useState<InputApplicationsData | null>(null);
@@ -496,7 +529,7 @@ export function useInputApplications(
     const controller = new AbortController();
     if (!refreshingRef.current) setState('loading');
     const scoped = cropId === null ? null : { id: cropId, name: cropName ?? '', zone: cropZone };
-    loadInputApplications({ mode, crop: scoped }, controller.signal)
+    loadInputApplications({ mode, crop: scoped, ...(kind === undefined ? {} : { kind }) }, controller.signal)
       .then((result) => {
         if (controller.signal.aborted) return;
         setData(result);
@@ -513,7 +546,7 @@ export function useInputApplications(
         setRefreshing(false);
       });
     return () => controller.abort();
-  }, [mode, cropId, cropName, cropZone, reloadKey]);
+  }, [mode, cropId, cropName, cropZone, kind, reloadKey]);
 
   const retry = useCallback(() => {
     refreshingRef.current = false;
@@ -527,4 +560,102 @@ export function useInputApplications(
   }, []);
 
   return { state, data, retry, refreshing, refresh };
+}
+
+// ── Fertigation reminders (next application dates) ───────────────────────────
+
+/**
+ * One "UPCOMING REMINDERS" card on Input Management: a crop input whose farmer-picked
+ * next application date is still pending (GET /farmers/me/crop-inputs?nextDue=pending).
+ * Every value is from that row; nothing is scheduled or inferred by the app (BR-38).
+ */
+export interface FertigationReminder {
+  id: string;
+  farmCropId: string;
+  inputName: string;
+  cropName: string;
+  zoneName: string;
+  /** YYYY-MM-DD. */
+  nextApplicationDate: string;
+  /** Whole days from today (Asia/Kolkata) to `nextApplicationDate`; negative when overdue. */
+  daysUntilDue: number;
+}
+
+/** Rows with no next date are skipped (the server should not send them); the server's order is kept. */
+export function toFertigationReminders(rows: readonly FarmCropInputResponse[], today: string): FertigationReminder[] {
+  return rows.flatMap((row) => {
+    const next = row.nextApplicationDate ? row.nextApplicationDate.slice(0, 10) : null;
+    if (next === null) return [];
+    return [{
+      id: row.id,
+      farmCropId: row.farmCropId,
+      inputName: row.inputName,
+      cropName: row.cropName,
+      zoneName: row.plotName,
+      nextApplicationDate: next,
+      daysUntilDue: daysUntil(next, today),
+    }];
+  });
+}
+
+/** Every pending page (bounded by MAX_INPUT_PAGES, like the history walk). */
+export async function loadFertigationReminders(signal?: AbortSignal): Promise<FertigationReminder[]> {
+  const r = await walkPages<FarmCropInputResponse>('history', (q) =>
+    listFarmCropInputs({ ...q, nextDue: 'pending' }, signal),
+  );
+  return toFertigationReminders(r.items, todayInKolkata());
+}
+
+export interface FertigationRemindersState {
+  state: ApplicationsLoadState;
+  reminders: FertigationReminder[];
+  /** Refetch after an error (shows the loading state again). */
+  retry: () => void;
+  /** Pull-to-refresh: keeps the current cards on screen while refetching. */
+  refresh: () => void;
+  refreshing: boolean;
+}
+
+/** Same abortable reloadKey pattern as useInputApplications. */
+export function useFertigationReminders(): FertigationRemindersState {
+  const [state, setState] = useState<ApplicationsLoadState>('loading');
+  const [reminders, setReminders] = useState<FertigationReminder[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshingRef = useRef(false);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    if (!refreshingRef.current) setState('loading');
+    loadFertigationReminders(controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setReminders(result);
+        setState('ready');
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setReminders([]);
+        setState('error');
+      })
+      .finally(() => {
+        if (controller.signal.aborted) return;
+        refreshingRef.current = false;
+        setRefreshing(false);
+      });
+    return () => controller.abort();
+  }, [reloadKey]);
+
+  const retry = useCallback(() => {
+    refreshingRef.current = false;
+    setReloadKey((k) => k + 1);
+  }, []);
+
+  const refresh = useCallback(() => {
+    refreshingRef.current = true;
+    setRefreshing(true);
+    setReloadKey((k) => k + 1);
+  }, []);
+
+  return { state, reminders, retry, refresh, refreshing };
 }

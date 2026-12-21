@@ -28,6 +28,8 @@ import {
   type IncidentItem,
 } from './FarmerPestIncidentsScreen';
 import { PestIncidentDetailScreen } from './PestIncidentDetailScreen';
+import { WeatherRiskNotesScreen, WeatherRiskNoteFormScreen } from './WeatherRiskNotesScreen';
+import type { WeatherRiskNoteView } from '../../api/pestLibrary';
 
 export type InputsPestSubScreen =
   | 'home'
@@ -42,7 +44,9 @@ export type InputsPestSubScreen =
   | 'add_guide'
   | 'edit_guide'
   | 'pest_incidents'
-  | 'incident_detail';
+  | 'incident_detail'
+  | 'weather_notes'
+  | 'weather_note_form';
 
 export interface InputsPestManagementFlowProps {
   can?: Can | undefined;
@@ -60,6 +64,7 @@ export function InputsPestManagementFlow({
   const [selectedPest, setSelectedPest] = useState<PestItem | undefined>(undefined);
   const [selectedGuide, setSelectedGuide] = useState<ApplicationTreatmentGuideItem | undefined>(undefined);
   const [selectedIncident, setSelectedIncident] = useState<IncidentItem | undefined>(undefined);
+  const [selectedWeatherNote, setSelectedWeatherNote] = useState<WeatherRiskNoteView | undefined>(undefined);
 
   const handleBack = (): boolean => {
     if (activeScreen === 'home') {
@@ -69,7 +74,8 @@ export function InputsPestManagementFlow({
       activeScreen === 'catalog' ||
       activeScreen === 'pest_library' ||
       activeScreen === 'application_guides' ||
-      activeScreen === 'pest_incidents'
+      activeScreen === 'pest_incidents' ||
+      activeScreen === 'weather_notes'
     ) {
       setActiveScreen('home');
     } else if (
@@ -84,6 +90,8 @@ export function InputsPestManagementFlow({
       setActiveScreen('application_guides');
     } else if (activeScreen === 'incident_detail') {
       setActiveScreen('pest_incidents');
+    } else if (activeScreen === 'weather_note_form') {
+      setActiveScreen('weather_notes');
     } else {
       setActiveScreen('home');
     }
@@ -94,6 +102,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'catalog') {
     return (
       <ApprovedInputsScreen
+        can={can}
         onBack={() => setActiveScreen('home')}
         onAddNewInput={() => {
           setSelectedCatalogInput(undefined);
@@ -114,6 +123,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'add_input') {
     return (
       <AddNewInputScreen
+        can={can}
         onBack={() => setActiveScreen('catalog')}
         onSave={() => setActiveScreen('catalog')}
       />
@@ -123,6 +133,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'edit_input') {
     return (
       <EditInputScreen
+        can={can}
         initialItem={(selectedCatalogInput as unknown as CatalogInputItem) ?? null}
         onBack={() => setActiveScreen('catalog')}
         onSave={(updated) => {
@@ -147,6 +158,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'pest_library') {
     return (
       <PestLibraryScreen
+        can={can}
         onBack={() => setActiveScreen('home')}
         onAddNewPest={() => {
           setSelectedPest(undefined);
@@ -167,6 +179,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'add_pest') {
     return (
       <AddNewPestScreen
+        can={can}
         onBack={() => setActiveScreen('pest_library')}
         onSave={() => setActiveScreen('pest_library')}
       />
@@ -176,6 +189,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'edit_pest') {
     return (
       <EditPestScreen
+        can={can}
         initialPest={selectedPest ?? null}
         onBack={() => setActiveScreen('pest_library')}
         onSave={(updated) => {
@@ -189,6 +203,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'application_guides') {
     return (
       <ApplicationTreatmentGuidesScreen
+        can={can}
         onBack={() => setActiveScreen('home')}
         onAddNewGuide={() => {
           setSelectedGuide(undefined);
@@ -205,6 +220,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'add_guide') {
     return (
       <AddNewGuideScreen
+        can={can}
         onBack={() => setActiveScreen('application_guides')}
         onSave={() => setActiveScreen('application_guides')}
       />
@@ -214,6 +230,7 @@ export function InputsPestManagementFlow({
   if (activeScreen === 'edit_guide') {
     return (
       <EditGuideScreen
+        can={can}
         initialGuide={selectedGuide ?? null}
         onBack={() => setActiveScreen('application_guides')}
         onSave={() => setActiveScreen('application_guides')}
@@ -242,13 +259,43 @@ export function InputsPestManagementFlow({
     );
   }
 
+  if (activeScreen === 'weather_notes') {
+    return (
+      <WeatherRiskNotesScreen
+        can={can}
+        onBack={() => setActiveScreen('home')}
+        onAddNote={() => {
+          setSelectedWeatherNote(undefined);
+          setActiveScreen('weather_note_form');
+        }}
+        onEditNote={(note) => {
+          setSelectedWeatherNote(note);
+          setActiveScreen('weather_note_form');
+        }}
+      />
+    );
+  }
+
+  if (activeScreen === 'weather_note_form') {
+    return (
+      <WeatherRiskNoteFormScreen
+        can={can}
+        initialNote={selectedWeatherNote ?? null}
+        onBack={() => setActiveScreen('weather_notes')}
+        onSaved={() => setActiveScreen('weather_notes')}
+      />
+    );
+  }
+
   return (
     <InputsPestHomeScreen
+      can={can}
       onBack={onBack}
       onNavigateApprovedInputs={() => setActiveScreen('catalog')}
       onNavigatePestLibrary={() => setActiveScreen('pest_library')}
       onNavigateApplicationGuides={() => setActiveScreen('application_guides')}
       onNavigatePestIncidents={() => setActiveScreen('pest_incidents')}
+      onNavigateWeatherNotes={() => setActiveScreen('weather_notes')}
       onAddInput={() => setActiveScreen('add_input')}
     />
   );

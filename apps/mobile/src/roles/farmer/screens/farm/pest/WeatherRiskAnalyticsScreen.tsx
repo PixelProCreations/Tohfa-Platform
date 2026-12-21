@@ -208,7 +208,7 @@ export function WeatherRiskAnalyticsScreen({
 
             {/* ── Card 4: Treatment Effectiveness (Farmer-Logged) ── */}
             <View style={styles.card}>
-              <Text style={styles.cardLabel}>TREATMENT EFFECTIVENESS (FARMER-LOGGED)</Text>
+              <Text style={styles.cardLabel}>{t('farmer.weatherRisk.treatmentEffectiveness.title')}</Text>
 
               {summary && summary.treatmentEffectiveness.length > 0 ? (
                 summary.treatmentEffectiveness.map((row, idx) => (
@@ -216,8 +216,12 @@ export function WeatherRiskAnalyticsScreen({
                     <View style={styles.treatmentItem}>
                       <Text style={styles.treatmentName}>{row.treatment}</Text>
                       <Text style={styles.treatmentSub}>
-                        Used {row.timesUsed} {row.timesUsed === 1 ? 'time' : 'times'} · noted effective in{' '}
-                        {row.timesEffective}
+                        {t(
+                          row.timesUsed === 1
+                            ? 'farmer.weatherRisk.treatmentEffectiveness.usedLine.one'
+                            : 'farmer.weatherRisk.treatmentEffectiveness.usedLine.other',
+                          { count: row.timesUsed, effective: row.timesEffective },
+                        )}
                       </Text>
                     </View>
                     {idx < summary.treatmentEffectiveness.length - 1 && <View style={styles.divider} />}

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 
 import DocumentPicker from '../../../../native/documentPicker';
 import { t } from '../../../../../../i18n/farmer';
@@ -12,24 +12,30 @@ import {
   type PestDetection,
   type PestLibraryEntry,
 } from '../../../../api/pest';
-import { formatDisplayDate, toIsoDate } from './dateUtils';
+import { IN_GROUND_CROP_STATUSES, cropDisplayTitle, useActiveCropItems, type CropItem } from '../../crops/cropItems';
+import { formatDisplayDate, toIsoDate, todayInKolkataDate } from './dateUtils';
 import { appAlert } from '@tohfa/mobile-ui';
 
-// No crop-tracking API exists yet (known gap, out of scope here), so this
-// stays a free-text picker, same as LogPestTreatmentScreen's crop/zone
-// picker -- the crop half is sent as `cropLabel` (free text, 0024) below,
-// never as a `farmCropId`. The zone half isn't sent at all: this screen has
-// no real zone picker (see the farmId/plotId resolution in usePestDetections),
-// so the detection is always logged against the farm's first zone regardless
-// of what's picked here; the card/detail views show the *real* zone name
-// (`plotName`) rather than this free-text guess.
-export const CROP_ZONE_OPTIONS = [
-  'Carrot — Nantes, Zone 1',
-  'Beetroot, Zone 2',
-  'Cabbage, Zone 3',
-  'Tomato, Zone 2',
-  'Beans, Zone 1',
-];
+// The "Crop / Zone" picker lists the farmer's REAL active crops (PLANNED /
+// GROWING farm_crops rows, the same list the Log Pest Treatment and Log
+// Fertigation pickers use), each shown with the zone it is planted in. It
+// used to be a fixed list of five invented crop/zone strings.
+//
+// The detection itself is still logged against the farm's first zone (see the
+// farmId/plotId resolution in usePestDetections; a zone picker is a later
+// change). The API only accepts a `farmCropId` that is planted on that same
+// zone, so the picked crop's id is sent only when it is; the crop name always
+// goes as `cropLabel`. A farmer with no active crops (or whose crop list did
+// not load) can still report: the field becomes a free-text crop name, which
+// is what the screen always sent before.
+
+/** "Carrot — Nantes, Zone A": how a real crop reads in the Crop / Zone field. */
+export function cropZoneLabel(crop: CropItem): string {
+  return t('farmer.pestManagement.report.cropZoneOption', {
+    crop: cropDisplayTitle(crop.name, crop.variety),
+    zone: crop.zone,
+  });
+}
 
 export type PestSeverity = 'Low' | 'Medium' | 'High';
 
@@ -45,14 +51,21 @@ interface UseReportFormArgs {
 /** State + handlers for the "Report New Detection" modal and its calendar overlay. */
 export function useReportForm({ resolvedFarmId, plotId, setResolvedFarmId, setPlotId, onCreated }: UseReportFormArgs) {
   const [isReportModalVisible, setIsReportModalVisible] = useState(false);
-  const [newCropZone, setNewCropZone] = useState('Carrot — Nantes, Zone 1');
+  // GROWING crops only: a pest is seen on a crop in the ground, and a PLANNED
+  // crop is not planted yet (BR-254: its first milestone starts it growing).
+  const { items: cropOptions, loading: cropsLoading } = useActiveCropItems({ statuses: IN_GROUND_CROP_STATUSES });
+  const [selectedCropId, setSelectedCropId] = useState<string | undefined>(undefined);
+  // Only used when there is no real crop to pick (see the comment at the top).
+  const [freeTextCrop, setFreeTextCrop] = useState('');
   const [isCropPickerOpen, setIsCropPickerOpen] = useState(false);
   const [newPestType, setNewPestType] = useState('');
   const [selectedPestLibraryId, setSelectedPestLibraryId] = useState<string | undefined>(undefined);
   const [pestSuggestions, setPestSuggestions] = useState<PestLibraryEntry[]>([]);
   const [isPestSuggestionsOpen, setIsPestSuggestionsOpen] = useState(false);
   const [newSeverity, setNewSeverity] = useState<PestSeverity>('Low');
-  const [newDate, setNewDate] = useState('18 Sep 2026');
+  // Defaults to today (India time), shown the way the calendar's Apply shows it.
+  const [initialDate] = useState<Date>(() => todayInKolkataDate());
+  const [newDate, setNewDate] = useState(() => formatDisplayDate(initialDate));
   const [newNotes, setNewNotes] = useState('');
   const [newPhoto, setNewPhoto] = useState<{ uri: string; name: string; type: string } | null>(null);
   const [savingDetection, setSavingDetection] = useState(false);
@@ -60,10 +73,29 @@ export function useReportForm({ resolvedFarmId, plotId, setResolvedFarmId, setPl
 
   // Calendar Modal for Date Detected
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
-  const [calendarDate, setCalendarDate] = useState<Date>(new Date(2026, 8, 18));
-  const [calendarYear, setCalendarYear] = useState<number>(2026);
-  const [calendarMonth, setCalendarMonth] = useState<number>(8);
+  const [calendarDate, setCalendarDate] = useState<Date>(initialDate);
+  const [calendarYear, setCalendarYear] = useState<number>(initialDate.getFullYear());
+  const [calendarMonth, setCalendarMonth] = useState<number>(initialDate.getMonth());
   const [isYearPickerOpen, setIsYearPickerOpen] = useState(false);
+
+  // Default to the first real crop once the list loads (never a sample one).
+  useEffect(() => {
+    if (!selectedCropId && cropOptions[0]) setSelectedCropId(cropOptions[0].id);
+  }, [cropOptions, selectedCropId]);
+
+  const selectedCrop = useMemo(
+    () => cropOptions.find((c) => c.id === selectedCropId) ?? null,
+    [cropOptions, selectedCropId],
+  );
+  /** True when there is no real crop to pick: the field takes a typed crop name instead. */
+  const isFreeTextCrop = !cropsLoading && cropOptions.length === 0;
+  /** What the field (and the modal subtitle) shows. */
+  const newCropZone = selectedCrop ? cropZoneLabel(selectedCrop) : freeTextCrop;
+
+  const handleSelectCrop = (id: string) => {
+    setSelectedCropId(id);
+    setIsCropPickerOpen(false);
+  };
 
   // Live search against the pest library as the farmer types in "Pest Type"
   // (the field already carried a search icon + "Chosen manually from the
@@ -185,15 +217,16 @@ export function useReportForm({ resolvedFarmId, plotId, setResolvedFarmId, setPl
         }
       }
 
-      // Same split the original mock used before this screen was wired to the
-      // API: the "Crop/Zone" picker is one combined string, and only the crop
-      // half is meaningful data to persist (see CROP_ZONE_OPTIONS above for
-      // why the zone half isn't sent).
-      const cropLabel = newCropZone.split(',')[0]?.trim() || newCropZone;
+      // The crop name always goes as `cropLabel`; the real crop id only when
+      // that crop is planted on the zone this detection is logged against
+      // (the API rejects a farmCropId from another zone -- see the top comment).
+      const cropLabel = selectedCrop ? selectedCrop.name : freeTextCrop.trim();
+      const farmCropId = selectedCrop && selectedCrop.plotId === savePlotId ? selectedCrop.id : undefined;
       const body: CreatePestDetectionInput = {
         pestName: newPestType.trim(),
         ...(selectedPestLibraryId ? { pestLibraryId: selectedPestLibraryId } : {}),
-        cropLabel,
+        ...(farmCropId ? { farmCropId } : {}),
+        ...(cropLabel ? { cropLabel } : {}),
         severity: newSeverity,
         detectedOn: toIsoDate(calendarDate),
         ...(newNotes.trim() ? { notes: newNotes.trim() } : {}),
@@ -257,7 +290,13 @@ export function useReportForm({ resolvedFarmId, plotId, setResolvedFarmId, setPl
     isReportModalVisible,
     setIsReportModalVisible,
     newCropZone,
-    setNewCropZone,
+    cropOptions,
+    cropsLoading,
+    selectedCropId,
+    handleSelectCrop,
+    isFreeTextCrop,
+    freeTextCrop,
+    setFreeTextCrop,
     isCropPickerOpen,
     setIsCropPickerOpen,
     newPestType,

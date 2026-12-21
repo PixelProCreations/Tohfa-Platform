@@ -23,11 +23,13 @@
  * purchase orders, support, payouts / dues, channel order,
  * sales-finance overview, search filter, home refresh.
  */
-import React, { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useReducer } from 'react';
 import { BackHandler, View } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { fetchMe, getPrimaryAdminRole, type UserMe } from '../../../farmer/api/auth';
 import { makeCan } from '../../permissions/can';
+import { useAdminMe } from '../../permissions/useAdminMe';
+import { AdminSessionErrorBanner } from './AdminSessionErrorBanner';
 import { t } from '../../i18n';
 import { adminColors } from '../../theme';
 import { FarmerManagementFlow } from '../farmers/FarmerManagementFlow';
@@ -98,13 +100,8 @@ export function TohfaAdminDashboardScreen({
   initialTab,
 }: TohfaAdminDashboardScreenProps) {
   const [route, dispatch] = useReducer(tohfaShellReducer, initialTab, initialTohfaShellState);
-  const [user, setUser] = useState<UserMe | null>(null);
-
-  useEffect(() => {
-    fetchMe()
-      .then((me) => setUser(me))
-      .catch(() => {});
-  }, []);
+  // /auth/me is retried and, if it still fails, said out loud with a Retry (never a silent deny-all).
+  const { user, status: meStatus, retry: retryMe } = useAdminMe<UserMe>(fetchMe);
 
   // The signed-in admin's /auth/me permissions; empty (deny) until they arrive.
   const adminCan = useMemo(() => makeCan(user?.permissions), [user]);
@@ -330,6 +327,7 @@ export function TohfaAdminDashboardScreen({
   return (
     <SafeAreaView style={styles.root}>
       <ScreenStatusBar barStyle="dark-content" backgroundColor={adminColors.canvas} />
+      {meStatus === 'error' ? <AdminSessionErrorBanner onRetry={retryMe} /> : null}
       {flowNode !== null ? (
         <View style={styles.body}>{flowNode}</View>
       ) : (

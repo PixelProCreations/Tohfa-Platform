@@ -2,13 +2,12 @@ import React from 'react';
 import {
   ActivityIndicator,
   Modal,
-  SafeAreaView,
   ScrollView,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { DatePicker, Skeleton } from '@tohfa/mobile-ui';
+import { DatePicker, Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../../theme';
 import type { Plot } from '../../../api/farms';
 import { DATE_FORMAT, DIM, HIT_SLOP, ICON, OPACITY, SKELETON } from './constants';

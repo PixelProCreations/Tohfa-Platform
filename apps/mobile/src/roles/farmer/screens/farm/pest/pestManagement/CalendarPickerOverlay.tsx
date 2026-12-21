@@ -2,13 +2,14 @@ import React from 'react';
 import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { authPalette as P } from '../../../../theme';
 import { t } from '../../../../../../i18n/farmer';
-import { MONTHS_FULL } from './dateUtils';
+import { MONTHS_FULL, calendarYearOptions } from './dateUtils';
 import { ChevronDownIcon, ChevronLeftIcon, ChevronRightIcon } from './icons';
 import { WEEKDAY_LABEL_KEYS } from './labels';
 import { styles } from './styles';
 import type { ReportFormState } from './useReportForm';
 
-const YEAR_OPTIONS = [2024, 2025, 2026, 2027, 2028, 2029, 2030];
+/** Last year through five years ahead, computed so the list never goes stale. */
+const YEAR_OPTIONS = calendarYearOptions();
 
 
 type CalendarFormSlice = Pick<
@@ -27,7 +28,14 @@ type CalendarFormSlice = Pick<
 >;
 
 /** In-modal dynamic calendar picker for "Date Detected". */
-export function CalendarPickerOverlay({ form }: { form: CalendarFormSlice }): React.JSX.Element {
+export function CalendarPickerOverlay({
+  form,
+  title,
+}: {
+  form: CalendarFormSlice;
+  /** The badge above the selected date; defaults to "Date Detected" (the Report Detection form). */
+  title?: string | undefined;
+}): React.JSX.Element {
   const {
     setIsCalendarOpen,
     calendarDate,
@@ -48,7 +56,7 @@ export function CalendarPickerOverlay({ form }: { form: CalendarFormSlice }): Re
       <View style={styles.calModalCard}>
         {/* Header */}
         <View style={styles.calHeader}>
-          <Text style={styles.calFieldBadge}>{t('farmer.pestManagement.report.dateDetected')}</Text>
+          <Text style={styles.calFieldBadge}>{title ?? t('farmer.pestManagement.report.dateDetected')}</Text>
           <Text style={styles.calSelectedDateTitle}>
             {calendarDate.getDate()} {MONTHS_FULL[calendarDate.getMonth()]} {calendarYear}
           </Text>

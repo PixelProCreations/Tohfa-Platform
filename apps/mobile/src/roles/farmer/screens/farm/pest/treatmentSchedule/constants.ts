@@ -1,4 +1,5 @@
 import type { PestRepeatInterval } from '../../../../api/pest';
+import { calendarYearOptions } from '../pestManagement/dateUtils';
 
 export type ReminderTab = 'Upcoming' | 'Completed';
 
@@ -12,7 +13,8 @@ export const REMINDER_TABS: readonly ReminderTab[] = ['Upcoming', 'Completed'];
  */
 export const REPEAT_VALUES: readonly PestRepeatInterval[] = ['ONE_TIME', 'WEEKLY', 'BIWEEKLY', 'MONTHLY'];
 
-export const CALENDAR_YEARS: readonly number[] = [2024, 2025, 2026, 2027, 2028, 2029, 2030];
+/** Last year through five years ahead, computed so the list never goes stale. */
+export const CALENDAR_YEARS: readonly number[] = calendarYearOptions();
 
 /** Weekday header order (Sunday first) -> `farmer.pestManagement.weekday.<id>`. */
 export const WEEKDAY_IDS = ['su', 'mo', 'tu', 'we', 'th', 'fr', 'sa'] as const;

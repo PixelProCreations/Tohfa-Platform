@@ -3,7 +3,9 @@
  * farmer app's dropdowns), kept pure so plain-Node vitest can test them (tests/catalogOptions_api.test.ts).
  *
  * One list section and one form serve every tab; what changes is the scope:
- *   Plants    -> PLANT_TYPE
+ *   Plants    -> whichever of PLANT_TYPE / APPLICATION_METHOD / INPUT_PURPOSE its own kind switch shows (PLANT_TYPE
+ *                first, so the tab opens as before). BR-306: methods and purposes are the crop-input dropdowns of the
+ *                farmer's crop log, so they sit with the crop-side lists rather than with the farm Assets.
  *   Livestock -> LIVESTOCK_SPECIES, or LIVESTOCK_BREED under the species the admin opened (parentId)
  *   Assets    -> whichever of TOOL / EQUIPMENT / MACHINERY / FUEL_TYPE the kind switch shows
  */
@@ -26,6 +28,12 @@ export type AssetCatalogKind = 'TOOL' | 'EQUIPMENT' | 'MACHINERY' | 'FUEL_TYPE';
 /** The Assets kind switch, left to right. */
 export const ASSET_KINDS: readonly AssetCatalogKind[] = ['TOOL', 'EQUIPMENT', 'MACHINERY', 'FUEL_TYPE'];
 
+/** The Plants tab's kinds (BR-306 added the crop-input methods and purposes). */
+export type PlantCatalogKind = 'PLANT_TYPE' | 'APPLICATION_METHOD' | 'INPUT_PURPOSE';
+
+/** The Plants kind switch, left to right. Its own group, so the Assets switch keeps its four kinds. */
+export const PLANT_TAB_KINDS: readonly PlantCatalogKind[] = ['PLANT_TYPE', 'APPLICATION_METHOD', 'INPUT_PURPOSE'];
+
 /** The species whose breeds are listed. */
 export interface CatalogParent {
   id: string;
@@ -38,8 +46,13 @@ export interface CatalogScope {
   parent?: CatalogParent;
 }
 
-export function catalogScopeFor(tab: CatalogTab, assetKind: AssetCatalogKind, species: CatalogParent | null): CatalogScope {
-  if (tab === 'plants') return { kind: 'PLANT_TYPE' };
+export function catalogScopeFor(
+  tab: CatalogTab,
+  assetKind: AssetCatalogKind,
+  species: CatalogParent | null,
+  plantKind: PlantCatalogKind = 'PLANT_TYPE',
+): CatalogScope {
+  if (tab === 'plants') return { kind: plantKind };
   if (tab === 'assets') return { kind: assetKind };
   return species === null ? { kind: 'LIVESTOCK_SPECIES' } : { kind: 'LIVESTOCK_BREED', parent: species };
 }
@@ -53,6 +66,8 @@ export const CATALOG_KIND_LABEL: Record<CatalogOptionKind, TranslationKey> = {
   EQUIPMENT: 'produce.catalog.kind.EQUIPMENT',
   MACHINERY: 'produce.catalog.kind.MACHINERY',
   FUEL_TYPE: 'produce.catalog.kind.FUEL_TYPE',
+  APPLICATION_METHOD: 'produce.catalog.kind.APPLICATION_METHOD',
+  INPUT_PURPOSE: 'produce.catalog.kind.INPUT_PURPOSE',
 };
 
 /** The bottom CTA of each list ("+ Add Plant Type"). */
@@ -64,6 +79,8 @@ export const CATALOG_ADD_LABEL: Record<CatalogOptionKind, TranslationKey> = {
   EQUIPMENT: 'produce.catalog.add.EQUIPMENT',
   MACHINERY: 'produce.catalog.add.MACHINERY',
   FUEL_TYPE: 'produce.catalog.add.FUEL_TYPE',
+  APPLICATION_METHOD: 'produce.catalog.add.APPLICATION_METHOD',
+  INPUT_PURPOSE: 'produce.catalog.add.INPUT_PURPOSE',
 };
 
 /** The heading above each list. Breeds use produce.catalog.heading.breeds with the species name instead. */
@@ -74,6 +91,8 @@ export const CATALOG_HEADING: Record<Exclude<CatalogOptionKind, 'LIVESTOCK_BREED
   EQUIPMENT: 'produce.catalog.heading.EQUIPMENT',
   MACHINERY: 'produce.catalog.heading.MACHINERY',
   FUEL_TYPE: 'produce.catalog.heading.FUEL_TYPE',
+  APPLICATION_METHOD: 'produce.catalog.heading.APPLICATION_METHOD',
+  INPUT_PURPOSE: 'produce.catalog.heading.INPUT_PURPOSE',
 };
 
 /** The Assets kind switch labels (plural). */
@@ -83,6 +102,32 @@ export const ASSET_KIND_LABEL: Record<AssetCatalogKind, TranslationKey> = {
   MACHINERY: 'produce.catalog.assetKind.MACHINERY',
   FUEL_TYPE: 'produce.catalog.assetKind.FUEL_TYPE',
 };
+
+/** The Plants kind switch labels (plural). */
+export const PLANT_KIND_LABEL: Record<PlantCatalogKind, TranslationKey> = {
+  PLANT_TYPE: 'produce.catalog.plantKind.PLANT_TYPE',
+  APPLICATION_METHOD: 'produce.catalog.plantKind.APPLICATION_METHOD',
+  INPUT_PURPOSE: 'produce.catalog.plantKind.INPUT_PURPOSE',
+};
+
+/** One line about an input purpose's code, for the form: what the key says and its params. */
+export interface CatalogCodeNote {
+  key: TranslationKey;
+  params?: Record<string, string>;
+}
+
+/**
+ * BR-306: an input purpose's code is what the farmer's crop-input log stores, so the form says how it behaves. The
+ * server derives it from the name on create (the admin never types it, the POST has no code field) and it never
+ * changes (a rename changes only the name farmers see; the PATCH has no code field either). Only INPUT_PURPOSE gets
+ * the line, so the species form (the other coded kind) stays exactly as it was.
+ */
+export function catalogCodeNote(kind: CatalogOptionKind, item: CatalogOptionDto | undefined): CatalogCodeNote | null {
+  if (kind !== 'INPUT_PURPOSE') return null;
+  if (item === undefined) return { key: 'produce.catalog.form.codeNoteAdd' };
+  if (item.code === null) return null;
+  return { key: 'produce.catalog.form.codeNoteEdit', params: { code: item.code } };
+}
 
 /** The options whose name or Tamil name contains the query (case-insensitive, trimmed), in server order. */
 export function filterCatalogOptions(items: readonly CatalogOptionDto[], query: string): CatalogOptionDto[] {

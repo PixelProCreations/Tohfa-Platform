@@ -3,7 +3,7 @@ import { requireAuth } from '../../auth/requireAuth.js';
 import { asyncHandler } from '../../http/asyncHandler.js';
 import { getValidated, validate } from '../../http/validate.js';
 import { requirePermission, requireScope } from '../../rbac/requirePermission.js';
-import { createInputBody, inputIdParams, listInputsQuery, updateInputBody } from './inputs.schema.js';
+import { createInputBody, createInputSuggestionBody, inputIdParams, listInputsQuery, updateInputBody } from './inputs.schema.js';
 import { inputsService } from './inputs.service.js';
 
 export const adminInputsRouter: Router = Router();
@@ -18,6 +18,16 @@ adminInputsRouter.get(
   asyncHandler(async (req, res) => {
     const query = getValidated(req, 'query', listInputsQuery);
     res.json(await inputsService.listAdmin(query));
+  }),
+);
+
+// BR-312: registered BEFORE '/:id', otherwise "summary" reaches the uuid validator and fails as a 422.
+adminInputsRouter.get(
+  '/summary',
+  requireAuth,
+  requirePermission('inputs.catalog.view'),
+  asyncHandler(async (_req, res) => {
+    res.json(await inputsService.summaryAdmin());
   }),
 );
 
@@ -70,7 +80,7 @@ adminInputsRouter.delete(
   }),
 );
 
-// Farmer / app read routes (/v1/inputs — APPROVED only, stripped metadata per BR-16)
+// Farmer / app read routes (/v1/inputs — APPROVED only, through the PublicInput allow-list, BR-304)
 inputsRouter.get(
   '/',
   requireAuth,
@@ -79,6 +89,30 @@ inputsRouter.get(
   asyncHandler(async (req, res) => {
     const query = getValidated(req, 'query', listInputsQuery);
     res.json(await inputsService.listPublic(query));
+  }),
+);
+
+// BR-305: a farmer's requests for a missing input. Registered BEFORE '/:id', otherwise
+// GET /suggestions would reach the uuid validator of the detail route and fail as a 422.
+inputsRouter.post(
+  '/suggestions',
+  requireAuth,
+  requirePermission('inputs.catalog.suggest'),
+  validate({ body: createInputSuggestionBody }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const body = getValidated(req, 'body', createInputSuggestionBody);
+    res.status(201).json(await inputsService.suggest(scope, body));
+  }),
+);
+
+inputsRouter.get(
+  '/suggestions',
+  requireAuth,
+  requirePermission('inputs.catalog.suggest'),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    res.json(await inputsService.listSuggestions(scope));
   }),
 );
 

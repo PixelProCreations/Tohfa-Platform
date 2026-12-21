@@ -6,7 +6,10 @@
  */
 import { z } from 'zod';
 
-/** catalog_options.kind. The CHECK in migration 0237 holds the same seven values. */
+/**
+ * catalog_options.kind. The CHECK catalog_options_kind_chk holds the same nine values (0237, plus
+ * APPLICATION_METHOD and INPUT_PURPOSE from 0256, BR-306).
+ */
 export const catalogOptionKinds = [
   'LIVESTOCK_SPECIES',
   'LIVESTOCK_BREED',
@@ -15,13 +18,26 @@ export const catalogOptionKinds = [
   'EQUIPMENT',
   'MACHINERY',
   'FUEL_TYPE',
+  'APPLICATION_METHOD',
+  'INPUT_PURPOSE',
 ] as const;
 export type CatalogOptionKind = (typeof catalogOptionKinds)[number];
 
-/** The only kind with a parent (a LIVESTOCK_SPECIES option). */
+/** The only kind with a parent (a PARENT_KIND option). */
 export const PARENTED_KIND: CatalogOptionKind = 'LIVESTOCK_BREED';
-/** The only kind with a code (what livestock_animals.species stores). */
-export const CODED_KIND: CatalogOptionKind = 'LIVESTOCK_SPECIES';
+/** The kind a PARENTED_KIND option's parent must be. */
+export const PARENT_KIND: CatalogOptionKind = 'LIVESTOCK_SPECIES';
+
+/**
+ * The kinds with a code, each with the base a name with no Latin letter or digit falls back to.
+ * The code is what a farmer record stores (livestock_animals.species, crop_inputs.purpose), so it
+ * is derived once at create time and never changes (BR-274, BR-306). Every other kind has none:
+ * catalog_options_code_only_for_coded_kinds_chk (0256) holds the same two kinds.
+ */
+export const CODED_KIND_FALLBACK: Readonly<Partial<Record<CatalogOptionKind, string>>> = {
+  LIVESTOCK_SPECIES: 'SPECIES',
+  INPUT_PURPOSE: 'PURPOSE',
+};
 
 const optionName = z.string().trim().min(1).max(120);
 const sortOrder = z.number().int().min(0).max(100_000);
@@ -56,8 +72,8 @@ export const farmerListCatalogOptionsQuery = z
 export type FarmerListCatalogOptionsQuery = z.infer<typeof farmerListCatalogOptionsQuery>;
 
 /**
- * POST /v1/admin/catalog-options. There is no `code` field: a species code is derived from the
- * name by the server (BR-274) and nothing else has one. New options start active.
+ * POST /v1/admin/catalog-options. There is no `code` field: a species or purpose code is derived
+ * from the name by the server (BR-274, BR-306) and no other kind has one. New options start active.
  */
 export const createCatalogOptionBody = z
   .object({

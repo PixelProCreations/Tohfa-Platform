@@ -1851,6 +1851,15 @@ const GRANT_CASES: readonly GrantCase[] = [
     expected: ScopeLevel.NONE,
     because: 'D11: Customers have no access to agricultural inputs catalogue.',
   },
+  // --- BR-305: a farmer may REQUEST a missing input; only Super Admin / Tohfa Admin approve. ---
+  { permission: 'inputs.catalog.suggest', role: RoleCode.FARMER, expected: ScopeLevel.OWN, because: 'BR-305: a farmer requests a missing input (creates a PENDING row only).' },
+  { permission: 'inputs.catalog.suggest', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-305: the suggestion endpoint is the farmer app path; Farmer Admin only views PENDING rows.' },
+  { permission: 'inputs.catalog.suggest', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-305: admins create inputs directly via inputs.catalog.manage.' },
+  { permission: 'inputs.catalog.suggest', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-305: customers have no access to agricultural inputs.' },
+  { permission: 'inputs.catalog.manage', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-305: Super Admin approves farmer input requests.' },
+  { permission: 'inputs.catalog.manage', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-305: Tohfa Admin approves farmer input requests.' },
+  { permission: 'inputs.catalog.manage', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-305: Farmer Admin only views PENDING requests, never approves (403).' },
+  { permission: 'inputs.catalog.manage', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-305: a farmer cannot approve their own (or any) input request (403).' },
   // --- BR-256: GET /v1/admin/diary/categories shares the BR-45 write permission. ---
   { permission: 'admin.diary_taxonomy.manage', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-256: Super Admin lists and manages the whole diary taxonomy.' },
   { permission: 'admin.diary_taxonomy.manage', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-256: TOHFA Admin lists and manages the whole diary taxonomy.' },

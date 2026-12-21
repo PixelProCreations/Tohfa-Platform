@@ -11,6 +11,7 @@ import renderer, { act, type ReactTestRendererJSON } from 'react-test-renderer';
 
 const alert = vi.hoisted(() => vi.fn());
 vi.mock('react-native', () => ({
+  ActivityIndicator: 'ActivityIndicator',
   Alert: { alert },
   BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
   Modal: 'Modal',
@@ -39,9 +40,10 @@ vi.mock('@tohfa/mobile-ui', () => ({
 }));
 
 const apiPost = vi.hoisted(() => vi.fn());
+const apiGet = vi.hoisted(() => vi.fn());
 vi.mock('../../../shell/api/client', async (importOriginal) => {
   const actual = await importOriginal<Record<string, unknown>>();
-  return { ...actual, api: { post: apiPost } };
+  return { ...actual, api: { post: apiPost, get: apiGet } };
 });
 
 // The farm-wide entry point (no crop) offers the farmer's active crops; the
@@ -69,7 +71,9 @@ vi.mock('../screens/farm/crops/cropItems', async (importOriginal) => ({
 import { AddInputAppliedScreen } from '../screens/farm/crops/AddInputAppliedScreen';
 import type { CropItem } from '../screens/farm/crops/cropItems';
 import { addDaysIso, todayInKolkata } from '../screens/certifications/certificationForm';
+import { clearCatalogOptionsCache } from '../screens/farm/catalogOptions/useCatalogOptions';
 import { setLocale, t } from '../../../i18n/farmer';
+import { FIELD_FONT_SIZE, FIELD_MIN_HEIGHT, NOTES_MIN_HEIGHT } from '../screens/farm/formFieldSizes';
 
 const CARROT = 'c0000000-0000-4000-8000-000000000001';
 const CARROT_ITEM: CropItem = {
@@ -159,8 +163,33 @@ async function pressTestId(tree: renderer.ReactTestRenderer, testID: string): Pr
   await settle();
 }
 
+// The purpose list (BR-306) and the pest list (pest library) are admin-managed, so the
+// screen fetches them: the fixtures below are what the server sends.
+const PURPOSES = [
+  { id: 'op-1', kind: 'INPUT_PURPOSE', parentId: null, code: 'GENERAL_NUTRITION', name: 'General nutrition', nameTa: 'பொது ஊட்டச்சத்து' },
+  { id: 'op-2', kind: 'INPUT_PURPOSE', parentId: null, code: 'PEST_PREVENTION', name: 'Pest prevention', nameTa: null },
+  { id: 'op-3', kind: 'INPUT_PURPOSE', parentId: null, code: 'DISEASE_CONTROL', name: 'Disease control', nameTa: null },
+  { id: 'op-4', kind: 'INPUT_PURPOSE', parentId: null, code: 'SOIL_FERTILITY', name: 'Soil fertility', nameTa: 'மண் வளம்' },
+  { id: 'op-5', kind: 'INPUT_PURPOSE', parentId: null, code: 'FLOWERING_BOOSTER', name: 'Flowering booster', nameTa: null },
+];
+function pest(id: string, name: string): Record<string, unknown> {
+  return {
+    id, name, scientificName: null, category: 'Pest', riskLevel: 'Medium', crops: [], season: null,
+    symptoms: [], organicTreatments: [], prevention: [], recommendedTreatment: null,
+    intervalDays: null, phiDays: null, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: null,
+  };
+}
+const PESTS = [pest('pest-fruit-borer', 'Fruit Borer'), pest('pest-aphids', 'Aphids')];
+
 beforeEach(() => {
   setLocale('en');
+  clearCatalogOptionsCache();
+  apiGet.mockReset();
+  apiGet.mockImplementation((p: string) => {
+    if (p === '/farmers/me/catalog-options?kind=INPUT_PURPOSE') return Promise.resolve({ items: PURPOSES });
+    if (p === '/pest-library') return Promise.resolve({ items: PESTS });
+    return Promise.reject(new Error(`unexpected path ${p}`));
+  });
   cropItemsState.items = [];
   cropItemsState.loading = false;
   cropItemsState.error = null;
@@ -356,7 +385,8 @@ describe('AddInputAppliedScreen — inputType, purpose, target pest and applied 
     await pressLabel(tree, t('farmer.addInput.purposeA11y'));
     await pressTestId(tree, 'addInput.purposeOption.SOIL_FERTILITY');
     await type(tree, t('farmer.addInput.appliedByA11y'), '  Lakshmi ');
-    expect(renderedText(tree.toJSON()).join('')).toContain(t('farmer.addInput.purposeOption.SOIL_FERTILITY'));
+    // The server's label is shown; the CODE is what is stored.
+    expect(renderedText(tree.toJSON()).join('')).toContain('Soil fertility');
     await pressLabel(tree, 'Save Input');
 
     const body = apiPost.mock.calls[0]![1] as Record<string, unknown>;
@@ -366,13 +396,13 @@ describe('AddInputAppliedScreen — inputType, purpose, target pest and applied 
     expect(body).not.toHaveProperty('targetPest');
   });
 
-  it('BR-56k: AddInputApplied sends the chosen target pest (stable code) for a pest treatment, and no purpose', async () => {
+  it('BR-56k: AddInputApplied sends the chosen target pest (the library pest NAME) for a pest treatment, and no purpose', async () => {
     const tree = await mount({ initialInputType: 'Pest Treatment' });
     await type(tree, 'Product or Input Name', 'Neem Oil');
     await type(tree, 'Quantity', '200');
     await type(tree, 'Date and Time', '2026-07-11');
     await pressLabel(tree, t('farmer.addInput.targetPestA11y'));
-    await pressTestId(tree, 'addInput.pestOption.FRUIT_BORER');
+    await pressTestId(tree, 'addInput.pestOption.pest-fruit-borer');
     await type(tree, t('farmer.addInput.appliedByA11y'), 'Contract sprayer');
     await pressLabel(tree, 'Save Input');
 
@@ -382,7 +412,7 @@ describe('AddInputAppliedScreen — inputType, purpose, target pest and applied 
       appliedOn: '2026-07-11',
       quantity: 200,
       unit: 'ML',
-      targetPest: 'FRUIT_BORER',
+      targetPest: 'Fruit Borer',
       appliedBy: 'Contract sprayer',
     });
   });
@@ -413,16 +443,125 @@ describe('AddInputAppliedScreen — inputType, purpose, target pest and applied 
     expect(body).not.toHaveProperty('appliedBy');
   });
 
-  it('BR-56k: purpose and target pest option labels come from the i18n catalogue (Tamil)', async () => {
+  it('BR-56k: purpose option labels come from the server (Tamil name when set)', async () => {
+    setLocale('ta');
+    try {
+      const tree = await mount({ initialInputType: 'Fertigation' });
+      await pressLabel(tree, t('farmer.addInput.purposeA11y'));
+      const text = renderedText(tree.toJSON()).join('\n');
+      expect(text).toContain('மண் வளம்');
+      expect(text).toContain('பொது ஊட்டச்சத்து');
+      expect(text).not.toContain('Soil fertility');
+      // No Tamil name sent: falls back to the English name.
+      expect(text).toContain('Pest prevention');
+      await pressTestId(tree, 'addInput.purposeOption.SOIL_FERTILITY');
+      const field = tree.root.find(
+        (n) => (n.type as unknown) === 'TouchableOpacity' && n.props.accessibilityLabel === t('farmer.addInput.purposeA11y'),
+      );
+      expect(field.findByType('Text' as unknown as React.ElementType).props.children).toBe('மண் வளம்');
+    } finally {
+      setLocale('en');
+    }
+  });
+
+  it('BR-56k: target pest options are the pest library entries by name, in any language', async () => {
     setLocale('ta');
     try {
       const tree = await mount({ initialInputType: 'Pest Treatment' });
       await pressLabel(tree, t('farmer.addInput.targetPestA11y'));
       const text = renderedText(tree.toJSON()).join('\n');
-      expect(text).toContain(t('farmer.addInput.pestOption.FRUIT_BORER'));
-      expect(text).not.toContain('Fruit Borer');
+      expect(text).toContain('Fruit Borer');
+      expect(text).toContain('Aphids');
     } finally {
       setLocale('en');
     }
+  });
+});
+
+describe('AddInputAppliedScreen — field sizes (owner: inputs were too small)', () => {
+  const flatten = (style: unknown): Record<string, unknown> =>
+    !style ? {} : Array.isArray(style) ? Object.assign({}, ...style.map(flatten)) : (style as Record<string, unknown>);
+
+  it('single-line boxes are at least the comfortable minimum height, and notes is ~4 lines and top-aligned', async () => {
+    const tree = await mount();
+    for (const label of ['Product or Input Name', 'Quantity', 'Date and Time']) {
+      const box = flatten(input(tree, label).parent!.props.style);
+      expect(box['minHeight'], label).toBeGreaterThanOrEqual(FIELD_MIN_HEIGHT);
+      expect(box, label).not.toHaveProperty('height');
+      expect(flatten(input(tree, label).props.style)['fontSize'], label).toBeGreaterThanOrEqual(FIELD_FONT_SIZE);
+    }
+    const unit = tree.root.find(
+      (n) => (n.type as unknown) === 'TouchableOpacity' && n.props.accessibilityLabel === t('farmer.addInput.selectUnitA11y'),
+    );
+    expect(flatten(unit.props.style)['minHeight']).toBeGreaterThanOrEqual(FIELD_MIN_HEIGHT);
+    const notes = flatten(input(tree, 'Optional notes').props.style);
+    expect(notes['minHeight']).toBeGreaterThanOrEqual(NOTES_MIN_HEIGHT);
+    expect(notes['textAlignVertical']).toBe('top');
+  });
+});
+
+/** Picks `day` of the month the calendar opens on (the applied date's month), through the real overlay. */
+async function pickNextDay(tree: renderer.ReactTestRenderer, day: number): Promise<void> {
+  const press = async (node: renderer.ReactTestInstance) => {
+    await act(async () => {
+      (node.props as { onPress: () => void }).onPress();
+    });
+  };
+  const byText = (text: string) =>
+    tree.root.find(
+      (n) =>
+        (n.type as unknown) === 'TouchableOpacity' &&
+        typeof n.props.onPress === 'function' &&
+        n.findAll((x) => (x.type as unknown) === 'Text').some((x) => x.children.join('') === text),
+    );
+  await press(tree.root.find((n) => n.props.testID === 'addInput.nextDate.pick' && typeof n.props.onPress === 'function'));
+  await press(byText(String(day)));
+  await press(byText(t('farmer.pestManagement.report.applyDate')));
+  await settle();
+}
+
+describe('AddInputAppliedScreen — optional next application date (fertigation only)', () => {
+  it('BR-38: a fertigation with no next date sends none; the field starts empty', async () => {
+    const tree = await mount({ initialInputType: 'Fertigation' });
+    expect(renderedText(tree.toJSON()).join('')).toContain(t('farmer.addInput.nextDate'));
+    expect(renderedText(tree.toJSON()).join('')).toContain(t('farmer.nextApplicationDate.placeholder'));
+    await fillValid(tree, '2026-07-12');
+    await pressLabel(tree, 'Save Input');
+    expect(apiPost.mock.calls[0]![1] as Record<string, unknown>).not.toHaveProperty('nextApplicationDate');
+  });
+
+  it('BR-38: a picked next date is sent as nextApplicationDate on create (YYYY-MM-DD)', async () => {
+    const tree = await mount({ initialInputType: 'Fertigation' });
+    await fillValid(tree, '2026-07-12');
+    await pickNextDay(tree, 20);
+    await pressLabel(tree, 'Save Input');
+    expect(apiPost).toHaveBeenCalledTimes(1);
+    expect((apiPost.mock.calls[0]![1] as Record<string, unknown>)['nextApplicationDate']).toBe('2026-07-20');
+  });
+
+  it('a next date before the applied date is blocked with a message and nothing is saved', async () => {
+    const tree = await mount({ initialInputType: 'Fertigation' });
+    await fillValid(tree, '2026-07-12');
+    await pickNextDay(tree, 5);
+    expect(testIds(tree)).toContain('addInput.nextDate.error');
+    await pressLabel(tree, 'Save Input');
+    expect(apiPost).not.toHaveBeenCalled();
+  });
+
+  it('clearing a picked next date omits it again', async () => {
+    const tree = await mount({ initialInputType: 'Fertigation' });
+    await fillValid(tree, '2026-07-12');
+    await pickNextDay(tree, 20);
+    await pressTestId(tree, 'addInput.nextDate.clear');
+    await pressLabel(tree, 'Save Input');
+    expect(apiPost.mock.calls[0]![1] as Record<string, unknown>).not.toHaveProperty('nextApplicationDate');
+  });
+
+  it('a pest treatment has no next date field and sends none', async () => {
+    const tree = await mount({ initialInputType: 'Pest Treatment' });
+    expect(testIds(tree)).not.toContain('addInput.nextDate');
+    await fillValid(tree, '2026-07-12');
+    await pressLabel(tree, 'Save Input');
+    expect(apiPost.mock.calls[0]![1] as Record<string, unknown>).not.toHaveProperty('nextApplicationDate');
   });
 });

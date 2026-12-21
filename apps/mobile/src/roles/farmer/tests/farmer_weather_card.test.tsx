@@ -124,6 +124,35 @@ describe('FarmerHomeWeatherCard & Google-style day/night celestial scene', () =>
     expect(midArc).toEqual({ x: 70, y: 17 });
   });
 
+  it('every night variant keeps the clear-night otpInk -> splashDark gradient (no flash when weather loads)', () => {
+    const night = '2026-12-01T16:30:00.000Z'; // 22:00 IST
+    for (const condition of ['CLEAR_NIGHT', 'CLOUDY', 'FOG', 'RAIN', 'LIGHT_RAIN', 'THUNDERSTORM'] as const) {
+      const scene = resolveFarmerSkyScene(condition, night);
+      expect(scene.isNight).toBe(true);
+      expect(scene.isDarkSurface).toBe(true);
+      expect(scene.topColor).toBe(P.otpInk);
+      expect(scene.bottomColor).toBe(P.splashDark);
+    }
+  });
+
+  it('daytime sky colours are unchanged', () => {
+    const noon = '2026-12-01T07:30:00.000Z'; // 13:00 IST
+    const cases: Array<[Parameters<typeof resolveFarmerSkyScene>[0], string, string, boolean]> = [
+      ['CLOUDY', P.sageTintBg, P.green100, false],
+      ['FOG', P.sageTintBg, P.green100, false],
+      ['RAIN', P.sageTintBg, P.green100, false],
+      ['LIGHT_RAIN', P.sageTintBg, P.green100, false],
+      ['THUNDERSTORM', P.deepGreen, P.splashDark, true],
+    ];
+    for (const [condition, top, bottom, dark] of cases) {
+      const scene = resolveFarmerSkyScene(condition, noon);
+      expect(scene.isNight).toBe(false);
+      expect(scene.topColor).toBe(top);
+      expect(scene.bottomColor).toBe(bottom);
+      expect(scene.isDarkSurface).toBe(dark);
+    }
+  });
+
   it('renders night sky for Clear night and interactively switches to day sky when scrubbing hourly forecast', () => {
     const onNavigateToWeather = vi.fn();
     let tree!: renderer.ReactTestRenderer;

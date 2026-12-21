@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Image } from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import Svg, { Path, Circle } from 'react-native-svg';
 import { ErrorState, Skeleton, SafeAreaView, EmptyState } from '@tohfa/mobile-ui';
 import { getLocale, t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import { listGrowableCrops, type GrowableCrop, type ListingCropChoice } from '../../api/listings';
-import { cropPhotoFor } from './cropImages';
+import { CropThumb } from '../farm/crops/CropThumb';
 import { CropCategoryChips } from '../farm/crops/CropCategoryChips';
 import {
   cropCategoryLabel,
@@ -198,7 +198,6 @@ export function CreateListingScreen({
         ) : (
           visibleCrops.map((crop) => {
             const isSelected = crop.id === selectedCrop?.id;
-            const photo = cropPhotoFor(crop.slug, crop.name);
             const categoryLabel = cropCategoryLabel(crop);
             return (
               <TouchableOpacity
@@ -210,7 +209,8 @@ export function CreateListingScreen({
                 accessibilityState={{ selected: isSelected }}
               >
                 <View style={[styles.cropIconBox, { backgroundColor: colors.brandGreenLight }]}>
-                  {photo !== null ? <Image source={photo} style={styles.realCropImg} /> : null}
+                  {/* The crop type's own picture (BR-263); none, or one that fails to load, leaves the tinted box empty. */}
+                  <CropThumb uri={crop.imageUrl} label={displayNameOf(crop)} fallback={null} />
                 </View>
                 <View style={styles.cropTextCol}>
                   <View style={styles.cropTitleRow}>
@@ -362,11 +362,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginRight: 16,
     overflow: 'hidden',
-  },
-  realCropImg: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
   },
   cropTextCol: {
     flex: 1,

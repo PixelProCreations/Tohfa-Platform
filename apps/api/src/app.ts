@@ -95,7 +95,11 @@ import {
 import { adminPayoutBatchesRouter } from './modules/payouts/payout-batches.js';
 import { adminApprovalsRouter } from './modules/approvals/approvals.js';
 import { adminPlatformAccountsRouter } from './modules/platform-accounts/platform-accounts.js';
-import { adminPestLibraryRouter, adminTreatmentGuidesRouter } from './modules/pest/pest.admin-catalog.js';
+import {
+  adminPestLibraryRouter,
+  adminTreatmentGuidesRouter,
+  adminWeatherRiskNotesRouter,
+} from './modules/pest/pest.admin-catalog.js';
 import { adminDisputesRouter, farmerDisputesRouter } from './modules/disputes/disputes.routes.js';
 import { invoicesRouter } from './modules/invoices/invoices.routes.js';
 import { adminFarmRatingsRouter, farmRatingsFarmerRouter } from './modules/farm-ratings/farm-ratings.routes.js';
@@ -336,6 +340,8 @@ export const API_MOUNTS: ReadonlyArray<{
   { prefix: '/v1/admin/pest-incidents', router: adminPestIncidentsRouter },
   { prefix: '/v1/admin/pest-library', router: adminPestLibraryRouter },
   { prefix: '/v1/admin/treatment-guides', router: adminTreatmentGuidesRouter },
+  // BR-310: admin-authored static weather risk notes (farmer read stays /v1/weather-risk-notes).
+  { prefix: '/v1/admin/weather-risk-notes', router: adminWeatherRiskNotesRouter },
   { prefix: '/v1/admin/platform-accounts', router: adminPlatformAccountsRouter },
   { prefix: '/v1/admin/approvals', router: adminApprovalsRouter },
   { prefix: '/v1/farmers/me', router: treePlantingsRouter },

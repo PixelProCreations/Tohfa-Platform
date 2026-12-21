@@ -32,7 +32,7 @@ describe('planting forms', () => {
 
 describe('fertigation quantity and PHI', () => {
   it('requires a positive quantity with at most 2 decimals and 8 integer digits', () => {
-    const run = (quantity: string, phiDays = '') => validateFields({ quantity, phiDays }, FERTIGATION_RULES);
+    const run = (quantity: string, phiDays = '') => validateFields({ quantity, phiDays, cost: '' }, FERTIGATION_RULES);
     expect(run('60')).toEqual({});
     expect(run('0.5')).toEqual({});
     expect(keys(run(''))).toEqual(['quantity']);
@@ -43,11 +43,22 @@ describe('fertigation quantity and PHI', () => {
     expect(keys(run('1e3'))).toEqual(['quantity']);
   });
   it('allows blank PHI and rejects fractions or negatives', () => {
-    const run = (phiDays: string) => validateFields({ quantity: '1', phiDays }, FERTIGATION_RULES);
+    const run = (phiDays: string) => validateFields({ quantity: '1', phiDays, cost: '' }, FERTIGATION_RULES);
     expect(run('')).toEqual({});
     expect(run('7')).toEqual({});
     expect(keys(run('7.5'))).toEqual(['phiDays']);
     expect(keys(run('-2'))).toEqual(['phiDays']);
+  });
+  it('allows a blank cost and rejects zero, negatives, 3 decimals and 9 integer digits (CropInputCost)', () => {
+    const run = (cost: string) => validateFields({ quantity: '1', phiDays: '', cost }, FERTIGATION_RULES);
+    expect(run('')).toEqual({});
+    expect(run('1200.50')).toEqual({});
+    expect(run('99999999.99')).toEqual({});
+    expect(keys(run('0'))).toEqual(['cost']);
+    expect(keys(run('-5'))).toEqual(['cost']);
+    expect(keys(run('1.234'))).toEqual(['cost']);
+    expect(keys(run('123456789'))).toEqual(['cost']);
+    expect(keys(run('abc'))).toEqual(['cost']);
   });
 });
 

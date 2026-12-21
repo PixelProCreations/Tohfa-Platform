@@ -90,6 +90,14 @@ vi.mock('../api/produceHooks', () => ({
   useCropMasterList: hooks.useCropMasterList,
 }));
 
+// Inputs catalogue hooks (the screens are wired now; plain-Node vitest cannot run TanStack Query).
+const inputsHooks = vi.hoisted(() => ({
+  useAdminInputs: vi.fn(),
+  useCreateAdminInput: vi.fn(() => ({ mutate: vi.fn(), isPending: false, error: null })),
+  useUpdateAdminInput: vi.fn(() => ({ mutate: vi.fn(), isPending: false, error: null })),
+}));
+vi.mock('../api/inputsHooks', () => inputsHooks);
+
 import { FarmerPayoutTabSection } from '../screens/farmers/FarmerPayoutTabSection';
 import { FarmerBankAccountDetailsScreen } from '../screens/farmers/FarmerBankAccountDetailsScreen';
 import { AdminEditRatingCategoriesScreen } from '../screens/farmers/AdminEditRatingCategoriesScreen';
@@ -471,9 +479,14 @@ describe('Produce records screens read records, not the crop-type list', () => {
 // ---------------------------------------------------------------------------
 
 describe('Inputs: no endpoint, so no fixture and no fake action', () => {
+  // Changed 2026-12-15: GET /v1/admin/inputs now exists. Without inputs.catalog.view the list
+  // fetches nothing and shows the no-access state, still never fixture rows.
   it('Approved Inputs shows the not-available state, never fixture rows', () => {
-    const text = allText(render(<ApprovedInputsScreen onBack={vi.fn()} />));
-    expect(text).toContain(t('wiringFarmers.inputs.catalog.unavailable'));
+    inputsHooks.useAdminInputs.mockReturnValue(LIST_IDLE);
+    const root = render(<ApprovedInputsScreen onBack={vi.fn()} />);
+    const text = allText(root);
+    expect(inputsHooks.useAdminInputs).toHaveBeenCalledWith({}, { enabled: false });
+    expect(root.findAll((n) => (n.type as unknown) === 'EmptyState')[0]!.props.title).toBe(t('inputsCatalog.list.noAccess'));
     expect(text).not.toMatch(/Neem Oil Concentrate|IN-0041/);
   });
 

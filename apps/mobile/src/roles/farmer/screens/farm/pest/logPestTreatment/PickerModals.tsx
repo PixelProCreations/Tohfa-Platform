@@ -1,5 +1,5 @@
 import React from 'react';
-import { Modal, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Modal, ScrollView, Text, TouchableOpacity, View } from 'react-native';
 import { EmptyState } from '@tohfa/mobile-ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { authPalette as P } from '../../../../theme';
@@ -7,7 +7,7 @@ import type { PestCategory, PestLibraryEntry, PestSeverity } from '../../../../a
 import type { CropItem } from '../../crops/cropItems';
 import { CloseIcon } from './icons';
 import { styles } from './styles';
-import { CATEGORIES, SEVERITIES, TREATMENTS, tr } from './constants';
+import { CATEGORIES, SEVERITIES, tr } from './constants';
 
 const CLOSE_ICON_SIZE = 18;
 
@@ -81,6 +81,11 @@ export interface PickerModalsProps {
   onSelectSeverity: (severity: PestSeverity) => void;
   treatment: string;
   onSelectTreatment: (treatment: string) => void;
+  /** The chosen pest's treatments: its guide titles, organic and recommended treatments. */
+  treatmentOptions: string[];
+  guidesLoading: boolean;
+  guidesError: string | null;
+  onRetryGuides: () => void;
 }
 
 export function PickerModals(props: PickerModalsProps): React.JSX.Element {
@@ -136,14 +141,42 @@ export function PickerModals(props: PickerModalsProps): React.JSX.Element {
       </ModalShell>
 
       <ModalShell visible={openModal === 'treatment'} title={tr('treatment.modalTitle')} onClose={onClose}>
-        {TREATMENTS.map((item) => (
-          <OptionRow
-            key={item}
-            selected={props.treatment === item}
-            label={item}
-            onPress={() => props.onSelectTreatment(item)}
-          />
-        ))}
+        <ScrollView style={styles.modalScroll} testID="logPest.treatmentList">
+          {props.treatmentOptions.map((item) => (
+            <OptionRow
+              key={item}
+              selected={props.treatment === item}
+              label={item}
+              onPress={() => props.onSelectTreatment(item)}
+            />
+          ))}
+          {props.guidesLoading ? (
+            <View style={styles.modalStateRow} testID="logPest.treatmentsLoading">
+              <ActivityIndicator size="small" color={P.forestGreen} />
+              <Text style={styles.modalSubItemText}>{tr('treatment.loading')}</Text>
+            </View>
+          ) : null}
+          {props.guidesError ? (
+            <View style={styles.modalStateRow} testID="logPest.treatmentsError">
+              <Text style={styles.modalSubItemText}>{props.guidesError}</Text>
+              <TouchableOpacity
+                testID="logPest.treatmentsRetry"
+                onPress={props.onRetryGuides}
+                accessibilityRole="button"
+                accessibilityLabel={tr('treatment.retry')}
+              >
+                <Text style={styles.modalLinkText}>{tr('treatment.retry')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : null}
+          {!props.guidesLoading && props.treatmentOptions.length === 0 ? (
+            <EmptyState
+              variant="compact"
+              iconName={null}
+              title={props.selectedPest ? tr('treatment.none') : tr('treatment.selectPestFirst')}
+            />
+          ) : null}
+        </ScrollView>
       </ModalShell>
     </>
   );

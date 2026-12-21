@@ -1,21 +1,24 @@
 /**
- * Crop filter options. `value` is the canonical English string sent to the API
- * (`crop` query param) and is locale-independent; `labelKey` is display only.
- * `ALL_CROPS` is the "no filter" sentinel.
+ * Crop filter. The options are the farmer's own GROWING crops (distinct crop
+ * names, from cropItems.ts) plus "All crops" -- never a list of the app's own.
+ * A crop's name is sent as the API's `crop` query param (the library matches
+ * it case-insensitively against its crops array). `ALL_CROPS` is the "no
+ * filter" sentinel.
  */
 export const ALL_CROPS = 'All crops';
 
-export const CROP_FILTER_OPTIONS = [
-  { value: ALL_CROPS, labelKey: 'farmer.pestLibrary.crop.all' },
-  { value: 'Tomato', labelKey: 'farmer.pestLibrary.crop.tomato' },
-  { value: 'Potato', labelKey: 'farmer.pestLibrary.crop.potato' },
-  { value: 'Cabbage', labelKey: 'farmer.pestLibrary.crop.cabbage' },
-  { value: 'Carrot', labelKey: 'farmer.pestLibrary.crop.carrot' },
-  { value: 'Beetroot', labelKey: 'farmer.pestLibrary.crop.beetroot' },
-] as const;
-
-export function cropLabelKey(value: string): string | undefined {
-  return CROP_FILTER_OPTIONS.find((o) => o.value === value)?.labelKey;
+/** Distinct crop names (ignoring case and surrounding spaces), in first-seen order. */
+export function cropFilterNames(crops: readonly { name: string }[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const crop of crops) {
+    const name = crop.name.trim();
+    const key = name.toLocaleLowerCase();
+    if (name === '' || seen.has(key)) continue;
+    seen.add(key);
+    out.push(name);
+  }
+  return out;
 }
 
 export const SKELETON_COUNT = 3;

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { isMoney, parseMoney, type Money } from '@tohfa/shared-types';
 import { listCropMilestoneTemplates, type CropMilestoneTemplateResponse } from '../../api/crops';
-import { getFairPriceCeilings, SELLABLE_GRADES, type FairPriceCeiling, type Grade } from '../../api/listings';
+import { getFairPriceCeilings, getFairPriceHistory, SELLABLE_GRADES, type FairPriceCeiling, type Grade } from '../../api/listings';
 import { getCommunityPlantingSummary, isCommunityPlantingUnavailable, type CommunityPlantingSummary } from '../../api/community';
+import { priceHistoryGroups, type PriceHistoryGroup } from './tohfaCalendarFairPrices';
 import type { OwnPlanting } from './tohfaCalendarLogic';
 import { loadOwnPlantings } from './useTohfaCalendarCrops';
 
@@ -73,6 +74,8 @@ export type CropCommunity =
 export interface TohfaCalendarCropDetail {
   stages: { state: DetailLoadState; value: CalendarStages | null; retry: () => void };
   prices: { state: DetailLoadState; rows: CeilingRow[]; retry: () => void };
+  /** BR-08: the ceiling windows of this crop per grade, newest first. */
+  history: { state: DetailLoadState; groups: PriceHistoryGroup[]; retry: () => void };
   community: CropCommunity;
   retryCommunity: () => void;
   /** BR-294 item 5: the farmer's plantings, loaded here only when the calendar had not loaded them. */
@@ -111,6 +114,7 @@ export function cropCommunityOf(summary: CommunityPlantingSummary, cropMasterId:
 export function useTohfaCalendarCropDetail(cropMasterId: string, ownPlantings: { items: OwnPlanting[]; loaded: boolean }): TohfaCalendarCropDetail {
   const stages = useLoad((signal) => listCropMilestoneTemplates(cropMasterId, signal), cropMasterId);
   const prices = useLoad((signal) => getFairPriceCeilings(cropMasterId, undefined, signal), cropMasterId);
+  const history = useLoad((signal) => getFairPriceHistory(cropMasterId, undefined, signal), cropMasterId);
   const community = useLoad(
     (signal) => getCommunityPlantingSummary({ crop: cropMasterId, month: null, region: null }, signal),
     cropMasterId,
@@ -128,6 +132,11 @@ export function useTohfaCalendarCropDetail(cropMasterId: string, ownPlantings: {
   return {
     stages: { state: stages.state, value: stages.data === null ? null : calendarStages(stages.data), retry: stages.retry },
     prices: { state: prices.state, rows: prices.data === null ? [] : ceilingRows(prices.data.items, cropMasterId), retry: prices.retry },
+    history: {
+      state: history.state,
+      groups: history.data === null ? [] : priceHistoryGroups(history.data.items, cropMasterId),
+      retry: history.retry,
+    },
     community: communityView,
     retryCommunity: community.retry,
     plantings: ownPlantings.loaded

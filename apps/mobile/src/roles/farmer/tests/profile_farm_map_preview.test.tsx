@@ -21,7 +21,6 @@ vi.mock('react-native', () => ({
   Image: 'Image',
   Modal: 'Modal',
   Platform: { OS: 'android', select: (obj: Record<string, unknown>) => obj['android'] ?? obj['default'] },
-  SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   Share: { share: () => Promise.resolve() },
   StyleSheet: {
@@ -47,6 +46,7 @@ vi.mock('@tohfa/mobile-ui', () => ({
   FarmBoundaryMap: 'FarmBoundaryMap',
   Icon: 'Icon',
   isFarmMapAvailable: () => mapAvailability.available,
+  SafeAreaView: 'SafeAreaView',
   ScreenStatusBar: 'ScreenStatusBar',
   ModalSafeArea: 'ModalSafeArea',
   appAlert: () => undefined,

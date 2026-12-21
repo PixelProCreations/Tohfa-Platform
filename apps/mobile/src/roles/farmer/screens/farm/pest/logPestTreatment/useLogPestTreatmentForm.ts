@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useReducer } from 'react';
+import { useCallback, useEffect, useMemo, useReducer, useState } from 'react';
 import { BackHandler } from 'react-native';
 import DocumentPicker from '../../../../native/documentPicker';
 import { formatErrorMessage } from '../../../../../../shell/api/client';
@@ -6,22 +6,24 @@ import { getFarms, getPlots } from '../../../../api/farms';
 import {
   createPestTreatmentLog,
   listPestLibrary,
+  listPestTreatmentGuides,
   uploadPestPhoto,
   type CreatePestTreatmentLogInput,
   type PestCategory,
   type PestLibraryEntry,
   type PestSeverity,
+  type PestTreatmentGuide,
   type PestTreatmentLog,
 } from '../../../../api/pest';
-import { useActiveCropItems, type CropItem } from '../../crops/cropItems';
+import { IN_GROUND_CROP_STATUSES, useActiveCropItems, type CropItem } from '../../crops/cropItems';
 import {
   CATEGORIES,
   SEVERITIES,
-  TREATMENTS,
   addDaysDisplay,
   isoDateAfterDays,
   todayIso,
   tr,
+  treatmentOptionsFor,
 } from './constants';
 import { useFieldValidation } from '../../../../utils/validation';
 import { PEST_TREATMENT_FIELD_ORDER, PEST_TREATMENT_RULES } from './validation';
@@ -41,6 +43,10 @@ export interface LogPestTreatmentFormState {
   pestOptionsLoading: boolean;
   pestOptionsError: string | null;
   selectedPest: PestLibraryEntry | null;
+  /** The selected pest's admin treatment guides (titles feed the treatment picker). */
+  guides: PestTreatmentGuide[];
+  guidesLoading: boolean;
+  guidesError: string | null;
   category: PestCategory;
   severity: PestSeverity;
   treatment: string;
@@ -65,6 +71,9 @@ type Action =
   | { type: 'pestOptionsFailed'; message: string }
   | { type: 'pestOptionsDone' }
   | { type: 'selectPest'; pest: PestLibraryEntry }
+  | { type: 'guidesStart' }
+  | { type: 'guidesLoaded'; pestId: string; guides: PestTreatmentGuide[] }
+  | { type: 'guidesFailed'; pestId: string; message: string }
   | { type: 'setCategory'; category: PestCategory }
   | { type: 'setSeverity'; severity: PestSeverity }
   | { type: 'setTreatment'; treatment: string }
@@ -83,7 +92,9 @@ function pestDefaults(
   return {
     category: CATEGORIES.includes(pest.category as PestCategory) ? (pest.category as PestCategory) : 'Pest',
     severity: SEVERITIES.includes(pest.riskLevel as PestSeverity) ? (pest.riskLevel as PestSeverity) : 'Medium',
-    treatment: pest.recommendedTreatment ?? TREATMENTS[0] ?? '',
+    // The library's recommended treatment pre-fills the field; with none it
+    // starts empty and the farmer picks from the pest's own treatments.
+    treatment: pest.recommendedTreatment ?? '',
     intervalDays: pest.intervalDays != null ? String(pest.intervalDays) : '',
     phiDays: pest.phiDays != null ? String(pest.phiDays) : '',
   };
@@ -121,6 +132,17 @@ function reducer(state: LogPestTreatmentFormState, action: Action): LogPestTreat
       return { ...state, pestOptionsLoading: false };
     case 'selectPest':
       return { ...state, selectedPest: action.pest, ...pestDefaults(action.pest), openModal: null };
+    case 'guidesStart':
+      return { ...state, guides: [], guidesLoading: true, guidesError: null };
+    case 'guidesLoaded':
+      // A late answer for a pest that is no longer selected is ignored.
+      return state.selectedPest?.id === action.pestId
+        ? { ...state, guides: action.guides, guidesLoading: false, guidesError: null }
+        : state;
+    case 'guidesFailed':
+      return state.selectedPest?.id === action.pestId
+        ? { ...state, guides: [], guidesLoading: false, guidesError: action.message }
+        : state;
     case 'setCategory':
       return { ...state, category: action.category, openModal: null };
     case 'setSeverity':
@@ -165,9 +187,12 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
     pestOptionsLoading: true,
     pestOptionsError: null,
     selectedPest: null,
+    guides: [],
+    guidesLoading: false,
+    guidesError: null,
     category: 'Disease',
     severity: 'Low',
-    treatment: TREATMENTS[0] ?? '',
+    treatment: '',
     intervalDays: '',
     phiDays: '',
     photo: null,
@@ -198,10 +223,11 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
     return () => sub.remove();
   }, [onBack]);
 
-  // Selected crop -- picked from the farmer's real active crops (cropItems.ts).
-  // It is display/filter context only and is not sent as a `farmCropId` on the
-  // create body below.
-  const { items: cropOptions } = useActiveCropItems();
+  // Selected crop -- picked from the farmer's real GROWING crops (cropItems.ts):
+  // a treatment is applied to a crop in the ground, and a PLANNED crop is not
+  // planted yet (BR-254). It is display/filter context only and is not sent as
+  // a `farmCropId` on the create body below.
+  const { items: cropOptions } = useActiveCropItems({ statuses: IN_GROUND_CROP_STATUSES });
   const { selectedCrop } = state;
   useEffect(() => {
     if (!selectedCrop && cropOptions[0]) dispatch({ type: 'defaultCrop', crop: cropOptions[0] });
@@ -267,6 +293,38 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
     };
   }, [selectedCropName]);
 
+  // The selected pest's treatment guides (admin content, BR-309), re-fetched
+  // when the pest changes or on Retry.
+  const selectedPestId = state.selectedPest?.id;
+  const [guidesReload, setGuidesReload] = useState(0);
+  const retryGuides = useCallback(() => setGuidesReload((n) => n + 1), []);
+  useEffect(() => {
+    if (!selectedPestId) return undefined;
+    let cancelled = false;
+    dispatch({ type: 'guidesStart' });
+    listPestTreatmentGuides(selectedPestId)
+      .then((guides) => {
+        if (!cancelled) dispatch({ type: 'guidesLoaded', pestId: selectedPestId, guides });
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          dispatch({
+            type: 'guidesFailed',
+            pestId: selectedPestId,
+            message: formatErrorMessage(err, tr('treatment.loadError')),
+          });
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedPestId, guidesReload]);
+
+  const treatmentOptions = useMemo(
+    () => treatmentOptionsFor(state.selectedPest, state.guides),
+    [state.selectedPest, state.guides],
+  );
+
   const handlePickPhoto = useCallback(async () => {
     try {
       const picked = await DocumentPicker.pickSingle({
@@ -294,6 +352,10 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
       state;
     if (!selectedPest) {
       appAlert(tr('alert.requiredTitle'), tr('alert.selectPest'), undefined, { tone: 'error' });
+      return;
+    }
+    if (!treatment.trim()) {
+      appAlert(tr('alert.requiredTitle'), tr('alert.selectTreatment'), undefined, { tone: 'error' });
       return;
     }
     if (!resolvedFarmId || !resolvedPlotId) {
@@ -360,5 +422,15 @@ export function useLogPestTreatmentForm({ crop, farmId, plotId, onBack, onSave }
       ? addDaysDisplay(Number(state.intervalDays))
       : addDaysDisplay(0);
 
-  return { state, dispatch, validation, cropOptions, handlePickPhoto, handleSave, nextDateDisplay };
+  return {
+    state,
+    dispatch,
+    validation,
+    cropOptions,
+    treatmentOptions,
+    retryGuides,
+    handlePickPhoto,
+    handleSave,
+    nextDateDisplay,
+  };
 }

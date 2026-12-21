@@ -19,6 +19,7 @@ vi.mock('react-native', async () => {
   const R = await import('react');
   return {
     Alert: { alert: vi.fn() },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) =>
       visible ? R.createElement('Modal', { visible }, children) : null,
     Pressable: 'Pressable',
@@ -56,7 +57,7 @@ const catalogHooks = vi.hoisted(() => ({
 vi.mock('../api/catalogOptionsHooks', () => catalogHooks);
 
 import { CropDataScreen, type CropDataSegment } from '../screens/produce/CropDataScreen';
-import { OverviewCardsGrid, OverviewDashboardCard } from '../components/OverviewDashboardCard';
+import { FarmDataStatStrip, type FarmDataStatItem } from '../screens/produce/FarmDataStatStrip';
 import type { CatalogOptionDto, CatalogOptionListParams } from '../api/catalogOptions';
 import { catalogKpis, livestockKpis } from '../screens/produce/catalogOptionLogic';
 import { PRODUCE_DASH } from '../screens/produce/produceLogic';
@@ -100,8 +101,9 @@ const loaded = (items: CatalogOptionDto[] | undefined) => ({ data: items === und
 
 const byTestId = (tree: renderer.ReactTestRenderer, id: string): ReactTestInstance[] =>
   tree.root.findAll((n) => typeof n.type === 'string' && n.props.testID === id);
-const cards = (tree: renderer.ReactTestRenderer) => tree.root.findAllByType(OverviewDashboardCard);
-const cardPairs = (tree: renderer.ReactTestRenderer) => cards(tree).map((c) => [c.props.title, c.props.value] as [string, string]);
+const strips = (tree: renderer.ReactTestRenderer) => tree.root.findAllByType(FarmDataStatStrip);
+const cards = (tree: renderer.ReactTestRenderer) => (strips(tree)[0]?.props.stats ?? []) as readonly FarmDataStatItem[];
+const cardPairs = (tree: renderer.ReactTestRenderer) => cards(tree).map((c) => [c.label, c.value] as [string, string]);
 const k = (key: TranslationKey) => t(key);
 async function press(node: ReactTestInstance): Promise<void> {
   await act(async () => {
@@ -196,22 +198,21 @@ describe('BR-274: KPI cards on Plants, Livestock and Assets', () => {
     ]);
   });
 
-  it('the cards are the Crops tab cards: title on top, ACTIVE in the success tone, same grid style, above the tab pills and the search box', async () => {
+  it('the strip matches the Crops tab strip: ACTIVE in the success tone, same strip style, above the tab pills and the search box', async () => {
     const crops = await mount('crop_types');
-    const cropGrid = crops.root.findAllByType(OverviewCardsGrid)[0]!;
+    const cropStrip = crops.root.findAllByType(FarmDataStatStrip)[0]!;
     const cropActive = cards(crops)[1]!;
     const tree = await mount('plants');
-    const grids = tree.root.findAllByType(OverviewCardsGrid);
-    expect(grids).toHaveLength(1);
-    expect(grids[0]!.props.style).toEqual(cropGrid.props.style);
-    for (const c of cards(tree)) expect(c.props.titlePosition).toBe('top');
-    expect(cards(tree)[1]!.props.tone).toBe(cropActive.props.tone);
-    expect(cards(tree).filter((c) => c.props.tone !== undefined)).toHaveLength(1);
-    // Document order: the cards come before the tab pills and the search input, as on Crops.
+    const plantsStrips = strips(tree);
+    expect(plantsStrips).toHaveLength(1);
+    expect(plantsStrips[0]!.props.style).toEqual(cropStrip.props.style);
+    expect(cards(tree)[1]!.tone).toBe(cropActive.tone);
+    expect(cards(tree).filter((c) => c.tone !== undefined)).toHaveLength(1);
+    // Document order: the strip comes before the tab pills and the search input, as on Crops.
     const order = tree.root.findAll(
-      (n) => n.type === OverviewDashboardCard || (n.type as unknown) === 'TextInput' || (typeof n.type === 'string' && n.props.testID === 'cropData.tab.plants'),
+      (n) => n.type === FarmDataStatStrip || (n.type as unknown) === 'TextInput' || (typeof n.type === 'string' && n.props.testID === 'cropData.tab.plants'),
     );
-    expect(order[0]!.type).toBe(OverviewDashboardCard);
+    expect(order[0]!.type).toBe(FarmDataStatStrip);
     expect((order.at(-1)!.type as unknown)).toBe('TextInput');
   });
 

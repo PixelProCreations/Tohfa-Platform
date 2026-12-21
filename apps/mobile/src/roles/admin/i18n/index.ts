@@ -86,6 +86,7 @@ import ordersLiveEn from './ordersLive.en.json';
 import communityEn from './community.en.json';
 // Zone Management screens catalogue.
 import zonesEn from './zones.en.json';
+import zonesTa from './zones.ta.json';
 // Admin wiring honesty pass (brief 07): one catalogue per work stream so parallel work never edits the same JSON.
 import wiringFinanceEn from './wiringFinance.en.json';
 import wiringPayoutsEn from './wiringPayouts.en.json';
@@ -115,6 +116,17 @@ import staffAccountsTa from './staffAccounts.ta.json';
 // Super Admin Market Control card + schedule screen (BR-296).
 import marketControlEn from './marketControl.en.json';
 import marketControlTa from './marketControl.ta.json';
+// Inputs & Pest admin reference data (BR-304..BR-310): one catalogue per screen group so parallel work never edits the same JSON.
+import inputsCatalogEn from './inputsCatalog.en.json';
+import inputsCatalogTa from './inputsCatalog.ta.json';
+import pestCatalogEn from './pestCatalog.en.json';
+import pestCatalogTa from './pestCatalog.ta.json';
+import weatherNotesEn from './weatherNotes.en.json';
+import weatherNotesTa from './weatherNotes.ta.json';
+import inputsPestHomeLiveEn from './inputsPestHomeLive.en.json';
+import inputsPestHomeLiveTa from './inputsPestHomeLive.ta.json';
+import adminSessionEn from './adminSession.en.json';
+import adminSessionTa from './adminSession.ta.json';
 
 export const en = {
   ...errorsEn,
@@ -166,6 +178,11 @@ export const en = {
   ...staffAccountCreateEn,
   ...staffAccountsEn,
   ...marketControlEn,
+  ...inputsCatalogEn,
+  ...pestCatalogEn,
+  ...weatherNotesEn,
+  ...inputsPestHomeLiveEn,
+  ...adminSessionEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -188,12 +205,18 @@ const ta: Record<string, string> = {
   ...listingsAdminTa,
   ...notificationsCenterTa,
   ...marketControlTa,
+  ...zonesTa,
   ...adminAccountsTa,
   ...adminAccountCreateTa,
   ...adminProfileTa,
   ...adminGovernanceTa,
   ...staffAccountCreateTa,
   ...staffAccountsTa,
+  ...inputsCatalogTa,
+  ...pestCatalogTa,
+  ...weatherNotesTa,
+  ...inputsPestHomeLiveTa,
+  ...adminSessionTa,
 };
 
 export type TranslationKey = keyof typeof en;

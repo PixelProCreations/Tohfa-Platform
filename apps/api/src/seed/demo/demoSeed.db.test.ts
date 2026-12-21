@@ -313,11 +313,15 @@ describeIfScratch('demo seed stage A (scratch database only)', () => {
   it('BR-56: every demo crop has one to three organic input applications with positive quantity inside its window', async () => {
     const { pool } = await import('../../db/pool.js');
     const crops = await demoCrops();
+    // Stage F adds its own DEMO input and pesticide logs to some GROWING crops (stageF.data.ts,
+    // found by their notes); this test is about the history stage A records, so those are left out.
+    const { STAGE_F_CROP_INPUTS } = await import('./stageF.data.js');
+    const stageFNotes = STAGE_F_CROP_INPUTS.map((s) => s.notes);
     for (const crop of crops) {
       const res = await pool.query<{ input_type: string; quantity: string; applied_on: string }>(
         `SELECT input_type, quantity::text, applied_on::text FROM crop_inputs
-          WHERE farm_crop_id = $1 AND deleted_at IS NULL`,
-        [crop.id],
+          WHERE farm_crop_id = $1 AND deleted_at IS NULL AND NOT (coalesce(notes, '') = ANY($2::text[]))`,
+        [crop.id, stageFNotes],
       );
       const label = `${crop.farmer} ${crop.plot} ${crop.slug}`;
       expect(res.rows.length, `${label} inputs`).toBeGreaterThanOrEqual(1);

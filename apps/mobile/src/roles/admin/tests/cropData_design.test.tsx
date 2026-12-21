@@ -16,6 +16,7 @@ vi.mock('react-native', async () => {
   const R = await import('react');
   return {
     Alert: { alert: () => undefined },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     Modal: ({ visible, children, testID }: { visible?: boolean; children?: React.ReactNode; testID?: string }) =>
       visible ? R.createElement('Modal', { visible, testID }, children) : null,
     Pressable: 'Pressable',
@@ -53,7 +54,7 @@ const hooks = vi.hoisted(() => ({
 vi.mock('../api/produceHooks', () => hooks);
 
 import { CropDataScreen, type CropDataSegment } from '../screens/produce/CropDataScreen';
-import { OverviewDashboardCard } from '../components/OverviewDashboardCard';
+import { FarmDataStatStrip, type FarmDataStatItem } from '../screens/produce/FarmDataStatStrip';
 import { PRODUCE_DASH, recentlyAddedCount } from '../screens/produce/produceLogic';
 import { makeCan } from '../permissions/can';
 import { en, setLocale, t } from '../i18n';
@@ -137,9 +138,10 @@ async function mount(initialSegment?: CropDataSegment): Promise<renderer.ReactTe
   return tree;
 }
 function kpiValue(tree: renderer.ReactTestRenderer, titleKey: 'produce.kpi.crop.recent' | 'produce.kpi.crop.total'): unknown {
-  const cards = tree.root.findAll((n) => n.type === OverviewDashboardCard && n.props.title === en[titleKey]);
-  expect(cards).toHaveLength(1);
-  return cards[0]!.props.value;
+  const strip = tree.root.findAllByType(FarmDataStatStrip)[0]!;
+  const stats = (strip.props.stats as readonly FarmDataStatItem[]).filter((s) => s.label === en[titleKey]);
+  expect(stats).toHaveLength(1);
+  return stats[0]!.value;
 }
 const selected = (tree: renderer.ReactTestRenderer, id: string) =>
   byTestId(tree, id)[0]?.props.accessibilityState?.selected === true;
@@ -163,9 +165,9 @@ describe('Crops tab heading', () => {
     expect(heading).toBeDefined();
     expect(texts(heading!).join('')).toBe(en['produce.cropData.heading.cropTypes']);
     expect(heading!.props.style.color).toBe(adminColors.brandDeep);
-    // Above the KPI grid: the heading comes first in render order.
+    // Above the stat strip: the heading comes first in render order.
     const order = tree.root.findAll(
-      (n) => (typeof n.type === 'string' && n.props.testID === 'cropData.heading') || n.type === OverviewDashboardCard,
+      (n) => (typeof n.type === 'string' && n.props.testID === 'cropData.heading') || n.type === FarmDataStatStrip,
     );
     expect(order[0]!.props.testID).toBe('cropData.heading');
   });
@@ -209,6 +211,21 @@ describe('RECENTLY ADDED (7D)', () => {
       ),
     ).toBe(2);
     expect(recentlyAddedCount([], now)).toBe(0);
+  });
+
+  it('Bug 9: India-day boundary (IST +05:30) includes start of 7th IST day back and excludes 1ms earlier', () => {
+    const at = (iso: string) => ({ createdAt: iso });
+    // Today in India = 2026-12-08 -> 7 IST calendar days are 2026-12-02..2026-12-08.
+    // 2026-12-02T00:00:00.000+05:30 === 2026-12-01T18:30:00.000Z.
+    expect(
+      recentlyAddedCount(
+        [
+          at('2026-12-01T18:30:00.000Z'), // Dec 2 00:00:00 IST (included)
+          at('2026-12-01T18:29:59.999Z'), // Dec 1 23:59:59.999 IST (excluded)
+        ],
+        '2026-12-08',
+      ),
+    ).toBe(1);
   });
 });
 

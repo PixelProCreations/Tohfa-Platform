@@ -1,8 +1,8 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
-  Image,
   Modal,
+  Platform,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -33,13 +33,13 @@ import { getLocale, t, type TranslationKey } from '../../../../i18n/farmer';
 import { authPalette as P, colors, radius, spacing, typography } from '../../theme';
 import { FarmerInitialsAvatar } from '../profile/profileSections/FarmerInitialsAvatar';
 import { getGreetingKey } from '../../utils/greeting';
-import { cropPhotoFor } from '../listings/cropImages';
 import type { CropItem } from '../farm/crops/ProduceCalendarScreen';
 import { toActiveCropData } from './ActiveCropsScreen';
 import { CropThumb } from '../farm/crops/CropThumb';
 import { FlagMilestoneIcon } from '../farm/crops/cropDetail/icons';
 import { FarmerHomeWeatherCard } from './FarmerHomeWeatherCard';
 import { CropMilestonesPickerModal, type CropMilestonesPickerRow } from './CropMilestonesPickerModal';
+import { CropManagementSheet } from '../farm/crops/CropManagementSheet';
 import { pricePerKgLabel } from '../listings/listingFormat';
 import {
   counterOfferAlert,
@@ -184,11 +184,14 @@ interface DashboardScreenProps {
   onNavigateToCertifications?: () => void;
   onNavigateToNotifications?: () => void;
   onNavigateToFarmManagement?: () => void;
-  onNavigateToCropManagement?: () => void;
+  /** Rows of the Crop Management popup (owner 2026-12-15: it replaced the Crop Management screen). */
+  onNavigateToInputManagement?: () => void;
+  onNavigateToSoilManagement?: () => void;
+  onNavigateToPestManagement?: () => void;
   onNavigateToWeather?: () => void;
   onNavigateToActiveCrops?: () => void;
-  onNavigateToFarmDiary?: () => void;
-  onNavigateToMyListings?: () => void;
+  /** BR-07: the "Fair Prices" quick button; App opens the TOHFA Calendar on its Fair prices section. */
+  onNavigateToFairPrices?: () => void;
   onNavigateToAttendance?: () => void;
   onNavigateToTohfaCalendar?: () => void;
   onNavigateToLearningHub?: () => void;
@@ -214,11 +217,12 @@ export function DashboardScreen({
   onNavigateToNotifications,
   onNavigateToCounterOffer,
   onNavigateToFarmManagement,
-  onNavigateToCropManagement,
+  onNavigateToInputManagement,
+  onNavigateToSoilManagement,
+  onNavigateToPestManagement,
   onNavigateToWeather,
   onNavigateToActiveCrops,
-  onNavigateToFarmDiary,
-  onNavigateToMyListings,
+  onNavigateToFairPrices,
   onNavigateToAttendance,
   onNavigateToTohfaCalendar,
   onNavigateToLearningHub,
@@ -242,6 +246,11 @@ export function DashboardScreen({
   const [searchQuery, setSearchQuery] = useState<string>('');
   // Crop Milestones tile with several active crops (owner 2026-12-14): the 'Choose a crop' sheet.
   const [showMilestonesPicker, setShowMilestonesPicker] = useState<boolean>(false);
+  // Owner 2026-12-15: Crop Management is a popup over Home (grid tile, search result, milestones fallback), not a screen.
+  const [showCropManagementSheet, setShowCropManagementSheet] = useState<boolean>(false);
+  // iOS cannot present a Modal while another one is still sliding away, so the search result waits for
+  // the search Modal's onDismiss before opening the popup; Android opens it straight away.
+  const openCropManagementAfterSearch = useRef<boolean>(false);
 
   const searchItems = useMemo(() => [
     {
@@ -273,7 +282,11 @@ export function DashboardScreen({
       keywords: ['crops', 'crop management', 'plants', 'farming', 'zones', 'vegetables', 'yield'],
       action: () => {
         setShowSearch(false);
-        onNavigateToFarmManagement?.();
+        if (Platform.OS === 'ios') {
+          openCropManagementAfterSearch.current = true;
+        } else {
+          setShowCropManagementSheet(true);
+        }
       },
     },
     {
@@ -758,7 +771,7 @@ export function DashboardScreen({
   const urgentCounterOffer = counterOfferAlert(counterOfferListings, nowMs);
 
   // Crop Milestones tile (owner 2026-12-14), built from the same crop load as Active Crops -- no request of
-  // its own. No crop (or not loaded) -> Crop Management; one -> its milestones; several -> the farmer
+  // its own. No crop (or not loaded) -> the Crop Management popup; one -> its milestones; several -> the farmer
   // chooses in a picker listing every active crop in the home crop-card order (in the ground first,
   // nearest harvest first). Several crops never auto-open one: "it takes me to cabbage directly".
   const milestonesEntries =
@@ -769,7 +782,7 @@ export function DashboardScreen({
   const openCropMilestones = (): void => {
     const [firstCrop] = milestonesEntries;
     if (firstCrop === undefined || !onNavigateToCropMilestones) {
-      (onNavigateToCropManagement ?? onNavigateToFarmManagement)?.();
+      setShowCropManagementSheet(true);
     } else if (milestonesEntries.length === 1) {
       openMilestonesOf(firstCrop);
     } else {
@@ -790,7 +803,6 @@ export function DashboardScreen({
       statusText: view.status === 'PLANNED' ? t('farmer.dashboard.crops.plannedNotStarted') : cropHarvestText(view),
       statusColor: view.status === 'GROWING' ? colors.brandGreen : P.blue700,
       imageUrl: entry.crop.cropImageUrl,
-      photo: cropPhotoFor(entry.crop.cropIconKey, entry.crop.cropName),
     };
   });
   const pickMilestonesCrop = (cropId: string): void => {
@@ -868,12 +880,11 @@ export function DashboardScreen({
             </View>
           </View>
 
-          {/* Header Mini Cards: what matters today -- the next harvest, its BR-07 max price, the wallet. */}
+          {/* Header Stats Bar: unified 3-column summary (next harvest, BR-07 max price, wallet). */}
           <View style={styles.headerCardsRow}>
             {[
               {
                 key: 'harvest',
-                icon: 'eco',
                 label: t('farmer.dashboard.header.nextHarvestLabel'),
                 value: harvestTileValue,
                 onPress: () =>
@@ -883,42 +894,37 @@ export function DashboardScreen({
               },
               {
                 key: 'price',
-                icon: 'shopping_cart',
                 label: t('farmer.dashboard.header.maxPriceLabel'),
                 value: priceTileValue,
                 onPress: onNavigateToCreateListing,
               },
               {
                 key: 'wallet',
-                icon: 'account_balance_wallet',
                 label: t('farmer.dashboard.header.walletLabel'),
                 value: walletTileValue,
                 onPress: onNavigateToWallet,
               },
-            ].map((tile) => (
-              <TouchableOpacity
-                key={tile.key}
-                style={styles.headerMiniCard}
-                onPress={tile.onPress}
-                activeOpacity={0.8}
-                accessibilityRole="button"
-                accessibilityLabel={t('farmer.dashboard.header.tileA11y', {
-                  label: tile.label,
-                  value: tile.value,
-                })}
-              >
-                <View style={styles.miniCardIconWrap}>
-                  <Icon name={tile.icon} size={15} color={P.green100} />
-                </View>
-                <Text
-                  style={styles.miniCardTitle}
-                  numberOfLines={1}
-                  adjustsFontSizeToFit
-                  minimumFontScale={0.78}
+            ].map((tile, index) => (
+              <React.Fragment key={tile.key}>
+                {index > 0 ? <View style={styles.headerStatDivider} /> : null}
+                <TouchableOpacity
+                  style={styles.headerMiniCard}
+                  onPress={tile.onPress}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.dashboard.header.tileA11y', {
+                    label: tile.label,
+                    value: tile.value,
+                  })}
                 >
-                  {tile.label}
-                </Text>
-                <View style={styles.miniCardValueWrap}>
+                  <Text
+                    style={styles.miniCardTitle}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    {tile.label}
+                  </Text>
                   <Text
                     style={styles.miniCardValue}
                     numberOfLines={2}
@@ -927,8 +933,8 @@ export function DashboardScreen({
                   >
                     {tile.value}
                   </Text>
-                </View>
-              </TouchableOpacity>
+                </TouchableOpacity>
+              </React.Fragment>
             ))}
           </View>
         </View>
@@ -1037,7 +1043,7 @@ export function DashboardScreen({
           <View style={styles.gridContainer}>
             <TouchableOpacity
               style={styles.gridCard}
-              onPress={onNavigateToCropManagement || onNavigateToFarmManagement}
+              onPress={() => setShowCropManagementSheet(true)}
               activeOpacity={0.8}
               accessibilityRole="button"
               accessibilityLabel={t('farmer.dashboard.menu.cropManagement')}
@@ -1183,8 +1189,6 @@ export function DashboardScreen({
               cropPreview.shown.map((entry) => {
                 const view = cropCardView(entry, now);
                 const accent = view.status === 'GROWING' ? colors.brandGreen : P.blue700;
-                // Stock picture of the crop type; a crop without one keeps the tinted box empty.
-                const photo = cropPhotoFor(entry.crop.cropIconKey, entry.crop.cropName);
                 return (
                   <TouchableOpacity
                     key={view.id}
@@ -1199,17 +1203,13 @@ export function DashboardScreen({
                     }
                   >
                     {/* The crop type's own picture (BR-263) sits whole on the neutral tile; a crop without one, or whose
-                        picture failed to load, keeps the stock photo (or the empty tile) it had before. */}
+                        picture failed to load, shows the empty tile (never a bundled stock photo). */}
                     <View style={styles.cropImagePlaceholder}>
                       <CropThumb
                         uri={entry.crop.cropImageUrl}
                         label={view.name}
                         style={styles.cropPictureContain}
-                        fallback={
-                          photo !== null ? (
-                            <Image source={photo} style={styles.cropImagePlaceholder} resizeMode="cover" />
-                          ) : null
-                        }
+                        fallback={null}
                       />
                     </View>
                     {/* Owner 2026-12-14 (BR-254: the first milestone starts a crop Growing): a PLANNED crop has not
@@ -1253,13 +1253,9 @@ export function DashboardScreen({
 
           {/* Action Buttons */}
           <View style={styles.actionButtonsRow}>
-            <TouchableOpacity style={styles.actionButton} onPress={onNavigateToFarmDiary}>
-              <Icon name="edit_note" size={22} color={colors.brandGreen} style={styles.actionButtonIcon} />
-              <Text style={styles.actionButtonText}>{t('farmer.dashboard.quickActions.logDiary')}</Text>
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.actionButton} onPress={onNavigateToMyListings}>
-              <Icon name="assignment" size={22} color={colors.brandGreen} style={styles.actionButtonIcon} />
-              <Text style={styles.actionButtonText}>{t('farmer.dashboard.actionButtons.myListings')}</Text>
+            <TouchableOpacity style={styles.actionButton} onPress={onNavigateToFairPrices}>
+              <Icon name="trending_up" size={22} color={colors.brandGreen} style={styles.actionButtonIcon} />
+              <Text style={styles.actionButtonText}>{t('farmer.dashboard.quickActions.fairPrices')}</Text>
             </TouchableOpacity>
             <TouchableOpacity style={styles.actionButton} onPress={onNavigateToAttendance}>
               <Icon name="groups" size={22} color={colors.brandGreen} style={styles.actionButtonIcon} />
@@ -1286,6 +1282,12 @@ export function DashboardScreen({
         statusBarTranslucent
         navigationBarTranslucent
         onRequestClose={() => setShowSearch(false)}
+        onDismiss={() => {
+          if (openCropManagementAfterSearch.current) {
+            openCropManagementAfterSearch.current = false;
+            setShowCropManagementSheet(true);
+          }
+        }}
       >
         <ModalSafeArea style={styles.searchModalScreen}>
           {/* Search Header */}
@@ -1388,6 +1390,14 @@ export function DashboardScreen({
         rows={milestonesPickerRows}
         onSelect={pickMilestonesCrop}
         onClose={() => setShowMilestonesPicker(false)}
+      />
+
+      <CropManagementSheet
+        visible={showCropManagementSheet}
+        onClose={() => setShowCropManagementSheet(false)}
+        onNavigateToInputManagement={onNavigateToInputManagement}
+        onNavigateToSoilManagement={onNavigateToSoilManagement}
+        onNavigateToPestManagement={onNavigateToPestManagement}
       />
     </SafeAreaView>
   );
@@ -1495,48 +1505,38 @@ const styles = StyleSheet.create({
   headerCardsRow: {
     flexDirection: 'row',
     alignItems: 'stretch',
-    gap: 8,
+    backgroundColor: 'rgba(255,255,255,0.12)',
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.2)',
+    borderRadius: 16,
+    overflow: 'hidden',
+  },
+  headerStatDivider: {
+    width: 1,
+    marginVertical: 10,
+    backgroundColor: 'rgba(255,255,255,0.18)',
   },
   headerMiniCard: {
     flex: 1,
-    minHeight: 96,
-    backgroundColor: 'rgba(255,255,255,0.14)',
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.2)',
-    paddingVertical: 10,
-    paddingHorizontal: 8,
-    borderRadius: 16,
-    alignItems: 'center',
+    paddingVertical: 12,
+    paddingHorizontal: 10,
+    alignItems: 'flex-start',
     justifyContent: 'space-between',
-  },
-  miniCardIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 4,
+    gap: 5,
   },
   miniCardTitle: {
     width: '100%',
     color: P.green100,
     fontSize: typography.caption,
     fontWeight: '600',
-    textAlign: 'center',
-  },
-  miniCardValueWrap: {
-    width: '100%',
-    minHeight: 32,
-    justifyContent: 'center',
-    alignItems: 'center',
-    marginTop: 2,
+    textAlign: 'left',
   },
   miniCardValue: {
+    width: '100%',
     color: colors.white,
     fontSize: typography.body,
     fontWeight: '800',
-    textAlign: 'center',
+    textAlign: 'left',
   },
 
   mainContent: {

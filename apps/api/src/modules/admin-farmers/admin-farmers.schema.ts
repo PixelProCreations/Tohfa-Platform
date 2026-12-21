@@ -139,6 +139,10 @@ export const adminFarmerListItem = z.object({
   landLocationCount: z.number().int().min(0),
   isMarketBlocked: z.boolean(),
   createdAt: z.string(),
+  // BR-313: additive, for the zone screen's farmer rows. `areaAcres` is a SQL-summed decimal string.
+  village: z.string().nullable(),
+  farmingType: z.string().nullable(),
+  areaAcres: z.string().nullable(),
 });
 export type AdminFarmerListItem = z.infer<typeof adminFarmerListItem>;
 

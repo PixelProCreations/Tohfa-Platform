@@ -24,6 +24,9 @@
  * Crop category (owner, 12/10): every category GET /catalog/categories returns, in its sortOrder, never a fixed set
  * (the old Vegetable / Fruit / Spice / Others chips could not reach Grains, Herbs & Greens or Dry Goods). The form
  * holds the category id; an edited crop's own category stays selectable even when the list no longer has it.
+ * BR-307: editing an existing crop (with admin.crop_taxonomy.manage) also shows the "Reference values" card under the
+ * Save / Cancel row (./CropReferenceValuesSection.tsx). It loads and saves on its own (GET / PUT
+ * /admin/crop-master/{id}/reference-values) with its own Save button; Save Crop never sends it.
  */
 import React, { useState } from 'react';
 import {
@@ -32,7 +35,6 @@ import {
   Modal,
   Platform,
   Pressable,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -40,7 +42,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { tokens } from '@tohfa/design-tokens';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import type { Can } from '../../permissions/can';
@@ -60,6 +62,7 @@ import { BackArrowIcon } from './produceIcons';
 import { localizedTaxonomyName } from './produceLogic';
 import type { CropTypeItem } from './CropDataScreen';
 import { CropImageField, useCropImage } from './CropImageField';
+import { CropReferenceValuesSection } from './CropReferenceValuesSection';
 import { isCropImageUploadIdRejected } from './cropImageUpload';
 import {
   CROP_FIELD_MAX,
@@ -797,6 +800,30 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
               <Text style={styles.cancelBtnText}>{t('produce.cancel')}</Text>
             </TouchableOpacity>
           </View>
+
+          {/* BR-307: an existing crop's reference values, saved on their own (not by Save Crop above). */}
+          {crop && canManage ? (
+            <CropReferenceValuesSection
+              cropId={crop.id}
+              cropName={crop.name}
+              look={{
+                subSectionTitle: styles.subSectionTitle,
+                hint: [styles.helperText, styles.helperTextBeforeCard],
+                card: styles.formCard,
+                label: styles.fieldLabel,
+                input: styles.textInput,
+                textArea: styles.textArea,
+                helper: styles.helperText,
+                errorRow: styles.categoryErrorRow,
+                errorText: [styles.helperText, styles.categoryErrorText],
+                retryBtn: styles.uploadInnerBtn,
+                retryText: styles.categoryRetryText,
+                saveBtn: [styles.addOutlineBtn, styles.addStageBtn],
+                saveText: styles.addOutlineBtnText,
+                unavailable: styles.actionUnavailable,
+              }}
+            />
+          ) : null}
         </ScrollView>
       </KeyboardAvoidingView>
 

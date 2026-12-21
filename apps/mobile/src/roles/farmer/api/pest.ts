@@ -58,6 +58,40 @@ export async function getPestLibraryEntry(pestLibraryId: string): Promise<PestLi
 }
 
 // ---------------------------------------------------------------------------
+// treatment guides of one pest (admin-written static content, BR-38 / BR-309)
+// ---------------------------------------------------------------------------
+
+/** docs/openapi.yaml PestTreatmentGuide (the farmer allow-list). */
+export interface PestTreatmentGuide {
+  id: string;
+  pestId: string | null;
+  cropId: string | null;
+  cropName: string | null;
+  title: string;
+  method: string;
+  summary: string;
+  dosage: string | null;
+  applicationSteps: string[];
+  phiDays: number | null;
+  safetyNotes: string | null;
+  inputId: string | null;
+  /** Null unless the linked input is APPROVED. */
+  inputName: string | null;
+  growingStage: string | null;
+  frequency: string | null;
+  restrictions: string | null;
+  createdAt: string;
+}
+
+/** GET /pest-library/:pestLibraryId/treatment-guides: active guides, oldest first. */
+export async function listPestTreatmentGuides(pestLibraryId: string): Promise<PestTreatmentGuide[]> {
+  const { items } = await api.get<{ items: PestTreatmentGuide[] }>(
+    `/pest-library/${pestLibraryId}/treatment-guides`,
+  );
+  return items;
+}
+
+// ---------------------------------------------------------------------------
 // weather_risk_notes (admin-authored, region-scoped static content)
 // ---------------------------------------------------------------------------
 
@@ -68,7 +102,6 @@ export interface WeatherRiskNote {
   riskLevel: string | null;
   validFrom: string | null;
   validUntil: string | null;
-  createdBy: string | null;
   createdAt: string;
   updatedAt: string | null;
 }

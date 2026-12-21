@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo } from 'react';
-import { SafeAreaView, ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { EmptyState, ErrorState, Skeleton, ScreenStatusBar, appAlert } from '@tohfa/mobile-ui';
+import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
+import { EmptyState, ErrorState, Skeleton, ScreenStatusBar, appAlert, SafeAreaView } from '@tohfa/mobile-ui';
 import { t } from '../../../../../i18n/farmer';
 import { ApiError, extractFieldErrors, formatErrorMessage } from '../../../../../shell/api/client';
 import { parseMoney, toPaise } from '@tohfa/shared-types';

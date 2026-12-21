@@ -35,6 +35,12 @@ export interface CropItem {
   cropType: CropIllustrationType;
   zone: string;
   zoneShort: string;
+  /**
+   * Real id of the plot (zone) the crop is on, when the item was built from a
+   * farm_crops row. Used where an API only accepts a `farmCropId` on that same
+   * plot (e.g. a pest detection).
+   */
+  plotId?: string | undefined;
   area: string;
   /** Days since `plantedOn`; null when no planting date was recorded. */
   daysOld: number | null;
@@ -155,6 +161,7 @@ export function toCropItem(crop: FarmCropResponse, plot: DiaryPlot, today: Date 
     cropType: cropIllustrationType(crop),
     zone: plot.name,
     zoneShort: plot.name,
+    plotId: plot.id,
     area: plot.areaAcres !== null ? t('farmer.crops.activeCrops.areaAcres', { area: plot.areaAcres }) : '',
     daysOld,
     statusType: isDue ? 'ready' : daysToHarvest !== null ? 'harvest' : 'growing',
@@ -325,15 +332,27 @@ export async function loadFarmCropEntries(
 }
 
 /**
- * The farmer's active (PLANNED / GROWING) crops as `CropItem`s, for the crop
- * pickers on the input, pest and attendance screens.
+ * Only GROWING crops: for pickers where the farmer logs something done to a
+ * crop that is in the ground (an input, a pest treatment, a pest sighting).
+ * A PLANNED crop is not planted yet; per BR-254 its first milestone moves it to
+ * GROWING, so it is offered there only afterwards.
  */
-export function useActiveCropItems(): {
+export const IN_GROUND_CROP_STATUSES: readonly FarmCropStatus[] = ['GROWING'];
+
+/**
+ * The farmer's crops as `CropItem`s, for the crop pickers on the input, pest
+ * and attendance screens. By default the active (PLANNED / GROWING) crops;
+ * pass `statuses` (e.g. IN_GROUND_CROP_STATUSES) to narrow it.
+ */
+export function useActiveCropItems(options: { statuses?: readonly FarmCropStatus[] } = {}): {
   items: CropItem[];
   loading: boolean;
   error: unknown | null;
   reload: () => Promise<void>;
 } {
+  // A stable string key, so a caller passing a fresh array literal on every
+  // render does not refetch on every render.
+  const statusKey = (options.statuses ?? ACTIVE_CROP_STATUSES).join(',');
   const [items, setItems] = useState<CropItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown | null>(null);
@@ -342,14 +361,15 @@ export function useActiveCropItems(): {
     setLoading(true);
     setError(null);
     try {
-      const { entries } = await loadFarmCropEntries({ statuses: ACTIVE_CROP_STATUSES });
+      const statuses = statusKey.split(',') as FarmCropStatus[];
+      const { entries } = await loadFarmCropEntries({ statuses });
       setItems(entries.map((e) => e.item));
     } catch (err: unknown) {
       setError(err);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [statusKey]);
 
   useEffect(() => {
     void reload();

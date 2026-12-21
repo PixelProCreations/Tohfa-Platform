@@ -39,8 +39,6 @@ vi.mock('@tohfa/mobile-ui', () => ({
   Skeleton: 'Skeleton',
 }));
 
-vi.mock('../screens/listings/cropImages', () => ({ cropPhotoFor: () => null }));
-
 const listingsApi = vi.hoisted(() => ({ listGrowableCrops: vi.fn() }));
 vi.mock('../api/listings', () => listingsApi);
 
@@ -135,5 +133,40 @@ describe('BR-253: Create Listing step 1 offers only the crops the farmer grows',
     expect(listingsApi.listGrowableCrops).toHaveBeenCalledTimes(2);
     expect(host(tree, 'ErrorState')).toHaveLength(0);
     expect(host(tree, 'TouchableOpacity').filter((n) => n.props.accessibilityRole === 'radio')).toHaveLength(1);
+  });
+});
+
+describe('BR-263: Create Listing step 1 crop pictures are the crop type\'s own, never a bundled stock photo', () => {
+  const SIGNED = 'https://example.test/carrot.png';
+  const images = (tree: renderer.ReactTestRenderer) => host(tree, 'Image');
+
+  it('BR-263: a crop with an imageUrl shows that picture', async () => {
+    listingsApi.listGrowableCrops.mockResolvedValue([
+      { id: 'crop-carrot', slug: 'carrot', name: 'Carrot', nameTa: null, imageUrl: SIGNED },
+    ]);
+    const tree = await render(<CreateListingScreen />);
+    const shown = images(tree);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.props.source).toEqual({ uri: SIGNED });
+    expect(shown[0]!.props.accessibilityLabel).toBe('Carrot');
+  });
+
+  it('BR-263: a crop without an imageUrl renders the empty tile, no <Image>, even for Carrot', async () => {
+    listingsApi.listGrowableCrops.mockResolvedValue([
+      { id: 'crop-carrot', slug: 'carrot', name: 'Carrot', nameTa: null, imageUrl: null },
+    ]);
+    const tree = await render(<CreateListingScreen />);
+    expect(images(tree)).toHaveLength(0);
+  });
+
+  it('BR-263: an imageUrl that fails to load leaves the empty tile', async () => {
+    listingsApi.listGrowableCrops.mockResolvedValue([
+      { id: 'crop-carrot', slug: 'carrot', name: 'Carrot', nameTa: null, imageUrl: SIGNED },
+    ]);
+    const tree = await render(<CreateListingScreen />);
+    act(() => {
+      images(tree)[0]!.props.onError({ nativeEvent: { error: 'HTTP 403' } });
+    });
+    expect(images(tree)).toHaveLength(0);
   });
 });

@@ -33,6 +33,10 @@ export const adminZoneListItemSchema = z
     taluks: z.array(z.string()),
     isActive: z.boolean(),
     createdAt: z.string().datetime({ offset: true }),
+    // BR-313: additive. District of the zone's taluks, last edit time, and the SQL-summed farm area.
+    district: z.string().nullable(),
+    updatedAt: z.string().datetime({ offset: true }),
+    farmAreaAcres: z.string().regex(/^\d+\.\d{2}$/).nullable(),
   })
   .strict();
 export type AdminZoneListItem = z.infer<typeof adminZoneListItemSchema>;
@@ -68,6 +72,9 @@ export const adminZoneDetailSchema = z
     manager: zoneManagerSchema.nullable(),
     isActive: z.boolean(),
     createdAt: z.string().datetime({ offset: true }),
+    district: z.string().nullable(),
+    updatedAt: z.string().datetime({ offset: true }),
+    farmAreaAcres: z.string().regex(/^\d+\.\d{2}$/).nullable(),
   })
   .strict();
 export type AdminZoneDetail = z.infer<typeof adminZoneDetailSchema>;

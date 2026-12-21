@@ -160,9 +160,20 @@ describe('Farmer Admin home: greeting', () => {
     h.fetchMe.mockReturnValue(new Promise(() => undefined));
     let tree = await mount();
     expect(allText(tree)).toContain(t(adminGreetingKey(new Date()), { name: t('async.loading') }));
+    // /auth/me is retried (1s, 2s, 4s) before it counts as failed: the dash and the Retry banner appear after that.
     h.fetchMe.mockRejectedValue(new Error('offline'));
-    tree = await mount();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      tree = await mount();
+      expect(allText(tree)).toContain(t(adminGreetingKey(new Date()), { name: t('async.loading') }));
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     expect(allText(tree)).toContain(t(adminGreetingKey(new Date()), { name: ADMIN_NO_VALUE }));
+    expect(tree.root.findAll((n) => typeof n.type === 'string' && n.props.testID === 'adminSession.error')).toHaveLength(1);
   });
 });
 

@@ -16,10 +16,14 @@ import type {
   FarmCropInputCursor,
   FarmCropInputFilters,
   FarmCropInputRecord,
+  PendingNextApplicationCursor,
+  PlantingReferenceRecord,
 } from './crop-inputs.repo.js';
 import { cropInputsRouter } from './crop-inputs.routes.js';
 import {
   createCropInputBody,
+  cropNpkContributionResponse,
+  cropPlantingReferenceResponse,
   listFarmCropInputsQuery,
   updateCropInputBody,
 } from './crop-inputs.schema.js';
@@ -46,6 +50,9 @@ const CROP_A = '50000000-0000-4000-8000-000000000001';
 const CROP_B = '50000000-0000-4000-8000-000000000002';
 /** A second crop of FARMER_A that has already been HARVESTED (no longer active). */
 const CROP_A_HARVESTED = '50000000-0000-4000-8000-000000000003';
+
+/** The crop_master id the fake repo reports for every planting (BR-307). */
+const CROP_MASTER_OF_PLANTING = '60000000-0000-4000-8000-0000000000aa';
 
 /** Display names the fake repo joins on, standing in for crop_master.name / plots.name. */
 const FAKE_CROP_PLOT: Record<string, { cropName: string; plotName: string }> = {
@@ -80,6 +87,21 @@ interface FakeDbState {
   lockedFarmers: string[];
   /** Every call to listFarmerCropInputs, so a test can see what the service asked the repo for. */
   farmListCalls: Array<{ farmerId: string; filters: FarmCropInputFilters; limit: number; cursor: FarmCropInputCursor | undefined }>;
+  /** BR-307: per planting, the crop's saved reference values (null = no row) and the plot area. */
+  plantingReferences: Map<string, PlantingReferenceRecord>;
+  /** BR-311: every call to listFarmerPendingNextApplications. */
+  pendingListCalls: Array<{ farmerId: string; filters: FarmCropInputFilters; limit: number; cursor: PendingNextApplicationCursor | undefined }>;
+}
+
+/** BR-311c: (nextApplicationDate, id) ascending; positive when `a` sorts AFTER `b`. */
+function compareNextDueFirst(
+  a: { nextApplicationDate: string | null; id: string },
+  b: { nextApplicationDate: string | null; id: string },
+): number {
+  const ad = a.nextApplicationDate ?? '';
+  const bd = b.nextApplicationDate ?? '';
+  if (ad !== bd) return ad.localeCompare(bd);
+  return a.id.localeCompare(b.id);
 }
 
 function createFakeRepo(state: FakeDbState): CropInputsRepo {
@@ -112,6 +134,32 @@ function createFakeRepo(state: FakeDbState): CropInputsRepo {
       const last = items[items.length - 1];
       const next: FarmCropInputCursor | null =
         hasMore && last ? { appliedOn: last.appliedOn, createdAt: last.createdAt, id: last.id } : null;
+      return { items, next };
+    },
+
+    async listFarmerPendingNextApplications(_db, farmerId, filters, limit, cursor) {
+      state.pendingListCalls.push({ farmerId, filters: { ...filters }, limit, cursor });
+      const live = Array.from(state.inputs.values()).filter((r) => r.farmerId === farmerId && r.deletedAt === null);
+      const norm = (name: string) => name.trim().toLowerCase();
+      const all: FarmCropInputRecord[] = live
+        .filter((r) => r.nextApplicationDate !== null)
+        // Superseded: the same input was applied again, later, on the same planting.
+        .filter((r) => !live.some((o) => o.farmCropId === r.farmCropId && norm(o.inputName) === norm(r.inputName) && o.appliedOn > r.appliedOn))
+        .filter((r) => filters.inputType === undefined || r.inputType === filters.inputType)
+        .filter((r) => filters.from === undefined || r.appliedOn >= filters.from)
+        .filter((r) => filters.to === undefined || r.appliedOn <= filters.to)
+        .map(({ deletedAt: _deletedAt, ...r }) => ({
+          ...r,
+          cropName: FAKE_CROP_PLOT[r.farmCropId]?.cropName ?? '?',
+          plotName: FAKE_CROP_PLOT[r.farmCropId]?.plotName ?? '?',
+        }))
+        .sort(compareNextDueFirst);
+      const after = cursor ? all.filter((r) => compareNextDueFirst(r, cursor) > 0) : all;
+      const hasMore = after.length > limit;
+      const items = hasMore ? after.slice(0, limit) : after;
+      const last = items[items.length - 1];
+      const next: PendingNextApplicationCursor | null =
+        hasMore && last && last.nextApplicationDate !== null ? { nextApplicationDate: last.nextApplicationDate, id: last.id } : null;
       return { items, next };
     },
 
@@ -176,6 +224,7 @@ function createFakeRepo(state: FakeDbState): CropInputsRepo {
         purpose: data.purpose ?? null,
         targetPest: data.targetPest ?? null,
         appliedBy: data.appliedBy ?? null,
+        nextApplicationDate: data.nextApplicationDate ?? null,
         createdAt: new Date().toISOString(),
         updatedAt: null,
         deletedAt: null,
@@ -203,6 +252,7 @@ function createFakeRepo(state: FakeDbState): CropInputsRepo {
       if ('purpose' in patch) rec.purpose = patch.purpose ?? null;
       if ('targetPest' in patch) rec.targetPest = patch.targetPest ?? null;
       if ('appliedBy' in patch) rec.appliedBy = patch.appliedBy ?? null;
+      if ('nextApplicationDate' in patch) rec.nextApplicationDate = patch.nextApplicationDate ?? null;
       rec.updatedAt = new Date().toISOString();
       return { ...rec };
     },
@@ -221,6 +271,13 @@ function createFakeRepo(state: FakeDbState): CropInputsRepo {
         .filter((r) => r.farmerId === farmerId && r.farmCropId === farmCropId && r.deletedAt === null)
         .map((r) => ({ ...r }));
     },
+
+    async getPlantingReference(_db, farmerId, farmCropId) {
+      const owns = (farmerId === FARMER_A && (farmCropId === CROP_A || farmCropId === CROP_A_HARVESTED)) ||
+                   (farmerId === FARMER_B && farmCropId === CROP_B);
+      if (!owns) return null;
+      return state.plantingReferences.get(farmCropId) ?? { cropId: CROP_MASTER_OF_PLANTING, reference: null, plotAreaAcres: null };
+    },
   };
 }
 
@@ -230,6 +287,8 @@ function createTestContext(idempotency: IdempotencyStore = createInMemoryIdempot
     audits: [],
     lockedFarmers: [],
     farmListCalls: [],
+    plantingReferences: new Map(),
+    pendingListCalls: [],
   };
   const repo = createFakeRepo(state);
   const fakeTx: Executor = {
@@ -662,6 +721,173 @@ describe('Purpose, target pest and applied-by are persisted (BR-56k)', () => {
 });
 
 // ---------------------------------------------------------------------------
+// BR-311: the farmer-set next application date on a crop input
+// ---------------------------------------------------------------------------
+
+describe('Next application date on a crop input (BR-311)', () => {
+  it('BR-311a: create stores nextApplicationDate as sent; absent reads back as null on create, get and both lists', async () => {
+    const { service } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+    const appliedOn = addDays(todayIst(), -10);
+
+    const dated = await service.createCropInput(scope, CROP_A, { ...VALID_BODY, appliedOn, nextApplicationDate: addDays(appliedOn, 14) });
+    expect(dated.nextApplicationDate).toBe(addDays(appliedOn, 14));
+    const bare = await service.createCropInput(scope, CROP_A, { ...VALID_BODY, appliedOn });
+    expect(bare.nextApplicationDate).toBeNull();
+    const explicitNull = await service.createCropInput(scope, CROP_A, { ...VALID_BODY, appliedOn, nextApplicationDate: null });
+    expect(explicitNull.nextApplicationDate).toBeNull();
+
+    expect((await service.getCropInput(scope, CROP_A, dated.id)).nextApplicationDate).toBe(addDays(appliedOn, 14));
+    const perCrop = await service.listCropInputs(scope, CROP_A, { limit: 20 });
+    expect(Object.fromEntries(perCrop.items.map((i) => [i.id, i.nextApplicationDate]))).toEqual({
+      [dated.id]: addDays(appliedOn, 14),
+      [bare.id]: null,
+      [explicitNull.id]: null,
+    });
+    const farmWide = await service.listFarmCropInputs(scope, { limit: 20 });
+    expect(farmWide.items.every((i) => 'nextApplicationDate' in i)).toBe(true);
+  });
+
+  it('BR-311a: the schema takes a real YYYY-MM-DD calendar date or null, on create and PATCH, and nothing else', () => {
+    const base = { ...VALID_BODY, appliedOn: '2026-01-01' };
+    const create = (v: unknown) => createCropInputBody.safeParse({ ...base, nextApplicationDate: v }).success;
+    const patch = (v: unknown) => updateCropInputBody.safeParse({ nextApplicationDate: v }).success;
+    expect(create('2026-01-15')).toBe(true);
+    expect(create(null)).toBe(true);
+    expect(patch('2026-01-15')).toBe(true);
+    expect(patch(null)).toBe(true);
+    for (const bad of ['2026-02-30', '2026/01/15', '15-01-2026', '2026-01-15T00:00:00Z', 20260115, '']) {
+      expect(create(bad), String(bad)).toBe(false);
+      expect(patch(bad), String(bad)).toBe(false);
+    }
+  });
+
+  it('BR-311b: a nextApplicationDate before appliedOn is 422 VALIDATION_FAILED on create and nothing is written; the same day is allowed', async () => {
+    const { service, state } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+    const appliedOn = addDays(todayIst(), -5);
+
+    await expectAppError(
+      service.createCropInput(scope, CROP_A, { ...VALID_BODY, appliedOn, nextApplicationDate: addDays(appliedOn, -1) }),
+      'VALIDATION_FAILED',
+      422,
+    );
+    expect(state.inputs.size).toBe(0);
+
+    const sameDay = await service.createCropInput(scope, CROP_A, { ...VALID_BODY, appliedOn, nextApplicationDate: appliedOn });
+    expect(sameDay.nextApplicationDate).toBe(appliedOn);
+  });
+
+  it('BR-311b: PATCH sets, changes and clears (null) the date, judged against the appliedOn the row has AFTER the patch', async () => {
+    const { service } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+    const appliedOn = addDays(todayIst(), -20);
+    const row = await service.createCropInput(scope, CROP_A, { ...VALID_BODY, appliedOn });
+
+    const set = await service.updateCropInput(scope, CROP_A, row.id, { nextApplicationDate: addDays(appliedOn, 7) });
+    expect(set.nextApplicationDate).toBe(addDays(appliedOn, 7));
+
+    // Only the date changes: earlier than the stored appliedOn is rejected, and the row is untouched.
+    await expectAppError(
+      service.updateCropInput(scope, CROP_A, row.id, { nextApplicationDate: addDays(appliedOn, -1) }),
+      'VALIDATION_FAILED',
+      422,
+    );
+    expect((await service.getCropInput(scope, CROP_A, row.id)).nextApplicationDate).toBe(addDays(appliedOn, 7));
+
+    // Only appliedOn changes: moving it past the stored next date is rejected.
+    await expectAppError(
+      service.updateCropInput(scope, CROP_A, row.id, { appliedOn: addDays(appliedOn, 8) }),
+      'VALIDATION_FAILED',
+      422,
+    );
+    // Both change together: judged against the new appliedOn, so this is fine.
+    const moved = await service.updateCropInput(scope, CROP_A, row.id, {
+      appliedOn: addDays(appliedOn, 8),
+      nextApplicationDate: addDays(appliedOn, 9),
+    });
+    expect(moved).toMatchObject({ appliedOn: addDays(appliedOn, 8), nextApplicationDate: addDays(appliedOn, 9) });
+    // Both change together, and the new date is before the new appliedOn: rejected.
+    await expectAppError(
+      service.updateCropInput(scope, CROP_A, row.id, { appliedOn: addDays(appliedOn, 10), nextApplicationDate: addDays(appliedOn, 9) }),
+      'VALIDATION_FAILED',
+      422,
+    );
+
+    const cleared = await service.updateCropInput(scope, CROP_A, row.id, { nextApplicationDate: null });
+    expect(cleared.nextApplicationDate).toBeNull();
+    // With no date, appliedOn can move freely again.
+    const later = await service.updateCropInput(scope, CROP_A, row.id, { appliedOn: addDays(appliedOn, 15) });
+    expect(later.nextApplicationDate).toBeNull();
+  });
+
+  it('BR-311d: the server never creates or suggests a date: an input logged or edited without one stays null', async () => {
+    const { service } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+    const row = await service.createCropInput(scope, CROP_A, { ...VALID_BODY, inputType: 'FERTIGATION', appliedOn: addDays(todayIst(), -3) });
+    expect(row.nextApplicationDate).toBeNull();
+    const edited = await service.updateCropInput(scope, CROP_A, row.id, { quantity: 4, notes: 'second dose soon' });
+    expect(edited.nextApplicationDate).toBeNull();
+  });
+
+  it('BR-311c: nextDue=pending asks the pending list for the scope farmer with the other filters, soonest date first, then id, and pages by its own cursor', async () => {
+    const { service, state } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+    const ids = ['a', 'b', 'c', 'd'].map((c) => `70000000-0000-4000-8000-00000000000${c}`);
+    const overdue = seedInput(state, { id: ids[3]!, farmerId: FARMER_A, farmCropId: CROP_A, appliedOn: '2026-01-01', inputName: 'Jeevamrutham', nextApplicationDate: '2026-01-10' });
+    const tieB = seedInput(state, { id: ids[1]!, farmerId: FARMER_A, farmCropId: CROP_A_HARVESTED, appliedOn: '2026-02-01', inputName: 'Neem oil', nextApplicationDate: '2026-03-01' });
+    const tieA = seedInput(state, { id: ids[0]!, farmerId: FARMER_A, farmCropId: CROP_A, appliedOn: '2026-02-01', inputName: 'Panchagavya', nextApplicationDate: '2026-03-01' });
+    const later = seedInput(state, { id: ids[2]!, farmerId: FARMER_A, farmCropId: CROP_A, appliedOn: '2026-02-05', inputName: 'Vermicompost', nextApplicationDate: '2099-01-01' });
+    seedInput(state, { farmerId: FARMER_A, farmCropId: CROP_A, appliedOn: '2026-02-06', inputName: 'No reminder' });
+    seedInput(state, { farmerId: FARMER_B, farmCropId: CROP_B, appliedOn: '2026-01-01', nextApplicationDate: '2026-01-02' });
+
+    const seen: string[] = [];
+    let cursor: string | undefined;
+    let pages = 0;
+    do {
+      const page = await service.listFarmCropInputs(scope, { limit: 2, nextDue: 'pending', ...(cursor ? { cursor } : {}) });
+      seen.push(...page.items.map((i) => i.id));
+      cursor = page.page.nextCursor ?? undefined;
+      pages += 1;
+    } while (cursor !== undefined && pages < 10);
+
+    // Overdue first (the server does not hide or label it), the tie on 2026-03-01 by id, the far future last.
+    expect(seen).toEqual([overdue.id, tieA.id, tieB.id, later.id]);
+    expect(pages).toBe(2);
+    expect(state.farmListCalls).toHaveLength(0);
+    expect(state.pendingListCalls.map((c) => c.farmerId)).toEqual([FARMER_A, FARMER_A]);
+    expect(state.pendingListCalls[1]!.cursor).toEqual({ nextApplicationDate: '2026-03-01', id: tieA.id });
+
+    await service.listFarmCropInputs(scope, { limit: 20, nextDue: 'pending', inputType: 'MANURE', from: '2026-01-01', to: '2026-02-01' });
+    expect(state.pendingListCalls[2]!.filters).toEqual({ inputType: 'MANURE', from: '2026-01-01', to: '2026-02-01' });
+  });
+
+  it('BR-311c: a cursor from the default list is 422 in pending mode, and a pending cursor is 422 in the default list', async () => {
+    const { service, state } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+    for (let i = 0; i < 3; i += 1) {
+      seedInput(state, { farmerId: FARMER_A, farmCropId: CROP_A, appliedOn: `2026-01-0${i + 1}`, inputName: `Input ${i}`, nextApplicationDate: '2026-02-01' });
+    }
+    const defaultCursor = (await service.listFarmCropInputs(scope, { limit: 1 })).page.nextCursor!;
+    const pendingCursor = (await service.listFarmCropInputs(scope, { limit: 1, nextDue: 'pending' })).page.nextCursor!;
+    expect(defaultCursor).toBeTruthy();
+    expect(pendingCursor).toBeTruthy();
+
+    await expectAppError(service.listFarmCropInputs(scope, { limit: 1, nextDue: 'pending', cursor: defaultCursor }), 'VALIDATION_FAILED', 422);
+    await expectAppError(service.listFarmCropInputs(scope, { limit: 1, cursor: pendingCursor }), 'VALIDATION_FAILED', 422);
+    const tampered = Buffer.from('["2026-02-30","70000000-0000-4000-8000-00000000000a"]').toString('base64url');
+    await expectAppError(service.listFarmCropInputs(scope, { limit: 1, nextDue: 'pending', cursor: tampered }), 'VALIDATION_FAILED', 422);
+  });
+
+  it('BR-311c: the list query takes nextDue=pending only', () => {
+    const ok = (q: Record<string, unknown>) => listFarmCropInputsQuery.safeParse(q).success;
+    expect(listFarmCropInputsQuery.parse({ nextDue: 'pending' })).toEqual({ limit: 20, nextDue: 'pending' });
+    expect(ok({ nextDue: 'pending', inputType: 'FERTIGATION', from: '2026-01-01', to: '2026-02-01' })).toBe(true);
+    for (const bad of ['PENDING', 'overdue', 'all', '']) expect(ok({ nextDue: bad }), bad).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
 // BR-56h: GET /farmers/me/crop-inputs — the farm-wide list across all own crops
 // ---------------------------------------------------------------------------
 
@@ -684,6 +910,7 @@ function seedInput(
     purpose: null,
     targetPest: null,
     appliedBy: null,
+    nextApplicationDate: null,
     createdAt: '2026-01-01T00:00:00.000000Z',
     updatedAt: null,
     ...fields,
@@ -847,6 +1074,91 @@ describe('Farm-wide crop input list (BR-56h)', () => {
       }
       expect(spy).toHaveBeenCalledTimes(1);
     });
+
+    it('BR-311c: GET ?nextDue=pending reaches the service with the parsed query; another nextDue value is 422', async () => {
+      const body = { items: [], page: { nextCursor: null, hasMore: false } };
+      const spy = vi.spyOn(cropInputsService, 'listFarmCropInputs').mockResolvedValue(body);
+      const auth = token(RoleCode.FARMER, FARMER_A);
+
+      const res = await request(app).get(`${PATH}?nextDue=pending&inputType=FERTIGATION`).set('Authorization', auth);
+      expect(res.status).toBe(200);
+      expect(spy.mock.calls[0]![1]).toEqual({ limit: 20, nextDue: 'pending', inputType: 'FERTIGATION' });
+
+      expect((await request(app).get(`${PATH}?nextDue=overdue`).set('Authorization', auth)).status).toBe(422);
+      expect(spy).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-307: the crop's reference values next to the planting's NPK contribution
+// ---------------------------------------------------------------------------
+
+const REFERENCE_KEYS = ['soilPhMin', 'soilPhMax', 'nKgPerHa', 'pKgPerHa', 'kKgPerHa', 'note'].sort();
+
+describe('NPK contribution carries the crop reference values (BR-307)', () => {
+  it('BR-307d: the farmer\'s own planting carries `reference` with exactly the six keys and `plotAreaAcres`, and the kg totals are untouched', async () => {
+    const { service, state } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+    state.plantingReferences.set(CROP_A, {
+      cropId: CROP_MASTER_OF_PLANTING,
+      reference: { soilPhMin: 6, soilPhMax: 7.5, nKgPerHa: 40, pKgPerHa: 20.25, kKgPerHa: 30, note: 'Two doses.' },
+      plotAreaAcres: 0.5,
+    });
+    await service.createCropInput(scope, CROP_A, { ...VALID_BODY, appliedOn: todayIst(), quantity: 100, nitrogenPct: 20 });
+
+    const res = await service.getNpkContribution(scope, CROP_A);
+    expect(Object.keys(res.reference ?? {}).sort()).toEqual(REFERENCE_KEYS);
+    expect(res.reference).toEqual({ soilPhMin: 6, soilPhMax: 7.5, nKgPerHa: 40, pKgPerHa: 20.25, kKgPerHa: 30, note: 'Two doses.' });
+    expect(res.plotAreaAcres).toBe(0.5);
+    // BR-38 / BR-307 item 2: nothing is converted, compared or judged: the total is kg for the
+    // whole planting, exactly as before, and no status/advice key appears.
+    expect(res.totalNitrogenKg).toBe(20);
+    expect(Object.keys(res).sort()).toEqual(
+      ['farmCropId', 'totalInputsCount', 'totalQuantityKg', 'totalNitrogenKg', 'totalPhosphorusKg', 'totalPotassiumKg', 'totalCostInr', 'reference', 'plotAreaAcres'].sort(),
+    );
+    expect(cropNpkContributionResponse.safeParse(res).success).toBe(true);
+  });
+
+  it('BR-307d: `reference` is null when the crop has no saved values or every saved value is null; `plotAreaAcres` is null when not recorded', async () => {
+    const { service, state } = createTestContext();
+    const scope = farmerScope(FARMER_A);
+
+    const none = await service.getNpkContribution(scope, CROP_A);
+    expect(none.reference).toBeNull();
+    expect(none.plotAreaAcres).toBeNull();
+
+    state.plantingReferences.set(CROP_A, {
+      cropId: CROP_MASTER_OF_PLANTING,
+      reference: { soilPhMin: null, soilPhMax: null, nKgPerHa: null, pKgPerHa: null, kKgPerHa: null, note: null },
+      plotAreaAcres: 1.25,
+    });
+    const allNull = await service.getNpkContribution(scope, CROP_A);
+    expect(allNull.reference).toBeNull();
+    expect(allNull.plotAreaAcres).toBe(1.25);
+  });
+
+  it('BR-307d: a repo row carrying extra columns never reaches the response (allow-list), and another farmer\'s planting is 404', async () => {
+    const { service, state } = createTestContext();
+    state.plantingReferences.set(CROP_A, {
+      cropId: CROP_MASTER_OF_PLANTING,
+      reference: {
+        soilPhMin: 5.5, soilPhMax: 6.5, nKgPerHa: 10, pKgPerHa: null, kKgPerHa: null, note: null,
+        // Simulates a careless repo change that selects more than it should.
+        ...({ updatedBy: newId(), updatedAt: '2026-12-01T00:00:00Z', cropId: newId() } as object),
+      },
+      plotAreaAcres: null,
+    });
+    const res = await service.getNpkContribution(farmerScope(FARMER_A), CROP_A);
+    expect(Object.keys(res.reference ?? {}).sort()).toEqual(REFERENCE_KEYS);
+    // BR-307f: the planting reference route builds the same allow-listed block.
+    const planting = await service.getPlantingReference(farmerScope(FARMER_A), CROP_A);
+    expect(Object.keys(planting).sort()).toEqual(['cropId', 'farmCropId', 'reference']);
+    expect(Object.keys(planting.reference ?? {}).sort()).toEqual(REFERENCE_KEYS);
+    expect(cropPlantingReferenceResponse.safeParse(planting).success).toBe(true);
+
+    await expectAppError(service.getNpkContribution(farmerScope(FARMER_B), CROP_A), 'NOT_FOUND', 404);
+    await expectAppError(service.getPlantingReference(farmerScope(FARMER_B), CROP_A), 'NOT_FOUND', 404);
   });
 });
 
@@ -971,6 +1283,47 @@ describeIfDatabase('Crop Inputs (PostgreSQL)', () => {
     });
   });
 
+  it('BR-307d (PostgreSQL): the own planting carries the crop\'s reference values as numbers and the plot area; null without values; another farmer is 404', async () => {
+    if (!ready) return;
+    const { cropInputsRepo } = await import('./crop-inputs.repo.js');
+    const { insertCrop } = await import('../../test/dbFixtures.js');
+    await inRolledBackTx(async (tx) => {
+      const a = await seedFarmCrop(tx, 'A');
+      const b = await seedFarmCrop(tx, 'B');
+      // A private crop, so values another suite saved on a seeded crop cannot leak in.
+      const cropId = await insertCrop(tx);
+      await tx.query('UPDATE farm_crops SET crop_id = $1 WHERE id = $2', [cropId, a.farmCropId]);
+      const service = createCropInputsService({ repo: cropInputsRepo, db: tx, runTx: async (fn) => fn(tx) });
+      const scopeA = farmerScope(a.farmerId);
+      scopeA.userId = a.userId;
+
+      const bare = await service.getNpkContribution(scopeA, a.farmCropId);
+      expect(bare.reference).toBeNull();
+      expect(bare.plotAreaAcres).toBeNull();
+
+      await tx.query('UPDATE plots SET area_acres = 0.75 WHERE id = $1', [a.plotId]);
+      await tx.query(
+        `INSERT INTO crop_reference_values (crop_id, soil_ph_min, soil_ph_max, n_kg_per_ha, p_kg_per_ha, k_kg_per_ha, note, updated_by, updated_at)
+         VALUES ($1, 6.0, 7.5, 40, 20.25, NULL, 'Two doses.', $2, now())`,
+        [cropId, a.userId],
+      );
+      const res = await service.getNpkContribution(scopeA, a.farmCropId);
+      expect(res.reference).toEqual({ soilPhMin: 6, soilPhMax: 7.5, nKgPerHa: 40, pKgPerHa: 20.25, kKgPerHa: null, note: 'Two doses.' });
+      expect(res.plotAreaAcres).toBe(0.75);
+
+      await tx.query(
+        `UPDATE crop_reference_values SET soil_ph_min = NULL, soil_ph_max = NULL, n_kg_per_ha = NULL, p_kg_per_ha = NULL, note = NULL WHERE crop_id = $1`,
+        [cropId],
+      );
+      expect((await service.getNpkContribution(scopeA, a.farmCropId)).reference).toBeNull();
+
+      const scopeB = farmerScope(b.farmerId);
+      scopeB.userId = b.userId;
+      await expectAppError(service.getNpkContribution(scopeB, a.farmCropId), 'NOT_FOUND', 404);
+      expect(await cropInputsRepo.getPlantingReference(tx, b.farmerId, a.farmCropId)).toBeNull();
+    });
+  });
+
   it('BR-56j/BR-56k (PostgreSQL): FERTIGATION and purpose/targetPest/appliedBy round-trip through the real columns', async () => {
     if (!ready) return;
     const { cropInputsRepo } = await import('./crop-inputs.repo.js');
@@ -1043,12 +1396,21 @@ describeIfDatabase('Crop Inputs (PostgreSQL)', () => {
     farmerId: string,
     farmCropId: string,
     appliedOn: string,
-    opts: { inputType?: string; createdAt?: string; costInr?: string } = {},
+    opts: { inputType?: string; createdAt?: string; costInr?: string; inputName?: string; nextApplicationDate?: string } = {},
   ): Promise<string> {
     const row = await tx.query<{ id: string }>(
-      `INSERT INTO crop_inputs (farmer_id, farm_crop_id, input_type, input_name, applied_on, quantity, unit, cost_inr, created_at)
-       VALUES ($1, $2, $3, 'Fixture input', $4, 1, 'KG', $5, COALESCE($6::timestamptz, now())) RETURNING id`,
-      [farmerId, farmCropId, opts.inputType ?? 'FERTILIZER', appliedOn, opts.costInr ?? null, opts.createdAt ?? null],
+      `INSERT INTO crop_inputs (farmer_id, farm_crop_id, input_type, input_name, applied_on, quantity, unit, cost_inr, created_at, next_application_date)
+       VALUES ($1, $2, $3, $7, $4, 1, 'KG', $5, COALESCE($6::timestamptz, now()), $8::date) RETURNING id`,
+      [
+        farmerId,
+        farmCropId,
+        opts.inputType ?? 'FERTILIZER',
+        appliedOn,
+        opts.costInr ?? null,
+        opts.createdAt ?? null,
+        opts.inputName ?? 'Fixture input',
+        opts.nextApplicationDate ?? null,
+      ],
     );
     return row.rows[0]!.id;
   }
@@ -1139,5 +1501,218 @@ describeIfDatabase('Crop Inputs (PostgreSQL)', () => {
         page: { nextCursor: null, hasMore: false },
       });
     });
+  });
+
+  it('BR-311a (PostgreSQL): nextApplicationDate round-trips through the column on create, get, both lists and PATCH (set, clear); null when unset', async () => {
+    if (!ready) return;
+    const { cropInputsRepo } = await import('./crop-inputs.repo.js');
+    await inRolledBackTx(async (tx) => {
+      const a = await seedFarmCrop(tx, 'N');
+      const service = createCropInputsService({ repo: cropInputsRepo, db: tx, runTx: async (fn) => fn(tx) });
+      const scope = farmerScope(a.farmerId);
+      scope.userId = a.userId;
+
+      const dated = await service.createCropInput(scope, a.farmCropId, { ...VALID_BODY, inputType: 'FERTIGATION', appliedOn: '2026-01-02', nextApplicationDate: '2026-01-16' });
+      expect(dated.nextApplicationDate).toBe('2026-01-16');
+      const bare = await service.createCropInput(scope, a.farmCropId, { ...VALID_BODY, appliedOn: '2026-01-03' });
+      expect(bare.nextApplicationDate).toBeNull();
+
+      expect((await service.getCropInput(scope, a.farmCropId, dated.id)).nextApplicationDate).toBe('2026-01-16');
+      const perCrop = await service.listCropInputs(scope, a.farmCropId, { limit: 20 });
+      expect(Object.fromEntries(perCrop.items.map((i) => [i.id, i.nextApplicationDate]))).toEqual({ [dated.id]: '2026-01-16', [bare.id]: null });
+      const farmWide = await service.listFarmCropInputs(scope, { limit: 20 });
+      expect(Object.fromEntries(farmWide.items.map((i) => [i.id, i.nextApplicationDate]))).toEqual({ [dated.id]: '2026-01-16', [bare.id]: null });
+
+      expect((await service.updateCropInput(scope, a.farmCropId, bare.id, { nextApplicationDate: '2026-02-01' })).nextApplicationDate).toBe('2026-02-01');
+      expect((await service.updateCropInput(scope, a.farmCropId, dated.id, { nextApplicationDate: null })).nextApplicationDate).toBeNull();
+      expect((await service.getCropInput(scope, a.farmCropId, dated.id)).nextApplicationDate).toBeNull();
+    });
+  });
+
+  it('BR-311b (PostgreSQL): a date before appliedOn is 422 on create and PATCH (judged after the patch), and the CHECK refuses it at the table', async () => {
+    if (!ready) return;
+    const { cropInputsRepo } = await import('./crop-inputs.repo.js');
+    await inRolledBackTx(async (tx) => {
+      const a = await seedFarmCrop(tx, 'V');
+      const service = createCropInputsService({ repo: cropInputsRepo, db: tx, runTx: async (fn) => fn(tx) });
+      const scope = farmerScope(a.farmerId);
+      scope.userId = a.userId;
+
+      await expectAppError(
+        service.createCropInput(scope, a.farmCropId, { ...VALID_BODY, appliedOn: '2026-01-10', nextApplicationDate: '2026-01-09' }),
+        'VALIDATION_FAILED',
+        422,
+      );
+      const row = await service.createCropInput(scope, a.farmCropId, { ...VALID_BODY, appliedOn: '2026-01-10', nextApplicationDate: '2026-01-20' });
+      await expectAppError(service.updateCropInput(scope, a.farmCropId, row.id, { nextApplicationDate: '2026-01-09' }), 'VALIDATION_FAILED', 422);
+      await expectAppError(service.updateCropInput(scope, a.farmCropId, row.id, { appliedOn: '2026-01-21' }), 'VALIDATION_FAILED', 422);
+      expect(await service.getCropInput(scope, a.farmCropId, row.id)).toMatchObject({ appliedOn: '2026-01-10', nextApplicationDate: '2026-01-20' });
+
+      // The database repeats the rule (inside a savepoint so the fixture transaction survives the error).
+      await tx.query('SAVEPOINT br311_check');
+      await expect(
+        tx.query(`UPDATE crop_inputs SET next_application_date = applied_on - 1 WHERE id = $1`, [row.id]),
+      ).rejects.toMatchObject({ code: '23514' });
+      await tx.query('ROLLBACK TO SAVEPOINT br311_check');
+    });
+  });
+
+  it('BR-311c (PostgreSQL): nextDue=pending lists own live dated rows, overdue included, not superseded, soonest first then id, with the other filters and the cursor', async () => {
+    if (!ready) return;
+    const { cropInputsRepo } = await import('./crop-inputs.repo.js');
+    await inRolledBackTx(async (tx) => {
+      const a = await seedFarmCrop(tx, 'P');
+      const b = await seedFarmCrop(tx, 'Q');
+      const secondCrop = await addFarmCrop(tx, a.plotId, 'GROWING');
+      const service = createCropInputsService({ repo: cropInputsRepo, db: tx, runTx: async (fn) => fn(tx) });
+      const scope = farmerScope(a.farmerId);
+      const future = addDays(todayIst(), 30);
+
+      // Overdue (next date long past) and still pending: included.
+      const overdue = await insertInput(tx, a.farmerId, a.farmCropId, '2026-01-01', { inputName: 'Jeevamrutham', nextApplicationDate: '2026-01-15' });
+      // Superseded: "  neem OIL " applied again later on the same planting (name compared trimmed, case-insensitive).
+      const superseded = await insertInput(tx, a.farmerId, a.farmCropId, '2026-02-01', { inputName: 'Neem oil', nextApplicationDate: '2026-02-15' });
+      const reapplied = await insertInput(tx, a.farmerId, a.farmCropId, '2026-02-10', { inputName: '  neem OIL ', nextApplicationDate: future, inputType: 'PESTICIDE' });
+      // The same name on ANOTHER planting does not supersede.
+      const otherCrop = await insertInput(tx, a.farmerId, secondCrop, '2026-01-05', { inputName: 'Neem oil', nextApplicationDate: '2026-03-01', inputType: 'PESTICIDE' });
+      // Logged again the SAME day: neither supersedes the other (strictly later only).
+      const sameDayA = await insertInput(tx, a.farmerId, a.farmCropId, '2026-02-20', { inputName: 'Panchagavya', nextApplicationDate: '2026-03-01' });
+      const sameDayB = await insertInput(tx, a.farmerId, a.farmCropId, '2026-02-20', { inputName: 'Panchagavya', nextApplicationDate: '2026-03-01' });
+      // A later DELETED re-application does not supersede.
+      const keptByDeleted = await insertInput(tx, a.farmerId, a.farmCropId, '2026-01-20', { inputName: 'Vermicompost', nextApplicationDate: '2026-02-05', inputType: 'MANURE' });
+      const deletedLater = await insertInput(tx, a.farmerId, a.farmCropId, '2026-02-25', { inputName: 'Vermicompost', nextApplicationDate: future, inputType: 'MANURE' });
+      // A deleted dated row is never listed.
+      const deletedDated = await insertInput(tx, a.farmerId, a.farmCropId, '2026-01-02', { inputName: 'Deleted', nextApplicationDate: '2026-01-03' });
+      await tx.query(`UPDATE crop_inputs SET deleted_at = now() WHERE id = ANY($1::uuid[])`, [[deletedLater, deletedDated]]);
+      // No date: never listed.
+      const undated = await insertInput(tx, a.farmerId, a.farmCropId, '2026-02-11', { inputName: 'No reminder' });
+      // Another farmer's dated row: never listed for A.
+      const othersRow = await insertInput(tx, b.farmerId, b.farmCropId, '2026-01-01', { inputName: 'Jeevamrutham', nextApplicationDate: '2026-01-02' });
+
+      const tie = [otherCrop, sameDayA, sameDayB].sort();
+      const expected = [overdue, keptByDeleted, ...tie, reapplied];
+
+      const seen: string[] = [];
+      let cursor: string | undefined;
+      let pages = 0;
+      do {
+        const page = await service.listFarmCropInputs(scope, { limit: 2, nextDue: 'pending', ...(cursor ? { cursor } : {}) });
+        seen.push(...page.items.map((i) => i.id));
+        expect(page.page.hasMore).toBe(page.page.nextCursor !== null);
+        cursor = page.page.nextCursor ?? undefined;
+        pages += 1;
+      } while (cursor !== undefined && pages < 10);
+
+      expect(seen).toEqual(expected);
+      expect(pages).toBe(3);
+      for (const hidden of [superseded, deletedLater, deletedDated, undated, othersRow]) expect(seen).not.toContain(hidden);
+
+      const one = (await service.listFarmCropInputs(scope, { limit: 20, nextDue: 'pending' })).items.find((i) => i.id === overdue)!;
+      expect(one).toMatchObject({ farmerId: a.farmerId, farmCropId: a.farmCropId, appliedOn: '2026-01-01', nextApplicationDate: '2026-01-15', plotName: 'CI plot' });
+
+      const ids = async (q: Omit<Parameters<typeof service.listFarmCropInputs>[1], 'limit' | 'nextDue'>) =>
+        (await service.listFarmCropInputs(scope, { limit: 20, nextDue: 'pending', ...q })).items.map((i) => i.id);
+      expect(await ids({ inputType: 'PESTICIDE' })).toEqual([otherCrop, reapplied]);
+      expect(await ids({ inputType: 'MANURE' })).toEqual([keptByDeleted]);
+      expect(await ids({ from: '2026-02-01', to: '2026-02-20' })).toEqual([sameDayA, sameDayB].sort().concat(reapplied));
+
+      // B sees only its own row; a farmer with nothing dated gets an empty page.
+      expect(await (async () => (await service.listFarmCropInputs(farmerScope(b.farmerId), { limit: 20, nextDue: 'pending' })).items.map((i) => i.id))()).toEqual([othersRow]);
+      const empty = await seedFarmCrop(tx, 'Z');
+      expect(await service.listFarmCropInputs(farmerScope(empty.farmerId), { limit: 20, nextDue: 'pending' })).toEqual({
+        items: [],
+        page: { nextCursor: null, hasMore: false },
+      });
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// BR-307f: the farmer reads the reference values of their own planting over HTTP. These rows are
+// COMMITTED (the request goes through the shared pool, which cannot see a rolled-back fixture), so
+// every crop and farmer is fresh and `requireTestDatabaseName` refuses any database not named *test*.
+// ---------------------------------------------------------------------------
+
+describeIfDatabase('Farmer planting reference values over HTTP (BR-307f, PostgreSQL)', () => {
+  let ready = false;
+
+  beforeAll(async () => {
+    const { requireDatabaseTables, requireTestDatabaseName } = await import('../../test/dbFixtures.js');
+    ready = await requireDatabaseTables('farm_crops', 'crop_reference_values');
+    if (!ready) return;
+    const { pool } = await import('../../db/pool.js');
+    await requireTestDatabaseName(pool);
+  });
+
+  const SIX = ['soilPhMin', 'soilPhMax', 'nKgPerHa', 'pKgPerHa', 'kKgPerHa', 'note'].sort();
+
+  async function plantFresh(withValues: boolean) {
+    const { pool } = await import('../../db/pool.js');
+    const { insertCrop, insertFarmerWithPlot } = await import('../../test/dbFixtures.js');
+    const farmer = await insertFarmerWithPlot(pool);
+    const cropId = await insertCrop(pool);
+    const farmCropId = newId();
+    await pool.query(`INSERT INTO farm_crops (id, plot_id, crop_id, status) VALUES ($1, $2, $3, 'GROWING')`, [
+      farmCropId,
+      farmer.plotId,
+      cropId,
+    ]);
+    if (withValues) {
+      await pool.query(
+        `INSERT INTO crop_reference_values (crop_id, soil_ph_min, soil_ph_max, n_kg_per_ha, p_kg_per_ha, k_kg_per_ha, note, updated_at)
+         VALUES ($1, 6.0, 7.5, 120, 60.5, NULL, 'Split N.', now())`,
+        [cropId],
+      );
+    }
+    return { ...farmer, cropId, farmCropId };
+  }
+
+  function appAndToken() {
+    const app = express();
+    app.use('/v1/farmers/me', cropInputsRouter);
+    app.use(notFoundHandler);
+    app.use(errorHandler);
+    const token = (code: RoleCode, sub: string, farmerId: string | null) =>
+      `Bearer ${signAccessToken({ sub, roles: [{ code }], farmerId, customerId: null })}`;
+    return { app, token };
+  }
+
+  it('BR-307f: the own planting (nothing logged) returns {farmCropId, cropId, reference} with exactly the six keys; null without values; another farmer is 404; an admin is 403', async (ctx) => {
+    if (!ready) ctx.skip();
+    const { app, token } = appAndToken();
+    const a = await plantFresh(true);
+    const path = (id: string) => `/v1/farmers/me/crops/${id}/reference-values`;
+    const asA = token(RoleCode.FARMER, a.userId, a.farmerId);
+
+    const res = await request(app).get(path(a.farmCropId)).set('Authorization', asA);
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body as object).sort()).toEqual(['cropId', 'farmCropId', 'reference']);
+    expect(res.body.farmCropId).toBe(a.farmCropId);
+    expect(res.body.cropId).toBe(a.cropId);
+    expect(Object.keys(res.body.reference as object).sort()).toEqual(SIX);
+    expect(res.body.reference).toEqual({ soilPhMin: 6, soilPhMax: 7.5, nKgPerHa: 120, pKgPerHa: 60.5, kKgPerHa: null, note: 'Split N.' });
+
+    const bare = await plantFresh(false);
+    const none = await request(app).get(path(bare.farmCropId)).set('Authorization', token(RoleCode.FARMER, bare.userId, bare.farmerId));
+    expect(none.status).toBe(200);
+    expect(none.body).toEqual({ farmCropId: bare.farmCropId, cropId: bare.cropId, reference: null });
+
+    // A saved set whose every value is null (the admin cleared it) reads as no values.
+    const { pool } = await import('../../db/pool.js');
+    await pool.query(
+      `UPDATE crop_reference_values SET soil_ph_min = NULL, soil_ph_max = NULL, n_kg_per_ha = NULL, p_kg_per_ha = NULL, note = NULL WHERE crop_id = $1`,
+      [a.cropId],
+    );
+    expect((await request(app).get(path(a.farmCropId)).set('Authorization', asA)).body.reference).toBeNull();
+
+    // Another farmer's planting, and an unknown id, are 404 (not 403: a 403 would confirm it exists).
+    const other = await request(app).get(path(a.farmCropId)).set('Authorization', token(RoleCode.FARMER, bare.userId, bare.farmerId));
+    expect(other.status).toBe(404);
+    expect(other.body.code).toBe('NOT_FOUND');
+    expect((await request(app).get(path(newId())).set('Authorization', asA)).status).toBe(404);
+
+    for (const role of [RoleCode.SUPER_ADMIN, RoleCode.TOHFA_ADMIN, RoleCode.FARMER_ADMIN]) {
+      expect((await request(app).get(path(a.farmCropId)).set('Authorization', token(role, newId(), null))).status).toBe(403);
+    }
   });
 });

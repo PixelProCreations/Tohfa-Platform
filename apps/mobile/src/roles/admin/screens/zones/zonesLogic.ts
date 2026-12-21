@@ -4,29 +4,31 @@
  *
  * The rule is the one in api/pricingMappers.ts: what the API sends is shown as
  * sent, what it does not send is `null` here and the dash (ADMIN_NO_VALUE) on
- * screen, NEVER a guess. What the API sends today:
+ * screen, NEVER a guess. What the API sends today (BR-313 added the starred ones):
  *
  *   zone            GET /admin/zones[/{id}]: name, code, shortCode, description,
- *                   isActive, taluks, the ONE mapped warehouse, createdAt, and
- *                   (detail only) the manager.
- *   farmer count    GET /admin/farmers/summary `zones[]`. That list holds ACTIVE
- *                   zones only, so an inactive zone has NO count (null), not 0.
+ *                   isActive, taluks, the ONE mapped warehouse, createdAt, *district,
+ *                   *updatedAt, *farmAreaAcres (a 2-decimal STRING) and (detail only)
+ *                   the manager.
+ *   farmer count    GET /admin/farmers/summary: *`unassignedFarmers` and `zones[]`,
+ *                   which now lists EVERY in-scope zone (active or not) with count,
+ *                   *isActive, *verifiedCount, *pendingCount and *farmingTypes.
  *   farmer list     GET /admin/farmers?zoneId=: name, code, mobile, account and
- *                   KYC status. No acreage, farming type or village.
+ *                   KYC status, *village, *farmingType and *areaAcres (a string).
  *   warehouses      GET /warehouses: code, name, type, isActive.
  *
- * What it does NOT send, so every one of these is null / the dash:
- * zone acreage, zone yield or produce, zone polygon / boundary, locations
- * (towns, villages), district, a farmer's farm size / farming type /
- * registered location, transfer history, a change-history actor, and any
- * report figure built on those.
+ * A field an older API does not send is undefined on the wire and null here, so
+ * the screen draws the dash. What NO API sends, so these stay null / the dash:
+ * locations (towns, villages as a resource), the zone polygon / boundary, a
+ * zone-warehouse "since" date, transfer history, a change-history actor, a
+ * farmer's registered district, and any figure built on those.
  *
  * Sub-counts derived from a paged list ("verified farmers of 92") are honest
  * only once every page is loaded: they go through countLoadedWhere, which is
  * null while pages remain.
  */
 import type { AdminZoneDetailDto, AdminZoneListItemDto } from '../../api/zones';
-import type { FarmerSummaryDto } from '../../api/farmers';
+import type { FarmerSummaryDto, FarmerSummaryFarmingTypeDto, FarmerSummaryZoneDto } from '../../api/farmers';
 import type { FarmerRowView } from '../../api/farmerTypes';
 import { countLoadedWhere } from '../../api/hookHelpers';
 import type { WarehouseDto } from '../../api/warehouses';
@@ -42,27 +44,32 @@ export interface ZoneData {
   code: string;
   shortCode: string;
   name: string;
-  /** No source: the zone API carries no district. */
-  district: null;
+  /** BR-313: the zone's district as sent; null when the zone has no taluk or the API omits it. */
+  district: string | null;
   /** The mapped taluks joined, or null when the zone has none. */
   taluk: string | null;
   taluks: string[];
   /** No source: there is no location resource. */
   locationsCount: null;
-  /** The summary's count; null for an inactive zone (not in the summary) or before it loads. */
+  /** The summary's count for this zone (active or not, BR-313); null before it loads or for a zone the summary does not list. */
   farmersCount: number | null;
   /** 0 or 1: a zone maps to a single warehouse. */
   warehousesCount: number;
-  /** No source: no zone acreage anywhere in the API. */
-  farmAreaAcres: null;
-  /** From the zone's farmer list; null until every page is loaded. */
+  /** BR-313: the zone's farm area as the 2-decimal STRING the API sent; null when no farm records an area. */
+  farmAreaAcres: string | null;
+  /** BR-313: the summary's verifiedCount for the zone; null when the summary does not carry it. */
   verifiedFarmers: number | null;
+  /** BR-313: the summary's pendingCount (REJECTED is in neither bucket); null when absent. */
+  pendingFarmers: number | null;
+  /** From the zone's farmer list (the summary has no per-zone active count); null until every page is loaded. */
   activeFarmers: number | null;
   status: 'Active' | 'Inactive';
   /** ISO instant, for ordering. */
   createdAt: string;
   /** "25 Sep 2026", or null when the instant is unreadable. */
   createdDate: string | null;
+  /** BR-313: ISO instant of the last edit, or null when the API omits it. Data only: the screen has no slot for it. */
+  updatedAt: string | null;
   /** The detail's manager name; meaningful only when `managerLoaded`. */
   manager: string | null;
   /** True once the detail read answered, so `manager: null` then means "not assigned". */
@@ -80,14 +87,14 @@ export interface ZoneFarmerData {
   id: string;
   name: string;
   code: string;
-  /** No source: the list carries no village. */
-  location: null;
+  /** BR-313: the farmer's village as registered; null when not recorded. */
+  location: string | null;
   zoneId: string;
   phone: string;
-  /** No source. */
-  farmingType: null;
-  /** No source. */
-  acres: null;
+  /** BR-313: farming type as registered (free text); null when not recorded. */
+  farmingType: string | null;
+  /** BR-313: the farmer's farm area, the 2-decimal STRING the API sent; null when none is recorded. */
+  acres: string | null;
   status: 'Active' | 'Inactive';
   verification: 'Verified' | 'Pending' | 'Rejected';
 }
@@ -96,8 +103,8 @@ export interface UnassignedFarmerData {
   id: string;
   name: string;
   code: string;
-  /** No source. */
-  registeredLocation: null;
+  /** BR-313: the farmer's village as registered; null when not recorded. */
+  registeredLocation: string | null;
   verification: 'Verified' | 'Pending' | 'Rejected';
 }
 
@@ -105,10 +112,10 @@ export interface BulkFarmerItem {
   id: string;
   name: string;
   code: string;
-  /** No source. */
+  /** No source: the farmer list carries no district. */
   district: null;
-  /** No source. */
-  registeredLocation: null;
+  /** BR-313: the farmer's village as registered; null when not recorded. */
+  registeredLocation: string | null;
   verification: 'Verified' | 'Pending' | 'Rejected';
   assignedZoneName?: string;
   disabled?: boolean;
@@ -160,10 +167,12 @@ export const NO_ZONE: ZoneData = {
   warehousesCount: 0,
   farmAreaAcres: null,
   verifiedFarmers: null,
+  pendingFarmers: null,
   activeFarmers: null,
   status: 'Inactive',
   createdAt: '',
   createdDate: null,
+  updatedAt: null,
   manager: null,
   managerLoaded: false,
   description: null,
@@ -182,11 +191,18 @@ export function zoneLabel(zone: Pick<ZoneData, 'name' | 'shortCode'>): string {
   return `${zone.name} (${zone.shortCode})`;
 }
 
+/** The summary entry per zone id (BR-313: every in-scope zone, active or not). Empty before the summary loads. */
+export function summaryZonesById(summary: FarmerSummaryDto | undefined): Map<string, FarmerSummaryZoneDto> {
+  const out = new Map<string, FarmerSummaryZoneDto>();
+  if (summary === undefined) return out;
+  for (const zone of summary.zones) out.set(zone.id, zone);
+  return out;
+}
+
 /** The farmer count per zone id, from the summary. Empty before the summary loads. */
 export function farmerCountsByZone(summary: FarmerSummaryDto | undefined): Map<string, number> {
   const out = new Map<string, number>();
-  if (summary === undefined) return out;
-  for (const zone of summary.zones) out.set(zone.id, zone.count);
+  for (const [id, zone] of summaryZonesById(summary)) out.set(id, zone.count);
   return out;
 }
 
@@ -194,6 +210,9 @@ export interface ToZoneViewOptions {
   farmersCount: number | null;
   /** The detail read, when it has loaded (adds the manager). */
   detail?: AdminZoneDetailDto | undefined;
+  /** The zone's entry in the farmer summary (BR-313): the source of its verified / pending counts. */
+  summaryZone?: FarmerSummaryZoneDto | undefined;
+  /** A count over the zone's paged farmer list; used for "verified" only when the summary entry has none. */
   verifiedFarmers?: number | null | undefined;
   activeFarmers?: number | null | undefined;
 }
@@ -206,18 +225,20 @@ export function toZoneView(dto: AdminZoneListItemDto, options: ToZoneViewOptions
     code: dto.code,
     shortCode: dto.shortCode,
     name: dto.name,
-    district: null,
+    district: dto.district ?? null,
     taluk: dto.taluks.length === 0 ? null : dto.taluks.join(', '),
     taluks: dto.taluks,
     locationsCount: null,
     farmersCount: options.farmersCount,
     warehousesCount: dto.warehouseId === null ? 0 : 1,
-    farmAreaAcres: null,
-    verifiedFarmers: options.verifiedFarmers ?? null,
+    farmAreaAcres: dto.farmAreaAcres ?? null,
+    verifiedFarmers: options.summaryZone?.verifiedCount ?? options.verifiedFarmers ?? null,
+    pendingFarmers: options.summaryZone?.pendingCount ?? null,
     activeFarmers: options.activeFarmers ?? null,
     status: dto.isActive ? 'Active' : 'Inactive',
     createdAt: dto.createdAt,
     createdDate: created === '' ? null : created,
+    updatedAt: dto.updatedAt ?? null,
     manager: detail?.manager?.fullName ?? null,
     managerLoaded: detail !== undefined,
     description: dto.description,
@@ -231,8 +252,11 @@ export function toZoneView(dto: AdminZoneListItemDto, options: ToZoneViewOptions
 /** Every zone the API sent, newest registration order as the server gave it, with its summary count. */
 export function toZoneViews(dtos: readonly AdminZoneListItemDto[] | undefined, summary: FarmerSummaryDto | undefined): ZoneData[] {
   if (dtos === undefined) return [];
-  const counts = farmerCountsByZone(summary);
-  return dtos.map((dto) => toZoneView(dto, { farmersCount: counts.get(dto.id) ?? null }));
+  const byId = summaryZonesById(summary);
+  return dtos.map((dto) => {
+    const entry = byId.get(dto.id);
+    return toZoneView(dto, { farmersCount: entry?.count ?? null, summaryZone: entry });
+  });
 }
 
 export function findZone(zones: readonly ZoneData[], id: string | null | undefined): ZoneData | undefined {
@@ -262,18 +286,22 @@ export interface ZoneKpis {
   totalLocations: null;
   /** Every registered farmer, from the summary. */
   registeredFarmers: number | null;
-  /** The sum of the zone counts; null unless EVERY zone has one (the summary omits inactive zones). */
+  /** BR-313: the sum of the summary's per-zone counts (every zone, inactive ones too); null until the summary is in. */
   assignedFarmers: number | null;
-  /** registered - assigned; null whenever either is unknown. */
+  /** BR-313: the summary's `unassignedFarmers`; null until the summary is in, or from an API that does not send it. */
   unassignedFarmers: number | null;
   mainWarehouses: number | null;
   subWarehouses: number | null;
 }
 
 /**
- * `zones` is undefined until the list loads. An assigned total built from a
- * summary that skips inactive zones would drop those farmers into "unassigned",
- * so it is only stated when every listed zone carries a count.
+ * `zones` is undefined until the list loads. Since BR-313 the summary lists every
+ * in-scope zone, so the assigned total is the sum of ITS zone counts and the
+ * unassigned total is the server's own `unassignedFarmers`: assigned + unassigned
+ * = registered. Neither is derived from a paged farmer list, and neither is
+ * guessed as "registered - assigned" (that was the bug: an inactive zone's
+ * farmers landed in "unassigned"). They dash only while the summary is loading
+ * or failed, or when an older API does not send `unassignedFarmers`.
  */
 export function zoneKpis(
   zones: readonly ZoneData[] | undefined,
@@ -281,9 +309,9 @@ export function zoneKpis(
   warehouses: readonly WarehouseDto[] | undefined,
 ): ZoneKpis {
   const registered = summary?.totalFarmers ?? null;
-  const allCounted = zones !== undefined && summary !== undefined && zones.every((zone) => zone.farmersCount !== null);
-  const assigned = allCounted ? zones.reduce((sum, zone) => sum + (zone.farmersCount ?? 0), 0) : null;
-  const unassigned = assigned !== null && registered !== null && registered >= assigned ? registered - assigned : null;
+  const split = summary !== undefined && typeof summary.unassignedFarmers === 'number';
+  const assigned = split ? summary.zones.reduce((sum, zone) => sum + zone.count, 0) : null;
+  const unassigned = split ? (summary.unassignedFarmers ?? null) : null;
   const active = warehouses?.filter((w) => w.isActive);
   return {
     totalZones: zones === undefined ? null : zones.length,
@@ -301,13 +329,13 @@ export function zoneKpis(
 export interface DistributionRow {
   id: string;
   name: string;
-  /** null: no count for this zone (inactive, or the summary has not loaded). */
+  /** null: no count for this zone (the summary has not loaded, or does not list it). */
   count: number | null;
   /** The server's ratio of all farmers, 0-1, or null with the count. */
   ratio: number | null;
 }
 
-/** One row per zone, in the zones' order, with the summary's own count and ratio. */
+/** One row per zone, in the zones' order, with the summary's own count and ratio (BR-313: inactive zones included). */
 export function farmerDistribution(zones: readonly ZoneData[], summary: FarmerSummaryDto | undefined): DistributionRow[] {
   const byId = new Map<string, { count: number; ratio: number }>();
   for (const zone of summary?.zones ?? []) byId.set(zone.id, { count: zone.count, ratio: zone.ratio });
@@ -350,8 +378,7 @@ export interface AttentionItem {
 
 /**
  * What the data can actually flag: an inactive zone, and an active zone with no
- * warehouse. "Farmers still assigned to an inactive zone" is NOT here: the
- * summary skips inactive zones, so that count does not exist.
+ * warehouse. The card has no slot for a farmer count, so none is added.
  */
 export function attentionItems(zones: readonly ZoneData[]): AttentionItem[] {
   const out: AttentionItem[] = [];
@@ -377,11 +404,11 @@ export function toZoneFarmerView(row: FarmerRowView): ZoneFarmerData {
     id: row.id,
     name: row.name,
     code: row.farmerCode,
-    location: null,
+    location: row.village ?? null,
     zoneId: row.zoneId ?? '',
     phone: row.mobile,
-    farmingType: null,
-    acres: null,
+    farmingType: row.farmingType ?? null,
+    acres: row.areaAcres ?? null,
     status: row.accountStatus === 'ACTIVE' ? 'Active' : 'Inactive',
     verification: verification(row.kycStatus),
   };
@@ -395,7 +422,7 @@ export function unassignedFarmers(rows: readonly FarmerRowView[]): UnassignedFar
       id: row.id,
       name: row.name,
       code: row.farmerCode,
-      registeredLocation: null,
+      registeredLocation: row.village ?? null,
       verification: verification(row.kycStatus),
     }));
 }
@@ -412,7 +439,7 @@ export function bulkExistingFarmers(rows: readonly FarmerRowView[], zones: reado
       name: row.name,
       code: row.farmerCode,
       district: null,
-      registeredLocation: null,
+      registeredLocation: row.village ?? null,
       verification: verification(row.kycStatus),
       ...(zoneName === undefined ? {} : { assignedZoneName: zoneName }),
       ...(disabled ? { disabled: true } : {}),
@@ -477,25 +504,85 @@ export function mapSlotLabels(zones: readonly ZoneData[], slots: number): Array<
 // Reports
 // ---------------------------------------------------------------------------
 
+/** One farming-type row of the report. `count` null is the dash (summary not loaded). */
+export interface FarmingTypeRow {
+  /** Stable key: the type text, or `__not_set__` for a farmer with no type. */
+  key: string;
+  /** The type as the summary sent it (trimmed, upper-cased free text); null = not set. */
+  type: string | null;
+  count: number | null;
+}
+
 export interface ReportMetrics {
   /** Per-zone rows, then "no zone" last when it can be stated. */
   farmersByZone: Array<{ key: string; name: string | null; count: number | null }>;
   active: number | null;
   inactive: number | null;
-  /** No source: the summary has no verified / pending split. */
-  verified: null;
-  pending: null;
-  /** No source: no farming type on any farmer read. */
-  farmingTypes: Array<{ key: 'organic' | 'natural' | 'biodynamic'; count: null }>;
-  /** No source. */
-  totalFarmAreaAcres: null;
+  /** BR-313: the summary's verifiedCount, summed over the scoped zones; null while the summary lacks it. */
+  verified: number | null;
+  /** BR-313: the summary's pendingCount, summed likewise (REJECTED is in neither, so verified + pending can be < the zone total). */
+  pending: number | null;
+  /** BR-313: the summary's farming types summed over the scoped zones, largest first (top rows only). */
+  farmingTypes: FarmingTypeRow[];
+  /** BR-313: the scoped zones' farm areas added exactly, as a 2-decimal string; null when no zone records an area. */
+  totalFarmAreaAcres: string | null;
   mappedZones: number | null;
   activeZoneCount: number | null;
+}
+
+/** The three farming types the design always lists; they keep a row (0 when nobody has them) once the summary is in. */
+const KNOWN_FARMING_TYPES = ['ORGANIC', 'NATURAL', 'BIODYNAMIC'] as const;
+
+/** How many farming-type rows the report draws. */
+const FARMING_TYPE_ROWS = 6;
+
+const NOT_SET_KEY = '__not_set__';
+
+/**
+ * How to show a farming type. `known` is one of the design's three types (the
+ * catalogue has its label); otherwise `label` is the free text with only its
+ * first letter upper-case ("BIO-DYNAMIC" is known, "PERMACULTURE" is
+ * "Permaculture"); `label` null is "not set" (the caller picks the wording).
+ */
+export function farmingTypeLabel(type: string | null): { known: 'organic' | 'natural' | 'biodynamic' | null; label: string | null } {
+  if (type === null || type.trim() === '') return { known: null, label: null };
+  const text = type.trim();
+  const cased = `${text.charAt(0).toUpperCase()}${text.slice(1).toLowerCase()}`;
+  const flat = text.toUpperCase().replace(/[^A-Z]/g, '');
+  const known = flat === 'ORGANIC' ? 'organic' : flat === 'NATURAL' ? 'natural' : flat === 'BIODYNAMIC' ? 'biodynamic' : null;
+  return { known, label: cased };
+}
+
+function hundredths(acres: string): number | null {
+  const m = /^(\d+)\.(\d{2})$/.exec(acres);
+  return m === null ? null : Number(m[1]) * 100 + Number(m[2]);
+}
+
+/**
+ * Adds 2-decimal acre strings in whole hundredths (integer arithmetic, so no
+ * 0.1 + 0.2 drift) and returns a 2-decimal string. null entries are skipped; null
+ * when there is nothing to add.
+ */
+export function sumAcres(values: ReadonlyArray<string | null | undefined>): string | null {
+  let total = 0;
+  let any = false;
+  for (const value of values) {
+    if (value === null || value === undefined) continue;
+    const h = hundredths(value);
+    if (h === null) continue;
+    total += h;
+    any = true;
+  }
+  if (!any) return null;
+  return `${Math.floor(total / 100)}.${String(total % 100).padStart(2, '0')}`;
 }
 
 /**
  * `zoneId` null is "all zones". A single zone has no active / inactive split
  * (the summary's status counts are platform-wide), so those two dash for it.
+ * Verified, pending and farming type are the summary's per-zone figures summed
+ * over the scoped zones, and dash when the summary has not loaded or an older
+ * API lacks them.
  */
 export function reportMetrics(zones: readonly ZoneData[] | undefined, summary: FarmerSummaryDto | undefined, zoneId: string | null): ReportMetrics {
   const kpis = zoneKpis(zones, summary, undefined);
@@ -503,25 +590,61 @@ export function reportMetrics(zones: readonly ZoneData[] | undefined, summary: F
   const rows: ReportMetrics['farmersByZone'] = scoped.map((zone) => ({ key: zone.id, name: zone.name, count: zone.farmersCount }));
   if (zoneId === null) rows.push({ key: 'no-zone', name: null, count: kpis.unassignedFarmers });
   const activeZones = zones?.filter((zone) => zone.status === 'Active');
+
+  const byId = summaryZonesById(summary);
+  const entries = scoped.map((zone) => byId.get(zone.id));
+  /** One value per scoped zone, or null when the summary is not in or any zone lacks it. */
+  const perZone = <T>(pick: (e: FarmerSummaryZoneDto) => T | undefined): T[] | null => {
+    if (summary === undefined) return null;
+    const out: T[] = [];
+    for (const entry of entries) {
+      const v = entry === undefined ? undefined : pick(entry);
+      if (v === undefined) return null;
+      out.push(v);
+    }
+    return out;
+  };
+  const verifiedList = perZone((e) => e.verifiedCount);
+  const pendingList = perZone((e) => e.pendingCount);
+  const typeLists = perZone((e) => e.farmingTypes);
+
+  let farmingTypes: FarmingTypeRow[];
+  if (typeLists === null) {
+    farmingTypes = KNOWN_FARMING_TYPES.map((type) => ({ key: type, type, count: null }));
+  } else {
+    const totals = new Map<string, number>();
+    for (const list of typeLists) {
+      for (const item of list as FarmerSummaryFarmingTypeDto[]) {
+        const key = item.type === null ? NOT_SET_KEY : item.type;
+        totals.set(key, (totals.get(key) ?? 0) + item.count);
+      }
+    }
+    if (totals.size === 0) {
+      farmingTypes = KNOWN_FARMING_TYPES.map((type) => ({ key: type, type, count: 0 }));
+    } else {
+      farmingTypes = [...totals.entries()]
+        .map(([key, count]): FarmingTypeRow => ({ key, type: key === NOT_SET_KEY ? null : key, count }))
+        // Largest first; ties by name, "not set" last.
+        .sort((a, b) => (b.count ?? 0) - (a.count ?? 0) || (a.type === null ? 1 : b.type === null ? -1 : a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+        .slice(0, FARMING_TYPE_ROWS);
+    }
+  }
+
   return {
     farmersByZone: rows,
     active: zoneId === null && summary !== undefined ? summary.activeFarmers : null,
     inactive: zoneId === null && summary !== undefined ? summary.totalFarmers - summary.activeFarmers : null,
-    verified: null,
-    pending: null,
-    farmingTypes: [
-      { key: 'organic', count: null },
-      { key: 'natural', count: null },
-      { key: 'biodynamic', count: null },
-    ],
-    totalFarmAreaAcres: null,
+    verified: verifiedList === null ? null : verifiedList.reduce((a, b) => a + b, 0),
+    pending: pendingList === null ? null : pendingList.reduce((a, b) => a + b, 0),
+    farmingTypes,
+    totalFarmAreaAcres: scoped.length === 0 ? null : sumAcres(scoped.map((zone) => zone.farmAreaAcres)),
     mappedZones: activeZones === undefined ? null : activeZones.filter((zone) => zone.warehouseId !== null).length,
     activeZoneCount: activeZones === undefined ? null : activeZones.length,
   };
 }
 
-/** A number, or the caller's dash. */
-export function countText(value: number | null, dash: string): string {
+/** A number or an API-sent string (acres), or the caller's dash. */
+export function countText(value: number | string | null, dash: string): string {
   return value === null ? dash : String(value);
 }
 

@@ -9,7 +9,7 @@ import * as path from 'node:path';
 vi.mock('react-native', () => ({
   ActivityIndicator: 'ActivityIndicator',
   Alert: { alert: vi.fn() },
-  // BackHandler .. UIManager: only for the ProfileScreen render (owner 2026-12-14 test).
+  // BackHandler .. Share: only for the ProfileScreen render (owner 2026-12-14 test).
   BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
   LayoutAnimation: { configureNext: vi.fn(), Presets: { easeInEaseOut: {} } },
   Modal: 'Modal',
@@ -19,7 +19,6 @@ vi.mock('react-native', () => ({
     select: (obj: Record<string, unknown>) => obj['android'] ?? obj['default'],
   },
   Pressable: 'Pressable',
-  SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   Share: { share: vi.fn() },
   StyleSheet: {
@@ -31,7 +30,6 @@ vi.mock('react-native', () => ({
   Text: 'Text',
   TextInput: 'TextInput',
   TouchableOpacity: 'TouchableOpacity',
-  UIManager: { setLayoutAnimationEnabledExperimental: vi.fn() },
   View: 'View',
 }));
 

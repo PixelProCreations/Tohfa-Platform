@@ -27,6 +27,8 @@ export interface CropInputRecord {
   purpose: string | null;
   targetPest: string | null;
   appliedBy: string | null;
+  /** BR-311: farmer-set 'YYYY-MM-DD' (from `next_application_date::text`), null = none. Never computed. */
+  nextApplicationDate: string | null;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -50,6 +52,12 @@ export interface FarmCropInputRecord extends CropInputRecord {
 export interface FarmCropInputCursor {
   appliedOn: string;
   createdAt: string;
+  id: string;
+}
+
+/** Keyset position in the BR-311 pending list, ordered (next_application_date, id) ASCENDING. */
+export interface PendingNextApplicationCursor {
+  nextApplicationDate: string;
   id: string;
 }
 
@@ -77,6 +85,7 @@ interface CropInputRow {
   purpose: string | null;
   target_pest: string | null;
   applied_by: string | null;
+  next_application_date: string | null;
   created_at: Date;
   updated_at: Date | null;
 }
@@ -100,6 +109,7 @@ function mapRow(row: CropInputRow): CropInputRecord {
     purpose: row.purpose,
     targetPest: row.target_pest,
     appliedBy: row.applied_by,
+    nextApplicationDate: row.next_application_date === null ? null : String(row.next_application_date).slice(0, 10),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at ? row.updated_at.toISOString() : null,
   };
@@ -108,6 +118,45 @@ function mapRow(row: CropInputRow): CropInputRecord {
 /** Normalises a validated cost string to 2dp Money for the numeric(10,2) parameter; absent or null is SQL NULL. */
 function costParam(cost: string | null | undefined): Money | null {
   return cost === undefined || cost === null ? null : parseMoney(cost);
+}
+
+/**
+ * BR-307: the crop's reference values as the farmer may see them. Exactly these six keys: the
+ * admin columns of crop_reference_values (updated_by, timestamps) are never selected.
+ */
+export interface CropReferenceBlock {
+  soilPhMin: number | null;
+  soilPhMax: number | null;
+  nKgPerHa: number | null;
+  pKgPerHa: number | null;
+  kKgPerHa: number | null;
+  note: string | null;
+}
+
+export interface PlantingReferenceRecord {
+  /** farm_crops.crop_id: the crop master row whose values these are. */
+  cropId: string;
+  /** null when the planting's crop has no crop_reference_values row. */
+  reference: CropReferenceBlock | null;
+  /** plots.area_acres of the planting's plot, null when not recorded. */
+  plotAreaAcres: number | null;
+}
+
+interface PlantingReferenceRow {
+  crop_id: string;
+  area_acres: string | null;
+  has_reference: boolean;
+  soil_ph_min: string | null;
+  soil_ph_max: string | null;
+  n_kg_per_ha: string | null;
+  p_kg_per_ha: string | null;
+  k_kg_per_ha: string | null;
+  note: string | null;
+}
+
+/** pg returns numeric as a string (db/pool.ts); these reference numbers go out as JSON numbers. */
+function numericOrNull(value: string | null): number | null {
+  return value === null ? null : Number(value);
 }
 
 export interface CropInputsRepo {
@@ -157,9 +206,61 @@ export interface CropInputsRepo {
     limit: number,
     cursor?: FarmCropInputCursor,
   ): Promise<{ items: FarmCropInputRecord[]; next: FarmCropInputCursor | null }>;
+  /**
+   * BR-311: the farmer's own live rows with a next application date that are not superseded
+   * (another live row of the same planting, same lower(trim(input_name)), strictly later applied_on),
+   * soonest date first then id. Overdue rows are included.
+   */
+  listFarmerPendingNextApplications(
+    db: Executor,
+    farmerId: string,
+    filters: FarmCropInputFilters,
+    limit: number,
+    cursor?: PendingNextApplicationCursor,
+  ): Promise<{ items: FarmCropInputRecord[]; next: PendingNextApplicationCursor | null }>;
+  /**
+   * BR-307: the planting's plot area and its crop's reference values, or null when the planting
+   * is not this farmer's (the same owner join as checkFarmCropBelongsToFarmer, repeated so this
+   * query can never answer for someone else's planting on its own).
+   */
+  getPlantingReference(db: Executor, farmerId: string, farmCropId: string): Promise<PlantingReferenceRecord | null>;
 }
 
 export const cropInputsRepo: CropInputsRepo = {
+  async getPlantingReference(db, farmerId, farmCropId) {
+    const result = await db.query<PlantingReferenceRow>(
+      `SELECT fc.crop_id, p.area_acres,
+              (r.crop_id IS NOT NULL) AS has_reference,
+              r.soil_ph_min, r.soil_ph_max, r.n_kg_per_ha, r.p_kg_per_ha, r.k_kg_per_ha, r.note
+         FROM farm_crops fc
+         JOIN plots p ON fc.plot_id = p.id
+         JOIN farms f ON p.farm_id = f.id
+         LEFT JOIN crop_reference_values r ON r.crop_id = fc.crop_id
+        WHERE fc.id = $1
+          AND f.farmer_id = $2
+          AND fc.deleted_at IS NULL
+          AND p.deleted_at IS NULL
+          AND f.deleted_at IS NULL`,
+      [farmCropId, farmerId],
+    );
+    const row = result.rows[0];
+    if (row === undefined) return null;
+    return {
+      cropId: row.crop_id,
+      plotAreaAcres: numericOrNull(row.area_acres),
+      reference: row.has_reference
+        ? {
+            soilPhMin: numericOrNull(row.soil_ph_min),
+            soilPhMax: numericOrNull(row.soil_ph_max),
+            nKgPerHa: numericOrNull(row.n_kg_per_ha),
+            pKgPerHa: numericOrNull(row.p_kg_per_ha),
+            kKgPerHa: numericOrNull(row.k_kg_per_ha),
+            note: row.note,
+          }
+        : null,
+    };
+  },
+
   async lockFarmer(db, farmerId) {
     await db.query(`SELECT id FROM farmers WHERE id = $1 FOR UPDATE`, [farmerId]);
   },
@@ -186,7 +287,7 @@ export const cropInputsRepo: CropInputsRepo = {
     const result = await db.query<CropInputRow>(
       `SELECT id, farmer_id, farm_crop_id, input_type, input_name,
               applied_on::text, quantity, unit, nitrogen_pct, phosphorus_pct,
-              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by,
+              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by, next_application_date::text,
               created_at, updated_at
          FROM crop_inputs
         WHERE id = $1 AND farmer_id = $2 AND farm_crop_id = $3 AND deleted_at IS NULL`,
@@ -208,7 +309,7 @@ export const cropInputsRepo: CropInputsRepo = {
     const result = await db.query<CropInputRow>(
       `SELECT id, farmer_id, farm_crop_id, input_type, input_name,
               applied_on::text, quantity, unit, nitrogen_pct, phosphorus_pct,
-              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by,
+              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by, next_application_date::text,
               created_at, updated_at
          FROM crop_inputs
         WHERE farmer_id = $1 AND farm_crop_id = $2 AND deleted_at IS NULL
@@ -238,11 +339,11 @@ export const cropInputsRepo: CropInputsRepo = {
       `INSERT INTO crop_inputs (
          farmer_id, farm_crop_id, input_type, input_name, applied_on,
          quantity, unit, nitrogen_pct, phosphorus_pct, potassium_pct,
-         application_method, cost_inr, notes, purpose, target_pest, applied_by
-       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+         application_method, cost_inr, notes, purpose, target_pest, applied_by, next_application_date
+       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
        RETURNING id, farmer_id, farm_crop_id, input_type, input_name,
                  applied_on::text, quantity, unit, nitrogen_pct, phosphorus_pct,
-                 potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by,
+                 potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by, next_application_date::text,
                  created_at, updated_at`,
       [
         farmerId,
@@ -261,6 +362,7 @@ export const cropInputsRepo: CropInputsRepo = {
         data.purpose ?? null,
         data.targetPest ?? null,
         data.appliedBy ?? null,
+        data.nextApplicationDate ?? null,
       ],
     );
     const row = result.rows[0];
@@ -291,6 +393,7 @@ export const cropInputsRepo: CropInputsRepo = {
     if ('purpose' in patch) addSet('purpose', patch.purpose ?? null);
     if ('targetPest' in patch) addSet('target_pest', patch.targetPest ?? null);
     if ('appliedBy' in patch) addSet('applied_by', patch.appliedBy ?? null);
+    if ('nextApplicationDate' in patch) addSet('next_application_date', patch.nextApplicationDate ?? null);
 
     const result = await db.query<CropInputRow>(
       `UPDATE crop_inputs
@@ -298,7 +401,7 @@ export const cropInputsRepo: CropInputsRepo = {
         WHERE id = $1 AND farmer_id = $2 AND farm_crop_id = $3 AND deleted_at IS NULL
     RETURNING id, farmer_id, farm_crop_id, input_type, input_name,
               applied_on::text, quantity, unit, nitrogen_pct, phosphorus_pct,
-              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by,
+              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by, next_application_date::text,
               created_at, updated_at`,
       params,
     );
@@ -320,7 +423,7 @@ export const cropInputsRepo: CropInputsRepo = {
     const result = await db.query<CropInputRow>(
       `SELECT id, farmer_id, farm_crop_id, input_type, input_name,
               applied_on::text, quantity, unit, nitrogen_pct, phosphorus_pct,
-              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by,
+              potassium_pct, application_method, cost_inr::text, notes, purpose, target_pest, applied_by, next_application_date::text,
               created_at, updated_at
          FROM crop_inputs
         WHERE farmer_id = $1 AND farm_crop_id = $2 AND deleted_at IS NULL
@@ -359,7 +462,7 @@ export const cropInputsRepo: CropInputsRepo = {
     const result = await db.query<CropInputRow & { created_at_cursor: string; crop_name: string; plot_name: string }>(
       `SELECT ci.id, ci.farmer_id, ci.farm_crop_id, ci.input_type, ci.input_name,
               ci.applied_on::text AS applied_on, ci.quantity, ci.unit, ci.nitrogen_pct, ci.phosphorus_pct,
-              ci.potassium_pct, ci.application_method, ci.cost_inr::text AS cost_inr, ci.notes, ci.purpose, ci.target_pest, ci.applied_by,
+              ci.potassium_pct, ci.application_method, ci.cost_inr::text AS cost_inr, ci.notes, ci.purpose, ci.target_pest, ci.applied_by, ci.next_application_date::text AS next_application_date,
               ci.created_at, ci.updated_at,
               to_char(ci.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS created_at_cursor,
               cm.name AS crop_name, p.name AS plot_name
@@ -396,6 +499,78 @@ export const cropInputsRepo: CropInputsRepo = {
             createdAt: lastRow.created_at_cursor,
             id: lastRow.id,
           }
+        : null;
+
+    return { items, next };
+  },
+
+  async listFarmerPendingNextApplications(db, farmerId, filters, limit, cursor) {
+    // Same double ownership check as listFarmerCropInputs (crop_inputs.farmer_id AND the farms chain).
+    // Superseded = the same input (lower(trim(name))) applied again LATER on the same planting by a
+    // live row; strictly later, so two rows logged the same day do not hide each other, and a
+    // deleted later row does not count. Overdue rows are deliberately not filtered out (BR-311).
+    const params: unknown[] = [farmerId];
+    const conditions: string[] = [];
+    const add = (sql: (n: number) => string, value: unknown) => {
+      params.push(value);
+      conditions.push(sql(params.length));
+    };
+
+    if (filters.inputType !== undefined) add((n) => `ci.input_type = $${n}`, filters.inputType);
+    if (filters.from !== undefined) add((n) => `ci.applied_on >= $${n}::date`, filters.from);
+    if (filters.to !== undefined) add((n) => `ci.applied_on <= $${n}::date`, filters.to);
+    if (cursor) {
+      params.push(cursor.nextApplicationDate, cursor.id);
+      const n = params.length;
+      conditions.push(`(ci.next_application_date, ci.id) > ($${n - 1}::date, $${n}::uuid)`);
+    }
+    params.push(limit + 1);
+    const limitParam = params.length;
+
+    const result = await db.query<CropInputRow & { crop_name: string; plot_name: string }>(
+      `SELECT ci.id, ci.farmer_id, ci.farm_crop_id, ci.input_type, ci.input_name,
+              ci.applied_on::text AS applied_on, ci.quantity, ci.unit, ci.nitrogen_pct, ci.phosphorus_pct,
+              ci.potassium_pct, ci.application_method, ci.cost_inr::text AS cost_inr, ci.notes, ci.purpose, ci.target_pest, ci.applied_by, ci.next_application_date::text AS next_application_date,
+              ci.created_at, ci.updated_at,
+              cm.name AS crop_name, p.name AS plot_name
+         FROM crop_inputs ci
+         JOIN farm_crops fc ON fc.id = ci.farm_crop_id
+         JOIN plots p ON p.id = fc.plot_id
+         JOIN farms f ON f.id = p.farm_id
+         JOIN crop_master cm ON cm.id = fc.crop_id
+        WHERE ci.farmer_id = $1
+          AND f.farmer_id = $1
+          AND ci.deleted_at IS NULL
+          AND ci.next_application_date IS NOT NULL
+          AND fc.deleted_at IS NULL
+          AND p.deleted_at IS NULL
+          AND f.deleted_at IS NULL
+          AND NOT EXISTS (
+                SELECT 1
+                  FROM crop_inputs later
+                 WHERE later.farm_crop_id = ci.farm_crop_id
+                   AND later.deleted_at IS NULL
+                   AND lower(btrim(later.input_name)) = lower(btrim(ci.input_name))
+                   AND later.applied_on > ci.applied_on
+          )
+          ${conditions.map((c) => `AND ${c}`).join('\n          ')}
+     ORDER BY ci.next_application_date ASC, ci.id ASC
+        LIMIT $${limitParam}`,
+      params,
+    );
+
+    const hasMore = result.rows.length > limit;
+    const rows = hasMore ? result.rows.slice(0, limit) : result.rows;
+    const items: FarmCropInputRecord[] = rows.map((row) => ({
+      ...mapRow(row),
+      cropName: row.crop_name,
+      plotName: row.plot_name,
+    }));
+
+    const last = items[items.length - 1];
+    const next: PendingNextApplicationCursor | null =
+      hasMore && last && last.nextApplicationDate !== null
+        ? { nextApplicationDate: last.nextApplicationDate, id: last.id }
         : null;
 
     return { items, next };

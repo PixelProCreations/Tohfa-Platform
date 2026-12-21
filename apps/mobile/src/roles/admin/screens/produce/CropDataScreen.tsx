@@ -4,7 +4,8 @@
  *
  * Data:
  *  - Plants / Livestock / Assets: GET /admin/catalog-options (admin.catalog_options.manage), one
- *    CatalogOptionListSection per tab: Plants = PLANT_TYPE; Livestock = LIVESTOCK_SPECIES with a drill-in to a
+ *    CatalogOptionListSection per tab: Plants = PLANT_TYPE, or (BR-306) APPLICATION_METHOD / INPUT_PURPOSE behind
+ *    its own CatalogKindSwitch; Livestock = LIVESTOCK_SPECIES with a drill-in to a
  *    species' LIVESTOCK_BREED list; Assets = TOOL / EQUIPMENT / MACHINERY / FUEL_TYPE behind CatalogKindSwitch.
  *    The bottom "+ Add ..." CTA opens CatalogOptionForm for the list on screen. Below it the bar keeps the older
  *    shortcut into the design-only Farm Records form (+ Plant a Crop / + Register Animal / + Register Asset), with
@@ -25,19 +26,22 @@
  *  - Platform events: GET /admin/platform-events (platform.event.manage);
  *    Remove is DELETE.
  */
-import React, { useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
+  KeyboardAvoidingView,
   Modal,
-  SafeAreaView,
+  Platform,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
+import { tokens } from '@tohfa/design-tokens';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import type { Can } from '../../permissions/can';
 import { getLocale, t, type TranslationKey } from '../../i18n';
@@ -53,12 +57,21 @@ import {
   usePlatformEventList,
   useUpdateCropMaster,
 } from '../../api/produceHooks';
-import { OverviewCardsGrid, OverviewDashboardCard } from '../../components/OverviewDashboardCard';
+import { FarmDataStatStrip } from './FarmDataStatStrip';
 import type { AddRecordTab } from '../farmers/AdminAddFarmRecordScreen';
 import { CatalogKpiCards } from './CatalogKpiCards';
 import { CatalogKindSwitch, CatalogOptionListSection } from './CatalogOptionListSection';
 import { CropCategoryFilterSheet } from './CropCategoryFilterSheet';
-import { CATALOG_ADD_LABEL, catalogScopeFor, type AssetCatalogKind, type CatalogParent, type CatalogTab } from './catalogOptionLogic';
+import {
+  CATALOG_ADD_LABEL,
+  PLANT_KIND_LABEL,
+  PLANT_TAB_KINDS,
+  catalogScopeFor,
+  type AssetCatalogKind,
+  type CatalogParent,
+  type CatalogTab,
+  type PlantCatalogKind,
+} from './catalogOptionLogic';
 import { DiaryCategoryCard } from './DiaryCategoryCard';
 import { DiaryRetireConfirm } from './DiaryRetireConfirm';
 import { BackArrowIcon, CloseIcon, FilterSlidersIcon, SearchIcon } from './produceIcons';
@@ -156,7 +169,7 @@ function eventWhen(e: PlatformEventDto, time: string | null): string {
 }
 
 // Bottom clearance used before the fixed CTA bar has been measured, and on a tab that shows no CTA.
-const DEFAULT_BOTTOM_CLEARANCE = 80;
+const DEFAULT_BOTTOM_CLEARANCE = adminSpacing.pageMargin;
 
 export function CropDataScreen({
   can,
@@ -192,17 +205,18 @@ export function CropDataScreen({
   const catalogTab: CatalogTab | null =
     selectedSegment === 'plants' || selectedSegment === 'livestock' || selectedSegment === 'assets' ? selectedSegment : null;
   const [assetKind, setAssetKind] = useState<AssetCatalogKind>('TOOL');
+  const [plantKind, setPlantKind] = useState<PlantCatalogKind>('PLANT_TYPE');
   const [species, setSpecies] = useState<CatalogParent | null>(null);
   const [catalogAddOpen, setCatalogAddOpen] = useState(false);
-  const catalogScope = catalogTab === null ? undefined : catalogScopeFor(catalogTab, assetKind, species);
+  const catalogScope = catalogTab === null ? undefined : catalogScopeFor(catalogTab, assetKind, species, plantKind);
 
   // The fixed bottom bar's measured height. The list's last card must clear the bar, whose height depends on font
   // scale and padding, so a fixed number is not enough: the spacer follows the real height instead.
   const [bottomBarHeight, setBottomBarHeight] = useState(DEFAULT_BOTTOM_CLEARANCE);
   // Mirrors the CTA conditions in the bar below. A tab with no CTA leaves the bar empty (just padding), which must
   // not shrink the spacer, so it falls back to the default.
-  // Plants / Livestock / Assets may stack two CTAs (master-list add, then the Farm Records shortcut); the measured
-  // height covers both.
+  // Plants / Livestock / Assets place two CTAs side by side in one row (master-list add and the Farm Records
+  // shortcut); the measured height covers the bar.
   const hasBottomCta =
     (selectedSegment === 'crop_types' && canManageCropTaxonomy) ||
     (catalogTab !== null && canManageCatalogOptions) ||
@@ -218,11 +232,27 @@ export function CropDataScreen({
   const updateCrop = useUpdateCropMaster();
   const createCrop = useCreateCropMaster();
   const deleteEvent = useDeletePlatformEvent();
-  const today = useMemo(() => todayInIndia(), []);
+  const today = todayInIndia();
+  const tabScrollRef = useRef<ScrollViewInstance>(null);
+  const tabLayoutsRef = useRef<Partial<Record<CropDataSegment, { x: number; width: number }>>>({});
+
+  const scrollTabIntoView = useCallback((segment: CropDataSegment) => {
+    const layout = tabLayoutsRef.current[segment];
+    if (!layout) return;
+    tabScrollRef.current?.scrollTo({
+      x: Math.max(0, layout.x - adminSpacing.md),
+      animated: true,
+    });
+  }, []);
+
+  useEffect(() => {
+    scrollTabIntoView(selectedSegment);
+  }, [selectedSegment, scrollTabIntoView]);
 
   const setSelectedSegment = (segment: CropDataSegment) => {
     setSelectedSegmentState(segment);
     setCatalogAddOpen(false);
+    setSearchQuery('');
     onSegmentChange?.(segment);
   };
 
@@ -260,8 +290,8 @@ export function CropDataScreen({
       : (categoryChoices.find((c) => c.id === selectedCategoryFilter)?.label ?? PRODUCE_DASH);
 
   const cropCounts = crops.data ? cropKpis(crops.data.items) : undefined;
-  // Counted on the device clock from each crop's createdAt; a dash until the list loads.
-  const recentCropCount = crops.data ? recentlyAddedCount(crops.data.items, Date.now()) : undefined;
+  // Counted on the India-day window from each crop's createdAt; a dash until the list loads.
+  const recentCropCount = crops.data ? recentlyAddedCount(crops.data.items, today) : undefined;
   // Without the permission the query is disabled; ignore any cached rows too.
   const diaryCategories = canManageDiaryTaxonomy ? diary.data?.categories : undefined;
   const diaryLoaded = canManageDiaryTaxonomy && diary.data !== undefined;
@@ -337,6 +367,13 @@ export function CropDataScreen({
   const filteredDiary = diaryRows(diaryCategories, locale, searchQuery);
   const filteredEvents = (events.data?.items ?? []).filter((e) => matchesSearch(searchQuery, e.title, e.id));
 
+  const eventsDisplayCount =
+    events.data === undefined
+      ? PRODUCE_DASH
+      : searchQuery.trim() === '' && events.data.items.length < events.data.total
+        ? events.data.total
+        : filteredEvents.length;
+
   // Plants, Livestock and Assets count their own list (CatalogOptionListSection), under its heading.
   const countLabel =
     catalogTab !== null
@@ -345,7 +382,7 @@ export function CropDataScreen({
         ? t('produce.cropData.count.types', { count: crops.data ? filteredCrops.length : PRODUCE_DASH })
         : selectedSegment === 'diary_activity'
           ? t('produce.cropData.count.categories', { count: diaryLoaded ? filteredDiary.length : PRODUCE_DASH })
-          : t('produce.cropData.count.events', { count: events.data ? filteredEvents.length : PRODUCE_DASH });
+          : t('produce.cropData.count.events', { count: eventsDisplayCount });
 
   const fieldRow = (label: TranslationKey, value: string, bold = false) => (
     <View style={styles.activityCardFieldRow}>
@@ -371,119 +408,153 @@ export function CropDataScreen({
         <Text style={styles.headerTitle}>{t('produce.cropData.title')}</Text>
       </View>
 
-      <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
-        {/* Owner design 12/8: Crops shows a "Crop Types" heading above its cards. The other tabs keep their layout. */}
-        {selectedSegment === 'crop_types' && (
-          <Text style={styles.sectionHeading} testID="cropData.heading">
-            {t('produce.cropData.heading.cropTypes')}
-          </Text>
-        )}
-
-        {selectedSegment === 'crop_types' && (
-          <OverviewCardsGrid style={styles.kpiGrid}>
-            <OverviewDashboardCard title={t('produce.kpi.crop.total')} value={countText(cropCounts?.total)} titlePosition="top" />
-            <OverviewDashboardCard
-              title={t('produce.kpi.crop.active')}
-              value={countText(cropCounts?.active)}
-              titlePosition="top"
-              tone="success"
-            />
-            <OverviewDashboardCard title={t('produce.kpi.crop.inactive')} value={countText(cropCounts?.inactive)} titlePosition="top" />
-            <OverviewDashboardCard title={t('produce.kpi.crop.recent')} value={countText(recentCropCount)} titlePosition="top" />
-          </OverviewCardsGrid>
-        )}
-
-        {selectedSegment === 'diary_activity' && (
-          <OverviewCardsGrid style={styles.kpiGrid}>
-            <OverviewDashboardCard title={t('produce.kpi.diary.total')} value={countText(diaryCounts?.total)} titlePosition="top" />
-            <OverviewDashboardCard
-              title={t('produce.kpi.diary.active')}
-              value={countText(diaryCounts?.active)}
-              titlePosition="top"
-              tone="success"
-            />
-            <OverviewDashboardCard
-              title={t('produce.kpi.diary.subActivities')}
-              value={countText(diaryCounts?.subActivities)}
-              titlePosition="top"
-            />
-            <OverviewDashboardCard title={t('produce.kpi.diary.retired')} value={countText(diaryCounts?.retired)} titlePosition="top" />
-          </OverviewCardsGrid>
-        )}
-
-        {selectedSegment === 'platform_events' && (
-          <OverviewCardsGrid style={styles.kpiGrid}>
-            <OverviewDashboardCard title={t('produce.kpi.event.total')} value={countText(eventCounts?.total)} titlePosition="top" />
-            <OverviewDashboardCard
-              title={t('produce.kpi.event.upcoming')}
-              value={countText(eventCounts?.upcoming)}
-              titlePosition="top"
-              tone="success"
-            />
-            <OverviewDashboardCard title={t('produce.kpi.event.published')} value={countText(eventCounts?.published)} titlePosition="top" />
-            <OverviewDashboardCard title={t('produce.kpi.event.draft')} value={countText(eventCounts?.draft)} titlePosition="top" />
-          </OverviewCardsGrid>
-        )}
-
-        {/* Plants / Livestock / Assets: the same row, counted from the master list on screen. Same gate as the list. */}
-        {catalogScope !== undefined && canManageCatalogOptions && <CatalogKpiCards scope={catalogScope} style={styles.kpiGrid} />}
-
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.subTabBar}>
-          {TAB_ORDER.map(({ segment, label }) => {
-            const isActive = selectedSegment === segment;
-            return (
-              <TouchableOpacity
-                key={segment}
-                style={[styles.subTabItem, isActive && styles.subTabItemActive]}
-                onPress={() => setSelectedSegment(segment)}
-                activeOpacity={0.75}
-                accessibilityRole="button"
-                accessibilityState={{ selected: isActive }}
-                testID={`cropData.tab.${segment}`}
-              >
-                <Text style={[styles.subTabItemText, isActive && styles.subTabItemTextActive]}>{t(label)}</Text>
-              </TouchableOpacity>
-            );
-          })}
-        </ScrollView>
-
-        {catalogTab === 'assets' && canManageCatalogOptions && (
-          <CatalogKindSwitch
-            selected={assetKind}
-            onSelect={(kind) => {
-              setAssetKind(kind);
-              setCatalogAddOpen(false);
-            }}
-          />
-        )}
-
-        <View style={styles.searchBar}>
-          <SearchIcon size={18} color={adminColors.muted} />
-          <TextInput
-            style={styles.searchInput}
-            placeholder={t('produce.cropData.searchPlaceholder')}
-            placeholderTextColor={adminColors.placeholder}
-            value={searchQuery}
-            onChangeText={setSearchQuery}
-          />
+      <ScrollView
+        style={styles.scroll}
+        contentContainerStyle={styles.scrollContent}
+        showsVerticalScrollIndicator={false}
+        stickyHeaderIndices={[1]}
+        keyboardShouldPersistTaps="handled"
+      >
+        <View style={styles.topSection}>
           {selectedSegment === 'crop_types' && (
-            <TouchableOpacity
-              style={[styles.filterBtn, activeCategoryLabel !== undefined && styles.filterBtnActive]}
-              onPress={() => setShowFilterSheet(true)}
-              activeOpacity={0.7}
-              hitSlop={{ top: adminSpacing.sm, bottom: adminSpacing.sm, left: adminSpacing.sm, right: adminSpacing.sm }}
-              accessibilityRole="button"
-              accessibilityLabel={t('produce.cropData.filter.button')}
-              accessibilityState={{ selected: activeCategoryLabel !== undefined }}
-              testID="cropData.filterButton"
-            >
-              <FilterSlidersIcon
-                size={18}
-                color={activeCategoryLabel !== undefined ? adminColors.onBrand : adminColors.brand}
+            <>
+              <View style={styles.headingRow} testID="cropData.headingRow">
+                <Text style={styles.sectionHeading} testID="cropData.heading">
+                  {t('produce.cropData.heading.cropTypes')}
+                </Text>
+                {countLabel !== undefined && (
+                  <Text style={styles.countLabel} testID="cropData.count">
+                    {countLabel}
+                  </Text>
+                )}
+              </View>
+              <FarmDataStatStrip
+                style={styles.kpiGrid}
+                stats={[
+                  { label: t('produce.kpi.crop.total'), value: countText(cropCounts?.total) },
+                  { label: t('produce.kpi.crop.active'), value: countText(cropCounts?.active), tone: 'success' },
+                  { label: t('produce.kpi.crop.inactive'), value: countText(cropCounts?.inactive) },
+                  { label: t('produce.kpi.crop.recent'), value: countText(recentCropCount) },
+                ]}
               />
-            </TouchableOpacity>
+            </>
           )}
+
+          {selectedSegment === 'diary_activity' && (
+            <FarmDataStatStrip
+              style={styles.kpiGrid}
+              stats={[
+                { label: t('produce.kpi.diary.total'), value: countText(diaryCounts?.total) },
+                { label: t('produce.kpi.diary.active'), value: countText(diaryCounts?.active), tone: 'success' },
+                { label: t('produce.kpi.diary.subActivities'), value: countText(diaryCounts?.subActivities) },
+                { label: t('produce.kpi.diary.retired'), value: countText(diaryCounts?.retired) },
+              ]}
+            />
+          )}
+
+          {selectedSegment === 'platform_events' && (
+            <FarmDataStatStrip
+              style={styles.kpiGrid}
+              stats={[
+                { label: t('produce.kpi.event.total'), value: countText(eventCounts?.total) },
+                { label: t('produce.kpi.event.upcoming'), value: countText(eventCounts?.upcoming), tone: 'success' },
+                { label: t('produce.kpi.event.published'), value: countText(eventCounts?.published) },
+                { label: t('produce.kpi.event.draft'), value: countText(eventCounts?.draft) },
+              ]}
+            />
+          )}
+
+          {/* Plants / Livestock / Assets: the same strip, counted from the master list on screen. Same gate as the list. */}
+          {catalogScope !== undefined && canManageCatalogOptions && <CatalogKpiCards scope={catalogScope} style={styles.kpiGrid} />}
         </View>
+
+        <View testID="cropData.stickyHeader" style={styles.stickyHeader}>
+          <ScrollView
+            ref={tabScrollRef}
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.subTabBar}
+          >
+            {TAB_ORDER.map(({ segment, label }) => {
+              const isActive = selectedSegment === segment;
+              return (
+                <TouchableOpacity
+                  key={segment}
+                  style={[styles.subTabItem, isActive && styles.subTabItemActive]}
+                  onPress={() => setSelectedSegment(segment)}
+                  onLayout={(e) => {
+                    tabLayoutsRef.current[segment] = {
+                      x: e.nativeEvent.layout.x,
+                      width: e.nativeEvent.layout.width,
+                    };
+                    if (segment === selectedSegment) scrollTabIntoView(segment);
+                  }}
+                  activeOpacity={0.75}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: isActive }}
+                  testID={`cropData.tab.${segment}`}
+                >
+                  <Text style={[styles.subTabItemText, isActive && styles.subTabItemTextActive]}>{t(label)}</Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+
+          {catalogTab === 'plants' && canManageCatalogOptions && (
+            <CatalogKindSwitch
+              testID="catalog.plantKindSwitch"
+              kinds={PLANT_TAB_KINDS}
+              labels={PLANT_KIND_LABEL}
+              selected={plantKind}
+              onSelect={(kind) => {
+                setPlantKind(kind);
+                setCatalogAddOpen(false);
+                setSearchQuery('');
+              }}
+            />
+          )}
+
+          {catalogTab === 'assets' && canManageCatalogOptions && (
+            <CatalogKindSwitch
+              selected={assetKind}
+              onSelect={(kind) => {
+                setAssetKind(kind);
+                setCatalogAddOpen(false);
+                setSearchQuery('');
+              }}
+            />
+          )}
+
+          <View style={styles.searchBar}>
+            <SearchIcon size={18} color={adminColors.muted} />
+            <TextInput
+              style={styles.searchInput}
+              placeholder={t('produce.cropData.searchPlaceholder')}
+              placeholderTextColor={adminColors.placeholder}
+              value={searchQuery}
+              onChangeText={setSearchQuery}
+            />
+            {selectedSegment === 'crop_types' && (
+              <TouchableOpacity
+                style={[styles.filterBtn, activeCategoryLabel !== undefined && styles.filterBtnActive]}
+                onPress={() => setShowFilterSheet(true)}
+                activeOpacity={0.7}
+                hitSlop={{ top: adminSpacing.sm, bottom: adminSpacing.sm, left: adminSpacing.sm, right: adminSpacing.sm }}
+                accessibilityRole="button"
+                accessibilityLabel={t('produce.cropData.filter.button')}
+                accessibilityState={{ selected: activeCategoryLabel !== undefined }}
+                testID="cropData.filterButton"
+              >
+                <FilterSlidersIcon
+                  size={18}
+                  color={activeCategoryLabel !== undefined ? adminColors.onBrand : adminColors.brand}
+                />
+              </TouchableOpacity>
+            )}
+          </View>
+        </View>
+
+        <View style={styles.bodySection}>
 
         {selectedSegment === 'crop_types' && activeCategoryLabel !== undefined && (
           <View style={styles.activeFilterRow} testID="cropData.activeFilter">
@@ -501,7 +572,7 @@ export function CropDataScreen({
           </View>
         )}
 
-        {countLabel !== undefined && <Text style={styles.countLabel}>{countLabel}</Text>}
+        {selectedSegment !== 'crop_types' && countLabel !== undefined && <Text style={styles.countLabel}>{countLabel}</Text>}
 
         {catalogScope !== undefined &&
           (canManageCatalogOptions ? (
@@ -513,10 +584,12 @@ export function CropDataScreen({
               onCloseAdd={() => setCatalogAddOpen(false)}
               onOpenBreeds={(next) => {
                 setCatalogAddOpen(false);
+                setSearchQuery('');
                 setSpecies(next);
               }}
               onBackToSpecies={() => {
                 setCatalogAddOpen(false);
+                setSearchQuery('');
                 setSpecies(null);
               }}
             />
@@ -528,77 +601,122 @@ export function CropDataScreen({
 
         {selectedSegment === 'crop_types' && (
           <View style={styles.listContainer}>
-            {filteredCrops.map((item) => (
-              <View key={item.id} style={styles.cardItem}>
-                <View style={styles.cardTopRow}>
-                  <Text style={styles.cardItemTitle}>
-                    {/* The server's crop code (CRP-001), as the design shows; item.code is the slug the edit form needs. */}
-                    {item.master?.code ?? item.code} {'·'} {item.name}
-                  </Text>
-                  <ProduceStatusBadge
-                    label={item.status === 'ACTIVE' ? t('produce.status.active') : t('produce.status.inactive')}
-                    tone={item.status === 'ACTIVE' ? 'success' : 'default'}
-                  />
-                </View>
-
-                <Text style={styles.cardItemSubtitle}>
-                  {item.tamilName ?? PRODUCE_DASH} {'·'} {item.categoryName ?? PRODUCE_DASH}
-                </Text>
-                {/* Line 3. Inactive: deactivation date and reason. The server has no deactivated-at field;
-                    deactivating stamps updatedAt, so that is the date shown. */}
-                {item.status === 'INACTIVE' ? (
-                  <Text style={styles.deactivationReasonText}>
-                    {t('produce.cropData.deactivatedReason', {
-                      date: formatProduceDate(item.master?.updatedAt),
-                      reason: item.master?.deactivationReason ?? PRODUCE_DASH,
-                    })}
-                  </Text>
-                ) : (
-                  <Text style={styles.cardItemMeta}>
-                    {t('produce.cropData.createdUpdated', {
-                      creator: item.master?.createdByName ?? PRODUCE_DASH,
-                      updated: formatProduceDate(item.master?.updatedAt ?? item.master?.createdAt),
-                    })}
-                  </Text>
-                )}
-
-                <View style={styles.cardActionsRow}>
-                  <TouchableOpacity
-                    onPress={() => {
-                      if (onNavigateToAddCropType) onNavigateToAddCropType(item);
-                      else Alert.alert(t('produce.cropData.detailTitle'), `${item.code} · ${item.name}`);
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.actionLinkText}>{t('produce.action.view')}</Text>
-                  </TouchableOpacity>
-
-                  {canManageCropTaxonomy && (
-                    <>
-                      <TouchableOpacity
-                        onPress={() => {
-                          if (onNavigateToAddCropType) onNavigateToAddCropType(item);
-                        }}
-                        activeOpacity={0.7}
-                      >
-                        <Text style={styles.actionLinkText}>{t('produce.action.edit')}</Text>
-                      </TouchableOpacity>
-
-                      <TouchableOpacity onPress={() => handleToggleCropStatus(item)} activeOpacity={0.7} disabled={updateCrop.isPending}>
-                        <Text
-                          style={[
-                            styles.actionLinkText,
-                            item.status === 'ACTIVE' ? styles.actionDangerText : styles.actionSuccessText,
-                          ]}
-                        >
-                          {item.status === 'ACTIVE' ? t('produce.action.deactivate') : t('produce.action.activate')}
-                        </Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
-                </View>
+            {!canManageCropTaxonomy ? (
+              <Text style={styles.stateHint} testID="cropData.crops.noAccess">
+                {t('produce.cropData.crops.noAccess')}
+              </Text>
+            ) : crops.data === undefined && crops.isError ? (
+              <View testID="cropData.crops.error">
+                <Text style={styles.stateHint}>{t('produce.cropData.crops.loadError')}</Text>
+                <TouchableOpacity
+                  style={styles.pillButton}
+                  onPress={() => void crops.refetch()}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  testID="cropData.crops.retry"
+                >
+                  <Text style={styles.pillButtonText}>{t('async.retry')}</Text>
+                </TouchableOpacity>
               </View>
-            ))}
+            ) : crops.data === undefined ? (
+              <Text style={styles.stateHint} testID="cropData.crops.loading">
+                {t('async.loading')}
+              </Text>
+            ) : filteredCrops.length === 0 ? (
+              <Text style={styles.stateHint} testID="cropData.crops.empty">
+                {cropTypes.length > 0 && (searchQuery.trim() !== '' || selectedCategoryFilter !== null)
+                  ? t('produce.cropData.searchEmpty')
+                  : t('produce.cropData.crops.empty')}
+              </Text>
+            ) : (
+              filteredCrops.map((item) => (
+                <View key={item.id} style={styles.cardItem}>
+                  <View style={styles.cardTopRow}>
+                    <Text style={styles.cardItemTitle}>
+                      {/* The server's crop code (CRP-001), as the design shows; item.code is the slug the edit form needs. */}
+                      {item.master?.code ?? item.code} {'·'} {item.name}
+                    </Text>
+                    <ProduceStatusBadge
+                      label={item.status === 'ACTIVE' ? t('produce.status.active') : t('produce.status.inactive')}
+                      tone={item.status === 'ACTIVE' ? 'success' : 'default'}
+                    />
+                  </View>
+
+                  <Text style={styles.cardItemSubtitle}>
+                    {item.tamilName ?? PRODUCE_DASH} {'·'} {item.categoryName ?? PRODUCE_DASH}
+                  </Text>
+                  {/* Line 3. Inactive: deactivation date and reason. The server has no deactivated-at field;
+                      deactivating stamps updatedAt, so that is the date shown. */}
+                  {item.status === 'INACTIVE' ? (
+                    <Text style={styles.deactivationReasonText}>
+                      {t('produce.cropData.deactivatedReason', {
+                        date: formatProduceDate(item.master?.updatedAt),
+                        reason: item.master?.deactivationReason ?? PRODUCE_DASH,
+                      })}
+                    </Text>
+                  ) : (
+                    <Text style={styles.cardItemMeta}>
+                      {t('produce.cropData.createdUpdated', {
+                        creator: item.master?.createdByName ?? PRODUCE_DASH,
+                        updated: formatProduceDate(item.master?.updatedAt ?? item.master?.createdAt),
+                      })}
+                    </Text>
+                  )}
+
+                  <View style={styles.cardActionsRow}>
+                    <TouchableOpacity
+                      style={styles.actionTouch}
+                      testID={`cropData.crop.${item.id}.view`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${t('produce.action.view')} ${item.name}`}
+                      onPress={() => {
+                        if (onNavigateToAddCropType) onNavigateToAddCropType(item);
+                        else Alert.alert(t('produce.cropData.detailTitle'), `${item.code} · ${item.name}`);
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.actionLinkText}>{t('produce.action.view')}</Text>
+                    </TouchableOpacity>
+
+                    {canManageCropTaxonomy && (
+                      <>
+                        <TouchableOpacity
+                          style={styles.actionTouch}
+                          testID={`cropData.crop.${item.id}.edit`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${t('produce.action.edit')} ${item.name}`}
+                          onPress={() => {
+                            if (onNavigateToAddCropType) onNavigateToAddCropType(item);
+                          }}
+                          activeOpacity={0.7}
+                        >
+                          <Text style={styles.actionLinkText}>{t('produce.action.edit')}</Text>
+                        </TouchableOpacity>
+
+                        <TouchableOpacity
+                          style={styles.actionTouch}
+                          testID={`cropData.crop.${item.id}.toggle`}
+                          accessibilityRole="button"
+                          accessibilityLabel={`${item.status === 'ACTIVE' ? t('produce.action.deactivate') : t('produce.action.activate')} ${item.name}`}
+                          onPress={() => handleToggleCropStatus(item)}
+                          activeOpacity={0.7}
+                          disabled={updateCrop.isPending}
+                        >
+                          <Text
+                            style={[
+                              styles.actionLinkText,
+                              item.status === 'ACTIVE' ? styles.actionDangerText : styles.actionSuccessText,
+                            ]}
+                          >
+                            {item.status === 'ACTIVE' ? t('produce.action.deactivate') : t('produce.action.activate')}
+                          </Text>
+                        </TouchableOpacity>
+                      </>
+                    )}
+                  </View>
+                </View>
+              ))
+            )}
           </View>
         )}
 
@@ -627,7 +745,9 @@ export function CropDataScreen({
               </Text>
             ) : filteredDiary.length === 0 ? (
               <Text style={styles.stateHint} testID="diaryActivity.empty">
-                {t('produce.diary.empty')}
+                {(diaryCategories?.length ?? 0) > 0 && searchQuery.trim() !== ''
+                  ? t('produce.cropData.searchEmpty')
+                  : t('produce.diary.empty')}
               </Text>
             ) : null}
 
@@ -655,53 +775,82 @@ export function CropDataScreen({
 
         {selectedSegment === 'platform_events' && (
           <View style={styles.listContainer}>
-            {filteredEvents.map((item) => (
-              <View key={item.id} style={styles.cardItem}>
-                {fieldRow('produce.event.id', item.id, true)}
-                {fieldRow('produce.event.title', item.title, true)}
-                {fieldRow('produce.event.type', t(EVENT_TYPE_LABEL[item.eventType]))}
-                {fieldRow('produce.event.start', eventWhen(item, item.startTime))}
-                {fieldRow('produce.event.end', eventWhen(item, item.endTime))}
-                {fieldRow('produce.event.audience', t(AUDIENCE_LABEL[item.targetAudience]), true)}
-
-                <View style={styles.activityCardFieldRow}>
-                  <Text style={styles.activityFieldLabel}>{t('produce.field.status')}</Text>
-                  <ProduceStatusBadge
-                    label={item.isPublished ? t('produce.status.published') : t('produce.status.draft')}
-                    tone={item.isPublished ? 'success' : 'warning'}
-                  />
-                </View>
-
-                {fieldRow('produce.field.createdBy', PRODUCE_DASH)}
-                {fieldRow('produce.field.lastUpdated', formatProduceDate(item.updatedAt ?? item.createdAt))}
-
-                <View style={styles.activityButtonsRow}>
-                  <TouchableOpacity
-                    style={styles.pillButton}
-                    onPress={() => Alert.alert(t('produce.event.detailTitle'), item.title)}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={styles.pillButtonText}>{t('produce.action.view')}</Text>
-                  </TouchableOpacity>
-
-                  {canManagePlatformEvents && (
-                    <>
-                      <TouchableOpacity style={styles.pillButton} onPress={() => onNavigateToCreateEvent(item)} activeOpacity={0.7}>
-                        <Text style={styles.pillButtonText}>{t('produce.action.edit')}</Text>
-                      </TouchableOpacity>
-                      <TouchableOpacity
-                        style={[styles.pillButton, styles.pillButtonDanger]}
-                        onPress={() => handleRemoveEvent(item.id)}
-                        activeOpacity={0.7}
-                        disabled={deleteEvent.isPending}
-                      >
-                        <Text style={styles.pillButtonDangerText}>{t('produce.event.remove')}</Text>
-                      </TouchableOpacity>
-                    </>
-                  )}
-                </View>
+            {!canManagePlatformEvents ? (
+              <Text style={styles.stateHint} testID="cropData.events.noAccess">
+                {t('produce.cropData.events.noAccess')}
+              </Text>
+            ) : events.data === undefined && events.isError ? (
+              <View testID="cropData.events.error">
+                <Text style={styles.stateHint}>{t('produce.cropData.events.loadError')}</Text>
+                <TouchableOpacity
+                  style={styles.pillButton}
+                  onPress={() => void events.refetch()}
+                  activeOpacity={0.7}
+                  accessibilityRole="button"
+                  testID="cropData.events.retry"
+                >
+                  <Text style={styles.pillButtonText}>{t('async.retry')}</Text>
+                </TouchableOpacity>
               </View>
-            ))}
+            ) : events.data === undefined ? (
+              <Text style={styles.stateHint} testID="cropData.events.loading">
+                {t('async.loading')}
+              </Text>
+            ) : filteredEvents.length === 0 ? (
+              <Text style={styles.stateHint} testID="cropData.events.empty">
+                {(events.data?.items.length ?? 0) > 0 && searchQuery.trim() !== ''
+                  ? t('produce.cropData.searchEmpty')
+                  : t('produce.cropData.events.empty')}
+              </Text>
+            ) : (
+              filteredEvents.map((item) => (
+                <View key={item.id} style={styles.cardItem}>
+                  {fieldRow('produce.event.id', item.id, true)}
+                  {fieldRow('produce.event.title', item.title, true)}
+                  {fieldRow('produce.event.type', t(EVENT_TYPE_LABEL[item.eventType]))}
+                  {fieldRow('produce.event.start', eventWhen(item, item.startTime))}
+                  {fieldRow('produce.event.end', eventWhen(item, item.endTime))}
+                  {fieldRow('produce.event.audience', t(AUDIENCE_LABEL[item.targetAudience]), true)}
+
+                  <View style={styles.activityCardFieldRow}>
+                    <Text style={styles.activityFieldLabel}>{t('produce.field.status')}</Text>
+                    <ProduceStatusBadge
+                      label={item.isPublished ? t('produce.status.published') : t('produce.status.draft')}
+                      tone={item.isPublished ? 'success' : 'warning'}
+                    />
+                  </View>
+
+                  {fieldRow('produce.field.createdBy', PRODUCE_DASH)}
+                  {fieldRow('produce.field.lastUpdated', formatProduceDate(item.updatedAt ?? item.createdAt))}
+
+                  <View style={styles.activityButtonsRow}>
+                    <TouchableOpacity
+                      style={styles.pillButton}
+                      onPress={() => Alert.alert(t('produce.event.detailTitle'), item.title)}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.pillButtonText}>{t('produce.action.view')}</Text>
+                    </TouchableOpacity>
+
+                    {canManagePlatformEvents && (
+                      <>
+                        <TouchableOpacity style={styles.pillButton} onPress={() => onNavigateToCreateEvent(item)} activeOpacity={0.7}>
+                          <Text style={styles.pillButtonText}>{t('produce.action.edit')}</Text>
+                        </TouchableOpacity>
+                        <TouchableOpacity
+                          style={[styles.pillButton, styles.pillButtonDanger]}
+                          onPress={() => handleRemoveEvent(item.id)}
+                          activeOpacity={0.7}
+                          disabled={deleteEvent.isPending}
+                        >
+                          <Text style={styles.pillButtonDangerText}>{t('produce.event.remove')}</Text>
+                        </TouchableOpacity>
+                      </>
+                    )}
+                  </View>
+                </View>
+              ))
+            )}
           </View>
         )}
 
@@ -709,6 +858,7 @@ export function CropDataScreen({
           testID="cropData.bottomSpacer"
           style={{ height: hasBottomCta ? bottomBarHeight : DEFAULT_BOTTOM_CLEARANCE }}
         />
+        </View>
       </ScrollView>
 
       <View
@@ -718,6 +868,7 @@ export function CropDataScreen({
       >
         {selectedSegment === 'crop_types' && canManageCropTaxonomy && (
           <TouchableOpacity
+            testID="cropData.cta.addCropType"
             style={styles.ctaPrimaryBtn}
             onPress={() => {
               if (onNavigateToAddCropType) onNavigateToAddCropType();
@@ -725,7 +876,9 @@ export function CropDataScreen({
             }}
             activeOpacity={0.8}
           >
-            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.addCropType')}</Text>
+            <Text style={styles.ctaPrimaryBtnText} numberOfLines={2}>
+              {t('produce.cta.addCropType')}
+            </Text>
           </TouchableOpacity>
         )}
         {catalogScope !== undefined && canManageCatalogOptions && (
@@ -736,10 +889,12 @@ export function CropDataScreen({
             activeOpacity={0.8}
             accessibilityRole="button"
           >
-            <Text style={styles.ctaPrimaryBtnText}>{t(CATALOG_ADD_LABEL[catalogScope.kind])}</Text>
+            <Text style={styles.ctaPrimaryBtnText} numberOfLines={2}>
+              {t(CATALOG_ADD_LABEL[catalogScope.kind])}
+            </Text>
           </TouchableOpacity>
         )}
-        {/* The Farm Records shortcuts sit below the master-list add, with the conditions they always had. */}
+        {/* The Farm Records shortcuts sit beside the master-list add on one compact row. */}
         {selectedSegment === 'plants' && canManageCropTaxonomy && onNavigateToFarmRecordForm && (
           <TouchableOpacity
             testID="cropData.cta.plantCrop"
@@ -747,7 +902,9 @@ export function CropDataScreen({
             onPress={() => onNavigateToFarmRecordForm('Plant')}
             activeOpacity={0.8}
           >
-            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.plantCrop')}</Text>
+            <Text style={styles.ctaPrimaryBtnText} numberOfLines={2}>
+              {t('produce.cta.plantCrop')}
+            </Text>
           </TouchableOpacity>
         )}
 
@@ -758,7 +915,9 @@ export function CropDataScreen({
             onPress={() => onNavigateToFarmRecordForm('Diary')}
             activeOpacity={0.8}
           >
-            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.addDiaryEntry')}</Text>
+            <Text style={styles.ctaPrimaryBtnText} numberOfLines={2}>
+              {t('produce.cta.addDiaryEntry')}
+            </Text>
           </TouchableOpacity>
         )}
 
@@ -771,7 +930,9 @@ export function CropDataScreen({
             onPress={() => onNavigateToFarmRecordForm('Livestock')}
             activeOpacity={0.8}
           >
-            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.registerAnimal')}</Text>
+            <Text style={styles.ctaPrimaryBtnText} numberOfLines={2}>
+              {t('produce.cta.registerAnimal')}
+            </Text>
           </TouchableOpacity>
         )}
         {selectedSegment === 'assets' && onNavigateToFarmRecordForm && (
@@ -781,13 +942,17 @@ export function CropDataScreen({
             onPress={() => onNavigateToFarmRecordForm('Assets')}
             activeOpacity={0.8}
           >
-            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.registerAsset')}</Text>
+            <Text style={styles.ctaPrimaryBtnText} numberOfLines={2}>
+              {t('produce.cta.registerAsset')}
+            </Text>
           </TouchableOpacity>
         )}
 
         {selectedSegment === 'platform_events' && canManagePlatformEvents && (
           <TouchableOpacity style={styles.ctaPrimaryBtn} onPress={() => onNavigateToCreateEvent()} activeOpacity={0.8}>
-            <Text style={styles.ctaPrimaryBtnText}>{t('produce.cta.createEvent')}</Text>
+            <Text style={styles.ctaPrimaryBtnText} numberOfLines={2}>
+              {t('produce.cta.createEvent')}
+            </Text>
           </TouchableOpacity>
         )}
       </View>
@@ -807,7 +972,8 @@ export function CropDataScreen({
 
       <Modal visible={showAddCropModal} transparent animationType="fade" onRequestClose={() => setShowAddCropModal(false)}>
         <View style={styles.modalOverlay}>
-          <View style={styles.modalContent}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.modalKeyboard}>
+            <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
               <Text style={styles.modalTitle}>{t('produce.addCrop.titleAdd')}</Text>
               <TouchableOpacity
@@ -871,7 +1037,8 @@ export function CropDataScreen({
                 <Text style={styles.modalSaveBtnText}>{t('produce.save')}</Text>
               </TouchableOpacity>
             </View>
-          </View>
+            </View>
+          </KeyboardAvoidingView>
         </View>
       </Modal>
     </SafeAreaView>
@@ -891,21 +1058,31 @@ const styles = StyleSheet.create({
   backBtn: { padding: adminSpacing.xs },
   headerTitle: { ...adminType.title, color: adminColors.onBrand },
   scroll: { flex: 1 },
-  scrollContent: { padding: adminSpacing.md },
-  sectionHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.sm },
-  kpiGrid: { marginBottom: adminSpacing.md },
+  scrollContent: { paddingBottom: adminSpacing.md },
+  topSection: { paddingHorizontal: adminSpacing.md, paddingTop: adminSpacing.sm },
+  stickyHeader: { backgroundColor: adminColors.canvas, paddingHorizontal: adminSpacing.md, paddingTop: adminSpacing.xs },
+  bodySection: { paddingHorizontal: adminSpacing.md },
+  headingRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    gap: adminSpacing.sm,
+    marginBottom: adminSpacing.xs,
+  },
+  sectionHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, flexShrink: 1 },
+  kpiGrid: { marginBottom: adminSpacing.xs },
   // Pill tab row, same look as the Farm Records sub-tabs.
   subTabBar: {
     flexDirection: 'row',
     gap: adminSpacing.sm,
-    marginBottom: adminSpacing.md,
+    marginBottom: adminSpacing.xs,
     paddingVertical: adminSpacing.xs,
   },
   subTabItem: {
     backgroundColor: adminColors.card,
     borderRadius: adminRadius.md,
-    paddingHorizontal: adminSpacing.mdLg,
-    paddingVertical: adminSpacing.smMd,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
     borderWidth: 1,
     borderColor: adminColors.border,
     alignItems: 'center',
@@ -933,11 +1110,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.sm,
-    height: 44,
-    marginBottom: adminSpacing.sm,
+    minHeight: tokens.size.minTouchTarget,
+    marginBottom: adminSpacing.xs,
     gap: adminSpacing.xs,
   },
-  searchInput: { flex: 1, ...adminType.body, color: adminColors.ink, height: 44 },
+  searchInput: { flex: 1, ...adminType.body, color: adminColors.ink, minHeight: tokens.size.minTouchTarget },
   filterBtn: { padding: adminSpacing.xs, borderRadius: adminRadius.sm },
   filterBtnActive: { backgroundColor: adminColors.brand },
   activeFilterRow: {
@@ -949,7 +1126,7 @@ const styles = StyleSheet.create({
   },
   activeFilterText: { ...adminType.caption, color: adminColors.brandDeep },
   // Size from adminType.body: the 10px caption read far smaller than the Diary cards beneath it.
-  countLabel: { ...adminType.caption, fontSize: adminType.body.fontSize, lineHeight: adminType.body.lineHeight, color: adminColors.muted, marginBottom: adminSpacing.sm },
+  countLabel: { ...adminType.caption, fontSize: adminType.body.fontSize, lineHeight: adminType.body.lineHeight, color: adminColors.muted, marginBottom: adminSpacing.xs },
   listContainer: { gap: adminSpacing.sm },
   // The Diary cards' own card-to-card rhythm; listContainer stays as the other tabs have it.
   diaryCardList: { gap: adminSpacing.md },
@@ -962,7 +1139,7 @@ const styles = StyleSheet.create({
   },
   cardTopRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: adminSpacing.xs },
   cardItemTitle: { ...adminType.sectionHead, color: adminColors.ink, flexShrink: 1 },
-  cardItemSubtitle: { ...adminType.body, color: adminColors.muted, marginBottom: 2 },
+  cardItemSubtitle: { ...adminType.body, color: adminColors.muted, marginBottom: adminSpacing.xs },
   cardItemMeta: { ...adminType.caption, color: adminColors.muted, marginBottom: adminSpacing.xs },
   deactivationReasonText: {
     ...adminType.caption,
@@ -978,6 +1155,7 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
     borderTopColor: adminColors.canvas,
   },
+  actionTouch: { minHeight: tokens.size.minTouchTarget, justifyContent: 'center', paddingHorizontal: adminSpacing.xs },
   actionLinkText: { ...adminType.rowTitle, color: adminColors.brandDeep },
   actionDangerText: { color: adminColors.danger.text },
   actionSuccessText: { color: adminColors.success.text },
@@ -985,9 +1163,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    paddingVertical: 3,
+    paddingVertical: adminSpacing.xs,
   },
-  activityFieldLabel: { ...adminType.caption, color: adminColors.muted, width: 130 },
+  activityFieldLabel: { ...adminType.caption, color: adminColors.muted, flex: 1, marginRight: adminSpacing.sm },
   activityFieldValue: { ...adminType.rowMeta, color: adminColors.ink, flex: 1, textAlign: 'right' },
   activityFieldValueBold: { ...adminType.caption, color: adminColors.ink, flex: 1, textAlign: 'right' },
   activityButtonsRow: {
@@ -1000,7 +1178,7 @@ const styles = StyleSheet.create({
   },
   pillButton: {
     flex: 1,
-    height: 36,
+    minHeight: tokens.size.minTouchTarget,
     borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
@@ -1019,24 +1197,29 @@ const styles = StyleSheet.create({
     bottom: 0,
     left: 0,
     right: 0,
+    flexDirection: 'row',
+    alignItems: 'stretch',
     backgroundColor: adminColors.card,
     borderTopWidth: 1,
     borderTopColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.sm,
-    // Plants / Livestock / Assets stack two CTAs; a lone CTA is unaffected.
+    // Plants / Livestock / Assets place two CTAs side by side; a lone CTA fills the row.
     gap: adminSpacing.sm,
   },
   ctaPrimaryBtn: {
+    flex: 1,
     flexDirection: 'row',
-    height: 48,
+    minHeight: tokens.size.adminButtonHeight,
+    paddingHorizontal: adminSpacing.sm,
+    paddingVertical: adminSpacing.xs,
     borderRadius: adminRadius.md,
     backgroundColor: adminColors.brand,
     alignItems: 'center',
     justifyContent: 'center',
     gap: adminSpacing.xs,
   },
-  ctaPrimaryBtnText: { ...adminType.rowTitle, color: adminColors.onBrand },
+  ctaPrimaryBtnText: { ...adminType.rowTitle, color: adminColors.onBrand, textAlign: 'center', flexShrink: 1 },
   modalOverlay: {
     flex: 1,
     backgroundColor: adminOverlay.scrim,
@@ -1044,6 +1227,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: adminSpacing.lg,
   },
+  modalKeyboard: { width: '100%' },
   modalContent: {
     width: '100%',
     backgroundColor: adminColors.card,
@@ -1058,7 +1242,7 @@ const styles = StyleSheet.create({
   modalBody: { gap: adminSpacing.xs, marginBottom: adminSpacing.md },
   fieldLabel: { ...adminType.caption, color: adminColors.ink, marginTop: adminSpacing.xs },
   modalInput: {
-    height: 44,
+    minHeight: tokens.size.minTouchTarget,
     backgroundColor: adminColors.canvas,
     borderRadius: adminRadius.md,
     borderWidth: 1,
@@ -1082,7 +1266,7 @@ const styles = StyleSheet.create({
   modalFooter: { flexDirection: 'row', gap: adminSpacing.md },
   modalCancelBtn: {
     flex: 1,
-    height: 44,
+    minHeight: tokens.size.minTouchTarget,
     borderRadius: adminRadius.md,
     backgroundColor: adminColors.card,
     borderWidth: 1,
@@ -1093,7 +1277,7 @@ const styles = StyleSheet.create({
   modalCancelBtnText: { ...adminType.rowTitle, color: adminColors.ink },
   modalSaveBtn: {
     flex: 1,
-    height: 44,
+    minHeight: tokens.size.minTouchTarget,
     borderRadius: adminRadius.md,
     backgroundColor: adminColors.brand,
     alignItems: 'center',

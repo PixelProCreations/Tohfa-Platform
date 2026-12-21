@@ -4713,13 +4713,16 @@ paths:
       operationId: listPestLibrary
       summary: List the pest/disease reference library
       description: |
-        Lists the global pest/disease/weed/deficiency reference catalog (FR-F07),
-        optionally filtered by a free-text query (matched against name/scientific
-        name) and/or a host crop. Unscoped — not farmer- or zone-specific — every
-        caller reads the same static, admin-curated catalog (BR-38: no generated
-        advisory text, this is reference content, not per-farmer advice).
+        Lists the ACTIVE entries of the global pest/disease/weed/deficiency reference catalog
+        (FR-F07); retired entries (`isActive: false` set by an admin) are never listed (BR-308).
+        Optionally filtered by a free-text query (matched against name/scientific name) and/or a
+        host crop. `crop` matches an entry linked to a crop master row of that name OR whose
+        `crops` text holds the name, case-insensitive, so linked and legacy entries are both found.
+        Unscoped — not farmer- or zone-specific — every caller reads the same static,
+        admin-curated catalog (BR-38: no generated advisory text, this is reference content, not
+        per-farmer advice).
       x-permission: pest_library.view
-      x-business-rules: [BR-38]
+      x-business-rules: [BR-38, BR-308]
       parameters:
         - name: q
           in: query
@@ -4730,10 +4733,10 @@ paths:
           in: query
           required: false
           schema: { type: string, maxLength: 60 }
-          description: Filter to entries whose crops array contains this crop.
+          description: Case-insensitive crop name; matches a linked crop master name or an element of `crops`.
       responses:
         '200':
-          description: The pest reference library.
+          description: The active pest reference library.
           content:
             application/json:
               schema:
@@ -4752,11 +4755,11 @@ paths:
       operationId: getPestLibraryEntry
       summary: Get one pest/disease reference library entry
       description: |
-        Fetches one entry from the global pest reference catalog (FR-F07).
-        Unscoped — not farmer- or zone-specific. A pestLibraryId that does not
-        exist 404s.
+        Fetches one ACTIVE entry from the global pest reference catalog (FR-F07). Unscoped — not
+        farmer- or zone-specific. A pestLibraryId that does not exist, or whose entry an admin
+        retired, 404s (BR-308).
       x-permission: pest_library.view
-      x-business-rules: [BR-38]
+      x-business-rules: [BR-38, BR-308]
       parameters:
         - name: pestLibraryId
           in: path
@@ -4772,22 +4775,57 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /pest-library/{pestLibraryId}/treatment-guides:
+    get:
+      tags: [Pest Management]
+      operationId: listPestTreatmentGuides
+      summary: List the active treatment guides of one active pest
+      description: |
+        Returns the ACTIVE treatment guides of an ACTIVE pest library entry (BR-309). An unknown or
+        retired pest is 404. Each guide is built from an allow-list: no `createdBy`, `updatedBy`
+        or `isActive`. The linked input is shown as `inputId` and `inputName`; `inputName` is null
+        unless that input is APPROVED and not deleted (BR-304 rule 4). Frequency and restrictions
+        are text an admin typed: nothing schedules a treatment or suggests a guide (BR-38).
+      x-permission: pest_library.view
+      x-business-rules: [BR-38, BR-309]
+      parameters:
+        - name: pestLibraryId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Active guides of the pest, oldest first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/PestTreatmentGuide' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /weather-risk-notes:
     get:
       tags: [Pest Management]
       operationId: listWeatherRiskNotes
       summary: List admin-authored regional weather risk notes
       description: |
-        Lists admin-authored, region-scoped weather/risk advisory notes (FR-F07 —
-        the Pest Library screen's weather banner). This is static hand-typed
-        content an admin sets, never a computed risk model wired to a live
-        weather feed (BR-38). Unscoped by farm/zone; a future release may add a
-        `region` filter once the admin authoring UI exists.
+        Lists admin-authored, region-scoped weather/risk advisory notes (FR-F07 — the Pest Library
+        screen's weather banner) that are ACTIVE and inside their validity window (a null bound is
+        open; both bounds inclusive, in the server's current date) (BR-310). This is static
+        hand-typed content an admin sets, never a computed risk model wired to a live weather feed
+        (BR-38). The item is a farmer allow-list: no `createdBy`, `updatedBy` or `isActive`.
       x-permission: pest_library.view
-      x-business-rules: [BR-38]
+      x-business-rules: [BR-38, BR-310]
       responses:
         '200':
-          description: Currently valid weather risk notes.
+          description: Active, currently valid weather risk notes.
           content:
             application/json:
               schema:
@@ -6168,7 +6206,7 @@ paths:
         Admin-only data: nothing here is served to a customer, and the customer catalog serializer is
         untouched (BR-16). Aadhaar is never part of a list item.
       x-permission: farmer.profile.view_all
-      x-business-rules: [BR-108, BR-04, BR-16]
+      x-business-rules: [BR-108, BR-04, BR-16, BR-313]
       parameters:
         - $ref: '#/components/parameters/CursorParam'
         - $ref: '#/components/parameters/LimitParam'
@@ -6248,8 +6286,16 @@ paths:
         Returns aggregated counts for the 8 overview KPI cards (Total Farmers, Pending Applications,
         Active, Deactivated, Inactive, Expired Certifications, Active Subscriptions, Approval Inbox)
         and distribution of farmers across zones.
+
+        BR-313: `zones` lists EVERY live (not deleted) zone inside the caller's scope, active or not,
+        so the per-zone counts reconcile with `totalFarmers`; `unassignedFarmers` counts live farmers
+        with no zone. Per zone, `verifiedCount` / `pendingCount` count `farmers.kyc_status` VERIFIED /
+        PENDING (REJECTED is in neither) and `farmingTypes` groups `farmers.farming_type` (free text,
+        trimmed and upper-cased; null = not recorded; the counts sum to `count`). A FARMER_ADMIN sees only
+        its own zone(s) and a warehouse admin only the zones of its warehouse: another zone is absent,
+        never a 403.
       x-permission: farmer.profile.view_all
-      x-business-rules: [BR-108]
+      x-business-rules: [BR-108, BR-313]
       responses:
         '200':
           description: Summary KPI metrics and zone breakdown.
@@ -6266,6 +6312,7 @@ paths:
                   - expiredCertifications
                   - activeSubscriptions
                   - approvalInbox
+                  - unassignedFarmers
                   - zones
                 properties:
                   totalFarmers: { type: integer, minimum: 0 }
@@ -6276,17 +6323,30 @@ paths:
                   expiredCertifications: { type: integer, minimum: 0 }
                   activeSubscriptions: { type: integer, minimum: 0 }
                   approvalInbox: { type: integer, minimum: 0 }
+                  unassignedFarmers: { type: integer, minimum: 0, description: 'BR-313: live farmers with no zone, inside the caller''s scope.' }
                   zones:
                     type: array
                     items:
                       type: object
-                      required: [id, code, name, count, ratio]
+                      required: [id, code, name, isActive, count, ratio, verifiedCount, pendingCount, farmingTypes]
                       properties:
                         id: { type: string, format: uuid }
                         code: { type: string }
                         name: { type: string }
+                        isActive: { type: boolean, description: 'BR-313: inactive zones are listed too.' }
                         count: { type: integer, minimum: 0 }
                         ratio: { type: number, minimum: 0, maximum: 1 }
+                        verifiedCount: { type: integer, minimum: 0, description: 'BR-313: farmers with `kyc_status` VERIFIED.' }
+                        pendingCount: { type: integer, minimum: 0, description: 'BR-313: farmers with `kyc_status` PENDING (REJECTED is in neither).' }
+                        farmingTypes:
+                          type: array
+                          description: 'BR-313: farmers per `farming_type` (trimmed, upper-cased; null = not recorded). Sums to `count`; largest first.'
+                          items:
+                            type: object
+                            required: [type, count]
+                            properties:
+                              type: { type: [string, 'null'] }
+                              count: { type: integer, minimum: 1 }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
@@ -8199,9 +8259,12 @@ paths:
         active breed is listed, grouped by species. `parentId` on any other kind is 422. The
         items are an allow-list (no counts, no state). Breed, plant type, tool / equipment /
         machinery name and fuel type stay free text on the farmer's record, so the app may
-        offer "Other" with typed text; species may not (`AnimalSpecies`).
+        offer "Other" with typed text; species may not (`AnimalSpecies`). BR-306:
+        `APPLICATION_METHOD` items have `code: null` (the log stores the name);
+        `INPUT_PURPOSE` items carry the code the log stores in `purpose`. A crop-input log is
+        not validated against either list.
       x-permission: farmer.catalog_options.view
-      x-business-rules: [BR-274]
+      x-business-rules: [BR-274, BR-306]
       parameters:
         - name: kind
           in: query
@@ -8544,11 +8607,27 @@ paths:
         the `cropName` and `plotName` it was applied to. The farmer always comes from the token: a
         `farmerId` parameter is rejected (422), and a farmer with no inputs gets an empty page, never
         a 403 or 404. Inputs on soft-deleted crops, plots or farms are excluded, as on the per-crop routes.
+
+        `nextDue=pending` (BR-311) switches to the pending next-application view: the caller's own
+        live rows with a non-null `nextApplicationDate` that are not superseded (superseded = another
+        live row of the same `farmCropId` with the same trimmed, case-insensitive `inputName` and a
+        later `appliedOn`), ordered by `nextApplicationDate` ascending then `id`. Overdue rows are
+        included, neither hidden nor labelled. It combines with `inputType`, `from` and `to` and pages
+        with its own cursor: a cursor from the default list is 422 here, and the reverse.
       x-permission: farmer.crop_input.manage_own
-      x-business-rules: [BR-56, BR-36]
+      x-business-rules: [BR-56, BR-36, BR-311, BR-38]
       parameters:
         - $ref: '#/components/parameters/CursorParam'
         - $ref: '#/components/parameters/LimitParam'
+        - name: nextDue
+          in: query
+          required: false
+          description: >-
+            `pending` lists own live rows that carry a farmer-set next application date and are not
+            superseded, soonest date first (BR-311). Any other value is 422.
+          schema:
+            type: string
+            enum: [pending]
         - name: inputType
           in: query
           required: false
@@ -8613,8 +8692,10 @@ paths:
         (BR-56), with optional purpose / target pest / applied-by (BR-56k). An optional
         `Idempotency-Key` makes a retry safe: a replay returns the original 201 body and creates no
         second row; the same key with a different body or crop is 409 `IDEMPOTENCY_KEY_REUSED` (BR-56i).
+        An optional farmer-set `nextApplicationDate` (on or after `appliedOn`, else 422) records when
+        the farmer plans to apply it again (BR-311); the server never fills it in (BR-38).
       x-permission: farmer.crop_input.manage_own
-      x-business-rules: [BR-56, BR-36, BR-35]
+      x-business-rules: [BR-56, BR-36, BR-35, BR-311]
       parameters:
         - name: farmCropId
           in: path
@@ -8648,8 +8729,13 @@ paths:
       summary: Cumulative NPK nutrient totals for a crop
       description: |
         Calculates cumulative nitrogen, phosphorus, and potassium nutrient mass (kg) across all active input applications for a crop (BR-56).
+        The totals are kg of nutrient applied to the WHOLE planting (quantity converted to kg times the nutrient %).
+        BR-307: the response also carries `reference`, the crop's admin-set reference values (ideal soil pH range;
+        recommended N, P, K in kg of nutrient PER HECTARE per crop cycle), null when the crop has none, and
+        `plotAreaAcres`, the planting's plot area in acres (null when not recorded). Different bases, shown side by side; the server
+        does not convert, compare or judge them (BR-38). Someone else's planting is 404, as before.
       x-permission: farmer.crop_input.manage_own
-      x-business-rules: [BR-56, BR-36]
+      x-business-rules: [BR-56, BR-36, BR-307]
       parameters:
         - name: farmCropId
           in: path
@@ -8665,6 +8751,37 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /farmers/me/crops/{farmCropId}/reference-values:
+    get:
+      tags: [Crops]
+      operationId: getMyCropPlantingReference
+      summary: The crop's reference values for one of my plantings
+      description: |
+        BR-307. The admin-set reference values of the crop of the farmer's OWN planting (ideal soil pH
+        range; recommended N, P, K in kg of nutrient per hectare per crop cycle), for the Log
+        Fertigation reference card. Readable before anything is logged. `reference` is null when the
+        crop has no saved values or all of them are null. Static numbers: nothing is computed from
+        them (BR-38). Someone else's (or an unknown) planting is 404.
+      x-permission: farmer.crop_input.manage_own
+      x-business-rules: [BR-307, BR-36]
+      parameters:
+        - name: farmCropId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The planting's crop and its reference values.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CropPlantingReference'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
   /farmers/me/crops/{farmCropId}/inputs/{id}:
@@ -8701,9 +8818,11 @@ paths:
       operationId: updateMyCropInput
       summary: Update a crop input application
       description: |
-        Updates details of an own crop input application (BR-56).
+        Updates details of an own crop input application (BR-56). `nextApplicationDate` may be set,
+        changed or cleared with `null`; it is judged against the `appliedOn` the row has after the
+        patch (422 `VALIDATION_FAILED` if earlier) (BR-311).
       x-permission: farmer.crop_input.manage_own
-      x-business-rules: [BR-56, BR-36, BR-35]
+      x-business-rules: [BR-56, BR-36, BR-35, BR-311]
       parameters:
         - name: farmCropId
           in: path
@@ -11447,6 +11566,72 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/crop-master/{id}/reference-values:
+    get:
+      tags: [Crops]
+      operationId: getCropReferenceValues
+      summary: The crop's reference values (ideal soil pH range, recommended N/P/K per hectare)
+      description: |
+        BR-307. The static reference values an admin set on this crop: the ideal soil pH range and
+        the recommended N, P and K in kg of nutrient per hectare for one crop cycle. A crop with no
+        saved values returns 200 with every value (and `updatedBy`, `updatedAt`) null. A missing or
+        soft-deleted crop is 404. Nothing is computed from these numbers (BR-38).
+      x-permission: admin.crop_taxonomy.manage
+      x-business-rules: [BR-307]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The crop's reference values (all null when none were saved).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CropReferenceValues' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    put:
+      tags: [Crops]
+      operationId: setCropReferenceValues
+      summary: Replace the crop's reference values
+      description: |
+        BR-307. Replaces the whole set: every field is required, `null` clears it (all null clears
+        the set). Upserts the crop's one `crop_reference_values` row and writes a
+        `crop_master.reference_values.set` audit row (before and after) in the same transaction.
+        `soilPhMin` above `soilPhMax`, or only one of the two set, is 422 `VALIDATION_FAILED` and
+        nothing is written; so is any value outside the schema's limits. A missing or soft-deleted
+        crop is 404. The values are shown to farmers as typed, next to what they applied (the
+        `GET /farmers/me/crops/{farmCropId}/reference-values` and the `reference` block of
+        `GET /farmers/me/crops/{farmCropId}/npk-contribution`); the server
+        never compares them or issues advice (BR-38).
+      x-permission: admin.crop_taxonomy.manage
+      x-business-rules: [BR-307]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CropReferenceValuesPut' }
+      responses:
+        '200':
+          description: The saved reference values.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CropReferenceValues' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/crop-growth-patterns:
     get:
       tags: [Crops]
@@ -11506,9 +11691,10 @@ paths:
         `usageCount`: how many live farmer records currently carry the option's text, ignoring
         case and surrounding spaces (animals by species code; animals of the breed's species by
         breed; tree plantings by species name; farm assets of the category by name; farm assets
-        by fuel type). Read-only; no audit row.
+        by fuel type; BR-306: crop inputs by application method name; crop inputs by purpose
+        code, exact). Read-only; no audit row.
       x-permission: admin.catalog_options.manage
-      x-business-rules: [BR-274]
+      x-business-rules: [BR-274, BR-306]
       parameters:
         - name: kind
           in: query
@@ -11538,12 +11724,14 @@ paths:
         BR-274. Adds an active option. A `LIVESTOCK_BREED` needs `parentId`, the id of a
         `LIVESTOCK_SPECIES`; `parentId` on any other kind, or a breed without a species parent,
         is 422 on `body.parentId`. A name already in the same list (same kind and parent,
-        ignoring case, retired options included) is 409. A new species gets a `code` derived
-        from its name (UPPER_SNAKE, `_2`/`_3` when taken) that never changes; no other kind has
-        a code. `sortOrder` omitted appends after the last option of the list. Writes an
-        `audit_log` row (`catalog_options.create`) in the same transaction.
+        ignoring case, retired options included) is 409. A new species or input purpose
+        (BR-306) gets a `code` derived from its name (UPPER_SNAKE, `_2`/`_3` when taken within
+        the same kind; codes are unique per kind, so a purpose may share a species' code) that
+        never changes; no other kind has a code. `sortOrder` omitted appends after the last
+        option of the list. Writes an `audit_log` row (`catalog_options.create`) in the same
+        transaction.
       x-permission: admin.catalog_options.manage
-      x-business-rules: [BR-274]
+      x-business-rules: [BR-274, BR-306]
       requestBody:
         required: true
         content:
@@ -11568,13 +11756,14 @@ paths:
       summary: Rename, re-order, retire or reactivate an option
       description: |
         BR-274. `kind`, `parentId` and `code` are immutable and are not fields here (sending them
-        is 422). Renaming a species changes its display name only, never its code. Retiring is
+        is 422). Renaming a species or an input purpose changes its display name only, never its
+        code. Retiring is
         `isActive: false` (there is no delete): the option leaves the farmer lists, a retired
         species hides its breeds with it, and no farmer record is touched. A name already used
         in the same list is 409. Writes an `audit_log` row (`catalog_options.update`, before and
         after images) in the same transaction.
       x-permission: admin.catalog_options.manage
-      x-business-rules: [BR-274]
+      x-business-rules: [BR-274, BR-306]
       parameters:
         - name: id
           in: path
@@ -21011,7 +21200,7 @@ paths:
         Requires `zone.view`, granted to SUPER_ADMIN, TOHFA_ADMIN, MAIN_WH_ADMIN, and
         SUB_WH_ADMIN at `all`, and FARMER_ADMIN at `own` (confined to assigned zone).
       x-permission: zone.view
-      x-business-rules: [BR-161]
+      x-business-rules: [BR-161, BR-313]
       parameters:
         - name: status
           in: query
@@ -21076,7 +21265,7 @@ paths:
         zone manager (BR-161). Manager mobile is masked per BR-92.
         FARMER_ADMIN requesting an out-of-scope zone receives 404 NOT FOUND.
       x-permission: zone.view
-      x-business-rules: [BR-161, BR-92]
+      x-business-rules: [BR-161, BR-92, BR-313]
       parameters:
         - $ref: '#/components/parameters/IdParam'
       responses:
@@ -24542,9 +24731,13 @@ paths:
       tags: [Platform]
       operationId: listAdminInputs
       summary: List approved-inputs catalog entries (admin, BR-235)
-      description: Paginated catalog of farming inputs across `APPROVED`, `PENDING`, and `INACTIVE` statuses.
+      description: |
+        Paginated catalog of farming inputs across `APPROVED`, `PENDING`, and `INACTIVE` statuses.
+        A farmer's request for a missing input (BR-305) is a `PENDING` row whose `createdBy` is the
+        farmer and whose `category` (and possibly `manufacturer`) is null until an admin completes
+        it; a Farmer Admin sees them here (`inputs.catalog.view`, view) but cannot approve them.
       x-permission: inputs.catalog.view
-      x-business-rules: [BR-235]
+      x-business-rules: [BR-235, BR-304, BR-305]
       parameters:
         - { name: status, in: query, schema: { $ref: '#/components/schemas/InputStatus' } }
         - { name: category, in: query, schema: { type: string } }
@@ -24569,9 +24762,14 @@ paths:
       tags: [Platform]
       operationId: createAdminInput
       summary: Create an approved-inputs catalog entry (admin, BR-235)
-      description: 'Create an approved-inputs catalog entry (admin, BR-235).'
+      description: |
+        Create an approved-inputs catalog entry (admin, BR-235). BR-304: `inputType`,
+        `defaultUnit`, `phiDays`, `nitrogenPct`, `phosphorusPct`, `potassiumPct` are optional
+        static reference values; each percentage is 0-100 with at most two decimals and
+        N+P+K must not exceed 100 (the BR-56 check), else 422 `VALIDATION_FAILED` and nothing is
+        written. Writes an `audit_log` row (`inputs.create`) in the same transaction.
       x-permission: inputs.catalog.manage
-      x-business-rules: [BR-235]
+      x-business-rules: [BR-235, BR-304]
       requestBody:
         required: true
         content:
@@ -24589,6 +24787,30 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/inputs/summary:
+    get:
+      tags: [Platform]
+      operationId: getAdminInputsSummary
+      summary: Catalogue counts and latest rows for the admin Inputs & Pest home (BR-312)
+      description: |
+        Exact integer counts over the live (not deleted) approved-inputs catalogue: `total` (any
+        status), `approved`, `pending` (farmer requests and drafts awaiting review) and `inactive`
+        (retired or rejected; there is no expiry date on an input, so nothing is inferred from
+        time). `recent` is the two most recently changed rows (`updatedAt` descending) and
+        `latestPending` the newest `PENDING` row, or null when none waits. Read-only: it writes
+        nothing and moves no money.
+      x-permission: inputs.catalog.view
+      x-business-rules: [BR-312]
+      responses:
+        '200':
+          description: Inputs summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InputsSummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/inputs/{id}:
     get:
       tags: [Platform]
@@ -24596,7 +24818,7 @@ paths:
       summary: Get an approved-inputs catalog entry (admin, BR-235)
       description: 'Get an approved-inputs catalog entry (admin, BR-235).'
       x-permission: inputs.catalog.view
-      x-business-rules: [BR-235]
+      x-business-rules: [BR-235, BR-304]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
@@ -24613,9 +24835,19 @@ paths:
       tags: [Platform]
       operationId: updateAdminInput
       summary: Update or approve/deactivate an approved-inputs catalog entry (BR-235)
-      description: 'Update or approve/deactivate an approved-inputs catalog entry (BR-235).'
+      description: |
+        Update or approve/deactivate an approved-inputs catalog entry (BR-235). Approving a
+        farmer's request is `{status: APPROVED}`, rejecting it `{status: INACTIVE, statusReason}`
+        (BR-305); only SUPER_ADMIN and TOHFA_ADMIN hold `inputs.catalog.manage`.
+        BR-304: `null` clears `inputType`, `defaultUnit`, `phiDays` and the N-P-K percentages;
+        the N+P+K <= 100 check runs on the values the row will have after the patch (stored
+        values for fields not sent). BR-305: a row may lack `category` or `manufacturer` only
+        while `PENDING`; a patch that leaves it `APPROVED` or `INACTIVE` without either is 422
+        `VALIDATION_FAILED` naming the field (`errors['body.category']` /
+        `errors['body.manufacturer']`), and nothing is written. Writes an `audit_log` row
+        (`inputs.update`) in the same transaction.
       x-permission: inputs.catalog.manage
-      x-business-rules: [BR-235]
+      x-business-rules: [BR-235, BR-304, BR-305]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       requestBody:
@@ -24658,11 +24890,17 @@ paths:
       operationId: listApprovedInputs
       summary: List APPROVED agricultural inputs for farmers (BR-235)
       description: |
-        Returns only `APPROVED` catalog entries and strips internal admin review metadata
-        (`referenceNote`, `statusReason`, `approvedBy`, `approvedAt`) per BR-16 / BR-235.
+        Returns only `APPROVED`, not-deleted catalog entries, whatever `status` the query asks
+        for (BR-304 rule 4). Each item is the `InputCatalogPublic` allow-list (BR-304 rule 5): it
+        never carries `referenceNote`, `statusReason`, `supportingDocs`, `approvedBy`,
+        `approvedAt`, `createdBy` or `updatedBy`.
       x-permission: inputs.catalog.view
-      x-business-rules: [BR-16, BR-235]
+      x-business-rules: [BR-16, BR-235, BR-304]
       parameters:
+        - name: status
+          in: query
+          description: Accepted for compatibility and ignored; the farmer catalogue is APPROVED only (BR-304).
+          schema: { $ref: '#/components/schemas/InputStatus' }
         - { name: category, in: query, schema: { type: string } }
         - { name: search, in: query, schema: { type: string } }
         - { $ref: '#/components/parameters/CursorParam' }
@@ -24682,14 +24920,69 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /inputs/suggestions:
+    post:
+      tags: [Platform]
+      operationId: createInputSuggestion
+      summary: Farmer requests an input that is missing from the catalogue (BR-305)
+      description: |
+        BR-305. Creates one `approved_inputs` row with `status = PENDING`, `createdBy` = the
+        caller, `approvedBy` null, the `note` stored as the admin-only `referenceNote`, and a
+        generated `code` (`REQ-` + 8 upper-case hex characters; re-picked on a collision, at
+        most 5 attempts, then 409). The body is strict: `status`, `code`, `category` or any other
+        unknown key is 422, so a request can never ask to be APPROVED. A live input (any status)
+        with the same name, ignoring case and surrounding spaces, is 409 `CONFLICT`. The row
+        stays out of `GET /inputs` until a Super Admin or Tohfa Admin approves it with
+        `PATCH /admin/inputs/{id}`. Writes an `audit_log` row (`inputs.suggest`) in the same
+        transaction. Not rate-limited.
+      x-permission: inputs.catalog.suggest
+      x-business-rules: [BR-305]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InputSuggestionCreateRequest' }
+      responses:
+        '201':
+          description: Request created (PENDING).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InputSuggestion' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    get:
+      tags: [Platform]
+      operationId: listMyInputSuggestions
+      summary: The caller's own input requests (BR-305)
+      description: |
+        BR-305 rule 6. The live requests whose `createdBy` is the caller, newest first, at most
+        100. Another farmer's requests are never listed; none is an empty list, not an error.
+        Each item is the `InputSuggestion` allow-list: no admin reason, note or documents.
+      x-permission: inputs.catalog.suggest
+      x-business-rules: [BR-305]
+      responses:
+        '200':
+          description: The caller's requests.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InputSuggestionList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /inputs/{id}:
     get:
       tags: [Platform]
       operationId: getApprovedInput
       summary: Read one APPROVED agricultural input for farmers (BR-235)
-      description: 'Read one APPROVED agricultural input for farmers (BR-235).'
+      description: |
+        Read one APPROVED agricultural input for farmers (BR-235). A `PENDING` or `INACTIVE` id
+        is 404 (BR-304 rule 4). The item is the `InputCatalogPublic` allow-list.
       x-permission: inputs.catalog.view
-      x-business-rules: [BR-16, BR-235]
+      x-business-rules: [BR-16, BR-235, BR-304]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
@@ -24708,12 +25001,17 @@ paths:
       tags: [Pest Management]
       operationId: listAdminPestLibrary
       summary: List admin pest catalog entries
-      description: Cursor-paginated list of pests and diseases filterable by category, cropId, and search query.
+      description: |
+        Cursor-paginated list of pests and diseases filterable by category, cropId (the
+        `pest_library_crops` link) and search query. Retired entries are listed only with
+        `includeInactive=true` (BR-308).
       x-permission: pest.library.view
+      x-business-rules: [BR-308]
       parameters:
-        - { name: category, in: query, schema: { type: string } }
-        - { name: cropId, in: query, schema: { type: string, format: uuid } }
-        - { name: search, in: query, schema: { type: string } }
+        - { name: category, in: query, schema: { type: string, maxLength: 80 } }
+        - { name: cropId, in: query, schema: { type: string, format: uuid }, description: Entries linked to this crop master id. }
+        - { name: search, in: query, schema: { type: string, maxLength: 120 } }
+        - { name: includeInactive, in: query, schema: { type: string, enum: ['true', 'false'], default: 'false' }, description: Include retired entries. }
         - { $ref: '#/components/parameters/CursorParam' }
         - { $ref: '#/components/parameters/LimitParam' }
       responses:
@@ -24724,33 +25022,26 @@ paths:
               schema: { $ref: '#/components/schemas/AdminPestList' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Pest Management]
       operationId: createAdminPestLibraryEntry
       summary: Add pest entry to catalog
-      description: Creates a new pest reference catalog entry and records an audit log row.
+      description: |
+        Creates a new pest reference catalog entry and records an audit log row
+        (`pest.library.manage`, links included) in the same transaction. The crop link (BR-308):
+        send `cropIds` (crop master ids, not deleted, else 422; `crops` is then written as the
+        linked crops' names in name order) OR the legacy `crops` names (stored as sent; every name
+        matching a crop master name, case-insensitive, is linked). Sending both is 422. A name
+        another entry already has (ignoring case) is 409.
       x-permission: pest.library.manage
+      x-business-rules: [BR-308]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [name, category]
-              properties:
-                name: { type: string }
-                scientificName: { type: string }
-                category: { type: string }
-                riskLevel: { type: string }
-                crops: { type: array, items: { type: string } }
-                season: { type: string }
-                symptoms: { type: array, items: { type: string } }
-                organicTreatments: { type: array, items: { type: string } }
-                prevention: { type: array, items: { type: string } }
-                recommendedTreatment: { type: string }
-                intervalDays: { type: integer }
-                phiDays: { type: integer }
+            schema: { $ref: '#/components/schemas/AdminPestCreateRequest' }
       responses:
         '201':
           description: Created pest catalog entry.
@@ -24763,13 +25054,38 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/pest-library/summary:
+    get:
+      tags: [Pest Management]
+      operationId: getAdminPestLibrarySummary
+      summary: Pest and guide counts and latest pests for the admin Inputs & Pest home (BR-312)
+      description: |
+        Exact integer counts of ACTIVE pest library entries (`pests`) and ACTIVE treatment guides
+        (`guides`), plus the two most recently changed active pests (`recentPests`, by
+        `updatedAt`, falling back to creation time; `cropCount` is the number of linked crops).
+        Retired entries are never counted. Read-only.
+      x-permission: pest.library.view
+      x-business-rules: [BR-312]
+      responses:
+        '200':
+          description: Pest library summary.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PestLibrarySummary' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/pest-library/{id}:
     get:
       tags: [Pest Management]
       operationId: getAdminPestLibraryEntry
       summary: Pest catalog entry detail
-      description: Returns detailed symptoms, affected crops, risk level, and treatment info for one pest catalog entry.
+      description: |
+        Returns detailed symptoms, affected crops (names and crop master ids), risk level and
+        treatment info for one pest catalog entry. Retired entries are returned too (BR-308).
       x-permission: pest.library.view
+      x-business-rules: [BR-308]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
@@ -24782,18 +25098,55 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
+    patch:
+      tags: [Pest Management]
+      operationId: updateAdminPestLibraryEntry
+      summary: Edit or retire a pest catalog entry
+      description: |
+        Changes any field of the entry (BR-308); `null` clears an optional field, arrays replace.
+        `isActive: false` retires the entry (hidden from the farmer library; farmer detections and
+        treatment logs that reference it are untouched), `true` reactivates it. No DELETE exists.
+        `cropIds` or `crops` replace the crop links exactly as on create; sending both is 422; an
+        unknown or deleted crop id is 422. A name another entry already has (ignoring case) is
+        409; an unknown id is 404. Writes an `audit_log` row (`pest.library.update`, before and
+        after, links included) in the same transaction.
+      x-permission: pest.library.manage
+      x-business-rules: [BR-308]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminPestUpdateRequest' }
+      responses:
+        '200':
+          description: Updated pest catalog entry.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminPestItem' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/treatment-guides:
     get:
       tags: [Pest Management]
       operationId: listAdminTreatmentGuides
       summary: List pest treatment guides
-      description: Cursor-paginated list of treatment guides filterable by pestId, cropId, and treatment method.
+      description: |
+        Cursor-paginated list of treatment guides filterable by pestId, cropId and treatment
+        method. Retired guides are listed only with `includeInactive=true` (BR-309).
       x-permission: pest.library.view
+      x-business-rules: [BR-309]
       parameters:
         - { name: pestId, in: query, schema: { type: string, format: uuid } }
         - { name: cropId, in: query, schema: { type: string, format: uuid } }
         - { name: method, in: query, schema: { type: string, enum: [organic, chemical, biological, cultural, preventive, curative, integrated_pest_management, nutritional, organic_treatment] } }
+        - { name: includeInactive, in: query, schema: { type: string, enum: ['true', 'false'], default: 'false' }, description: Include retired guides. }
         - { $ref: '#/components/parameters/CursorParam' }
         - { $ref: '#/components/parameters/LimitParam' }
       responses:
@@ -24804,31 +25157,23 @@ paths:
               schema: { $ref: '#/components/schemas/TreatmentGuideList' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
     post:
       tags: [Pest Management]
       operationId: createAdminTreatmentGuide
       summary: Create treatment guide
-      description: Creates a pest treatment guide and logs an audit entry.
+      description: |
+        Creates a pest treatment guide and writes an audit entry (`pest.library.manage`) in the
+        same transaction. `inputId` must be a non-deleted approved-input id (any status), else
+        422. `growingStage`, `frequency` and `restrictions` are static admin text (BR-38, BR-309).
       x-permission: pest.library.manage
+      x-business-rules: [BR-309]
       requestBody:
         required: true
         content:
           application/json:
-            schema:
-              type: object
-              required: [title, method, summary]
-              properties:
-                pestId: { type: string, format: uuid }
-                cropId: { type: string, format: uuid }
-                cropName: { type: string }
-                title: { type: string }
-                method: { type: string, enum: [organic, chemical, biological, cultural, preventive, curative, integrated_pest_management, nutritional, organic_treatment] }
-                summary: { type: string }
-                dosage: { type: string }
-                applicationSteps: { type: array, items: { type: string } }
-                phiDays: { type: integer }
-                safetyNotes: { type: string }
+            schema: { $ref: '#/components/schemas/TreatmentGuideCreateRequest' }
       responses:
         '201':
           description: Created treatment guide.
@@ -24837,6 +25182,121 @@ paths:
               schema: { $ref: '#/components/schemas/TreatmentGuide' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/treatment-guides/{id}:
+    patch:
+      tags: [Pest Management]
+      operationId: updateAdminTreatmentGuide
+      summary: Edit or retire a treatment guide
+      description: |
+        Changes any field of the guide (BR-309); `null` clears an optional field, `applicationSteps`
+        replaces. `isActive: false` retires the guide (hidden from the farmer endpoint and the
+        default admin list); no DELETE exists. An unknown `inputId` is 422; an unknown guide id is
+        404. Sets `updatedBy` to the admin and writes an `audit_log` row
+        (`treatment_guide.update`, before and after) in the same transaction.
+      x-permission: pest.library.manage
+      x-business-rules: [BR-309]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TreatmentGuideUpdateRequest' }
+      responses:
+        '200':
+          description: Updated treatment guide.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TreatmentGuide' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/weather-risk-notes:
+    get:
+      tags: [Pest Management]
+      operationId: listAdminWeatherRiskNotes
+      summary: List every weather risk note (admin)
+      description: |
+        Lists every weather risk note, retired and expired included, newest first, with
+        `isActive`, `createdBy` and `updatedBy` (BR-310). Static admin text (BR-38).
+      x-permission: pest.library.manage
+      x-business-rules: [BR-38, BR-310]
+      responses:
+        '200':
+          description: All weather risk notes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AdminWeatherRiskNote' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+    post:
+      tags: [Pest Management]
+      operationId: createAdminWeatherRiskNote
+      summary: Write a weather risk note
+      description: |
+        Creates a static weather risk advisory (BR-310); `createdBy` is the admin. `validFrom`
+        after `validUntil` is 422 `VALIDATION_FAILED`. Writes an `audit_log` row
+        (`weather_risk_note.create`) in the same transaction. Nothing generates, schedules or
+        computes a note, a risk level or a window (BR-38).
+      x-permission: pest.library.manage
+      x-business-rules: [BR-38, BR-310]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WeatherRiskNoteCreateRequest' }
+      responses:
+        '201':
+          description: Created weather risk note.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminWeatherRiskNote' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/weather-risk-notes/{id}:
+    patch:
+      tags: [Pest Management]
+      operationId: updateAdminWeatherRiskNote
+      summary: Edit or retire a weather risk note
+      description: |
+        Changes any field (BR-310); `null` clears an optional one. `isActive: false` retires the
+        note (no DELETE). The window is checked on the note as it will be after the patch:
+        `validFrom` after `validUntil` is 422. Unknown id 404. Sets `updatedBy` and writes an
+        `audit_log` row (`weather_risk_note.update`, before and after) in the same transaction.
+      x-permission: pest.library.manage
+      x-business-rules: [BR-38, BR-310]
+      parameters:
+        - { $ref: '#/components/parameters/IdParam' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/WeatherRiskNoteUpdateRequest' }
+      responses:
+        '200':
+          description: Updated weather risk note.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminWeatherRiskNote' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -28012,6 +28472,13 @@ components:
           type: [string, 'null']
           maxLength: 200
           description: Who applied it (BR-56k). Free text by owner default; not a worker reference.
+        nextApplicationDate:
+          type: [string, 'null']
+          format: date
+          description: >-
+            The date the farmer set for the next application of this input (BR-311), or `null` when
+            none. Never before `appliedOn`. Farmer-set only: the server never creates or suggests a
+            date (BR-38). Present on every crop-input response (single, per-crop list, farm-wide list).
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
 
@@ -28057,6 +28524,12 @@ components:
         purpose: { type: string, minLength: 1, maxLength: 100, description: 'BR-56k. Trimmed; free text or a stable option code.' }
         targetPest: { type: string, minLength: 1, maxLength: 200, description: 'BR-56k. Trimmed; free text or a stable option code.' }
         appliedBy: { type: string, minLength: 1, maxLength: 200, description: 'BR-56k. Trimmed free text (who applied it).' }
+        nextApplicationDate:
+          type: [string, 'null']
+          format: date
+          description: >-
+            BR-311. Optional, farmer-set. A real calendar date on or after `appliedOn`; earlier is
+            422 `VALIDATION_FAILED` and nothing is written. Absent or `null` means no next date.
 
     UpdateCropInputRequest:
       type: object
@@ -28085,6 +28558,13 @@ components:
         purpose: { type: [string, 'null'], minLength: 1, maxLength: 100, description: 'BR-56k. null clears it.' }
         targetPest: { type: [string, 'null'], minLength: 1, maxLength: 200, description: 'BR-56k. null clears it.' }
         appliedBy: { type: [string, 'null'], minLength: 1, maxLength: 200, description: 'BR-56k. null clears it.' }
+        nextApplicationDate:
+          type: [string, 'null']
+          format: date
+          description: >-
+            BR-311. A real calendar date; `null` clears it. Judged against the `appliedOn` the row
+            will have after the patch (so changing only `appliedOn` past a stored date is refused
+            too): earlier is 422 `VALIDATION_FAILED` and nothing is written.
 
     CropInputsListResponse:
       type: object
@@ -28128,6 +28608,11 @@ components:
 
     CropNpkContributionResponse:
       type: object
+      description: |
+        Totals are kg of nutrient applied to the whole planting (BR-56f). `reference` is per hectare and
+        `plotAreaAcres` is the plot's area in acres: different bases, shown side by side, never converted or compared by the
+        server (BR-307, BR-38).
+      additionalProperties: false
       required:
         - farmCropId
         - totalInputsCount
@@ -28136,14 +28621,88 @@ components:
         - totalPhosphorusKg
         - totalPotassiumKg
         - totalCostInr
+        - reference
+        - plotAreaAcres
       properties:
         farmCropId: { type: string, format: uuid }
         totalInputsCount: { type: integer, minimum: 0 }
-        totalQuantityKg: { type: number, minimum: 0 }
-        totalNitrogenKg: { type: number, minimum: 0 }
-        totalPhosphorusKg: { type: number, minimum: 0 }
-        totalPotassiumKg: { type: number, minimum: 0 }
+        totalQuantityKg: { type: number, minimum: 0, description: kg, whole planting. }
+        totalNitrogenKg: { type: number, minimum: 0, description: kg of N, whole planting. }
+        totalPhosphorusKg: { type: number, minimum: 0, description: kg of P, whole planting. }
+        totalPotassiumKg: { type: number, minimum: 0, description: kg of K, whole planting. }
         totalCostInr: { $ref: '#/components/schemas/Money' }
+        reference:
+          description: BR-307. The crop's reference values; null when the crop has none saved (or every saved value is null).
+          oneOf:
+            - $ref: '#/components/schemas/CropReferenceBlock'
+            - type: 'null'
+        plotAreaAcres:
+          type: [number, 'null']
+          description: BR-307. `plots.area_acres` of the planting's plot; null when not recorded.
+
+    CropReferenceBlock:
+      type: object
+      description: |
+        BR-307. The farmer-visible reference values of a crop: exactly these six keys (an allow-list;
+        never who saved them or when). N, P and K are kg of nutrient per hectare per crop cycle.
+      additionalProperties: false
+      required: [soilPhMin, soilPhMax, nKgPerHa, pKgPerHa, kKgPerHa, note]
+      properties:
+        soilPhMin: { type: [number, 'null'], minimum: 0, maximum: 14, description: Ideal soil pH, lower bound. }
+        soilPhMax: { type: [number, 'null'], minimum: 0, maximum: 14, description: Ideal soil pH, upper bound. }
+        nKgPerHa: { type: [number, 'null'], minimum: 0, description: Recommended N, kg of nutrient per hectare per crop cycle. }
+        pKgPerHa: { type: [number, 'null'], minimum: 0, description: Recommended P, kg of nutrient per hectare per crop cycle. }
+        kKgPerHa: { type: [number, 'null'], minimum: 0, description: Recommended K, kg of nutrient per hectare per crop cycle. }
+        note: { type: [string, 'null'], maxLength: 2000 }
+
+    CropPlantingReference:
+      type: object
+      description: |
+        BR-307. Response of `GET /farmers/me/crops/{farmCropId}/reference-values`: the planting, its
+        crop, and the crop's reference values (null when none are saved or all are null).
+      additionalProperties: false
+      required: [farmCropId, cropId, reference]
+      properties:
+        farmCropId: { type: string, format: uuid }
+        cropId: { type: string, format: uuid, description: '`farm_crops.crop_id`, the crop master row.' }
+        reference:
+          oneOf:
+            - $ref: '#/components/schemas/CropReferenceBlock'
+            - type: 'null'
+
+    CropReferenceValues:
+      type: object
+      description: |
+        BR-307. A crop's admin-set reference values. Every value is null when none were saved
+        (`updatedBy` and `updatedAt` too). N, P and K are kg of nutrient per hectare per crop cycle.
+      required: [cropId, soilPhMin, soilPhMax, nKgPerHa, pKgPerHa, kKgPerHa, note, updatedBy, updatedAt]
+      properties:
+        cropId: { type: string, format: uuid }
+        soilPhMin: { type: [number, 'null'], minimum: 0, maximum: 14, description: Ideal soil pH, lower bound (one decimal). }
+        soilPhMax: { type: [number, 'null'], minimum: 0, maximum: 14, description: Ideal soil pH, upper bound (one decimal). }
+        nKgPerHa: { type: [number, 'null'], minimum: 0, maximum: 999999.99, description: Recommended N, kg of nutrient per hectare per crop cycle. }
+        pKgPerHa: { type: [number, 'null'], minimum: 0, maximum: 999999.99, description: Recommended P, kg of nutrient per hectare per crop cycle. }
+        kKgPerHa: { type: [number, 'null'], minimum: 0, maximum: 999999.99, description: Recommended K, kg of nutrient per hectare per crop cycle. }
+        note: { type: [string, 'null'], maxLength: 2000 }
+        updatedBy: { type: [string, 'null'], format: uuid, description: The admin who last saved the set. }
+        updatedAt: { type: [string, 'null'], format: date-time }
+
+    CropReferenceValuesPut:
+      type: object
+      description: |
+        BR-307. Body of `PUT /admin/crop-master/{id}/reference-values`: a full replacement, so every
+        key is required and `null` clears it. N, P and K are kg of nutrient per hectare per crop cycle
+        (not per planting, not per acre). `soilPhMin` must not be above `soilPhMax`, and the two are set together
+        or both null (422 `VALIDATION_FAILED` otherwise).
+      additionalProperties: false
+      required: [soilPhMin, soilPhMax, nKgPerHa, pKgPerHa, kKgPerHa, note]
+      properties:
+        soilPhMin: { type: [number, 'null'], minimum: 0, maximum: 14, multipleOf: 0.1, description: Ideal soil pH, lower bound; at most one decimal. }
+        soilPhMax: { type: [number, 'null'], minimum: 0, maximum: 14, multipleOf: 0.1, description: Ideal soil pH, upper bound; at most one decimal. }
+        nKgPerHa: { type: [number, 'null'], minimum: 0, maximum: 999999.99, multipleOf: 0.01, description: Recommended N, kg of nutrient per hectare per crop cycle; at most two decimals. }
+        pKgPerHa: { type: [number, 'null'], minimum: 0, maximum: 999999.99, multipleOf: 0.01, description: Recommended P, kg of nutrient per hectare per crop cycle; at most two decimals. }
+        kKgPerHa: { type: [number, 'null'], minimum: 0, maximum: 999999.99, multipleOf: 0.01, description: Recommended K, kg of nutrient per hectare per crop cycle; at most two decimals. }
+        note: { type: [string, 'null'], minLength: 1, maxLength: 2000, description: Trimmed; a blank note is 422 (send null to clear). }
 
     CropMilestone:
       type: object
@@ -28556,7 +29115,7 @@ components:
     AdminFarmerListItem:
       type: object
       description: One farmer in the admin directory (BR-108). Admin-only; never served to a customer (BR-16).
-      required: [id, tohfaFarmerId, fullName, mobile, accountStatus, applicationStatus, kycStatus, zone, overallRating, ratingTier, landLocationCount, isMarketBlocked, createdAt]
+      required: [id, tohfaFarmerId, fullName, mobile, accountStatus, applicationStatus, kycStatus, zone, overallRating, ratingTier, landLocationCount, isMarketBlocked, createdAt, village, farmingType, areaAcres]
       properties:
         id: { type: string, format: uuid }
         tohfaFarmerId: { type: string }
@@ -28577,6 +29136,9 @@ components:
         landLocationCount: { type: integer, minimum: 0, description: Live land locations (`farms` rows). }
         isMarketBlocked: { type: boolean }
         createdAt: { type: string, format: date-time }
+        village: { type: [string, 'null'], description: 'BR-313: `farmers.village`.' }
+        farmingType: { type: [string, 'null'], description: 'BR-313: `farmers.farming_type` as registered (free text, e.g. Organic).' }
+        areaAcres: { type: [string, 'null'], pattern: '^\d+\.\d{2}$', description: 'BR-313: SQL SUM of the farmer''s live farms `area_acres`, rounded to 2 places, e.g. "3.75". Null when no live farm records an area.' }
 
     AdminFarmerListResponse:
       type: object
@@ -30362,11 +30924,12 @@ components:
     PestLibraryEntry:
       type: object
       description: >-
-        A global pest/disease/weed/deficiency reference catalog entry (FR-F07).
-        NOT zone-scoped — every caller reads the same row. Static admin-curated
-        content: recommendedTreatment/intervalDays/phiDays describe the catalog
-        entry itself, never a system-generated per-farmer suggestion (BR-38).
-      required: [id, name, category, riskLevel, createdAt]
+        A global pest/disease/weed/deficiency reference catalog entry (FR-F07), farmer view
+        (allow-list: no isActive; retired entries are never served, BR-308). NOT zone-scoped —
+        every caller reads the same row. Static admin-curated content:
+        recommendedTreatment/intervalDays/phiDays describe the catalog entry itself, never a
+        system-generated per-farmer suggestion (BR-38).
+      required: [id, name, category, riskLevel, crops, cropIds, createdAt]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
@@ -30380,7 +30943,11 @@ components:
         crops:
           type: array
           items: { type: string }
-          description: Host crops this entry is known to affect.
+          description: Host crop names (compatibility copy of the linked crop names, or legacy text).
+        cropIds:
+          type: array
+          items: { type: string, format: uuid }
+          description: Crop master ids this entry is linked to, in crop-name order (BR-308).
         season: { type: [string, 'null'] }
         symptoms:
           type: array
@@ -30400,22 +30967,45 @@ components:
     WeatherRiskNote:
       type: object
       description: >-
-        An admin-authored, region-scoped weather/risk advisory note (FR-F07). NOT
-        farmer-owned. Static hand-typed content, not a computed risk model wired
-        to a live weather feed (BR-38).
-      required: [id, region, note, createdAt]
+        An admin-authored, region-scoped weather/risk advisory note (FR-F07), farmer view
+        (allow-list: no createdBy, updatedBy or isActive, BR-310). NOT farmer-owned. Static
+        hand-typed content, not a computed risk model wired to a live weather feed (BR-38).
+      required: [id, region, note, riskLevel, validFrom, validUntil, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         region: { type: string }
         note: { type: string }
-        riskLevel:
-          type: [string, 'null']
-          enum: [High, Medium, Low, null]
+        riskLevel: { type: [string, 'null'] }
         validFrom: { type: [string, 'null'], format: date }
         validUntil: { type: [string, 'null'], format: date }
-        createdBy: { type: [string, 'null'], format: uuid }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
+
+    PestTreatmentGuide:
+      type: object
+      description: >-
+        A treatment guide as the farmer sees it (BR-309): an allow-list, never createdBy,
+        updatedBy or isActive. inputName is null unless the linked input is APPROVED and not
+        deleted (BR-304 rule 4). Static admin text (BR-38).
+      required: [id, pestId, cropId, cropName, title, method, summary, dosage, applicationSteps, phiDays, safetyNotes, inputId, inputName, growingStage, frequency, restrictions, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        pestId: { type: [string, 'null'], format: uuid }
+        cropId: { type: [string, 'null'], format: uuid }
+        cropName: { type: [string, 'null'] }
+        title: { type: string }
+        method: { type: string, enum: [organic, chemical, biological, cultural, preventive, curative, integrated_pest_management, nutritional, organic_treatment] }
+        summary: { type: string }
+        dosage: { type: [string, 'null'] }
+        applicationSteps: { type: array, items: { type: string } }
+        phiDays: { type: [integer, 'null'] }
+        safetyNotes: { type: [string, 'null'] }
+        inputId: { type: [string, 'null'], format: uuid }
+        inputName: { type: [string, 'null'] }
+        growingStage: { type: [string, 'null'] }
+        frequency: { type: [string, 'null'] }
+        restrictions: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time }
 
     AdminPestIncidentSummary:
       type: object
@@ -31426,8 +32016,11 @@ components:
 
     CatalogOptionKind:
       type: string
-      description: BR-274. Which master list an option belongs to.
-      enum: [LIVESTOCK_SPECIES, LIVESTOCK_BREED, PLANT_TYPE, TOOL, EQUIPMENT, MACHINERY, FUEL_TYPE]
+      description: |
+        BR-274, BR-306. Which master list an option belongs to. APPLICATION_METHOD (what
+        crop_inputs.application_method stores, by name) and INPUT_PURPOSE (coded: what
+        crop_inputs.purpose stores) are the BR-306 input lists.
+      enum: [LIVESTOCK_SPECIES, LIVESTOCK_BREED, PLANT_TYPE, TOOL, EQUIPMENT, MACHINERY, FUEL_TYPE, APPLICATION_METHOD, INPUT_PURPOSE]
 
     AdminCatalogOption:
       type: object
@@ -31442,7 +32035,7 @@ components:
           description: The species of a LIVESTOCK_BREED; null for every other kind.
         code:
           type: [string, 'null']
-          description: LIVESTOCK_SPECIES only (what livestock_animals.species stores); null otherwise. Immutable.
+          description: LIVESTOCK_SPECIES (what livestock_animals.species stores) and INPUT_PURPOSE (what crop_inputs.purpose stores) only; null otherwise. Unique per kind, immutable.
           example: CATTLE
         name: { type: string, minLength: 1, maxLength: 120, example: Cattle }
         nameTa: { type: [string, 'null'], maxLength: 120 }
@@ -31487,7 +32080,7 @@ components:
 
     CatalogOptionCreateRequest:
       type: object
-      description: BR-274. Body of `POST /admin/catalog-options`. No `code` (derived for a species) and no `isActive` (new options are active).
+      description: BR-274, BR-306. Body of `POST /admin/catalog-options`. No `code` (derived for a species or an input purpose) and no `isActive` (new options are active).
       required: [kind, name]
       properties:
         kind: { $ref: '#/components/schemas/CatalogOptionKind' }
@@ -38445,7 +39038,7 @@ components:
     AdminZoneListItem:
       type: object
       description: Agricultural zone summary for list and picker surfaces (BR-161).
-      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, isActive, createdAt]
+      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, isActive, createdAt, district, updatedAt, farmAreaAcres]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -38461,6 +39054,9 @@ components:
           example: [Ooty, Udhagamandalam]
         isActive: { type: boolean }
         createdAt: { type: string, format: date-time }
+        district: { type: [string, 'null'], example: The Nilgiris, description: 'BR-313: `zone_taluks.district` of the zone''s taluks; null when the zone has no taluks.' }
+        updatedAt: { type: string, format: date-time, description: 'BR-313: `zones.updated_at`, or `createdAt` when the zone was never edited.' }
+        farmAreaAcres: { type: [string, 'null'], pattern: '^\d+\.\d{2}$', example: '3.75', description: 'BR-313: SQL SUM of `farms.area_acres` over the live farms of the zone''s live farmers, 2 decimals. Null when no farm records an area.' }
 
     ZoneManager:
       type: object
@@ -38475,7 +39071,7 @@ components:
     AdminZoneDetail:
       type: object
       description: Comprehensive agricultural zone detail (BR-161).
-      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, manager, isActive, createdAt]
+      required: [id, code, shortCode, name, warehouseId, warehouseName, description, taluks, manager, isActive, createdAt, district, updatedAt, farmAreaAcres]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -38495,6 +39091,9 @@ components:
             - { type: 'null' }
         isActive: { type: boolean }
         createdAt: { type: string, format: date-time }
+        district: { type: [string, 'null'], example: The Nilgiris, description: 'BR-313: as on the list item.' }
+        updatedAt: { type: string, format: date-time }
+        farmAreaAcres: { type: [string, 'null'], pattern: '^\d+\.\d{2}$', example: '3.75', description: 'BR-313: as on the list item.' }
 
     StaffBankAccount:
       type: object
@@ -38846,9 +39445,24 @@ components:
         mimeType: { type: string, minLength: 1, maxLength: 120 }
         sizeBytes: { type: integer, minimum: 1 }
 
+    InputType:
+      type: string
+      description: BR-304. The crop_inputs.input_type set (without FERTIGATION).
+      enum: [FERTILIZER, MANURE, BIO_INPUT, PESTICIDE, OTHER]
+
+    InputUnit:
+      type: string
+      description: BR-304. The crop_inputs.unit set.
+      enum: [KG, LITRE, GRAM, ML, BAG, TONNE, OTHER]
+
     InputCatalogPublic:
       type: object
-      required: [id, code, name, category, subcategory, farmingType, manufacturer, registrationId, composition, applicableCrops, dosage, applicationMethod, status, supportingDocs, createdAt, updatedAt]
+      description: |
+        BR-304 rule 5. The farmer item: an explicit allow-list. Never carries referenceNote,
+        statusReason, supportingDocs, approvedBy, approvedAt, createdBy or updatedBy. Only
+        APPROVED rows are served, and an APPROVED row always has category and manufacturer.
+      additionalProperties: false
+      required: [id, code, name, category, subcategory, farmingType, manufacturer, registrationId, composition, applicableCrops, dosage, applicationMethod, inputType, defaultUnit, phiDays, nitrogenPct, phosphorusPct, potassiumPct, status, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         code: { type: string }
@@ -38862,21 +39476,64 @@ components:
         applicableCrops: { type: array, items: { type: string } }
         dosage: { type: [string, 'null'] }
         applicationMethod: { type: [string, 'null'] }
+        inputType:
+          oneOf:
+            - { $ref: '#/components/schemas/InputType' }
+            - { type: 'null' }
+        defaultUnit:
+          oneOf:
+            - { $ref: '#/components/schemas/InputUnit' }
+            - { type: 'null' }
+        phiDays: { type: [integer, 'null'], minimum: 0, maximum: 365, description: Pre-harvest interval in days. }
+        nitrogenPct: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        phosphorusPct: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        potassiumPct: { type: [number, 'null'], minimum: 0, maximum: 100 }
         status: { $ref: '#/components/schemas/InputStatus' }
-        supportingDocs: { type: array, items: { $ref: '#/components/schemas/SupportingDoc' } }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
 
     InputCatalogAdmin:
-      allOf:
-        - $ref: '#/components/schemas/InputCatalogPublic'
-        - type: object
-          required: [referenceNote, statusReason, approvedBy, approvedAt]
-          properties:
-            referenceNote: { type: [string, 'null'] }
-            statusReason: { type: [string, 'null'] }
-            approvedBy: { type: [string, 'null'], format: uuid }
-            approvedAt: { type: [string, 'null'], format: date-time }
+      type: object
+      description: |
+        The admin item. `category` and `manufacturer` are null only on a PENDING row (a farmer's
+        request, BR-305 rule 4) until an admin completes them.
+      additionalProperties: false
+      required: [id, code, name, category, subcategory, farmingType, manufacturer, registrationId, composition, applicableCrops, dosage, applicationMethod, inputType, defaultUnit, phiDays, nitrogenPct, phosphorusPct, potassiumPct, status, supportingDocs, referenceNote, statusReason, approvedBy, approvedAt, createdBy, updatedBy, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        name: { type: string }
+        category: { type: [string, 'null'] }
+        subcategory: { type: [string, 'null'] }
+        farmingType: { type: [string, 'null'] }
+        manufacturer: { type: [string, 'null'] }
+        registrationId: { type: [string, 'null'] }
+        composition: { type: [string, 'null'] }
+        applicableCrops: { type: array, items: { type: string } }
+        dosage: { type: [string, 'null'] }
+        applicationMethod: { type: [string, 'null'] }
+        inputType:
+          oneOf:
+            - { $ref: '#/components/schemas/InputType' }
+            - { type: 'null' }
+        defaultUnit:
+          oneOf:
+            - { $ref: '#/components/schemas/InputUnit' }
+            - { type: 'null' }
+        phiDays: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        nitrogenPct: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        phosphorusPct: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        potassiumPct: { type: [number, 'null'], minimum: 0, maximum: 100 }
+        status: { $ref: '#/components/schemas/InputStatus' }
+        supportingDocs: { type: array, items: { $ref: '#/components/schemas/SupportingDoc' } }
+        referenceNote: { type: [string, 'null'], description: Admin-only. On a farmer request, the farmer's note. }
+        statusReason: { type: [string, 'null'] }
+        approvedBy: { type: [string, 'null'], format: uuid }
+        approvedAt: { type: [string, 'null'], format: date-time }
+        createdBy: { type: [string, 'null'], format: uuid, description: On a farmer request, the farmer's user id. }
+        updatedBy: { type: [string, 'null'], format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
 
     InputCatalogCreateRequest:
       type: object
@@ -38894,6 +39551,12 @@ components:
         applicableCrops: { type: array, maxItems: 100, items: { type: string } }
         dosage: { type: string, maxLength: 500 }
         applicationMethod: { type: string, maxLength: 500 }
+        inputType: { $ref: '#/components/schemas/InputType' }
+        defaultUnit: { $ref: '#/components/schemas/InputUnit' }
+        phiDays: { type: integer, minimum: 0, maximum: 365 }
+        nitrogenPct: { type: number, minimum: 0, maximum: 100, multipleOf: 0.01, description: 'BR-304 / BR-56: N+P+K must not exceed 100.' }
+        phosphorusPct: { type: number, minimum: 0, maximum: 100, multipleOf: 0.01 }
+        potassiumPct: { type: number, minimum: 0, maximum: 100, multipleOf: 0.01 }
         status: { $ref: '#/components/schemas/InputStatus', default: PENDING }
         referenceNote: { type: string, maxLength: 2000 }
         statusReason: { type: string, maxLength: 500 }
@@ -38901,7 +39564,12 @@ components:
 
     InputCatalogUpdateRequest:
       type: object
+      description: |
+        At least one field. `null` clears a nullable field. `category` and `manufacturer` cannot
+        be cleared. N+P+K <= 100 is checked on the row as it will be after the patch (BR-304);
+        leaving `PENDING` needs `category` and `manufacturer` (BR-305).
       additionalProperties: false
+      minProperties: 1
       properties:
         code: { type: string, minLength: 2, maxLength: 60 }
         name: { type: string, minLength: 2, maxLength: 200 }
@@ -38914,10 +39582,59 @@ components:
         applicableCrops: { type: array, maxItems: 100, items: { type: string } }
         dosage: { type: [string, 'null'], maxLength: 500 }
         applicationMethod: { type: [string, 'null'], maxLength: 500 }
+        inputType:
+          oneOf:
+            - { $ref: '#/components/schemas/InputType' }
+            - { type: 'null' }
+        defaultUnit:
+          oneOf:
+            - { $ref: '#/components/schemas/InputUnit' }
+            - { type: 'null' }
+        phiDays: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        nitrogenPct: { type: [number, 'null'], minimum: 0, maximum: 100, multipleOf: 0.01 }
+        phosphorusPct: { type: [number, 'null'], minimum: 0, maximum: 100, multipleOf: 0.01 }
+        potassiumPct: { type: [number, 'null'], minimum: 0, maximum: 100, multipleOf: 0.01 }
         status: { $ref: '#/components/schemas/InputStatus' }
         referenceNote: { type: [string, 'null'], maxLength: 2000 }
         statusReason: { type: [string, 'null'], maxLength: 500 }
         supportingDocs: { type: array, maxItems: 20, items: { $ref: '#/components/schemas/SupportingDoc' } }
+
+    InputSuggestionCreateRequest:
+      type: object
+      description: BR-305. Body of `POST /inputs/suggestions`. Strict; no status, code or category.
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { type: string, minLength: 2, maxLength: 200, description: Trimmed. }
+        inputType: { $ref: '#/components/schemas/InputType' }
+        manufacturer: { type: string, minLength: 1, maxLength: 200 }
+        composition: { type: string, maxLength: 2000 }
+        note: { type: string, maxLength: 1000, description: Stored as the admin-only referenceNote; never returned to the farmer. }
+
+    InputSuggestion:
+      type: object
+      description: BR-305 rule 6. One of the caller's requests (an allow-list).
+      additionalProperties: false
+      required: [id, code, name, inputType, status, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: REQ-3FA9C01B }
+        name: { type: string }
+        inputType:
+          oneOf:
+            - { $ref: '#/components/schemas/InputType' }
+            - { type: 'null' }
+        status: { $ref: '#/components/schemas/InputStatus' }
+        createdAt: { type: string, format: date-time }
+
+    InputSuggestionList:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/InputSuggestion' }
 
     SystemConfigItem:
       type: object
@@ -39036,14 +39753,15 @@ components:
 
     AdminPestItem:
       type: object
-      required: [id, name, category, riskLevel, crops, symptoms, organicTreatments, prevention]
+      required: [id, name, category, riskLevel, crops, cropIds, symptoms, organicTreatments, prevention, isActive, createdAt, updatedAt]
       properties:
         id: { type: string, format: uuid }
         name: { type: string }
         scientificName: { type: [string, 'null'] }
         category: { type: string }
         riskLevel: { type: string }
-        crops: { type: array, items: { type: string } }
+        crops: { type: array, items: { type: string }, description: Linked crop names in name order, or legacy names as sent. }
+        cropIds: { type: array, items: { type: string, format: uuid }, description: Linked crop master ids, in crop-name order (BR-308). }
         season: { type: [string, 'null'] }
         symptoms: { type: array, items: { type: string } }
         organicTreatments: { type: array, items: { type: string } }
@@ -39051,7 +39769,105 @@ components:
         recommendedTreatment: { type: [string, 'null'] }
         intervalDays: { type: [integer, 'null'] }
         phiDays: { type: [integer, 'null'] }
+        isActive: { type: boolean, description: false = retired (BR-308). }
         createdAt: { type: string, format: date-time }
+        updatedAt: { type: [string, 'null'], format: date-time }
+
+    AdminPestCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, category]
+      description: Send `cropIds` or `crops`, never both (422). BR-308.
+      properties:
+        name: { type: string, minLength: 2, maxLength: 160 }
+        scientificName: { type: string, minLength: 1, maxLength: 200 }
+        category: { type: string, minLength: 1, maxLength: 80 }
+        riskLevel: { type: string, minLength: 1, maxLength: 40, default: Medium }
+        crops: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 80 }, description: Legacy crop names; stored as sent and linked by name. }
+        cropIds: { type: array, maxItems: 50, items: { type: string, format: uuid }, description: Crop master ids (not deleted). }
+        season: { type: string, minLength: 1, maxLength: 80 }
+        symptoms: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 300 } }
+        organicTreatments: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 300 } }
+        prevention: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 300 } }
+        recommendedTreatment: { type: string, minLength: 1, maxLength: 500 }
+        intervalDays: { type: integer, minimum: 0, maximum: 365 }
+        phiDays: { type: integer, minimum: 0, maximum: 365 }
+
+    AdminPestUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Any create field; `null` clears an optional one; arrays replace. `cropIds` and `crops` never together (422). BR-308.
+      properties:
+        name: { type: string, minLength: 2, maxLength: 160 }
+        scientificName: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        category: { type: string, minLength: 1, maxLength: 80 }
+        riskLevel: { type: string, minLength: 1, maxLength: 40 }
+        crops: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 80 } }
+        cropIds: { type: array, maxItems: 50, items: { type: string, format: uuid } }
+        season: { type: [string, 'null'], minLength: 1, maxLength: 80 }
+        symptoms: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 300 } }
+        organicTreatments: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 300 } }
+        prevention: { type: array, maxItems: 50, items: { type: string, minLength: 1, maxLength: 300 } }
+        recommendedTreatment: { type: [string, 'null'], minLength: 1, maxLength: 500 }
+        intervalDays: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        phiDays: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        isActive: { type: boolean, description: false retires, true reactivates. }
+
+    InputsSummary:
+      type: object
+      additionalProperties: false
+      required: [total, approved, pending, inactive, recent, latestPending]
+      properties:
+        total: { type: integer, minimum: 0, description: Live rows of any status. }
+        approved: { type: integer, minimum: 0 }
+        pending: { type: integer, minimum: 0 }
+        inactive: { type: integer, minimum: 0 }
+        recent:
+          type: array
+          maxItems: 2
+          description: The two most recently changed live rows, newest first.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, code, name, status, updatedAt]
+            properties:
+              id: { type: string, format: uuid }
+              code: { type: string }
+              name: { type: string }
+              status: { $ref: '#/components/schemas/InputStatus' }
+              updatedAt: { type: string, format: date-time }
+        latestPending:
+          type: [object, 'null']
+          additionalProperties: false
+          description: The newest PENDING row, or null when none is waiting.
+          required: [id, name, createdAt]
+          properties:
+            id: { type: string, format: uuid }
+            name: { type: string }
+            createdAt: { type: string, format: date-time }
+
+    PestLibrarySummary:
+      type: object
+      additionalProperties: false
+      required: [pests, guides, recentPests]
+      properties:
+        pests: { type: integer, minimum: 0, description: Active pest library entries. }
+        guides: { type: integer, minimum: 0, description: Active treatment guides. }
+        recentPests:
+          type: array
+          maxItems: 2
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, name, category, riskLevel, cropCount, updatedAt]
+            properties:
+              id: { type: string, format: uuid }
+              name: { type: string }
+              category: { type: string }
+              riskLevel: { type: string }
+              cropCount: { type: integer, minimum: 0 }
+              updatedAt: { type: string, format: date-time }
 
     AdminPestList:
       type: object
@@ -39075,9 +39891,57 @@ components:
         applicationSteps: { type: array, items: { type: string } }
         phiDays: { type: [integer, 'null'] }
         safetyNotes: { type: [string, 'null'] }
+        inputId: { type: [string, 'null'], format: uuid, description: Linked approved input (BR-309). }
+        growingStage: { type: [string, 'null'] }
+        frequency: { type: [string, 'null'] }
+        restrictions: { type: [string, 'null'] }
         isActive: { type: boolean }
         createdBy: { type: [string, 'null'], format: uuid }
+        updatedBy: { type: [string, 'null'], format: uuid }
         createdAt: { type: string, format: date-time }
+        updatedAt: { type: [string, 'null'], format: date-time }
+
+    TreatmentGuideCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [title, method, summary]
+      properties:
+        pestId: { type: string, format: uuid }
+        cropId: { type: string, format: uuid }
+        cropName: { type: string, minLength: 1, maxLength: 120 }
+        title: { type: string, minLength: 2, maxLength: 200 }
+        method: { type: string, enum: [organic, chemical, biological, cultural, preventive, curative, integrated_pest_management, nutritional, organic_treatment] }
+        summary: { type: string, minLength: 3, maxLength: 2000 }
+        dosage: { type: string, minLength: 1, maxLength: 200 }
+        applicationSteps: { type: array, maxItems: 25, items: { type: string, minLength: 1, maxLength: 500 } }
+        phiDays: { type: integer, minimum: 0, maximum: 365 }
+        safetyNotes: { type: string, minLength: 1, maxLength: 1000 }
+        inputId: { type: string, format: uuid, description: Non-deleted approved_inputs id (any status), else 422. }
+        growingStage: { type: string, minLength: 1, maxLength: 120 }
+        frequency: { type: string, minLength: 1, maxLength: 200 }
+        restrictions: { type: string, minLength: 1, maxLength: 1000 }
+
+    TreatmentGuideUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Any create field; `null` clears an optional one; `applicationSteps` replaces. BR-309.
+      properties:
+        pestId: { type: [string, 'null'], format: uuid }
+        cropId: { type: [string, 'null'], format: uuid }
+        cropName: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        title: { type: string, minLength: 2, maxLength: 200 }
+        method: { type: string, enum: [organic, chemical, biological, cultural, preventive, curative, integrated_pest_management, nutritional, organic_treatment] }
+        summary: { type: string, minLength: 3, maxLength: 2000 }
+        dosage: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        applicationSteps: { type: array, maxItems: 25, items: { type: string, minLength: 1, maxLength: 500 } }
+        phiDays: { type: [integer, 'null'], minimum: 0, maximum: 365 }
+        safetyNotes: { type: [string, 'null'], minLength: 1, maxLength: 1000 }
+        inputId: { type: [string, 'null'], format: uuid }
+        growingStage: { type: [string, 'null'], minLength: 1, maxLength: 120 }
+        frequency: { type: [string, 'null'], minLength: 1, maxLength: 200 }
+        restrictions: { type: [string, 'null'], minLength: 1, maxLength: 1000 }
+        isActive: { type: boolean, description: false retires, true reactivates. }
 
     TreatmentGuideList:
       type: object
@@ -39085,6 +39949,48 @@ components:
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/TreatmentGuide' } }
         page: { $ref: '#/components/schemas/PageMeta' }
+
+    AdminWeatherRiskNote:
+      type: object
+      description: A weather risk note as the admin sees it (BR-310), retired and expired included.
+      required: [id, region, note, riskLevel, validFrom, validUntil, isActive, createdBy, updatedBy, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        region: { type: string }
+        note: { type: string }
+        riskLevel: { type: [string, 'null'] }
+        validFrom: { type: [string, 'null'], format: date }
+        validUntil: { type: [string, 'null'], format: date }
+        isActive: { type: boolean }
+        createdBy: { type: [string, 'null'], format: uuid }
+        updatedBy: { type: [string, 'null'], format: uuid }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: [string, 'null'], format: date-time }
+
+    WeatherRiskNoteCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [region, note]
+      description: validFrom after validUntil is 422 (BR-310).
+      properties:
+        region: { type: string, minLength: 1, maxLength: 120 }
+        note: { type: string, minLength: 1, maxLength: 2000 }
+        riskLevel: { type: string, minLength: 1, maxLength: 40 }
+        validFrom: { type: string, format: date }
+        validUntil: { type: string, format: date }
+
+    WeatherRiskNoteUpdateRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      description: Any field; `null` clears an optional one; the window is checked after the patch is applied (BR-310).
+      properties:
+        region: { type: string, minLength: 1, maxLength: 120 }
+        note: { type: string, minLength: 1, maxLength: 2000 }
+        riskLevel: { type: [string, 'null'], minLength: 1, maxLength: 40 }
+        validFrom: { type: [string, 'null'], format: date }
+        validUntil: { type: [string, 'null'], format: date }
+        isActive: { type: boolean, description: false retires, true reactivates. }
 
     PlatformBankAccount:
       type: object

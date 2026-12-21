@@ -8,12 +8,13 @@
  *   add  -> POST the trimmed values (optional ones only when filled, a breed with its species id);
  *   edit -> PATCH only the fields that changed; with nothing changed it sends nothing and just closes.
  * Then a success dialog (one OK). A failure keeps the popup open and filled with the reason inline under the
- * fields: 409 means the name is already in this list. There is no code field: the server generates the code.
+ * fields: 409 means the name is already in this list. There is no code field: the server generates the code. For an
+ * input purpose (BR-306) one helper line under the name says so (on edit it shows the fixed code).
  *
  * Mounted only while open, so its hooks are only called then.
  */
 import React, { useState } from 'react';
-import { Modal, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Platform, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { tokens } from '@tohfa/design-tokens';
 import type { CatalogOptionDto } from '../../api/catalogOptions';
 import { useCreateCatalogOption, useUpdateCatalogOption } from '../../api/catalogOptionsHooks';
@@ -26,6 +27,7 @@ import {
   CATALOG_SORT_ORDER_MAX,
   buildCatalogCreateBody,
   buildCatalogPatchBody,
+  catalogCodeNote,
   catalogFormErrorKey,
   catalogFormValues,
   validateCatalogForm,
@@ -54,6 +56,7 @@ export function CatalogOptionForm({ scope, item, onClose }: CatalogOptionFormPro
   const [savedName, setSavedName] = useState<string | null>(null);
 
   const kindLabel = t(CATALOG_KIND_LABEL[item?.kind ?? scope.kind]);
+  const codeNote = catalogCodeNote(item?.kind ?? scope.kind, item);
   const set = (field: keyof CatalogFormValues) => (text: string) => setValues((v) => ({ ...v, [field]: text }));
 
   const save = async () => {
@@ -101,7 +104,8 @@ export function CatalogOptionForm({ scope, item, onClose }: CatalogOptionFormPro
   return (
     <Modal visible transparent animationType="fade" onRequestClose={onClose}>
       <View style={styles.overlay}>
-        <View style={styles.card}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboardWrap}>
+          <View style={styles.card}>
           <View style={styles.header}>
             <Text style={styles.title}>
               {t(item === undefined ? 'produce.catalog.form.titleAdd' : 'produce.catalog.form.titleEdit', { kind: kindLabel })}
@@ -136,6 +140,11 @@ export function CatalogOptionForm({ scope, item, onClose }: CatalogOptionFormPro
             placeholder={t('produce.catalog.form.namePlaceholder')}
             placeholderTextColor={adminColors.placeholder}
           />
+          {codeNote !== null && (
+            <Text testID="catalogForm.codeNote" style={styles.helperText}>
+              {t(codeNote.key, codeNote.params)}
+            </Text>
+          )}
 
           <Text style={styles.fieldLabel}>{t('produce.catalog.form.nameTa')}</Text>
           <TextInput
@@ -188,7 +197,8 @@ export function CatalogOptionForm({ scope, item, onClose }: CatalogOptionFormPro
               <Text style={styles.saveBtnText}>{t('produce.save')}</Text>
             </TouchableOpacity>
           </View>
-        </View>
+          </View>
+        </KeyboardAvoidingView>
       </View>
     </Modal>
   );
@@ -202,6 +212,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     padding: adminSpacing.lg,
   },
+  keyboardWrap: { width: '100%' },
   card: {
     width: '100%',
     backgroundColor: adminColors.card,

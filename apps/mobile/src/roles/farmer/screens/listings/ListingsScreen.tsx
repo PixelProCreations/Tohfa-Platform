@@ -16,7 +16,6 @@ import {
   type Listing,
   type ListingStatusTone,
 } from '../../api/listings';
-import { listingPhotoSource } from './cropImages';
 import { statusLabel, timeLeftLabel } from './listingFormat';
 
 // Simple SVG Icons to match design exactly
@@ -258,7 +257,9 @@ export function ListingsScreen({
             ) : (
               overview.recent.map((item) => {
                 const tone = BADGE_TONE[listingStatusTone(item.status)];
-                const photo = listingPhotoSource(item);
+                // The listing's own uploaded photo only: a listing without one shows the empty tile, never a
+                // bundled stock photo of the crop type (owner 2026-12-15).
+                const uploadedPhoto = item.photos[0];
                 return (
                   <TouchableOpacity
                     key={item.id}
@@ -268,7 +269,7 @@ export function ListingsScreen({
                     accessibilityRole="button"
                   >
                     <View style={[styles.listIconBox, { backgroundColor: colors.brandGreenLight }]}>
-                      {photo !== null ? <Image source={photo} style={styles.realCropImg} /> : null}
+                      {uploadedPhoto ? <Image source={{ uri: uploadedPhoto }} style={styles.realCropImg} /> : null}
                     </View>
                     <View style={styles.listTextCol}>
                       <Text style={styles.listTitle}>{item.cropName}</Text>

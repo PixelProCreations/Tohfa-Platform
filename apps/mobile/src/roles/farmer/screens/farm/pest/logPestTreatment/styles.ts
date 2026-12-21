@@ -1,5 +1,11 @@
 import { Platform, StyleSheet } from 'react-native';
 import { authPalette as P, typography } from '../../../../theme';
+import {
+  FIELD_FONT_SIZE,
+  FIELD_GROUP_GAP,
+  FIELD_LABEL_GAP,
+  fieldBoxSize,
+} from '../../formFieldSizes';
 
 // Layout values lifted verbatim from the original inline styles, named so the
 // stylesheet below carries no bare magic numbers.
@@ -34,8 +40,6 @@ const SIZE = {
   removeBtn: 20,
   photo: 64,
   backBtn: 42,
-  input: 48,
-  select: 50,
   saveBtn: 52,
   lineHeightSmall: 16,
 } as const;
@@ -50,23 +54,21 @@ const DISABLED_OPACITY = 0.7;
 const REMOVE_PHOTO_BG = 'rgba(0, 0, 0, 0.65)';
 const MODAL_SCRIM = 'rgba(0, 0, 0, 0.45)';
 
+// Size comes from the shared farm-form standard (min 52 tall, 12 radius, 14 side padding);
+// colours and border widths stay this screen's own.
 const selectBox = {
-  height: SIZE.select,
-  borderRadius: RADIUS.md,
+  ...fieldBoxSize,
   borderWidth: BORDER.thick,
   backgroundColor: P.white,
-  paddingHorizontal: SPACE.lg,
   flexDirection: 'row',
   alignItems: 'center',
   justifyContent: 'space-between',
 } as const;
 
 const inputFrame = {
-  height: SIZE.input,
-  borderRadius: RADIUS.md,
+  ...fieldBoxSize,
   borderWidth: BORDER.hairline,
   borderColor: P.twGray200,
-  paddingHorizontal: SPACE.base,
 } as const;
 
 export const styles = StyleSheet.create({
@@ -130,12 +132,12 @@ export const styles = StyleSheet.create({
     paddingBottom: SPACE.xxxl,
   },
   formGroup: {
-    marginTop: SPACE.base,
+    marginTop: FIELD_GROUP_GAP,
   },
   labelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: SPACE.s,
+    marginBottom: FIELD_LABEL_GAP,
   },
   label: {
     fontSize: typography.body,
@@ -147,7 +149,7 @@ export const styles = StyleSheet.create({
     fontSize: typography.body,
     fontWeight: '700',
     color: P.twGray800,
-    marginBottom: SPACE.s,
+    marginBottom: FIELD_LABEL_GAP,
   },
   subLabelNoMargin: {
     fontSize: typography.body,
@@ -168,9 +170,15 @@ export const styles = StyleSheet.create({
     borderColor: P.deepPurple600,
   },
   selectBoxText: {
-    fontSize: typography.bodyLarge,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '600',
     color: P.twGray900,
+  },
+  // Same box text, in the placeholder grey, while nothing is chosen yet.
+  selectBoxPlaceholder: {
+    fontSize: FIELD_FONT_SIZE,
+    fontWeight: '600',
+    color: P.twGray400,
   },
   helpText: {
     fontSize: typography.bodySmall,
@@ -240,7 +248,7 @@ export const styles = StyleSheet.create({
   rowTwoCols: {
     flexDirection: 'row',
     gap: SPACE.md,
-    marginTop: SPACE.base,
+    marginTop: FIELD_GROUP_GAP,
   },
   col: {
     flex: 1,
@@ -253,7 +261,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   inputBoxText: {
-    fontSize: typography.body,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '600',
     color: P.twGray900,
   },
@@ -310,7 +318,7 @@ export const styles = StyleSheet.create({
   numInput: {
     ...inputFrame,
     backgroundColor: P.white,
-    fontSize: typography.bodyLarge,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '700',
     color: P.twGray900,
   },
@@ -322,10 +330,12 @@ export const styles = StyleSheet.create({
     justifyContent: 'space-between',
   },
   phiInputText: {
-    fontSize: typography.bodyLarge,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '700',
     color: P.twGray900,
     flex: 1,
+    // The surrounding box already pads top and bottom.
+    paddingVertical: 0,
   },
   autoBadge: {
     backgroundColor: P.twGray200,
@@ -339,19 +349,17 @@ export const styles = StyleSheet.create({
     color: P.twGray500,
   },
   dateBox: {
-    height: SIZE.select,
-    borderRadius: RADIUS.md,
+    ...fieldBoxSize,
     borderWidth: BORDER.hairline,
     borderColor: P.twGray200,
     backgroundColor: P.white,
-    paddingHorizontal: SPACE.base,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     marginTop: SPACE.s,
   },
   dateText: {
-    fontSize: typography.bodyLarge,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '700',
     color: P.twGray900,
   },
@@ -398,6 +406,8 @@ export const styles = StyleSheet.create({
   },
   modalContainer: {
     width: '100%',
+    // Never taller than the screen: a long server list scrolls inside (modalScroll).
+    maxHeight: '100%',
     backgroundColor: P.white,
     borderRadius: RADIUS.xl,
     padding: SPACE.xl,
@@ -444,5 +454,19 @@ export const styles = StyleSheet.create({
     fontSize: typography.bodySmall,
     color: P.twGray500,
     marginTop: SPACE.xxs,
+  },
+  modalScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  modalStateRow: {
+    paddingVertical: SPACE.md,
+    paddingHorizontal: SPACE.sm,
+    gap: SPACE.sm,
+  },
+  modalLinkText: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: P.deepPurple600,
   },
 });

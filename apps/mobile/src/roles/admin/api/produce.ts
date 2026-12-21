@@ -10,6 +10,8 @@
  *   PATCH  /admin/crop-master/{id}             admin.crop_taxonomy.manage (isActive=false deactivates)
  *   GET    /admin/crop-growth-patterns         admin.crop_taxonomy.manage (BR-264)
  *   GET    /admin/crop-attribute-options       admin.crop_taxonomy.manage: botanical name / family / classification / variety lists
+ *   GET    /admin/crop-master/{id}/reference-values   admin.crop_taxonomy.manage (BR-307): soil pH range, N / P / K kg per hectare, note
+ *   PUT    /admin/crop-master/{id}/reference-values   admin.crop_taxonomy.manage (BR-307): replaces the whole set (every key, null clears)
  *   GET    /admin/diary/categories             admin.diary_taxonomy.manage (BR-256): every category with its sub-activities, inactive included
  *   PATCH  /admin/diary/categories/{key}       admin.diary_taxonomy.manage (BR-45): name / nameTa / isActive (Diary card Edit)
  *   PATCH  /admin/diary/sub-activities/{key}   admin.diary_taxonomy.manage (BR-45): name / isActive / cropIds (replaces the set)
@@ -27,7 +29,7 @@
  * None of these writes moves money, so none sends an Idempotency-Key.
  * No UI imports, so any admin area can reuse this module.
  */
-import { adminDelete, adminGet, adminPatch, adminPost } from './http';
+import { adminDelete, adminGet, adminPatch, adminPost, adminPut } from './http';
 import { adminKeys } from './queryKeys';
 
 export const PRODUCE_MODULE = 'produce';
@@ -417,6 +419,50 @@ export function updateCropMaster(id: string, body: UpdateCropMasterBody): Promis
   return adminPatch<CropMasterDto>(`/admin/crop-master/${encodeURIComponent(id)}`, body);
 }
 
+/**
+ * BR-307: a crop's static reference values. N, P and K are kg of nutrient PER HECTARE for one crop cycle (not the
+ * whole-planting kg of the farmer's NPK contribution; the server never converts). Every value is null when nothing
+ * was saved. updatedBy is the saving admin's user id.
+ */
+export interface CropReferenceValuesDto {
+  cropId: string;
+  soilPhMin: number | null;
+  soilPhMax: number | null;
+  nKgPerHa: number | null;
+  pKgPerHa: number | null;
+  kKgPerHa: number | null;
+  note: string | null;
+  updatedBy: string | null;
+  updatedAt: string | null;
+}
+
+/** PUT body: every key REQUIRED (null clears), so a forgotten field can never keep a stale value. Strict server-side. */
+export interface PutCropReferenceValuesBody {
+  soilPhMin: number | null;
+  soilPhMax: number | null;
+  nKgPerHa: number | null;
+  pKgPerHa: number | null;
+  kKgPerHa: number | null;
+  note: string | null;
+}
+
+export function getCropReferenceValues(cropId: string, signal?: AbortSignal): Promise<CropReferenceValuesDto> {
+  return adminGet<CropReferenceValuesDto>(`/admin/crop-master/${encodeURIComponent(cropId)}/reference-values`, undefined, signal);
+}
+
+export function putCropReferenceValues(cropId: string, body: PutCropReferenceValuesBody): Promise<CropReferenceValuesDto> {
+  // An allow-list of exactly the six keys, so a stray field never reaches the strict server schema.
+  const allowed: PutCropReferenceValuesBody = {
+    soilPhMin: body.soilPhMin,
+    soilPhMax: body.soilPhMax,
+    nKgPerHa: body.nKgPerHa,
+    pKgPerHa: body.pKgPerHa,
+    kKgPerHa: body.kKgPerHa,
+    note: body.note,
+  };
+  return adminPut<CropReferenceValuesDto>(`/admin/crop-master/${encodeURIComponent(cropId)}/reference-values`, allowed);
+}
+
 export interface CatalogCategoryDto {
   id: string;
   name: string;
@@ -633,6 +679,8 @@ export const produceKeys = {
   // Under the crop taxonomy module, so a crop create / update (CROP_INVALIDATES) refetches it with the new value.
   attributeOptions: () => adminKeys.scoped(CROP_TAXONOMY_MODULE, undefined, { resource: 'attributeOptions' }),
   categories: () => adminKeys.scoped(CROP_TAXONOMY_MODULE, undefined, { resource: 'categories' }),
+  // Under the crop taxonomy module too, so a PUT refetches it (and a crop save does no harm).
+  cropReferenceValues: (cropId: string) => adminKeys.scoped(CROP_TAXONOMY_MODULE, undefined, { resource: 'referenceValues', cropId }),
   platformEvents: () => adminKeys.scoped(PLATFORM_EVENTS_MODULE, undefined, { resource: 'list' }),
   diaryCategories: () => adminKeys.scoped(DIARY_TAXONOMY_MODULE, undefined, { resource: 'categories' }),
 };

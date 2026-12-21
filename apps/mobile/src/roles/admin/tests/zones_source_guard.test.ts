@@ -93,9 +93,16 @@ describe('what has no source is the shared dash', () => {
     expect(code(read(SCREEN)).match(/ADMIN_NO_VALUE/g)?.length ?? 0).toBeGreaterThan(20);
   });
 
-  it('the logic file types every unsourced field as null', () => {
+  it('the logic file types every field that still has NO source as null', () => {
     const logic = read(LOGIC);
-    for (const field of ['farmAreaAcres: null', 'boundaryPoints: null', 'locationsCount: null', 'district: null', 'acres: null', 'farmingType: null', 'sinceDate: null']) {
+    for (const field of ['boundaryPoints: null', 'locationsCount: null', 'sinceDate: null']) {
+      expect(logic, field).toContain(field);
+    }
+  });
+
+  it('BR-313: the fields the API now sends are typed as the string-or-null the API gives (acres stay strings)', () => {
+    const logic = read(LOGIC);
+    for (const field of ['district: string | null', 'farmAreaAcres: string | null', 'acres: string | null', 'farmingType: string | null', 'location: string | null']) {
       expect(logic, field).toContain(field);
     }
   });

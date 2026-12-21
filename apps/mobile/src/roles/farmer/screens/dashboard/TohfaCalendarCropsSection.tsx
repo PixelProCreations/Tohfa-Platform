@@ -79,7 +79,7 @@ export const ChevronIcon = ({ direction, color }: { direction: ChevronDirection;
 );
 
 /** The crop's picture, or the seedling glyph in a tinted circle when it has none (or the URL expired). */
-function Thumb({ uri, label }: { uri: string | null; label: string }): React.JSX.Element {
+export function Thumb({ uri, label }: { uri: string | null; label: string }): React.JSX.Element {
   return (
     <View style={styles.thumbBox}>
       <CropThumb

@@ -259,6 +259,38 @@ describe('FarmManagementScreen attention banner & module honesty', () => {
     expect(onNavigateToDiary).toHaveBeenCalledTimes(1);
   });
 
+  it('owner 2026-12-15: the Crop Management card opens the popup; picking Pest closes it and opens Pest Management', async () => {
+    const onNavigateToInputManagement = vi.fn();
+    const onNavigateToSoilManagement = vi.fn();
+    const onNavigateToPestManagement = vi.fn();
+    const tree = await renderScreen({
+      onNavigateToInputManagement,
+      onNavigateToSoilManagement,
+      onNavigateToPestManagement,
+    });
+    // This file's Modal mock renders nothing while hidden.
+    expect(byTestId(tree, 'farm.cropManagementSheet.row.pest')).toHaveLength(0);
+    const card = tree.root.find(
+      (n) =>
+        (n.type as unknown) === 'TouchableOpacity' &&
+        n.props['accessibilityLabel'] === (farmerEn as Record<string, string>)['farmer.farmManagement.module.cropManagement.title'],
+    );
+    await act(async () => {
+      (card.props['onPress'] as () => void)();
+    });
+    expect(byTestId(tree, 'farm.cropManagementSheet.row.input')).toHaveLength(1);
+    expect(byTestId(tree, 'farm.cropManagementSheet.row.soil')).toHaveLength(1);
+    const pest = byTestId(tree, 'farm.cropManagementSheet.row.pest');
+    expect(pest).toHaveLength(1);
+    await act(async () => {
+      (pest[0]!.props['onPress'] as () => void)();
+    });
+    expect(byTestId(tree, 'farm.cropManagementSheet.row.pest')).toHaveLength(0);
+    expect(onNavigateToPestManagement).toHaveBeenCalledTimes(1);
+    expect(onNavigateToInputManagement).not.toHaveBeenCalled();
+    expect(onNavigateToSoilManagement).not.toHaveBeenCalled();
+  });
+
   it('defines every literal FarmManagementScreen i18n key in both EN and TA', () => {
     const src = fs.readFileSync(
       path.resolve(__dirname, '../screens/farm/FarmManagementScreen.tsx'),

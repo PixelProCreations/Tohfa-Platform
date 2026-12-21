@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
+  ActivityIndicator,
   BackHandler,
   Modal,
   Platform,
@@ -13,7 +14,7 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import Svg, { Path } from 'react-native-svg';
-import { t, type TranslationKey } from '../../../../../i18n/farmer';
+import { getLocale, t, type TranslationKey } from '../../../../../i18n/farmer';
 import { createIdempotencyKeyCache } from '../../../../../shell/api/idempotency';
 import {
   createCropInput,
@@ -26,21 +27,28 @@ import {
   type UpdateCropInputRequest,
 } from '../../../api/crops';
 import { todayInKolkata } from '../../certifications/certificationForm';
-import { authPalette as P, typography } from '../../../theme';
+import { authPalette as P, spacing, typography } from '../../../theme';
 import { useFieldValidation } from '../../../utils/validation';
 import { FieldErrorText } from '../FieldErrorText';
+import {
+  FIELD_FONT_SIZE,
+  FIELD_GROUP_GAP,
+  FIELD_LABEL_GAP,
+  NOTES_VISIBLE_LINES,
+  fieldBoxSize,
+  notesBoxSize,
+} from '../formFieldSizes';
 import type { CropItem } from './ProduceCalendarScreen';
-import { displayVariety, useActiveCropItems } from './cropItems';
+import { IN_GROUND_CROP_STATUSES, displayVariety, useActiveCropItems } from './cropItems';
 import { parseQuantity } from './fertigationQuantity';
 import { parseAppliedOn } from './inputApplications';
+import { NextApplicationDateField } from './NextApplicationDateField';
+import { isBeforeApplied } from './nextApplicationDate';
 import { INPUT_APPLIED_FIELD_ORDER, INPUT_APPLIED_RULES } from './inputAppliedValidation';
-import {
-  PEST_CODES,
-  PURPOSE_CODES,
-  confirmDeleteCropInput,
-  purposeLabel,
-  targetPestLabel,
-} from './inputDetails';
+import { confirmDeleteCropInput, purposeLabel, targetPestLabel } from './inputDetails';
+import { useCatalogOptions } from '../catalogOptions/useCatalogOptions';
+import { catalogOptionLabel } from '../catalogOptions/catalogDropdownModel';
+import { useTargetPestOptions } from './useTargetPestOptions';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emoji, no raw hex)
@@ -146,7 +154,9 @@ function CropPickerField({
   onSelect: (crop: CropItem) => void;
 }): React.JSX.Element {
   const insets = useSafeAreaInsets();
-  const { items, loading, error, reload } = useActiveCropItems();
+  // GROWING crops only: an input is applied to a crop in the ground, and a
+  // PLANNED crop is not planted yet (BR-254: its first milestone starts it).
+  const { items, loading, error, reload } = useActiveCropItems({ statuses: IN_GROUND_CROP_STATUSES });
   const [open, setOpen] = useState(false);
 
   const label = selected
@@ -281,12 +291,17 @@ export function AddInputAppliedScreen({
   const [deleting, setDeleting] = useState(false);
   // One Idempotency-Key per logical save: a retry of the same body replays it (CLAUDE.md 2.4, BR-56i).
   const idempotencyRef = useRef(createIdempotencyKeyCache());
-  // BR-56k: nothing is preselected. Purpose and target pest hold a stable code
-  // (inputDetails.ts) or a value stored by an older client; applied by is free text.
+  // BR-56k: nothing is preselected. Purpose holds an admin purpose CODE and
+  // target pest a pest-library NAME (or a value stored by an older client,
+  // shown as stored); applied by is free text.
   const [purpose, setPurpose] = useState<string | null>(record?.purpose ?? null);
   const [targetPest, setTargetPest] = useState<string | null>(record?.targetPest ?? null);
   const [appliedBy, setAppliedBy] = useState(record?.appliedBy ?? '');
   const [notes, setNotes] = useState(record?.notes ?? '');
+  // Optional next application date (YYYY-MM-DD), fertigation only; null = none.
+  const [nextDate, setNextDate] = useState<string | null>(
+    record?.nextApplicationDate ? record.nextApplicationDate.slice(0, 10) : null,
+  );
 
   // Inline per-field messages (inputAppliedValidation.ts). The Alerts in handleSave stay as the
   // backstop and keep the BR-56a/56b and Dev required-name messages unchanged.
@@ -308,6 +323,10 @@ export function AddInputAppliedScreen({
   const [showUnitModal, setShowUnitModal] = useState(false);
   const [showPurposeModal, setShowPurposeModal] = useState(false);
   const [showPestModal, setShowPestModal] = useState(false);
+
+  // Admin-managed pick lists (inputDetails.ts): purposes (BR-306) and the pest library.
+  const purposeOptions = useCatalogOptions('INPUT_PURPOSE');
+  const pestOptions = useTargetPestOptions(inputType === 'Pest Treatment');
 
   const handleSelectType = (nextType: FormInputType) => {
     setInputType(nextType);
@@ -358,6 +377,10 @@ export function AddInputAppliedScreen({
     if (!fieldsValid) return;
 
     const isFertigation = inputType === 'Fertigation';
+    // Only a fertigation has a next date (the field is hidden for a pest treatment). It cannot
+    // be before the day applied (the server answers 422); the field shows the message.
+    const nextDateValue = isFertigation ? nextDate : null;
+    if (nextDateValue !== null && isBeforeApplied(nextDateValue, date.appliedOn)) return;
     const purposeValue = isFertigation ? purpose : null;
     const targetPestValue = isFertigation ? null : targetPest;
     const appliedByValue = trimmedOrNull(appliedBy);
@@ -380,6 +403,10 @@ export function AddInputAppliedScreen({
           targetPest: targetPestValue,
           appliedBy: appliedByValue,
           notes: notesValue,
+          // Sent only when it changed: a date, or null to clear the one that was stored.
+          ...(nextDateValue === (record.nextApplicationDate ? record.nextApplicationDate.slice(0, 10) : null)
+            ? {}
+            : { nextApplicationDate: nextDateValue }),
         };
         await updateCropInput(cropId, record.id, patch);
       } else {
@@ -393,6 +420,7 @@ export function AddInputAppliedScreen({
           ...(purposeValue === null ? {} : { purpose: purposeValue }),
           ...(targetPestValue === null ? {} : { targetPest: targetPestValue }),
           ...(appliedByValue === null ? {} : { appliedBy: appliedByValue }),
+          ...(nextDateValue === null ? {} : { nextApplicationDate: nextDateValue }),
         };
         await createCropInput(
           cropId,
@@ -412,6 +440,10 @@ export function AddInputAppliedScreen({
       setSaving(false);
     }
   };
+
+  // The day applied as far as the farmer has typed a valid one; the next date may not precede it.
+  const parsedApplied = parseAppliedOn(dateTime, todayInKolkata());
+  const appliedIso = parsedApplied.ok ? parsedApplied.appliedOn : null;
 
   /** Edit mode: DELETE /farmers/me/crops/:farmCropId/inputs/:id after a confirmation (BR-56l). */
   const handleDelete = () => {
@@ -606,7 +638,7 @@ export function AddInputAppliedScreen({
         {/* ── 5. Target Pest / Issue (for Pest Treatment) OR Purpose (for Fertigation) ── */}
         {inputType === 'Pest Treatment' ? (
           <View style={styles.fieldSection}>
-            <Text style={styles.fieldLabel}>{t('farmer.addInput.targetPest')}</Text>
+            <Text style={[styles.fieldLabel, styles.fieldLabelSpaced]}>{t('farmer.addInput.targetPest')}</Text>
 
             <TouchableOpacity
               style={styles.dropdownBox}
@@ -623,7 +655,7 @@ export function AddInputAppliedScreen({
           </View>
         ) : (
           <View style={styles.fieldSection}>
-            <Text style={styles.fieldLabel}>{t('farmer.addInput.purpose')}</Text>
+            <Text style={[styles.fieldLabel, styles.fieldLabelSpaced]}>{t('farmer.addInput.purpose')}</Text>
 
             <TouchableOpacity
               style={styles.dropdownBox}
@@ -633,16 +665,29 @@ export function AddInputAppliedScreen({
               accessibilityLabel={t('farmer.addInput.purposeA11y')}
             >
               <Text style={purpose === null ? styles.dropdownPlaceholder : styles.dropdownText}>
-                {purpose === null ? t('farmer.addInput.optionNone') : purposeLabel(purpose)}
+                {purpose === null ? t('farmer.addInput.optionNone') : purposeLabel(purpose, purposeOptions.options)}
               </Text>
               <ChevronDownIcon size={18} color={P.twGray500} />
             </TouchableOpacity>
           </View>
         )}
 
+        {/* ── 5b. Next application date (fertigation only, optional) ── */}
+        {inputType === 'Fertigation' ? (
+          <View style={styles.fieldSection} testID="addInput.nextDate">
+            <Text style={[styles.fieldLabel, styles.fieldLabelSpaced]}>{t('farmer.addInput.nextDate')}</Text>
+            <NextApplicationDateField
+              testID="addInput.nextDate"
+              value={nextDate}
+              onChange={setNextDate}
+              appliedOn={appliedIso}
+            />
+          </View>
+        ) : null}
+
         {/* ── 6. Applied By ── */}
         <View style={styles.fieldSection}>
-          <Text style={styles.fieldLabel}>{t('farmer.addInput.appliedBy')}</Text>
+          <Text style={[styles.fieldLabel, styles.fieldLabelSpaced]}>{t('farmer.addInput.appliedBy')}</Text>
 
           {/* Free text (BR-56k): who applied it is whatever the farmer writes, never a made-up worker. */}
           <View style={styles.inputBox}>
@@ -660,7 +705,7 @@ export function AddInputAppliedScreen({
 
         {/* ── 7. Notes ── */}
         <View style={styles.fieldSection}>
-          <Text style={styles.fieldLabel}>{t('farmer.addInput.notes')}</Text>
+          <Text style={[styles.fieldLabel, styles.fieldLabelSpaced]}>{t('farmer.addInput.notes')}</Text>
 
           <TextInput
             style={styles.notesInput}
@@ -669,7 +714,7 @@ export function AddInputAppliedScreen({
             onBlur={() => validation.onBlur('notes')}
             maxLength={2000}
             multiline
-            numberOfLines={3}
+            numberOfLines={NOTES_VISIBLE_LINES}
             placeholder={t('farmer.addInput.notesPlaceholder')}
             placeholderTextColor={P.twGray400}
             textAlignVertical="top"
@@ -773,29 +818,54 @@ export function AddInputAppliedScreen({
                 {t('farmer.addInput.optionNone')}
               </Text>
             </TouchableOpacity>
-            {PEST_CODES.map((p) => {
-              const isSelected = targetPest === p;
-              return (
+            {pestOptions.state === 'loading' || pestOptions.state === 'idle' ? (
+              <View style={styles.modalStateRow} testID="addInput.pestsLoading">
+                <ActivityIndicator size="small" color={P.forestGreen} />
+                <Text style={styles.helperText}>{t('farmer.addInput.pestList.loading')}</Text>
+              </View>
+            ) : pestOptions.state === 'error' ? (
+              <View style={styles.modalStateRow} testID="addInput.pestsError">
+                <Text style={styles.modalItemText}>{t('farmer.addInput.pestList.loadError')}</Text>
                 <TouchableOpacity
-                  key={p}
-                  testID={`addInput.pestOption.${p}`}
-                  style={[styles.modalItem, isSelected && styles.modalItemSelected]}
-                  onPress={() => {
-                    setTargetPest(p);
-                    setShowPestModal(false);
-                  }}
+                  testID="addInput.pestsRetry"
+                  onPress={pestOptions.retry}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.addInput.list.retry')}
                 >
-                  <Text
-                    style={[
-                      styles.modalItemText,
-                      isSelected && styles.modalItemTextSelected,
-                    ]}
-                  >
-                    {targetPestLabel(p)}
-                  </Text>
+                  <Text style={styles.modalLinkText}>{t('farmer.addInput.list.retry')}</Text>
                 </TouchableOpacity>
-              );
-            })}
+              </View>
+            ) : pestOptions.pests.length === 0 ? (
+              <View style={styles.modalStateRow} testID="addInput.pestsEmpty">
+                <Text style={styles.modalItemText}>{t('farmer.addInput.pestList.empty')}</Text>
+              </View>
+            ) : (
+              <ScrollView style={styles.modalScroll}>
+                {pestOptions.pests.map((p) => {
+                  const isSelected = targetPest === p.name;
+                  return (
+                    <TouchableOpacity
+                      key={p.id}
+                      testID={`addInput.pestOption.${p.id}`}
+                      style={[styles.modalItem, isSelected && styles.modalItemSelected]}
+                      onPress={() => {
+                        setTargetPest(p.name);
+                        setShowPestModal(false);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.modalItemText,
+                          isSelected && styles.modalItemTextSelected,
+                        ]}
+                      >
+                        {p.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
           </View>
         </TouchableOpacity>
       </Modal>
@@ -821,29 +891,54 @@ export function AddInputAppliedScreen({
                 {t('farmer.addInput.optionNone')}
               </Text>
             </TouchableOpacity>
-            {PURPOSE_CODES.map((item) => {
-              const isSelected = purpose === item;
-              return (
+            {purposeOptions.state === 'loading' || purposeOptions.state === 'idle' ? (
+              <View style={styles.modalStateRow} testID="addInput.purposesLoading">
+                <ActivityIndicator size="small" color={P.forestGreen} />
+                <Text style={styles.helperText}>{t('farmer.addInput.purposeList.loading')}</Text>
+              </View>
+            ) : purposeOptions.state === 'error' ? (
+              <View style={styles.modalStateRow} testID="addInput.purposesError">
+                <Text style={styles.modalItemText}>{t('farmer.addInput.purposeList.loadError')}</Text>
                 <TouchableOpacity
-                  key={item}
-                  testID={`addInput.purposeOption.${item}`}
-                  style={[styles.modalItem, isSelected && styles.modalItemSelected]}
-                  onPress={() => {
-                    setPurpose(item);
-                    setShowPurposeModal(false);
-                  }}
+                  testID="addInput.purposesRetry"
+                  onPress={purposeOptions.retry}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.addInput.list.retry')}
                 >
-                  <Text
-                    style={[
-                      styles.modalItemText,
-                      isSelected && styles.modalItemTextSelected,
-                    ]}
-                  >
-                    {purposeLabel(item)}
-                  </Text>
+                  <Text style={styles.modalLinkText}>{t('farmer.addInput.list.retry')}</Text>
                 </TouchableOpacity>
-              );
-            })}
+              </View>
+            ) : purposeOptions.options.length === 0 ? (
+              <View style={styles.modalStateRow} testID="addInput.purposesEmpty">
+                <Text style={styles.modalItemText}>{t('farmer.addInput.purposeList.empty')}</Text>
+              </View>
+            ) : (
+              <ScrollView style={styles.modalScroll}>
+                {purposeOptions.options.map((option) => {
+                  const isSelected = purpose === option.code;
+                  return (
+                    <TouchableOpacity
+                      key={option.id}
+                      testID={`addInput.purposeOption.${option.code}`}
+                      style={[styles.modalItem, isSelected && styles.modalItemSelected]}
+                      onPress={() => {
+                        setPurpose(option.code);
+                        setShowPurposeModal(false);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.modalItemText,
+                          isSelected && styles.modalItemTextSelected,
+                        ]}
+                      >
+                        {catalogOptionLabel(option, getLocale())}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
           </View>
         </TouchableOpacity>
       </Modal>
@@ -910,12 +1005,16 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
   },
   fieldSection: {
-    marginBottom: 16,
+    marginBottom: FIELD_GROUP_GAP,
   },
   fieldLabelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 8,
+    marginBottom: FIELD_LABEL_GAP,
+  },
+  // A label with no required-asterisk row around it still needs the same gap above its box.
+  fieldLabelSpaced: {
+    marginBottom: FIELD_LABEL_GAP,
   },
   fieldLabel: {
     fontSize: typography.caption,
@@ -965,13 +1064,11 @@ const styles = StyleSheet.create({
     backgroundColor: P.white,
     borderWidth: 1,
     borderColor: P.twGray200,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    height: 48,
+    ...fieldBoxSize,
     justifyContent: 'center',
   },
   textInput: {
-    fontSize: typography.body,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '500',
     color: P.twGray900,
     padding: 0,
@@ -985,26 +1082,25 @@ const styles = StyleSheet.create({
   },
   quantityRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    // Stretch, so the unit selector is always exactly as tall as the quantity box.
+    alignItems: 'stretch',
     gap: 10,
   },
   quantityInputBox: {
     flex: 1,
   },
   unitDropdown: {
-    height: 48,
+    ...fieldBoxSize,
     borderWidth: 1,
     borderColor: P.twGray200,
-    borderRadius: 12,
     backgroundColor: P.white,
-    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     minWidth: 76,
   },
   unitText: {
-    fontSize: typography.body,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '600',
     color: P.twGray900,
     marginRight: 6,
@@ -1013,20 +1109,20 @@ const styles = StyleSheet.create({
     backgroundColor: P.white,
     borderWidth: 1,
     borderColor: P.twGray200,
-    borderRadius: 12,
-    height: 48,
-    paddingHorizontal: 14,
+    ...fieldBoxSize,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   dropdownText: {
-    fontSize: typography.body,
+    flexShrink: 1,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '500',
     color: P.twGray900,
   },
   dropdownPlaceholder: {
-    fontSize: typography.body,
+    flexShrink: 1,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '400',
     color: P.twGray400,
   },
@@ -1034,12 +1130,9 @@ const styles = StyleSheet.create({
     backgroundColor: P.white,
     borderWidth: 1,
     borderColor: P.twGray200,
-    borderRadius: 12,
-    padding: 12,
-    fontSize: typography.body,
+    ...notesBoxSize,
     fontWeight: '400',
     color: P.twGray900,
-    minHeight: 74,
   },
   actionsRow: {
     flexDirection: 'row',
@@ -1104,6 +1197,8 @@ const styles = StyleSheet.create({
   },
   pickerModalContent: {
     width: '100%',
+    // Never taller than the screen: a long admin list scrolls inside (modalScroll).
+    maxHeight: '100%',
     backgroundColor: P.white,
     borderRadius: 16,
     padding: 18,
@@ -1138,5 +1233,20 @@ const styles = StyleSheet.create({
   modalItemTextSelected: {
     color: P.forestGreen,
     fontWeight: '700',
+  },
+  // The admin lists can be long: they scroll inside the card.
+  modalScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  modalStateRow: {
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
+    gap: spacing.sm,
+  },
+  modalLinkText: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: P.forestGreen,
   },
 });

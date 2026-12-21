@@ -32,7 +32,9 @@ export function TreatmentField({
         accessibilityRole="button"
         accessibilityLabel={tr('treatment.a11y')}
       >
-        <Text style={styles.selectBoxText}>{treatment}</Text>
+        <Text style={treatment ? styles.selectBoxText : styles.selectBoxPlaceholder} testID="logPest.treatmentValue">
+          {treatment || tr('treatment.placeholder')}
+        </Text>
         <ChevronDownIcon size={ICON_XL} color={P.forestGreen} />
       </TouchableOpacity>
 

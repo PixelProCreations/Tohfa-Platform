@@ -72,6 +72,20 @@ cropInputsRouter.get(
   }),
 );
 
+// GET /v1/farmers/me/crops/:farmCropId/reference-values — BR-307: the crop's admin-set reference
+// values (ideal soil pH, N/P/K kg per hectare) for the farmer's OWN planting; another farmer's is 404.
+cropInputsRouter.get(
+  '/crops/:farmCropId/reference-values',
+  requireAuth,
+  requirePermission('farmer.crop_input.manage_own'),
+  validate({ params: farmCropIdParams }),
+  asyncHandler(async (req, res) => {
+    const scope = requireScope(req.scope);
+    const { farmCropId } = getValidated(req, 'params', farmCropIdParams);
+    res.json(await cropInputsService.getPlantingReference(scope, farmCropId));
+  }),
+);
+
 // GET /v1/farmers/me/crops/:farmCropId/inputs/:id
 cropInputsRouter.get(
   '/crops/:farmCropId/inputs/:id',

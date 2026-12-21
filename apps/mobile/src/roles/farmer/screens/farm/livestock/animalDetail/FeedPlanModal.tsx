@@ -1,9 +1,8 @@
-import { ScreenStatusBar as StatusBar } from '@tohfa/mobile-ui';
+import { ScreenStatusBar as StatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import React from 'react';
 import {
   Alert,
   Modal,
-  SafeAreaView,
   ScrollView,
   Text,
   TextInput,

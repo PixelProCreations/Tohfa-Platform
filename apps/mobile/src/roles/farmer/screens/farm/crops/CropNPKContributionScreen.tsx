@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   BackHandler,
-  Image,
   ScrollView,
   StyleSheet,
   Text,
@@ -24,7 +23,9 @@ import {
 } from '../../../api/crops';
 import { formatAppliedDate } from './inputApplications';
 import { cropDisplayTitle } from './cropItems';
+import { CropThumb } from './CropThumb';
 import { formatNpkKg } from './npkFormat';
+import { formatPhRange, formatReferenceNumber, hasAnyReferenceValue, NO_REFERENCE_VALUE } from './cropReference';
 
 // ─────────────────────────────────────────────
 // Inline Vector Icons (strictly no emojis, no raw hex)
@@ -170,9 +171,6 @@ async function listAllCropInputs(farmCropId: string): Promise<CropInputResponse[
   }
 }
 
-const DEFAULT_CARROT_THUMB =
-  'https://images.unsplash.com/photo-1598170845058-32b9d6a5da37?w=400&auto=format&fit=crop&q=85';
-
 export interface CropNPKContributionScreenProps {
   crop?: CropItem | null;
   onBack?: () => void;
@@ -238,7 +236,6 @@ export function CropNPKContributionScreen({
       ? t('farmer.npkContribution.daysOld', { days: crop.daysOld })
       : NO_VALUE;
   const headerDetails = `${crop?.zone || NO_VALUE} · ${crop?.area || NO_VALUE} · ${daysOldText}`;
-  const thumbnailUri = crop?.imageUri ?? DEFAULT_CARROT_THUMB;
   const areaLabel = crop?.area ? crop.area.toUpperCase() : '';
 
   // Only the three nutrients the API totals; no requirement target exists
@@ -251,6 +248,24 @@ export function CropNPKContributionScreen({
       ]
     : [];
   const contributingApplications = inputs.map(toContributingApplication);
+
+  // BR-307: the crop's admin reference values, shown as static numbers with
+  // their own unit (kg per HECTARE) beside the applied totals (kg for the whole
+  // planting). Nothing is converted or compared, and no recommendation is
+  // derived (BR-38). No reference values -> no block.
+  const reference = npk?.reference ?? null;
+  const perHa = (value: number | null): string => {
+    const text = formatReferenceNumber(value);
+    return text === NO_REFERENCE_VALUE ? text : t('farmer.npkContribution.reference.amountKgPerHa', { amount: text });
+  };
+  const referenceRows: CumulativeIntakeItem[] = reference
+    ? [
+        { label: t('farmer.npkContribution.reference.ph'), amount: formatPhRange(reference) },
+        { label: t('farmer.npkContribution.reference.n'), amount: perHa(reference.nKgPerHa) },
+        { label: t('farmer.npkContribution.reference.p'), amount: perHa(reference.pKgPerHa) },
+        { label: t('farmer.npkContribution.reference.k'), amount: perHa(reference.kKgPerHa) },
+      ]
+    : [];
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -301,7 +316,10 @@ export function CropNPKContributionScreen({
             <>
           {/* ── Top Crop Info Card ── */}
           <View style={styles.cropSummaryCard}>
-            <Image source={{ uri: thumbnailUri }} style={styles.cropThumb} />
+            {/* The crop type's own picture (BR-263); none, or one that fails to load, leaves the tile empty. */}
+            <View style={styles.cropThumb}>
+              <CropThumb uri={crop?.imageUrl} label={cropName} fallback={null} />
+            </View>
             <View style={styles.cropInfoCol}>
               <Text style={styles.cropInfoTitle}>{cropTitle}</Text>
               <Text style={styles.cropInfoSubtitle}>{headerDetails}</Text>
@@ -343,6 +361,34 @@ export function CropNPKContributionScreen({
               );
             })}
           </View>
+
+          {/* ── Section: REFERENCE FOR THIS CROP (PER HECTARE) ── */}
+          {hasAnyReferenceValue(reference) ? (
+            <>
+              <View style={styles.sectionHeader}>
+                <Text style={styles.sectionHeaderText}>{t('farmer.npkContribution.reference.title')}</Text>
+              </View>
+              <View style={styles.cumulativeCard} testID="npkContribution.referenceBlock">
+                {referenceRows.map((item, index) => (
+                  <View key={item.label}>
+                    <View style={styles.cumulativeRow}>
+                      <Text style={styles.cumulativeLabel}>{item.label}</Text>
+                      <Text style={styles.cumulativeAmount} testID="npkContribution.referenceValue">
+                        {item.amount}
+                      </Text>
+                    </View>
+                    {index < referenceRows.length - 1 && <View style={styles.cumulativeDivider} />}
+                  </View>
+                ))}
+                {reference?.note ? (
+                  <Text style={styles.referenceNote} testID="npkContribution.referenceNote">
+                    {reference.note}
+                  </Text>
+                ) : null}
+                <Text style={styles.referenceNote}>{t('farmer.npkContribution.reference.unitsCaption')}</Text>
+              </View>
+            </>
+          ) : null}
 
           {/* ── Section: CONTRIBUTING APPLICATIONS ── */}
           <View style={styles.sectionHeader}>
@@ -482,6 +528,7 @@ const styles = StyleSheet.create({
     width: 48,
     height: 48,
     borderRadius: 12,
+    overflow: 'hidden',
     backgroundColor: P.twGray100,
   },
   cropInfoCol: {
@@ -582,6 +629,11 @@ const styles = StyleSheet.create({
   nutrientRatioText: {
     fontSize: typography.bodySmall,
     color: P.twGray400,
+  },
+  referenceNote: {
+    fontSize: typography.bodySmall,
+    color: P.twGray500,
+    paddingBottom: spacing.md,
   },
   cumulativeCard: {
     backgroundColor: P.white,

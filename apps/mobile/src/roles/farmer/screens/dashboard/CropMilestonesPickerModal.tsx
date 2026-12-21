@@ -1,5 +1,5 @@
 import React from 'react';
-import { Image, Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View, type ImageSourcePropType } from 'react-native';
+import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { hex } from '@tohfa/design-tokens';
 import { Icon } from '@tohfa/mobile-ui';
@@ -22,9 +22,8 @@ export interface CropMilestonesPickerRow {
    */
   statusText: string;
   statusColor: string;
+  /** The crop type's own picture (BR-263); none, or one that fails to load, leaves the neutral tile empty. */
   imageUrl: string | null | undefined;
-  /** Stock picture of the crop type, the home card's fallback when the crop has no picture. */
-  photo: ImageSourcePropType | null;
 }
 
 interface Props {
@@ -105,7 +104,7 @@ export function CropMilestonesPickerModal({ visible, rows, onSelect, onClose }: 
                   <CropThumb
                     uri={row.imageUrl}
                     label={row.name}
-                    fallback={row.photo !== null ? <Image source={row.photo} style={styles.thumbBox} resizeMode="cover" /> : null}
+                    fallback={null}
                   />
                 </View>
                 <View style={styles.rowText}>

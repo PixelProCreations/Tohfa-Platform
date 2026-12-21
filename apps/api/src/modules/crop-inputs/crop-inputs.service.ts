@@ -14,12 +14,16 @@ import {
   cropInputsRepo,
   type CropInputCursor,
   type CropInputsRepo,
+  type CropReferenceBlock,
   type FarmCropInputCursor,
+  type PendingNextApplicationCursor,
 } from './crop-inputs.repo.js';
 import type {
   CreateCropInputBody,
   CropInputResponse,
   CropNpkContributionResponse,
+  CropPlantingReferenceResponse,
+  CropReferenceBlockResponse,
   ListCropInputsQuery,
   ListCropInputsResponse,
   ListFarmCropInputsQuery,
@@ -27,6 +31,24 @@ import type {
   InputUnit,
   UpdateCropInputBody,
 } from './crop-inputs.schema.js';
+
+/**
+ * BR-307 item 4: the farmer-facing block is built key by key (an allow-list), so a column added to
+ * the repo record can never reach the farmer by a spread. A saved set whose every value is null
+ * (the admin cleared it) is the same as none: null.
+ */
+function toReferenceBlock(reference: CropReferenceBlock | null): CropReferenceBlockResponse | null {
+  if (reference === null) return null;
+  const block: CropReferenceBlockResponse = {
+    soilPhMin: reference.soilPhMin,
+    soilPhMax: reference.soilPhMax,
+    nKgPerHa: reference.nKgPerHa,
+    pKgPerHa: reference.pKgPerHa,
+    kKgPerHa: reference.kKgPerHa,
+    note: reference.note,
+  };
+  return Object.values(block).every((v) => v === null) ? null : block;
+}
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
 
@@ -103,6 +125,46 @@ function decodeFarmCursor(raw: string): FarmCropInputCursor {
   throw new AppError('VALIDATION_FAILED', { detail: 'cursor is not a value returned by this endpoint.' });
 }
 
+function encodePendingCursor(cursor: PendingNextApplicationCursor): string {
+  return Buffer.from(JSON.stringify([cursor.nextApplicationDate, cursor.id]), 'utf8').toString('base64url');
+}
+
+/**
+ * BR-311: the pending list's cursor is [date, id], two parts, where the default list's is three, so a
+ * cursor from one list is a 422 in the other and never a wrong page. Every part is checked so a
+ * hand-edited cursor is a 422, never a Postgres cast error (a 500).
+ */
+function decodePendingCursor(raw: string): PendingNextApplicationCursor {
+  try {
+    const parsed: unknown = JSON.parse(Buffer.from(raw, 'base64url').toString('utf8'));
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      typeof parsed[0] === 'string' &&
+      isCalendarDate(parsed[0]) &&
+      typeof parsed[1] === 'string' &&
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(parsed[1])
+    ) {
+      return { nextApplicationDate: parsed[0], id: parsed[1] };
+    }
+  } catch {
+    // fall through
+  }
+  throw new AppError('VALIDATION_FAILED', { detail: 'cursor is not a value returned by this endpoint.' });
+}
+
+/**
+ * BR-311: a next application date cannot precede the date the input was applied. Both values are
+ * 'YYYY-MM-DD', so string comparison is date comparison. The database CHECK repeats this.
+ */
+function assertNextNotBeforeApplied(appliedOn: string, nextApplicationDate: string | null | undefined): void {
+  if (nextApplicationDate !== undefined && nextApplicationDate !== null && nextApplicationDate < appliedOn) {
+    throw new AppError('VALIDATION_FAILED', {
+      detail: `nextApplicationDate (${nextApplicationDate}) must not be before appliedOn (${appliedOn}).`,
+    });
+  }
+}
+
 /** UNAPPROVED DEFAULTS pending owner decision (not in docs/rules.md): BAG = 50 kg, ML and GRAM = 0.001 kg, LITRE and OTHER = 1 kg. */
 const UNAPPROVED_UNIT_TO_KG_DEFAULTS: Record<InputUnit, number> = {
   TONNE: 1000,
@@ -168,6 +230,11 @@ export interface CropInputsService {
     scope: ResolvedScope,
     farmCropId: string,
   ): Promise<CropNpkContributionResponse>;
+  /** BR-307 item 4: the crop's reference values for the farmer's own planting. */
+  getPlantingReference(
+    scope: ResolvedScope,
+    farmCropId: string,
+  ): Promise<CropPlantingReferenceResponse>;
 }
 
 export function createCropInputsService(deps: CropInputsServiceDeps = {
@@ -234,12 +301,23 @@ export function createCropInputsService(deps: CropInputsServiceDeps = {
 
     async listFarmCropInputs(scope, query) {
       const farmerId = ownFarmerId(scope);
-      const cursor = query.cursor ? decodeFarmCursor(query.cursor) : undefined;
       const filters = {
         ...(query.inputType !== undefined ? { inputType: query.inputType } : {}),
         ...(query.from !== undefined ? { from: query.from } : {}),
         ...(query.to !== undefined ? { to: query.to } : {}),
       };
+      if (query.nextDue === 'pending') {
+        const pendingCursor = query.cursor ? decodePendingCursor(query.cursor) : undefined;
+        const pending = await repo.listFarmerPendingNextApplications(db, farmerId, filters, query.limit, pendingCursor);
+        return {
+          items: pending.items,
+          page: {
+            nextCursor: pending.next === null ? null : encodePendingCursor(pending.next),
+            hasMore: pending.next !== null,
+          },
+        };
+      }
+      const cursor = query.cursor ? decodeFarmCursor(query.cursor) : undefined;
       const { items, next } = await repo.listFarmerCropInputs(db, farmerId, filters, query.limit, cursor);
 
       return {
@@ -266,6 +344,7 @@ export function createCropInputsService(deps: CropInputsServiceDeps = {
       const farmerId = ownFarmerId(scope);
       const key = optionalIdempotencyKey(idempotencyKey);
       validateInputValues(body);
+      assertNextNotBeforeApplied(body.appliedOn, body.nextApplicationDate);
 
       return runTx(async (tx) => {
         // BR-56i: claim the key in this transaction before the write, so a replay returns the
@@ -318,6 +397,12 @@ export function createCropInputsService(deps: CropInputsServiceDeps = {
           body.phosphorusPct !== undefined ? body.phosphorusPct : before.phosphorusPct,
           body.potassiumPct !== undefined ? body.potassiumPct : before.potassiumPct,
         ]);
+        // BR-311: judged against the values the row will have AFTER the patch, so moving appliedOn past a
+        // stored date is refused too. Checked before the write, so a refusal leaves the row untouched.
+        assertNextNotBeforeApplied(
+          body.appliedOn !== undefined ? body.appliedOn : before.appliedOn,
+          body.nextApplicationDate !== undefined ? body.nextApplicationDate : before.nextApplicationDate,
+        );
 
         const updated = await repo.updateCropInput(tx, farmerId, farmCropId, id, body);
         if (updated === null) {
@@ -398,6 +483,8 @@ export function createCropInputsService(deps: CropInputsServiceDeps = {
         }
       }
 
+      const planting = await repo.getPlantingReference(db, farmerId, farmCropId);
+
       return {
         farmCropId,
         totalInputsCount: activeInputs.length,
@@ -406,7 +493,20 @@ export function createCropInputsService(deps: CropInputsServiceDeps = {
         totalPhosphorusKg: Math.round(totalPhosphorusKg * 100) / 100,
         totalPotassiumKg: Math.round(totalPotassiumKg * 100) / 100,
         totalCostInr: fromPaise(totalCostPaise),
+        reference: toReferenceBlock(planting?.reference ?? null),
+        plotAreaAcres: planting?.plotAreaAcres ?? null,
       };
+    },
+
+    async getPlantingReference(scope, farmCropId) {
+      const farmerId = ownFarmerId(scope);
+      // The repo's own owner join answers null for someone else's (or an unknown) planting: 404,
+      // never 403, so the id's existence is not confirmed (BR-36). No input needs to be logged.
+      const planting = await repo.getPlantingReference(db, farmerId, farmCropId);
+      if (planting === null) {
+        throw new AppError('NOT_FOUND', { detail: `Farm crop with id "${farmCropId}" not found.` });
+      }
+      return { farmCropId, cropId: planting.cropId, reference: toReferenceBlock(planting.reference) };
     },
   };
 }

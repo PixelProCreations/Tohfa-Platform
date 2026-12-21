@@ -380,6 +380,11 @@ export interface CropInputResponse {
   purpose: string | null;
   targetPest: string | null;
   appliedBy: string | null;
+  /**
+   * When the farmer plans to apply this input again (YYYY-MM-DD), or null. Only what the
+   * farmer picked; never derived. Optional so a response from an older server still types.
+   */
+  nextApplicationDate?: string | null | undefined;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -394,14 +399,52 @@ export interface ListCropInputsResult {
   page: { nextCursor: string | null; hasMore: boolean };
 }
 
+/**
+ * BR-307: the admin-set reference values of a crop (docs/openapi.yaml
+ * CropReferenceBlock). N, P and K are kg of nutrient PER HECTARE per crop
+ * cycle; the server never converts them and neither does the app. Static
+ * numbers only: nothing is computed from them (BR-38).
+ */
+export interface CropReferenceValues {
+  soilPhMin: number | null;
+  soilPhMax: number | null;
+  nKgPerHa: number | null;
+  pKgPerHa: number | null;
+  kKgPerHa: number | null;
+  note: string | null;
+}
+
+export interface CropPlantingReferenceResponse {
+  farmCropId: string;
+  cropId: string;
+  /** Null when the crop has no saved reference values. */
+  reference: CropReferenceValues | null;
+}
+
+/**
+ * GET /farmers/me/crops/:farmCropId/reference-values (BR-307)
+ * The reference values of the crop of one of the farmer's own plantings.
+ */
+export async function getCropReferenceValues(
+  farmCropId: string,
+  signal?: AbortSignal,
+): Promise<CropPlantingReferenceResponse> {
+  return api.get<CropPlantingReferenceResponse>(`/farmers/me/crops/${farmCropId}/reference-values`, signal);
+}
+
 export interface CropNpkContributionResponse {
   farmCropId: string;
   totalInputsCount: number;
+  /** Totals are kg for the whole planting (not per hectare). */
   totalQuantityKg: number;
   totalNitrogenKg: number;
   totalPhosphorusKg: number;
   totalPotassiumKg: number;
   totalCostInr: string;
+  /** BR-307: the crop's reference values (kg per hectare), or null. Optional for older servers. */
+  reference?: CropReferenceValues | null | undefined;
+  /** The plot's area in acres, or null when not recorded. */
+  plotAreaAcres?: number | null | undefined;
 }
 
 /**
@@ -450,6 +493,11 @@ export interface ListFarmCropInputsQuery {
   /** Inclusive YYYY-MM-DD bounds on appliedOn. */
   from?: string | undefined;
   to?: string | undefined;
+  /**
+   * 'pending': only rows with a next application date that a later application of the same
+   * input on the same crop has not superseded, nextApplicationDate ascending (overdue included).
+   */
+  nextDue?: 'pending' | undefined;
 }
 
 export interface ListFarmCropInputsResult {
@@ -472,6 +520,7 @@ export async function listFarmCropInputs(
   if (query.inputType !== undefined) params.append('inputType', query.inputType);
   if (query.from !== undefined) params.append('from', query.from);
   if (query.to !== undefined) params.append('to', query.to);
+  if (query.nextDue !== undefined) params.append('nextDue', query.nextDue);
 
   const queryStr = params.toString();
   return api.get<ListFarmCropInputsResult>(`/farmers/me/crop-inputs${queryStr ? `?${queryStr}` : ''}`, signal);
@@ -495,6 +544,8 @@ export interface CreateCropInputRequest {
   targetPest?: string | undefined;
   /** Free text, max 200 chars (BR-56k). */
   appliedBy?: string | undefined;
+  /** YYYY-MM-DD, on or after appliedOn (else 422). Sent only when the farmer picked one. */
+  nextApplicationDate?: string | undefined;
 }
 
 export interface UpdateCropInputRequest {
@@ -512,6 +563,8 @@ export interface UpdateCropInputRequest {
   purpose?: string | null | undefined;
   targetPest?: string | null | undefined;
   appliedBy?: string | null | undefined;
+  /** YYYY-MM-DD on or after appliedOn; null clears it. */
+  nextApplicationDate?: string | null | undefined;
 }
 
 /**

@@ -59,43 +59,23 @@ Nothing here is a decision already made — see `docs/rules.md` for those.
 | `POST /admin/wallets/{customerId}/deduct` | Customer wallet deduction with idempotency (BR-170) | - | **DONE** |
 | `GET/POST /admin/payment-methods`, `GET/PUT/PATCH/DELETE /admin/payment-methods/{id}` | Payment methods management (BR-171) | 0096 | **DONE** |
 
-### B1. Zones — a designed module with no backend
+### B1. Zones — API exists, screen partly wired
 
-The largest single gap found. The database has been ready since **migration 0003**;
-the design has a full module; the API has almost nothing.
+**What exists now.** The zones API is built (`apps/api/src/modules/zones/`): `GET /admin/zones`
+and `GET /admin/zones/{id}` (`zone.view`), `POST`, `PATCH` and `POST .../transfer-farmers`
+(`zone.manage`), plus the public `GET /zones` picker. The zone DTO carries `district`,
+`updatedAt` and `farmAreaAcres`, and `GET /admin/farmers/summary` counts every zone (inactive
+too) with verified / pending and farming-type splits (BR-313). Tables: `zones` (0003),
+`zone_taluks` (0086). The admin Zone Management screen reads these (list, detail, farmer
+counts, farmer list, edit, transfer).
 
-**Database — ready.**
-`zones` (0003): `id`, `code`, `name`, `warehouse_id`, `description`, `is_active`,
-`created_at`, `updated_at`, `deleted_at`. Indexed on `warehouse_id`. Its own comment
-says the `OWN_ZONE_ONLY` predicate in `rbac.json` resolves against `user_roles.zone_id`,
-which points here. Plus `zone_taluks` (0086) and `0088_geographic_zones.sql`.
-
-**Design — a full module.**
-- `screens/dashboard/AdminZoneManagementScreen.tsx` (admin)
-- `screens/profile/ZonesScreen.tsx`, `ZoneDetailsModal.tsx` (farmer)
-- `useZoneBoundaryEditor.ts`, `zoneMap.ts` — boundary editing on a map
-- `ZoneCropBreakdownScreen`
-- entry points in `SuperAdminDashboardScreen` and `SuperAdminMoreScreen`
-
-**API — one endpoint.**
-`PUT /admin/accounts/{id}/zones` (`setFarmerAdminZones`) — *assigns* existing zones to
-a Farmer Admin. That is all. There is no list, create, edit, deactivate, or crop
-breakdown.
-
-**RBAC — one permission.**
-`admin.farmer_admin.assign_zones`. There is no `zone.view`, `zone.manage`,
-`zone.create` or equivalent, so even the read has no code to gate it with.
-
-**What this blocks**
-- Farmer Admin accounts cannot be created — the server requires exactly one `zoneId`
-  and nothing can list zones to choose from.
-- `AdminZoneManagementScreen` has no backend at all.
-- The `OWN_ZONE_ONLY` scope predicate depends on zones that nothing in the product
-  can create or maintain.
-
-**Needed**: `GET /admin/zones` (list, with warehouse filter), `GET /admin/zones/{id}`,
-`POST`, `PATCH`, deactivate, and the permission codes to gate them. Boundary geometry
-and the crop breakdown are separate questions.
+**Still open.**
+- Create and deactivate are not wired on the screen (the API accepts both).
+- Archive a zone: no endpoint.
+- Bulk farmer assignment: no endpoint (only transfer from one zone to another).
+- Export: no endpoint.
+- Locations (sub-areas of a zone): no table or endpoint.
+- Boundary geometry on a zone and the crop breakdown: separate questions, nothing built.
 
 **Note on ownership**: the FMB / zone map UI (boundary drawing, the Step-3 map) is
 Subaganesh's work. This entry is about the **backend and permissions**, which are

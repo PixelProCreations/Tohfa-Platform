@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -16,6 +16,20 @@ import {
   adminType,
 } from '../../theme';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
+import type { Can } from '../../permissions/can';
+import { t } from '../../i18n';
+import { WarningTriangleIcon } from '../../components/AdminIcons';
+import { useAdminInputsSummary, useAdminPestLibrarySummary } from '../../api/inputsPestSummaryHooks';
+import {
+  attentionView,
+  canViewInputs,
+  canViewPests,
+  countText,
+  inputActivityRows,
+  pestActivityRows,
+  type HomeBadgeTone,
+} from './inputsPestHomeLogic';
+import { canManageWeatherNotes } from './weatherNotesLogic';
 import { OverviewDashboardCard, OverviewCardsGrid } from '../../components/OverviewDashboardCard';
 import {
   BackArrowIcon,
@@ -28,6 +42,8 @@ import {
 } from './inputsIcons';
 
 export interface InputsPestHomeScreenProps {
+  /** Gates the Weather Risk Notes entry (pest.library.manage, BR-310). Fail closed: absent means no entry. */
+  can?: Can | undefined;
   onBack?: () => void;
   onNavigateApprovedInputs: () => void;
   onNavigatePestLibrary?: () => void;
@@ -36,9 +52,11 @@ export interface InputsPestHomeScreenProps {
   onViewRecentIncident?: () => void;
   onOpenNotifications?: () => void;
   onAddInput?: () => void;
+  onNavigateWeatherNotes?: (() => void) | undefined;
 }
 
 export function InputsPestHomeScreen({
+  can,
   onBack,
   onNavigateApprovedInputs,
   onNavigatePestLibrary,
@@ -47,7 +65,29 @@ export function InputsPestHomeScreen({
   onViewRecentIncident: _onViewRecentIncident,
   onOpenNotifications: _onOpenNotifications,
   onAddInput,
+  onNavigateWeatherNotes,
 }: InputsPestHomeScreenProps): React.JSX.Element {
+  // BR-310: every admin weather route needs pest.library.manage, so the entry shows only with it.
+  const showWeatherNotes = canManageWeatherNotes(can) && onNavigateWeatherNotes !== undefined;
+
+  // BR-312: real counts and latest rows. A request the admin cannot view is never sent (the server decides anyway).
+  const viewInputs = canViewInputs(can);
+  const viewPests = canViewPests(can);
+  const inputsQuery = useAdminInputsSummary({ enabled: viewInputs });
+  const pestQuery = useAdminPestLibrarySummary({ enabled: viewPests });
+  const inputs = viewInputs ? inputsQuery.data : undefined;
+  const pests = viewPests ? pestQuery.data : undefined;
+  const loadFailed =
+    (viewInputs && inputsQuery.isError && inputs === undefined) || (viewPests && pestQuery.isError && pests === undefined);
+  const retry = (): void => {
+    if (viewInputs) void inputsQuery.refetch();
+    if (viewPests) void pestQuery.refetch();
+  };
+  const now = useMemo(() => new Date(), [inputsQuery.dataUpdatedAt, pestQuery.dataUpdatedAt]);
+  const inputRows = useMemo(() => (inputs ? inputActivityRows(inputs.recent, now) : []), [inputs, now]);
+  const pestRows = useMemo(() => (pests ? pestActivityRows(pests.recentPests, now) : []), [pests, now]);
+  const attention = inputs ? attentionView(inputs) : undefined;
+
   return (
     <View style={styles.root}>
       <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
@@ -80,14 +120,14 @@ export function InputsPestHomeScreen({
         {/* 6 Metric Cards in 3x2 Grid */}
         <OverviewCardsGrid style={styles.kpiGrid}>
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(inputs?.total)}
             title="Total Inputs"
             icon="inventory"
             titlePosition="bottom"
             onPress={onNavigateApprovedInputs}
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(inputs?.approved)}
             title="Approved Inputs"
             icon="receiving"
             tone="success"
@@ -95,7 +135,7 @@ export function InputsPestHomeScreen({
             onPress={onNavigateApprovedInputs}
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(inputs?.pending)}
             title="Pending Review"
             icon="orders"
             tone="warning"
@@ -103,7 +143,7 @@ export function InputsPestHomeScreen({
             onPress={onNavigateApprovedInputs}
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(inputs?.inactive)}
             title="Inactive / Expired"
             icon="alert"
             tone="danger"
@@ -111,14 +151,14 @@ export function InputsPestHomeScreen({
             onPress={onNavigateApprovedInputs}
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(pests?.pests)}
             title="Pest & Disease Records"
             icon="box"
             titlePosition="bottom"
             onPress={onNavigatePestLibrary}
           />
           <OverviewDashboardCard
-            value={ADMIN_NO_VALUE}
+            value={countText(pests?.guides)}
             title="Application Guides"
             icon="clipboard"
             titlePosition="bottom"
@@ -131,6 +171,19 @@ export function InputsPestHomeScreen({
           Inactive / Expired follows the configured status and expiry rules. Where a rule is not defined, the record count is shown without an inferred status.
         </Text>
 
+        {loadFailed ? (
+          <TouchableOpacity
+            testID="inputsHome.retry"
+            style={styles.retryRow}
+            onPress={retry}
+            activeOpacity={0.7}
+            accessibilityRole="button"
+          >
+            <Text style={styles.retryText}>{t('inputsPestHome.live.loadError')}</Text>
+            <Text style={styles.viewLink}>{t('inputsPestHome.live.retry')}</Text>
+          </TouchableOpacity>
+        ) : null}
+
         {/* Section 1: Input Catalog Activity */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Input Catalog Activity</Text>
@@ -139,35 +192,32 @@ export function InputsPestHomeScreen({
           </TouchableOpacity>
         </View>
 
-        {/* Catalogue activity: no inputs endpoint exists, so the designed cards carry dashes. */}
-        <TouchableOpacity
-          style={styles.activityCard}
-          onPress={onNavigateApprovedInputs}
-          activeOpacity={0.8}
-        >
-          <View style={styles.cardTopRow}>
-            <Text style={styles.cardTitle}>{ADMIN_NO_VALUE}</Text>
-            <View style={styles.badgeApproved}>
-              <Text style={styles.badgeApprovedText}>{ADMIN_NO_VALUE}</Text>
-            </View>
-          </View>
-          <Text style={styles.cardSubtitle}>{ADMIN_NO_VALUE}</Text>
-        </TouchableOpacity>
-
-        
-        <TouchableOpacity
-          style={styles.activityCard}
-          onPress={onNavigateApprovedInputs}
-          activeOpacity={0.8}
-        >
-          <View style={styles.cardTopRow}>
-            <Text style={styles.cardTitle}>{ADMIN_NO_VALUE}</Text>
-            <View style={styles.badgePending}>
-              <Text style={styles.badgePendingText}>{ADMIN_NO_VALUE}</Text>
-            </View>
-          </View>
-          <Text style={styles.cardSubtitle}>{ADMIN_NO_VALUE}</Text>
-        </TouchableOpacity>
+        {/* BR-312: the two most recently changed inputs. A dash while loading or after a failed load (the retry line above says which). */}
+        {!viewInputs ? (
+          <PlainCard testID="inputsHome.activity.noAccess" title={t('inputsCatalog.list.noAccess')} />
+        ) : inputs === undefined ? (
+          <PlainCard testID="inputsHome.activity.pending" title={ADMIN_NO_VALUE} />
+        ) : inputRows.length === 0 ? (
+          <PlainCard testID="inputsHome.activity.empty" title={t('inputsPestHome.live.nothingYet')} />
+        ) : (
+          inputRows.map((row) => (
+            <TouchableOpacity
+              key={row.id}
+              testID={`inputsHome.activity.${row.id}`}
+              style={styles.activityCard}
+              onPress={onNavigateApprovedInputs}
+              activeOpacity={0.8}
+            >
+              <View style={styles.cardTopRow}>
+                <Text style={styles.cardTitle}>{row.title}</Text>
+                <View style={badgeStyle(row.tone).box}>
+                  <Text style={badgeStyle(row.tone).text}>{row.badge}</Text>
+                </View>
+              </View>
+              <Text style={styles.cardSubtitle}>{row.subtitle}</Text>
+            </TouchableOpacity>
+          ))
+        )}
 
         {/* Section 2: Pest & Disease Library */}
         <View style={styles.sectionHeaderRow}>
@@ -180,36 +230,61 @@ export function InputsPestHomeScreen({
           </TouchableOpacity>
         </View>
 
-        {/* No library activity feed exists: dashed. */}
-        <TouchableOpacity
-          style={styles.activityCard}
-          onPress={onNavigatePestLibrary ?? onNavigateApprovedInputs}
-          activeOpacity={0.8}
-        >
-          <View style={styles.cardTopRow}>
-            <Text style={styles.cardTitle}>{ADMIN_NO_VALUE}</Text>
-            <View style={styles.badgePublished}>
-              <Text style={styles.badgePublishedText}>{ADMIN_NO_VALUE}</Text>
-            </View>
-          </View>
-          <Text style={styles.cardSubtitle}>{ADMIN_NO_VALUE}</Text>
-        </TouchableOpacity>
+        {/* BR-312: the latest active pest records. */}
+        {!viewPests ? (
+          <PlainCard testID="inputsHome.pest.noAccess" title={t('pestCatalog.list.noAccess.title')} />
+        ) : pests === undefined ? (
+          <PlainCard testID="inputsHome.pest.pending" title={ADMIN_NO_VALUE} />
+        ) : pestRows.length === 0 ? (
+          <PlainCard testID="inputsHome.pest.empty" title={t('inputsPestHome.live.nothingYet')} />
+        ) : (
+          pestRows.map((row) => (
+            <TouchableOpacity
+              key={row.id}
+              testID={`inputsHome.pest.${row.id}`}
+              style={styles.activityCard}
+              onPress={onNavigatePestLibrary ?? onNavigateApprovedInputs}
+              activeOpacity={0.8}
+            >
+              <View style={styles.cardTopRow}>
+                <Text style={styles.cardTitle}>{row.title}</Text>
+                <View style={styles.badgePublished}>
+                  <Text style={styles.badgePublishedText}>{row.badge}</Text>
+                </View>
+              </View>
+              <Text style={styles.cardSubtitle}>{row.subtitle}</Text>
+            </TouchableOpacity>
+          ))
+        )}
 
         {/* Section 3: Attention Required */}
         <View style={styles.sectionHeaderRow}>
           <Text style={styles.sectionTitle}>Attention Required</Text>
         </View>
 
-        {/* No attention feed exists: dashed. */}
-        <View style={styles.activityCard}>
-          <View style={styles.cardTopRow}>
-            <Text style={styles.cardTitle}>{ADMIN_NO_VALUE}</Text>
-            <View style={styles.badgeDanger}>
-              <Text style={styles.badgeDangerText}>{ADMIN_NO_VALUE}</Text>
+        {/* BR-312: only the input requests waiting for approval; no other attention rule exists. */}
+        {!viewInputs ? (
+          <PlainCard testID="inputsHome.attention.noAccess" title={t('inputsCatalog.list.noAccess')} />
+        ) : attention === undefined ? (
+          <PlainCard testID="inputsHome.attention.pending" title={ADMIN_NO_VALUE} />
+        ) : !attention.needsAttention ? (
+          <PlainCard testID="inputsHome.attention.none" title={attention.title} />
+        ) : (
+          <TouchableOpacity
+            testID="inputsHome.attention.requests"
+            style={styles.activityCard}
+            onPress={onNavigateApprovedInputs}
+            activeOpacity={0.8}
+          >
+            <View style={styles.cardTopRow}>
+              <Text style={styles.cardTitle}>{attention.title}</Text>
+              <View style={styles.badgeDanger}>
+                <Text style={styles.badgeDangerText}>{attention.badge}</Text>
+              </View>
             </View>
-          </View>
-          <Text style={styles.cardSubtitle}>{ADMIN_NO_VALUE}</Text>
-        </View>
+            {attention.subtitle !== null ? <Text style={styles.cardSubtitle}>{attention.subtitle}</Text> : null}
+          </TouchableOpacity>
+        )}
 
         {/* Section 4: Quick Actions (5 cards) */}
         <View style={styles.sectionHeaderRow}>
@@ -267,15 +342,43 @@ export function InputsPestHomeScreen({
               <Text style={styles.quickCardLabel}>View Pest Incidents</Text>
             </TouchableOpacity>
 
-            {/* Invisible placeholder for 3-column alignment */}
-            <View style={styles.quickCardPlaceholder} />
+            {/* BR-310: Weather Risk Notes takes the third slot when allowed; otherwise the invisible placeholder keeps
+                the 3-column alignment. */}
+            {showWeatherNotes ? (
+              <TouchableOpacity
+                testID="inputsHome.weatherNotes"
+                style={styles.quickCard}
+                onPress={onNavigateWeatherNotes}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+              >
+                <WarningTriangleIcon size={26} color={adminColors.brand} />
+                <Text style={styles.quickCardLabel}>{t('weatherNotes.hub.entry')}</Text>
+              </TouchableOpacity>
+            ) : (
+              <View style={styles.quickCardPlaceholder} />
+            )}
           </View>
         </View>
-
-        <View style={{ height: 40 }} />
       </ScrollView>
     </View>
   );
+}
+
+/** An activity-style card that carries only a title: loading dash, "Nothing yet", or the no-access line. */
+function PlainCard({ title, testID }: { title: string; testID: string }): React.JSX.Element {
+  return (
+    <View testID={testID} style={styles.activityCard}>
+      <Text style={styles.cardTitle}>{title}</Text>
+    </View>
+  );
+}
+
+/** The existing badge styles: approved = green, pending = amber, inactive = the existing danger badge. */
+function badgeStyle(tone: HomeBadgeTone): { box: object; text: object } {
+  if (tone === 'approved') return { box: styles.badgeApproved, text: styles.badgeApprovedText };
+  if (tone === 'pending') return { box: styles.badgePending, text: styles.badgePendingText };
+  return { box: styles.badgeDanger, text: styles.badgeDangerText };
 }
 
 const styles = StyleSheet.create({
@@ -310,7 +413,7 @@ const styles = StyleSheet.create({
   scrollPad: {
     paddingHorizontal: adminSpacing.md,
     paddingTop: adminSpacing.md,
-    paddingBottom: adminSpacing.xl,
+    paddingBottom: adminSpacing.lg,
   },
   kpiGrid: {
     marginBottom: adminSpacing.xs,
@@ -321,6 +424,18 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
     marginTop: 6,
     marginBottom: adminSpacing.md,
+  },
+  retryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginHorizontal: 4,
+    marginBottom: adminSpacing.sm,
+  },
+  retryText: {
+    ...adminType.rowMeta,
+    color: adminColors.danger.text,
+    flex: 1,
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -404,7 +519,6 @@ const styles = StyleSheet.create({
   },
   quickGrid: {
     gap: adminSpacing.sm,
-    marginBottom: adminSpacing.md,
   },
   quickRow: {
     flexDirection: 'row',

@@ -1,0 +1,14 @@
+{
+  "inputsPestHome.live.updated": "Updated {{when}}",
+  "inputsPestHome.live.active": "Active",
+  "inputsPestHome.live.pestMetaOne": "1 crop · Updated {{when}}",
+  "inputsPestHome.live.pestMetaMany": "{{count}} crops · Updated {{when}}",
+  "inputsPestHome.live.attentionNone": "Nothing needs attention",
+  "inputsPestHome.live.attentionOne": "1 input request waiting for approval",
+  "inputsPestHome.live.attentionMany": "{{count}} input requests waiting for approval",
+  "inputsPestHome.live.attentionBadge": "Review",
+  "inputsPestHome.live.attentionLatest": "Latest request: {{name}}",
+  "inputsPestHome.live.nothingYet": "Nothing yet",
+  "inputsPestHome.live.loadError": "Could not load the latest figures.",
+  "inputsPestHome.live.retry": "Retry"
+}

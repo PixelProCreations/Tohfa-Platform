@@ -53,6 +53,9 @@ const hooks = vi.hoisted(() => ({
   useUpdateCropMaster: vi.fn(),
   useCropGrowthPatterns: vi.fn(),
   useCropAttributeOptions: vi.fn(),
+  // BR-307: Edit mounts the Reference values card; it stays in its loading state here (own tests: cropReference_section).
+  useCropReferenceValues: vi.fn(() => ({ data: undefined, isError: false, refetch: vi.fn() })),
+  usePutCropReferenceValues: vi.fn(() => ({ mutate: vi.fn(), isPending: false })),
 }));
 vi.mock('../api/produceHooks', () => hooks);
 

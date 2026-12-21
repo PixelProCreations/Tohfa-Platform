@@ -43,6 +43,7 @@ import {
   type AdminPestIncidentDetail,
   type AdminPestIncidentPatch,
   type AdminPestIncidentSummary,
+  type FarmerTreatmentGuide,
   type MonthCount,
   type PestDetection,
   type PestDetectionPatch,
@@ -240,8 +241,9 @@ export function createPestService(deps: Partial<PestServiceDeps> = {}): PestServ
       });
     },
 
+    /** A retired entry is 404 to the farmer, exactly like an unknown one (BR-308 rule 2). */
     async getPestLibraryEntry(pestLibraryId) {
-      const entry = await repo.findPestLibraryEntryById(db, pestLibraryId);
+      const entry = await repo.findPestLibraryEntryById(db, pestLibraryId, { activeOnly: true });
       if (entry === null) {
         throw new AppError('NOT_FOUND', { detail: 'Pest library entry not found.' });
       }
@@ -249,7 +251,20 @@ export function createPestService(deps: Partial<PestServiceDeps> = {}): PestServ
     },
 
     /**
-     * Currently-valid notes only (a null bound is open-ended). Not farmer-
+     * BR-309 rule 3: the active guides of an ACTIVE pest. An unknown or
+     * retired pest is 404 rather than an empty list, so the app cannot show
+     * guides under an entry it should no longer list.
+     */
+    async listPestTreatmentGuides(pestLibraryId) {
+      const entry = await repo.findPestLibraryEntryById(db, pestLibraryId, { activeOnly: true });
+      if (entry === null) {
+        throw new AppError('NOT_FOUND', { detail: 'Pest library entry not found.' });
+      }
+      return repo.listActiveTreatmentGuidesForPest(db, pestLibraryId);
+    },
+
+    /**
+     * Active, currently-valid notes only (a null bound is open-ended; BR-310). Not farmer-
      * scoped: weather_risk_notes is admin-authored regional content every
      * farmer reads; the route still requires auth + `pest_library.view`.
      */
@@ -696,6 +711,7 @@ function decodeAdminPestCursor(raw: string): AdminPestIncidentCursor {
 export interface PestService {
   listPestLibrary(query: ListPestLibraryQuery): Promise<PestLibraryEntry[]>;
   getPestLibraryEntry(pestLibraryId: string): Promise<PestLibraryEntry>;
+  listPestTreatmentGuides(pestLibraryId: string): Promise<FarmerTreatmentGuide[]>;
   listWeatherRiskNotes(): Promise<WeatherRiskNote[]>;
 
   listDetections(scope: ResolvedScope, farmId: string, plotId: string): Promise<PestDetection[]>;

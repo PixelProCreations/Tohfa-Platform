@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
   Modal,
   RefreshControl,
   ScrollView,
+  type ScrollViewInstance,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -17,8 +18,10 @@ import { authPalette as P, colors, radius, spacing, typography } from '../../the
 import { formatCommunityKg, type CommunityPlantingQuery } from '../../api/community';
 import { useCommunityPlanting } from './useCommunityPlanting';
 import { TohfaCalendarCropsSection } from './TohfaCalendarCropsSection';
+import { TohfaCalendarFairPricesSection } from './TohfaCalendarFairPricesSection';
+import { useTohfaCalendarFairPrices } from './useTohfaCalendarFairPrices';
 import { useTohfaCalendarCrops } from './useTohfaCalendarCrops';
-import type { TohfaCalendarCropParams, TohfaCalendarReturnState } from './tohfaCalendarLogic';
+import type { CalendarCrop, TohfaCalendarCropParams, TohfaCalendarReturnState } from './tohfaCalendarLogic';
 
 // ── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -153,15 +156,35 @@ interface TohfaCalendarScreenProps {
   onNavigateToCalendarCrop?: (params: TohfaCalendarCropParams, returnState: TohfaCalendarReturnState) => void;
   /** BR-294 item 1: the place (and fresh lists) to come back to after the crop detail; see routes/farmRoutes.tsx. */
   restore?: TohfaCalendarReturnState | undefined;
+  /**
+   * BR-07: open scrolled to the Fair prices section (the farmer home "Fair Prices" quick button;
+   * route param `focus: 'fairPrices'`, see routes/farmRoutes.tsx). The section starts open, so
+   * there is nothing else to expand.
+   */
+  focusFairPrices?: boolean | undefined;
 }
 
-export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight, onNavigateToCalendarCrop, restore }: TohfaCalendarScreenProps): React.JSX.Element {
+export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight, onNavigateToCalendarCrop, restore, focusFairPrices = false }: TohfaCalendarScreenProps): React.JSX.Element {
   const [activeTab, setActiveTab] = useState<Metric>('Farmers');
   const [openFilter, setOpenFilter] = useState<FilterKind | null>(null);
   const community = useCommunityPlanting();
   const showCropCalendar = onNavigateToCalendarCrop !== undefined;
   const calendar = useTohfaCalendarCrops(showCropCalendar, restore);
+  const fairPrices = useTohfaCalendarFairPrices(showCropCalendar);
   const { query, summary, filterOptions } = community;
+  // BR-07: the crop lists above the prices load after the first paint and push the section down, so
+  // follow its position until the farmer takes over the scrolling.
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const farmerScrolled = useRef(false);
+  const followFairPrices = (y: number): void => {
+    if (focusFairPrices && !farmerScrolled.current) scrollRef.current?.scrollTo({ y, animated: false });
+  };
+  // Both crop sections (the calendar lists and the fair prices) open the same crop detail.
+  const openCalendarCrop = (crop: CalendarCrop): void =>
+    onNavigateToCalendarCrop?.(
+      { crop, ym: calendar.ym, plantings: calendar.plantings, plantingsState: calendar.plantingsState },
+      calendar.returnState(),
+    );
 
   // ── Filter chips ──
   const selectedCropName =
@@ -386,15 +409,20 @@ export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight, o
       </View>
 
       <ScrollView
+        ref={scrollRef}
         style={styles.scrollView}
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
+        onScrollBeginDrag={() => {
+          farmerScrolled.current = true;
+        }}
         refreshControl={
           <RefreshControl
             refreshing={community.refreshing || calendar.refreshing}
             onRefresh={() => {
               community.refresh();
               calendar.refresh();
+              fairPrices.refresh();
             }}
             colors={[colors.brandGreen]}
             tintColor={colors.brandGreen}
@@ -416,20 +444,16 @@ export function TohfaCalendarScreen({ onNavigateBack, onNavigateToCropInsight, o
         {/* BR-290: crop-by-crop calendar (D8: between the banner and the community chips) */}
         {onNavigateToCalendarCrop !== undefined ? (
           <>
-            <TohfaCalendarCropsSection
-              calendar={calendar}
-              onOpenCrop={(crop) =>
-                onNavigateToCalendarCrop(
-                  {
-                    crop,
-                    ym: calendar.ym,
-                    plantings: calendar.plantings,
-                    plantingsState: calendar.plantingsState,
-                  },
-                  calendar.returnState(),
-                )
-              }
-            />
+            <TohfaCalendarCropsSection calendar={calendar} onOpenCrop={openCalendarCrop} />
+            <View testID="tohfaCalendar.fairPrices.anchor" onLayout={(e) => followFairPrices(e.nativeEvent.layout.y)}>
+              <TohfaCalendarFairPricesSection
+                crops={calendar.crops}
+                plantings={calendar.plantings}
+                calendarState={calendar.state}
+                fairPrices={fairPrices}
+                onOpenCrop={openCalendarCrop}
+              />
+            </View>
             <Text style={[styles.sectionLabel, styles.communityHeading]}>{t('farmer.tohfaCalendar.crops.communityTitle')}</Text>
           </>
         ) : null}
