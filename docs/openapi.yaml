@@ -14598,8 +14598,15 @@ paths:
         receipt: 409 `INVALID_STATE_TRANSITION`. After commit, best-effort, the farmer is notified
         (`goods.receipt.short`, reason code only, never the note); a notification failure never fails
         the receipt.
+
+        Photos (BR-314): up to 5 `photoUploadIds`, each the caller's own `GRN_PHOTO` upload (the
+        `SignedUploadTarget.id` from `POST /uploads/sign`), checked after the warehouse and order
+        checks and before anything is written (422 on `body.photoUploadIds`: another user's upload,
+        another purpose, a missing file, a repeated id). The storage keys are stored; every receipt
+        response carries signed read URLs in `photos`, never keys. The old `photos` request field
+        must be empty.
       x-permission: inventory.goods_receipt.record
-      x-business-rules: [BR-30, BR-37, BR-118, BR-123, BR-321]
+      x-business-rules: [BR-30, BR-37, BR-118, BR-123, BR-321, BR-314]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -14611,7 +14618,6 @@ paths:
               warehouseId: 3f1b7c2e-2a44-4f0e-9b1a-6b0d2f0f1a01
               grossQtyKg: '250.000'
               vehicleNumber: TN43AB1234
-              photos: [https://cdn.tohfa.in/grn/2026/aug/2b1c-1.jpg]
               packageCount: 12
               packageUnit: CRATE
       responses:
@@ -14729,7 +14735,11 @@ paths:
         Photos (BR-314): up to 5 `photoUploadIds`, each the caller's own `QC_PHOTO` upload, checked
         before anything is written (422 on `body.photoUploadIds`). The storage keys are stored; the
         response and the receipt read (`GET /admin/goods-receipts/{id}`) carry signed read URLs. The
-        old `photos` request field must be empty.
+        old `photos` request field must be empty. Each point of `items` may carry up to 5
+        `photoUploadIds` of its own, each the caller's own `QC_ITEM_PHOTO` upload (422 on
+        `body.items.N.photoUploadIds`; an id may be used once in the whole request); the response
+        carries them as signed URLs in `items[].photos`. The old `items[].photoKeys` request field
+        must be empty.
       x-permission: inventory.quality_check.perform
       x-business-rules: [BR-30, BR-37, BR-12, BR-106, BR-118, BR-120, BR-125, BR-314]
       parameters:
@@ -16804,8 +16814,13 @@ paths:
         written in one transaction, and `order.confirmed` is published after commit. Idempotent by
         state: a repeat (or a webhook for the same capture) changes nothing and returns the Order.
         A payment only authorized, or Razorpay unreachable, is 202 (`PAYMENT_PENDING`, not an Order:
-        poll `GET /orders/{id}`). A capture for an order already cancelled (window expired, cancelled,
-        or its stock gone) marks `paymentStatus: REFUND_DUE` and is 409 `ORDER_PAYMENT_EXPIRED`.
+        poll `GET /orders/{id}`). BR-330: the payment expires WITH the order: once the order was
+        cancelled (by the customer, an admin or the expiry sweep) or its stock was moved by a warehouse
+        reassignment, its payment attempt is closed in the same transaction and this endpoint is 409
+        `ORDER_PAYMENT_EXPIRED` for ANY body (checked before the signature) and changes nothing. Only a
+        verify carrying a genuine signature for money ALREADY paid at the gateway before the change is
+        the safety net: the order is not confirmed, `paymentStatus` becomes `REFUND_DUE` and the answer
+        is the same 409.
         Another customer's order is 404, never 403 (BR-36). No Idempotency-Key: it moves no money of
         its own and is idempotent by order state.
       x-permission: order.place
@@ -16837,7 +16852,7 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '409':
-          description: '`PAYMENT_AMOUNT_MISMATCH` (captured amount is not the server total), `ORDER_PAYMENT_EXPIRED` (the order was cancelled first; the payment is now `REFUND_DUE`), `ORDER_NOT_AWAITING_PAYMENT` (not a gateway order).'
+          description: '`PAYMENT_AMOUNT_MISMATCH` (captured amount is not the server total), `ORDER_PAYMENT_EXPIRED` (BR-330: the order was cancelled or its stock moved, so the payment expired and can no longer be made; if money had already been paid at the gateway the payment is now `REFUND_DUE`), `ORDER_NOT_AWAITING_PAYMENT` (not a gateway order).'
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -17458,9 +17473,13 @@ paths:
         `INVALID_STATE_TRANSITION`. These checks are made on the order row locked inside the
         reassign transaction (BR-85j), so a pack or cancel that commits first makes the reassign
         409 `INVALID_STATE_TRANSITION`; an update that changes no row is 409 `CONFLICT`. Either
-        way nothing is written (no history row, no audit row).
+        way nothing is written (no history row, no audit row). Reassigning an ONLINE order still
+        `PENDING_PAYMENT` gives its stock hold back (BR-317) and, in the same transaction, closes its
+        open payment attempt (BR-330): the customer can no longer pay it (verify 409
+        `ORDER_PAYMENT_EXPIRED`, `payment.status: EXPIRED`); the audit `after` names the released hold
+        and the closed attempt ids.
       x-permission: order.warehouse.assign
-      x-business-rules: [BR-21, BR-27, BR-85]
+      x-business-rules: [BR-21, BR-27, BR-85, BR-317, BR-330]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -17662,9 +17681,12 @@ paths:
       summary: Cancel an order and release allocated stock
       description: |
         Cancels an order if it is in a cancellable status (BR-99). Rejection with 409 ORDER_NOT_CANCELLABLE
-        occurs if the order has already progressed beyond cancellable stages.
+        occurs if the order has already progressed beyond cancellable stages. Cancelling an ONLINE
+        order still `PENDING_PAYMENT` also gives its stock hold back (BR-317) and closes its open
+        payment attempt in the same transaction (BR-330), so the customer can no longer pay it; the
+        audit `after` names the released hold and the closed attempt ids.
       x-permission: order.cancel
-      x-business-rules: [BR-99]
+      x-business-rules: [BR-99, BR-317, BR-330]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -18189,7 +18211,7 @@ paths:
         descending; the opaque `cursor` carries both columns, so paging never skips or repeats a
         row. A `cursor` this endpoint did not issue is 422 `VALIDATION_FAILED`. Every row carries
         `status: COMPLETED`, true by construction: only settled movements are written to the
-        ledger (BR-129). A wallet-transfer row (`TRANSFER_IN` / `TRANSFER_OUT`) carries
+        ledger (BR-129). A wallet-transfer row (`TRANSFER_IN` / `TRANSFER_OUT`; the separate fee row `TRANSFER_FEE` has no counterparty) carries
         `counterparty`, the other party's display name only; every other row has
         `counterparty: null` (BR-326).
       x-permission: wallet.own.view
@@ -18229,8 +18251,9 @@ paths:
         Exactly one of `mobile` (exact E.164 match) or `walletCode` (public wallet ID, BR-327)
         against active customer accounts; both or neither is 422. A wallet ID must match
         `^TOHFA[0-9]{9}$` and pass its Luhn check digit (422 otherwise). Returns the recipient's
-        full, trimmed name (BR-327, owner decision 2026-12-17, UNCONFIRMED; previously masked under
-        BR-150g) and the masked mobile, never the full mobile or any id. Rate limited per customer (`wallet_transfer.lookup_per_hour`, default 10)
+        MASKED name (BR-150g: the initial of each name part followed by `***`, e.g. `B*** K***`)
+        and the masked mobile, never a full name, the full mobile or any id; admins read the full
+        name through `GET /admin/wallet-transfers` (BR-150l). Rate limited per customer (`wallet_transfer.lookup_per_hour`, default 10)
         and per client IP (`wallet_transfer.lookup_ip_per_hour`, default 30) over a sliding hour:
         429 `RATE_LIMITED` with `Retry-After`. Unknown, disabled, deleted and frozen-wallet numbers
         all get the identical 404, and every lookup is padded to the same minimum latency, so the
@@ -18257,7 +18280,7 @@ paths:
               byWalletCode: { value: { walletCode: TOHFA123456782 } }
       responses:
         '200':
-          description: Recipient (full name, masked mobile).
+          description: Recipient (masked name, masked mobile).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TransferRecipient' }
@@ -18308,8 +18331,8 @@ paths:
       summary: People the caller has sent money to
       description: |
         BR-327. Distinct recipients of the caller's OWN sent transfers, newest transfer first,
-        limited to recipients still eligible to receive. Each item is the full trimmed name, the
-        E.164 mobile (a number the caller already sent to) and the wallet ID; never an id or email,
+        limited to recipients still eligible to receive. Each item is the MASKED name (BR-150g, e.g.
+        `B*** K***`), the E.164 mobile (a number the caller already sent to) and the wallet ID; never an id or email,
         and never anyone who only sent money TO the caller. A caller without a customer profile gets
         an empty list. Needs migration 0266 (wallets.wallet_code).
       x-permission: wallet.transfer.send
@@ -18411,9 +18434,10 @@ paths:
         BR-150, ON since migration 0150; 403 `WALLET_TRANSFER_DISABLED` whenever the ops kill switch
         `system_config.wallet_transfer.enabled` is not `true`. Money-moving, so `Idempotency-Key` is
         required; a replay returns the original 201 body and moves nothing. In one transaction the
-        server writes one `TRANSFER_OUT` debit (sender) and one `TRANSFER_IN` credit (recipient) to the
-        append-only ledger, the transfer record and an `audit_log` row; balances change only through
-        those rows. Both wallets are row-locked first, so parallel sends cannot overdraw or beat a cap.
+        server writes to the append-only ledger one `TRANSFER_OUT` debit of `amount` (sender), one
+        `TRANSFER_FEE` debit of `fee` (sender; only when the fee is above 0.00) and one `TRANSFER_IN` credit
+        of `amount` (recipient), plus the transfer record and an `audit_log` row; balances change only through
+        those rows, and the sender's debits always equal the recipient's credit plus the fee row. Both wallets are row-locked first, so parallel sends cannot overdraw or beat a cap.
         Limits from `system_config` (`wallet_transfer.min_amount` 10.00, `max_per_txn` 2000.00,
         `max_daily` 5000.00 and `max_daily_count` 10 per Asia/Kolkata day, `max_per_month` 20000.00
         per Asia/Kolkata month) give 422 `WALLET_TRANSFER_LIMIT_EXCEEDED`; insufficient balance is 402
@@ -18432,9 +18456,11 @@ paths:
         `attemptsRemaining`), 410 `OTP_EXPIRED`, 429 `OTP_LOCKED` after the third wrong code. It
         is used once; a transfer that fails after it (balance, caps) rolls back and leaves it usable.
         A replay of the same Idempotency-Key and payload returns the first 201 without any OTP check.
-        The sender is debited `total` = `amount` + `fee` (`system_config.wallet_transfer.fee`,
-        default 0.00) and the recipient credited `amount`. The response adds `txnCode` (BR-197 code
-        of the sender's debit row), `fee`, `total`, and the recipient's full name.
+        The sender pays `total` = `amount` + `fee` (`system_config.wallet_transfer.fee`, default 0.00,
+        as the two debit rows above; a balance below `total` is 402 `WALLET_INSUFFICIENT` for `total`) and
+        the recipient is credited `amount`. There is no platform wallet: the fee row is only the sender's
+        debit. The response adds `txnCode` (BR-197 code of the `TRANSFER_OUT` row), `fee`, `total`, `balanceAfter`
+        (after both debits) and the recipient's MASKED name (BR-150g).
       x-permission: wallet.transfer.send
       x-business-rules: [BR-150, BR-36, BR-327]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
@@ -22328,6 +22354,9 @@ paths:
         additionally requires `learning.admin.manage` (403 `FORBIDDEN` otherwise) and accepts
         images only. Purpose `QC_PHOTO` (BR-314) additionally requires
         `inventory.quality_check.perform` (403 `FORBIDDEN` otherwise) and accepts images only.
+        Purpose `QC_ITEM_PHOTO` (BR-314, one point of a quality check) needs the same permission;
+        purpose `GRN_PHOTO` (BR-314, a goods receipt) needs `inventory.goods_receipt.record`; both
+        accept images only.
       x-permission: upload.signed_url.create
       x-business-rules: [BR-263, BR-269, BR-314]
       requestBody:
@@ -26371,7 +26400,8 @@ paths:
         back to the allocations exactly once and a booked delivery slot is released, with history and
         `audit_log` in the same transaction; no money moves; the response is the full `Order`. In any
         other status such an order is 409 `ORDER_NOT_AWAITING_PAYMENT` (a paid gateway order is not
-        refunded to the wallet by this endpoint). WALLET orders (below) are unchanged.
+        refunded to the wallet by this endpoint). BR-330: the order's open payment attempt is closed in the
+        same transaction, so the payment can no longer be made. WALLET orders (below) are unchanged.
         Allows a customer to cancel their own order while status is `CONFIRMED` (before packing), refunding wallet-paid amounts, putting the stock the checkout took back on the same batches as `RETURN_IN` stock-ledger rows (BR-249) in the same transaction, issuing a full `CREDIT_NOTE` (reason `ORDER_CANCELLED`) against the order's checkout invoice in the same transaction (BR-252; skipped when the order has no checkout invoice; a refused credit note rolls the whole cancel back), and recording `order_status_history` + `audit_log`. A repeat cancel is 409, restocks nothing and issues no second credit note.
       x-permission: order.cancel_own
       x-business-rules: [BR-241, BR-249, BR-252, BR-317]
@@ -27873,7 +27903,7 @@ components:
         * `PAYMENT_GATEWAY_UNAVAILABLE` — the payment gateway is not configured, refused the order, or `checkout.gateway_payment_window_minutes` is not configured, so a UPI/CARD/NETBANKING checkout cannot start; nothing is written (BR-315). HTTP 503.
         * `PAYMENT_SIGNATURE_INVALID` — the Razorpay checkout signature does not verify for this order's gateway order (BR-316). HTTP 422.
         * `PAYMENT_AMOUNT_MISMATCH` — the captured gateway amount differs from the order's server total (BR-316). HTTP 409.
-        * `ORDER_PAYMENT_EXPIRED` — the order was cancelled (payment window passed, cancelled, or its stock gone) before the payment was confirmed; the capture is marked refund-due (paymentStatus REFUND_DUE) (BR-316, BR-317). HTTP 409.
+        * `ORDER_PAYMENT_EXPIRED` — the payment can no longer be made because the order was cancelled (payment window passed, customer or admin cancel) or its stock was moved (BR-330); the payment attempt is closed with the order. Money already paid at the gateway before the change is marked refund-due (paymentStatus REFUND_DUE) (BR-316, BR-317). HTTP 409.
         * `ORDER_NOT_AWAITING_PAYMENT` — the order is not a gateway order awaiting payment, so it cannot be verified or payment-cancelled (BR-317). HTTP 409.
         * `PASSWORD_ALREADY_SET` — `POST /auth/me/set-password` only sets a first password and this account already has one (BR-142). HTTP 409.
         * `ROLE_NOT_HELD` — `POST /auth/switch-role` named a role the signed-in account does not hold; FARMER also needs a live farmers row (BR-262). HTTP 403.
@@ -27986,7 +28016,7 @@ components:
       properties:
         purpose:
           type: string
-          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, GROUP_POST_MEDIA, CROP_IMAGE, ARTICLE_IMAGE, STAFF_PHOTO, STAFF_DOCUMENT]
+          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, QC_ITEM_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, GROUP_POST_MEDIA, CROP_IMAGE, ARTICLE_IMAGE, STAFF_PHOTO, STAFF_DOCUMENT]
           description: |
             `CROP_IMAGE` (BR-263) is a crop type's image: only `image/jpeg`, `image/png` or `image/webp`
             (else 422 naming `body.contentType`), and signing it also needs `admin.crop_taxonomy.manage`
@@ -28232,7 +28262,7 @@ components:
       required: [displayName, mobileMasked]
       additionalProperties: false
       properties:
-        displayName: { type: string, description: 'On lookup and on the create response the full, trimmed name (BR-327, UNCONFIRMED owner decision); in the GET /wallets/me/transfers history the initial of each name part followed by ***, e.g. "B*** K***" (BR-150g/i).' }
+        displayName: { type: string, description: 'Always the MASKED name for a customer (BR-150g/i): the initial of each name part followed by ***, e.g. "B*** K***", on lookup, create, history and the recent-recipient list. Admins see the full name only on GET /admin/wallet-transfers (BR-150l).' }
         mobileMasked: { type: string, description: All but the last four digits replaced by *. }
 
     WalletTransfer:
@@ -28279,8 +28309,8 @@ components:
 
     WalletTransactionType:
       type: string
-      enum: [TOPUP_CASH, TOPUP_DIGITAL, ORDER_DEBIT, ORDER_REFUND, PAYOUT_DEBIT, SALE_CREDIT, SUBSCRIPTION_DEBIT, ADJUSTMENT, TRANSFER_OUT, TRANSFER_IN]
-      description: '`TRANSFER_OUT` / `TRANSFER_IN` are the two legs of a customer-to-customer wallet transfer (BR-150).'
+      enum: [TOPUP_CASH, TOPUP_DIGITAL, ORDER_DEBIT, ORDER_REFUND, PAYOUT_DEBIT, SALE_CREDIT, SUBSCRIPTION_DEBIT, ADJUSTMENT, TRANSFER_OUT, TRANSFER_IN, TRANSFER_FEE]
+      description: '`TRANSFER_OUT` / `TRANSFER_IN` are the two legs of a customer-to-customer wallet transfer (BR-150); `TRANSFER_FEE` is the sender-only debit row of the transfer fee, written only when the fee is above 0.00 (BR-327, migration 0267).'
 
     AllocationChannel:
       type: string
@@ -34586,7 +34616,12 @@ components:
         warehouseId: { type: string, format: uuid }
         grossQtyKg: { $ref: '#/components/schemas/Quantity' }
         vehicleNumber: { type: string, maxLength: 20 }
-        photos: { type: array, maxItems: 5, items: { type: string, format: uri } }
+        photoUploadIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+          description: 'BR-314: the receipt''s photos, as the ids of the caller''s own `GRN_PHOTO` uploads (`SignedUploadTarget.id` from `POST /uploads/sign`). Each must be a JPEG, PNG or WebP whose bytes are in storage; EXIF/GPS still in it is stripped before it is attached. Another user''s upload, another purpose, a missing file or a repeated id is 422 on `body.photoUploadIds` and nothing is written.'
+        photos: { type: array, maxItems: 0, items: { type: string }, description: 'Deprecated (BR-314): must be empty or omitted; a non-empty array is 422. Attach photos with `photoUploadIds`.' }
         remarks: { type: string, maxLength: 500 }
         packageCount: { type: integer, minimum: 1, maximum: 100000, description: 'BR-123: how many packages arrived (UNCONFIRMED bound). Send with `packageUnit` or not at all (422 otherwise). Descriptive only: never a quantity.' }
         packageUnit: { $ref: '#/components/schemas/GoodsReceiptPackageUnit' }
@@ -34613,7 +34648,7 @@ components:
         rejectedQtyKg: { $ref: '#/components/schemas/Quantity' }
         rejectionReason: { type: [string, 'null'] }
         vehicleNumber: { type: [string, 'null'] }
-        photos: { type: array, items: { type: string, format: uri } }
+        photos: { type: array, items: { type: string, format: uri }, description: 'BR-314: the receipt''s photos as short-lived signed read URLs (15 minutes), never storage keys.' }
         status: { type: string, enum: [AWAITING_QC, ACCEPTED, PARTIALLY_ACCEPTED, REJECTED, COUNTER_OFFERED] }
         receivedBy: { type: string, format: uuid }
         receivedByName: { type: [string, 'null'], description: '`users.full_name` of `receivedBy`; null when missing (BR-119). Admin surface only.' }
@@ -34855,7 +34890,12 @@ components:
         passed: { type: boolean }
         measuredValue: { type: number, minimum: 0, maximum: 9999999.999, description: 'Stored as numeric(10,3).' }
         remarks: { type: string, maxLength: 500 }
-        photoKeys: { type: array, maxItems: 5, default: [], items: { type: string } }
+        photoUploadIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+          description: 'BR-314: this point''s photos, as the ids of the caller''s own `QC_ITEM_PHOTO` uploads. The same checks as the check''s `photoUploadIds`; another user''s upload, another purpose, a missing file or an id repeated within the point or across the points is 422 on `body.items.N.photoUploadIds` and nothing is written.'
+        photoKeys: { type: array, maxItems: 0, default: [], items: { type: string }, description: 'Deprecated (BR-314): must be empty or omitted; a caller-chosen storage key is refused (422 on `items.N.photoKeys`). Attach photos with `photoUploadIds` on the point.' }
         condition: { $ref: '#/components/schemas/QcConditionLevel' }
 
     QcConditionLevel:
@@ -34902,7 +34942,7 @@ components:
     QualityCheckItem:
       type: object
       description: One point of the 5-point check, as stored.
-      required: [id, qualityCheckId, parameter, passed, photoKeys]
+      required: [id, qualityCheckId, parameter, passed, photos]
       properties:
         id: { type: string, format: uuid }
         qualityCheckId: { type: string, format: uuid }
@@ -34911,7 +34951,7 @@ components:
         passed: { type: boolean }
         measuredValue: { type: [string, 'null'], description: 'The stored numeric(10,3) as a decimal string, e.g. "12.500" (the request sends a number).' }
         remarks: { type: [string, 'null'] }
-        photoKeys: { type: array, items: { type: string } }
+        photos: { type: array, items: { type: string, format: uri }, description: 'BR-314: this point''s photos as short-lived signed read URLs (15 minutes), never storage keys. Replaces the response `photoKeys`.' }
         condition:
           oneOf:
             - { $ref: '#/components/schemas/QcConditionLevel' }
@@ -35874,7 +35914,7 @@ components:
               type: [object, 'null']
               description: 'BR-315: present only while a UPI/CARD/NETBANKING order is `PENDING_PAYMENT`; absent otherwise. Everything the Razorpay sheet needs. `razorpayKeyId` is the PUBLIC key id (the key secret never leaves the API); `amount` is the server total (the client never sends one).'
               additionalProperties: false
-              required: [gateway, gatewayOrderId, razorpayKeyId, amount, currency, expiresAt]
+              required: [gateway, gatewayOrderId, razorpayKeyId, amount, currency, expiresAt, status]
               properties:
                 gateway: { type: string, enum: [RAZORPAY] }
                 gatewayOrderId: { type: string, examples: [order_NXf3Kq2b9TzQ1a] }
@@ -35882,6 +35922,7 @@ components:
                 amount: { $ref: '#/components/schemas/Money' }
                 currency: { type: string, enum: [INR] }
                 expiresAt: { type: string, format: date-time, description: 'After this the order is cancelled by the expiry sweep and its stock released (BR-317); from system_config checkout.gateway_payment_window_minutes.' }
+                status: { type: string, enum: [OPEN, EXPIRED], description: 'BR-330: OPEN while the payment can still be made; EXPIRED once the platform closed the attempt because the order was cancelled or its stock was moved (the order may still read PENDING_PAYMENT until the sweep cancels it). The app must never open the Razorpay sheet for an EXPIRED block; verify answers 409 ORDER_PAYMENT_EXPIRED.' }
 
     VerifyOrderPaymentRequest:
       type: object

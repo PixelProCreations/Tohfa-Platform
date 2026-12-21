@@ -3603,7 +3603,7 @@
         "FARMER": "none",
         "CUSTOMER": "none"
       },
-      "source": "matrix §10 (SUB_WH_ADMIN none); SUB_WH_ADMIN changed to own (its assigned warehouse) by owner instruction 2026-12-11 so a Sub Warehouse Admin can take the attendance of its own floor staff, overturning the owner decision of 2026-10-11 (BR-84, contradiction 27); owner sign-off pending. Sub already reached GET /admin/accounts through role.definition.view, so this grant adds no admin-account visibility."
+      "source": "matrix §10 (SUB_WH_ADMIN none); SUB_WH_ADMIN changed to own (its assigned warehouse) by owner instruction 2026-12-11 so a Sub Warehouse Admin can take the attendance of its own floor staff, overturning the owner decision of 2026-10-11 (BR-84, contradiction 27); owner-approved (confirmed by the owner in review, Dec 2026). Sub already reached GET /admin/accounts through role.definition.view, so this grant adds no admin-account visibility."
     },
     {
       "code": "admin.staff.manage",
@@ -3633,7 +3633,7 @@
         "FARMER": "none",
         "CUSTOMER": "none"
       },
-      "source": "spec gap added 2026-10-11: the attendance screens (Attendance, Attendance Detail, Attendance History, Today's Attendance) had no code; owner decision 2026-10-11 (Sub none) OVERTURNED by owner instruction 2026-12-11: SUB_WH_ADMIN own = its assigned warehouse (BR-84, contradiction 27; owner sign-off pending); Main own = all four warehouses (confirmed by the owner 2026-10-11)"
+      "source": "spec gap added 2026-10-11: the attendance screens (Attendance, Attendance Detail, Attendance History, Today's Attendance) had no code; owner decision 2026-10-11 (Sub none) OVERTURNED by owner instruction 2026-12-11: SUB_WH_ADMIN own = its assigned warehouse (BR-84, contradiction 27; owner-approved, confirmed in review Dec 2026); Main own = all four warehouses (confirmed by the owner 2026-10-11)"
     },
     {
       "code": "admin.staff.attendance.mark",
@@ -3648,7 +3648,7 @@
         "FARMER": "none",
         "CUSTOMER": "none"
       },
-      "source": "spec gap added 2026-10-11: no code existed for marking attendance; floor attendance is a warehouse operation so TOHFA_ADMIN (platform staff) is none (owner approval pending for TOHFA_ADMIN); owner decision 2026-10-11 (Sub none) OVERTURNED by owner instruction 2026-12-11: SUB_WH_ADMIN own = its assigned warehouse, today only (BR-84, BR-84q, contradiction 27; owner sign-off pending); Main own = all four warehouses (confirmed by the owner 2026-10-11)"
+      "source": "spec gap added 2026-10-11: no code existed for marking attendance; floor attendance is a warehouse operation so TOHFA_ADMIN (platform staff) is none (owner approval pending for TOHFA_ADMIN); owner decision 2026-10-11 (Sub none) OVERTURNED by owner instruction 2026-12-11: SUB_WH_ADMIN own = its assigned warehouse, today only (BR-84, BR-84q, contradiction 27; owner-approved, confirmed in review Dec 2026); Main own = all four warehouses (confirmed by the owner 2026-10-11)"
     },
     {
       "code": "admin.staff.attendance.correct",
@@ -3663,7 +3663,7 @@
         "FARMER": "none",
         "CUSTOMER": "none"
       },
-      "source": "spec gap added 2026-12-11 with the owner instruction that a Sub Warehouse Admin may mark the attendance of its own warehouse staff but only for today; grants copy admin.staff.attendance.mark except SUB_WH_ADMIN (none), so Super and Main keep correcting past days exactly as before (BR-84q, contradiction 27); owner sign-off pending"
+      "source": "spec gap added 2026-12-11 with the owner instruction that a Sub Warehouse Admin may mark the attendance of its own warehouse staff but only for today; grants copy admin.staff.attendance.mark except SUB_WH_ADMIN (none), so Super and Main keep correcting past days exactly as before (BR-84q, contradiction 27); owner-approved (confirmed by the owner in review, Dec 2026)"
     },
     {
       "code": "admin.super_admin.create",
@@ -4300,7 +4300,7 @@
     {
       "code": "upload.signed_url.create",
       "module": "Settings & Profile",
-      "description": "Request a pre-signed URL for a direct document, certificate or photo upload. Purpose CROP_IMAGE (BR-263) additionally requires admin.crop_taxonomy.manage, and QC_PHOTO (BR-314) additionally requires inventory.quality_check.perform (uploads.schema.ts PURPOSE_SIGN_PERMISSION).",
+      "description": "Request a pre-signed URL for a direct document, certificate or photo upload. Purpose CROP_IMAGE (BR-263) additionally requires admin.crop_taxonomy.manage, QC_PHOTO and QC_ITEM_PHOTO (BR-314) additionally require inventory.quality_check.perform, and GRN_PHOTO (BR-314) inventory.goods_receipt.record (uploads.schema.ts PURPOSE_SIGN_PERMISSION).",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",
@@ -4483,7 +4483,7 @@
       "topic": "Warehouse workforce roster (drivers and warehouse staff)",
       "reqsCh6": "not stated",
       "roleMatrix": "§10 defines only `admin.staff.list_view` (the admin-account list); no warehouse driver/staff roster permission exists in either document",
-      "precedence": "owner decision 2026-10-09, SUPERSEDED by owner decision 2026-10-11, itself OVERTURNED by owner instruction 2026-12-11 (sign-off pending)",
+      "precedence": "owner decision 2026-10-09, SUPERSEDED by owner decision 2026-10-11, itself OVERTURNED by owner instruction 2026-12-11 (owner-approved, confirmed in review Dec 2026)",
       "decision": "The 2026-10-09 code `warehouse.staff.list_view` stays withdrawn. The warehouse roster is read on `admin.staff.list_view` (SA/TA all, MAIN_WH_ADMIN own = all four warehouses, SUB_WH_ADMIN own = its assigned warehouse since 2026-12-11); writes on `admin.staff.manage` (Sub none); attendance on `admin.staff.attendance.view` / `admin.staff.attendance.mark` (Sub own since 2026-12-11) and, for a day before today, `admin.staff.attendance.correct` (SA all, Main own, Sub none: a Sub Warehouse Admin marks today only, BR-84q). The 2026-10-11 rule 'a Sub Warehouse Admin cannot list staff' no longer holds. Note the related driver-feature scope conflict above (Principle 9 vs Ch.2.3)."
     },
     {
