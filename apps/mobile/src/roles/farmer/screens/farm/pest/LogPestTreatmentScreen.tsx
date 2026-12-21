@@ -1,5 +1,6 @@
 import React from 'react';
-import { SafeAreaView, ScrollView, StatusBar, Text } from 'react-native';
+import { ScrollView, StatusBar, Text } from 'react-native';
+import { SafeAreaView } from '@tohfa/mobile-ui';
 import type { PestTreatmentLog } from '../../../api/pest';
 import type { CropItem } from '../crops/cropItems';
 import { LogPestHeader } from './logPestTreatment/LogPestHeader';
@@ -36,7 +37,17 @@ export function LogPestTreatmentScreen({
   onBack,
   onSave,
 }: LogPestTreatmentScreenProps): React.JSX.Element {
-  const { state, dispatch, validation, cropOptions, handlePickPhoto, handleSave, nextDateDisplay } = useLogPestTreatmentForm({
+  const {
+    state,
+    dispatch,
+    validation,
+    cropOptions,
+    treatmentOptions,
+    retryGuides,
+    handlePickPhoto,
+    handleSave,
+    nextDateDisplay,
+  } = useLogPestTreatmentForm({
     crop,
     farmId,
     plotId,
@@ -117,6 +128,10 @@ export function LogPestTreatmentScreen({
         onSelectSeverity={(s) => dispatch({ type: 'setSeverity', severity: s })}
         treatment={state.treatment}
         onSelectTreatment={(tm) => dispatch({ type: 'setTreatment', treatment: tm })}
+        treatmentOptions={treatmentOptions}
+        guidesLoading={state.guidesLoading}
+        guidesError={state.guidesError}
+        onRetryGuides={retryGuides}
       />
     </SafeAreaView>
   );

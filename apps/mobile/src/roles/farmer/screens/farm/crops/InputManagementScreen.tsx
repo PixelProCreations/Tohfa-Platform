@@ -10,19 +10,21 @@ import {
   View,
 } from 'react-native';
 import { EmptyState, ErrorState, SafeAreaView, ScreenStatusBar, Skeleton } from '@tohfa/mobile-ui';
-import Svg, { Circle, Line, Path } from 'react-native-svg';
+import Svg, { Line, Path } from 'react-native-svg';
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, spacing, typography } from '../../../theme';
 import type { CropItem } from './ProduceCalendarScreen';
+import { PestTreatmentIcon } from '../pest/pestManagement/icons';
 import {
   applicationTitle,
   applicationTypeLabel,
-  dueLabel,
+  fertigationDueLabel,
   formatApplicationCost,
   formatAppliedDate,
+  useFertigationReminders,
   useInputApplications,
   type ApplicationIcon,
-  type DueReminder,
+  type FertigationReminder,
 } from './inputApplications';
 
 // ─────────────────────────────────────────────
@@ -52,20 +54,6 @@ function DropletIcon({ size = 20, color = P.white }: { size?: number; color?: st
         strokeWidth="2.2"
         strokeLinecap="round"
         strokeLinejoin="round"
-      />
-    </Svg>
-  );
-}
-
-function PestIcon({ size = 20, color = P.white }: { size?: number; color?: string }) {
-  return (
-    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
-      <Circle cx="12" cy="12" r="5.5" stroke={color} strokeWidth="2" />
-      <Path
-        d="M12 6.5V3M6.5 12H3M21 12h-3.5M6.8 6.8L4.5 4.5M19.5 4.5l-2.3 2.3M6.8 17.2l-2.3 2.3M19.5 19.5l-2.3-2.3"
-        stroke={color}
-        strokeWidth="2"
-        strokeLinecap="round"
       />
     </Svg>
   );
@@ -183,28 +171,37 @@ function HistoryRotateIcon({ size = 18, color = P.forestGreen }: { size?: number
 // Types & Props
 // ─────────────────────────────────────────────
 
-/** The zone a pest reminder belongs to, so Log Pest Treatment saves against it. */
-export interface PestLogContext {
-  farmId: string;
-  plotId: string;
+/**
+ * Input Management is "what I put on my crops" (owner decision, 2026-12-15): fertigation and
+ * other crop inputs. Everything about pests -- the old "Pest Mgmt" card, the "Pest check due"
+ * reminders and pest-treatment rows -- moved, unchanged, to the Pest Management hub; this
+ * screen keeps one link there so a farmer who looks for it here still finds it.
+ */
+/** What an upcoming-application reminder's Log-now button hands to Log Fertigation. */
+export interface FertigationLogTarget {
+  farmCropId: string;
+  cropName: string;
+  inputName: string;
 }
 
 export interface InputManagementScreenProps {
   onBack?: (() => void) | undefined;
   onNavigateToLogInput?: ((crop?: CropItem | null | undefined, inputType?: ('Fertigation' | 'Pest Treatment') | undefined) => void) | undefined;
   onNavigateToLogFertigation?: ((crop?: CropItem | null | undefined) => void) | undefined;
-  onNavigateToLogPestTreatment?:
-    | ((crop?: CropItem | null | undefined, context?: PestLogContext | undefined) => void)
-    | undefined;
+  /** A reminder's Log-now button: opens Log Fertigation for that crop, with the input pre-selected when it can be. */
+  onNavigateToLogFertigationFor?: ((target: FertigationLogTarget) => void) | undefined;
   onNavigateToFullHistory?: (() => void) | undefined;
+  /** Opens Pest Management, where pest treatments, pest reminders and recent treatments now live. */
+  onNavigateToPestManagement?: (() => void) | undefined;
 }
 
 export function InputManagementScreen({
   onBack,
   onNavigateToLogInput,
   onNavigateToLogFertigation,
-  onNavigateToLogPestTreatment,
+  onNavigateToLogFertigationFor,
   onNavigateToFullHistory,
+  onNavigateToPestManagement,
 }: InputManagementScreenProps): React.JSX.Element {
   // Android hardware back handler
   useEffect(() => {
@@ -218,8 +215,15 @@ export function InputManagementScreen({
     return () => sub.remove();
   }, [onBack]);
 
-  // Recent crop inputs + pest treatment logs and open pest reminders (BR-56h, BR-38).
-  const { state, data, retry, refreshing, refresh } = useInputApplications('recent');
+  // Recent crop inputs only (BR-56h). Pest treatment logs and pest reminders are shown on the
+  // Pest Management hub, which reads them through this same hook with kind 'pest'.
+  const { state, data, retry, refreshing, refresh } = useInputApplications('recent', null, 'fertigation');
+  // UPCOMING REMINDERS: crop inputs whose farmer-picked next application date is still pending.
+  const upcoming = useFertigationReminders();
+  const refreshAll = () => {
+    refresh();
+    upcoming.refresh();
+  };
 
   // No crop is pre-selected: the log screens load the farmer's real crops
   // and let them pick one (the old mock cache pre-picked "carrot"/"tomato").
@@ -231,22 +235,12 @@ export function InputManagementScreen({
     }
   };
 
-  // A pest reminder carries its zone (never a crop), so Log Pest Treatment can save against it.
-  const handleLogPestMgmt = (context?: PestLogContext) => {
-    if (onNavigateToLogPestTreatment) {
-      if (context) onNavigateToLogPestTreatment(null, context);
-      else onNavigateToLogPestTreatment(null);
-    } else if (onNavigateToLogInput) {
-      onNavigateToLogInput(null, 'Pest Treatment');
-    }
-  };
-
   const renderBadgeIcon = (type: ApplicationIcon) => {
     switch (type) {
       case 'organic':
         return <OrganicSproutIcon size={20} color={P.forestGreen} />;
       case 'pest':
-        return <PestIcon size={20} color={P.deepPurple600} />;
+        return <PestTreatmentIcon size={20} color={P.deepPurple600} />;
       case 'flask':
         return <FlaskIcon size={20} color={P.forestGreen} />;
       case 'leaf':
@@ -256,39 +250,57 @@ export function InputManagementScreen({
     }
   };
 
-  // Dev's "Pest check due" card, filled from a farmer-created pest treatment
-  // reminder. Overdue uses Dev's orange line with the bold overdue span.
-  const renderReminder = (reminder: DueReminder) => {
+  // A reminder's Log-now button: Log Fertigation for that crop, with the input pre-selected when the
+  // approved list has it. Without the dedicated route, fall back to the plain Log Fertigation.
+  const handleLogReminder = (reminder: FertigationReminder) => {
+    if (onNavigateToLogFertigationFor) {
+      onNavigateToLogFertigationFor({
+        farmCropId: reminder.farmCropId,
+        cropName: reminder.cropName,
+        inputName: reminder.inputName,
+      });
+    } else {
+      handleLogFertigation();
+    }
+  };
+
+  // A crop input's own next application date, as the farmer picked it (BR-38: nothing is scheduled
+  // for them). Overdue ones stay in the list, in orange, until a later application replaces them.
+  const renderFertigationReminder = (reminder: FertigationReminder) => {
     const overdue = reminder.daysUntilDue < 0;
+    const due = fertigationDueLabel(reminder.nextApplicationDate, reminder.daysUntilDue);
     return (
       <View key={reminder.id} testID={`inputMgmt.reminder.${reminder.id}`} style={styles.reminderCard}>
-        <View style={[styles.reminderIconBadge, { backgroundColor: P.twPurple100 }]}>
-          <PestIcon size={20} color={P.deepPurple600} />
+        <View style={[styles.reminderIconBadge, { backgroundColor: P.mintTintBg }]}>
+          <DropletIcon size={20} color={P.forestGreen} />
         </View>
 
         <View style={styles.reminderInfo}>
           <Text testID={`inputMgmt.reminder.${reminder.id}.title`} style={styles.reminderTitle}>
-            {t('farmer.inputManagement.reminder.pestTitle', { title: reminder.title })}
+            {reminder.inputName}
           </Text>
           {overdue ? (
-            <Text testID={`inputMgmt.reminder.${reminder.id}.zone`} style={styles.reminderSubtitleOrange}>
-              {`${reminder.zoneName} · `}
-              <Text style={styles.reminderOverdueText}>{dueLabel(reminder.daysUntilDue)}</Text>
+            <Text testID={`inputMgmt.reminder.${reminder.id}.line`} style={styles.reminderSubtitleOrange}>
+              {`${reminder.cropName} · `}
+              <Text style={styles.reminderOverdueText}>{due}</Text>
             </Text>
           ) : (
-            <Text testID={`inputMgmt.reminder.${reminder.id}.zone`} style={styles.reminderSubtitleGray}>
-              {`${reminder.zoneName} · ${dueLabel(reminder.daysUntilDue)}`}
+            <Text testID={`inputMgmt.reminder.${reminder.id}.line`} style={styles.reminderSubtitleGray}>
+              {`${reminder.cropName} · ${due}`}
             </Text>
           )}
         </View>
 
         <TouchableOpacity
           testID={`inputMgmt.reminder.${reminder.id}.logNow`}
-          style={[styles.reminderLogBtn, { backgroundColor: P.deepPurple600 }]}
-          onPress={() => handleLogPestMgmt({ farmId: reminder.farmId, plotId: reminder.plotId })}
+          style={styles.reminderLogBtn}
+          onPress={() => handleLogReminder(reminder)}
           activeOpacity={0.85}
           accessibilityRole="button"
-          accessibilityLabel={t('farmer.inputManagement.reminder.logNowFor', { title: reminder.title })}
+          accessibilityLabel={t('farmer.inputManagement.fertReminder.logNowFor', {
+            title: reminder.inputName,
+            crop: reminder.cropName,
+          })}
         >
           <Text style={styles.reminderLogBtnText}>{t('farmer.inputManagement.logNow')}</Text>
         </TouchableOpacity>
@@ -296,29 +308,35 @@ export function InputManagementScreen({
     );
   };
 
-  // While loading or on error the RECENT APPLICATIONS section below shows the
-  // state; reminders render nothing rather than a guess.
+  // Pest reminders are on the Pest Management hub; only crop-input reminders belong here.
   const renderRemindersBody = () => {
-    if (state !== 'ready' || data === null) return null;
+    if (upcoming.state === 'loading') {
+      return (
+        <View testID="inputMgmt.reminders.loading" style={styles.remindersList}>
+          <Skeleton />
+        </View>
+      );
+    }
+    if (upcoming.state === 'error') {
+      return (
+        <View testID="inputMgmt.reminders.error" style={styles.stateBox}>
+          <ErrorState
+            message={t('farmer.inputManagement.fertReminders.loadError')}
+            onRetry={upcoming.retry}
+            retryTitle={t('farmer.common.retry')}
+          />
+        </View>
+      );
+    }
     return (
       <View style={styles.remindersList}>
-        {data.reminders.length === 0 ? (
+        {upcoming.reminders.length === 0 ? (
           <Text testID="inputMgmt.reminders.empty" style={styles.reminderSubtitleGray}>
-            {t('farmer.inputManagement.reminders.empty')}
+            {t('farmer.inputManagement.fertReminders.empty')}
           </Text>
         ) : (
-          data.reminders.map(renderReminder)
+          upcoming.reminders.map(renderFertigationReminder)
         )}
-        {/* No fertigation schedule exists in the API, so no fertigation reminder is invented (BR-38). */}
-        <Text testID="inputMgmt.reminders.fertigationUnavailable" style={styles.reminderSubtitleGray}>
-          {t('farmer.inputManagement.reminders.fertigationUnavailable')}
-        </Text>
-        {/* Some zone's pest data failed to load: what did load is shown, and this says so. */}
-        {data.partial ? (
-          <Text testID="inputMgmt.partial" style={styles.reminderSubtitleGray}>
-            {t('farmer.inputManagement.partial')}
-          </Text>
-        ) : null}
       </View>
     );
   };
@@ -347,7 +365,7 @@ export function InputManagementScreen({
     if (data.applications.length === 0) {
       return (
         <View testID="inputMgmt.empty" style={styles.stateBox}>
-          <EmptyState title={t('farmer.inputManagement.recent.empty')} />
+          <EmptyState title={t('farmer.inputManagement.recent.emptyInputs')} />
         </View>
       );
     }
@@ -410,7 +428,7 @@ export function InputManagementScreen({
 
         <View style={styles.headerTextGroup}>
           <Text style={styles.headerTitle}>{t('farmer.inputManagement.title')}</Text>
-          <Text style={styles.headerSubtitle}>{t('farmer.inputManagement.subtitle')}</Text>
+          <Text style={styles.headerSubtitle}>{t('farmer.inputManagement.subtitleInputs')}</Text>
         </View>
       </View>
 
@@ -419,10 +437,10 @@ export function InputManagementScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
         refreshControl={
-          <RefreshControl refreshing={refreshing} onRefresh={refresh} tintColor={P.forestGreen} />
+          <RefreshControl refreshing={refreshing || upcoming.refreshing} onRefresh={refreshAll} tintColor={P.forestGreen} />
         }
       >
-        {/* 2-Column Action Cards */}
+        {/* Action card (the Pest Mgmt card moved to the Pest Management hub as "Log a treatment") */}
         <View style={styles.topCardsRow}>
           {/* Card 1: Fertigation */}
           <TouchableOpacity
@@ -434,36 +452,32 @@ export function InputManagementScreen({
             accessibilityLabel={t('farmer.inputManagement.card.fertigation.a11y')}
           >
             <View style={styles.cardIconCircle}>
-              <DropletIcon size={20} color={P.white} />
+              <DropletIcon size={20} color={P.forestGreen} />
             </View>
-            <Text style={styles.cardTitle}>{t('farmer.inputManagement.card.fertigation.title')}</Text>
-            <Text style={styles.cardSubtitle}>{t('farmer.inputManagement.card.fertigation.body')}</Text>
-            <View style={styles.cardActionRow}>
-              <Text style={styles.cardActionText}>{t('farmer.inputManagement.logNow')}</Text>
-              <ArrowRightIcon size={15} color={P.white} />
+            <View style={styles.cardTextCol}>
+              <Text style={styles.cardTitle}>{t('farmer.inputManagement.card.fertigation.title')}</Text>
+              <Text style={styles.cardSubtitle}>{t('farmer.inputManagement.card.fertigation.body')}</Text>
             </View>
-          </TouchableOpacity>
-
-          {/* Card 2: Pest Mgmt */}
-          <TouchableOpacity
-            testID="inputMgmt.logPest"
-            style={[styles.topCard, { backgroundColor: P.deepPurple600 }]}
-            onPress={() => handleLogPestMgmt()}
-            activeOpacity={0.88}
-            accessibilityRole="button"
-            accessibilityLabel={t('farmer.inputManagement.card.pest.a11y')}
-          >
-            <View style={styles.cardIconCircle}>
-              <PestIcon size={20} color={P.white} />
-            </View>
-            <Text style={styles.cardTitle}>{t('farmer.inputManagement.card.pest.title')}</Text>
-            <Text style={styles.cardSubtitle}>{t('farmer.inputManagement.card.pest.body')}</Text>
             <View style={styles.cardActionRow}>
               <Text style={styles.cardActionText}>{t('farmer.inputManagement.logNow')}</Text>
               <ArrowRightIcon size={15} color={P.white} />
             </View>
           </TouchableOpacity>
         </View>
+
+        {/* Pest treatments moved to Pest Management: one quiet pointer, not a second card. */}
+        <TouchableOpacity
+          testID="inputMgmt.pestMovedLink"
+          style={styles.pestMovedLink}
+          onPress={onNavigateToPestManagement}
+          activeOpacity={0.7}
+          hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+          accessibilityRole="link"
+          accessibilityLabel={t('farmer.inputManagement.pestMovedLink.a11y')}
+        >
+          <Text style={styles.pestMovedLinkText}>{t('farmer.inputManagement.pestMovedLink')}</Text>
+          <ArrowRightIcon size={15} color={P.forestGreen} />
+        </TouchableOpacity>
 
         {/* Section: UPCOMING REMINDERS */}
         <View style={styles.sectionHeaderWrap}>
@@ -563,20 +577,20 @@ const styles = StyleSheet.create({
     backgroundColor: P.white,
   },
   scrollContent: {
-    paddingBottom: 40,
+    paddingBottom: spacing.xl,
   },
+  // Single action card: a one-row layout (icon | text | action), content-sized so no space is wasted.
   topCardsRow: {
-    flexDirection: 'row',
     paddingHorizontal: 20,
     marginTop: 10,
-    gap: 12,
   },
   topCard: {
-    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     borderRadius: 18,
-    padding: 16,
-    minHeight: 145,
-    justifyContent: 'space-between',
+    paddingVertical: 14,
+    paddingHorizontal: 16,
+    minHeight: 76,
     shadowColor: P.black,
     shadowOffset: { width: 0, height: 3 },
     shadowOpacity: 0.08,
@@ -587,10 +601,13 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: 19,
-    backgroundColor: 'rgba(255, 255, 255, 0.22)',
+    backgroundColor: P.paleMintBg,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 8,
+    marginRight: 12,
+  },
+  cardTextCol: {
+    flex: 1,
   },
   cardTitle: {
     fontSize: typography.title,
@@ -602,14 +619,14 @@ const styles = StyleSheet.create({
     fontSize: typography.bodySmall,
     lineHeight: 16,
     color: 'rgba(255, 255, 255, 0.88)',
-    marginTop: 4,
-    flex: 1,
+    marginTop: 2,
   },
   cardActionRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 5,
-    marginTop: 12,
+    marginLeft: 8,
+    minHeight: 44,
   },
   cardActionText: {
     fontSize: typography.body,
@@ -673,22 +690,23 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: P.twOrange700,
   },
-  reminderSubtitleGray: {
-    fontSize: typography.bodySmall,
-    color: P.twGray500,
-    marginTop: 3,
-  },
   reminderLogBtn: {
     paddingHorizontal: 15,
     paddingVertical: 8.5,
     borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
+    backgroundColor: P.forestGreen,
   },
   reminderLogBtnText: {
     color: P.white,
     fontSize: typography.body,
     fontWeight: '700',
+  },
+  reminderSubtitleGray: {
+    fontSize: typography.bodySmall,
+    color: P.twGray500,
+    marginTop: 3,
   },
   recentHeaderRow: {
     flexDirection: 'row',
@@ -775,6 +793,20 @@ const styles = StyleSheet.create({
   viewFullHistoryBtnText: {
     fontSize: typography.body,
     fontWeight: '700',
+    color: P.forestGreen,
+  },
+  // Pointer to Pest Management under the Fertigation card (owner decision 2026-12-15).
+  pestMovedLink: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.xs,
+    paddingHorizontal: spacing.input,
+    marginTop: spacing.md,
+    minHeight: 44,
+  },
+  pestMovedLinkText: {
+    fontSize: typography.body,
+    fontWeight: '600',
     color: P.forestGreen,
   },
   // New (not on Dev): wrapper for the loading / error / empty states of RECENT APPLICATIONS,

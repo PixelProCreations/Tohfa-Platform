@@ -463,3 +463,42 @@ describe('Dashboard header: one green from the status bar down', () => {
     expect(bars[0]!.props.barStyle).toBe('light-content');
   });
 });
+
+describe('Dashboard action buttons row (owner 2026-12-16): Fair Prices replaces My Listings', () => {
+  const texts = (tree: renderer.ReactTestRenderer): string[] =>
+    tree.root.findAll((n) => (n.type as unknown) === 'Text').map((n) => ([] as unknown[]).concat(n.props.children).join(''));
+
+  it('shows Fair Prices and Attendance only; My Listings and Farm Diary are not quick buttons, and their keys stay in the catalogue', async () => {
+    const enCatalogue = en as Record<string, string>;
+    const taCatalogue = ta as Record<string, string>;
+    const tree = await renderHome([entry()]);
+    const shown = texts(tree);
+    expect(shown).toContain(enCatalogue['farmer.dashboard.quickActions.fairPrices']);
+    expect(shown).toContain(enCatalogue['farmer.dashboard.quickActions.attendance']);
+    expect(shown).not.toContain(enCatalogue['farmer.dashboard.actionButtons.myListings']);
+    expect(shown).not.toContain(enCatalogue['farmer.dashboard.quickActions.logDiary']);
+    // Stale-save hazard: the old keys are left in both catalogues (never deleted).
+    for (const key of ['farmer.dashboard.actionButtons.myListings', 'farmer.dashboard.quickActions.logDiary']) {
+      expect(enCatalogue[key], key).toBeTruthy();
+      expect(taCatalogue[key], key).toBeTruthy();
+    }
+    // The new label is real Tamil, not a copy of the English.
+    expect(taCatalogue['farmer.dashboard.quickActions.fairPrices']).toBeTruthy();
+    expect(taCatalogue['farmer.dashboard.quickActions.fairPrices']).not.toBe(enCatalogue['farmer.dashboard.quickActions.fairPrices']);
+  });
+
+  it('BR-07: pressing Fair Prices calls onNavigateToFairPrices (App opens the TOHFA Calendar on that section)', async () => {
+    const onNavigateToFairPrices = vi.fn();
+    const onNavigateToAttendance = vi.fn();
+    const tree = await renderHome([entry()], { onNavigateToFairPrices, onNavigateToAttendance });
+    const label = (en as Record<string, string>)['farmer.dashboard.quickActions.fairPrices'];
+    const button = tree.root.find(
+      (n) => (n.type as unknown) === 'TouchableOpacity' && n.findAll((c) => (c.type as unknown) === 'Text' && ([] as unknown[]).concat(c.props.children).join('') === label).length > 0,
+    );
+    await act(async () => {
+      (button.props as { onPress: () => void }).onPress();
+    });
+    expect(onNavigateToFairPrices).toHaveBeenCalledTimes(1);
+    expect(onNavigateToAttendance).not.toHaveBeenCalled();
+  });
+});

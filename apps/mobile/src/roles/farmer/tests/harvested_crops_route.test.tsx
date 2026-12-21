@@ -21,7 +21,6 @@ vi.mock('../screens/dashboard/TohfaCalendarScreen', () => ({ TohfaCalendarScreen
 vi.mock('../screens/dashboard/CropPlanningInsightScreen', () => ({ CropPlanningInsightScreen: 'CropPlanningInsightScreen' }));
 vi.mock('../screens/farm/FarmManagementScreen', () => ({ FarmManagementScreen: 'FarmManagementScreen' }));
 vi.mock('../screens/farm/livestock/DairyProduceScreen', () => ({ DairyProduceScreen: 'DairyProduceScreen' }));
-vi.mock('../screens/farm/crops/CropManagementScreen', () => ({ CropManagementScreen: 'CropManagementScreen' }));
 vi.mock('../screens/farm/crops/ProduceCalendarScreen', () => ({ ProduceCalendarScreen: 'ProduceCalendarScreen' }));
 vi.mock('../screens/farm/crops/NewCropScreen', () => ({ NewCropScreen: 'NewCropScreen' }));
 vi.mock('../screens/farm/crops/CropDetailScreen', () => ({ CropDetailScreen: 'CropDetailScreen' }));

@@ -8,7 +8,7 @@ import { cropCategoryLabel } from '../farm/crops/cropCategories';
 import { CropThumb } from '../farm/crops/CropThumb';
 import { gradeLabel, pricePerKgLabel } from '../listings/listingFormat';
 import { CropSeasonStrip } from './CropSeasonStrip';
-import { ChevronIcon } from './TohfaCalendarCropsSection';
+import { ChevronIcon, Thumb } from './TohfaCalendarCropsSection';
 import { cropDisplayName, ownPlantingsForCrop, todayInKolkata, type TohfaCalendarCropParams } from './tohfaCalendarLogic';
 import { durationText, formatDayMonthYear, harvestDateText, plantingStatusLabel } from './tohfaCalendarText';
 import { useTohfaCalendarCropDetail } from './useTohfaCalendarCropDetail';
@@ -99,6 +99,48 @@ export function TohfaCalendarCropDetailScreen({ params, onNavigateBack }: TohfaC
         {t('farmer.tohfaCalendar.crop.price.row', { grade: gradeLabel(row.grade), price: pricePerKgLabel(row.price) })}
       </Text>
     ));
+  };
+
+  /** BR-08: earlier ceiling windows (date window -> price per kg), newest first, per grade. */
+  const renderHistory = (): React.ReactNode => {
+    const { state, groups, retry } = detail.history;
+    let body: React.ReactNode;
+    if (state === 'loading') body = <ActivityIndicator testID="tohfaCalendar.crop.history.loading" color={colors.brandGreen} />;
+    else if (state === 'error') {
+      body = retryRow('tohfaCalendar.crop.history.retry', t('farmer.tohfaCalendar.crop.priceHistory.error'), retry);
+    } else if (groups.length === 0) {
+      body = (
+        <Text testID="tohfaCalendar.crop.history.empty" style={styles.mutedText}>
+          {t('farmer.tohfaCalendar.crop.priceHistory.empty')}
+        </Text>
+      );
+    } else {
+      body = groups.map((group) => (
+        <View key={group.grade} style={styles.historyGroup}>
+          <Text style={styles.bodyStrong}>{gradeLabel(group.grade)}</Text>
+          {group.windows.map((w, i) => {
+            const window =
+              w.to === null
+                ? t('farmer.tohfaCalendar.crop.priceHistory.windowOpen', { from: formatDayMonthYear(w.from) })
+                : t('farmer.tohfaCalendar.crop.priceHistory.window', { from: formatDayMonthYear(w.from), to: formatDayMonthYear(w.to) });
+            return (
+              <Text key={w.id} testID={`tohfaCalendar.crop.history.row.${group.grade}.${i}`} style={styles.mutedText}>
+                {t('farmer.tohfaCalendar.crop.priceHistory.row', { window, price: pricePerKgLabel(w.price) })}
+              </Text>
+            );
+          })}
+        </View>
+      ));
+    }
+    return (
+      <View testID="tohfaCalendar.crop.history" style={styles.history}>
+        <View testID="tohfaCalendar.crop.history.header" style={styles.historyHeader}>
+          <Thumb uri={crop.imageUrl} label={name} />
+          <Text style={[styles.bodyStrong, styles.historyTitle]}>{t('farmer.tohfaCalendar.crop.priceHistory.title')}</Text>
+        </View>
+        {body}
+      </View>
+    );
   };
 
   const renderCommunity = (): React.ReactNode => {
@@ -215,6 +257,7 @@ export function TohfaCalendarCropDetailScreen({ params, onNavigateBack }: TohfaC
         <View testID="tohfaCalendar.crop.prices" style={styles.card}>
           <Text style={styles.cardTitle}>{t('farmer.tohfaCalendar.crop.price.title')}</Text>
           {renderPrices()}
+          {renderHistory()}
         </View>
 
         <View testID="tohfaCalendar.crop.communityCard" style={styles.card}>
@@ -329,6 +372,21 @@ const styles = StyleSheet.create({
     fontSize: typography.bodySmall,
     fontWeight: '600',
     color: P.twOrange700,
+  },
+  history: {
+    marginTop: spacing.md,
+    gap: spacing.sm,
+  },
+  historyHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+  },
+  historyTitle: {
+    flex: 1,
+  },
+  historyGroup: {
+    gap: spacing.xs,
   },
   ownRow: {
     paddingVertical: spacing.sm,

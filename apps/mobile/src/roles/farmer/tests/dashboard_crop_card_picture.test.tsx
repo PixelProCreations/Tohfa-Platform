@@ -2,14 +2,12 @@
  * BR-263: the crop type's picture on the farmer home "Active Crops" cards.
  *
  *  - a crop with a picture URL shows it (contain, labelled with the crop name);
- *  - a crop without one keeps the stock photo it had before pictures existed;
- *  - a crop without one and without a stock photo keeps the empty tile (no <Image>);
- *  - a picture that fails to load (expired 15-minute signed URL) falls back the same way.
+ *  - a crop without one shows the empty tile (no <Image>), never a bundled stock photo
+ *    (owner 2026-12-15), whatever the crop's name;
+ *  - a picture that fails to load (expired 15-minute signed URL) leaves the empty tile too.
  *
  * Plain Node + react-test-renderer. The dashboard's sibling widgets are mocked
- * the same way group_detail_feed_media.test.tsx does; the stock-photo lookup
- * (listings/cropImages) is the REAL module so "a crop name present in
- * cropImages.ts" is genuinely tested.
+ * the same way group_detail_feed_media.test.tsx does.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import React from 'react';
@@ -106,7 +104,6 @@ vi.mock('../screens/dashboard/FarmerHomeWeatherCard', () => ({ FarmerHomeWeather
 vi.mock('../screens/dashboard/ActiveCropsScreen', () => ({ toActiveCropData: (x: unknown) => x }));
 
 import { DashboardScreen } from '../screens/dashboard/DashboardScreen';
-import { cropPhotoFor } from '../screens/listings/cropImages';
 import type { FarmCropResponse } from '../api/crops';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -180,25 +177,17 @@ describe('BR-263 farmer home Active Crops card picture', () => {
     expect(images[0]!.props.accessibilityLabel).toBe('Carrot');
   });
 
-  it('BR-263: a card with no cropImageUrl keeps the bundled stock photo of the crop', async () => {
-    const stock = cropPhotoFor('Carrot');
-    expect(stock).not.toBeNull(); // guards the premise: Carrot has a stock photo in cropImages.ts
+  it('BR-263: a card with no cropImageUrl renders the empty tile, not a bundled stock photo (even for Carrot)', async () => {
     const tree = await renderHome(farmCrop({ cropImageUrl: null }));
-    const images = imagesIn(cardOf(tree, 'Carrot'));
-    expect(images).toHaveLength(1);
-    expect(images[0]!.props.source).toBe(stock);
-    expect((images[0]!.props.source as { uri?: string } | null)?.uri).toBeUndefined();
-    expect(images[0]!.props.resizeMode).toBe('cover');
+    expect(imagesIn(cardOf(tree, 'Carrot'))).toHaveLength(0);
   });
 
-  it('BR-263: a card with no cropImageUrl and no stock photo renders no image at all (empty tile)', async () => {
-    expect(cropPhotoFor('Leek')).toBeNull(); // guards the premise: Leek has no stock photo
+  it('BR-263: a card with no cropImageUrl and an unlisted crop name renders no image at all (empty tile)', async () => {
     const tree = await renderHome(farmCrop({ cropName: 'Leek', cropImageUrl: null }));
     expect(imagesIn(cardOf(tree, 'Leek'))).toHaveLength(0);
   });
 
-  it('BR-263: when the picture fails to load the card falls back to the stock photo', async () => {
-    const stock = cropPhotoFor('Carrot');
+  it('BR-263: when the picture fails to load the card shows the empty tile, not a stock photo', async () => {
     const tree = await renderHome(farmCrop({ cropImageUrl: SIGNED }));
     const before = imagesIn(cardOf(tree, 'Carrot'));
     expect(before[0]!.props.source).toEqual({ uri: SIGNED });
@@ -207,9 +196,6 @@ describe('BR-263 farmer home Active Crops card picture', () => {
       before[0]!.props.onError({ nativeEvent: { error: 'HTTP 403' } });
     });
 
-    const after = imagesIn(cardOf(tree, 'Carrot'));
-    expect(after).toHaveLength(1);
-    expect(after[0]!.props.source).toBe(stock);
-    expect(after[0]!.props.accessibilityLabel).toBeUndefined();
+    expect(imagesIn(cardOf(tree, 'Carrot'))).toHaveLength(0);
   });
 });

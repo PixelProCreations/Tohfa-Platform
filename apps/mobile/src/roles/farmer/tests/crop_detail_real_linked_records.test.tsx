@@ -85,7 +85,6 @@ vi.mock('../screens/farm/crops/inputApplications', async (importOriginal) => {
 
 import { CropDetailScreen } from '../screens/farm/crops/CropDetailScreen';
 import type { CropItem } from '../screens/farm/crops/cropItems';
-import { cropPhotoFor } from '../screens/listings/cropImages';
 import type { FarmCropResponse, FarmCropStatus } from '../api/crops';
 import { en, t, type TranslationKey } from '../../../i18n/farmer';
 import ta from '../../../i18n/farmer.ta.json';
@@ -391,14 +390,38 @@ describe('Crop Detail hero photo', () => {
     tree.root
       .findAll((n) => (n.type as unknown) === 'ImageBackground' || (n.type as unknown) === 'Image')
       .map((n) => n.props.source as unknown);
+  /** The crop type's picture (CropThumb draws it with accessibilityRole 'image'). */
+  const pictures = (tree: renderer.ReactTestRenderer) =>
+    tree.root.findAll((n) => (n.type as unknown) === 'Image' && n.props.accessibilityRole === 'image');
+  const SIGNED = 'https://example.test/beans.png';
 
-  it("a Beans crop shows the bundled beans photo, not the carrot preset", async () => {
+  it('BR-263: a crop whose data carries a cropImageUrl shows that picture in the hero thumbnail', async () => {
+    mockBeans();
+    cropsApi.getFarmCrop.mockResolvedValue(farmCrop({ cropImageUrl: SIGNED }));
+    const tree = await render(<CropDetailScreen crop={cropItem()} />);
+    const shown = pictures(tree);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.props.source).toEqual({ uri: SIGNED });
+  });
+
+  it('a Beans crop with no picture shows the empty tile: no bundled stock photo, not the carrot preset', async () => {
     mockBeans();
     const tree = await render(<CropDetailScreen crop={cropItem()} />);
-    const sources = imageSources(tree);
-    expect(sources.length).toBeGreaterThan(0);
-    for (const s of sources) expect(s).toBe(cropPhotoFor('beans'));
-    expect(JSON.stringify(sources)).not.toContain(CARROT_UNSPLASH);
+    expect(pictures(tree)).toHaveLength(0);
+    // Every remaining Image (the hero backdrop) has no source: nothing bundled, nothing remote.
+    for (const s of imageSources(tree)) expect(s).toBeUndefined();
+    expect(JSON.stringify(imageSources(tree))).not.toContain(CARROT_UNSPLASH);
+  });
+
+  it('BR-263: a hero picture that fails to load leaves the empty tile, not a stock photo', async () => {
+    mockBeans();
+    cropsApi.getFarmCrop.mockResolvedValue(farmCrop({ cropImageUrl: SIGNED }));
+    const tree = await render(<CropDetailScreen crop={cropItem()} />);
+    act(() => {
+      pictures(tree)[0]!.props.onError({ nativeEvent: { error: 'HTTP 403' } });
+    });
+    expect(pictures(tree)).toHaveLength(0);
+    for (const s of imageSources(tree)) expect(s).toBeUndefined();
   });
 
   it('a crop with no bundled photo gets the neutral empty placeholder, not another crop\'s picture', async () => {

@@ -1,15 +1,18 @@
 import React from 'react';
-import { ScrollView, Text, TouchableOpacity, View } from 'react-native';
-import { authPalette as P, colors } from '../../../../theme';
+import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { authPalette as P, colors, MIN_TOUCH_TARGET, radius, spacing, typography } from '../../../../theme';
 import { t } from '../../../../../../i18n/farmer';
+import type { InputApplicationsState } from '../../crops/inputApplications';
 import {
   ArrowBackIcon,
   BookLibraryIcon,
   CalendarScheduleIcon,
   ChevronRightIcon,
   PestBugIcon,
+  PestTreatmentIcon,
   WeatherAnalyticsIcon,
 } from './icons';
+import { PestActivitySections, type PestLogContext } from './PestActivitySections';
 import { styles } from './styles';
 
 interface PestHubViewProps {
@@ -24,6 +27,10 @@ interface PestHubViewProps {
   onOpenSchedule: () => void;
   onOpenWeatherRisk: () => void;
   onReport: () => void;
+  /** Pest reminders + recent pest treatments (moved here from Input Management). */
+  pestActivity: InputApplicationsState;
+  /** Opens Log Pest Treatment; a reminder's "Log now" passes its zone. */
+  onLogTreatment: (context?: PestLogContext) => void;
 }
 
 export function PestHubView({
@@ -38,13 +45,24 @@ export function PestHubView({
   onOpenSchedule,
   onOpenWeatherRisk,
   onReport,
+  pestActivity,
+  onLogTreatment,
 }: PestHubViewProps): React.JSX.Element {
+  // Reporting needs the farm/zone context, exactly like the floating Report Detection CTA.
+  const reportDisabled = contextLoading || !!contextError;
   return (
     <View style={styles.container}>
       <ScrollView
         style={styles.scrollView}
         contentContainerStyle={styles.hubScrollContent}
         showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={pestActivity.refreshing}
+            onRefresh={pestActivity.refresh}
+            tintColor={P.forestGreen}
+          />
+        }
       >
         {/* Header with back button */}
         <View style={styles.hubHeaderRow}>
@@ -66,6 +84,34 @@ export function PestHubView({
           </View>
           <Text style={styles.hubMainTitle}>{t('farmer.pestManagement.hub.title')}</Text>
           <Text style={styles.hubSubtitle}>{t('farmer.pestManagement.hub.subtitle')}</Text>
+        </View>
+
+        {/* Primary actions: report a pest (same modal as Report Detection) and log a treatment
+            (the old Input Management "Pest Mgmt" card, moved here). */}
+        <View style={hub.actionsRow}>
+          <TouchableOpacity
+            testID="pestHub.reportPest"
+            style={[hub.actionButton, { backgroundColor: P.deepGreen }, reportDisabled && styles.reportCtaButtonDisabled]}
+            activeOpacity={0.85}
+            onPress={onReport}
+            disabled={reportDisabled}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.pestManagement.hub.reportPest')}
+          >
+            <PestBugIcon size={18} color={P.white} />
+            <Text style={hub.actionText}>{t('farmer.pestManagement.hub.reportPest')}</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            testID="pestHub.logTreatment"
+            style={[hub.actionButton, { backgroundColor: P.deepPurple600 }]}
+            activeOpacity={0.85}
+            onPress={() => onLogTreatment()}
+            accessibilityRole="button"
+            accessibilityLabel={t('farmer.inputManagement.card.pest.body')}
+          >
+            <PestTreatmentIcon size={18} color={P.white} />
+            <Text style={hub.actionText}>{t('farmer.pestManagement.hub.logTreatment')}</Text>
+          </TouchableOpacity>
         </View>
 
         {contextError ? (
@@ -90,6 +136,9 @@ export function PestHubView({
           </>
         )}
 
+        {/* Pest reminders and recent pest treatments (moved from Input Management) */}
+        <PestActivitySections activity={pestActivity} onLogTreatment={onLogTreatment} />
+
         {/* Features List */}
         <Text style={styles.sectionHeaderTitle}>{t('farmer.pestManagement.hub.features')}</Text>
 
@@ -97,7 +146,7 @@ export function PestHubView({
           {/* Feature 1: Detection Log */}
           <TouchableOpacity style={styles.featureCard} activeOpacity={0.8} onPress={onOpenLog}>
             <View style={[styles.featureIconBox, styles.featureIconBoxForest]}>
-              <PestBugIcon size={22} color={P.white} />
+              <PestBugIcon size={22} color={P.forestGreen} />
             </View>
             <View style={styles.featureContent}>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.detectionLogTitle')}</Text>
@@ -109,7 +158,7 @@ export function PestHubView({
           {/* Feature 2: Pest Library */}
           <TouchableOpacity style={styles.featureCard} activeOpacity={0.8} onPress={onOpenLibrary}>
             <View style={[styles.featureIconBox, styles.featureIconBoxBrand]}>
-              <BookLibraryIcon size={22} color={P.white} />
+              <BookLibraryIcon size={22} color={colors.brandGreen} />
             </View>
             <View style={styles.featureContent}>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.libraryTitle')}</Text>
@@ -121,7 +170,7 @@ export function PestHubView({
           {/* Feature 3: Treatment Schedule */}
           <TouchableOpacity style={styles.featureCard} activeOpacity={0.8} onPress={onOpenSchedule}>
             <View style={[styles.featureIconBox, styles.featureIconBoxOrange]}>
-              <CalendarScheduleIcon size={22} color={P.white} />
+              <CalendarScheduleIcon size={22} color={P.orange800} />
             </View>
             <View style={styles.featureContent}>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.scheduleTitle')}</Text>
@@ -133,7 +182,7 @@ export function PestHubView({
           {/* Feature 4: Weather Risk & Analytics */}
           <TouchableOpacity style={styles.featureCard} activeOpacity={0.8} onPress={onOpenWeatherRisk}>
             <View style={[styles.featureIconBox, styles.featureIconBoxBlue]}>
-              <WeatherAnalyticsIcon size={22} color={P.white} />
+              <WeatherAnalyticsIcon size={22} color={P.googleBlue} />
             </View>
             <View style={styles.featureContent}>
               <Text style={styles.featureTitle}>{t('farmer.pestManagement.hub.weatherTitle')}</Text>
@@ -159,3 +208,28 @@ export function PestHubView({
     </View>
   );
 }
+
+// The two primary hub buttons. Tokens only; colours are the existing deepGreen (Report
+// Detection CTA) and deepPurple600 (the old Pest Mgmt card) from the farmer palette.
+const hub = StyleSheet.create({
+  actionsRow: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginBottom: spacing.lg,
+  },
+  actionButton: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    minHeight: MIN_TOUCH_TARGET,
+    paddingHorizontal: spacing.md,
+    borderRadius: radius.lg,
+  },
+  actionText: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: P.white,
+  },
+});

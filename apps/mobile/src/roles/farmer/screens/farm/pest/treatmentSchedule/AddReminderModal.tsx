@@ -16,6 +16,7 @@ import type { ScheduleAction, ScheduleState } from './scheduleReducer';
 import { styles } from './styles';
 import { useFieldValidation } from '../../../../utils/validation';
 import { FieldErrorText } from '../../FieldErrorText';
+import { NOTES_VISIBLE_LINES } from '../../formFieldSizes';
 import { REMINDER_FIELD_ORDER, REMINDER_RULES } from './reminderValidation';
 
 interface AddReminderModalProps {
@@ -138,7 +139,7 @@ export function AddReminderModal({
               placeholder={ts('farmer.pestManagement.report.notesPlaceholder')}
               placeholderTextColor={P.twGray400}
               multiline
-              numberOfLines={3}
+              numberOfLines={NOTES_VISIBLE_LINES}
             />
             <FieldErrorText message={validation.messageFor('notes')} />
           </View>

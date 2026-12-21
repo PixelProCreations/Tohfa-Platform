@@ -1,6 +1,6 @@
 import React from 'react';
-import { KeyboardAvoidingView, Platform, SafeAreaView, ScrollView, Text } from 'react-native';
-import { ScreenStatusBar, appAlert } from '@tohfa/mobile-ui';
+import { KeyboardAvoidingView, Platform, ScrollView, Text } from 'react-native';
+import { ScreenStatusBar, appAlert, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../../theme';
 import { t } from '../../../../../i18n/farmer';
 import { extractFieldErrors, formatErrorMessage } from '../../../../../shell/api/client';

@@ -16,7 +16,9 @@ import { authPalette as P, spacing, typography } from '../../../theme';
 import type { CropItem } from './ProduceCalendarScreen';
 import { displayVariety } from './cropItems';
 import { confirmDeleteCropInput, purposeLabel, targetPestLabel } from './inputDetails';
+import { useCatalogOptions } from '../catalogOptions/useCatalogOptions';
 import {
+  formatApplicationCost,
   formatApplicationQuantity,
   formatAppliedDate,
   historyTypeLabel,
@@ -144,6 +146,9 @@ export function CropInputsAppliedScreen({
   const [activeFilter, setActiveFilter] = useState<Filter>('all');
   const [deletingKey, setDeletingKey] = useState<string | null>(null);
   const [visibleCount, setVisibleCount] = useState(ROWS_PER_PAGE);
+  // Admin purpose list (BR-306), only to label stored purpose codes; while it
+  // loads, or if it fails, a stored code is shown as stored.
+  const purposeOptions = useCatalogOptions('INPUT_PURPOSE');
 
   // Android hardware back
   useEffect(() => {
@@ -301,7 +306,7 @@ export function CropInputsAppliedScreen({
                 {/* What the farmer recorded (BR-56k): only lines that have a value. */}
                 {item.purpose !== null ? (
                   <Text testID={`inputHistory.row.${item.key}.purpose`} style={styles.inputDetailText}>
-                    {t('farmer.inputHistory.detail.purpose', { value: purposeLabel(item.purpose) })}
+                    {t('farmer.inputHistory.detail.purpose', { value: purposeLabel(item.purpose, purposeOptions.options) })}
                   </Text>
                 ) : null}
                 {item.targetPest !== null ? (
@@ -312,6 +317,19 @@ export function CropInputsAppliedScreen({
                 {item.appliedBy !== null ? (
                   <Text testID={`inputHistory.row.${item.key}.appliedBy`} style={styles.inputDetailText}>
                     {t('farmer.inputHistory.detail.appliedBy', { value: item.appliedBy })}
+                  </Text>
+                ) : null}
+                {/* The amount paid and the next date the farmer picked: shown only when set. */}
+                {item.cost !== null ? (
+                  <Text testID={`inputHistory.row.${item.key}.cost`} style={styles.inputDetailText}>
+                    {t('farmer.inputHistory.detail.cost', { value: formatApplicationCost(item.cost) })}
+                  </Text>
+                ) : null}
+                {item.nextApplicationDate ? (
+                  <Text testID={`inputHistory.row.${item.key}.nextApplication`} style={styles.inputDetailText}>
+                    {t('farmer.inputHistory.detail.nextApplication', {
+                      value: formatAppliedDate(item.nextApplicationDate, true),
+                    })}
                   </Text>
                 ) : null}
 

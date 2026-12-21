@@ -1,5 +1,6 @@
 import { StyleSheet } from 'react-native';
 import { authPalette as P, radius, spacing, typography } from '../../../../theme';
+import { FIELD_FONT_SIZE, FIELD_LABEL_GAP, fieldBoxSize, notesBoxSize } from '../../formFieldSizes';
 
 // Values with no exact design token, named once so the stylesheet has no bare literals.
 const DIM = {
@@ -22,7 +23,6 @@ const DIM = {
   iconBox: 48,
   iconBoxRadius: 14,
   controlHeight: 48,
-  notesMinHeight: 70,
   helperLineHeight: 16,
   fabBottom: 20,
   fabHeight: 46,
@@ -197,21 +197,19 @@ export const styles = StyleSheet.create({
     paddingBottom: DIM.space40,
     gap: spacing.lg,
   },
-  formGroup: { gap: DIM.gap6 },
+  formGroup: { gap: FIELD_LABEL_GAP },
   formLabel: { fontSize: typography.body, fontWeight: '700', color: P.twGray700 },
   asterisk: { color: P.red600 },
   dropdownInput: {
-    height: DIM.controlHeight,
+    ...fieldBoxSize,
     backgroundColor: P.white,
     borderWidth: DIM.hairline,
     borderColor: P.twGray200,
-    borderRadius: radius.lg,
-    paddingHorizontal: DIM.gap14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  dropdownValue: { fontSize: typography.body, fontWeight: '500', color: P.nearBlack },
+  dropdownValue: { fontSize: FIELD_FONT_SIZE, fontWeight: '500', color: P.nearBlack },
   helperRow: { flexDirection: 'row', alignItems: 'flex-start', gap: DIM.gap6, marginTop: DIM.space2 },
   helperText: {
     flex: 1,
@@ -220,26 +218,19 @@ export const styles = StyleSheet.create({
     lineHeight: DIM.helperLineHeight,
   },
   textInput: {
-    height: DIM.controlHeight,
+    ...fieldBoxSize,
     backgroundColor: P.white,
     borderWidth: DIM.hairline,
     borderColor: P.twGray200,
-    borderRadius: radius.lg,
-    paddingHorizontal: DIM.gap14,
-    fontSize: typography.body,
+    fontSize: FIELD_FONT_SIZE,
     color: P.nearBlack,
   },
   notesInput: {
-    minHeight: DIM.notesMinHeight,
+    ...notesBoxSize,
     backgroundColor: P.white,
     borderWidth: DIM.hairline,
     borderColor: P.twGray200,
-    borderRadius: radius.lg,
-    paddingHorizontal: DIM.gap14,
-    paddingVertical: DIM.space10,
-    fontSize: typography.body,
     color: P.nearBlack,
-    textAlignVertical: 'top',
   },
   saveErrorText: { fontSize: typography.bodySmall, fontWeight: '600', color: P.twRed600 },
   modalFooter: {

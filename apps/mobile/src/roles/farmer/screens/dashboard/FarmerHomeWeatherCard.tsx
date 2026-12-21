@@ -108,15 +108,19 @@ export function resolveFarmerSkyScene(
     bottomColor = P.splashDark;
   }
 
+  // Every night variant (clear, cloudy, fog, rain, storm) keeps the owner-approved clear-night pair
+  // (P.otpInk -> P.splashDark, set in the night branch above). The weather arrives after first paint, so any other
+  // night gradient would make the card flash from the clear-night look to a different one once the condition loads.
+  // The branches below therefore only override DAYTIME colours; at night they just keep the dark surface flag.
   if (condition === 'THUNDERSTORM') {
     isDarkSurface = true;
-    topColor = P.deepGreen;
-    bottomColor = P.splashDark;
+    if (!isNight) {
+      topColor = P.deepGreen;
+      bottomColor = P.splashDark;
+    }
   } else if (condition === 'RAIN' || condition === 'LIGHT_RAIN') {
     if (isNight) {
       isDarkSurface = true;
-      topColor = P.teal800;
-      bottomColor = P.splashDark;
     } else {
       topColor = P.sageTintBg;
       bottomColor = P.green100;
@@ -124,8 +128,6 @@ export function resolveFarmerSkyScene(
   } else if (condition === 'CLOUDY' || condition === 'FOG') {
     if (isNight) {
       isDarkSurface = true;
-      topColor = P.deepGreen;
-      bottomColor = P.splashDark;
     } else {
       topColor = P.sageTintBg;
       bottomColor = P.green100;

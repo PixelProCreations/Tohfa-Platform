@@ -14,24 +14,40 @@ import {
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { ScreenStatusBar, SafeAreaView, appAlert } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
-import { authPalette as P, typography } from '../../../theme';
-import { t } from '../../../../../i18n/farmer';
+import { authPalette as P, spacing, typography } from '../../../theme';
+import { getLocale, t } from '../../../../../i18n/farmer';
 import { createIdempotencyKeyCache } from '../../../../../shell/api/idempotency';
 import { ApiError, createCropInput, type CropInputUnit } from '../../../api/crops';
 import { todayInKolkata } from '../../certifications/certificationForm';
-import { useActiveCropItems, type CropItem } from './cropItems';
+import { IN_GROUND_CROP_STATUSES, useActiveCropItems, type CropItem } from './cropItems';
 import {
-  APPLICATION_METHODS,
-  APPROVED_FERTIGATION_INPUTS,
   FERTIGATION_UNITS,
-  methodLabelKey,
+  inputTypeLabelKey,
+  npkBodyFor,
   unitLabelKey,
-  type ApprovedFertigationInput,
+  useApprovedInputs,
+  useMyInputSuggestions,
+  type FertigationInputChoice,
 } from './fertigationCatalogue';
+import { formatPhRange, formatReferenceNumber, useCropReference } from './cropReference';
+import { RequestInputModal } from './RequestInputModal';
+import { useCatalogOptions } from '../catalogOptions/useCatalogOptions';
+import { catalogOptionLabel, findCatalogOption } from '../catalogOptions/catalogDropdownModel';
+import type { InputStatus } from '../../../api/inputs';
 import { parseQuantity } from './fertigationQuantity';
-import { useFieldValidation } from '../../../utils/validation';
+import { normalizeDecimal, useFieldValidation } from '../../../utils/validation';
 import { FieldErrorText } from '../FieldErrorText';
+import {
+  FIELD_FONT_SIZE,
+  FIELD_GROUP_GAP,
+  FIELD_LABEL_GAP,
+  FIELD_MIN_HEIGHT,
+  FIELD_RADIUS,
+  fieldBoxSize,
+} from '../formFieldSizes';
 import { FERTIGATION_FIELD_ORDER, FERTIGATION_RULES } from './fertigationValidation';
+import { NextApplicationDateField } from './NextApplicationDateField';
+import { isBeforeApplied, nextDateBadge } from './nextApplicationDate';
 
 // ─────────────────────────────────────────────
 // Vector Icons (Strictly no emojis, theme tokens only)
@@ -159,24 +175,47 @@ function CloseIcon({ size = 18, color = P.twGray800 }: { size?: number; color?: 
 // Data sources
 // ─────────────────────────────────────────────
 //
-//  - crops: the farmer's real active crops (cropItems.ts, API-backed);
-//  - approved inputs (name, type, method, dosage): the LOCAL list in
-//    fertigationCatalogue.ts, because no catalogue endpoint exists yet;
-//  - unit price / cost, per-crop pH and NPK targets, and the next application
-//    date have NO source (no API field, no system_config key), so the designed
-//    cards render the neutral "—" value and nothing invented is POSTed.
+//  - crops: the farmer's GROWING crops (cropItems.ts, API-backed). A PLANNED
+//    crop is not in the ground yet, so nothing can be applied to it;
+//  - approved inputs (name, type, method, unit, PHI, dosage text, N-P-K %):
+//    the admin catalogue, GET /inputs (fertigationCatalogue.ts). No list of
+//    the app's own: empty, loading or failed shows an honest state;
+//  - application methods: the admin list, GET /farmers/me/catalog-options
+//    ?kind=APPLICATION_METHOD (the log stores the method NAME);
+//  - the crop's ideal pH and N/P/K reference (kg per hectare): GET
+//    /farmers/me/crops/{id}/reference-values (BR-307), "—" when not set;
+//  - there is NO unit price anywhere (no API field, no system_config key), so
+//    the cost is never calculated: it is an optional amount the farmer types
+//    (sent as `costInr`, a decimal string, only when entered);
+//  - the next application date is an optional date the farmer picks (sent as
+//    `nextApplicationDate` only when picked); nothing is scheduled by the app.
 
-const DEFAULT_INPUT: ApprovedFertigationInput = APPROVED_FERTIGATION_INPUTS[0]!;
 const UNITS: readonly CropInputUnit[] = FERTIGATION_UNITS.map((u) => u.unit);
+const FIRST_UNIT: CropInputUnit = UNITS[0] ?? 'KG';
+
+const REQUEST_STATUS_KEY = {
+  PENDING: 'farmer.logFertigation.request.status.PENDING',
+  APPROVED: 'farmer.logFertigation.request.status.APPROVED',
+  INACTIVE: 'farmer.logFertigation.request.status.INACTIVE',
+} as const satisfies Record<InputStatus, string>;
 
 export interface LogFertigationScreenProps {
   crop?: CropItem | null | undefined;
+  /**
+   * An upcoming-application reminder's Log-now button: select this crop (by id, from the farmer's
+   * in-ground crops) and the approved input with this name (case-insensitive) when they exist.
+   * No match leaves that field for the farmer to choose; nothing else is guessed.
+   */
+  initialCropId?: string | undefined;
+  initialInputName?: string | undefined;
   onBack?: (() => void) | undefined;
   onSave?: ((data?: unknown) => void) | undefined;
 }
 
 export function LogFertigationScreen({
   crop,
+  initialCropId,
+  initialInputName,
   onBack,
   onSave,
 }: LogFertigationScreenProps): React.JSX.Element {
@@ -200,20 +239,41 @@ export function LogFertigationScreen({
     loading: cropsLoading,
     error: cropsError,
     reload: reloadCrops,
-  } = useActiveCropItems();
+  } = useActiveCropItems({ statuses: IN_GROUND_CROP_STATUSES });
   const [selectedCrop, setSelectedCrop] = useState<CropItem | null>(crop ?? null);
   useEffect(() => {
-    if (!selectedCrop && cropOptions[0]) setSelectedCrop(cropOptions[0]);
-  }, [cropOptions, selectedCrop]);
+    if (selectedCrop) return;
+    if (initialCropId) {
+      // Opened for one crop: never fall back to a different one.
+      const match = cropOptions.find((item) => item.id === initialCropId);
+      if (match) setSelectedCrop(match);
+      return;
+    }
+    if (cropOptions[0]) setSelectedCrop(cropOptions[0]);
+  }, [cropOptions, selectedCrop, initialCropId]);
 
-  // Selected input
-  const [selectedInput, setSelectedInput] = useState<ApprovedFertigationInput>(DEFAULT_INPUT);
-  const [method, setMethod] = useState<string>(DEFAULT_INPUT.method);
-  const [quantity, setQuantity] = useState<string>(DEFAULT_INPUT.defaultQty);
-  const [unit, setUnit] = useState<CropInputUnit>(DEFAULT_INPUT.unit);
-  const [phiDays, setPhiDays] = useState<string>(DEFAULT_INPUT.phiDays);
+  // The selected crop's admin reference values (BR-307), re-fetched when the crop changes.
+  const cropReference = useCropReference(selectedCrop?.id);
+
+  // Approved inputs (admin catalogue) and the farmer's own requests for missing ones.
+  const approvedInputs = useApprovedInputs();
+  const myRequests = useMyInputSuggestions();
+  // Application methods (admin list).
+  const methodOptions = useCatalogOptions('APPLICATION_METHOD');
+
+  // Selected input: nothing is preselected; the farmer picks from the server's list.
+  const [selectedInput, setSelectedInput] = useState<FertigationInputChoice | null>(null);
+  const [method, setMethod] = useState<string>('');
+  // Starts empty (still required): no real source gives a default quantity.
+  const [quantity, setQuantity] = useState<string>('');
+  const [unit, setUnit] = useState<CropInputUnit>(FIRST_UNIT);
+  const [phiDays, setPhiDays] = useState<string>('');
+  // Optional amount paid, in rupees, as typed. Empty = not recorded (omitted from the POST).
+  const [cost, setCost] = useState<string>('');
+  // Optional next application date (YYYY-MM-DD) the farmer picked; null = none.
+  const [nextDate, setNextDate] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const fieldValues = useMemo(() => ({ quantity, phiDays }), [quantity, phiDays]);
+  const fieldValues = useMemo(() => ({ quantity, phiDays, cost }), [quantity, phiDays, cost]);
   const validation = useFieldValidation({ values: fieldValues, rules: FERTIGATION_RULES, order: FERTIGATION_FIELD_ORDER });
 
   // One Idempotency-Key per logical save: a retry of the same body after a
@@ -225,24 +285,73 @@ export function LogFertigationScreen({
   const [showInputModal, setShowInputModal] = useState(false);
   const [showMethodModal, setShowMethodModal] = useState(false);
   const [showUnitModal, setShowUnitModal] = useState(false);
+  const [showRequestModal, setShowRequestModal] = useState(false);
 
-  // No unit price, crop reference values or next date have a real source yet
-  // (see "Data sources" above): the designed cards show this neutral value.
+  // Any value not set or not loaded shows this neutral value (see "Data sources" above).
   const noValue = t('farmer.logFertigation.empty');
   const unitLabel = (value: CropInputUnit): string => t(unitLabelKey(value));
+  // A method is stored as its name. The admin list gives its label (Tamil when
+  // set); a name no longer in the list is shown as it was stored.
   const methodLabel = (value: string): string => {
-    const key = methodLabelKey(value);
-    return key ? t(key) : value;
+    if (value.trim() === '') return noValue;
+    const option = findCatalogOption(methodOptions.options, value, 'name');
+    return option ? catalogOptionLabel(option, getLocale()) : value;
   };
+  // A unit the admin set as an input's default stays selectable even when the picker does not list it.
+  const unitOptions: readonly CropInputUnit[] = UNITS.includes(unit) ? UNITS : [...UNITS, unit];
 
-  const handleSelectInput = (item: ApprovedFertigationInput) => {
+  const reference = cropReference.reference;
+  const referenceValues = [
+    { label: t('farmer.logFertigation.reference.idealPh'), value: formatPhRange(reference) },
+    { label: t('farmer.logFertigation.reference.n'), value: formatReferenceNumber(reference?.nKgPerHa) },
+    { label: t('farmer.logFertigation.reference.p'), value: formatReferenceNumber(reference?.pKgPerHa) },
+    { label: t('farmer.logFertigation.reference.k'), value: formatReferenceNumber(reference?.kKgPerHa) },
+  ];
+
+  const handleSelectInput = (item: FertigationInputChoice) => {
     setSelectedInput(item);
     setMethod(item.method);
-    setQuantity(item.defaultQty);
-    setUnit(item.unit);
+    setUnit(item.unit ?? FIRST_UNIT);
     setPhiDays(item.phiDays);
     setShowInputModal(false);
   };
+
+  // A reminder's input is pre-selected once, when the approved list has the same name; the
+  // farmer can change it afterwards, and no match leaves the field empty.
+  const preselectDone = useRef(false);
+  useEffect(() => {
+    if (preselectDone.current || !initialInputName || approvedInputs.state !== 'ready') return;
+    preselectDone.current = true;
+    const wanted = initialInputName.trim().toLowerCase();
+    const match = approvedInputs.items.find((item) => item.name.trim().toLowerCase() === wanted);
+    if (match) handleSelectInput(match);
+  }, [approvedInputs.state, approvedInputs.items, initialInputName]);
+
+  // While the approved list failed to load and nothing is chosen, the input
+  // selector is a retry; otherwise it opens the picker (which shows its own
+  // loading / empty / error state).
+  const handleInputPress = () => {
+    if (!selectedInput && approvedInputs.state === 'error') {
+      approvedInputs.retry();
+      return;
+    }
+    setShowInputModal(true);
+  };
+
+  const openRequestModal = () => {
+    setShowInputModal(false);
+    setShowRequestModal(true);
+  };
+
+  const inputText = selectedInput
+    ? selectedInput.name
+    : approvedInputs.state === 'loading'
+      ? t('farmer.logFertigation.input.loading')
+      : approvedInputs.state === 'error'
+        ? t('farmer.logFertigation.input.loadError')
+        : approvedInputs.items.length === 0
+          ? t('farmer.logFertigation.input.empty')
+          : t('farmer.logFertigation.input.placeholder');
 
   // While the crop list failed to load and nothing is selected, the field
   // selector is a retry; otherwise it opens the crop picker.
@@ -273,6 +382,15 @@ export function LogFertigationScreen({
       );
       return;
     }
+    if (!selectedInput) {
+      appAlert(
+        t('farmer.logFertigation.alert.inputRequiredTitle'),
+        t('farmer.logFertigation.alert.inputRequiredBody'),
+        undefined,
+        { tone: 'warning' },
+      );
+      return;
+    }
     // Inline messages under quantity / PHI; the Alert below stays as the backstop.
     const { valid: fieldsValid } = validation.validateAll();
     const parsedQuantity = parseQuantity(quantity);
@@ -286,21 +404,31 @@ export function LogFertigationScreen({
       return;
     }
     if (!fieldsValid) return;
+    // The log is always dated today (India), so a next date before today is before the
+    // application itself (the server answers 422); the field shows the message.
+    const appliedOn = todayInKolkata();
+    if (nextDate !== null && isBeforeApplied(nextDate, appliedOn)) return;
 
-    // Only what the farmer chose or typed is recorded. The cost and the NPK
-    // percentages are optional in the API and have no real source here, so
-    // they are omitted rather than filled with placeholder numbers.
+    // Only what the farmer chose or typed is recorded, plus the chosen input's
+    // admin-set N-P-K percentages (BR-56), sent only when the admin set them,
+    // so the NPK contribution reflects the real product. The cost is what the
+    // farmer typed, as a decimal string (CropInputCost, never a float), and is
+    // omitted when left empty; the next date is omitted unless picked.
     const phi = phiDays.trim();
+    const costInr = cost.trim() === '' ? null : normalizeDecimal(cost);
     const body = {
       inputType: selectedInput.backendType,
       inputName: selectedInput.name,
-      appliedOn: todayInKolkata(),
+      ...npkBodyFor(selectedInput),
+      appliedOn,
       // The API types quantity as a JSON number (numeric(10,2)); parsedQuantity
       // has at most 2 decimals, so Number() serialises back to the same digits.
       quantity: Number(parsedQuantity),
       unit,
       applicationMethod: method ? method.slice(0, 100) : undefined,
       notes: phi ? t('farmer.logFertigation.notes', { phi }) : undefined,
+      ...(costInr === null ? {} : { costInr }),
+      ...(nextDate === null ? {} : { nextApplicationDate: nextDate }),
     };
     const key = idempotencyKeys.keyFor(JSON.stringify([selectedCrop.id, body]));
 
@@ -406,30 +534,13 @@ export function LogFertigationScreen({
           </View>
 
           <View style={styles.statBoxesRow}>
-            <View style={styles.statBox}>
-              <Text style={styles.statValue} testID="logFertigation.referenceValue">{noValue}</Text>
-              <Text style={styles.statLabel}>{t('farmer.logFertigation.reference.idealPh')}</Text>
-            </View>
-
-            <View style={styles.statBox}>
-              <Text style={styles.statValue} testID="logFertigation.referenceValue">{noValue}</Text>
-              <Text style={styles.statLabel}>{t('farmer.logFertigation.reference.n')}</Text>
-            </View>
-
-            <View style={styles.statBox}>
-              <Text style={styles.statValue} testID="logFertigation.referenceValue">{noValue}</Text>
-              <Text style={styles.statLabel}>{t('farmer.logFertigation.reference.p')}</Text>
-            </View>
-
-            <View style={styles.statBox}>
-              <Text style={styles.statValue} testID="logFertigation.referenceValue">{noValue}</Text>
-              <Text style={styles.statLabel}>{t('farmer.logFertigation.reference.k')}</Text>
-            </View>
+            {referenceValues.map((item) => (
+              <View key={item.label} style={styles.statBox}>
+                <Text style={styles.statValue} testID="logFertigation.referenceValue">{item.value}</Text>
+                <Text style={styles.statLabel}>{item.label}</Text>
+              </View>
+            ))}
           </View>
-
-          <Text style={styles.referenceFooterNote}>
-            {t('farmer.logFertigation.reference.footer')}
-          </Text>
         </View>
 
         {/* Input Name Selector */}
@@ -443,12 +554,13 @@ export function LogFertigationScreen({
 
           <TouchableOpacity
             style={styles.selectBoxGreen}
-            onPress={() => setShowInputModal(true)}
+            onPress={handleInputPress}
             activeOpacity={0.8}
             accessibilityRole="button"
             accessibilityLabel={t('farmer.logFertigation.input.select')}
+            testID="logFertigation.inputSelect"
           >
-            <Text style={styles.selectBoxTextGreen}>{selectedInput.name}</Text>
+            <Text style={styles.selectBoxTextGreen}>{inputText}</Text>
             <ChevronDownIcon size={18} color={P.forestGreen} />
           </TouchableOpacity>
 
@@ -463,7 +575,10 @@ export function LogFertigationScreen({
           <View style={styles.col}>
             <Text style={styles.subLabel}>{t('farmer.logFertigation.inputType.label')}</Text>
             <View style={styles.autoFieldBox}>
-              <Text style={styles.autoFieldValue}>{t(selectedInput.typeKey)}</Text>
+              <Text style={styles.autoFieldValue} testID="logFertigation.inputTypeValue">
+                {/* The admin's type for the chosen input; none chosen, or none set, is "—". */}
+                {selectedInput?.adminType ? t(inputTypeLabelKey(selectedInput.adminType)) : noValue}
+              </Text>
               <View style={styles.autoBadge}>
                 <Text style={styles.autoBadgeText}>{t('farmer.logFertigation.auto')}</Text>
               </View>
@@ -490,7 +605,10 @@ export function LogFertigationScreen({
         <View style={styles.formGroup}>
           <Text style={styles.subLabel}>{t('farmer.logFertigation.dosage.label')}</Text>
           <View style={styles.dosageBox}>
-            <Text style={styles.dosageText}>{t(selectedInput.dosageKey)}</Text>
+            {/* The admin's dosage guidance text for the chosen input, as written. */}
+            <Text style={styles.dosageText} testID="logFertigation.dosage">
+              {selectedInput?.dosage ?? noValue}
+            </Text>
           </View>
         </View>
 
@@ -539,44 +657,52 @@ export function LogFertigationScreen({
           </View>
         </View>
 
-        {/* Cost Calculation Card — no unit price has a real source yet, so no cost is shown or sent */}
+        {/* Cost card: the amount the farmer paid, optional. No unit price exists, so nothing is calculated. */}
         <View style={styles.costCard}>
           <View style={styles.costLeftRow}>
             <View style={styles.calcIconBox}>
               <CalculatorIcon size={18} color={P.forestGreen} />
             </View>
-            <View>
-              <Text style={styles.costFormula}>
-                {t('farmer.logFertigation.cost.formula', {
-                  qty: quantity,
-                  unit: unitLabel(unit).toUpperCase(),
-                  price: noValue,
-                })}
-              </Text>
-              <Text style={styles.costAmount} testID="logFertigation.cost">
-                {t('farmer.logFertigation.cost.amount', { amount: noValue })}
-              </Text>
+            <View style={styles.costBody}>
+              <Text style={styles.costFormula}>{t('farmer.logFertigation.cost.label')}</Text>
+              <View style={styles.costInputRow}>
+                <Text style={styles.costPrefix}>{t('farmer.logFertigation.cost.prefix')}</Text>
+                <TextInput
+                  testID="logFertigation.cost"
+                  style={styles.costInput}
+                  value={cost}
+                  onChangeText={setCost}
+                  onBlur={() => validation.onBlur('cost')}
+                  maxLength={11}
+                  keyboardType="decimal-pad"
+                  placeholder={t('farmer.logFertigation.cost.placeholder')}
+                  placeholderTextColor={P.twGray400}
+                  accessibilityLabel={t('farmer.logFertigation.cost.a11y')}
+                />
+              </View>
+              <FieldErrorText message={validation.messageFor('cost')} testID="logFertigation.costError" />
             </View>
           </View>
 
           <View style={styles.editableBadge}>
-            <Text style={styles.editableBadgeText}>{t('farmer.logFertigation.cost.badge')}</Text>
+            <Text style={styles.editableBadgeText}>{t('farmer.logFertigation.cost.badgeOptional')}</Text>
           </View>
         </View>
 
-        {/* Next Application Date — the crop-inputs API has no next-date/interval field yet */}
+        {/* Next Application Date: optional, only what the farmer picks (BR-38: nothing is scheduled for them) */}
         <View style={styles.formGroup} testID="logFertigation.nextDate">
           <View style={styles.labelRow}>
             <CalendarIcon size={16} color={P.twGray600} />
             <Text style={styles.labelDate}>{t('farmer.logFertigation.nextDate.label')}</Text>
           </View>
 
-          <View style={styles.dateBox}>
-            <Text style={styles.dateText}>{noValue}</Text>
-            <View style={styles.dateDaysBadge}>
-              <Text style={styles.dateDaysBadgeText}>{noValue}</Text>
-            </View>
-          </View>
+          <NextApplicationDateField
+            testID="logFertigation.nextDate"
+            value={nextDate}
+            onChange={setNextDate}
+            appliedOn={todayInKolkata()}
+            badge={nextDate === null ? null : nextDateBadge(nextDate, todayInKolkata())}
+          />
         </View>
 
         {/* Bottom Button: Save application */}
@@ -665,37 +791,100 @@ export function LogFertigationScreen({
                 <CloseIcon size={18} color={P.twGray800} />
               </TouchableOpacity>
             </View>
-            {APPROVED_FERTIGATION_INPUTS.map((item) => {
-              const isSelected = selectedInput.name === item.name;
-              return (
-                <TouchableOpacity
-                  key={item.name}
-                  style={[styles.modalItem, isSelected && styles.modalItemSelected]}
-                  onPress={() => handleSelectInput(item)}
-                >
-                  <View>
-                    <Text
-                      style={[
-                        styles.modalItemText,
-                        isSelected && styles.modalItemTextSelected,
-                      ]}
+            <ScrollView style={styles.modalScroll} testID="logFertigation.inputList">
+              {approvedInputs.state === 'loading' ? (
+                <View style={styles.modalStateRow} testID="logFertigation.inputsLoading">
+                  <ActivityIndicator size="small" color={P.forestGreen} />
+                  <Text style={styles.modalSubItemText}>{t('farmer.logFertigation.input.loading')}</Text>
+                </View>
+              ) : approvedInputs.state === 'error' ? (
+                <View style={styles.modalStateRow} testID="logFertigation.inputsError">
+                  <Text style={styles.modalItemText}>{t('farmer.logFertigation.input.loadError')}</Text>
+                  <TouchableOpacity
+                    testID="logFertigation.inputsRetry"
+                    onPress={approvedInputs.retry}
+                    accessibilityRole="button"
+                    accessibilityLabel={t('farmer.logFertigation.input.retry')}
+                  >
+                    <Text style={styles.modalLinkText}>{t('farmer.logFertigation.input.retry')}</Text>
+                  </TouchableOpacity>
+                </View>
+              ) : approvedInputs.items.length === 0 ? (
+                <View style={styles.modalStateRow} testID="logFertigation.inputsEmpty">
+                  <Text style={styles.modalItemText}>{t('farmer.logFertigation.input.empty')}</Text>
+                </View>
+              ) : (
+                approvedInputs.items.map((item) => {
+                  const isSelected = selectedInput?.id === item.id;
+                  return (
+                    <TouchableOpacity
+                      key={item.id}
+                      testID={`logFertigation.inputOption.${item.id}`}
+                      style={[styles.modalItem, isSelected && styles.modalItemSelected]}
+                      onPress={() => handleSelectInput(item)}
                     >
-                      {t('farmer.logFertigation.input.option', { name: item.name, type: t(item.typeKey) })}
-                    </Text>
-                    <Text style={styles.modalSubItemText}>
-                      {t('farmer.logFertigation.input.optionDetail', {
-                        price: noValue,
-                        unit: unitLabel(item.unit),
-                        method: methodLabel(item.method),
+                      <View>
+                        <Text
+                          style={[
+                            styles.modalItemText,
+                            isSelected && styles.modalItemTextSelected,
+                          ]}
+                        >
+                          {t('farmer.logFertigation.input.option', {
+                            name: item.name,
+                            type: item.adminType ? t(inputTypeLabelKey(item.adminType)) : noValue,
+                          })}
+                        </Text>
+                        <Text style={styles.modalSubItemText}>
+                          {t('farmer.logFertigation.input.optionDetail', {
+                            price: noValue,
+                            unit: unitLabel(item.unit ?? FIRST_UNIT),
+                            method: methodLabel(item.method),
+                          })}
+                        </Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })
+              )}
+
+              {/* BR-305: an input that is not listed can be requested; it stays out of this list until approved. */}
+              <TouchableOpacity
+                testID="logFertigation.requestInput"
+                style={styles.requestAction}
+                onPress={openRequestModal}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.logFertigation.request.action')}
+              >
+                <Text style={styles.modalLinkText}>{t('farmer.logFertigation.request.action')}</Text>
+              </TouchableOpacity>
+
+              {myRequests.items.length > 0 ? (
+                <View style={styles.myRequests} testID="logFertigation.myRequests">
+                  <Text style={styles.myRequestsTitle}>
+                    {t('farmer.logFertigation.request.mine', { count: myRequests.items.length })}
+                  </Text>
+                  {myRequests.items.map((request) => (
+                    <Text key={request.id} style={styles.modalSubItemText}>
+                      {t('farmer.logFertigation.request.row', {
+                        name: request.name,
+                        status: t(REQUEST_STATUS_KEY[request.status]),
                       })}
                     </Text>
-                  </View>
-                </TouchableOpacity>
-              );
-            })}
+                  ))}
+                </View>
+              ) : null}
+            </ScrollView>
           </View>
         </TouchableOpacity>
       </Modal>
+
+      <RequestInputModal
+        visible={showRequestModal}
+        onClose={() => setShowRequestModal(false)}
+        onSent={() => myRequests.reload()}
+      />
 
       {/* Modal: Select Method */}
       <Modal statusBarTranslucent navigationBarTranslucent
@@ -716,28 +905,54 @@ export function LogFertigationScreen({
                 <CloseIcon size={18} color={P.twGray800} />
               </TouchableOpacity>
             </View>
-            {APPLICATION_METHODS.map((m) => {
-              const isSelected = method === m.value;
-              return (
+            {methodOptions.state === 'loading' ? (
+              <View style={styles.modalStateRow} testID="logFertigation.methodsLoading">
+                <ActivityIndicator size="small" color={P.forestGreen} />
+                <Text style={styles.modalSubItemText}>{t('farmer.logFertigation.method.loading')}</Text>
+              </View>
+            ) : methodOptions.state === 'error' ? (
+              <View style={styles.modalStateRow} testID="logFertigation.methodsError">
+                <Text style={styles.modalItemText}>{t('farmer.logFertigation.method.loadError')}</Text>
                 <TouchableOpacity
-                  key={m.value}
-                  style={[styles.modalItem, isSelected && styles.modalItemSelected]}
-                  onPress={() => {
-                    setMethod(m.value);
-                    setShowMethodModal(false);
-                  }}
+                  testID="logFertigation.methodsRetry"
+                  onPress={methodOptions.retry}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('farmer.logFertigation.input.retry')}
                 >
-                  <Text
-                    style={[
-                      styles.modalItemText,
-                      isSelected && styles.modalItemTextSelected,
-                    ]}
-                  >
-                    {t(m.labelKey)}
-                  </Text>
+                  <Text style={styles.modalLinkText}>{t('farmer.logFertigation.input.retry')}</Text>
                 </TouchableOpacity>
-              );
-            })}
+              </View>
+            ) : methodOptions.options.length === 0 ? (
+              <View style={styles.modalStateRow} testID="logFertigation.methodsEmpty">
+                <Text style={styles.modalItemText}>{t('farmer.logFertigation.method.empty')}</Text>
+              </View>
+            ) : (
+              <ScrollView style={styles.modalScroll}>
+                {methodOptions.options.map((m) => {
+                  const isSelected = findCatalogOption([m], method, 'name') !== undefined;
+                  return (
+                    <TouchableOpacity
+                      key={m.id}
+                      testID={`logFertigation.methodOption.${m.id}`}
+                      style={[styles.modalItem, isSelected && styles.modalItemSelected]}
+                      onPress={() => {
+                        setMethod(m.name);
+                        setShowMethodModal(false);
+                      }}
+                    >
+                      <Text
+                        style={[
+                          styles.modalItemText,
+                          isSelected && styles.modalItemTextSelected,
+                        ]}
+                      >
+                        {catalogOptionLabel(m, getLocale())}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
           </View>
         </TouchableOpacity>
       </Modal>
@@ -761,7 +976,7 @@ export function LogFertigationScreen({
                 <CloseIcon size={18} color={P.twGray800} />
               </TouchableOpacity>
             </View>
-            {UNITS.map((u) => {
+            {unitOptions.map((u) => {
               const isSelected = unit === u;
               return (
                 <TouchableOpacity
@@ -851,12 +1066,12 @@ const styles = StyleSheet.create({
     paddingBottom: 36,
   },
   formGroup: {
-    marginTop: 14,
+    marginTop: FIELD_GROUP_GAP,
   },
   labelRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 6,
+    marginBottom: FIELD_LABEL_GAP,
   },
   label: {
     fontSize: typography.body,
@@ -875,18 +1090,17 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   selectBoxGreen: {
-    height: 50,
-    borderRadius: 12,
+    ...fieldBoxSize,
     borderWidth: 1.5,
     borderColor: P.forestGreen,
     backgroundColor: P.white,
-    paddingHorizontal: 16,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   selectBoxTextGreen: {
-    fontSize: typography.bodyLarge,
+    flexShrink: 1,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '600',
     color: P.twGray900,
   },
@@ -944,15 +1158,10 @@ const styles = StyleSheet.create({
     color: P.twGray500,
     marginTop: 2,
   },
-  referenceFooterNote: {
-    fontSize: typography.caption,
-    color: P.twGray500,
-    marginTop: 10,
-  },
   rowTwoCols: {
     flexDirection: 'row',
     gap: 12,
-    marginTop: 14,
+    marginTop: FIELD_GROUP_GAP,
   },
   col: {
     flex: 1,
@@ -967,21 +1176,20 @@ const styles = StyleSheet.create({
     fontSize: typography.body,
     fontWeight: '700',
     color: P.twGray800,
-    marginBottom: 6,
+    marginBottom: FIELD_LABEL_GAP,
   },
   autoFieldBox: {
-    height: 48,
-    borderRadius: 12,
+    ...fieldBoxSize,
     borderWidth: 1,
     borderColor: P.twGray200,
     backgroundColor: P.twGray50,
-    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   autoFieldValue: {
-    fontSize: typography.body,
+    flexShrink: 1,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '600',
     color: P.twGray900,
   },
@@ -997,18 +1205,17 @@ const styles = StyleSheet.create({
     color: P.twGray500,
   },
   methodSelectBox: {
-    height: 48,
-    borderRadius: 12,
+    ...fieldBoxSize,
     borderWidth: 1,
     borderColor: P.twGray200,
     backgroundColor: P.white,
-    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   methodSelectText: {
-    fontSize: typography.body,
+    flexShrink: 1,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '600',
     color: P.twGray900,
   },
@@ -1026,42 +1233,40 @@ const styles = StyleSheet.create({
   },
   qtyInputRow: {
     flexDirection: 'row',
-    alignItems: 'center',
+    // Stretch, so the unit button is always exactly as tall as the quantity box.
+    alignItems: 'stretch',
   },
   qtyInput: {
     flex: 1,
-    height: 48,
-    borderRadius: 12,
+    ...fieldBoxSize,
     borderWidth: 1,
     borderColor: P.twGray200,
     backgroundColor: P.white,
-    paddingHorizontal: 14,
-    fontSize: typography.bodyLarge,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '700',
     color: P.twGray900,
   },
   unitBtn: {
-    width: 50,
-    height: 48,
-    borderRadius: 12,
+    minWidth: FIELD_MIN_HEIGHT,
+    minHeight: FIELD_MIN_HEIGHT,
+    paddingHorizontal: FIELD_LABEL_GAP,
+    borderRadius: FIELD_RADIUS,
     backgroundColor: P.twGray100,
     alignItems: 'center',
     justifyContent: 'center',
     marginLeft: 8,
   },
   unitBtnText: {
-    fontSize: typography.body,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '700',
     color: P.twGray700,
   },
   phiInput: {
-    height: 48,
-    borderRadius: 12,
+    ...fieldBoxSize,
     borderWidth: 1,
     borderColor: P.twGray200,
     backgroundColor: P.white,
-    paddingHorizontal: 14,
-    fontSize: typography.bodyLarge,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '700',
     color: P.twGray900,
   },
@@ -1077,8 +1282,33 @@ const styles = StyleSheet.create({
     marginTop: 16,
   },
   costLeftRow: {
+    flex: 1,
     flexDirection: 'row',
     alignItems: 'center',
+  },
+  costBody: {
+    flex: 1,
+  },
+  costInputRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginTop: spacing.xs,
+  },
+  costPrefix: {
+    fontSize: FIELD_FONT_SIZE,
+    fontWeight: '700',
+    color: P.twGray900,
+  },
+  costInput: {
+    flex: 1,
+    ...fieldBoxSize,
+    borderWidth: 1,
+    borderColor: P.green200,
+    backgroundColor: P.white,
+    fontSize: FIELD_FONT_SIZE,
+    fontWeight: '700',
+    color: P.twGray900,
   },
   calcIconBox: {
     width: 36,
@@ -1097,13 +1327,8 @@ const styles = StyleSheet.create({
     color: P.twGray500,
     letterSpacing: 0.4,
   },
-  costAmount: {
-    fontSize: typography.title,
-    fontWeight: '700',
-    color: P.twGray900,
-    marginTop: 2,
-  },
   editableBadge: {
+    marginLeft: spacing.sm,
     backgroundColor: P.white,
     borderRadius: 12,
     paddingHorizontal: 8,
@@ -1116,34 +1341,6 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: P.forestGreen,
     letterSpacing: 0.3,
-  },
-  dateBox: {
-    height: 50,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: P.twGray200,
-    backgroundColor: P.white,
-    paddingHorizontal: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginTop: 6,
-  },
-  dateText: {
-    fontSize: typography.bodyLarge,
-    fontWeight: '700',
-    color: P.twGray900,
-  },
-  dateDaysBadge: {
-    backgroundColor: P.twGray100,
-    borderRadius: 10,
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-  },
-  dateDaysBadgeText: {
-    fontSize: typography.caption,
-    fontWeight: '700',
-    color: P.twGray500,
   },
   saveBtn: {
     height: 52,
@@ -1174,6 +1371,8 @@ const styles = StyleSheet.create({
   },
   modalContainer: {
     width: '100%',
+    // Never taller than the screen: a long server list scrolls inside (modalScroll).
+    maxHeight: '100%',
     backgroundColor: P.white,
     borderRadius: 18,
     padding: 20,
@@ -1220,5 +1419,35 @@ const styles = StyleSheet.create({
     fontSize: typography.bodySmall,
     color: P.twGray500,
     marginTop: 2,
+  },
+  // The picker lists come from the server and can be long: they scroll inside the card.
+  modalScroll: {
+    flexGrow: 0,
+    flexShrink: 1,
+  },
+  modalStateRow: {
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.sm,
+    gap: spacing.sm,
+  },
+  modalLinkText: {
+    fontSize: typography.body,
+    fontWeight: '700',
+    color: P.forestGreen,
+  },
+  requestAction: {
+    minHeight: FIELD_MIN_HEIGHT,
+    justifyContent: 'center',
+    paddingHorizontal: spacing.sm,
+    marginTop: spacing.sm,
+  },
+  myRequests: {
+    paddingHorizontal: spacing.sm,
+    paddingBottom: spacing.sm,
+  },
+  myRequestsTitle: {
+    fontSize: typography.bodySmall,
+    fontWeight: '700',
+    color: P.twGray700,
   },
 });

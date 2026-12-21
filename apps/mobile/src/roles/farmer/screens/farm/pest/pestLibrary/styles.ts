@@ -1,5 +1,6 @@
 import { StyleSheet } from 'react-native';
 import { authPalette as P, colors, typography } from '../../../../theme';
+import { FIELD_FONT_SIZE, fieldBoxSize } from '../../formFieldSizes';
 
 // Named layout constants (values unchanged from the original screen).
 const SP = {
@@ -72,33 +73,30 @@ export const styles = StyleSheet.create({
 
   // Search
   searchBarBox: {
-    height: SIZE.control,
-    borderRadius: RAD.l,
+    ...fieldBoxSize,
     borderWidth: 1,
     borderColor: P.twGray200,
     backgroundColor: P.white,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: SP.l,
     gap: SP.ml,
     marginBottom: SP.ml,
   },
-  searchBarInput: { flex: 1, fontSize: typography.body, color: P.nearBlack },
+  // The box above already pads top and bottom, so the input adds none of its own.
+  searchBarInput: { flex: 1, fontSize: FIELD_FONT_SIZE, color: P.nearBlack, paddingVertical: 0 },
 
   // Dropdown
   cropDropdownSelector: {
-    height: SIZE.control,
-    borderRadius: RAD.l,
+    ...fieldBoxSize,
     borderWidth: 1,
     borderColor: P.twGray200,
     backgroundColor: P.white,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: SP.xl,
     marginBottom: SP.xxl,
   },
-  cropDropdownText: { fontSize: typography.body, fontWeight: '500', color: P.nearBlack },
+  cropDropdownText: { fontSize: FIELD_FONT_SIZE, fontWeight: '500', color: P.nearBlack },
 
   // Weather Risk Banner
   riskBannerCard: {

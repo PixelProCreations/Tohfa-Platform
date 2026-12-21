@@ -27,8 +27,9 @@ import { SEVERITY_LABEL_KEY } from './labels';
 import { styles } from './styles';
 import { useFieldValidation } from '../../../../utils/validation';
 import { FieldErrorText } from '../../FieldErrorText';
+import { NOTES_VISIBLE_LINES } from '../../formFieldSizes';
 import { REPORT_DETECTION_FIELD_ORDER, REPORT_DETECTION_RULES } from './reportValidation';
-import { CROP_ZONE_OPTIONS, type PestSeverity, type ReportFormState } from './useReportForm';
+import { cropZoneLabel, type PestSeverity, type ReportFormState } from './useReportForm';
 
 const SEVERITY_OPTIONS: readonly PestSeverity[] = ['Low', 'Medium', 'High'];
 
@@ -38,7 +39,13 @@ export function ReportDetectionModal({ form }: { form: ReportFormState }): React
     isReportModalVisible,
     setIsReportModalVisible,
     newCropZone,
-    setNewCropZone,
+    cropOptions,
+    cropsLoading,
+    selectedCropId,
+    handleSelectCrop,
+    isFreeTextCrop,
+    freeTextCrop,
+    setFreeTextCrop,
     isCropPickerOpen,
     setIsCropPickerOpen,
     newPestType,
@@ -133,10 +140,34 @@ export function ReportDetectionModal({ form }: { form: ReportFormState }): React
           {/* Crop / Zone Dropdown */}
           <View style={styles.fieldGroup}>
             <Text style={styles.fieldLabel}>{t('farmer.pestManagement.report.cropZone')}</Text>
-            <TouchableOpacity style={styles.dropdownInput} activeOpacity={0.8} onPress={() => setIsCropPickerOpen(true)}>
-              <Text style={styles.dropdownValueText}>{newCropZone}</Text>
-              <ChevronDownIcon size={16} color={P.twGray500} />
-            </TouchableOpacity>
+            {isFreeTextCrop ? (
+              // No active crop to pick (or the list did not load): type the crop name instead.
+              <TextInput
+                testID="reportDetection.cropFreeText"
+                style={[styles.dropdownInput, styles.dropdownValueText]}
+                value={freeTextCrop}
+                onChangeText={setFreeTextCrop}
+                maxLength={120}
+                placeholder={t('farmer.pestManagement.report.cropFreeTextPlaceholder')}
+                placeholderTextColor={P.twGray400}
+                accessibilityLabel={t('farmer.pestManagement.report.cropZone')}
+              />
+            ) : (
+              <TouchableOpacity
+                testID="reportDetection.cropPicker"
+                style={styles.dropdownInput}
+                activeOpacity={0.8}
+                onPress={() => setIsCropPickerOpen(true)}
+                disabled={cropsLoading}
+                accessibilityRole="button"
+                accessibilityLabel={t('farmer.pestManagement.report.selectCropZone')}
+              >
+                <Text style={styles.dropdownValueText}>
+                  {cropsLoading && !newCropZone ? t('farmer.pestManagement.report.cropsLoading') : newCropZone}
+                </Text>
+                <ChevronDownIcon size={16} color={P.twGray500} />
+              </TouchableOpacity>
+            )}
           </View>
 
           {/* Pest Type with Search Input */}
@@ -233,7 +264,7 @@ export function ReportDetectionModal({ form }: { form: ReportFormState }): React
               placeholder={t('farmer.pestManagement.report.notesPlaceholder')}
               placeholderTextColor={P.twGray400}
               multiline
-              numberOfLines={3}
+              numberOfLines={NOTES_VISIBLE_LINES}
             />
             <FieldErrorText message={validation.messageFor('notes')} />
           </View>
@@ -278,32 +309,33 @@ export function ReportDetectionModal({ form }: { form: ReportFormState }): React
               activeOpacity={1}
               onPress={() => setIsCropPickerOpen(false)}
             />
-            <View style={styles.modalCard}>
+            <View style={[styles.modalCard, styles.cropPickerCard]}>
               <View style={styles.modalCardHeader}>
                 <Text style={styles.modalCardTitle}>{t('farmer.pestManagement.report.selectCropZone')}</Text>
                 <TouchableOpacity onPress={() => setIsCropPickerOpen(false)}>
                   <CloseIcon size={18} color={P.twGray500} />
                 </TouchableOpacity>
               </View>
-              {CROP_ZONE_OPTIONS.map((opt) => {
-                const isSelected = newCropZone === opt;
-                return (
-                  <TouchableOpacity
-                    key={opt}
-                    style={[styles.modalCardOption, isSelected && styles.modalCardOptionSelected]}
-                    onPress={() => {
-                      setNewCropZone(opt);
-                      setIsCropPickerOpen(false);
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[styles.modalCardOptionText, isSelected && styles.modalCardOptionTextSelected]}>
-                      {opt}
-                    </Text>
-                    {isSelected && <CheckIcon size={18} color={P.twGreen700} />}
-                  </TouchableOpacity>
-                );
-              })}
+              {/* A farmer can have many crops, so the real list scrolls inside the card. */}
+              <ScrollView style={styles.cropPickerList}>
+                {cropOptions.map((crop) => {
+                  const isSelected = selectedCropId === crop.id;
+                  return (
+                    <TouchableOpacity
+                      key={crop.id}
+                      testID={`reportDetection.cropOption.${crop.id}`}
+                      style={[styles.modalCardOption, isSelected && styles.modalCardOptionSelected]}
+                      onPress={() => handleSelectCrop(crop.id)}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={[styles.modalCardOptionText, isSelected && styles.modalCardOptionTextSelected]}>
+                        {cropZoneLabel(crop)}
+                      </Text>
+                      {isSelected && <CheckIcon size={18} color={P.twGreen700} />}
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
             </View>
           </View>
         )}

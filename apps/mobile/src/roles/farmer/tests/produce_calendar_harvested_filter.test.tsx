@@ -473,3 +473,39 @@ describe('i18n', () => {
     expect(placeholders(taCatalogue[key]!)).toEqual(placeholders(enCatalogue[key]!));
   });
 });
+
+describe('BR-263: Produce Calendar crop pictures are the crop type\'s own, never a stock photo or drawing', () => {
+  const SIGNED = 'https://example.test/carrot.png';
+  const pictures = (tree: renderer.ReactTestRenderer) =>
+    host(tree, 'Image').filter((n) => n.props.accessibilityRole === 'image');
+
+  async function renderWith(carrot: FarmCropResponse): Promise<renderer.ReactTestRenderer> {
+    cropsApi.listFarmCrops.mockImplementation(async (plotId: string) => ({
+      items: [carrot].filter((c) => c.plotId === plotId),
+      page: { hasMore: false, nextCursor: null },
+    }));
+    return render(<ProduceCalendarScreen />);
+  }
+
+  it('BR-263: a crop with a cropImageUrl shows that picture on its card', async () => {
+    const tree = await renderWith({ ...CARROT, cropImageUrl: SIGNED });
+    const shown = pictures(tree);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]!.props.source).toEqual({ uri: SIGNED });
+    expect(shown[0]!.props.accessibilityLabel).toBe('Carrot');
+  });
+
+  it('BR-263: a crop without a cropImageUrl shows the empty tile: no <Image> (even for Carrot)', async () => {
+    const tree = await renderWith({ ...CARROT, cropImageUrl: null });
+    expect(cardIds(tree)).toEqual(['crop-carrot']);
+    expect(host(tree, 'Image')).toHaveLength(0);
+  });
+
+  it('BR-263: a picture that fails to load leaves the empty tile', async () => {
+    const tree = await renderWith({ ...CARROT, cropImageUrl: SIGNED });
+    act(() => {
+      pictures(tree)[0]!.props.onError({ nativeEvent: { error: 'HTTP 403' } });
+    });
+    expect(host(tree, 'Image')).toHaveLength(0);
+  });
+});

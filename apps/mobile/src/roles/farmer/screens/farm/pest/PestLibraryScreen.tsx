@@ -19,7 +19,8 @@ import { CropPickerModal } from './pestLibrary/CropPickerModal';
 import { PestAnalyticsModal } from './pestLibrary/PestAnalyticsModal';
 import { PestDetailModal } from './pestLibrary/PestDetailModal';
 import { PestLibraryList } from './pestLibrary/PestLibraryList';
-import { cropLabelKey } from './pestLibrary/constants';
+import { ALL_CROPS, cropFilterNames } from './pestLibrary/constants';
+import { IN_GROUND_CROP_STATUSES, useActiveCropItems } from '../crops/cropItems';
 import { pl } from './pestLibrary/i18n';
 import { BarChartIcon, CloudOutlineIcon } from './pestLibrary/icons';
 import { styles } from './pestLibrary/styles';
@@ -49,7 +50,9 @@ export function PestLibraryScreen({
   onNavigateToSchedule,
 }: PestLibraryScreenProps): React.JSX.Element {
   const { state, patch, openAnalyticsModal } = usePestLibrary(farmId);
-  const cropKey = cropLabelKey(state.selectedCrop);
+  // Crop filter: the farmer's own GROWING crops (a planned crop is not in the ground yet).
+  const growingCrops = useActiveCropItems({ statuses: IN_GROUND_CROP_STATUSES });
+  const cropNames = cropFilterNames(growingCrops.items);
 
   return (
     <SafeAreaView style={styles.screen}>
@@ -101,7 +104,7 @@ export function PestLibraryScreen({
           accessibilityLabel={pl('farmer.pestLibrary.filterByCropA11y')}
         >
           <Text style={styles.cropDropdownText}>
-            {cropKey ? pl(cropKey) : state.selectedCrop}
+            {state.selectedCrop === ALL_CROPS ? pl('farmer.pestLibrary.crop.all') : state.selectedCrop}
           </Text>
           <ChevronDownIcon size={CHEVRON_DOWN_SIZE} color={P.twGray500} />
         </TouchableOpacity>
@@ -151,6 +154,10 @@ export function PestLibraryScreen({
       <CropPickerModal
         visible={state.isCropPickerOpen}
         selectedCrop={state.selectedCrop}
+        cropNames={cropNames}
+        cropsLoading={growingCrops.loading}
+        cropsError={growingCrops.error !== null}
+        onRetryCrops={() => void growingCrops.reload()}
         onSelect={(selectedCrop) => patch({ selectedCrop, isCropPickerOpen: false })}
         onClose={() => patch({ isCropPickerOpen: false })}
       />

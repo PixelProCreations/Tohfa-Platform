@@ -1,6 +1,6 @@
 import React from 'react';
-import { SafeAreaView, ScrollView, StatusBar, Text, TouchableOpacity, View } from 'react-native';
-import { Skeleton } from '@tohfa/mobile-ui';
+import { ScrollView, StatusBar, Text, TouchableOpacity, View } from 'react-native';
+import { Skeleton, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../../theme';
 import { ArrowBackIcon } from './pestManagement/icons';
 import { AddReminderModal } from './treatmentSchedule/AddReminderModal';

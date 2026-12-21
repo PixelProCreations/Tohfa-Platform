@@ -117,7 +117,6 @@ vi.mock('../api/audits', () => ({ listMyAudits: vi.fn().mockResolvedValue({ item
 vi.mock('../api/crops', () => ({ listAllActiveFarmCrops: vi.fn().mockResolvedValue({ items: [], totalIsExact: true }) }));
 vi.mock('../screens/dashboard/FarmerHomeWeatherCard', () => ({ FarmerHomeWeatherCard: 'FarmerHomeWeatherCard' }));
 vi.mock('../screens/dashboard/ActiveCropsScreen', () => ({ toActiveCropData: (x: unknown) => x }));
-vi.mock('../screens/listings/cropImages', () => ({ cropPhotoFor: () => 1 }));
 
 import farmerEn from '../../../i18n/farmer.en.json';
 import farmerTa from '../../../i18n/farmer.ta.json';

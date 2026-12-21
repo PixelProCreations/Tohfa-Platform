@@ -1,4 +1,4 @@
-import type { PestCategory, PestSeverity } from '../../../../api/pest';
+import type { PestCategory, PestLibraryEntry, PestSeverity, PestTreatmentGuide } from '../../../../api/pest';
 import { t, type TranslationKey } from '../../../../../../i18n/farmer';
 
 /**
@@ -11,16 +11,36 @@ export function tr(key: string, params?: Record<string, string | number>): strin
   return t(`farmer.logPestTreatment.${key}` as TranslationKey, params);
 }
 
-// Static option lists (no reference-data endpoint for these). These are API
-// values sent verbatim in the create body, so they are data, not UI copy.
-export const TREATMENTS = [
-  'Bordeaux mixture',
-  'Neem oil spray (1500 ppm)',
-  'Agniastra + Yellow Sticky Traps',
-  'Wettable Sulphur / Trichoderma',
-  'Dashparni kashayam',
-  'Brahmastra decoction',
-];
+/**
+ * The treatments offered for one pest, from admin-written content only
+ * (BR-38: nothing is suggested or computed): the titles of the pest's
+ * treatment guides (GET /pest-library/{id}/treatment-guides), then the library
+ * entry's own organic treatments and recommended treatment. Blank entries are
+ * dropped and repeats (ignoring case and surrounding spaces) listed once, in
+ * that order. No pest, or none of these set, is an empty list: the picker then
+ * says so instead of offering a list of the app's own.
+ */
+export function treatmentOptionsFor(
+  pest: Pick<PestLibraryEntry, 'organicTreatments' | 'recommendedTreatment'> | null,
+  guides: readonly Pick<PestTreatmentGuide, 'title'>[],
+): string[] {
+  if (!pest) return [];
+  const candidates = [
+    ...guides.map((g) => g.title),
+    ...(pest.organicTreatments ?? []),
+    ...(pest.recommendedTreatment ? [pest.recommendedTreatment] : []),
+  ];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of candidates) {
+    const value = typeof raw === 'string' ? raw.trim() : '';
+    const key = value.toLocaleLowerCase();
+    if (value === '' || seen.has(key)) continue;
+    seen.add(key);
+    out.push(value);
+  }
+  return out;
+}
 
 export const SEVERITIES: PestSeverity[] = ['High', 'Medium', 'Low'];
 /** Matches pest.schema.ts's `pestCategorySchema` exactly (`Weed` included). */

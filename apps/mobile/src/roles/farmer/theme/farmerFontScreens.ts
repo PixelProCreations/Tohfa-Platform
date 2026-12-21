@@ -16,7 +16,7 @@ const FARMER_FONT_SCREENS: ReadonlySet<string> = new Set([
   'ResetPassword', 'PasswordChangedSuccess', 'ApplicationStatus', 'Certifications',
   'AddCertification', 'EditCertification', 'CreateListing', 'CreateListingStep2', 'CounterOffer',
   'ListingDetail', 'FMBSketch', 'FieldContext', 'Zones', 'PersonalDetails', 'Notifications',
-  'AuditResult', 'Audits', 'CropManagement', 'InputManagement', 'LogFertigation',
+  'AuditResult', 'Audits', 'InputManagement', 'LogFertigation',
   'LogPestTreatment', 'PestManagement', 'PestLibrary', 'TreatmentSchedule', 'WeatherRiskAnalytics',
   'FarmManagement', 'DairyProduce', 'ProduceCalendar', 'CropDetail', 'CropMilestones',
   'CropDiaryEntries', 'CropInputsApplied', 'AddInputApplied', 'EditInputApplied', 'CropWorkforceHours',

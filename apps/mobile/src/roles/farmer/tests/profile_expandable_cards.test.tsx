@@ -21,7 +21,6 @@ vi.mock('react-native', () => ({
     Version: 33,
     select: (obj: Record<string, unknown>) => obj['android'] ?? obj['default'],
   },
-  SafeAreaView: 'SafeAreaView',
   ScrollView: 'ScrollView',
   Share: { share: vi.fn() },
   StyleSheet: {
@@ -32,7 +31,6 @@ vi.mock('react-native', () => ({
   Text: 'Text',
   TextInput: 'TextInput',
   TouchableOpacity: 'TouchableOpacity',
-  UIManager: { setLayoutAnimationEnabledExperimental: vi.fn() },
   View: 'View',
 }));
 
@@ -58,6 +56,7 @@ vi.mock('@tohfa/mobile-ui', () => ({
   FarmBoundaryMap: 'FarmBoundaryMap',
   Icon: 'Icon',
   ModalSafeArea: 'ModalSafeArea',
+  SafeAreaView: 'SafeAreaView',
   ScreenStatusBar: 'ScreenStatusBar',
   Skeleton: 'Skeleton',
   appAlert: vi.fn(),

@@ -159,3 +159,22 @@ export function CheckIcon({ size = 18, color = P.white }: { size?: number; color
     </Svg>
   );
 }
+
+/**
+ * The pest treatment icon used by the "Pest check due" reminder cards, the "Recent
+ * treatments" rows and the "Log a treatment" button. It moved here from Input
+ * Management together with that pest content, unchanged.
+ */
+export function PestTreatmentIcon({ size = 20, color = P.white }: { size?: number; color?: string }) {
+  return (
+    <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+      <Circle cx="12" cy="12" r="5.5" stroke={color} strokeWidth="2" />
+      <Path
+        d="M12 6.5V3M6.5 12H3M21 12h-3.5M6.8 6.8L4.5 4.5M19.5 4.5l-2.3 2.3M6.8 17.2l-2.3 2.3M19.5 19.5l-2.3-2.3"
+        stroke={color}
+        strokeWidth="2"
+        strokeLinecap="round"
+      />
+    </Svg>
+  );
+}

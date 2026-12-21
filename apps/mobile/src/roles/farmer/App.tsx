@@ -1843,12 +1843,13 @@ export default function App(): React.JSX.Element {
                       setCurrentTab('Listings');
                     }
                   }}
-                  onNavigateToFarmManagement={() => navigate('CropManagement')}
-                  onNavigateToCropManagement={() => navigate('CropManagement')}
+                  onNavigateToFarmManagement={() => navigate('FarmManagement')}
+                  onNavigateToInputManagement={() => navigate('InputManagement')}
+                  onNavigateToSoilManagement={() => navigate('SoilManagement')}
+                  onNavigateToPestManagement={() => navigate('PestManagement')}
                   onNavigateToWeather={() => navigate('Weather')}
                   onNavigateToActiveCrops={() => navigate('ActiveCrops')}
-                  onNavigateToFarmDiary={() => navigate('FarmDiary')}
-                  onNavigateToMyListings={() => setCurrentTab('Listings')}
+                  onNavigateToFairPrices={() => navigate('TohfaCalendar', { focus: 'fairPrices' })}
                   onNavigateToAttendance={() => navigate('DailyAttendance')}
                   onNavigateToTohfaCalendar={() => navigate('TohfaCalendar')}
                   onNavigateToLearningHub={() => navigate('LearningHub')}

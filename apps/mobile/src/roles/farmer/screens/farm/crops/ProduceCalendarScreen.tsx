@@ -1,7 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   BackHandler,
-  Image,
   Modal,
   ScrollView,
   StyleSheet,
@@ -22,11 +21,11 @@ import {
   loadFarmCropEntries,
   sortHarvestedNewestFirst,
   toHarvestedCropData,
-  type CropIllustrationType,
   type CropItem,
   type FarmCropEntry,
   type HarvestedCropData,
 } from './cropItems';
+import { CropThumb } from './CropThumb';
 
 // `CropItem` moved to ./cropItems (it is now built from real farm_crops rows);
 // re-exported here so the many screens that import the type from this file
@@ -124,83 +123,18 @@ function PlusIcon({ size = 18, color = P.white }: { size?: number; color?: strin
 }
 
 // ─────────────────────────────────────────────
-// Crop Illustrations (rendered offline; picked from the crop's real name)
+// Crop picture
 // ─────────────────────────────────────────────
 
-function CarrotIllustration({ size = 48 }: { size?: number }) {
-  return (
-    <View style={[styles.illustrationContainer, { width: size, height: size, backgroundColor: P.twOrange100 }]}>
-      <Svg width={size * 0.75} height={size * 0.75} viewBox="0 0 32 32" fill="none">
-        <Path d="M16 6c-1-3-3-4-5-5 0 2 1 4 3 5-3-1-5-1-7 0 2 2 4 2 6 2" stroke={P.twGreen700} strokeWidth="1.6" strokeLinecap="round" />
-        <Path d="M16 6c1-3 3-4 5-5 0 2-1 4-3 5 3-1 5-1 7 0-2 2-4 2-6 2" stroke={P.twGreen700} strokeWidth="1.6" strokeLinecap="round" />
-        <Path d="M12 8c0 0 2-1 4-1s4 1 4 1l-2.5 20c-.5 2-2.5 2-3 0L12 8z" fill={P.twOrange500} stroke={P.twOrange600} strokeWidth="1.5" />
-        <Line x1="13" y1="13" x2="17" y2="14" stroke={P.twOrange700} strokeWidth="1.2" strokeLinecap="round" />
-        <Line x1="14" y1="18" x2="18" y2="19" stroke={P.twOrange700} strokeWidth="1.2" strokeLinecap="round" />
-        <Line x1="14.5" y1="23" x2="16.5" y2="23.5" stroke={P.twOrange700} strokeWidth="1.2" strokeLinecap="round" />
-      </Svg>
-    </View>
-  );
-}
-
-function TomatoIllustration({ size = 48 }: { size?: number }) {
-  return (
-    <View style={[styles.illustrationContainer, { width: size, height: size, backgroundColor: P.twRed100 }]}>
-      <Svg width={size * 0.75} height={size * 0.75} viewBox="0 0 32 32" fill="none">
-        <Circle cx="16" cy="18" r="10" fill={P.twRed600} />
-        <Path d="M16 4v5M12 7l4 2 4-2M13 11l3-2 3 2" stroke={P.twGreen700} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-        <Path d="M12 14c-1 2-1 5 1 7" stroke={P.twRed300} strokeWidth="1.2" strokeLinecap="round" />
-      </Svg>
-    </View>
-  );
-}
-
-function CabbageIllustration({ size = 48 }: { size?: number }) {
-  return (
-    <View style={[styles.illustrationContainer, { width: size, height: size, backgroundColor: P.twGreen100 }]}>
-      <Svg width={size * 0.75} height={size * 0.75} viewBox="0 0 32 32" fill="none">
-        <Circle cx="16" cy="16" r="10" fill={P.twGreen500} />
-        <Path d="M9 16c0-4 3-7 7-7s7 3 7 7-3 7-7 7" stroke={P.green200} strokeWidth="1.5" strokeLinecap="round" />
-        <Path d="M12 16c1-2 2.5-3 4-3s3 1 4 3-1 4-4 4-3.5-2-4-4z" fill={P.twGreen100} />
-        <Path d="M16 8v16M11 13c3 1 7 1 10 0M11 19c3-1 7-1 10 0" stroke={P.twGreen700} strokeWidth="1.2" strokeLinecap="round" />
-      </Svg>
-    </View>
-  );
-}
-
-/** Generic sprout for any crop without a dedicated illustration. */
-function SproutIllustration({ size = 48 }: { size?: number }) {
-  return (
-    <View style={[styles.illustrationContainer, { width: size, height: size, backgroundColor: P.twGreen100 }]}>
-      <Svg width={size * 0.6} height={size * 0.6} viewBox="0 0 24 24" fill="none">
-        <Path
-          d="M12 22V10M12 10c0-4 3-7 7-7 0 4-3 7-7 7zM12 14c0-3.5-2.5-6-6-6 0 3.5 2.5 6 6 6z"
-          stroke={P.twGreen700}
-          strokeWidth="2"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </Svg>
-    </View>
-  );
-}
-
-function CropThumbnail({ cropType, imageUri }: { cropType: CropIllustrationType; imageUri?: string | undefined }) {
-  const [imageError, setImageError] = useState(false);
-
-  if (!imageUri || imageError) {
-    if (cropType === 'carrot') return <CarrotIllustration />;
-    if (cropType === 'tomato') return <TomatoIllustration />;
-    if (cropType === 'cabbage') return <CabbageIllustration />;
-    return <SproutIllustration />;
-  }
-
+/**
+ * The crop type's own picture (BR-263) on a neutral tile. A crop with no picture,
+ * or one whose signed URL fails to load, leaves the tile empty: no bundled stock
+ * photo and no drawn stand-in for the crop (owner 2026-12-15).
+ */
+function CropThumbnail({ name, imageUrl }: { name: string; imageUrl: string | null | undefined }) {
   return (
     <View style={styles.thumbnailImgWrapper}>
-      <Image
-        source={{ uri: imageUri }}
-        style={styles.thumbnailImg}
-        onError={() => setImageError(true)}
-      />
+      <CropThumb uri={imageUrl} label={name} fallback={null} />
     </View>
   );
 }
@@ -398,7 +332,7 @@ export function ProduceCalendarScreen({
       <View style={styles.cropCardBody}>
         {/* Top info row */}
         <View style={styles.cardTopRow}>
-          <CropThumbnail cropType={crop.cropType} imageUri={crop.imageUri} />
+          <CropThumbnail name={cropTitle(crop)} imageUrl={crop.imageUrl} />
 
           <View style={styles.cropTitleCol}>
             <Text style={styles.cropName}>{cropTitle(crop)}</Text>
@@ -825,23 +759,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
   },
-  illustrationContainer: {
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-    overflow: 'hidden',
-  },
   thumbnailImgWrapper: {
     width: 48,
     height: 48,
     borderRadius: 10,
     overflow: 'hidden',
     backgroundColor: P.twGray100,
-  },
-  thumbnailImg: {
-    width: '100%',
-    height: '100%',
-    resizeMode: 'cover',
   },
   cropTitleCol: {
     flex: 1,

@@ -2,13 +2,13 @@ import React from 'react';
 import {
   Alert,
   Modal,
-  SafeAreaView,
   ScrollView,
   Text,
   TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P, colors } from '../../../../theme';
 import { t } from '../../../../../../i18n/farmer';
 import { createHousingRecord } from '../../../../api/livestock';

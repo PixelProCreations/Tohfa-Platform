@@ -228,7 +228,6 @@ export type ScreenName =
   | 'AuditResult'
   | 'FarmManagement'
   | 'DairyProduce'
-  | 'CropManagement'
   | 'Livestock'
   | 'Workforce'
   | 'ProduceCalendar'
@@ -350,8 +349,11 @@ export interface RouteParamMap {
   AddWorker: Partial<WorkerFormData> & { farmId?: string | undefined };
   /** BR-290: the TOHFA Calendar hands over the crop, the chosen month and the farmer's plantings. */
   TohfaCalendarCrop: TohfaCalendarCropParams;
-  /** BR-294: set only on the history entry when a crop is opened, so Back restores the calendar. */
-  TohfaCalendar: { restore?: TohfaCalendarReturnState };
+  /**
+   * BR-294: `restore` is set only on the history entry when a crop is opened, so Back restores the calendar.
+   * BR-07: `focus` is set by the home "Fair Prices" button, which opens the calendar scrolled to that section.
+   */
+  TohfaCalendar: { restore?: TohfaCalendarReturnState; focus?: 'fairPrices' };
 }
 
 /** The params `navigate(screen, ...)` accepts for `screen`. */

@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
-import { BackHandler, SafeAreaView, ScrollView, StyleSheet, View, type ImageSourcePropType } from 'react-native';
-import { ErrorState, Skeleton, ScreenStatusBar } from '@tohfa/mobile-ui';
+import { BackHandler, ScrollView, StyleSheet, View, type ImageSourcePropType } from 'react-native';
+import { ErrorState, Skeleton, ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { fromPaise, format as formatMoney } from '@tohfa/shared-types';
 import { t } from '../../../../../i18n/farmer';
 import { authPalette as P, radius, spacing } from '../../../theme';
@@ -24,7 +24,6 @@ import {
   workforceSummaryText,
 } from './cropDetail/linkedRecords';
 import { useCropDetail } from './cropDetail/useCropDetail';
-import { cropPhotoFor } from '../../listings/cropImages';
 import { cropCategoryLabel } from './cropCategories';
 import { displayVariety } from './cropItems';
 
@@ -664,12 +663,10 @@ export function CropDetailScreen({
           days: mostRecentDiaryEntry ? daysSinceDiaryActivity(mostRecentDiaryEntry) : 0,
         });
   const recentDiaryEntries = diaryNewestFirst.slice(0, RECENT_DIARY_LIMIT);
-  // The crop's own photo when the item carries one, else the bundled stock
-  // photo of that crop type (same helper as the dashboard and listings), else
-  // null -> neutral placeholder. Never another crop's picture.
-  const heroPhoto: ImageSourcePropType | null = crop?.imageUri
-    ? { uri: crop.imageUri }
-    : cropPhotoFor(farmCrop?.cropIconKey, farmCrop?.cropName, crop?.name);
+  // The crop's own photo when the item carries one, else null -> the neutral
+  // placeholder. Never a bundled stock photo and never another crop's picture
+  // (owner 2026-12-15: no stock-photo fallback for a crop).
+  const heroPhoto: ImageSourcePropType | null = crop?.imageUri ? { uri: crop.imageUri } : null;
   // BR-263: the crop type's picture for the hero thumbnail. The re-read server
   // row wins (its signed URL is the freshest); until it is back, the URL the
   // list screen was opened with.

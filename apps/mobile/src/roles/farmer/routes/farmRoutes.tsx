@@ -7,7 +7,6 @@ import { TohfaCalendarCropDetailScreen } from '../screens/dashboard/TohfaCalenda
 import { CropPlanningInsightScreen } from '../screens/dashboard/CropPlanningInsightScreen';
 import { FarmManagementScreen } from '../screens/farm/FarmManagementScreen';
 import { DairyProduceScreen } from '../screens/farm/livestock/DairyProduceScreen';
-import { CropManagementScreen } from '../screens/farm/crops/CropManagementScreen';
 import { ProduceCalendarScreen } from '../screens/farm/crops/ProduceCalendarScreen';
 import { NewCropScreen } from '../screens/farm/crops/NewCropScreen';
 import { CropDetailScreen } from '../screens/farm/crops/CropDetailScreen';
@@ -42,8 +41,8 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           onNavigateToCertifications={() => navigate('Certifications')}
           onNavigateToProduceCalendar={() => navigate('ProduceCalendar')}
           onNavigateToCalendar={() => navigate('TohfaCalendar')}
-          onNavigateToActiveCrops={() => navigate('ActiveCrops')}
-          onNavigateToCropManagement={() => navigate('CropManagement')}
+          onNavigateToInputManagement={() => navigate('InputManagement')}
+          onNavigateToPestManagement={() => navigate('PestManagement')}
           onNavigateToAttendance={() => navigate('DailyAttendance')}
           onNavigateToWorkforce={() => navigate('Workforce')}
           onNavigateToLivestock={() => navigate('Livestock')}
@@ -53,15 +52,6 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
       );
     case 'DairyProduce':
       return <DairyProduceScreen onBack={goBack} />;
-    case 'CropManagement':
-      return (
-        <CropManagementScreen
-          onBack={goBack}
-          onNavigateToInputManagement={() => navigate('InputManagement')}
-          onNavigateToSoilManagement={() => navigate('SoilManagement')}
-          onNavigateToPestManagement={() => navigate('PestManagement')}
-        />
-      );
     case 'InputManagement':
       return (
         <InputManagementScreen
@@ -70,10 +60,11 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
             if (crop) setSelectedCrop(crop);
             navigate('LogFertigation');
           }}
-          onNavigateToLogPestTreatment={(crop, context) => {
-            if (crop) setSelectedCrop(crop);
-            // A pest reminder's "Log now" carries the reminder's zone.
-            navigate('LogPestTreatment', context ? { farmId: context.farmId, plotId: context.plotId } : {});
+          // An upcoming-application reminder: the crop and input travel as ids/names, and any
+          // crop left over from an earlier screen is dropped so it cannot win over them.
+          onNavigateToLogFertigationFor={({ farmCropId, inputName }) => {
+            setSelectedCrop(null);
+            navigate('LogFertigation', { farmCropId, inputName });
           }}
           onNavigateToLogInput={(crop, inputType) => {
             if (crop) setSelectedCrop(crop);
@@ -86,12 +77,16 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
             }
           }}
           onNavigateToFullHistory={() => navigate('CropInputsApplied', { scope: 'all' })}
+          // Pest treatments and pest reminders moved to Pest Management (owner decision 2026-12-15).
+          onNavigateToPestManagement={() => navigate('PestManagement')}
         />
       );
     case 'LogFertigation':
       return (
         <LogFertigationScreen
           crop={selectedCrop}
+          initialCropId={typeof params['farmCropId'] === 'string' ? params['farmCropId'] : undefined}
+          initialInputName={typeof params['inputName'] === 'string' ? params['inputName'] : undefined}
           onBack={goBack}
           onSave={() => goBack('InputManagement')}
         />
@@ -103,7 +98,8 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           farmId={typeof params['farmId'] === 'string' ? params['farmId'] : undefined}
           plotId={typeof params['plotId'] === 'string' ? params['plotId'] : undefined}
           onBack={goBack}
-          onSave={() => goBack('InputManagement')}
+          // Pops back to the opener (Pest Management); the fallback only applies with no history.
+          onSave={() => goBack('PestManagement')}
         />
       );
     case 'PestManagement':
@@ -114,6 +110,11 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
           onNavigateToSchedule={(farmId) => navigate('TreatmentSchedule', { farmId })}
           onNavigateToPestLibrary={(farmId) => navigate('PestLibrary', { farmId })}
           onNavigateToWeatherRisk={(farmId) => navigate('WeatherRiskAnalytics', { farmId })}
+          // Moved from Input Management: no crop is pre-selected (same as the old wiring, which
+          // always passed null); a pest reminder's "Log now" carries the reminder's zone.
+          onNavigateToLogPestTreatment={(context) => {
+            navigate('LogPestTreatment', context ? { farmId: context.farmId, plotId: context.plotId } : {});
+          }}
         />
       );
     case 'PestLibrary':
@@ -288,6 +289,7 @@ export const renderFarmRoute: FarmerRouteRenderer = ({ screen, params, navigate,
             nav.setHistory((prev) => withNewestEntryParams(prev, 'TohfaCalendar', {}));
           }}
           restore={readRouteParams('TohfaCalendar', params).restore}
+          focusFairPrices={readRouteParams('TohfaCalendar', params).focus === 'fairPrices'}
           onNavigateToCalendarCrop={(cropParams, returnState) => {
             navigate('TohfaCalendarCrop', cropParams);
             // BR-294 item 1: navigate() just pushed this screen's history entry; give

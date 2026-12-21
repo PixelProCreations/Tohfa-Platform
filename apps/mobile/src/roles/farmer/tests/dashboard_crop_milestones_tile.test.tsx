@@ -4,7 +4,8 @@
  * replaced, in the same place, by a 'Crop Milestones' tile.
  *
  *  - Subtitle: the active crops the dashboard already loaded (no new request).
- *  - Tap: no active crop -> Crop Management; one -> that crop's milestones.
+ *  - Tap: no active crop -> the Crop Management popup (owner 2026-12-15: it
+ *    replaced the Crop Management screen); one -> that crop's milestones.
  *  - Owner 2026-12-14 (follow-up, "how will someone select the crop before
  *    adding a milestone? it takes me to cabbage directly"): several -> a
  *    'Choose a crop' picker listing every active crop (same order as the home
@@ -314,12 +315,16 @@ describe('owner 2026-12-14: home shows a Crop Milestones tile instead of Marketi
     expect(cropsApi.listAllActiveFarmCrops).toHaveBeenCalledTimes(1);
   });
 
-  it('owner 2026-12-14: tap with no active crops opens Crop Management', async () => {
+  it('owner 2026-12-15: tap with no active crops opens the Crop Management popup (no screen change)', async () => {
     const onNavigateToFarmManagement = vi.fn();
     const onNavigateToCropMilestones = vi.fn();
     const tree = await renderHome([], { onNavigateToFarmManagement, onNavigateToCropMilestones });
+    const sheet = () =>
+      tree.root.find((n) => (n.type as unknown) === 'Modal' && n.props.testID === 'farm.cropManagementSheet');
+    expect(sheet().props.visible).toBe(false);
     act(() => milestonesTile(tree).props.onPress());
-    expect(onNavigateToFarmManagement).toHaveBeenCalledTimes(1);
+    expect(sheet().props.visible).toBe(true);
+    expect(onNavigateToFarmManagement).not.toHaveBeenCalled();
     expect(onNavigateToCropMilestones).not.toHaveBeenCalled();
   });
 
@@ -601,6 +606,80 @@ describe('owner 2026-12-14: home tile, other cards unchanged', () => {
       expect(taCatalogue[key], key).toBeTruthy();
       expect(taCatalogue[key], key).not.toBe(enCatalogue[key]);
       expect(placeholders(taCatalogue[key]!), key).toEqual(placeholders(enCatalogue[key]!));
+    }
+  });
+});
+
+describe('owner 2026-12-15: home Crop Management opens a popup instead of a screen', () => {
+  const SHEET_ID = 'farm.cropManagementSheet';
+  const sheetOf = (tree: renderer.ReactTestRenderer) =>
+    tree.root.find((n) => (n.type as unknown) === 'Modal' && n.props.testID === SHEET_ID);
+  const gridTileOf = (tree: renderer.ReactTestRenderer) =>
+    tree.root.find(
+      (n) =>
+        (n.type as unknown) === 'TouchableOpacity' &&
+        n.props.accessibilityLabel === en['farmer.dashboard.menu.cropManagement'],
+    );
+  const searchItem = (tree: renderer.ReactTestRenderer, id: string) => {
+    const list = tree.root.find(
+      (n) => (n.type as unknown) === 'FlatList' && Array.isArray(n.props.data) && n.props.data.some((i: { id: string }) => i.id === id),
+    );
+    return (list.props.data as Array<{ id: string; action: () => void }>).find((i) => i.id === id)!;
+  };
+  const searchModalOf = (tree: renderer.ReactTestRenderer) =>
+    tree.root.find((n) => (n.type as unknown) === 'Modal' && n.props.testID === undefined && n.props.animationType === 'slide');
+
+  it('the grid tile opens the popup; picking Soil closes it and opens Soil Management', async () => {
+    const onNavigateToFarmManagement = vi.fn();
+    const onNavigateToInputManagement = vi.fn();
+    const onNavigateToSoilManagement = vi.fn();
+    const onNavigateToPestManagement = vi.fn();
+    const tree = await renderHome([entry()], {
+      onNavigateToFarmManagement,
+      onNavigateToInputManagement,
+      onNavigateToSoilManagement,
+      onNavigateToPestManagement,
+    });
+    expect(sheetOf(tree).props.visible).toBe(false);
+    act(() => gridTileOf(tree).props.onPress());
+    expect(sheetOf(tree).props.visible).toBe(true);
+    expect(onNavigateToFarmManagement).not.toHaveBeenCalled();
+
+    const soilRow = tree.root.find(
+      (n) => (n.type as unknown) === 'TouchableOpacity' && n.props.testID === `${SHEET_ID}.row.soil`,
+    );
+    act(() => soilRow.props.onPress());
+    expect(sheetOf(tree).props.visible).toBe(false);
+    expect(onNavigateToSoilManagement).toHaveBeenCalledTimes(1);
+    expect(onNavigateToInputManagement).not.toHaveBeenCalled();
+    expect(onNavigateToPestManagement).not.toHaveBeenCalled();
+  });
+
+  it('the Crop Management search result opens the popup (Android: straight away)', async () => {
+    const onNavigateToFarmManagement = vi.fn();
+    const tree = await renderHome([entry()], { onNavigateToFarmManagement });
+    act(() => searchItem(tree, 'crops').action());
+    expect(sheetOf(tree).props.visible).toBe(true);
+    expect(onNavigateToFarmManagement).not.toHaveBeenCalled();
+  });
+
+  it('the Crop Management search result on iOS waits for the search Modal to finish closing', async () => {
+    const { Platform } = await import('react-native');
+    const platform = Platform as { OS: string };
+    const previous = platform.OS;
+    platform.OS = 'ios';
+    try {
+      const tree = await renderHome([entry()]);
+      act(() => searchItem(tree, 'crops').action());
+      expect(sheetOf(tree).props.visible).toBe(false);
+      act(() => searchModalOf(tree).props.onDismiss());
+      expect(sheetOf(tree).props.visible).toBe(true);
+      // A later, unrelated dismissal of search does not reopen it.
+      act(() => sheetOf(tree).props.onRequestClose());
+      act(() => searchModalOf(tree).props.onDismiss());
+      expect(sheetOf(tree).props.visible).toBe(false);
+    } finally {
+      platform.OS = previous;
     }
   });
 });

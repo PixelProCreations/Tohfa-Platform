@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { ActivityIndicator, SafeAreaView, ScrollView, View } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ActivityIndicator, ScrollView, View } from 'react-native';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P } from '../../theme';
 import { ContentDetailScreen, type ContentDetailItem } from './ContentDetailScreen';
 import { type GroupItem } from './GroupsScreen';

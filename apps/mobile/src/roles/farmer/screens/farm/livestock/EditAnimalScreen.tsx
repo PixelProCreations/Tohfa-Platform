@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Alert, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView, View } from 'react-native';
-import { ErrorState, Skeleton, ScreenStatusBar, appAlert } from '@tohfa/mobile-ui';
+import { Alert, KeyboardAvoidingView, Platform, ScrollView, View } from 'react-native';
+import { ErrorState, Skeleton, ScreenStatusBar, appAlert, SafeAreaView } from '@tohfa/mobile-ui';
 import { authPalette as P, radius } from '../../../theme';
 import { t } from '../../../../../i18n/farmer';
 import { extractFieldErrors, formatErrorMessage } from '../../../../../shell/api/client';

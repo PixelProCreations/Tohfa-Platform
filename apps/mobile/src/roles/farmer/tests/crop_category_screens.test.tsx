@@ -73,7 +73,6 @@ vi.mock('../api/listings', async (importOriginal) => ({
   ...(await importOriginal<Record<string, unknown>>()),
   ...listingsApi,
 }));
-vi.mock('../screens/listings/cropImages', () => ({ cropPhotoFor: () => null }));
 
 const cropDetailHook = vi.hoisted(() => ({ useCropDetail: vi.fn() }));
 vi.mock('../screens/farm/crops/cropDetail/useCropDetail', () => cropDetailHook);

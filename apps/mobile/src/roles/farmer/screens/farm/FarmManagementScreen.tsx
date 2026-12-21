@@ -22,6 +22,7 @@ import { getFarms } from '../../api/farms';
 import { evalCertificateWarning, FALLBACK_CERT_EXPIRY_WARNING_DAYS, getMyCertifications } from '../../api/farmer';
 import { listMyFarmAttendanceForDate, listMyWorkers } from '../../api/workforce';
 import { computeFarmAttentionModules, isWithdrawalActiveOn, type AttentionModuleId } from './farmManagementAttention';
+import { CropManagementSheet } from './crops/CropManagementSheet';
 
 /** Quick-diary note: required; 2000 is the diary `notes` limit in docs/openapi.yaml. */
 const DIARY_NOTE_MAX_LENGTH = 2000;
@@ -189,8 +190,9 @@ interface FarmManagementScreenProps {
   onNavigateToAudits?: () => void;
   onNavigateToDiary?: () => void;
   onNavigateToCalendar?: () => void;
-  onNavigateToActiveCrops?: () => void;
-  onNavigateToCropManagement?: () => void;
+  /** Rows of the Crop Management popup (owner 2026-12-15: it replaced the Crop Management screen). */
+  onNavigateToInputManagement?: (() => void) | undefined;
+  onNavigateToPestManagement?: (() => void) | undefined;
   onNavigateToAttendance?: () => void;
   onNavigateToWorkforce?: () => void;
   onNavigateToLivestock?: () => void;
@@ -205,18 +207,21 @@ export function FarmManagementScreen({
   onNavigateToAudits,
   onNavigateToDiary,
   onNavigateToCalendar,
-  onNavigateToActiveCrops,
-  onNavigateToCropManagement,
+  onNavigateToInputManagement,
+  onNavigateToPestManagement,
   onNavigateToAttendance,
   onNavigateToWorkforce,
   onNavigateToLivestock,
   onNavigateToDairyProduce,
   onNavigateToCertifications,
   onNavigateToProduceCalendar,
+  onNavigateToSoilManagement,
 }: FarmManagementScreenProps): React.JSX.Element {
   const insets = useSafeAreaInsets();
   const [isDiaryModalOpen, setIsDiaryModalOpen] = useState(false);
   const [isAttentionModalOpen, setIsAttentionModalOpen] = useState(false);
+  // Owner 2026-12-15: the Crop Management card opens a popup (Input / Soil / Pest), not a screen.
+  const [showCropManagementSheet, setShowCropManagementSheet] = useState(false);
   const [diaryNote, setDiaryNote] = useState('');
   const diaryValidation = useFieldValidation<DiaryNoteField>({
     values: { note: diaryNote },
@@ -677,7 +682,7 @@ export function FarmManagementScreen({
           <TouchableOpacity
             style={styles.moduleCard}
             activeOpacity={0.88}
-            onPress={onNavigateToCropManagement || onNavigateToActiveCrops}
+            onPress={() => setShowCropManagementSheet(true)}
             accessibilityRole="button"
             accessibilityLabel={t('farmer.farmManagement.module.cropManagement.title')}
           >
@@ -924,6 +929,14 @@ export function FarmManagementScreen({
           </View>
         </View>
       </Modal>
+
+      <CropManagementSheet
+        visible={showCropManagementSheet}
+        onClose={() => setShowCropManagementSheet(false)}
+        onNavigateToInputManagement={onNavigateToInputManagement}
+        onNavigateToSoilManagement={onNavigateToSoilManagement}
+        onNavigateToPestManagement={onNavigateToPestManagement}
+      />
     </SafeAreaView>
   );
 }

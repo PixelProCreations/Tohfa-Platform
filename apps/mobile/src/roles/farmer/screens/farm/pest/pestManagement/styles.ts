@@ -1,5 +1,16 @@
 import { StyleSheet } from 'react-native';
-import { authPalette as P, colors, typography } from '../../../../theme';
+import { authPalette as P, colors, spacing, typography } from '../../../../theme';
+import {
+  FIELD_FONT_SIZE,
+  FIELD_GROUP_GAP,
+  FIELD_LABEL_GAP,
+  FIELD_MIN_HEIGHT,
+  FIELD_PADDING_H,
+  FIELD_PADDING_V,
+  FIELD_RADIUS,
+  fieldBoxSize,
+  notesBoxSize,
+} from '../../formFieldSizes';
 
 export const styles = StyleSheet.create({
   screen: {
@@ -17,7 +28,8 @@ export const styles = StyleSheet.create({
   hubScrollContent: {
     paddingHorizontal: 16,
     paddingTop: 8,
-    paddingBottom: 90,
+    // Must clear the floating Report Detection CTA (bottom 16 + height 46 = 62) with a gap.
+    paddingBottom: spacing.pageMargin,
   },
   hubHeaderRow: {
     marginBottom: 6,
@@ -201,7 +213,8 @@ export const styles = StyleSheet.create({
   logScrollContent: {
     paddingHorizontal: 16,
     paddingTop: 10,
-    paddingBottom: 90,
+    // Same floating CTA as the hub.
+    paddingBottom: spacing.pageMargin,
   },
   logHeaderRow: {
     flexDirection: 'row',
@@ -548,7 +561,7 @@ export const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingTop: 16,
     paddingBottom: 40,
-    gap: 16,
+    gap: FIELD_GROUP_GAP,
   },
   photoUploadBox: {
     height: 100,
@@ -590,7 +603,7 @@ export const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   fieldGroup: {
-    gap: 6,
+    gap: FIELD_LABEL_GAP,
   },
   fieldLabel: {
     fontSize: typography.body,
@@ -601,35 +614,36 @@ export const styles = StyleSheet.create({
     color: P.red600,
   },
   dropdownInput: {
-    height: 48,
+    ...fieldBoxSize,
     backgroundColor: P.white,
     borderWidth: 1,
     borderColor: P.twGray200,
-    borderRadius: 12,
-    paddingHorizontal: 14,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
   dropdownValueText: {
-    fontSize: typography.body,
+    flexShrink: 1,
+    fontSize: FIELD_FONT_SIZE,
     fontWeight: '500',
     color: P.nearBlack,
   },
   searchInputBox: {
-    height: 46,
+    // The TextInput inside carries the vertical padding, so the whole box stays tappable.
+    minHeight: FIELD_MIN_HEIGHT,
     backgroundColor: P.white,
     borderWidth: 1,
     borderColor: P.twGray200,
-    borderRadius: 12,
-    paddingHorizontal: 12,
+    borderRadius: FIELD_RADIUS,
+    paddingHorizontal: FIELD_PADDING_H,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
   },
   searchTextInput: {
     flex: 1,
-    fontSize: typography.body,
+    paddingVertical: FIELD_PADDING_V,
+    fontSize: FIELD_FONT_SIZE,
     color: P.nearBlack,
   },
   pestSuggestionsBox: {
@@ -705,16 +719,11 @@ export const styles = StyleSheet.create({
     fontWeight: '700',
   },
   notesInput: {
-    minHeight: 70,
+    ...notesBoxSize,
     backgroundColor: P.white,
     borderWidth: 1,
     borderColor: P.twGray200,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 10,
-    fontSize: typography.body,
     color: P.nearBlack,
-    textAlignVertical: 'top',
   },
   modalBottomBar: {
     flexDirection: 'row',
@@ -800,6 +809,13 @@ export const styles = StyleSheet.create({
     fontSize: typography.bodyLarge,
     fontWeight: '700',
     color: P.nearBlack,
+  },
+  // The Report Detection crop picker lists the farmer's real crops, which can be many.
+  cropPickerCard: {
+    maxHeight: '80%',
+  },
+  cropPickerList: {
+    flexGrow: 0,
   },
   modalCardOption: {
     flexDirection: 'row',
@@ -1017,10 +1033,10 @@ export const styles = StyleSheet.create({
   },
 
   // ── Styles extracted from former inline style objects ──
-  featureIconBoxForest: { backgroundColor: P.forestGreen },
-  featureIconBoxBrand: { backgroundColor: colors.brandGreen },
-  featureIconBoxOrange: { backgroundColor: P.orange800 },
-  featureIconBoxBlue: { backgroundColor: P.googleBlue },
+  featureIconBoxForest: { backgroundColor: P.paleMintBg },
+  featureIconBoxBrand: { backgroundColor: P.mintTintBg },
+  featureIconBoxOrange: { backgroundColor: P.twOrange100 },
+  featureIconBoxBlue: { backgroundColor: P.blue50 },
   reportCtaButtonDisabled: { opacity: 0.6 },
   detectionsSkeletonList: { gap: 12 },
   detailBottomSpacer: { height: 90 },
