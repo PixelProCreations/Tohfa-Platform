@@ -52,8 +52,12 @@ export interface FarmerRowView {
   landLocationCount: number;
   isMarketBlocked: boolean;
   registeredAt: string;
-  /** Not in the list API. */
+  /** BR-313: `farmers.farming_type` as registered (free text); null when not recorded or the API omits it. */
   farmingType: string | null;
+  /** BR-313: `farmers.village`; null when not recorded or the API omits it. Optional so older fixtures still type. */
+  village?: string | null;
+  /** BR-313: the farmer's live farm area as a 2-decimal STRING ("3.75"), never a float; null when none is recorded. */
+  areaAcres?: string | null;
   farmName: null;
   subscriptionLabel: null;
   hasExpiredCertification: null;

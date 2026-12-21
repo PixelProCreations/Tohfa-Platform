@@ -283,16 +283,20 @@ export const RECENTLY_ADDED_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
- * Crops created within the last `days` days of `nowMs` (the device clock), the
- * boundary included. A crop with no createdAt, or one that does not parse, is
- * not counted: the server has not said when it was added.
+ * Crops created within the last `days` days of `reference` (either an explicit
+ * epoch ms for unit tests or an India YYYY-MM-DD date from `todayInIndia()`,
+ * inclusive of the start of the `days`-day India window), boundary included. A
+ * crop with no createdAt, or one that does not parse, is not counted.
  */
 export function recentlyAddedCount(
   items: readonly { createdAt?: string | null | undefined }[],
-  nowMs: number,
+  reference: number | string,
   days: number = RECENTLY_ADDED_DAYS,
 ): number {
-  const since = nowMs - days * DAY_MS;
+  const since =
+    typeof reference === 'string'
+      ? Date.parse(`${reference}T00:00:00.000+05:30`) - (days - 1) * DAY_MS
+      : reference - days * DAY_MS;
   return items.filter((c) => {
     if (typeof c.createdAt !== 'string') return false;
     const at = Date.parse(c.createdAt);

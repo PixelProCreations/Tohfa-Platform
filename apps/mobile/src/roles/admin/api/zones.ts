@@ -1,17 +1,22 @@
 /**
- * The admin agricultural zones (docs/openapi.yaml tag Platform, BR-161):
+ * The admin agricultural zones (docs/openapi.yaml tag Platform, BR-161, BR-240, BR-313):
  *
  *   GET /admin/zones        zone.view
  *   GET /admin/zones/{id}   zone.view
  *
- * Read-only: the spec has NO create, edit, deactivate or archive route for a
- * zone, no location (town / village) resource, no zone polygon and no way to
- * move a farmer between zones (PATCH /admin/farmers/{id} does not take a
- * `zoneId`). The Zone Management screen's write controls therefore stay drawn
- * but report "not available" (see screens/zones/zonesLogic.ts).
+ * This file is the two READS. The write side of the spec has create, edit,
+ * deactivate and transfer endpoints, and they live in ./zoneWrites.ts: of
+ * those the app wires ONLY Edit Zone (name and description, PATCH
+ * /admin/zones/{id}) and the single-farmer transfer. Add Zone, deactivate /
+ * reactivate / archive, bulk assignment, export, locations (no location
+ * resource) and the zone polygon (no boundary route for this screen) are not
+ * wired: the screen's controls for them stay drawn and report "not available"
+ * (see screens/zones/zonesLogic.ts).
  *
  * Per-zone farmer counts are NOT here: they come from GET /admin/farmers/summary
- * (api/farmers.ts getFarmerSummary), which lists ACTIVE zones only.
+ * (api/farmers.ts getFarmerSummary). Since BR-313 that list holds EVERY
+ * in-scope zone, active or not, with its verified / pending counts and farming
+ * types, plus `unassignedFarmers`.
  *
  * `GET /zones` (public, minimal) is deliberately not used: admin screens use
  * the admin endpoints.
@@ -40,6 +45,17 @@ export interface AdminZoneListItemDto {
   taluks: string[];
   isActive: boolean;
   createdAt: string;
+  /**
+   * BR-313: the three fields below are additive. They are optional here so an API without BR-313 still maps, and
+   * a missing one is the dash on screen, never a guess.
+   *
+   * `zone_taluks.district` of the zone's taluks; null when the zone has no taluk.
+   */
+  district?: string | null;
+  /** `zones.updated_at`, or `createdAt` when the zone was never edited (ISO). */
+  updatedAt?: string;
+  /** SUM of the live farms' `area_acres` of the zone's live farmers: a 2-decimal STRING ("3.75"), null when none records an area. */
+  farmAreaAcres?: string | null;
 }
 
 /** docs/openapi.yaml `ZoneManager`. `mobile` is masked (BR-92). */

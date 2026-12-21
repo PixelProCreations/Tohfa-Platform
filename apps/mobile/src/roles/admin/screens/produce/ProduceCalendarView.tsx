@@ -296,96 +296,98 @@ export function ProduceCalendarView({
           </View>
         </View>
 
-        <View style={styles.monthNavRow}>
-          <TouchableOpacity
-            style={styles.monthNavBtn}
-            activeOpacity={0.7}
-            onPress={() => goMonth(-1)}
-            accessibilityLabel={t('produce.calendar.previousMonth')}
-          >
-            <Text style={styles.monthNavArrow}>{'‹'}</Text>
-          </TouchableOpacity>
-          <Text style={styles.monthNavTitle}>{monthTitle}</Text>
-          <TouchableOpacity
-            style={styles.monthNavBtn}
-            activeOpacity={0.7}
-            onPress={() => goMonth(1)}
-            accessibilityLabel={t('produce.calendar.nextMonth')}
-          >
-            <Text style={styles.monthNavArrow}>{'›'}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.calendarContainer}>
-          <View style={styles.weekHeadersRow}>
-            {WEEKDAY_KEYS.map((key) => (
-              <Text key={key} style={styles.weekHeaderCell}>
-                {t(key)}
-              </Text>
-            ))}
+        <View style={styles.calendarOuterCard} testID="produceCalendar.outerCard">
+          <View style={styles.monthNavRow}>
+            <TouchableOpacity
+              style={styles.monthNavBtn}
+              activeOpacity={0.7}
+              onPress={() => goMonth(-1)}
+              accessibilityLabel={t('produce.calendar.previousMonth')}
+            >
+              <Text style={styles.monthNavArrow}>{'‹'}</Text>
+            </TouchableOpacity>
+            <Text style={styles.monthNavTitle}>{monthTitle}</Text>
+            <TouchableOpacity
+              style={styles.monthNavBtn}
+              activeOpacity={0.7}
+              onPress={() => goMonth(1)}
+              accessibilityLabel={t('produce.calendar.nextMonth')}
+            >
+              <Text style={styles.monthNavArrow}>{'›'}</Text>
+            </TouchableOpacity>
           </View>
 
-          <View style={styles.calendarGrid}>
-            {cells.map((day, cIdx) => {
-              if (day === null) {
+          <View style={styles.calendarContainer}>
+            <View style={styles.weekHeadersRow}>
+              {WEEKDAY_KEYS.map((key) => (
+                <Text key={key} style={styles.weekHeaderCell}>
+                  {t(key)}
+                </Text>
+              ))}
+            </View>
+
+            <View style={styles.calendarGrid}>
+              {cells.map((day, cIdx) => {
+                if (day === null) {
+                  return (
+                    <View key={`empty-${cIdx}`} style={styles.calendarCellSlot}>
+                      <View style={styles.calendarEmptyCell} />
+                    </View>
+                  );
+                }
+                const iso = dayParam(ym, day);
+                const marks = dayMarks(calendar.data, iso);
+                const isSelected = selectedDay === day;
+                const isToday = iso === today;
                 return (
-                  <View key={`empty-${cIdx}`} style={styles.calendarCellSlot}>
-                    <View style={styles.calendarEmptyCell} />
+                  <View key={`day-${day}`} style={styles.calendarCellSlot}>
+                    <TouchableOpacity
+                      style={[
+                        styles.calendarDayCell,
+                        isSelected && styles.calendarDayCellSelected,
+                        isToday && styles.calendarDayCellToday,
+                      ]}
+                      onPress={() => {
+                        setSelectedDay(day);
+                        setShowDayModal(true);
+                      }}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={[styles.calendarDayNumber, isSelected && styles.calendarDayNumberSelected]}>{day}</Text>
+                      <View style={styles.dayDotsRow}>
+                        {marks.planting && <View style={[styles.calendarDot, { backgroundColor: PLANTING_DOT_COLOR }]} />}
+                        {marks.growthStage && <View style={[styles.calendarDot, { backgroundColor: GROWTH_STAGE_DOT_COLOR }]} />}
+                        {marks.harvest && <View style={[styles.calendarDot, { backgroundColor: HARVEST_DOT_COLOR }]} />}
+                        {marks.activity && <View style={[styles.calendarDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />}
+                      </View>
+                    </TouchableOpacity>
                   </View>
                 );
-              }
-              const iso = dayParam(ym, day);
-              const marks = dayMarks(calendar.data, iso);
-              const isSelected = selectedDay === day;
-              const isToday = iso === today;
-              return (
-                <View key={`day-${day}`} style={styles.calendarCellSlot}>
-                  <TouchableOpacity
-                    style={[
-                      styles.calendarDayCell,
-                      isSelected && styles.calendarDayCellSelected,
-                      isToday && styles.calendarDayCellToday,
-                    ]}
-                    onPress={() => {
-                      setSelectedDay(day);
-                      setShowDayModal(true);
-                    }}
-                    activeOpacity={0.7}
-                  >
-                    <Text style={[styles.calendarDayNumber, isSelected && styles.calendarDayNumberSelected]}>{day}</Text>
-                    <View style={styles.dayDotsRow}>
-                      {marks.planting && <View style={[styles.calendarDot, { backgroundColor: PLANTING_DOT_COLOR }]} />}
-                      {marks.growthStage && <View style={[styles.calendarDot, { backgroundColor: GROWTH_STAGE_DOT_COLOR }]} />}
-                      {marks.harvest && <View style={[styles.calendarDot, { backgroundColor: HARVEST_DOT_COLOR }]} />}
-                      {marks.activity && <View style={[styles.calendarDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />}
-                    </View>
-                  </TouchableOpacity>
-                </View>
-              );
-            })}
+              })}
+            </View>
           </View>
-        </View>
 
-        <View style={styles.legendRow}>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: PLANTING_DOT_COLOR }]} />
-            <Text style={styles.legendText}>{t('produce.legend.planting')}</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: GROWTH_STAGE_DOT_COLOR }]} />
-            <Text style={styles.legendText}>{t('produce.legend.growthStage')}</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={styles.legendRing} />
-            <Text style={styles.legendText}>{t('produce.legend.expectedHarvest')}</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: HARVEST_DOT_COLOR }]} />
-            <Text style={styles.legendText}>{t('produce.legend.pastHarvest')}</Text>
-          </View>
-          <View style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />
-            <Text style={styles.legendText}>{t('produce.legend.activity')}</Text>
+          <View style={styles.legendRow}>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: PLANTING_DOT_COLOR }]} />
+              <Text style={styles.legendText}>{t('produce.legend.planting')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: GROWTH_STAGE_DOT_COLOR }]} />
+              <Text style={styles.legendText}>{t('produce.legend.growthStage')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={styles.legendRing} />
+              <Text style={styles.legendText}>{t('produce.legend.expectedHarvest')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: HARVEST_DOT_COLOR }]} />
+              <Text style={styles.legendText}>{t('produce.legend.pastHarvest')}</Text>
+            </View>
+            <View style={styles.legendItem}>
+              <View style={[styles.legendDot, { backgroundColor: ACTIVITY_DOT_COLOR }]} />
+              <Text style={styles.legendText}>{t('produce.legend.activity')}</Text>
+            </View>
           </View>
         </View>
 
@@ -860,7 +862,7 @@ const styles = StyleSheet.create({
     padding: adminSpacing.lg,
     borderWidth: 1,
     borderColor: adminColors.border,
-    marginBottom: adminSpacing.xl,
+    marginBottom: adminSpacing.md,
     ...adminShadow.sm,
   },
   overviewTitle: {
@@ -895,19 +897,26 @@ const styles = StyleSheet.create({
     borderStyle: 'dashed',
     marginVertical: 8,
   },
+  calendarOuterCard: {
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.xl,
+    padding: adminSpacing.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    marginBottom: adminSpacing.lg,
+    ...adminShadow.sm,
+  },
   monthNavRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginTop: adminSpacing.xs,
     marginBottom: adminSpacing.md,
-    paddingHorizontal: adminSpacing.xs,
   },
   monthNavBtn: {
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: adminColors.card,
+    backgroundColor: adminColors.canvas,
     borderWidth: 1,
     borderColor: adminColors.border,
     alignItems: 'center',
@@ -922,9 +931,9 @@ const styles = StyleSheet.create({
     color: adminColors.brandDeep,
   },
   calendarContainer: {
-    backgroundColor: adminColors.card,
+    backgroundColor: adminColors.canvas,
     borderRadius: adminRadius.lg,
-    padding: adminSpacing.md,
+    padding: adminSpacing.sm,
     borderWidth: 1,
     borderColor: adminColors.border,
     marginBottom: adminSpacing.md,
@@ -972,8 +981,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: adminSpacing.xs,
     columnGap: adminSpacing.md,
     rowGap: adminSpacing.sm,
-    marginTop: adminSpacing.xs,
-    marginBottom: adminSpacing.lg,
   },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   legendDot: { width: 8, height: 8, borderRadius: 4 },

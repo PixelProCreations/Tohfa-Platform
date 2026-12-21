@@ -15,6 +15,7 @@ vi.mock('react-native', async () => {
   const R = await import('react');
   return {
     Alert: { alert: alertMock },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) =>
       visible ? R.createElement('Modal', { visible }, children) : null,
     Pressable: 'Pressable',

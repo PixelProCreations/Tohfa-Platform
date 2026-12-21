@@ -41,7 +41,7 @@ import { useAdminZone, useAdminZones, useFarmersAllPages, useZoneWarehouses } fr
 import { useTransferZoneFarmers, useUpdateZone } from '../../api/zoneWritesHooks';
 import { adminErrorKey } from '../../api/errors';
 import { ApiError } from '../../../../shell/api/client';
-import { t } from '../../i18n';
+import { t, type TranslationKey } from '../../i18n';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
 import { queryViewState } from '../warehouse/shared/queryViewState';
@@ -51,6 +51,7 @@ import {
   bulkExistingFarmers as toBulkExistingFarmers,
   countText,
   farmerDistribution,
+  farmingTypeLabel,
   findZone,
   findZoneByLabel,
   mapSlotLabels,
@@ -58,6 +59,7 @@ import {
   recentZones,
   reportMetrics,
   shareOfMax,
+  summaryZonesById,
   toZoneFarmerView,
   toZoneView,
   toZoneViews,
@@ -119,6 +121,43 @@ export type {
   ZoneFarmerData,
   ZoneWarehouseMappingData,
 } from './zonesLogic';
+
+/**
+ * The English enum values this screen keeps in state and compares in logic ('Active', 'Verified', a tab
+ * name ...) mapped to the catalogue key they are SHOWN as. State and comparisons stay on the value;
+ * only what is drawn goes through t().
+ */
+const VALUE_LABEL_KEYS: Record<string, TranslationKey> = {
+  All: 'zones.value.all',
+  Active: 'zones.value.active',
+  Inactive: 'zones.value.inactive',
+  Verified: 'zones.value.verified',
+  Pending: 'zones.value.pending',
+  Rejected: 'zones.value.rejected',
+  Overview: 'zones.value.overview',
+  Locations: 'zones.value.locations',
+  Farmers: 'zones.value.farmers',
+  Warehouses: 'zones.value.warehouses',
+  Town: 'zones.value.town',
+  Village: 'zones.value.village',
+  Locality: 'zones.value.locality',
+  View: 'zones.value.view',
+  'Add pin': 'zones.value.addPin',
+  Select: 'zones.value.select',
+  'Draw boundary': 'zones.value.drawBoundary',
+  'Edit boundary': 'zones.value.editBoundary',
+  Organic: 'zones.value.organic',
+  Natural: 'zones.value.natural',
+  Biodynamic: 'zones.value.biodynamic',
+  Nilgiris: 'zones.value.nilgiris',
+  'Assign Farmers': 'zones.value.assignFarmers',
+  'Bulk Farmer Assignment': 'zones.value.bulkFarmerAssignment',
+};
+/** An enum value as the admin reads it; a value with no catalogue entry (free text) is shown as it is. */
+const valueLabel = (value: string): string => {
+  const key = VALUE_LABEL_KEYS[value];
+  return key === undefined ? value : t(key);
+};
 
 // ─── SVG Icons ────────────────────────────────────────────────────────────────
 
@@ -277,7 +316,7 @@ export function AdminZoneManagementScreen({
   const [formStatus, setFormStatus] = useState<'Active' | 'Inactive'>('Active');
 
   // ─── Live data ──────────────────────────────────────────────────────────────
-  // Zones: GET /admin/zones?status=ALL. Farmer counts: GET /admin/farmers/summary (zones[]; ACTIVE zones only).
+  // Zones: GET /admin/zones?status=ALL. Farmer counts: GET /admin/farmers/summary (BR-313: zones[] lists EVERY zone, active or not).
   const liveZones = useAdminZones();
   const liveSummary = useFarmerSummary(undefined);
   const summary = liveSummary.summary;
@@ -308,11 +347,12 @@ export function AdminZoneManagementScreen({
     const counts = zoneFarmerCounts(selectedFarmers.items, selectedFarmers.allPagesLoaded);
     return toZoneView(dto, {
       farmersCount: findZone(zones, dto.id)?.farmersCount ?? null,
+      summaryZone: summaryZonesById(summary).get(dto.id),
       detail: selectedDetail.zone?.id === dto.id ? selectedDetail.zone : undefined,
       verifiedFarmers: counts.verified,
       activeFarmers: counts.active,
     });
-  }, [liveZones.zones, selectedZoneId, zones, selectedDetail.zone, selectedFarmers.items, selectedFarmers.allPagesLoaded]);
+  }, [liveZones.zones, selectedZoneId, zones, summary, selectedDetail.zone, selectedFarmers.items, selectedFarmers.allPagesLoaded]);
 
   const deactivationDetail = useAdminZone(deactivationZoneId ?? undefined);
   const deactivationZone: ZoneData = useMemo(() => {
@@ -350,6 +390,13 @@ export function AdminZoneManagementScreen({
     reportZone,
   ]);
   const reportMax = Math.max(0, ...report.farmersByZone.map((row) => row.count ?? 0));
+  const farmingTypeMax = Math.max(0, ...report.farmingTypes.map((row) => row.count ?? 0));
+  /** A farming type as the report shows it: the design's three by their catalogue label, other free text cased, none as "not set". */
+  const farmingTypeText = (type: string | null): string => {
+    const { known, label } = farmingTypeLabel(type);
+    if (known !== null) return t(`zones.report.type.${known}`);
+    return label ?? t('zones.report.type.notSet');
+  };
 
   const mapLabels = useMemo(() => mapSlotLabels(zones, 5), [zones]);
 
@@ -363,8 +410,8 @@ export function AdminZoneManagementScreen({
   const newestZones = useMemo(() => recentZones(zones, 3), [zones]);
   const attention = useMemo(() => attentionItems(zones), [zones]);
 
-  /** A figure the API may not have: the number, or the dash. */
-  const figure = (value: number | null): string => countText(value, ADMIN_NO_VALUE);
+  /** A figure the API may not have: the number (or the API's own acres string), or the dash. */
+  const figure = (value: number | string | null): string => countText(value, ADMIN_NO_VALUE);
 
   /** Zone changes have no server endpoint yet: say so, change nothing. */
   const notifyUnavailable = () => {
@@ -556,7 +603,7 @@ export function AdminZoneManagementScreen({
       <>
         {/* Zone Selector Card */}
         <View style={styles.cardContainer}>
-          <Text style={styles.inputLabelRequired}>Zone</Text>
+          <Text style={styles.inputLabelRequired}>{t('zones.ui.zone')}</Text>
           <TouchableOpacity
             style={styles.dropdownBox}
             onPress={() => {
@@ -575,7 +622,7 @@ export function AdminZoneManagementScreen({
 
         {/* Search & Filters Card */}
         <View style={styles.cardContainer}>
-          <Text style={styles.inputLabel}>Search locations</Text>
+          <Text style={styles.inputLabel}>{t('zones.ui.searchLocations')}</Text>
           <TextInput
             style={styles.formInput}
             placeholder=""
@@ -586,7 +633,7 @@ export function AdminZoneManagementScreen({
 
           <View style={styles.filterDropdownRow}>
             <View style={styles.filterDropdownCol}>
-              <Text style={styles.filterFieldLabel}>Type</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.type')}</Text>
               <TouchableOpacity
                 style={styles.dropdownBox}
                 onPress={() => {
@@ -595,12 +642,12 @@ export function AdminZoneManagementScreen({
                   setLocationFilterType(types[(idx + 1) % types.length] ?? 'All');
                 }}
               >
-                <Text style={styles.dropdownVal}>{locationFilterType}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(locationFilterType)}</Text>
                 <ChevronDownIcon />
               </TouchableOpacity>
             </View>
             <View style={styles.filterDropdownCol}>
-              <Text style={styles.filterFieldLabel}>Status</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.status')}</Text>
               <TouchableOpacity
                 style={styles.dropdownBox}
                 onPress={() => {
@@ -609,7 +656,7 @@ export function AdminZoneManagementScreen({
                   setLocationFilterStatus(statuses[(idx + 1) % statuses.length] ?? 'All');
                 }}
               >
-                <Text style={styles.dropdownVal}>{locationFilterStatus}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(locationFilterStatus)}</Text>
                 <ChevronDownIcon />
               </TouchableOpacity>
             </View>
@@ -621,7 +668,7 @@ export function AdminZoneManagementScreen({
             activeOpacity={0.8}
             onPress={() => handleNavigateToAddLocation(selectedLocationZone, 'location_management')}
           >
-            <Text style={styles.primaryActionText}>Add Location</Text>
+            <Text style={styles.primaryActionText}>{t('zones.ui.title.addLocation')}</Text>
           </TouchableOpacity>
         </View>
 
@@ -650,7 +697,7 @@ export function AdminZoneManagementScreen({
                     <Text style={styles.zoneListItemName}>{loc.name}</Text>
                     <View style={isActive ? styles.activeBadge : styles.inactiveBadge}>
                       <Text style={isActive ? styles.activeBadgeText : styles.inactiveBadgeText}>
-                        {loc.status}
+                        {valueLabel(loc.status)}
                       </Text>
                     </View>
                   </View>
@@ -660,7 +707,7 @@ export function AdminZoneManagementScreen({
                   {loc.type} · {loc.district}
                 </Text>
                 <Text style={[styles.zoneListItemStatsLine, { marginBottom: 12 }]}>
-                  PIN {loc.pinCode} · {loc.farmersCount} assigned farmers
+                  {t('zones.ui.locationPinLine', { pin: loc.pinCode, count: loc.farmersCount })}
                 </Text>
 
                 {/* Action buttons row: Edit & Deactivate */}
@@ -680,7 +727,7 @@ export function AdminZoneManagementScreen({
                       setCurrentView('add_location');
                     }}
                   >
-                    <Text style={styles.locationOutlineBtnText}>Edit</Text>
+                    <Text style={styles.locationOutlineBtnText}>{t('zones.ui.edit')}</Text>
                   </TouchableOpacity>
 
                   <TouchableOpacity
@@ -689,7 +736,7 @@ export function AdminZoneManagementScreen({
                     onPress={() => handleToggleLocationStatus(loc.id)}
                   >
                     <Text style={styles.locationOutlineBtnText}>
-                      {isActive ? 'Deactivate' : 'Activate'}
+                      {isActive ? t('zones.ui.deactivate') : t('zones.ui.activate')}
                     </Text>
                   </TouchableOpacity>
                 </View>
@@ -724,7 +771,7 @@ export function AdminZoneManagementScreen({
       <>
         {/* Zone Selector Card */}
         <View style={styles.cardContainer}>
-          <Text style={styles.filterFieldLabel}>Zone</Text>
+          <Text style={styles.filterFieldLabel}>{t('zones.ui.zone')}</Text>
           <TouchableOpacity
             style={styles.dropdownBox}
             onPress={() => {
@@ -743,7 +790,7 @@ export function AdminZoneManagementScreen({
 
         {/* Search & Filters Card */}
         <View style={styles.cardContainer}>
-          <Text style={styles.filterFieldLabel}>Search farmers</Text>
+          <Text style={styles.filterFieldLabel}>{t('zones.ui.searchFarmers')}</Text>
           <TextInput
             style={styles.formInput}
             placeholder=""
@@ -754,16 +801,16 @@ export function AdminZoneManagementScreen({
 
           <View style={styles.filterDropdownRow}>
             <View style={styles.filterDropdownCol}>
-              <Text style={styles.filterFieldLabel}>Location</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.location')}</Text>
               <View style={styles.dropdownBox}>
-                <Text style={styles.dropdownVal}>{farmerFilterLocation}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(farmerFilterLocation)}</Text>
                 <ChevronDownIcon />
               </View>
             </View>
             <View style={styles.filterDropdownCol}>
-              <Text style={styles.filterFieldLabel}>Farmer status</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.farmerStatus')}</Text>
               <View style={styles.dropdownBox}>
-                <Text style={styles.dropdownVal}>{farmerFilterStatus}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(farmerFilterStatus)}</Text>
                 <ChevronDownIcon />
               </View>
             </View>
@@ -771,16 +818,16 @@ export function AdminZoneManagementScreen({
 
           <View style={styles.filterDropdownRow}>
             <View style={styles.filterDropdownCol}>
-              <Text style={styles.filterFieldLabel}>Farming type</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.farmingType')}</Text>
               <View style={styles.dropdownBox}>
-                <Text style={styles.dropdownVal}>{farmerFilterType}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(farmerFilterType)}</Text>
                 <ChevronDownIcon />
               </View>
             </View>
             <View style={styles.filterDropdownCol}>
-              <Text style={styles.filterFieldLabel}>Verification</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.verification')}</Text>
               <View style={styles.dropdownBox}>
-                <Text style={styles.dropdownVal}>{farmerFilterVerification}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(farmerFilterVerification)}</Text>
                 <ChevronDownIcon />
               </View>
             </View>
@@ -792,14 +839,14 @@ export function AdminZoneManagementScreen({
               activeOpacity={0.8}
               onPress={notifyUnavailable}
             >
-              <Text style={styles.secondaryActionText}>Export List</Text>
+              <Text style={styles.secondaryActionText}>{t('zones.ui.exportList')}</Text>
             </TouchableOpacity>
             <TouchableOpacity
               style={styles.primaryActionButton}
               activeOpacity={0.8}
               onPress={() => handleNavigateToAssignFarmers('farmer_list')}
             >
-              <Text style={styles.primaryActionText}>Assign Farmers</Text>
+              <Text style={styles.primaryActionText}>{t('zones.ui.title.assignFarmers')}</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -823,7 +870,7 @@ export function AdminZoneManagementScreen({
                 <Text style={styles.farmerName}>{farmer.name}</Text>
                 <View style={styles.farmerBadgeRow}>
                   <View style={farmer.status === 'Active' ? styles.activeBadge : styles.inactiveBadge}>
-                    <Text style={farmer.status === 'Active' ? styles.activeBadgeText : styles.inactiveBadgeText}>{farmer.status}</Text>
+                    <Text style={farmer.status === 'Active' ? styles.activeBadgeText : styles.inactiveBadgeText}>{valueLabel(farmer.status)}</Text>
                   </View>
                   <View
                     style={
@@ -839,17 +886,21 @@ export function AdminZoneManagementScreen({
                           : styles.pendingBadgeText
                       }
                     >
-                      {farmer.verification}
+                      {valueLabel(farmer.verification)}
                     </Text>
                   </View>
                 </View>
               </View>
 
               <Text style={styles.farmerCodeLoc}>
-                {t('zones.farmers.codeLoc', { code: farmer.code, location: ADMIN_NO_VALUE })}
+                {t('zones.farmers.codeLoc', { code: farmer.code, location: farmer.location ?? ADMIN_NO_VALUE })}
               </Text>
               <Text style={styles.farmerMetaText}>
-                {t('zones.farmers.metaLine', { phone: farmer.phone, type: ADMIN_NO_VALUE, acres: ADMIN_NO_VALUE })}
+                {t('zones.farmers.metaLine', {
+                  phone: farmer.phone,
+                  type: farmer.farmingType ?? ADMIN_NO_VALUE,
+                  acres: farmer.acres === null ? ADMIN_NO_VALUE : t('zones.farmers.acresValue', { acres: farmer.acres }),
+                })}
               </Text>
 
               <View style={styles.farmerCardBtnRow}>
@@ -857,17 +908,17 @@ export function AdminZoneManagementScreen({
                   style={styles.farmerCardBtn}
                   activeOpacity={0.8}
                   onPress={() =>
-                    Alert.alert(farmer.name, t('zones.farmers.detailsBody', { code: farmer.code, location: ADMIN_NO_VALUE }))
+                    Alert.alert(farmer.name, t('zones.farmers.detailsBody', { code: farmer.code, location: farmer.location ?? ADMIN_NO_VALUE }))
                   }
                 >
-                  <Text style={styles.farmerCardBtnText}>View Farmer</Text>
+                  <Text style={styles.farmerCardBtnText}>{t('zones.ui.viewFarmer')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.farmerCardBtn}
                   activeOpacity={0.8}
                   onPress={() => handleNavigateToFarmerTransfer(farmer)}
                 >
-                  <Text style={styles.farmerCardBtnText}>Transfer Zone</Text>
+                  <Text style={styles.farmerCardBtnText}>{t('zones.ui.transferZone')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -876,7 +927,7 @@ export function AdminZoneManagementScreen({
                 activeOpacity={0.8}
                 onPress={() => Alert.alert(farmer.name, t('zones.farmers.profileUnavailable'))}
               >
-                <Text style={styles.farmerProfileBtnText}>View Farmer Profile</Text>
+                <Text style={styles.farmerProfileBtnText}>{t('zones.ui.viewFarmerProfile')}</Text>
               </TouchableOpacity>
             </View>
           ))
@@ -898,7 +949,7 @@ export function AdminZoneManagementScreen({
     <>
       {/* Zone Selector Card */}
       <View style={styles.cardContainer}>
-        <Text style={styles.filterFieldLabel}>Zone</Text>
+        <Text style={styles.filterFieldLabel}>{t('zones.ui.zone')}</Text>
         <TouchableOpacity
           style={styles.dropdownBox}
           onPress={() => {
@@ -926,7 +977,7 @@ export function AdminZoneManagementScreen({
           <View style={styles.warehouseCardHeader}>
             <Text style={styles.warehouseName}>{wh.name}</Text>
             <View style={wh.status === 'Active' ? styles.activeBadge : styles.inactiveBadge}>
-              <Text style={wh.status === 'Active' ? styles.activeBadgeText : styles.inactiveBadgeText}>{wh.status}</Text>
+              <Text style={wh.status === 'Active' ? styles.activeBadgeText : styles.inactiveBadgeText}>{valueLabel(wh.status)}</Text>
             </View>
           </View>
           <Text style={styles.warehouseSubtitle}>
@@ -941,7 +992,7 @@ export function AdminZoneManagementScreen({
             activeOpacity={0.8}
             onPress={notifyUnavailable}
           >
-            <Text style={styles.turnOffMappingText}>Turn off mapping</Text>
+            <Text style={styles.turnOffMappingText}>{t('zones.ui.turnOffMapping')}</Text>
           </TouchableOpacity>
         </View>
       ))}
@@ -952,7 +1003,7 @@ export function AdminZoneManagementScreen({
         activeOpacity={0.8}
         onPress={notifyUnavailable}
       >
-        <Text style={styles.addMappingBtnText}>Add Mapping</Text>
+        <Text style={styles.addMappingBtnText}>{t('zones.ui.addMapping')}</Text>
       </TouchableOpacity>
     </>
   );
@@ -1029,28 +1080,28 @@ export function AdminZoneManagementScreen({
             onPress={handleHeaderBack}
             activeOpacity={0.7}
             accessibilityRole="button"
-            accessibilityLabel="Back"
+            accessibilityLabel={t('zones.ui.back')}
           >
             <BackArrowWhiteIcon />
           </TouchableOpacity>
           <View style={styles.headerTitleWrap}>
             <Text style={styles.headerTitle}>
-              {currentView === 'dashboard' && 'Zone Management'}
-              {currentView === 'list' && 'Zone List'}
-              {currentView === 'details' && 'Zone Details'}
-              {currentView === 'add_zone' && 'Add New Zone'}
-              {currentView === 'edit_zone' && 'Edit Zone'}
-              {currentView === 'location_management' && 'Location Management'}
-              {currentView === 'add_location' && 'Add Location'}
-              {currentView === 'zone_map' && 'Zone Map & Boundary'}
-              {currentView === 'farmer_list' && 'Zone Farmer List'}
-              {currentView === 'assign_farmers' && 'Assign Farmers'}
-              {currentView === 'bulk_assign' && 'Bulk Farmer Assignment'}
-              {currentView === 'assigned_farmers' && 'Assigned Farmers'}
-              {currentView === 'farmer_transfer' && 'Farmer Zone Transfer'}
-              {currentView === 'warehouse_mapping' && 'Zone Warehouse Mapping'}
-              {currentView === 'zone_reports' && 'Zone-wise Reports'}
-              {currentView === 'zone_status_deactivation' && 'Zone Status & Deactivation'}
+              {currentView === 'dashboard' && t('zones.ui.title.dashboard')}
+              {currentView === 'list' && t('zones.ui.title.list')}
+              {currentView === 'details' && t('zones.ui.title.details')}
+              {currentView === 'add_zone' && t('zones.ui.title.addZone')}
+              {currentView === 'edit_zone' && t('zones.ui.title.editZone')}
+              {currentView === 'location_management' && t('zones.ui.title.locationManagement')}
+              {currentView === 'add_location' && t('zones.ui.title.addLocation')}
+              {currentView === 'zone_map' && t('zones.ui.title.zoneMap')}
+              {currentView === 'farmer_list' && t('zones.ui.title.farmerList')}
+              {currentView === 'assign_farmers' && t('zones.ui.title.assignFarmers')}
+              {currentView === 'bulk_assign' && t('zones.ui.title.bulkAssign')}
+              {currentView === 'assigned_farmers' && t('zones.ui.title.assignedFarmers')}
+              {currentView === 'farmer_transfer' && t('zones.ui.title.farmerTransfer')}
+              {currentView === 'warehouse_mapping' && t('zones.ui.title.warehouseMapping')}
+              {currentView === 'zone_reports' && t('zones.ui.title.zoneReports')}
+              {currentView === 'zone_status_deactivation' && t('zones.ui.title.zoneStatus')}
             </Text>
           </View>
         </View>
@@ -1082,7 +1133,7 @@ export function AdminZoneManagementScreen({
             {/* 8 KPI Cards using OverviewDashboardCard */}
             <OverviewCardsGrid style={{ marginBottom: adminSpacing.md }}>
               <OverviewDashboardCard
-                title="Total Zones"
+                title={t('zones.ui.totalZones')}
                 value={figure(kpis.totalZones)}
                 icon="categories"
                 tone="default"
@@ -1091,7 +1142,7 @@ export function AdminZoneManagementScreen({
                 onPress={() => setCurrentView('list')}
               />
               <OverviewDashboardCard
-                title="Active Zones"
+                title={t('zones.ui.activeZones')}
                 value={figure(kpis.activeZones)}
                 icon="clipboard"
                 tone="success"
@@ -1099,7 +1150,7 @@ export function AdminZoneManagementScreen({
                 preserveCase
               />
               <OverviewDashboardCard
-                title="Inactive Zones"
+                title={t('zones.ui.inactiveZones')}
                 value={figure(kpis.inactiveZones)}
                 icon="alert"
                 tone="warning"
@@ -1107,7 +1158,7 @@ export function AdminZoneManagementScreen({
                 preserveCase
               />
               <OverviewDashboardCard
-                title="Total Locations"
+                title={t('zones.ui.totalLocations')}
                 value={figure(kpis.totalLocations)}
                 icon="market"
                 tone="default"
@@ -1115,7 +1166,7 @@ export function AdminZoneManagementScreen({
                 preserveCase
               />
               <OverviewDashboardCard
-                title="Assigned Farmers"
+                title={t('zones.ui.title.assignedFarmers')}
                 value={figure(kpis.assignedFarmers)}
                 subtitle={kpis.registeredFarmers === null ? undefined : t('zones.kpi.ofRegistered', { count: kpis.registeredFarmers })}
                 icon="users"
@@ -1124,7 +1175,7 @@ export function AdminZoneManagementScreen({
                 preserveCase
               />
               <OverviewDashboardCard
-                title="Unassigned Farmers"
+                title={t('zones.ui.unassignedFarmers')}
                 value={figure(kpis.unassignedFarmers)}
                 subtitle={t('zones.kpi.needZone')}
                 icon="alert"
@@ -1133,7 +1184,7 @@ export function AdminZoneManagementScreen({
                 preserveCase
               />
               <OverviewDashboardCard
-                title="Main Warehouses"
+                title={t('zones.ui.mainWarehouses')}
                 value={figure(kpis.mainWarehouses)}
                 icon="building"
                 tone="default"
@@ -1141,7 +1192,7 @@ export function AdminZoneManagementScreen({
                 preserveCase
               />
               <OverviewDashboardCard
-                title="Sub-Warehouses"
+                title={t('zones.ui.subWarehouses')}
                 value={figure(kpis.subWarehouses)}
                 icon="store"
                 tone="default"
@@ -1158,14 +1209,14 @@ export function AdminZoneManagementScreen({
                   activeOpacity={0.8}
                   onPress={handleNavigateToAddZone}
                 >
-                  <Text style={styles.primaryActionText}>Create New Zone</Text>
+                  <Text style={styles.primaryActionText}>{t('zones.ui.createNewZone')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.secondaryActionButton}
                   activeOpacity={0.8}
                   onPress={() => setCurrentView('list')}
                 >
-                  <Text style={styles.secondaryActionText}>View All Zones</Text>
+                  <Text style={styles.secondaryActionText}>{t('zones.ui.viewAllZones')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -1175,21 +1226,21 @@ export function AdminZoneManagementScreen({
                   activeOpacity={0.8}
                   onPress={() => handleNavigateToAssignFarmers('dashboard')}
                 >
-                  <Text style={styles.secondaryActionText}>Assign Farmers</Text>
+                  <Text style={styles.secondaryActionText}>{t('zones.ui.title.assignFarmers')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.secondaryActionButton}
                   activeOpacity={0.8}
                   onPress={handleNavigateToReports}
                 >
-                  <Text style={styles.secondaryActionText}>View Reports</Text>
+                  <Text style={styles.secondaryActionText}>{t('zones.ui.viewReports')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
 
             {/* Zone-wise farmer distribution */}
             <View style={styles.sectionWrap}>
-              <Text style={styles.sectionHeaderTitle}>Zone-wise farmer distribution</Text>
+              <Text style={styles.sectionHeaderTitle}>{t('zones.ui.zoneWiseFarmerDistribution')}</Text>
               <View style={styles.cardContainer}>
                 {farmerRows.length === 0 ? (
                   <Text style={styles.farmerMetaText}>{t('zones.empty.subtitle')}</Text>
@@ -1210,7 +1261,7 @@ export function AdminZoneManagementScreen({
 
             {/* Zone-wise location distribution */}
             <View style={styles.sectionWrap}>
-              <Text style={styles.sectionHeaderTitle}>Zone-wise location distribution</Text>
+              <Text style={styles.sectionHeaderTitle}>{t('zones.ui.zoneWiseLocationDistribution')}</Text>
               <View style={styles.cardContainer}>
                 {/* No location resource exists: every zone's count is the dash and its bar is empty. */}
                 {zones.map((zone, idx) => (
@@ -1229,7 +1280,7 @@ export function AdminZoneManagementScreen({
 
             {/* Zone-wise warehouse distribution */}
             <View style={styles.sectionWrap}>
-              <Text style={styles.sectionHeaderTitle}>Zone-wise warehouse distribution</Text>
+              <Text style={styles.sectionHeaderTitle}>{t('zones.ui.zoneWiseWarehouseDistribution')}</Text>
               <View style={styles.cardContainer}>
                 {warehouseRows.map((item, idx) => (
                   <React.Fragment key={item.id}>
@@ -1245,7 +1296,7 @@ export function AdminZoneManagementScreen({
 
             {/* Recently created zones */}
             <View style={styles.sectionWrap}>
-              <Text style={styles.sectionHeaderTitle}>Recently created zones</Text>
+              <Text style={styles.sectionHeaderTitle}>{t('zones.ui.recentlyCreatedZones')}</Text>
               <View style={styles.cardContainer}>
                 {newestZones.map((zone, idx) => (
                   <React.Fragment key={zone.id}>
@@ -1270,7 +1321,7 @@ export function AdminZoneManagementScreen({
                               : styles.inactiveBadgeText
                           }
                         >
-                          {zone.status}
+                          {valueLabel(zone.status)}
                         </Text>
                       </View>
                     </TouchableOpacity>
@@ -1311,7 +1362,7 @@ export function AdminZoneManagementScreen({
 
             {/* Unassigned farmers */}
             <View style={styles.sectionWrap}>
-              <Text style={styles.sectionHeaderTitle}>Unassigned farmers</Text>
+              <Text style={styles.sectionHeaderTitle}>{t('zones.ui.unassignedFarmers2')}</Text>
               <View style={styles.cardContainer}>
                 {/* The per-location split has no source (a farmer's registered location is not in any read): one dashed row. */}
                 {[
@@ -1332,7 +1383,7 @@ export function AdminZoneManagementScreen({
                   activeOpacity={0.8}
                   onPress={() => handleNavigateToAssignFarmers('dashboard')}
                 >
-                  <Text style={styles.assignFullButtonText}>Assign Farmers</Text>
+                  <Text style={styles.assignFullButtonText}>{t('zones.ui.title.assignFarmers')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1346,10 +1397,10 @@ export function AdminZoneManagementScreen({
           <>
             {/* Search & Filter Card */}
             <View style={styles.filterCard}>
-              <Text style={styles.filterFieldLabel}>Search zones</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.searchZones')}</Text>
               <TextInput
                 style={styles.filterInput}
-                placeholder="Search zones"
+                placeholder={t('zones.ui.searchZones')}
                 placeholderTextColor={adminColors.muted}
                 value={searchQuery}
                 onChangeText={setSearchQuery}
@@ -1357,17 +1408,17 @@ export function AdminZoneManagementScreen({
 
               <View style={styles.filterDropdownRow}>
                 <View style={styles.filterDropdownCol}>
-                  <Text style={styles.filterFieldLabel}>Status</Text>
+                  <Text style={styles.filterFieldLabel}>{t('zones.ui.status')}</Text>
                   <TouchableOpacity
                     style={styles.dropdownBox}
                     onPress={() => setFilterStatus(filterStatus === 'All' ? 'Active' : filterStatus === 'Active' ? 'Inactive' : 'All')}
                   >
-                    <Text style={styles.dropdownVal}>{filterStatus}</Text>
+                    <Text style={styles.dropdownVal}>{valueLabel(filterStatus)}</Text>
                     <ChevronDownIcon />
                   </TouchableOpacity>
                 </View>
                 <View style={styles.filterDropdownCol}>
-                  <Text style={styles.filterFieldLabel}>District</Text>
+                  <Text style={styles.filterFieldLabel}>{t('zones.ui.district')}</Text>
                   {/* The zone API carries no district: nothing to filter by. */}
                   <View style={styles.dropdownBox}>
                     <Text style={styles.dropdownVal}>{ADMIN_NO_VALUE}</Text>
@@ -1378,16 +1429,16 @@ export function AdminZoneManagementScreen({
 
               <View style={styles.filterDropdownRow}>
                 <View style={styles.filterDropdownCol}>
-                  <Text style={styles.filterFieldLabel}>Farmer count</Text>
+                  <Text style={styles.filterFieldLabel}>{t('zones.ui.farmerCount')}</Text>
                   <View style={styles.dropdownBox}>
-                    <Text style={styles.dropdownVal}>Any</Text>
+                    <Text style={styles.dropdownVal}>{t('zones.ui.any')}</Text>
                     <ChevronDownIcon />
                   </View>
                 </View>
                 <View style={styles.filterDropdownCol}>
-                  <Text style={styles.filterFieldLabel}>Warehouse availability</Text>
+                  <Text style={styles.filterFieldLabel}>{t('zones.ui.warehouseAvailability')}</Text>
                   <View style={styles.dropdownBox}>
-                    <Text style={styles.dropdownVal}>Any</Text>
+                    <Text style={styles.dropdownVal}>{t('zones.ui.any')}</Text>
                     <ChevronDownIcon />
                   </View>
                 </View>
@@ -1401,13 +1452,13 @@ export function AdminZoneManagementScreen({
                     setFilterStatus('All');
                   }}
                 >
-                  <Text style={styles.clearFiltersBtnText}>Clear filters</Text>
+                  <Text style={styles.clearFiltersBtnText}>{t('zones.ui.clearFilters')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.addNewZoneBtn}
                   onPress={handleNavigateToAddZone}
                 >
-                  <Text style={styles.addNewZoneBtnText}>Add New Zone</Text>
+                  <Text style={styles.addNewZoneBtnText}>{t('zones.ui.title.addZone')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1444,7 +1495,7 @@ export function AdminZoneManagementScreen({
                                 : styles.inactiveBadgeText
                             }
                           >
-                            {zone.status}
+                            {valueLabel(zone.status)}
                           </Text>
                         </View>
                       </View>
@@ -1452,14 +1503,14 @@ export function AdminZoneManagementScreen({
                         onPress={() => setActionMenuZone(zone)}
                         hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
                         accessibilityRole="button"
-                        accessibilityLabel={`Actions for ${zone.name}`}
+                        accessibilityLabel={t('zones.ui.actionsFor', { zone: zone.name })}
                       >
                         <ThreeDotsIcon />
                       </TouchableOpacity>
                     </View>
 
                     <Text style={styles.zoneListItemCodeLine}>
-                      {t('zones.fmt.codeLine', { code: zone.code, shortCode: zone.shortCode, district: ADMIN_NO_VALUE })}
+                      {t('zones.fmt.codeLine', { code: zone.code, shortCode: zone.shortCode, district: zone.district ?? ADMIN_NO_VALUE })}
                     </Text>
                     <Text style={styles.zoneListItemStatsLine}>
                       {t('zones.fmt.statsLine', {
@@ -1502,18 +1553,18 @@ export function AdminZoneManagementScreen({
                           : styles.inactiveBadgeText
                       }
                     >
-                      {selectedZone.status}
+                      {valueLabel(selectedZone.status)}
                     </Text>
                   </View>
                 </View>
               </View>
 
               <Text style={[styles.zoneListItemCodeLine, { marginBottom: 12 }]}>
-                {t('zones.fmt.detailCodeLine', { code: selectedZone.code, shortCode: selectedZone.shortCode, district: ADMIN_NO_VALUE })}
+                {t('zones.fmt.detailCodeLine', { code: selectedZone.code, shortCode: selectedZone.shortCode, district: selectedZone.district ?? ADMIN_NO_VALUE })}
               </Text>
 
               <View style={styles.detailsTableRow}>
-                <Text style={styles.detailsTableLabel}>Zone manager</Text>
+                <Text style={styles.detailsTableLabel}>{t('zones.ui.zoneManager')}</Text>
                 <Text style={styles.detailsTableValBold}>
                   {!selectedZone.managerLoaded ? ADMIN_NO_VALUE : (selectedZone.manager ?? t('zones.manager.none'))}
                 </Text>
@@ -1521,7 +1572,7 @@ export function AdminZoneManagementScreen({
               <View style={styles.dashedDivider} />
 
               <View style={styles.detailsTableRow}>
-                <Text style={styles.detailsTableLabel}>Created</Text>
+                <Text style={styles.detailsTableLabel}>{t('zones.ui.created')}</Text>
                 <Text style={styles.detailsTableValBold}>{selectedZone.createdDate ?? ADMIN_NO_VALUE}</Text>
               </View>
 
@@ -1532,14 +1583,14 @@ export function AdminZoneManagementScreen({
                   activeOpacity={0.8}
                   onPress={() => handleNavigateToEditZone(selectedZone)}
                 >
-                  <Text style={styles.detailsEditBtnText}>Edit Zone</Text>
+                  <Text style={styles.detailsEditBtnText}>{t('zones.ui.title.editZone')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.detailsStatusBtn}
                   activeOpacity={0.8}
                   onPress={() => handleNavigateToZoneStatus(selectedZone, 'details')}
                 >
-                  <Text style={styles.detailsStatusBtnText}>Status</Text>
+                  <Text style={styles.detailsStatusBtnText}>{t('zones.ui.status')}</Text>
                 </TouchableOpacity>
               </View>
             </View>
@@ -1572,7 +1623,7 @@ export function AdminZoneManagementScreen({
                         detailsSubTab === tab && styles.detailsTabPillTextActive,
                       ]}
                     >
-                      {tab}
+                      {valueLabel(tab)}
                     </Text>
                   </TouchableOpacity>
                 ))}
@@ -1588,7 +1639,7 @@ export function AdminZoneManagementScreen({
                 {/* 4 KPI Cards using OverviewDashboardCard */}
                 <OverviewCardsGrid style={{ marginBottom: adminSpacing.md }}>
                   <OverviewDashboardCard
-                    title="Locations"
+                    title={t('zones.ui.locations')}
                     value={figure(selectedZone.locationsCount)}
                     icon="market"
                     tone="default"
@@ -1596,7 +1647,7 @@ export function AdminZoneManagementScreen({
                     preserveCase
                   />
                   <OverviewDashboardCard
-                    title="Farmers"
+                    title={t('zones.ui.farmers')}
                     value={figure(selectedZone.farmersCount)}
                     icon="users"
                     tone="default"
@@ -1604,7 +1655,7 @@ export function AdminZoneManagementScreen({
                     preserveCase
                   />
                   <OverviewDashboardCard
-                    title="Warehouses"
+                    title={t('zones.ui.warehouses')}
                     value={figure(selectedZone.warehousesCount)}
                     icon="building"
                     tone="default"
@@ -1612,7 +1663,7 @@ export function AdminZoneManagementScreen({
                     preserveCase
                   />
                   <OverviewDashboardCard
-                    title="Farm area (acres)"
+                    title={t('zones.ui.farmAreaAcres')}
                     value={figure(selectedZone.farmAreaAcres)}
                     icon="categories"
                     tone="success"
@@ -1624,7 +1675,7 @@ export function AdminZoneManagementScreen({
                 {/* Details Specs Card */}
                 <View style={[styles.cardContainer, { marginBottom: adminSpacing.md }]}>
                   <View style={styles.detailsTableRow}>
-                    <Text style={styles.detailsTableLabel}>Verified farmers</Text>
+                    <Text style={styles.detailsTableLabel}>{t('zones.ui.verifiedFarmers')}</Text>
                     <Text style={styles.detailsTableValBold}>
                       {t('zones.fmt.ofTotal', { part: figure(selectedZone.verifiedFarmers), total: figure(selectedZone.farmersCount) })}
                     </Text>
@@ -1632,7 +1683,7 @@ export function AdminZoneManagementScreen({
                   <View style={styles.dashedDivider} />
 
                   <View style={styles.detailsTableRow}>
-                    <Text style={styles.detailsTableLabel}>Active farmers</Text>
+                    <Text style={styles.detailsTableLabel}>{t('zones.ui.activeFarmers')}</Text>
                     <Text style={styles.detailsTableValBold}>
                       {t('zones.fmt.ofTotal', { part: figure(selectedZone.activeFarmers), total: figure(selectedZone.farmersCount) })}
                     </Text>
@@ -1640,7 +1691,7 @@ export function AdminZoneManagementScreen({
                   <View style={styles.dashedDivider} />
 
                   <View style={styles.detailsTableRow}>
-                    <Text style={styles.detailsTableLabel}>Description</Text>
+                    <Text style={styles.detailsTableLabel}>{t('zones.ui.description')}</Text>
                     <Text style={[styles.detailsTableValBold, { flex: 1, textAlign: 'right', marginLeft: 10 }]}>
                       {selectedZone.description ?? ADMIN_NO_VALUE}
                     </Text>
@@ -1648,13 +1699,13 @@ export function AdminZoneManagementScreen({
                   <View style={styles.dashedDivider} />
 
                   <View style={styles.detailsTableRow}>
-                    <Text style={styles.detailsTableLabel}>Contact</Text>
+                    <Text style={styles.detailsTableLabel}>{t('zones.ui.contact')}</Text>
                     <Text style={styles.detailsTableValBold}>{selectedZone.contact ?? ADMIN_NO_VALUE}</Text>
                   </View>
                   <View style={styles.dashedDivider} />
 
                   <View style={styles.detailsTableRow}>
-                    <Text style={styles.detailsTableLabel}>Boundary</Text>
+                    <Text style={styles.detailsTableLabel}>{t('zones.ui.boundary')}</Text>
                     <Text style={styles.detailsTableValBold}>
                       {selectedZone.boundaryPoints === null ? ADMIN_NO_VALUE : t('zones.fmt.points', { count: selectedZone.boundaryPoints })}
                     </Text>
@@ -1668,14 +1719,14 @@ export function AdminZoneManagementScreen({
                     activeOpacity={0.8}
                     onPress={() => handleNavigateToAssignFarmers('details')}
                   >
-                    <Text style={styles.outlinedActionText}>Assign Farmers</Text>
+                    <Text style={styles.outlinedActionText}>{t('zones.ui.title.assignFarmers')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.outlinedActionBtn}
                     activeOpacity={0.8}
                     onPress={() => handleNavigateToZoneMap(selectedZone.name)}
                   >
-                    <Text style={styles.outlinedActionText}>Open Map</Text>
+                    <Text style={styles.outlinedActionText}>{t('zones.ui.openMap')}</Text>
                   </TouchableOpacity>
                 </View>
               </>
@@ -1698,19 +1749,19 @@ export function AdminZoneManagementScreen({
         {contentView === 'add_zone' && (
           <>
             <View style={styles.cardContainer}>
-              <Text style={styles.inputLabelRequired}>Zone name *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.zoneName')}</Text>
               <TextInput
                 style={styles.formInput}
-                placeholder="Zone name"
+                placeholder={t('zones.ui.zoneName2')}
                 placeholderTextColor={adminColors.muted}
                 value={formZoneName}
                 onChangeText={setFormZoneName}
               />
 
-              <Text style={styles.inputLabelRequired}>Zone code *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.zoneCode')}</Text>
               <TextInput
                 style={styles.formInput}
-                placeholder="Zone code"
+                placeholder={t('zones.ui.zoneCode2')}
                 placeholderTextColor={adminColors.muted}
                 value={formZoneCode}
                 onChangeText={setFormZoneCode}
@@ -1718,7 +1769,7 @@ export function AdminZoneManagementScreen({
                 autoCapitalize="characters"
               />
               <Text style={styles.inputHelperText}>
-                2 to 5 capital letters.{' '}
+                {t('zones.ui.2To5CapitalLetters')}{' '}
                 <Text
                   style={styles.inputHelperLink}
                   onPress={() => {
@@ -1729,18 +1780,18 @@ export function AdminZoneManagementScreen({
                     }
                   }}
                 >
-                  Suggest from the name
+                  {t('zones.ui.suggestFromTheName')}
                 </Text>
               </Text>
 
-              <Text style={styles.inputLabelRequired}>District *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.district2')}</Text>
               <View style={styles.dropdownBox}>
                 <Text style={styles.dropdownVal}>{ADMIN_NO_VALUE}</Text>
                 <ChevronDownIcon />
               </View>
 
               <Text style={styles.inputLabelOptional}>
-                Zone description <Text style={styles.optionalTag}>Optional</Text>
+                {t('zones.ui.zoneDescription')} <Text style={styles.optionalTag}>{t('zones.ui.optional')}</Text>
               </Text>
               <TextInput
                 style={[styles.formInput, { height: 86, textAlignVertical: 'top' }]}
@@ -1752,7 +1803,7 @@ export function AdminZoneManagementScreen({
               />
 
               <Text style={styles.inputLabelOptional}>
-                Zone manager <Text style={styles.optionalTag}>Optional</Text>
+                {t('zones.ui.zoneManager')} <Text style={styles.optionalTag}>{t('zones.ui.optional')}</Text>
               </Text>
               {/* No endpoint assigns a manager: the box shows the current one and does nothing. */}
               <View style={styles.dropdownBox}>
@@ -1760,11 +1811,11 @@ export function AdminZoneManagementScreen({
                 <ChevronDownIcon />
               </View>
               <Text style={styles.inputHelperText}>
-                A Farmer Admin account. Each Farmer Admin has one zone (rbac scope zone_id).
+                {t('zones.ui.aFarmerAdminAccountEachFarmer')}
               </Text>
 
               <Text style={styles.inputLabelOptional}>
-                Contact number <Text style={styles.optionalTag}>Optional</Text>
+                {t('zones.ui.contactNumber')} <Text style={styles.optionalTag}>{t('zones.ui.optional')}</Text>
               </Text>
               <TextInput
                 style={styles.formInput}
@@ -1776,23 +1827,23 @@ export function AdminZoneManagementScreen({
               />
 
               <Text style={styles.inputLabelOptional}>
-                Zone image <Text style={styles.optionalTag}>Optional</Text>
+                {t('zones.ui.zoneImage')} <Text style={styles.optionalTag}>{t('zones.ui.optional')}</Text>
               </Text>
               <View style={styles.dropdownBox}>
-                <Text style={styles.dropdownVal}>No image</Text>
+                <Text style={styles.dropdownVal}>{t('zones.ui.noImage')}</Text>
                 <ChevronDownIcon />
               </View>
 
-              <Text style={styles.inputLabel}>Zone status</Text>
+              <Text style={styles.inputLabel}>{t('zones.ui.zoneStatus')}</Text>
               <TouchableOpacity
                 style={styles.dropdownBox}
                 onPress={() => setFormStatus(formStatus === 'Active' ? 'Inactive' : 'Active')}
               >
-                <Text style={styles.dropdownVal}>{formStatus}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(formStatus)}</Text>
                 <ChevronDownIcon />
               </TouchableOpacity>
               <Text style={styles.inputHelperText}>
-                Save as Draft ignores this and keeps the zone as a draft.
+                {t('zones.ui.saveAsDraftIgnoresThisAnd')}
               </Text>
 
               {/* Action buttons */}
@@ -1802,14 +1853,14 @@ export function AdminZoneManagementScreen({
                   activeOpacity={0.8}
                   onPress={() => handleSaveZone(false)}
                 >
-                  <Text style={styles.primaryActionText}>Save Zone</Text>
+                  <Text style={styles.primaryActionText}>{t('zones.ui.saveZone')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.secondaryActionButton}
                   activeOpacity={0.8}
                   onPress={() => handleSaveZone(true)}
                 >
-                  <Text style={styles.secondaryActionText}>Save as Draft</Text>
+                  <Text style={styles.secondaryActionText}>{t('zones.ui.saveAsDraft')}</Text>
                 </TouchableOpacity>
               </View>
 
@@ -1818,7 +1869,7 @@ export function AdminZoneManagementScreen({
                 activeOpacity={0.8}
                 onPress={() => setCurrentView('list')}
               >
-                <Text style={styles.cancelFullBtnText}>Cancel</Text>
+                <Text style={styles.cancelFullBtnText}>{t('zones.ui.cancel')}</Text>
               </TouchableOpacity>
             </View>
           </>
@@ -1833,19 +1884,19 @@ export function AdminZoneManagementScreen({
             <>
               {/* Form Card */}
               <View style={styles.cardContainer}>
-                <Text style={styles.inputLabelRequired}>Zone name *</Text>
+                <Text style={styles.inputLabelRequired}>{t('zones.ui.zoneName')}</Text>
                 <TextInput
                   style={styles.formInput}
-                  placeholder="Zone name"
+                  placeholder={t('zones.ui.zoneName2')}
                   placeholderTextColor={adminColors.muted}
                   value={formZoneName}
                   onChangeText={setFormZoneName}
                 />
 
-                <Text style={styles.inputLabelRequired}>Zone code *</Text>
+                <Text style={styles.inputLabelRequired}>{t('zones.ui.zoneCode')}</Text>
                 <TextInput
                   style={styles.formInput}
-                  placeholder="Zone code"
+                  placeholder={t('zones.ui.zoneCode2')}
                   placeholderTextColor={adminColors.muted}
                   value={formZoneCode}
                   onChangeText={setFormZoneCode}
@@ -1853,11 +1904,11 @@ export function AdminZoneManagementScreen({
                   autoCapitalize="characters"
                 />
                 <Text style={styles.inputHelperText}>
-                  Changing the name or code does not change farmer, order or warehouse IDs.
+                  {t('zones.ui.changingTheNameOrCodeDoes')}
                 </Text>
 
                 <Text style={styles.inputLabelOptional}>
-                  Zone description <Text style={styles.optionalTag}>Optional</Text>
+                  {t('zones.ui.zoneDescription')} <Text style={styles.optionalTag}>{t('zones.ui.optional')}</Text>
                 </Text>
                 <TextInput
                   style={[styles.formInput, { height: 78, textAlignVertical: 'top' }]}
@@ -1869,7 +1920,7 @@ export function AdminZoneManagementScreen({
                 />
 
                 <Text style={styles.inputLabelOptional}>
-                  Zone manager <Text style={styles.optionalTag}>Optional</Text>
+                  {t('zones.ui.zoneManager')} <Text style={styles.optionalTag}>{t('zones.ui.optional')}</Text>
                 </Text>
                 {/* No endpoint assigns a manager: the box shows the current one and does nothing. */}
                 <View style={styles.dropdownBox}>
@@ -1878,7 +1929,7 @@ export function AdminZoneManagementScreen({
                 </View>
 
                 <Text style={styles.inputLabelOptional}>
-                  Contact number <Text style={styles.optionalTag}>Optional</Text>
+                  {t('zones.ui.contactNumber')} <Text style={styles.optionalTag}>{t('zones.ui.optional')}</Text>
                 </Text>
                 <TextInput
                   style={styles.formInput}
@@ -1891,7 +1942,7 @@ export function AdminZoneManagementScreen({
 
                 {/* Status Row with Active badge */}
                 <View style={[styles.detailsTableRow, { marginTop: 14 }]}>
-                  <Text style={styles.detailsTableLabel}>Status</Text>
+                  <Text style={styles.detailsTableLabel}>{t('zones.ui.status')}</Text>
                   <View
                     style={
                       formStatus === 'Active' ? styles.activeBadge : styles.inactiveBadge
@@ -1904,20 +1955,20 @@ export function AdminZoneManagementScreen({
                           : styles.inactiveBadgeText
                       }
                     >
-                      {formStatus}
+                      {valueLabel(formStatus)}
                     </Text>
                   </View>
                 </View>
                 <View style={styles.dashedDivider} />
                 <Text style={styles.inputHelperText}>
-                  Status changes (deactivate, reactivate, archive) go through the dependency checks in Zone Status.
+                  {t('zones.ui.statusChangesDeactivateReactivateArchiveGo')}
                 </Text>
                 <TouchableOpacity
                   style={{ marginTop: 6 }}
                   onPress={() => handleNavigateToZoneStatus(selectedZone, 'edit_zone')}
                 >
                   <Text style={{ fontSize: 12, color: adminColors.brand, fontWeight: '700' }}>
-                    Open Zone Status & Deactivation →
+                    {t('zones.ui.openZoneStatusDeactivation')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -1933,7 +1984,7 @@ export function AdminZoneManagementScreen({
                       <View style={styles.assignedLocationLeft}>
                         <Text style={styles.assignedLocationName}>{loc.name}</Text>
                         <Text style={styles.assignedLocationMeta}>
-                          {loc.code} · {loc.farmersCount} farmers
+                          {t('zones.ui.locationCodeFarmers', { code: loc.code, count: loc.farmersCount })}
                         </Text>
                       </View>
                       <TouchableOpacity
@@ -1941,7 +1992,7 @@ export function AdminZoneManagementScreen({
                         activeOpacity={0.8}
                         onPress={() => handleRemoveLocation(loc.id)}
                       >
-                        <Text style={styles.removeLocButtonText}>Remove</Text>
+                        <Text style={styles.removeLocButtonText}>{t('zones.ui.remove')}</Text>
                       </TouchableOpacity>
                     </View>
                     {idx < zoneAssignedLocations.length - 1 && <View style={styles.dashedDivider} />}
@@ -1955,20 +2006,20 @@ export function AdminZoneManagementScreen({
                     activeOpacity={0.8}
                     onPress={() => handleNavigateToLocationManagement(selectedZone.name)}
                   >
-                    <Text style={styles.outlinedActionText}>Add existing location</Text>
+                    <Text style={styles.outlinedActionText}>{t('zones.ui.addExistingLocation')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.outlinedActionBtn}
                     activeOpacity={0.8}
                     onPress={() => handleNavigateToAddLocation(selectedZone.name, 'edit_zone')}
                   >
-                    <Text style={styles.outlinedActionText}>Add new location</Text>
+                    <Text style={styles.outlinedActionText}>{t('zones.ui.addNewLocation')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
 
               {/* Change History Section */}
-              <Text style={styles.sectionHeading}>Change history</Text>
+              <Text style={styles.sectionHeading}>{t('zones.ui.changeHistory')}</Text>
               <View style={styles.cardContainer}>
                 <View style={styles.historyRow}>
                   <Text style={styles.historyTimestamp}>{selectedZone.createdDate ?? ADMIN_NO_VALUE}</Text>
@@ -1986,14 +2037,14 @@ export function AdminZoneManagementScreen({
                   disabled={updateZoneMutation.isPending}
                   onPress={() => handleSaveZone(false)}
                 >
-                  <Text style={styles.primaryActionText}>Review Changes</Text>
+                  <Text style={styles.primaryActionText}>{t('zones.ui.reviewChanges')}</Text>
                 </TouchableOpacity>
                 <TouchableOpacity
                   style={styles.secondaryActionButton}
                   activeOpacity={0.8}
                   onPress={() => setCurrentView('details')}
                 >
-                  <Text style={styles.secondaryActionText}>Cancel</Text>
+                  <Text style={styles.secondaryActionText}>{t('zones.ui.cancel')}</Text>
                 </TouchableOpacity>
               </View>
             </>
@@ -2012,7 +2063,7 @@ export function AdminZoneManagementScreen({
           <>
             {/* Form Card */}
             <View style={styles.cardContainer}>
-              <Text style={styles.inputLabelRequired}>Zone *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.zone2')}</Text>
               <TouchableOpacity
                 style={styles.dropdownBox}
                 onPress={() => {
@@ -2028,7 +2079,7 @@ export function AdminZoneManagementScreen({
                 <ChevronDownIcon />
               </TouchableOpacity>
 
-              <Text style={styles.inputLabelRequired}>Location name *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.locationName')}</Text>
               <TextInput
                 style={styles.formInput}
                 placeholder=""
@@ -2037,7 +2088,7 @@ export function AdminZoneManagementScreen({
                 onChangeText={setNewLocName}
               />
 
-              <Text style={styles.inputLabelRequired}>Location type *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.locationType')}</Text>
               <TouchableOpacity
                 style={styles.dropdownBox}
                 onPress={() => {
@@ -2046,18 +2097,18 @@ export function AdminZoneManagementScreen({
                   setNewLocType(types[(idx + 1) % types.length] ?? 'Village');
                 }}
               >
-                <Text style={styles.dropdownVal}>{newLocType}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(newLocType)}</Text>
                 <ChevronDownIcon />
               </TouchableOpacity>
 
-              <Text style={styles.inputLabelRequired}>District</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.district')}</Text>
               <TextInput
                 style={[styles.formInput, { backgroundColor: adminColors.canvas, color: adminColors.muted }]}
                 value={ADMIN_NO_VALUE}
                 editable={false}
               />
 
-              <Text style={styles.inputLabelRequired}>Taluk / Block *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.talukBlock')}</Text>
               <TextInput
                 style={styles.formInput}
                 placeholder=""
@@ -2066,7 +2117,7 @@ export function AdminZoneManagementScreen({
                 onChangeText={setNewLocTaluk}
               />
 
-              <Text style={styles.inputLabelRequired}>PIN code *</Text>
+              <Text style={styles.inputLabelRequired}>{t('zones.ui.pinCode')}</Text>
               <TextInput
                 style={styles.formInput}
                 placeholder=""
@@ -2079,9 +2130,9 @@ export function AdminZoneManagementScreen({
             </View>
 
             {/* Map Location Section */}
-            <Text style={styles.sectionHeading}>Map location</Text>
+            <Text style={styles.sectionHeading}>{t('zones.ui.mapLocation')}</Text>
             <View style={styles.cardContainer}>
-              <Text style={styles.inputLabel}>Search a place</Text>
+              <Text style={styles.inputLabel}>{t('zones.ui.searchAPlace')}</Text>
               <TextInput
                 style={styles.formInput}
                 placeholder=""
@@ -2106,7 +2157,7 @@ export function AdminZoneManagementScreen({
                   </View>
                 ) : (
                   <Text style={styles.schematicMapText}>
-                    Schematic map — tap to drop a pin
+                    {t('zones.ui.schematicMapTapToDropA')}
                   </Text>
                 )}
               </TouchableOpacity>
@@ -2114,13 +2165,13 @@ export function AdminZoneManagementScreen({
               {/* Coordinates row */}
               <View style={[styles.filterDropdownRow, { marginTop: 10 }]}>
                 <View style={styles.filterDropdownCol}>
-                  <Text style={styles.filterFieldLabel}>Latitude</Text>
+                  <Text style={styles.filterFieldLabel}>{t('zones.ui.latitude')}</Text>
                   <TextInput
                     style={[
                       styles.formInput,
                       !pinDropped && { backgroundColor: adminColors.canvas, color: adminColors.muted },
                     ]}
-                    placeholder="From the pin"
+                    placeholder={t('zones.ui.fromThePin')}
                     placeholderTextColor={adminColors.muted}
                     value={pinDropped ? newLocLat : ''}
                     editable={pinDropped}
@@ -2129,13 +2180,13 @@ export function AdminZoneManagementScreen({
                   />
                 </View>
                 <View style={styles.filterDropdownCol}>
-                  <Text style={styles.filterFieldLabel}>Longitude</Text>
+                  <Text style={styles.filterFieldLabel}>{t('zones.ui.longitude')}</Text>
                   <TextInput
                     style={[
                       styles.formInput,
                       !pinDropped && { backgroundColor: adminColors.canvas, color: adminColors.muted },
                     ]}
-                    placeholder="From the pin"
+                    placeholder={t('zones.ui.fromThePin')}
                     placeholderTextColor={adminColors.muted}
                     value={pinDropped ? newLocLong : ''}
                     editable={pinDropped}
@@ -2148,18 +2199,18 @@ export function AdminZoneManagementScreen({
 
             {/* Status & Notes Card (Image 1) */}
             <View style={styles.cardContainer}>
-              <Text style={styles.inputLabel}>Status</Text>
+              <Text style={styles.inputLabel}>{t('zones.ui.status')}</Text>
               <TouchableOpacity
                 style={styles.dropdownBox}
                 onPress={() =>
                   setNewLocStatus(newLocStatus === 'Active' ? 'Inactive' : 'Active')
                 }
               >
-                <Text style={styles.dropdownVal}>{newLocStatus}</Text>
+                <Text style={styles.dropdownVal}>{valueLabel(newLocStatus)}</Text>
                 <ChevronDownIcon />
               </TouchableOpacity>
 
-              <Text style={[styles.inputLabel, { marginTop: 10 }]}>Notes Optional</Text>
+              <Text style={[styles.inputLabel, { marginTop: 10 }]}>{t('zones.ui.notesOptional')}</Text>
               <TextInput
                 style={[styles.formInput, { height: 90, textAlignVertical: 'top' }]}
                 multiline
@@ -2178,14 +2229,14 @@ export function AdminZoneManagementScreen({
                 activeOpacity={0.8}
                 onPress={handleSaveNewLocation}
               >
-                <Text style={styles.primaryActionText}>Save Location</Text>
+                <Text style={styles.primaryActionText}>{t('zones.ui.saveLocation')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.secondaryActionButton}
                 activeOpacity={0.8}
                 onPress={() => setCurrentView(previousViewBeforeAddLoc)}
               >
-                <Text style={styles.secondaryActionText}>Cancel</Text>
+                <Text style={styles.secondaryActionText}>{t('zones.ui.cancel')}</Text>
               </TouchableOpacity>
             </View>
           </>
@@ -2220,7 +2271,7 @@ export function AdminZoneManagementScreen({
                         isActive && styles.mapToolChipTextActive,
                       ]}
                     >
-                      {tool}
+                      {valueLabel(tool)}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -2542,13 +2593,13 @@ export function AdminZoneManagementScreen({
             <Text style={styles.mapCanvasHelperText}>
               {mapSelectedTool === 'View' && t('zones.map.viewHelper')}
               {mapSelectedTool === 'Add pin' &&
-                'Tap the map to drop a pin, then add a location there.'}
+                t('zones.ui.map.helpAddPin')}
               {mapSelectedTool === 'Select' &&
-                'Tap markers to select several locations.'}
+                t('zones.ui.map.helpSelect')}
               {mapSelectedTool === 'Draw boundary' &&
-                'Tap the map to add boundary points (3 or more). Tap Review when done.'}
+                t('zones.ui.map.helpDraw')}
               {mapSelectedTool === 'Edit boundary' &&
-                'Tap a point to select it, then tap the map to move it.'}
+                t('zones.ui.map.helpEdit')}
             </Text>
 
             {/* Contextual Action Card */}
@@ -2565,7 +2616,7 @@ export function AdminZoneManagementScreen({
             {mapSelectedTool === 'Select' && (
               <View style={styles.mapActionOverviewCard}>
                 <View style={styles.mapMetricRow}>
-                  <Text style={styles.mapMetricLabel}>Selected</Text>
+                  <Text style={styles.mapMetricLabel}>{t('zones.ui.selected')}</Text>
                   <Text style={styles.mapMetricValue}>{selectedMarkersCount}</Text>
                 </View>
                 <View style={styles.reportDashedDivider} />
@@ -2597,7 +2648,7 @@ export function AdminZoneManagementScreen({
                     activeOpacity={0.8}
                     onPress={() => setSelectedMarkersCount(0)}
                   >
-                    <Text style={styles.mapActionHalfBtnText}>Clear</Text>
+                    <Text style={styles.mapActionHalfBtnText}>{t('zones.ui.clear')}</Text>
                   </TouchableOpacity>
                 </View>
               </View>
@@ -2606,7 +2657,7 @@ export function AdminZoneManagementScreen({
             {mapSelectedTool === 'Draw boundary' && (
               <View style={styles.mapActionOverviewCard}>
                 <View style={styles.mapMetricRow}>
-                  <Text style={styles.mapMetricLabel}>Points</Text>
+                  <Text style={styles.mapMetricLabel}>{t('zones.ui.points')}</Text>
                   <Text style={styles.mapMetricValue}>{drawnBoundaryPoints.length}</Text>
                 </View>
                 <View style={styles.reportDashedDivider} />
@@ -2616,14 +2667,14 @@ export function AdminZoneManagementScreen({
                     activeOpacity={0.8}
                     onPress={() => setDrawnBoundaryPoints((prev) => prev.slice(0, -1))}
                   >
-                    <Text style={styles.mapActionHalfBtnText}>Undo</Text>
+                    <Text style={styles.mapActionHalfBtnText}>{t('zones.ui.undo')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.mapActionHalfBtn}
                     activeOpacity={0.8}
                     onPress={() => setDrawnBoundaryPoints([])}
                   >
-                    <Text style={styles.mapActionHalfBtnText}>Clear</Text>
+                    <Text style={styles.mapActionHalfBtnText}>{t('zones.ui.clear')}</Text>
                   </TouchableOpacity>
                 </View>
                 <TouchableOpacity
@@ -2642,7 +2693,7 @@ export function AdminZoneManagementScreen({
                       drawnBoundaryPoints.length >= 3 && styles.mapActionFullBtnActiveText,
                     ]}
                   >
-                    Review and Save
+                    {t('zones.ui.reviewAndSave')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -2651,12 +2702,12 @@ export function AdminZoneManagementScreen({
             {mapSelectedTool === 'Edit boundary' && (
               <View style={styles.mapActionOverviewCard}>
                 <View style={styles.mapMetricRow}>
-                  <Text style={styles.mapMetricLabel}>Points</Text>
+                  <Text style={styles.mapMetricLabel}>{t('zones.ui.points')}</Text>
                   <Text style={styles.mapMetricValue}>{ADMIN_NO_VALUE}</Text>
                 </View>
                 <View style={styles.reportDashedDivider} />
                 <View style={styles.mapMetricRow}>
-                  <Text style={styles.mapMetricLabel}>Area (map units)</Text>
+                  <Text style={styles.mapMetricLabel}>{t('zones.ui.areaMapUnits')}</Text>
                   <Text style={styles.mapMetricValue}>{ADMIN_NO_VALUE}</Text>
                 </View>
                 <View style={styles.reportDashedDivider} />
@@ -2666,14 +2717,14 @@ export function AdminZoneManagementScreen({
                     activeOpacity={0.8}
                     onPress={notifyUnavailable}
                   >
-                    <Text style={styles.mapActionHalfBtnText}>Remove point</Text>
+                    <Text style={styles.mapActionHalfBtnText}>{t('zones.ui.removePoint')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.mapActionHalfOutlineBtn}
                     activeOpacity={0.8}
                     onPress={notifyUnavailable}
                   >
-                    <Text style={styles.mapActionHalfOutlineBtnText}>Reset</Text>
+                    <Text style={styles.mapActionHalfOutlineBtnText}>{t('zones.ui.reset')}</Text>
                   </TouchableOpacity>
                 </View>
                 <TouchableOpacity
@@ -2682,7 +2733,7 @@ export function AdminZoneManagementScreen({
                   onPress={notifyUnavailable}
                 >
                   <Text style={[styles.mapActionFullBtnText, styles.mapActionFullBtnActiveText]}>
-                    Review and Save
+                    {t('zones.ui.reviewAndSave')}
                   </Text>
                 </TouchableOpacity>
               </View>
@@ -2690,7 +2741,7 @@ export function AdminZoneManagementScreen({
 
             {/* Overlapping Boundaries Section */}
             <View style={styles.mapSectionHeaderWrap}>
-              <Text style={styles.mapSectionHeaderText}>Overlapping boundaries</Text>
+              <Text style={styles.mapSectionHeaderText}>{t('zones.ui.overlappingBoundaries')}</Text>
             </View>
             <View style={styles.mapOverlapCard}>
               <Text style={styles.mapOverlapText}>{ADMIN_NO_VALUE}</Text>
@@ -2726,10 +2777,10 @@ export function AdminZoneManagementScreen({
             assignSelectedFarmerIds.includes(f.id)
           );
           const stepTitles: Record<1 | 2 | 3 | 4, string> = {
-            1: 'Select zone',
-            2: 'Select location',
-            3: 'Select farmers',
-            4: 'Review assignment',
+            1: t('zones.ui.step.selectZone'),
+            2: t('zones.ui.step.selectLocation'),
+            3: t('zones.ui.step.selectFarmers'),
+            4: t('zones.ui.step.review'),
           };
 
           const toggleAssignFarmer = (farmerId: string) => {
@@ -2744,7 +2795,7 @@ export function AdminZoneManagementScreen({
               <View style={styles.assignStepperCard}>
                 <View style={styles.assignStepperTopRow}>
                   <View style={styles.assignStepPill}>
-                    <Text style={styles.assignStepPillText}>Step {assignStep} of 4</Text>
+                    <Text style={styles.assignStepPillText}>{t('zones.ui.stepOf', { step: assignStep, total: 4 })}</Text>
                   </View>
                   <Text style={styles.assignStepNameText}>{stepTitles[assignStep]}</Text>
                 </View>
@@ -2768,7 +2819,7 @@ export function AdminZoneManagementScreen({
                       activeOpacity={0.75}
                       onPress={() => setAssignStep(1)}
                     >
-                      <Text style={styles.assignBreadcrumbLabel}>Zone:</Text>
+                      <Text style={styles.assignBreadcrumbLabel}>{t('zones.ui.zone3')}</Text>
                       <Text style={styles.assignBreadcrumbVal}>{assignZone.name}</Text>
                     </TouchableOpacity>
                     {assignStep >= 3 && assignLocation && (
@@ -2779,7 +2830,7 @@ export function AdminZoneManagementScreen({
                           activeOpacity={0.75}
                           onPress={() => setAssignStep(2)}
                         >
-                          <Text style={styles.assignBreadcrumbLabel}>Location:</Text>
+                          <Text style={styles.assignBreadcrumbLabel}>{t('zones.ui.location2')}</Text>
                           <Text style={styles.assignBreadcrumbVal}>{assignLocation.name}</Text>
                         </TouchableOpacity>
                       </>
@@ -2793,10 +2844,10 @@ export function AdminZoneManagementScreen({
                 <>
                   <View style={styles.assignSectionHeaderRow}>
                     <Text style={[styles.sectionHeading, { marginTop: 4, marginBottom: 0 }]}>
-                      Select zone
+                      {t('zones.ui.step.selectZone')}
                     </Text>
                     <Text style={styles.assignSectionCount}>
-                      {activeAssignZones.length} active zones
+                      {t('zones.ui.activeZonesCount', { count: activeAssignZones.length })}
                     </Text>
                   </View>
 
@@ -2830,7 +2881,7 @@ export function AdminZoneManagementScreen({
                           </Text>
                         </View>
                         <View style={styles.assignChoosePill}>
-                          <Text style={styles.assignChoosePillText}>Choose</Text>
+                          <Text style={styles.assignChoosePillText}>{t('zones.ui.choose')}</Text>
                         </View>
                       </TouchableOpacity>
                     );
@@ -2842,7 +2893,7 @@ export function AdminZoneManagementScreen({
                     onPress={handleNavigateToBulkAssign}
                   >
                     <Text style={styles.assignBulkSwitchText}>
-                      → Need bulk assignment? Switch to Bulk Farmer Assignment
+                      {t('zones.ui.needBulkAssignmentSwitchToBulk')}
                     </Text>
                   </TouchableOpacity>
                 </>
@@ -2853,18 +2904,18 @@ export function AdminZoneManagementScreen({
                 <>
                   <View style={styles.assignSectionHeaderRow}>
                     <Text style={[styles.sectionHeading, { marginTop: 4, marginBottom: 0 }]}>
-                      Select location in {assignZone?.name ?? 'Zone'}
+                      {t('zones.ui.selectLocationIn', { zone: assignZone?.name ?? t('zones.ui.zone') })}
                     </Text>
                     <Text style={styles.assignSectionCount}>
-                      {assignZoneLocations.length} locations
+                      {t('zones.ui.locationsCount', { count: assignZoneLocations.length })}
                     </Text>
                   </View>
 
                   {assignZoneLocations.length === 0 ? (
                     <View style={styles.cardContainer}>
-                      <Text style={styles.assignEmptyTitle}>No locations in this zone yet</Text>
+                      <Text style={styles.assignEmptyTitle}>{t('zones.ui.noLocationsInThisZoneYet')}</Text>
                       <Text style={styles.assignEmptySubtitle}>
-                        Go back and choose another zone, or add a location to this zone first.
+                        {t('zones.ui.goBackAndChooseAnotherZone')}
                       </Text>
                     </View>
                   ) : (
@@ -2888,16 +2939,16 @@ export function AdminZoneManagementScreen({
                               <Text style={styles.assignChoiceTitle}>{loc.name}</Text>
                               {loc.status === 'Inactive' && (
                                 <View style={styles.assignPendingPill}>
-                                  <Text style={styles.assignPendingPillText}>Inactive</Text>
+                                  <Text style={styles.assignPendingPillText}>{t('zones.ui.inactive')}</Text>
                                 </View>
                               )}
                             </View>
                             <Text style={styles.assignChoiceSubtitle}>
-                              {loc.farmersCount} farmers · {loc.type}
+                              {t('zones.ui.farmersAndType', { count: loc.farmersCount, type: valueLabel(loc.type) })}
                             </Text>
                           </View>
                           <View style={styles.assignChoosePill}>
-                            <Text style={styles.assignChoosePillText}>Choose</Text>
+                            <Text style={styles.assignChoosePillText}>{t('zones.ui.choose')}</Text>
                           </View>
                         </TouchableOpacity>
                       );
@@ -2910,7 +2961,7 @@ export function AdminZoneManagementScreen({
                       activeOpacity={0.8}
                       onPress={() => setAssignStep(1)}
                     >
-                      <Text style={styles.secondaryActionText}>Back</Text>
+                      <Text style={styles.secondaryActionText}>{t('zones.ui.back')}</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -2920,17 +2971,17 @@ export function AdminZoneManagementScreen({
               {assignStep === 3 && (
                 <>
                   <Text style={[styles.sectionHeading, { marginTop: 4, marginBottom: 10 }]}>
-                    Select farmers for {assignLocation?.name ?? 'Location'}
+                    {t('zones.ui.selectFarmersFor', { location: assignLocation?.name ?? t('zones.ui.location') })}
                   </Text>
 
                   {/* Search & Quick Action Card */}
                   <View style={styles.cardContainer}>
-                    <Text style={styles.assignSearchLabel}>Search existing farmers</Text>
+                    <Text style={styles.assignSearchLabel}>{t('zones.ui.searchExistingFarmers')}</Text>
                     <View style={styles.assignSearchInputWrap}>
                       <SearchIcon />
                       <TextInput
                         style={styles.assignSearchInput}
-                        placeholder="Name, ID or registered location"
+                        placeholder={t('zones.ui.nameIdOrRegisteredLocation')}
                         placeholderTextColor={adminColors.placeholder}
                         value={assignFarmerSearch}
                         onChangeText={setAssignFarmerSearch}
@@ -2940,7 +2991,7 @@ export function AdminZoneManagementScreen({
                           onPress={() => setAssignFarmerSearch('')}
                           hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
                         >
-                          <Text style={styles.assignSearchClear}>Clear</Text>
+                          <Text style={styles.assignSearchClear}>{t('zones.ui.clear')}</Text>
                         </TouchableOpacity>
                       )}
                     </View>
@@ -2956,14 +3007,14 @@ export function AdminZoneManagementScreen({
                           );
                         }}
                       >
-                        <Text style={styles.secondaryActionText}>Select all shown</Text>
+                        <Text style={styles.secondaryActionText}>{t('zones.ui.selectAllShown')}</Text>
                       </TouchableOpacity>
                       <TouchableOpacity
                         style={styles.secondaryActionButton}
                         activeOpacity={0.8}
                         onPress={() => setAssignSelectedFarmerIds([])}
                       >
-                        <Text style={styles.secondaryActionText}>Clear</Text>
+                        <Text style={styles.secondaryActionText}>{t('zones.ui.clear')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -2973,16 +3024,15 @@ export function AdminZoneManagementScreen({
 
                   <View style={styles.assignCountRow}>
                     <Text style={styles.assignCountText}>
-                      {assignSelectedFarmerIds.length} selected · {filteredUnassignedFarmers.length}{' '}
-                      unassigned farmers shown
+                      {t('zones.ui.selectedShown', { selected: assignSelectedFarmerIds.length, shown: filteredUnassignedFarmers.length })}
                     </Text>
                   </View>
 
                   {filteredUnassignedFarmers.length === 0 && (farmerPool.isLoading || poolFailed) ? null : filteredUnassignedFarmers.length === 0 ? (
                     <View style={styles.cardContainer}>
-                      <Text style={styles.assignEmptyTitle}>No matching unassigned farmers</Text>
+                      <Text style={styles.assignEmptyTitle}>{t('zones.ui.noMatchingUnassignedFarmers')}</Text>
                       <Text style={styles.assignEmptySubtitle}>
-                        Try clearing your search filter or check Farmer Zone Transfer to move already assigned farmers.
+                        {t('zones.ui.tryClearingYourSearchFilterOr')}
                       </Text>
                     </View>
                   ) : (
@@ -3021,12 +3071,12 @@ export function AdminZoneManagementScreen({
                                       : styles.assignPendingPillText
                                   }
                                 >
-                                  {farmer.verification}
+                                  {valueLabel(farmer.verification)}
                                 </Text>
                               </View>
                             </View>
                             <Text style={styles.assignChoiceSubtitle}>
-                              {t('zones.assign.registeredIn', { code: farmer.code, location: ADMIN_NO_VALUE })}
+                              {t('zones.assign.registeredIn', { code: farmer.code, location: farmer.registeredLocation ?? ADMIN_NO_VALUE })}
                             </Text>
                           </View>
                         </TouchableOpacity>
@@ -3041,7 +3091,7 @@ export function AdminZoneManagementScreen({
                       activeOpacity={0.8}
                       onPress={() => setAssignStep(2)}
                     >
-                      <Text style={styles.secondaryActionText}>Back</Text>
+                      <Text style={styles.secondaryActionText}>{t('zones.ui.back')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={
@@ -3060,7 +3110,7 @@ export function AdminZoneManagementScreen({
                             : styles.disabledActionText
                         }
                       >
-                        Review ({assignSelectedFarmerIds.length})
+                        {t('zones.ui.reviewCount', { count: assignSelectedFarmerIds.length })}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -3071,24 +3121,24 @@ export function AdminZoneManagementScreen({
               {assignStep === 4 && (
                 <>
                   <Text style={[styles.sectionHeading, { marginTop: 4, marginBottom: 10 }]}>
-                    Review assignment
+                    {t('zones.ui.step.review')}
                   </Text>
 
                   <View style={styles.cardContainer}>
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Zone</Text>
+                      <Text style={styles.reviewLabel}>{t('zones.ui.zone')}</Text>
                       <Text style={styles.reviewValue}>{assignZone?.name ?? ADMIN_NO_VALUE}</Text>
                     </View>
                     <View style={styles.dashedDivider} />
 
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Location</Text>
+                      <Text style={styles.reviewLabel}>{t('zones.ui.location')}</Text>
                       <Text style={styles.reviewValue}>{assignLocation?.name ?? ADMIN_NO_VALUE}</Text>
                     </View>
                     <View style={styles.dashedDivider} />
 
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Farmers</Text>
+                      <Text style={styles.reviewLabel}>{t('zones.ui.farmers')}</Text>
                       <Text style={styles.reviewValue}>{selectedAssignFarmers.length}</Text>
                     </View>
                     <View style={styles.dashedDivider} />
@@ -3101,7 +3151,7 @@ export function AdminZoneManagementScreen({
                             <View style={{ flex: 1 }}>
                               <Text style={styles.assignReviewFarmerName}>{farmer.name}</Text>
                               <Text style={styles.assignReviewFarmerMeta}>
-                                {t('zones.assign.registeredIn', { code: farmer.code, location: ADMIN_NO_VALUE })}
+                                {t('zones.assign.registeredIn', { code: farmer.code, location: farmer.registeredLocation ?? ADMIN_NO_VALUE })}
                               </Text>
                             </View>
                             <View
@@ -3114,7 +3164,7 @@ export function AdminZoneManagementScreen({
                                     : styles.assignPendingPillText
                                 }
                               >
-                                {farmer.verification}
+                                {valueLabel(farmer.verification)}
                               </Text>
                             </View>
                           </View>
@@ -3127,7 +3177,7 @@ export function AdminZoneManagementScreen({
                       onPress={handleNavigateToBulkAssign}
                     >
                       <Text style={{ ...adminType.caption, color: adminColors.brand, fontWeight: '700' }}>
-                        → Need bulk assignment? Switch to Bulk Farmer Assignment
+                        {t('zones.ui.needBulkAssignmentSwitchToBulk')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -3138,14 +3188,14 @@ export function AdminZoneManagementScreen({
                       activeOpacity={0.8}
                       onPress={() => setAssignStep(3)}
                     >
-                      <Text style={styles.secondaryActionText}>Back</Text>
+                      <Text style={styles.secondaryActionText}>{t('zones.ui.back')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={styles.primaryActionButton}
                       activeOpacity={0.8}
                       onPress={handleConfirmFarmerAssignment}
                     >
-                      <Text style={styles.primaryActionText}>Confirm Assignment</Text>
+                      <Text style={styles.primaryActionText}>{t('zones.ui.confirmAssignment')}</Text>
                     </TouchableOpacity>
                   </View>
                 </>
@@ -3170,13 +3220,16 @@ export function AdminZoneManagementScreen({
             name: f.name,
             code: f.code,
             district: null,
-            registeredLocation: null,
+            registeredLocation: f.registeredLocation,
             verification: f.verification,
           }));
           const allBulkFarmers: BulkFarmerItem[] = [...eligibleCatalog, ...bulkExistingFarmers];
 
-          // A farmer's registered location is in no read the app has: the filter offers "All" only.
-          const regLocationOptions: string[] = ['All'];
+          // BR-313: a farmer's registered location is the village the farmer list sends; the filter offers the villages that exist.
+          const regLocationOptions: string[] = [
+            'All',
+            ...[...new Set(allBulkFarmers.map((f) => f.registeredLocation).filter((v): v is string => v !== null))].sort(),
+          ];
 
           const bulkQueryLower = bulkSearchQuery.trim().toLowerCase();
           const filteredBulkFarmers = allBulkFarmers.filter((f) => {
@@ -3186,9 +3239,9 @@ export function AdminZoneManagementScreen({
                 f.code.toLowerCase().includes(bulkQueryLower);
               if (!matchesSearch) return false;
             }
-            // District and registered location are unknown for every farmer, so a chosen value matches none.
+            // The district is unknown for every farmer, so a chosen district matches none.
             if (bulkDistrictFilter !== 'All' && f.district === null) return false;
-            if (bulkRegLocationFilter !== 'All' && f.registeredLocation === null) return false;
+            if (bulkRegLocationFilter !== 'All' && f.registeredLocation !== bulkRegLocationFilter) return false;
             if (bulkVerificationFilter !== 'All' && f.verification !== bulkVerificationFilter) return false;
             return true;
           });
@@ -3218,10 +3271,10 @@ export function AdminZoneManagementScreen({
               <View style={styles.assignStepperCard}>
                 <View style={styles.assignStepperTopRow}>
                   <View style={styles.assignStepPill}>
-                    <Text style={styles.assignStepPillText}>Step {bulkStep} of 2</Text>
+                    <Text style={styles.assignStepPillText}>{t('zones.ui.stepOf', { step: bulkStep, total: 2 })}</Text>
                   </View>
                   <Text style={styles.assignStepNameText}>
-                    {bulkStep === 1 ? 'Select target & farmers' : 'Preview & confirm'}
+                    {bulkStep === 1 ? t('zones.ui.bulk.stepTarget') : t('zones.ui.bulk.stepPreview')}
                   </Text>
                 </View>
 
@@ -3242,7 +3295,7 @@ export function AdminZoneManagementScreen({
                 <>
                   {/* Target Zone & Location Card */}
                   <View style={[styles.cardContainer, { marginBottom: 12 }]}>
-                    <Text style={styles.filterFieldLabel}>Target zone</Text>
+                    <Text style={styles.filterFieldLabel}>{t('zones.ui.targetZone')}</Text>
                     <TouchableOpacity
                       style={styles.dropdownBox}
                       activeOpacity={0.8}
@@ -3258,7 +3311,7 @@ export function AdminZoneManagementScreen({
                           !bulkTargetZone && { color: adminColors.placeholder },
                         ]}
                       >
-                        {bulkTargetZone ? bulkTargetZone.name : 'Choose a zone'}
+                        {bulkTargetZone ? bulkTargetZone.name : t('zones.ui.chooseZone')}
                       </Text>
                       <ChevronDownIcon />
                     </TouchableOpacity>
@@ -3289,7 +3342,7 @@ export function AdminZoneManagementScreen({
                                 {zone.name} ({zone.shortCode})
                               </Text>
                               <Text style={styles.assignSectionCount}>
-                                {locations.filter((l) => l.zoneId === zone.id).length} locations
+                                {t('zones.ui.locationsCount', { count: locations.filter((l) => l.zoneId === zone.id).length })}
                               </Text>
                             </TouchableOpacity>
                           );
@@ -3297,7 +3350,7 @@ export function AdminZoneManagementScreen({
                       </View>
                     )}
 
-                    <Text style={[styles.filterFieldLabel, { marginTop: 12 }]}>Target location</Text>
+                    <Text style={[styles.filterFieldLabel, { marginTop: 12 }]}>{t('zones.ui.targetLocation')}</Text>
                     <TouchableOpacity
                       style={[
                         styles.dropdownBox,
@@ -3317,7 +3370,7 @@ export function AdminZoneManagementScreen({
                           (!bulkTargetZone || !bulkTargetLocation) && { color: adminColors.placeholder },
                         ]}
                       >
-                        {bulkTargetLocation ? `${bulkTargetLocation.name} (${bulkTargetLocation.type})` : 'Choose a location'}
+                        {bulkTargetLocation ? `${bulkTargetLocation.name} (${valueLabel(bulkTargetLocation.type)})` : t('zones.ui.chooseLocation')}
                       </Text>
                       <ChevronDownIcon />
                     </TouchableOpacity>
@@ -3346,7 +3399,7 @@ export function AdminZoneManagementScreen({
                               >
                                 {loc.name}
                               </Text>
-                              <Text style={styles.assignSectionCount}>{loc.type}</Text>
+                              <Text style={styles.assignSectionCount}>{valueLabel(loc.type)}</Text>
                             </TouchableOpacity>
                           );
                         })}
@@ -3357,15 +3410,15 @@ export function AdminZoneManagementScreen({
                   {/* Find Farmers Card */}
                   <View style={styles.cardContainer}>
                     <Text style={[styles.sectionHeading, { marginTop: 0, marginBottom: 10 }]}>
-                      Find farmers
+                      {t('zones.ui.findFarmers')}
                     </Text>
 
-                    <Text style={styles.filterFieldLabel}>Search</Text>
+                    <Text style={styles.filterFieldLabel}>{t('zones.ui.search')}</Text>
                     <View style={styles.assignSearchInputWrap}>
                       <SearchIcon />
                       <TextInput
                         style={styles.assignSearchInput}
-                        placeholder="Name or farmer ID"
+                        placeholder={t('zones.ui.nameOrFarmerId')}
                         placeholderTextColor={adminColors.placeholder}
                         value={bulkSearchQuery}
                         onChangeText={(text) => {
@@ -3375,14 +3428,14 @@ export function AdminZoneManagementScreen({
                       />
                       {bulkSearchQuery.length > 0 && (
                         <TouchableOpacity onPress={() => setBulkSearchQuery('')}>
-                          <Text style={styles.assignSearchClear}>Clear</Text>
+                          <Text style={styles.assignSearchClear}>{t('zones.ui.clear')}</Text>
                         </TouchableOpacity>
                       )}
                     </View>
 
                     <View style={[styles.filterDropdownRow, { marginTop: 12, marginBottom: 0 }]}>
                       <View style={styles.filterDropdownCol}>
-                        <Text style={styles.filterFieldLabel}>District</Text>
+                        <Text style={styles.filterFieldLabel}>{t('zones.ui.district')}</Text>
                         <TouchableOpacity
                           style={styles.dropdownBox}
                           onPress={() =>
@@ -3391,13 +3444,13 @@ export function AdminZoneManagementScreen({
                             )
                           }
                         >
-                          <Text style={styles.dropdownVal}>{bulkDistrictFilter}</Text>
+                          <Text style={styles.dropdownVal}>{valueLabel(bulkDistrictFilter)}</Text>
                           <ChevronDownIcon />
                         </TouchableOpacity>
                       </View>
 
                       <View style={styles.filterDropdownCol}>
-                        <Text style={styles.filterFieldLabel}>Registered location</Text>
+                        <Text style={styles.filterFieldLabel}>{t('zones.ui.registeredLocation')}</Text>
                         <TouchableOpacity
                           style={styles.dropdownBox}
                           onPress={() =>
@@ -3407,7 +3460,7 @@ export function AdminZoneManagementScreen({
                           }
                         >
                           <Text style={styles.dropdownVal} numberOfLines={1}>
-                            {bulkRegLocationFilter}
+                            {bulkRegLocationFilter === 'All' ? valueLabel(bulkRegLocationFilter) : bulkRegLocationFilter}
                           </Text>
                           <ChevronDownIcon />
                         </TouchableOpacity>
@@ -3434,7 +3487,7 @@ export function AdminZoneManagementScreen({
                                 bulkDistrictFilter === dist && styles.bulkDropdownOptionTextActive,
                               ]}
                             >
-                              {dist}
+                              {valueLabel(dist)}
                             </Text>
                           </TouchableOpacity>
                         ))}
@@ -3462,14 +3515,14 @@ export function AdminZoneManagementScreen({
                                 bulkRegLocationFilter === locName && styles.bulkDropdownOptionTextActive,
                               ]}
                             >
-                              {locName}
+                              {locName === 'All' ? valueLabel(locName) : locName}
                             </Text>
                           </TouchableOpacity>
                         ))}
                       </View>
                     )}
 
-                    <Text style={[styles.filterFieldLabel, { marginTop: 12 }]}>Verification</Text>
+                    <Text style={[styles.filterFieldLabel, { marginTop: 12 }]}>{t('zones.ui.verification')}</Text>
                     <TouchableOpacity
                       style={styles.dropdownBox}
                       onPress={() =>
@@ -3478,7 +3531,7 @@ export function AdminZoneManagementScreen({
                         )
                       }
                     >
-                      <Text style={styles.dropdownVal}>{bulkVerificationFilter}</Text>
+                      <Text style={styles.dropdownVal}>{valueLabel(bulkVerificationFilter)}</Text>
                       <ChevronDownIcon />
                     </TouchableOpacity>
 
@@ -3503,7 +3556,7 @@ export function AdminZoneManagementScreen({
                                 bulkVerificationFilter === ver && styles.bulkDropdownOptionTextActive,
                               ]}
                             >
-                              {ver}
+                              {valueLabel(ver)}
                             </Text>
                           </TouchableOpacity>
                         ))}
@@ -3522,7 +3575,7 @@ export function AdminZoneManagementScreen({
                         }}
                       >
                         <Text style={styles.secondaryActionText}>
-                          Select all eligible ({eligibleFilteredFarmers.length})
+                          {t('zones.ui.selectAllEligible', { count: eligibleFilteredFarmers.length })}
                         </Text>
                       </TouchableOpacity>
                       <TouchableOpacity
@@ -3530,7 +3583,7 @@ export function AdminZoneManagementScreen({
                         activeOpacity={0.8}
                         onPress={() => setBulkSelectedFarmerIds([])}
                       >
-                        <Text style={styles.secondaryActionText}>Clear</Text>
+                        <Text style={styles.secondaryActionText}>{t('zones.ui.clear')}</Text>
                       </TouchableOpacity>
                     </View>
                   </View>
@@ -3544,7 +3597,7 @@ export function AdminZoneManagementScreen({
                       <Text style={{ color: adminColors.ink, fontWeight: '800' }}>
                         {bulkSelectedFarmerIds.length}
                       </Text>{' '}
-                      selected · {filteredBulkFarmers.length} farmers match
+                      {t('zones.ui.selectedMatch', { count: filteredBulkFarmers.length })}
                     </Text>
                   </View>
 
@@ -3584,32 +3637,32 @@ export function AdminZoneManagementScreen({
                                     : styles.assignPendingPillText
                                 }
                               >
-                                {farmer.verification}
+                                {valueLabel(farmer.verification)}
                               </Text>
                             </View>
                           </View>
 
                           <Text style={styles.assignChoiceSubtitle}>
-                            {t('zones.assign.registeredIn', { code: farmer.code, location: ADMIN_NO_VALUE })}
+                            {t('zones.assign.registeredIn', { code: farmer.code, location: farmer.registeredLocation ?? ADMIN_NO_VALUE })}
                           </Text>
 
                           <View style={styles.bulkStatusPillWrap}>
                             {farmer.disabled ? (
                               <View style={styles.bulkDisabledPill}>
                                 <Text style={styles.bulkDisabledPillText}>
-                                  Farmer account is disabled
+                                  {t('zones.ui.farmerAccountDisabled')}
                                 </Text>
                               </View>
                             ) : farmer.assignedZoneName ? (
                               <View style={styles.bulkAssignedWarnPill}>
                                 <Text style={styles.bulkAssignedWarnPillText}>
-                                  Already assigned to {farmer.assignedZoneName}
+                                  {t('zones.ui.alreadyAssignedTo', { zone: farmer.assignedZoneName })}
                                 </Text>
                               </View>
                             ) : (
                               <View style={styles.assignVerifiedPill}>
                                 <Text style={styles.assignVerifiedPillText}>
-                                  Eligible · Unassigned
+                                  {t('zones.ui.eligibleUnassigned')}
                                 </Text>
                               </View>
                             )}
@@ -3626,7 +3679,7 @@ export function AdminZoneManagementScreen({
                       onPress={() => setBulkVisibleLimit((prev) => prev + 10)}
                     >
                       <Text style={styles.showMoreBtnText}>
-                        Show more ({remainingBulkCount} left)
+                        {t('zones.farmers.showMoreLeft', { count: remainingBulkCount })}
                       </Text>
                     </TouchableOpacity>
                   )}
@@ -3638,7 +3691,7 @@ export function AdminZoneManagementScreen({
                       activeOpacity={0.8}
                       onPress={() => setCurrentView('assign_farmers')}
                     >
-                      <Text style={styles.secondaryActionText}>Back</Text>
+                      <Text style={styles.secondaryActionText}>{t('zones.ui.back')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={canPreviewBulk ? styles.primaryActionButton : styles.disabledActionButton}
@@ -3651,14 +3704,14 @@ export function AdminZoneManagementScreen({
                           canPreviewBulk ? styles.primaryActionText : styles.disabledActionText
                         }
                       >
-                        Preview Assignment
+                        {t('zones.ui.previewAssignment')}
                       </Text>
                     </TouchableOpacity>
                   </View>
 
                   {!canPreviewBulk && (
                     <Text style={styles.bulkHelperCaption}>
-                      Choose a target zone, target location, and at least one farmer first.
+                      {t('zones.ui.chooseATargetZoneTargetLocation')}
                     </Text>
                   )}
                 </>
@@ -3667,11 +3720,11 @@ export function AdminZoneManagementScreen({
                   {/* Preview Assignment Card (Step 2 of 2) */}
                   <View style={styles.cardContainer}>
                     <Text style={[styles.sectionHeading, { marginTop: 0, marginBottom: 10 }]}>
-                      Preview assignment
+                      {t('zones.ui.previewAssignment2')}
                     </Text>
 
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Target</Text>
+                      <Text style={styles.reviewLabel}>{t('zones.ui.target')}</Text>
                       <Text style={styles.reviewValue}>
                         {bulkTargetZone?.name ?? ADMIN_NO_VALUE} / {bulkTargetLocation?.name ?? ADMIN_NO_VALUE}
                       </Text>
@@ -3679,7 +3732,7 @@ export function AdminZoneManagementScreen({
                     <View style={styles.dashedDivider} />
 
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Will be assigned</Text>
+                      <Text style={styles.reviewLabel}>{t('zones.ui.willBeAssigned')}</Text>
                       <Text style={[styles.reviewValue, { color: adminColors.success.text }]}>
                         {eligibleSelected.length}
                       </Text>
@@ -3687,7 +3740,7 @@ export function AdminZoneManagementScreen({
                     <View style={styles.dashedDivider} />
 
                     <View style={styles.reviewRow}>
-                      <Text style={styles.reviewLabel}>Will be skipped</Text>
+                      <Text style={styles.reviewLabel}>{t('zones.ui.willBeSkipped')}</Text>
                       <Text
                         style={[
                           styles.reviewValue,
@@ -3706,13 +3759,13 @@ export function AdminZoneManagementScreen({
                             <Text key={f.id} style={styles.dashedAlertItem}>
                               {f.code}:{' '}
                               {f.disabled
-                                ? 'Farmer account is disabled'
-                                : `Already assigned to ${f.assignedZoneName}`}
+                                ? t('zones.ui.farmerAccountDisabled')
+                                : t('zones.ui.alreadyAssignedTo', { zone: f.assignedZoneName ?? ADMIN_NO_VALUE })}
                             </Text>
                           ))}
                           {skippedSelected.length > 4 && (
                             <Text style={[styles.dashedAlertItem, { color: adminColors.muted, marginBottom: 0 }]}>
-                              and {skippedSelected.length - 4} more
+                              {t('zones.ui.andMore', { count: skippedSelected.length - 4 })}
                             </Text>
                           )}
                         </View>
@@ -3726,7 +3779,7 @@ export function AdminZoneManagementScreen({
                       activeOpacity={0.8}
                       onPress={() => setBulkStep(1)}
                     >
-                      <Text style={styles.secondaryActionText}>Back</Text>
+                      <Text style={styles.secondaryActionText}>{t('zones.ui.back')}</Text>
                     </TouchableOpacity>
                     <TouchableOpacity
                       style={
@@ -3745,7 +3798,7 @@ export function AdminZoneManagementScreen({
                             : styles.disabledActionText
                         }
                       >
-                        Confirm Bulk Assignment
+                        {t('zones.ui.confirmBulkAssignment')}
                       </Text>
                     </TouchableOpacity>
                   </View>
@@ -3766,26 +3819,30 @@ export function AdminZoneManagementScreen({
                   <CheckIcon color={adminColors.success.text} />
                 </View>
                 <View style={styles.assignSuccessTitleWrap}>
-                  <Text style={styles.assignSuccessTitle}>Assignment Confirmed</Text>
+                  <Text style={styles.assignSuccessTitle}>{t('zones.ui.assignmentConfirmed')}</Text>
                   <Text style={styles.assignSuccessSubtitle}>
-                    {lastAssignmentResult.assignedFarmers.length}{' '}
-                    {lastAssignmentResult.assignedFarmers.length === 1 ? 'farmer' : 'farmers'}{' '}
-                    assigned to {lastAssignmentResult.zoneName} · {lastAssignmentResult.locationName}
+                    {lastAssignmentResult.assignedFarmers.length === 1
+                      ? t('zones.ui.assignedToOne', { zone: lastAssignmentResult.zoneName, location: lastAssignmentResult.locationName })
+                      : t('zones.ui.assignedToMany', {
+                          count: lastAssignmentResult.assignedFarmers.length,
+                          zone: lastAssignmentResult.zoneName,
+                          location: lastAssignmentResult.locationName,
+                        })}
                   </Text>
                 </View>
                 <View style={styles.assignSuccessSourcePill}>
-                  <Text style={styles.assignSuccessSourceText}>{lastAssignmentResult.source}</Text>
+                  <Text style={styles.assignSuccessSourceText}>{valueLabel(lastAssignmentResult.source)}</Text>
                 </View>
               </View>
 
               <View style={styles.dashedDivider} />
 
               <View style={styles.reviewRow}>
-                <Text style={styles.reviewLabel}>Zone</Text>
+                <Text style={styles.reviewLabel}>{t('zones.ui.zone')}</Text>
                 <Text style={styles.reviewValue}>{lastAssignmentResult.zoneName}</Text>
               </View>
               <View style={styles.reviewRow}>
-                <Text style={styles.reviewLabel}>Location</Text>
+                <Text style={styles.reviewLabel}>{t('zones.ui.location')}</Text>
                 <Text style={styles.reviewValue}>
                   {lastAssignmentResult.locationName} ({lastAssignmentResult.locationType})
                 </Text>
@@ -3796,14 +3853,14 @@ export function AdminZoneManagementScreen({
                   lastAssignmentResult.skippedCount === 0 && { borderBottomWidth: 0, paddingBottom: 0 },
                 ]}
               >
-                <Text style={styles.reviewLabel}>Assigned Farmers</Text>
+                <Text style={styles.reviewLabel}>{t('zones.ui.title.assignedFarmers')}</Text>
                 <Text style={[styles.reviewValue, { color: adminColors.success.text }]}>
                   {lastAssignmentResult.assignedFarmers.length}
                 </Text>
               </View>
               {lastAssignmentResult.skippedCount > 0 && (
                 <View style={[styles.reviewRow, { borderBottomWidth: 0, paddingBottom: 0 }]}>
-                  <Text style={styles.reviewLabel}>Skipped</Text>
+                  <Text style={styles.reviewLabel}>{t('zones.ui.skipped')}</Text>
                   <Text style={[styles.reviewValue, { color: adminColors.warning.text }]}>
                     {lastAssignmentResult.skippedCount}
                   </Text>
@@ -3812,12 +3869,12 @@ export function AdminZoneManagementScreen({
             </View>
 
             <Text style={styles.sectionHeading}>
-              Assigned farmers ({lastAssignmentResult.assignedFarmers.length})
+              {t('zones.ui.assignedFarmersCount', { count: lastAssignmentResult.assignedFarmers.length })}
             </Text>
 
             {lastAssignmentResult.assignedFarmers.length === 0 ? (
               <View style={styles.cardContainer}>
-                <Text style={styles.farmerMetaText}>No farmers were assigned.</Text>
+                <Text style={styles.farmerMetaText}>{t('zones.ui.noFarmersWereAssigned')}</Text>
               </View>
             ) : (
               lastAssignmentResult.assignedFarmers.map((farmer) => (
@@ -3826,7 +3883,7 @@ export function AdminZoneManagementScreen({
                     <Text style={styles.farmerName}>{farmer.name}</Text>
                     <View style={styles.farmerBadgeRow}>
                       <View style={styles.activeBadge}>
-                        <Text style={styles.activeBadgeText}>{farmer.status}</Text>
+                        <Text style={styles.activeBadgeText}>{valueLabel(farmer.status)}</Text>
                       </View>
                       <View
                         style={
@@ -3842,17 +3899,21 @@ export function AdminZoneManagementScreen({
                               : styles.pendingBadgeText
                           }
                         >
-                          {farmer.verification}
+                          {valueLabel(farmer.verification)}
                         </Text>
                       </View>
                     </View>
                   </View>
 
                   <Text style={styles.farmerCodeLoc}>
-                    {farmer.code} · {farmer.location}
+                    {t('zones.farmers.codeLoc', { code: farmer.code, location: farmer.location ?? ADMIN_NO_VALUE })}
                   </Text>
                   <Text style={styles.farmerMetaText}>
-                    {farmer.phone} · {farmer.farmingType} · {farmer.acres} acres
+                    {t('zones.farmers.metaLine', {
+                      phone: farmer.phone,
+                      type: farmer.farmingType ?? ADMIN_NO_VALUE,
+                      acres: farmer.acres === null ? ADMIN_NO_VALUE : t('zones.farmers.acresValue', { acres: farmer.acres }),
+                    })}
                   </Text>
 
                   <View style={styles.farmerCardBtnRow}>
@@ -3861,7 +3922,7 @@ export function AdminZoneManagementScreen({
                       activeOpacity={0.8}
                       onPress={() => handleNavigateToFarmerTransfer(farmer)}
                     >
-                      <Text style={styles.farmerCardBtnText}>Transfer Zone</Text>
+                      <Text style={styles.farmerCardBtnText}>{t('zones.ui.transferZone')}</Text>
                     </TouchableOpacity>
                   </View>
                 </View>
@@ -3878,7 +3939,7 @@ export function AdminZoneManagementScreen({
               }}
             >
               <Text style={styles.secondaryActionText}>
-                View All Farmers in {lastAssignmentResult.zoneName}
+                {t('zones.ui.viewAllFarmersIn', { zone: lastAssignmentResult.zoneName })}
               </Text>
             </TouchableOpacity>
 
@@ -3888,14 +3949,14 @@ export function AdminZoneManagementScreen({
                 activeOpacity={0.8}
                 onPress={() => handleNavigateToAssignFarmers('dashboard')}
               >
-                <Text style={styles.secondaryActionText}>Assign More</Text>
+                <Text style={styles.secondaryActionText}>{t('zones.ui.assignMore')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.primaryActionButton}
                 activeOpacity={0.8}
                 onPress={() => setCurrentView('dashboard')}
               >
-                <Text style={styles.primaryActionText}>Done</Text>
+                <Text style={styles.primaryActionText}>{t('zones.ui.done')}</Text>
               </TouchableOpacity>
             </View>
           </>
@@ -3908,7 +3969,7 @@ export function AdminZoneManagementScreen({
           <>
             {/* Find a Farmer Card */}
             <View style={styles.cardContainer}>
-              <Text style={styles.filterFieldLabel}>Find a farmer</Text>
+              <Text style={styles.filterFieldLabel}>{t('zones.ui.findAFarmer')}</Text>
               <TextInput
                 style={styles.formInput}
                 placeholder=""
@@ -3921,16 +3982,16 @@ export function AdminZoneManagementScreen({
                 activeOpacity={0.8}
                 onPress={notifyUnavailable}
               >
-                <Text style={styles.secondaryActionText}>Search</Text>
+                <Text style={styles.secondaryActionText}>{t('zones.ui.search')}</Text>
               </TouchableOpacity>
             </View>
 
             {/* Review Transfer Card */}
             <View style={styles.cardContainer}>
-              <Text style={[styles.sectionHeading, { marginBottom: 10 }]}>Review transfer</Text>
+              <Text style={[styles.sectionHeading, { marginBottom: 10 }]}>{t('zones.ui.reviewTransfer')}</Text>
 
               <View style={styles.reviewRow}>
-                <Text style={styles.reviewLabel}>Farmer</Text>
+                <Text style={styles.reviewLabel}>{t('zones.ui.farmer')}</Text>
                 <Text style={styles.reviewValue}>
                   {transferSelectedFarmer === null
                     ? ADMIN_NO_VALUE
@@ -3940,30 +4001,30 @@ export function AdminZoneManagementScreen({
               <View style={styles.dashedDivider} />
 
               <View style={styles.reviewRow}>
-                <Text style={styles.reviewLabel}>Current zone / location</Text>
+                <Text style={styles.reviewLabel}>{t('zones.ui.currentZoneLocation')}</Text>
                 <Text style={styles.reviewValue}>
                   {t('zones.transfer.currentLine', {
                     zone: findZone(zones, transferSelectedFarmer?.zoneId)?.name ?? ADMIN_NO_VALUE,
-                    location: ADMIN_NO_VALUE,
+                    location: transferSelectedFarmer?.location ?? ADMIN_NO_VALUE,
                   })}
                 </Text>
               </View>
               <View style={styles.dashedDivider} />
 
               <View style={styles.reviewRow}>
-                <Text style={styles.reviewLabel}>New zone</Text>
+                <Text style={styles.reviewLabel}>{t('zones.ui.newZone')}</Text>
                 <Text style={styles.reviewValue}>{ADMIN_NO_VALUE}</Text>
               </View>
               <View style={styles.dashedDivider} />
 
               <View style={styles.reviewRow}>
-                <Text style={styles.reviewLabel}>New location</Text>
+                <Text style={styles.reviewLabel}>{t('zones.ui.newLocation')}</Text>
                 <Text style={styles.reviewValue}>{ADMIN_NO_VALUE}</Text>
               </View>
               <View style={styles.dashedDivider} />
 
               <Text style={[styles.inputLabelRequired, { marginTop: 12 }]}>
-                Reason for transfer *
+                {t('zones.ui.reasonForTransfer')}
               </Text>
               <TextInput
                 style={[styles.formInput, { height: 75, textAlignVertical: 'top' }]}
@@ -3974,7 +4035,7 @@ export function AdminZoneManagementScreen({
                 value={transferReason}
                 onChangeText={setTransferReason}
               />
-              <Text style={styles.inputHelperText}>At least 5 characters.</Text>
+              <Text style={styles.inputHelperText}>{t('zones.ui.atLeast5Characters')}</Text>
             </View>
 
             {/* Action Buttons */}
@@ -3984,7 +4045,7 @@ export function AdminZoneManagementScreen({
                 activeOpacity={0.8}
                 onPress={() => setCurrentView('farmer_list')}
               >
-                <Text style={styles.secondaryActionText}>Cancel</Text>
+                <Text style={styles.secondaryActionText}>{t('zones.ui.cancel')}</Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={styles.primaryActionButton}
@@ -4005,12 +4066,12 @@ export function AdminZoneManagementScreen({
                   );
                 }}
               >
-                <Text style={styles.primaryActionText}>Confirm Transfer</Text>
+                <Text style={styles.primaryActionText}>{t('zones.ui.confirmTransfer')}</Text>
               </TouchableOpacity>
             </View>
 
             {/* Recent Transfers Section */}
-            <Text style={styles.sectionHeading}>Recent transfers</Text>
+            <Text style={styles.sectionHeading}>{t('zones.ui.recentTransfers')}</Text>
             <View style={[styles.cardContainer, { marginBottom: 20 }]}>
               {recentTransfers.length === 0 ? <Text style={styles.recentTransferText}>{ADMIN_NO_VALUE}</Text> : null}
               {recentTransfers.map((item, idx) => (
@@ -4042,11 +4103,11 @@ export function AdminZoneManagementScreen({
               <View style={styles.filterInputRow}>
                 <View style={styles.filterInputCol}>
                   <Text style={styles.filterInputLabel}>
-                    Date from <Text style={styles.optionalMutedText}>Optional</Text>
+                    {t('zones.ui.dateFrom')} <Text style={styles.optionalMutedText}>{t('zones.ui.optional')}</Text>
                   </Text>
                   <TextInput
                     style={styles.filterTextInput}
-                    placeholder="DD/MM/YYYY"
+                    placeholder={t('zones.ui.ddMmYyyy')}
                     placeholderTextColor={adminColors.placeholder}
                     value={reportDateFrom}
                     onChangeText={setReportDateFrom}
@@ -4054,11 +4115,11 @@ export function AdminZoneManagementScreen({
                 </View>
                 <View style={styles.filterInputCol}>
                   <Text style={styles.filterInputLabel}>
-                    Date to <Text style={styles.optionalMutedText}>Optional</Text>
+                    {t('zones.ui.dateTo')} <Text style={styles.optionalMutedText}>{t('zones.ui.optional')}</Text>
                   </Text>
                   <TextInput
                     style={styles.filterTextInput}
-                    placeholder="DD/MM/YYYY"
+                    placeholder={t('zones.ui.ddMmYyyy')}
                     placeholderTextColor={adminColors.placeholder}
                     value={reportDateTo}
                     onChangeText={setReportDateTo}
@@ -4068,7 +4129,7 @@ export function AdminZoneManagementScreen({
 
               {/* Zone Selector */}
               <View style={styles.filterFieldSpacing}>
-                <Text style={styles.filterInputLabel}>Zone</Text>
+                <Text style={styles.filterInputLabel}>{t('zones.ui.zone')}</Text>
                 <TouchableOpacity
                   style={styles.reportDropdownSelector}
                   activeOpacity={0.8}
@@ -4110,13 +4171,13 @@ export function AdminZoneManagementScreen({
               {/* Farmer Status & Farming Type Row */}
               <View style={styles.filterInputRow}>
                 <View style={styles.filterInputCol}>
-                  <Text style={styles.filterInputLabel}>Farmer status</Text>
+                  <Text style={styles.filterInputLabel}>{t('zones.ui.farmerStatus')}</Text>
                   <TouchableOpacity
                     style={styles.reportDropdownSelector}
                     activeOpacity={0.8}
                     onPress={() => setShowReportStatusDropdown((prev) => !prev)}
                   >
-                    <Text style={styles.reportDropdownSelectorText}>{reportFarmerStatus}</Text>
+                    <Text style={styles.reportDropdownSelectorText}>{valueLabel(reportFarmerStatus)}</Text>
                     <ChevronDownIcon color={adminColors.muted} />
                   </TouchableOpacity>
                   {showReportStatusDropdown && (
@@ -4139,7 +4200,7 @@ export function AdminZoneManagementScreen({
                               reportFarmerStatus === st && styles.inlineDropdownItemTextActive,
                             ]}
                           >
-                            {st}
+                            {valueLabel(st)}
                           </Text>
                         </TouchableOpacity>
                       ))}
@@ -4148,13 +4209,13 @@ export function AdminZoneManagementScreen({
                 </View>
 
                 <View style={styles.filterInputCol}>
-                  <Text style={styles.filterInputLabel}>Farming type</Text>
+                  <Text style={styles.filterInputLabel}>{t('zones.ui.farmingType')}</Text>
                   <TouchableOpacity
                     style={styles.reportDropdownSelector}
                     activeOpacity={0.8}
                     onPress={() => setShowReportTypeDropdown((prev) => !prev)}
                   >
-                    <Text style={styles.reportDropdownSelectorText}>{reportFarmingType}</Text>
+                    <Text style={styles.reportDropdownSelectorText}>{valueLabel(reportFarmingType)}</Text>
                     <ChevronDownIcon color={adminColors.muted} />
                   </TouchableOpacity>
                   {showReportTypeDropdown && (
@@ -4177,7 +4238,7 @@ export function AdminZoneManagementScreen({
                               reportFarmingType === ft && styles.inlineDropdownItemTextActive,
                             ]}
                           >
-                            {ft}
+                            {valueLabel(ft)}
                           </Text>
                         </TouchableOpacity>
                       ))}
@@ -4192,13 +4253,13 @@ export function AdminZoneManagementScreen({
                 activeOpacity={0.8}
                 onPress={handleExportReport}
               >
-                <Text style={styles.reportExportBtnText}>Export Report</Text>
+                <Text style={styles.reportExportBtnText}>{t('zones.ui.exportReport')}</Text>
               </TouchableOpacity>
             </View>
 
             {/* Section 1: Farmers by zone (incl. no zone) */}
             <View style={styles.reportSectionHeader}>
-              <Text style={styles.reportSectionTitle}>Farmers by zone (incl. no zone)</Text>
+              <Text style={styles.reportSectionTitle}>{t('zones.ui.farmersByZoneInclNoZone')}</Text>
             </View>
             <View style={styles.reportCard}>
               {report.farmersByZone.map((item, idx) => (
@@ -4222,39 +4283,39 @@ export function AdminZoneManagementScreen({
 
             {/* Section 2: Active vs inactive farmers */}
             <View style={styles.reportSectionHeader}>
-              <Text style={styles.reportSectionTitle}>Active vs inactive farmers</Text>
+              <Text style={styles.reportSectionTitle}>{t('zones.ui.activeVsInactiveFarmers')}</Text>
             </View>
             <View style={styles.reportCard}>
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Active</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.active')}</Text>
                 <Text style={styles.reportMetricValue}>{figure(report.active)}</Text>
               </View>
               <View style={styles.reportDashedDivider} />
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Inactive</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.inactive')}</Text>
                 <Text style={styles.reportMetricValue}>{figure(report.inactive)}</Text>
               </View>
             </View>
 
             {/* Section 3: Verified vs pending */}
             <View style={styles.reportSectionHeader}>
-              <Text style={styles.reportSectionTitle}>Verified vs pending</Text>
+              <Text style={styles.reportSectionTitle}>{t('zones.ui.verifiedVsPending')}</Text>
             </View>
             <View style={styles.reportCard}>
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Verified</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.verified')}</Text>
                 <Text style={styles.reportMetricValue}>{figure(report.verified)}</Text>
               </View>
               <View style={styles.reportDashedDivider} />
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Pending</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.pending')}</Text>
                 <Text style={styles.reportMetricValue}>{figure(report.pending)}</Text>
               </View>
             </View>
 
             {/* Section 4: Farming type */}
             <View style={styles.reportSectionHeader}>
-              <Text style={styles.reportSectionTitle}>Farming type</Text>
+              <Text style={styles.reportSectionTitle}>{t('zones.ui.farmingType')}</Text>
             </View>
             <View style={styles.reportCard}>
               {report.farmingTypes.map((item, idx) => (
@@ -4266,11 +4327,11 @@ export function AdminZoneManagementScreen({
                   ]}
                 >
                   <View style={styles.reportBarHeader}>
-                    <Text style={styles.reportBarLabel}>{t(`zones.report.type.${item.key}`)}</Text>
+                    <Text style={styles.reportBarLabel}>{farmingTypeText(item.type)}</Text>
                     <Text style={styles.reportBarCount}>{figure(item.count)}</Text>
                   </View>
                   <View style={styles.reportProgressTrack}>
-                    <View style={[styles.reportProgressFill, { width: shareOfMax(item.count, 0) as DimensionValue }]} />
+                    <View style={[styles.reportProgressFill, { width: shareOfMax(item.count, farmingTypeMax) as DimensionValue }]} />
                   </View>
                 </View>
               ))}
@@ -4278,16 +4339,16 @@ export function AdminZoneManagementScreen({
 
             {/* Section 5: Farm area & warehouse allocation */}
             <View style={styles.reportSectionHeader}>
-              <Text style={styles.reportSectionTitle}>Farm area & warehouse allocation</Text>
+              <Text style={styles.reportSectionTitle}>{t('zones.ui.farmAreaWarehouseAllocation')}</Text>
             </View>
             <View style={styles.reportCard}>
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Total farm area</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.totalFarmArea')}</Text>
                 <Text style={styles.reportMetricValue}>{figure(report.totalFarmAreaAcres)}</Text>
               </View>
               <View style={styles.reportDashedDivider} />
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Warehouses mapped</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.warehousesMapped')}</Text>
                 <Text style={styles.reportMetricValue}>
                   {report.mappedZones === null || report.activeZoneCount === null
                     ? ADMIN_NO_VALUE
@@ -4321,7 +4382,7 @@ export function AdminZoneManagementScreen({
                         : styles.zoneStatusBadgeInactiveText
                     }
                   >
-                    {deactivationZone.status}
+                    {valueLabel(deactivationZone.status)}
                   </Text>
                 </View>
               </View>
@@ -4332,11 +4393,11 @@ export function AdminZoneManagementScreen({
 
             {/* Dependencies Section */}
             <View style={styles.reportSectionHeader}>
-              <Text style={styles.reportSectionTitle}>Dependencies</Text>
+              <Text style={styles.reportSectionTitle}>{t('zones.ui.dependencies')}</Text>
             </View>
             <View style={styles.reportCard}>
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Farmers assigned</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.farmersAssigned')}</Text>
                 <Text style={styles.reportMetricValue}>
                   {figure(deactivationZone.farmersCount)}{' '}
                   <Text style={styles.reportMetricSubValue}>
@@ -4347,19 +4408,19 @@ export function AdminZoneManagementScreen({
               <View style={styles.reportDashedDivider} />
 
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Locations</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.locations')}</Text>
                 <Text style={styles.reportMetricValue}>{figure(deactivationZone.locationsCount)}</Text>
               </View>
               <View style={styles.reportDashedDivider} />
 
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Active warehouse mappings</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.activeWarehouseMappings')}</Text>
                 <Text style={styles.reportMetricValue}>{figure(deactivationZone.warehousesCount)}</Text>
               </View>
               <View style={styles.reportDashedDivider} />
 
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Zone manager</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.zoneManager')}</Text>
                 <Text style={styles.reportMetricValue}>
                   {!deactivationZone.managerLoaded ? ADMIN_NO_VALUE : (deactivationZone.manager ?? t('zones.manager.none'))}
                 </Text>
@@ -4367,7 +4428,7 @@ export function AdminZoneManagementScreen({
               <View style={styles.reportDashedDivider} />
 
               <View style={styles.reportMetricRow}>
-                <Text style={styles.reportMetricLabel}>Pending operations</Text>
+                <Text style={styles.reportMetricLabel}>{t('zones.ui.pendingOperations')}</Text>
                 <Text style={styles.reportMetricValue}>{ADMIN_NO_VALUE}</Text>
               </View>
             </View>
@@ -4386,19 +4447,19 @@ export function AdminZoneManagementScreen({
             {/* Reason Field */}
             <View style={styles.deactivationReasonWrap}>
               <Text style={styles.reasonLabel}>
-                Reason <Text style={styles.requiredAsterisk}>*</Text>
+                {t('zones.ui.reason')} <Text style={styles.requiredAsterisk}>*</Text>
               </Text>
               <TextInput
                 style={styles.reasonInput}
                 multiline
                 numberOfLines={3}
-                placeholder="Enter reason for status change..."
+                placeholder={t('zones.ui.enterReasonForStatusChange')}
                 placeholderTextColor={adminColors.placeholder}
                 value={deactivationReason}
                 onChangeText={setDeactivationReason}
               />
               <Text style={styles.reasonHelperText}>
-                At least 5 characters, recorded in the activity log.
+                {t('zones.ui.atLeast5CharactersRecordedIn')}
               </Text>
             </View>
 
@@ -4410,7 +4471,7 @@ export function AdminZoneManagementScreen({
                   activeOpacity={0.8}
                   onPress={handleDeactivateZone}
                 >
-                  <Text style={styles.deactivateOutlineBtnText}>Deactivate Zone</Text>
+                  <Text style={styles.deactivateOutlineBtnText}>{t('zones.ui.deactivateZone')}</Text>
                 </TouchableOpacity>
               ) : (
                 <>
@@ -4419,14 +4480,14 @@ export function AdminZoneManagementScreen({
                     activeOpacity={0.8}
                     onPress={handleReactivateZone}
                   >
-                    <Text style={styles.reactivateSolidBtnText}>Reactivate Zone</Text>
+                    <Text style={styles.reactivateSolidBtnText}>{t('zones.ui.reactivateZone')}</Text>
                   </TouchableOpacity>
                   <TouchableOpacity
                     style={styles.archiveOutlineBtn}
                     activeOpacity={0.8}
                     onPress={handleArchiveZone}
                   >
-                    <Text style={styles.archiveOutlineBtnText}>Archive Zone</Text>
+                    <Text style={styles.archiveOutlineBtnText}>{t('zones.ui.archiveZone')}</Text>
                   </TouchableOpacity>
                 </>
               )}
@@ -4468,7 +4529,7 @@ export function AdminZoneManagementScreen({
                     handleNavigateToDetails(target);
                   }}
                 >
-                  <Text style={styles.zoneActionSheetBtnText}>View Details</Text>
+                  <Text style={styles.zoneActionSheetBtnText}>{t('zones.ui.viewDetails')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4480,7 +4541,7 @@ export function AdminZoneManagementScreen({
                     handleNavigateToEditZone(target);
                   }}
                 >
-                  <Text style={styles.zoneActionSheetBtnText}>Edit Zone</Text>
+                  <Text style={styles.zoneActionSheetBtnText}>{t('zones.ui.title.editZone')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4492,7 +4553,7 @@ export function AdminZoneManagementScreen({
                     handleNavigateToLocationManagement(target.name);
                   }}
                 >
-                  <Text style={styles.zoneActionSheetBtnText}>Manage Locations</Text>
+                  <Text style={styles.zoneActionSheetBtnText}>{t('zones.ui.manageLocations')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4505,7 +4566,7 @@ export function AdminZoneManagementScreen({
                     handleNavigateToAssignFarmers('list');
                   }}
                 >
-                  <Text style={styles.zoneActionSheetBtnText}>Assign Farmers</Text>
+                  <Text style={styles.zoneActionSheetBtnText}>{t('zones.ui.title.assignFarmers')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4518,7 +4579,7 @@ export function AdminZoneManagementScreen({
                     handleNavigateToReports();
                   }}
                 >
-                  <Text style={styles.zoneActionSheetBtnText}>View Reports</Text>
+                  <Text style={styles.zoneActionSheetBtnText}>{t('zones.ui.viewReports')}</Text>
                 </TouchableOpacity>
 
                 <TouchableOpacity
@@ -4539,7 +4600,7 @@ export function AdminZoneManagementScreen({
                       actionMenuZone.status === 'Active' && styles.zoneActionSheetDangerText,
                     ]}
                   >
-                    {actionMenuZone.status === 'Active' ? 'Deactivate Zone' : 'Zone Status'}
+                    {actionMenuZone.status === 'Active' ? t('zones.ui.deactivateZone') : t('zones.ui.zoneStatusAction')}
                   </Text>
                 </TouchableOpacity>
 
@@ -4548,7 +4609,7 @@ export function AdminZoneManagementScreen({
                   activeOpacity={0.8}
                   onPress={() => setActionMenuZone(null)}
                 >
-                  <Text style={styles.zoneActionSheetBtnText}>Close</Text>
+                  <Text style={styles.zoneActionSheetBtnText}>{t('zones.ui.close')}</Text>
                 </TouchableOpacity>
               </>
             )}

@@ -62,6 +62,7 @@ function summary(over: Partial<FarmerSummaryDto> = {}): FarmerSummaryDto {
     expiredCertifications: 0,
     activeSubscriptions: 0,
     approvalInbox: 0,
+    unassignedFarmers: 10,
     zones: [
       { id: Z1, code: 'ZONE-OOTY', name: 'Ooty Zone', count: 60, ratio: 0.6 },
       { id: Z2, code: 'ZONE-COONOOR', name: 'Coonoor Zone', count: 30, ratio: 0.3 },
@@ -160,7 +161,7 @@ describe('per-zone farmer counts come from the farmers summary', () => {
     expect(views.map((v) => v.farmersCount)).toEqual([60, 30]);
   });
 
-  it('a zone the summary does not list (it lists ACTIVE zones only) has NO count: null, never 0', () => {
+  it('a zone the summary does not list has NO count: null, never 0', () => {
     const views = toZoneViews([zone({ id: Z3, isActive: false })], summary());
     expect(views[0]?.farmersCount).toBeNull();
   });
@@ -200,17 +201,16 @@ describe('dashboard KPIs state only what the data supports', () => {
     expect(k).toMatchObject({ totalZones: 3, activeZones: 2, inactiveZones: 1 });
   });
 
-  it('assigned = the sum of the zone counts, unassigned = registered - assigned, when every zone has a count', () => {
+  it('assigned = the sum of the summary zone counts, unassigned = the summary unassignedFarmers (BR-313)', () => {
     const k = zoneKpis(zones, summary(), warehouses);
     expect(k).toMatchObject({ registeredFarmers: 100, assignedFarmers: 90, unassignedFarmers: 10 });
   });
 
-  it('with an uncounted (inactive) zone the assigned and unassigned totals dash: those farmers are not "unassigned"', () => {
-    const withInactive = [...zones, ...toZoneViews([zone({ id: Z3, isActive: false })], summary())];
-    const k = zoneKpis(withInactive, summary(), warehouses);
-    expect(k.assignedFarmers).toBeNull();
-    expect(k.unassignedFarmers).toBeNull();
-    expect(k.registeredFarmers).toBe(100);
+  it('BR-313: a zone the summary does not list has no count of its own, but the totals come from the summary, not from the zone list', () => {
+    const withUnlisted = [...zones, ...toZoneViews([zone({ id: Z3, isActive: false })], summary())];
+    expect(withUnlisted[2]?.farmersCount).toBeNull();
+    const k = zoneKpis(withUnlisted, summary(), warehouses);
+    expect(k).toMatchObject({ registeredFarmers: 100, assignedFarmers: 90, unassignedFarmers: 10 });
   });
 
   it('counts only ACTIVE warehouses as main and sub', () => {

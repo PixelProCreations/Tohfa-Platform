@@ -15,6 +15,7 @@ vi.mock('react-native', async () => {
   const R = await import('react');
   return {
     Alert: { alert: () => undefined },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     // A real Modal renders nothing while hidden; mirror that so "opens the sheet" is observable.
     Modal: ({ visible, children, testID }: { visible?: boolean; children?: React.ReactNode; testID?: string }) =>
       visible ? R.createElement('Modal', { visible, testID }, children) : null,

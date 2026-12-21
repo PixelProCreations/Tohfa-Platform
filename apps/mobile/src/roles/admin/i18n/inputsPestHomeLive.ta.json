@@ -1,0 +1,14 @@
+{
+  "inputsPestHome.live.updated": "புதுப்பிக்கப்பட்டது {{when}}",
+  "inputsPestHome.live.active": "செயலில்",
+  "inputsPestHome.live.pestMetaOne": "1 பயிர் · புதுப்பிக்கப்பட்டது {{when}}",
+  "inputsPestHome.live.pestMetaMany": "{{count}} பயிர்கள் · புதுப்பிக்கப்பட்டது {{when}}",
+  "inputsPestHome.live.attentionNone": "கவனிக்க எதுவும் இல்லை",
+  "inputsPestHome.live.attentionOne": "ஒப்புதலுக்காக 1 இடுபொருள் கோரிக்கை காத்திருக்கிறது",
+  "inputsPestHome.live.attentionMany": "ஒப்புதலுக்காக {{count}} இடுபொருள் கோரிக்கைகள் காத்திருக்கின்றன",
+  "inputsPestHome.live.attentionBadge": "பரிசீலிக்க",
+  "inputsPestHome.live.attentionLatest": "சமீபத்திய கோரிக்கை: {{name}}",
+  "inputsPestHome.live.nothingYet": "இதுவரை எதுவும் இல்லை",
+  "inputsPestHome.live.loadError": "சமீபத்திய எண்களை ஏற்ற முடியவில்லை.",
+  "inputsPestHome.live.retry": "மீண்டும் முயல்க"
+}

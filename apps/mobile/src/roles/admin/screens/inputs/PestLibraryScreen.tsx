@@ -12,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { tokens } from '@tohfa/design-tokens';
 
 import {
   adminColors,
@@ -23,7 +24,34 @@ import {
 } from '../../theme';
 import { useAdminMutation, useAdminQuery } from '../../api/hooks';
 import { adminKeys } from '../../api/queryKeys';
-import { createPest, listPestLibrary, type PestLibraryItem } from '../../api/pestLibrary';
+import {
+  createPest,
+  listPestLibrary,
+  listTreatmentGuides,
+  updatePest,
+  type PestLibraryItem,
+} from '../../api/pestLibrary';
+import { adminErrorKey } from '../../api/errors';
+import { useAdminInputs } from '../../api/inputsHooks';
+import { useCropMasterList } from '../../api/produceHooks';
+import type { Can } from '../../permissions/can';
+import { t } from '../../i18n';
+import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { TREATMENT_GUIDES_MODULE } from './ApplicationTreatmentGuidesScreen';
+import {
+  activeTogglePayload,
+  buildPestCreate,
+  buildPestPatch,
+  cropPickerOptions,
+  formatAdminDate,
+  guideListQuery,
+  pestFormFromItem,
+  pestListQuery,
+  selectedCropNames,
+  toggleId,
+  validatePestForm,
+  type PestFormError,
+} from './pestFormLogic';
 import {
   BackArrowIcon,
   PlusIcon,
@@ -48,32 +76,24 @@ export interface PestItem {
   metaLine?: string | undefined;
   symptoms?: string | undefined;
   treatment?: string | undefined;
+  /** False once retired (BR-308); retired rows are listed only with "Include retired". */
+  isActive?: boolean | undefined;
+  /** The server row, so the edit form starts from real values. */
+  raw?: PestLibraryItem | undefined;
 }
 
 // ─── API wiring ──────────────────────────────────────────────────────────────
 
 /** Module segment of the pest library query keys; mutations invalidate by this prefix. */
-const PEST_LIBRARY_MODULE = 'pestLibrary';
-
-/** Server maximum for `limit` (adminListPestLibraryQuery). Search/filter stay client-side. */
-const PEST_LIBRARY_PAGE_LIMIT = 100;
-
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-/** '2026-10-09T...' -> '9 Oct 2026'. Manual on purpose: Hermes' Intl support is not guaranteed. */
-function formatUpdatedDate(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
-}
+export const PEST_LIBRARY_MODULE = 'pestLibrary';
 
 /**
- * Maps one `/admin/pest-library` row to the screen's PestItem. The API only
- * returns active rows, so every mapped item is 'Published'; there is no Draft
- * state server-side (the Draft filter chip therefore matches nothing for now).
+ * Maps one `/admin/pest-library` row to the screen's PestItem. Active rows are
+ * 'Published'; a retired row (listed only with includeInactive) is 'Retired'.
+ * There is no Draft state server-side (the Draft filter chip matches nothing).
  */
 export function mapPestLibraryItem(item: PestLibraryItem): PestItem {
-  const updatedDate = formatUpdatedDate(item.createdAt);
+  const updatedDate = formatAdminDate(item.updatedAt);
   const crops = item.crops.join(', ');
   const metaLine = [
     item.category,
@@ -91,18 +111,22 @@ export function mapPestLibraryItem(item: PestLibraryItem): PestItem {
     crop: item.crops[0],
     crops: crops || undefined,
     severity: item.riskLevel,
-    status: 'Published',
+    status: item.isActive === false ? 'Retired' : 'Published',
     riskPeriod: item.season ?? undefined,
     updatedDate,
     metaLine,
     symptoms: item.symptoms[0],
     treatment: item.organicTreatments[0],
+    isActive: item.isActive !== false,
+    raw: item,
   };
 }
 
 // ─── Component Props ──────────────────────────────────────────────────────────
 
 export interface PestLibraryScreenProps {
+  /** Fail closed: without `can` nothing is listed and no write action is offered. */
+  can?: Can | undefined;
   onBack: () => void;
   onAddNewPest?: () => void;
   onSelectPest?: (pest: PestItem) => void;
@@ -110,19 +134,51 @@ export interface PestLibraryScreenProps {
 }
 
 export function PestLibraryScreen({
+  can,
   onBack,
   onAddNewPest,
   onSelectPest,
   onEditPest,
 }: PestLibraryScreenProps): React.JSX.Element {
+  const canView = can?.('pest.library.view') === true;
+  const canManage = can?.('pest.library.manage') === true;
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Published' | 'Draft'>('All');
   const [showFilterModal, setShowFilterModal] = useState(false);
+  const [includeRetired, setIncludeRetired] = useState(false);
 
+  const listQuery = pestListQuery(includeRetired);
   const pestsQuery = useAdminQuery(
-    adminKeys.scoped(PEST_LIBRARY_MODULE, undefined, { resource: 'list', limit: PEST_LIBRARY_PAGE_LIMIT }),
-    (signal) => listPestLibrary({ limit: PEST_LIBRARY_PAGE_LIMIT }, signal),
+    adminKeys.scoped(PEST_LIBRARY_MODULE, undefined, { resource: 'list', ...listQuery }),
+    (signal) => listPestLibrary(listQuery, signal),
+    { enabled: canView },
   );
+
+  const toggleActive = useAdminMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) => updatePest(id, activeTogglePayload(isActive)),
+    invalidates: [adminKeys.module(PEST_LIBRARY_MODULE)],
+  });
+
+  /** Retire / reactivate after an explicit confirm; nothing is sent on Cancel. */
+  const confirmToggleActive = (item: PestItem) => {
+    const active = item.isActive !== false;
+    Alert.alert(
+      t(active ? 'pestCatalog.retire.pestTitle' : 'pestCatalog.reactivate.pestTitle', { name: item.name }),
+      t(active ? 'pestCatalog.retire.pestBody' : 'pestCatalog.reactivate.pestBody'),
+      [
+        { text: t('pestCatalog.action.cancel'), style: 'cancel' },
+        {
+          text: t(active ? 'pestCatalog.action.retire' : 'pestCatalog.action.reactivate'),
+          style: active ? 'destructive' : 'default',
+          onPress: () =>
+            toggleActive.mutate(
+              { id: item.id, isActive: active },
+              { onError: (err) => Alert.alert(t('pestCatalog.error.saveTitle'), t(adminErrorKey(err))) },
+            ),
+        },
+      ],
+    );
+  };
   const pests = useMemo(
     () => (pestsQuery.data?.items ?? []).map(mapPestLibraryItem),
     [pestsQuery.data],
@@ -160,14 +216,17 @@ export function PestLibraryScreen({
 
           <Text style={styles.headerTitle}>Pest & Disease Library</Text>
 
-          <TouchableOpacity
-            style={styles.headerAddBtn}
-            onPress={onAddNewPest}
-            activeOpacity={0.8}
-            accessibilityLabel="Add new pest or disease"
-          >
-            <PlusIcon size={20} color={adminColors.onBrand} />
-          </TouchableOpacity>
+          {canManage ? (
+            <TouchableOpacity
+              style={styles.headerAddBtn}
+              onPress={onAddNewPest}
+              activeOpacity={0.8}
+              accessibilityLabel="Add new pest or disease"
+              testID="pest-add"
+            >
+              <PlusIcon size={20} color={adminColors.onBrand} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -177,6 +236,15 @@ export function PestLibraryScreen({
         contentContainerStyle={styles.scrollPad}
         showsVerticalScrollIndicator={false}
       >
+        {!canView ? (
+          <AdminEmptyState
+            title={t('pestCatalog.list.noAccess.title')}
+            subtitle={t('pestCatalog.list.noAccess.body')}
+            variant="compact"
+            testID="pest-no-access"
+          />
+        ) : (
+        <>
         {/* Search Bar with Filter Sliders Icon */}
         <View style={styles.searchBar}>
           <SearchIcon size={18} color={adminColors.muted} />
@@ -197,21 +265,47 @@ export function PestLibraryScreen({
           </TouchableOpacity>
         </View>
 
+        {/* Include retired toggle (sends includeInactive=true) */}
+        <View style={styles.statusChipsRow}>
+          <TouchableOpacity
+            style={[styles.statusChip, includeRetired && styles.statusChipActive]}
+            onPress={() => setIncludeRetired((v) => !v)}
+            activeOpacity={0.8}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: includeRetired }}
+            testID="pest-include-retired"
+          >
+            <Text style={[styles.statusChipText, includeRetired && styles.statusChipTextActive]}>
+              {t('pestCatalog.filter.includeRetired')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Records Count */}
         {pestsQuery.isLoading ? (
           <ActivityIndicator color={adminColors.brand} style={{ marginVertical: adminSpacing.md }} />
         ) : pestsQuery.isError ? (
-          <TouchableOpacity onPress={() => void pestsQuery.refetch()} activeOpacity={0.7}>
+          <TouchableOpacity onPress={() => void pestsQuery.refetch()} activeOpacity={0.7} testID="pest-retry">
             <Text style={styles.recordsCount}>Could not load the library. Tap to retry.</Text>
           </TouchableOpacity>
         ) : (
           <Text style={styles.recordsCount}>{filteredPests.length} records</Text>
         )}
 
+        {!pestsQuery.isLoading && !pestsQuery.isError && filteredPests.length === 0 ? (
+          <AdminEmptyState
+            title={pests.length === 0 ? t('pestCatalog.list.empty.title') : t('pestCatalog.list.empty.filtered')}
+            subtitle={pests.length === 0 ? t('pestCatalog.list.empty.subtitle') : undefined}
+            variant="compact"
+            testID="pest-empty"
+          />
+        ) : null}
+
         {/* Pest / Disease Cards List */}
         {filteredPests.map((item) => {
-          const isPublished = item.status === 'Published';
-          const isDraft = item.status === 'Draft';
+          const isRetired = item.isActive === false;
+          const isPublished = !isRetired && item.status === 'Published';
+          const isDraft = isRetired || item.status === 'Draft';
 
           return (
             <TouchableOpacity
@@ -236,7 +330,7 @@ export function PestLibraryScreen({
                       isDraft && styles.badgeTextDraft,
                     ]}
                   >
-                    {item.status}
+                    {isRetired ? t('pestCatalog.badge.retired') : item.status}
                   </Text>
                 </View>
               </View>
@@ -245,10 +339,7 @@ export function PestLibraryScreen({
                 <Text style={styles.scientificName}>{item.scientificName}</Text>
               ) : null}
 
-              <Text style={styles.cardLineMeta}>
-                {item.metaLine ||
-                  `${item.type || 'Pest'} · ${item.crops || 'Tomato'} · ${item.riskPeriod || ''} · Updated ${item.updatedDate}`}
-              </Text>
+              {item.metaLine ? <Text style={styles.cardLineMeta}>{item.metaLine}</Text> : null}
 
               <View style={styles.actionsRow}>
                 <TouchableOpacity
@@ -258,34 +349,54 @@ export function PestLibraryScreen({
                   <Text style={styles.actionLink}>View</Text>
                 </TouchableOpacity>
 
-                <TouchableOpacity
-                  onPress={() => {
-                    if (onEditPest) {
-                      onEditPest(item);
-                    } else if (onAddNewPest) {
-                      onAddNewPest();
-                    }
-                  }}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.actionLink}>Edit</Text>
-                </TouchableOpacity>
+                {canManage ? (
+                  <TouchableOpacity
+                    onPress={() => onEditPest?.(item)}
+                    activeOpacity={0.7}
+                    testID={`pest-edit-${item.id}`}
+                  >
+                    <Text style={styles.actionLink}>Edit</Text>
+                  </TouchableOpacity>
+                ) : null}
 
                 <TouchableOpacity
                   onPress={() =>
                     Alert.alert(
                       `${item.name} History`,
-                      `Record ID: ${item.id}\nUpdated on ${item.updatedDate} by Agronomy Team.`
+                      [
+                        t('pestCatalog.history.recordId', { id: item.id }),
+                        formatAdminDate(item.raw?.createdAt)
+                          ? t('pestCatalog.history.created', { date: formatAdminDate(item.raw?.createdAt) })
+                          : '',
+                        item.updatedDate ? t('pestCatalog.history.updated', { date: item.updatedDate }) : '',
+                      ]
+                        .filter((line) => line.length > 0)
+                        .join('\n'),
                     )
                   }
                   activeOpacity={0.7}
                 >
                   <Text style={styles.actionLink}>History</Text>
                 </TouchableOpacity>
+
+                {canManage ? (
+                  <TouchableOpacity
+                    onPress={() => confirmToggleActive(item)}
+                    disabled={toggleActive.isPending}
+                    activeOpacity={0.7}
+                    testID={`pest-toggle-${item.id}`}
+                  >
+                    <Text style={styles.actionLink}>
+                      {isRetired ? t('pestCatalog.action.reactivate') : t('pestCatalog.action.retire')}
+                    </Text>
+                  </TouchableOpacity>
+                ) : null}
               </View>
             </TouchableOpacity>
           );
         })}
+        </>
+        )}
 
         <View style={{ height: 60 }} />
       </ScrollView>
@@ -351,110 +462,231 @@ export function PestLibraryScreen({
 // ─── Add New Pest Screen ────────────────────────────────────────────────────
 
 export interface AddNewPestScreenProps {
+  /** Fail closed: Save needs pest.library.manage; the crop picker needs admin.crop_taxonomy.manage. */
+  can?: Can | undefined;
   onBack: () => void;
   onSave?: (pest: Partial<PestItem>) => void;
   initialPest?: PestItem | null | undefined;
   isEditing?: boolean;
 }
 
+type PestPickerKind = 'category' | 'organic' | 'guide';
+
+/** "Pest or disease" choices (category is free text on the server; an existing value outside this list still shows). */
+const PEST_CATEGORY_OPTIONS = ['Disease', 'Pest', 'Nematode', 'Weed'];
+
 export function AddNewPestScreen({
+  can,
   onBack,
   onSave,
   initialPest,
   isEditing = false,
 }: AddNewPestScreenProps): React.JSX.Element {
-  const [commonName, setCommonName] = useState(initialPest?.name || '');
-  const [scientificName, setScientificName] = useState(initialPest?.scientificName || '');
-  const [pestOrDisease, setPestOrDisease] = useState(initialPest?.type || '');
-  const [descriptionNotes, setDescriptionNotes] = useState(initialPest?.symptoms || '');
-  const [verificationSource, setVerificationSource] = useState('Agronomy Field Survey');
+  const canManage = can?.('pest.library.manage') === true;
+  /** The crop master list needs admin.crop_taxonomy.manage (Farmer Admin lacks it): then crops are read-only. */
+  const cropsEditable = can?.('admin.crop_taxonomy.manage') === true;
+  const canViewInputs = can?.('inputs.catalog.view') === true;
+  const canViewGuides = can?.('pest.library.view') === true;
+  const raw = initialPest?.raw;
+  const [initialForm] = useState(() => pestFormFromItem(isEditing ? raw : undefined));
 
-  const [applicableCrops, setApplicableCrops] = useState(initialPest?.crops || initialPest?.crop || '');
-  const [affectedPlantParts, setAffectedPlantParts] = useState('Leaves, Stems & Fruits');
-  const [visibleSymptoms, setVisibleSymptoms] = useState(initialPest?.symptoms || '');
+  const [commonName, setCommonName] = useState(initialForm.name);
+  const [scientificName, setScientificName] = useState(initialForm.scientificName);
+  const [pestOrDisease, setPestOrDisease] = useState(initialForm.category);
+  // Not stored by the server (used as symptoms on create only when "Visible symptoms" is empty).
+  const [descriptionNotes, setDescriptionNotes] = useState(initialForm.descriptionNotes);
+  // Not stored by the server.
+  const [verificationSource, setVerificationSource] = useState('');
+
+  const [selectedCropIds, setSelectedCropIds] = useState<string[]>(initialForm.cropIds);
+  // Not stored by the server.
+  const [affectedPlantParts, setAffectedPlantParts] = useState('');
+  const [visibleSymptoms, setVisibleSymptoms] = useState(initialForm.symptomsText);
+  // Not stored by the server.
   const [identificationIndicators, setIdentificationIndicators] = useState('');
+  // Not stored by the server.
   const [similarConditions, setSimilarConditions] = useState('');
 
-  const [knownRiskPeriod, setKnownRiskPeriod] = useState(initialPest?.riskPeriod || '');
-  const [growingConditions, setGrowingConditions] = useState('High humidity, cool nights');
+  const [knownRiskPeriod, setKnownRiskPeriod] = useState(initialForm.season);
+  // Not stored by the server.
+  const [growingConditions, setGrowingConditions] = useState('');
+  // Not stored by the server.
   const [weatherRiskInfo, setWeatherRiskInfo] = useState('');
-  const [severityGuidance, setSeverityGuidance] = useState(initialPest?.severity || 'Medium');
+  const [severityGuidance, setSeverityGuidance] = useState(initialForm.riskLevel);
 
-  const [preventivePractices, setPreventivePractices] = useState('Crop rotation, balanced irrigation');
-  const [linkedOrganicTreatment, setLinkedOrganicTreatment] = useState(initialPest?.treatment || '');
+  const [preventivePractices, setPreventivePractices] = useState(initialForm.preventionText);
+  const [organicTreatments, setOrganicTreatments] = useState<string[]>(initialForm.organicTreatments);
+  // Not stored by the server.
   const [applicationGuide, setApplicationGuide] = useState('');
-  const [safetyPrecautions, setSafetyPrecautions] = useState('Wear protective gear during spray application');
+  // Not stored by the server.
+  const [safetyPrecautions, setSafetyPrecautions] = useState('');
+  const [recommendedTreatment, setRecommendedTreatment] = useState(initialForm.recommendedTreatment);
+  const [intervalDays, setIntervalDays] = useState(initialForm.intervalDays);
+  const [phiDays, setPhiDays] = useState(initialForm.phiDays);
 
-  const [pickerTitle, setPickerTitle] = useState('');
-  const [pickerOptions, setPickerOptions] = useState<string[]>([]);
-  const [pickerOnSelect, setPickerOnSelect] = useState<(v: string) => void>(() => () => {});
-  const [showPicker, setShowPicker] = useState(false);
+  const [pickerKind, setPickerKind] = useState<PestPickerKind | null>(null);
+  const [showCropPicker, setShowCropPicker] = useState(false);
+  // Option lists load the first time their picker opens, not with the form.
+  const [inputsWanted, setInputsWanted] = useState(false);
+  const [guidesWanted, setGuidesWanted] = useState(false);
+  const [cropsWanted, setCropsWanted] = useState(false);
 
-  const openSelect = (title: string, options: string[], onSelect: (v: string) => void) => {
-    setPickerTitle(title);
-    setPickerOptions(options);
-    setPickerOnSelect(() => onSelect);
-    setShowPicker(true);
+  const approvedInputs = useAdminInputs(
+    { status: 'APPROVED' },
+    { enabled: canViewInputs && inputsWanted },
+  );
+  const guideQuery = guideListQuery(false);
+  const guidesQuery = useAdminQuery(
+    adminKeys.scoped(TREATMENT_GUIDES_MODULE, undefined, { ...guideQuery }),
+    (signal) => listTreatmentGuides(guideQuery, signal),
+    { enabled: canViewGuides && guidesWanted },
+  );
+  const cropMaster = useCropMasterList({ enabled: cropsEditable && cropsWanted });
+  const cropItems = cropMaster.data?.items;
+  const cropOptions = useMemo(
+    () => cropPickerOptions(cropItems ?? [], selectedCropIds),
+    [cropItems, selectedCropIds],
+  );
+  const cropNames = selectedCropNames(selectedCropIds, cropItems, {
+    cropIds: initialForm.cropIds,
+    crops: isEditing ? raw?.crops ?? [] : [],
+  });
+
+  const openPicker = (kind: PestPickerKind) => {
+    if (kind === 'organic') setInputsWanted(true);
+    if (kind === 'guide') setGuidesWanted(true);
+    setPickerKind(kind);
   };
+  const openCropPicker = () => {
+    setCropsWanted(true);
+    setShowCropPicker(true);
+  };
+
+  /** Rows for the open picker; `clear` adds a "None" row for optional fields. */
+  const picker = useMemo((): {
+    title: string;
+    options: string[];
+    clear: boolean;
+    state: string | null;
+    onSelect: (v: string | null) => void;
+  } | null => {
+    if (pickerKind === 'category') {
+      return {
+        title: 'Pest or Disease',
+        options: PEST_CATEGORY_OPTIONS,
+        clear: false,
+        state: null,
+        onSelect: (v) => setPestOrDisease(v ?? ''),
+      };
+    }
+    if (pickerKind === 'organic') {
+      const names = approvedInputs.items.map((i) => i.name);
+      return {
+        title: 'Organic Treatment',
+        options: names,
+        clear: true,
+        state: !canViewInputs
+          ? t('pestCatalog.picker.noInputAccess')
+          : approvedInputs.isLoading
+            ? t('pestCatalog.picker.loading')
+            : approvedInputs.error
+              ? t('pestCatalog.picker.loadError')
+              : names.length === 0
+                ? t('pestCatalog.picker.emptyInputs')
+                : null,
+        onSelect: (v) => setOrganicTreatments(v === null ? [] : [v]),
+      };
+    }
+    if (pickerKind === 'guide') {
+      const titles = (guidesQuery.data?.items ?? []).map((g) => g.title);
+      return {
+        title: 'Application Guide',
+        options: titles,
+        clear: true,
+        state: guidesQuery.isLoading
+          ? t('pestCatalog.picker.loading')
+          : guidesQuery.isError
+            ? t('pestCatalog.picker.loadError')
+            : titles.length === 0
+              ? t('pestCatalog.picker.emptyGuides')
+              : null,
+        onSelect: (v) => setApplicationGuide(v ?? ''),
+      };
+    }
+    return null;
+  }, [pickerKind, approvedInputs.items, approvedInputs.isLoading, approvedInputs.error, canViewInputs, guidesQuery.data, guidesQuery.isLoading, guidesQuery.isError]);
 
   const createMutation = useAdminMutation({
     mutationFn: (body: Parameters<typeof createPest>[0]) => createPest(body),
     // Refetch the library list so the new record shows up.
     invalidates: [adminKeys.module(PEST_LIBRARY_MODULE)],
   });
+  const updateMutation = useAdminMutation({
+    mutationFn: ({ id, body }: { id: string; body: Parameters<typeof updatePest>[1] }) => updatePest(id, body),
+    invalidates: [adminKeys.module(PEST_LIBRARY_MODULE)],
+  });
+
+  const showFormError = (error: PestFormError) => {
+    if (error === 'name') {
+      Alert.alert('Common name required', 'Enter the common name (at least 2 characters).');
+    } else if (error === 'category') {
+      Alert.alert('Pest or disease required', 'Select whether this is a pest or a disease.');
+    } else {
+      const field = t(error === 'intervalDays' ? 'pestCatalog.form.intervalDays' : 'pestCatalog.form.phiDays');
+      Alert.alert(t('pestCatalog.error.formTitle'), t('pestCatalog.error.daysInvalid', { field }));
+    }
+  };
+
+  const onSaved = (saved: PestLibraryItem) => {
+    if (onSave) {
+      onSave(mapPestLibraryItem(saved));
+    } else {
+      onBack();
+    }
+  };
+  const onSaveError = (err: unknown) => {
+    Alert.alert(t('pestCatalog.error.saveTitle'), t(adminErrorKey(err)));
+  };
 
   const handleSave = () => {
+    if (!canManage) return;
+    const values = {
+      ...initialForm,
+      name: commonName,
+      scientificName,
+      category: pestOrDisease,
+      descriptionNotes,
+      symptomsText: visibleSymptoms,
+      season: knownRiskPeriod,
+      riskLevel: severityGuidance,
+      preventionText: preventivePractices,
+      organicTreatments,
+      recommendedTreatment,
+      intervalDays,
+      phiDays,
+      cropIds: selectedCropIds,
+    };
+    const error = validatePestForm(values);
+    if (error) {
+      showFormError(error);
+      return;
+    }
+
     if (isEditing) {
-      // TODO: the API has no update endpoint for /admin/pest-library yet (POST only). Once a
-      // PATCH exists, call it here and invalidate adminKeys.module(PEST_LIBRARY_MODULE). Until
-      // then nothing is persisted; the old code mutated the `initialPest` prop in place, which
-      // looked saved but never reached the server.
-      Alert.alert('Editing not available', 'Existing pest and disease records cannot be edited yet.');
+      if (!raw) {
+        Alert.alert(t('pestCatalog.error.saveTitle'), t('admin.error.generic'));
+        return;
+      }
+      const body = buildPestPatch(raw, values, { cropsEditable });
+      if (Object.keys(body).length === 0) {
+        Alert.alert(t('pestCatalog.form.nothingChanged'));
+        return;
+      }
+      updateMutation.mutate({ id: raw.id, body }, { onSuccess: onSaved, onError: onSaveError });
       return;
     }
 
-    const name = commonName.trim();
-    const category = pestOrDisease.trim();
-    if (name.length < 2) {
-      Alert.alert('Common name required', 'Enter the common name (at least 2 characters).');
-      return;
-    }
-    if (!category) {
-      Alert.alert('Pest or disease required', 'Select whether this is a pest or a disease.');
-      return;
-    }
-
-    const nonEmpty = (v: string): string[] => (v.trim() ? [v.trim()] : []);
-    const crops = applicableCrops
-      .split(',')
-      .map((c) => c.trim())
-      .filter((c) => c.length > 0);
-
-    createMutation.mutate(
-      {
-        name,
-        category,
-        ...(scientificName.trim() ? { scientificName: scientificName.trim() } : {}),
-        ...(severityGuidance.trim() ? { riskLevel: severityGuidance.trim() } : {}),
-        ...(knownRiskPeriod.trim() ? { season: knownRiskPeriod.trim() } : {}),
-        crops,
-        symptoms: nonEmpty(visibleSymptoms || descriptionNotes),
-        organicTreatments: nonEmpty(linkedOrganicTreatment),
-        prevention: nonEmpty(preventivePractices),
-      },
-      {
-        onSuccess: (created) => {
-          if (onSave) {
-            onSave(mapPestLibraryItem(created));
-          } else {
-            onBack();
-          }
-        },
-        onError: (err) => {
-          Alert.alert('Could not save', err instanceof Error ? err.message : 'Please try again.');
-        },
-      },
-    );
+    createMutation.mutate(buildPestCreate(values, { cropsEditable }), { onSuccess: onSaved, onError: onSaveError });
   };
 
   return (
@@ -513,7 +745,7 @@ export function AddNewPestScreen({
             </Text>
             <TouchableOpacity
               style={addStyles.selectBox}
-              onPress={() => openSelect('Pest or Disease', ['Disease', 'Pest', 'Nematode', 'Weed'], setPestOrDisease)}
+              onPress={() => openPicker('category')}
               activeOpacity={0.8}
             >
               <Text style={[addStyles.selectText, !pestOrDisease && addStyles.selectPlaceholder]}>
@@ -528,9 +760,11 @@ export function AddNewPestScreen({
               Description and identification notes <Text style={addStyles.requiredStar}>*</Text>
             </Text>
             <TextInput
-              style={addStyles.textInput}
+              style={[addStyles.textInput, addStyles.multilineInput]}
               value={descriptionNotes}
               onChangeText={setDescriptionNotes}
+              multiline
+              numberOfLines={3}
               placeholderTextColor={adminColors.placeholder}
             />
           </View>
@@ -558,22 +792,34 @@ export function AddNewPestScreen({
         <View style={addStyles.cardContainer}>
           <View style={addStyles.fieldGroup}>
             <Text style={addStyles.label}>Applicable crops</Text>
-            <TouchableOpacity
-              style={addStyles.selectBox}
-              onPress={() =>
-                openSelect(
-                  'Applicable Crops',
-                  ['Tomato, Potato', 'Cabbage, Beans', 'Cucumber, Tomato', 'Polyhouse vegetables', 'Root crops', 'All vegetables'],
-                  setApplicableCrops
-                )
-              }
-              activeOpacity={0.8}
-            >
-              <Text style={[addStyles.selectText, !applicableCrops && addStyles.selectPlaceholder]}>
-                {applicableCrops || 'Select...'}
-              </Text>
-              <ChevronDownIcon size={16} color={adminColors.muted} />
-            </TouchableOpacity>
+            {cropsEditable ? (
+              <TouchableOpacity
+                style={addStyles.selectBox}
+                onPress={openCropPicker}
+                activeOpacity={0.8}
+                testID="pest-crops-select"
+              >
+                <Text
+                  style={[addStyles.selectText, cropNames.length === 0 && addStyles.selectPlaceholder]}
+                  numberOfLines={1}
+                >
+                  {cropNames.length > 0 ? cropNames.join(', ') : 'Select...'}
+                </Text>
+                <ChevronDownIcon size={16} color={adminColors.muted} />
+              </TouchableOpacity>
+            ) : (
+              <>
+                <View style={addStyles.selectBox} testID="pest-crops-readonly">
+                  <Text
+                    style={[addStyles.selectText, cropNames.length === 0 && addStyles.selectPlaceholder]}
+                    numberOfLines={1}
+                  >
+                    {cropNames.length > 0 ? cropNames.join(', ') : t('pestCatalog.crops.noneSaved')}
+                  </Text>
+                </View>
+                <Text style={addStyles.subtextNote}>{t('pestCatalog.crops.noAccess')}</Text>
+              </>
+            )}
           </View>
 
           <View style={addStyles.fieldGroup}>
@@ -680,23 +926,14 @@ export function AddNewPestScreen({
             <Text style={addStyles.label}>Linked approved organic treatment</Text>
             <TouchableOpacity
               style={addStyles.selectBox}
-              onPress={() =>
-                openSelect(
-                  'Organic Treatment',
-                  [
-                    'Neem Oil Concentrate',
-                    'Trichoderma Viride',
-                    'Pseudomonas Fluorescens',
-                    'Beauveria Bassiana',
-                    'Agniastra Herbal Decoction',
-                  ],
-                  setLinkedOrganicTreatment
-                )
-              }
+              onPress={() => openPicker('organic')}
               activeOpacity={0.8}
             >
-              <Text style={[addStyles.selectText, !linkedOrganicTreatment && addStyles.selectPlaceholder]}>
-                {linkedOrganicTreatment || 'Select'}
+              <Text
+                style={[addStyles.selectText, organicTreatments.length === 0 && addStyles.selectPlaceholder]}
+                numberOfLines={1}
+              >
+                {organicTreatments.length > 0 ? organicTreatments.join(', ') : 'Select'}
               </Text>
               <ChevronDownIcon size={16} color={adminColors.muted} />
             </TouchableOpacity>
@@ -707,18 +944,7 @@ export function AddNewPestScreen({
             <Text style={addStyles.label}>Relevant application guide</Text>
             <TouchableOpacity
               style={addStyles.selectBox}
-              onPress={() =>
-                openSelect(
-                  'Application Guide',
-                  [
-                    'Late Blight Management Guide',
-                    'Organic Sucking Pest Protocol',
-                    'Bio-fungicide Spray Schedule',
-                    'Damping-off Nursery Guide',
-                  ],
-                  setApplicationGuide
-                )
-              }
+              onPress={() => openPicker('guide')}
               activeOpacity={0.8}
             >
               <Text style={[addStyles.selectText, !applicationGuide && addStyles.selectPlaceholder]}>
@@ -740,47 +966,166 @@ export function AddNewPestScreen({
               placeholderTextColor={adminColors.placeholder}
             />
           </View>
+
+          <View style={addStyles.fieldGroup}>
+            <Text style={addStyles.label}>{t('pestCatalog.form.recommendedTreatment')}</Text>
+            <TextInput
+              style={[addStyles.textInput, addStyles.multilineInput]}
+              value={recommendedTreatment}
+              onChangeText={setRecommendedTreatment}
+              multiline
+              numberOfLines={3}
+              placeholderTextColor={adminColors.placeholder}
+            />
+          </View>
+
+          <View style={addStyles.fieldGroup}>
+            <Text style={addStyles.label}>{t('pestCatalog.form.intervalDays')}</Text>
+            <TextInput
+              style={addStyles.textInput}
+              value={intervalDays}
+              onChangeText={setIntervalDays}
+              keyboardType="number-pad"
+              placeholderTextColor={adminColors.placeholder}
+              testID="pest-interval-days"
+            />
+          </View>
+
+          <View style={addStyles.fieldGroup}>
+            <Text style={addStyles.label}>{t('pestCatalog.form.phiDays')}</Text>
+            <TextInput
+              style={addStyles.textInput}
+              value={phiDays}
+              onChangeText={setPhiDays}
+              keyboardType="number-pad"
+              placeholderTextColor={adminColors.placeholder}
+              testID="pest-phi-days"
+            />
+          </View>
         </View>
 
         <View style={{ height: 85 }} />
       </ScrollView>
 
-      {/* Fixed Bottom Save Button */}
+      {/* Fixed Bottom Save Button (pest.library.manage only) */}
       <View style={addStyles.bottomBar}>
-        <TouchableOpacity
-          style={addStyles.saveBtn}
-          onPress={handleSave}
-          disabled={createMutation.isPending}
-          activeOpacity={0.85}
-        >
-          <Text style={addStyles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save'}</Text>
-        </TouchableOpacity>
+        {canManage ? (
+          <TouchableOpacity
+            style={addStyles.saveBtn}
+            onPress={handleSave}
+            disabled={createMutation.isPending || updateMutation.isPending}
+            activeOpacity={0.85}
+            testID="pest-save"
+          >
+            <Text style={addStyles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save'}</Text>
+          </TouchableOpacity>
+        ) : (
+          <Text style={addStyles.subtextNote} testID="pest-no-manage">
+            {t('pestCatalog.form.noManage')}
+          </Text>
+        )}
       </View>
 
       {/* Picker Sheet Modal */}
       <Modal
-        visible={showPicker}
+        visible={picker !== null}
         transparent
         animationType="slide"
-        onRequestClose={() => setShowPicker(false)}
+        onRequestClose={() => setPickerKind(null)}
       >
         <View style={addStyles.modalBackdrop}>
-          <Pressable style={addStyles.modalDismissArea} onPress={() => setShowPicker(false)} />
-          <View style={addStyles.modalSheet}>
-            <Text style={addStyles.pickerSheetTitle}>{pickerTitle}</Text>
-            {pickerOptions.map((opt) => (
-              <TouchableOpacity
-                key={opt}
-                style={addStyles.pickerOptionRow}
-                onPress={() => {
-                  pickerOnSelect(opt);
-                  setShowPicker(false);
-                }}
-                activeOpacity={0.7}
-              >
-                <Text style={addStyles.pickerOptionText}>{opt}</Text>
-              </TouchableOpacity>
-            ))}
+          <Pressable style={addStyles.modalDismissArea} onPress={() => setPickerKind(null)} />
+          <View style={[addStyles.modalSheet, addStyles.modalSheetBounded]}>
+            <Text style={addStyles.pickerSheetTitle}>{picker?.title}</Text>
+            <ScrollView style={addStyles.pickerScroll}>
+              {picker?.clear ? (
+                <TouchableOpacity
+                  style={addStyles.pickerOptionRow}
+                  onPress={() => {
+                    picker.onSelect(null);
+                    setPickerKind(null);
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={addStyles.pickerOptionText}>{t('pestCatalog.picker.clear')}</Text>
+                </TouchableOpacity>
+              ) : null}
+              {picker?.state ? <Text style={addStyles.subtextNote}>{picker.state}</Text> : null}
+              {(picker?.options ?? []).map((opt) => (
+                <TouchableOpacity
+                  key={opt}
+                  style={addStyles.pickerOptionRow}
+                  onPress={() => {
+                    picker?.onSelect(opt);
+                    setPickerKind(null);
+                  }}
+                  activeOpacity={0.7}
+                >
+                  <Text style={addStyles.pickerOptionText}>{opt}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Crop multi-select (crop master; sends cropIds) */}
+      <Modal
+        visible={showCropPicker}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setShowCropPicker(false)}
+      >
+        <View style={addStyles.modalBackdrop}>
+          <Pressable style={addStyles.modalDismissArea} onPress={() => setShowCropPicker(false)} />
+          <View style={[addStyles.modalSheet, addStyles.modalSheetBounded]}>
+            <Text style={addStyles.pickerSheetTitle}>{t('pestCatalog.crops.pickerTitle')}</Text>
+            {cropMaster.isLoading ? (
+              <Text style={addStyles.subtextNote}>{t('pestCatalog.crops.loading')}</Text>
+            ) : cropMaster.isError ? (
+              <>
+                <Text style={addStyles.subtextNote}>{t('pestCatalog.crops.loadError')}</Text>
+                <TouchableOpacity
+                  style={addStyles.pickerOptionRow}
+                  onPress={() => void cropMaster.refetch()}
+                  activeOpacity={0.7}
+                  testID="pest-crops-retry"
+                >
+                  <Text style={addStyles.pickerOptionText}>{t('pestCatalog.action.retry')}</Text>
+                </TouchableOpacity>
+              </>
+            ) : cropOptions.length === 0 ? (
+              <Text style={addStyles.subtextNote}>{t('pestCatalog.crops.empty')}</Text>
+            ) : (
+              <ScrollView style={addStyles.pickerScroll}>
+                {cropOptions.map((crop) => {
+                  const selected = selectedCropIds.includes(crop.id);
+                  return (
+                    <TouchableOpacity
+                      key={crop.id}
+                      style={[addStyles.pickerOptionRow, selected && addStyles.pickerOptionRowSelected]}
+                      onPress={() => setSelectedCropIds((ids) => toggleId(ids, crop.id))}
+                      activeOpacity={0.7}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: selected }}
+                      testID={`pest-crop-${crop.id}`}
+                    >
+                      <Text style={[addStyles.pickerOptionText, selected && addStyles.pickerOptionTextSelected]}>
+                        {crop.name}
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+            <TouchableOpacity
+              style={[addStyles.saveBtn, addStyles.pickerDoneBtn]}
+              onPress={() => setShowCropPicker(false)}
+              activeOpacity={0.85}
+              testID="pest-crops-done"
+            >
+              <Text style={addStyles.saveBtnText}>{t('pestCatalog.action.done')}</Text>
+            </TouchableOpacity>
           </View>
         </View>
       </Modal>
@@ -846,7 +1191,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
-    height: 48,
+    minHeight: tokens.size.adminButtonHeight,
     marginBottom: adminSpacing.sm,
     gap: adminSpacing.xs,
     ...adminShadow.sm,
@@ -854,7 +1199,8 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     paddingHorizontal: adminSpacing.xs,
-    ...adminType.body,
+    paddingVertical: adminSpacing.xs,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   filterBtn: {
@@ -1064,9 +1410,9 @@ const addStyles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.ink,
-    marginBottom: 6,
+    marginBottom: adminSpacing.xsSm,
   },
   requiredStar: {
     color: adminColors.danger.text,
@@ -1074,38 +1420,40 @@ const addStyles = StyleSheet.create({
   },
   textInput: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: 12,
-    height: 44,
-    ...adminType.body,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   multilineInput: {
-    height: 76,
+    minHeight: tokens.size.adminButtonHeight * 2 + adminSpacing.sm,
     textAlignVertical: 'top',
-    paddingTop: 10,
+    paddingTop: adminSpacing.md,
+    paddingBottom: adminSpacing.md,
   },
   subtextNote: {
-    ...adminType.rowMeta,
+    ...adminType.readableMeta,
     color: adminColors.muted,
-    marginTop: 6,
-    lineHeight: 16,
+    marginTop: adminSpacing.xsSm,
   },
   selectBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: 12,
-    height: 44,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
   },
   selectText: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   selectPlaceholder: {
@@ -1165,5 +1513,22 @@ const addStyles = StyleSheet.create({
     ...adminType.body,
     fontWeight: '600',
     color: adminColors.ink,
+  },
+  // Long option lists (crops, inputs) scroll inside the sheet instead of running off screen.
+  modalSheetBounded: {
+    maxHeight: '80%',
+  },
+  pickerScroll: {
+    flexShrink: 1,
+  },
+  // Selected crop row: the same tint / brand pair as the list's active status chip.
+  pickerOptionRowSelected: {
+    backgroundColor: adminColors.brandTint,
+  },
+  pickerOptionTextSelected: {
+    color: adminColors.brand,
+  },
+  pickerDoneBtn: {
+    marginTop: adminSpacing.md,
   },
 });

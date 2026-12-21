@@ -16,7 +16,7 @@
  * FarmersFlow gets the signed-in user's own adminCan (from /auth/me),
  * never a fixture or grant-all lambda (farmersFlow_wiring.test.ts).
  */
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   Modal,
@@ -30,6 +30,8 @@ import {
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Circle, Line, Path, Rect } from 'react-native-svg';
 import { fetchMe, type UserMe } from '../../../farmer/api/auth';
+import { useAdminMe } from '../../permissions/useAdminMe';
+import { AdminSessionErrorBanner } from './AdminSessionErrorBanner';
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing } from '../../theme';
 import { hasKey, t } from '../../i18n';
 import { makeCan } from '../../permissions/can';
@@ -52,7 +54,6 @@ import {
   greetingNameText,
   groupListingsByFarmer,
   listingSummaryText,
-  type MeStatus,
 } from './superAdminHomeFigures';
 import { FarmerManagementFlow } from '../farmers/FarmerManagementFlow';
 import { FarmersPeopleGroupIcon } from '../farmers/flow/FarmersEntryIcons';
@@ -319,8 +320,8 @@ export function FarmerAdminDashboardScreen({
 }: FarmerAdminDashboardScreenProps) {
   const [activeTab, setActiveTab] = useState<FarmerAdminTab>(initialTab);
   const [subView, setSubView] = useState<'none' | 'notifications' | 'settings' | 'pricing' | 'inputs' | 'adminAccounts'>('none');
-  const [user, setUser] = useState<UserMe | null>(null);
-  const [meStatus, setMeStatus] = useState<MeStatus>('loading');
+  // /auth/me is retried and, if it still fails, said out loud with a Retry (never a silent deny-all).
+  const { user, status: meStatus, retry: retryMe } = useAdminMe<UserMe>(fetchMe);
   const [expandedFarmer, setExpandedFarmer] = useState<string | null>(null);
   const [modalItem, setModalItem] = useState<{
     title: string;
@@ -328,14 +329,6 @@ export function FarmerAdminDashboardScreen({
     onAction?: () => void;
   } | null>(null);
 
-  useEffect(() => {
-    fetchMe()
-      .then((me) => {
-        setUser(me);
-        setMeStatus('ready');
-      })
-      .catch(() => setMeStatus('error'));
-  }, []);
 
   // The /auth/me name, the loading text, or the dash: never a placeholder person.
   const displayName = greetingNameText(user?.fullName, meStatus);
@@ -470,6 +463,7 @@ export function FarmerAdminDashboardScreen({
             contentContainerStyle={styles.scrollPad}
             showsVerticalScrollIndicator={false}
           >
+            {meStatus === 'error' ? <AdminSessionErrorBanner onRetry={retryMe} /> : null}
             {/* 1. Dynamic Greeting & Regional Weather */}
             <AdminHomeHeroCard
               phase={adminDayPhase(new Date())}

@@ -23,6 +23,7 @@ vi.mock('react-native', async () => {
   return {
     Alert: { alert: rn.alert },
     BackHandler: { addEventListener: () => ({ remove: () => undefined }) },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     Modal: ({ visible, children }: { visible?: boolean; children?: React.ReactNode }) =>
       visible ? R.createElement('Modal', { visible }, children) : null,
     Pressable: 'Pressable',

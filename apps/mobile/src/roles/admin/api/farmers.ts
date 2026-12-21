@@ -83,6 +83,14 @@ export interface AdminFarmerListItemDto {
   landLocationCount: number;
   isMarketBlocked: boolean;
   createdAt: string;
+  /**
+   * BR-313 (docs/openapi.yaml AdminFarmerListItem): `farmers.village`, `farmers.farming_type` as registered (free
+   * text) and the SUM of the farmer's live farm areas as a 2-decimal STRING ("3.75"). Optional so an API without
+   * BR-313 still maps: a missing field is null (the dash), never a guess.
+   */
+  village?: string | null;
+  farmingType?: string | null;
+  areaAcres?: string | null;
 }
 
 export type AdminFarmerListPage = Page<AdminFarmerListItemDto>;
@@ -396,6 +404,29 @@ export function getFarmerRating(id: string, signal?: AbortSignal): Promise<FarmR
   return adminGet<FarmRatingDto>(`${farmerPath(id)}/rating`, undefined, signal);
 }
 
+/** One farmer count per `farming_type` (BR-313): free text trimmed and upper-cased, null = not recorded. */
+export interface FarmerSummaryFarmingTypeDto {
+  type: string | null;
+  count: number;
+}
+
+/** One zone of GET /admin/farmers/summary. BR-313 lists EVERY in-scope zone, active or not. */
+export interface FarmerSummaryZoneDto {
+  id: string;
+  code: string;
+  name: string;
+  count: number;
+  ratio: number;
+  /** BR-313. Optional so an API without BR-313 still maps (missing = no value). */
+  isActive?: boolean;
+  /** BR-313: farmers with kyc_status VERIFIED. */
+  verifiedCount?: number;
+  /** BR-313: farmers with kyc_status PENDING (REJECTED is in neither bucket). */
+  pendingCount?: number;
+  /** BR-313: sums to `count`, largest first. */
+  farmingTypes?: FarmerSummaryFarmingTypeDto[];
+}
+
 export interface FarmerSummaryDto {
   totalFarmers: number;
   pendingApplications: number;
@@ -405,13 +436,9 @@ export interface FarmerSummaryDto {
   expiredCertifications: number;
   activeSubscriptions: number;
   approvalInbox: number;
-  zones: Array<{
-    id: string;
-    code: string;
-    name: string;
-    count: number;
-    ratio: number;
-  }>;
+  /** BR-313: live farmers with no zone inside the caller's scope. Optional: an API without BR-313 omits it. */
+  unassignedFarmers?: number;
+  zones: FarmerSummaryZoneDto[];
 }
 
 export function getFarmerSummary(signal?: AbortSignal): Promise<FarmerSummaryDto> {

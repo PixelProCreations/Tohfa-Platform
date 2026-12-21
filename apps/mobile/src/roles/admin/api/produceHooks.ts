@@ -19,6 +19,7 @@ import {
   createPlatformEvent,
   deletePlatformEvent,
   getCropAttributeOptions,
+  getCropReferenceValues,
   getProduceCalendar,
   getProduceFilterOptions,
   listCatalogCategories,
@@ -28,6 +29,7 @@ import {
   listPlatformEvents,
   listProduceCalendarEvents,
   produceKeys,
+  putCropReferenceValues,
   toProduceCalendarEvent,
   updateCropMaster,
   updateDiaryCategory,
@@ -37,6 +39,7 @@ import {
   type CreateDiaryActivitiesBody,
   type CreateDiarySubActivityBody,
   type CreatePlatformEventBody,
+  type PutCropReferenceValuesBody,
   type ProduceCalendarEventDto,
   type ProduceCalendarEventPage,
   type ProduceFilters,
@@ -136,6 +139,19 @@ export function usePlatformEventList(options: ProduceHookOptions = {}) {
 }
 
 const CROP_INVALIDATES = [adminKeys.module(CROP_TAXONOMY_MODULE)] as const;
+
+/** BR-307: one crop's reference values (admin.crop_taxonomy.manage). */
+export function useCropReferenceValues(cropId: string, options: ProduceHookOptions = {}) {
+  return useAdminQuery(produceKeys.cropReferenceValues(cropId), (signal) => getCropReferenceValues(cropId, signal), options);
+}
+
+/** BR-307: PUT the whole reference set of one crop. */
+export function usePutCropReferenceValues() {
+  return useAdminMutation({
+    mutationFn: (vars: { cropId: string; body: PutCropReferenceValuesBody }) => putCropReferenceValues(vars.cropId, vars.body),
+    invalidates: CROP_INVALIDATES,
+  });
+}
 const EVENT_INVALIDATES = [adminKeys.module(PLATFORM_EVENTS_MODULE)] as const;
 
 export function useCreateCropMaster() {

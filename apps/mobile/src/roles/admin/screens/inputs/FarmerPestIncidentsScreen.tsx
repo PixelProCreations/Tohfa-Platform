@@ -8,6 +8,7 @@ import {
   View,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { tokens } from '@tohfa/design-tokens';
 
 import { adminColors, adminOverlay, adminRadius, adminShadow, adminSpacing, adminType } from '../../theme';
 import { t } from '../../i18n';
@@ -431,19 +432,19 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.md,
+    borderRadius: adminRadius.xl,
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
-    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
     marginBottom: adminSpacing.md,
     gap: adminSpacing.sm,
   },
   searchInput: {
     flex: 1,
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
-    padding: 0,
+    paddingVertical: adminSpacing.xs,
   },
   recordsCountText: {
     ...adminType.rowTitle,

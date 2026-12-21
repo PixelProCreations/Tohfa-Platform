@@ -23,6 +23,7 @@ vi.mock('react-native', async () => {
   const R = await import('react');
   return {
     Alert: { alert: () => undefined },
+    KeyboardAvoidingView: 'KeyboardAvoidingView',
     BackHandler: {
       addEventListener: (_event: string, cb: () => boolean) => {
         rn.backListeners.push(cb);

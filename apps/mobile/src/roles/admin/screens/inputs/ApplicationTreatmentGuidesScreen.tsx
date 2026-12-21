@@ -9,10 +9,17 @@ import {
   View,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { tokens } from '@tohfa/design-tokens';
 
-import { useAdminQuery } from '../../api/hooks';
-import { listTreatmentGuides, type TreatmentGuideView } from '../../api/pestLibrary';
+import { useAdminMutation, useAdminQuery } from '../../api/hooks';
+import { listPestLibrary, listTreatmentGuides, updateTreatmentGuide, type TreatmentGuideView } from '../../api/pestLibrary';
 import { adminKeys } from '../../api/queryKeys';
+import { adminErrorKey } from '../../api/errors';
+import type { Can } from '../../permissions/can';
+import { t } from '../../i18n';
+import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
+import { PEST_LIBRARY_MODULE } from './PestLibraryScreen';
+import { activeTogglePayload, formatAdminDate, guideListQuery, pestListQuery } from './pestFormLogic';
 import {
   adminColors,
   adminOverlay,
@@ -35,10 +42,17 @@ export interface ApplicationTreatmentGuideItem {
   guideType: string;
   /** Coarse grouping derived from the method. */
   category?: 'Input Application' | 'Pest Treatment';
+  /** The linked pest's name, or 'None' when the guide has no pest. */
   linkedItem: string;
+  /** False when the guide has no pestId; the card then omits the Linked line. */
+  hasLinkedPest?: boolean;
   crops: string;
   status: 'Published' | 'Draft';
   version: string;
+  /** False once retired (BR-309); retired guides are listed only with "Include retired". */
+  isActive?: boolean | undefined;
+  /** The server row, so the edit form starts from real values. */
+  raw?: TreatmentGuideView | undefined;
 }
 
 export type TreatmentGuideItem = ApplicationTreatmentGuideItem;
@@ -50,7 +64,7 @@ export const TREATMENT_GUIDES_MODULE = 'treatmentGuides';
  * Maps an API guide onto the card the list renders. The API stores the form's
  * guide type as a snake_case `method`; 'organic' (legacy) and 'organic_treatment'
  * read as an input application, every other method as a pest treatment.
- * `pestId` is a uuid, not a name, so the card only says whether a pest is linked.
+ * `pestId` is a uuid, so the name comes from `pestName` (one pest-list load mapped by id).
  */
 const METHOD_LABELS: Record<string, string> = {
   preventive: 'Preventive',
@@ -66,21 +80,42 @@ function humanizeMethod(method: string): string {
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
-export function toTreatmentGuideItem(g: TreatmentGuideView): ApplicationTreatmentGuideItem {
+/** Resolves a pest id to its display name; the screen supplies one backed by a single list load. */
+export type PestNameResolver = (pestId: string) => string;
+
+export function toTreatmentGuideItem(
+  g: TreatmentGuideView,
+  pestName: PestNameResolver = () => t('pestCatalog.guide.pestNotListed'),
+): ApplicationTreatmentGuideItem {
   const isInputApplication = g.method === 'organic' || g.method === 'organic_treatment';
   return {
     id: g.id,
     title: g.title,
     guideType: METHOD_LABELS[g.method] ?? humanizeMethod(g.method),
     category: isInputApplication ? 'Input Application' : 'Pest Treatment',
-    linkedItem: g.pestId ? 'Linked pest' : 'None',
+    linkedItem: g.pestId ? pestName(g.pestId) : 'None',
+    hasLinkedPest: Boolean(g.pestId),
     crops: g.cropName ?? 'All crops',
     status: g.isActive ? 'Published' : 'Draft',
     version: g.isActive ? 'Published' : 'Draft',
+    isActive: g.isActive,
+    raw: g,
   };
 }
 
+/** "Version History" lines from the row's real timestamps; a missing date is left out, never invented. */
+export function guideHistoryLines(item: ApplicationTreatmentGuideItem): string[] {
+  const created = formatAdminDate(item.raw?.createdAt);
+  const updated = formatAdminDate(item.raw?.updatedAt);
+  return [
+    created ? t('pestCatalog.history.created', { date: created }) : '',
+    updated ? t('pestCatalog.history.updated', { date: updated }) : '',
+  ].filter((line) => line.length > 0);
+}
+
 export interface ApplicationTreatmentGuidesScreenProps {
+  /** Fail closed: without `can` nothing is listed and no write action is offered. */
+  can?: Can | undefined;
   onBack: () => void;
   onAddNewGuide: () => void;
   onSelectGuide?: (guide: ApplicationTreatmentGuideItem) => void;
@@ -88,20 +123,65 @@ export interface ApplicationTreatmentGuidesScreenProps {
 }
 
 export function ApplicationTreatmentGuidesScreen({
+  can,
   onBack,
   onAddNewGuide,
   onSelectGuide,
   onEditGuide,
 }: ApplicationTreatmentGuidesScreenProps): React.JSX.Element {
+  const canView = can?.('pest.library.view') === true;
+  const canManage = can?.('pest.library.manage') === true;
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'All' | 'Published' | 'Draft'>('All');
-  const guidesQuery = useAdminQuery(
-    adminKeys.scoped(TREATMENT_GUIDES_MODULE, undefined, { limit: 100 }),
-    (signal) => listTreatmentGuides({ limit: 100 }, signal),
+  const [includeRetired, setIncludeRetired] = useState(false);
+  const listQuery = guideListQuery(includeRetired);
+  // One list load for every card (never one request per guide). Includes retired pests so a guide
+  // linked to a retired pest still shows its name.
+  const pestQuery = pestListQuery(true);
+  const pestsQuery = useAdminQuery(
+    adminKeys.scoped(PEST_LIBRARY_MODULE, undefined, { resource: 'list', ...pestQuery }),
+    (signal) => listPestLibrary(pestQuery, signal),
+    { enabled: canView },
   );
+  const guidesQuery = useAdminQuery(
+    adminKeys.scoped(TREATMENT_GUIDES_MODULE, undefined, { ...listQuery }),
+    (signal) => listTreatmentGuides(listQuery, signal),
+    { enabled: canView },
+  );
+  const toggleActive = useAdminMutation({
+    mutationFn: ({ id, isActive }: { id: string; isActive: boolean }) =>
+      updateTreatmentGuide(id, activeTogglePayload(isActive)),
+    invalidates: [adminKeys.module(TREATMENT_GUIDES_MODULE)],
+  });
+
+  /** Retire / reactivate after an explicit confirm; nothing is sent on Cancel. */
+  const confirmToggleActive = (item: ApplicationTreatmentGuideItem) => {
+    const active = item.isActive !== false;
+    Alert.alert(
+      t(active ? 'pestCatalog.retire.guideTitle' : 'pestCatalog.reactivate.guideTitle', { name: item.title }),
+      t(active ? 'pestCatalog.retire.guideBody' : 'pestCatalog.reactivate.guideBody'),
+      [
+        { text: t('pestCatalog.action.cancel'), style: 'cancel' },
+        {
+          text: t(active ? 'pestCatalog.action.retire' : 'pestCatalog.action.reactivate'),
+          style: active ? 'destructive' : 'default',
+          onPress: () =>
+            toggleActive.mutate(
+              { id: item.id, isActive: active },
+              { onError: (err) => Alert.alert(t('pestCatalog.error.saveTitle'), t(adminErrorKey(err))) },
+            ),
+        },
+      ],
+    );
+  };
   const guides = useMemo<ApplicationTreatmentGuideItem[]>(
-    () => (guidesQuery.data?.items ?? []).map(toTreatmentGuideItem),
-    [guidesQuery.data],
+    () => {
+      const names = new Map((pestsQuery.data?.items ?? []).map((p) => [p.id, p.name] as const));
+      const pestName: PestNameResolver = (id) =>
+        names.get(id) ?? (pestsQuery.isLoading ? t('pestCatalog.picker.loading') : t('pestCatalog.guide.pestNotListed'));
+      return (guidesQuery.data?.items ?? []).map((g) => toTreatmentGuideItem(g, pestName));
+    },
+    [guidesQuery.data, pestsQuery.data, pestsQuery.isLoading],
   );
 
   const filteredGuides = useMemo(() => {
@@ -148,15 +228,18 @@ export function ApplicationTreatmentGuidesScreen({
             </Text>
           </View>
 
-          <TouchableOpacity
-            style={styles.addCircleBtn}
-            onPress={onAddNewGuide}
-            activeOpacity={0.8}
-            accessibilityRole="button"
-            accessibilityLabel="Add New Guide"
-          >
-            <PlusIcon size={20} />
-          </TouchableOpacity>
+          {canManage ? (
+            <TouchableOpacity
+              style={styles.addCircleBtn}
+              onPress={onAddNewGuide}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+              accessibilityLabel="Add New Guide"
+              testID="guide-add"
+            >
+              <PlusIcon size={20} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -165,6 +248,15 @@ export function ApplicationTreatmentGuidesScreen({
         contentContainerStyle={styles.scrollContent}
         showsVerticalScrollIndicator={false}
       >
+        {!canView ? (
+          <AdminEmptyState
+            title={t('pestCatalog.guides.noAccess.title')}
+            subtitle={t('pestCatalog.guides.noAccess.body')}
+            variant="compact"
+            testID="guide-no-access"
+          />
+        ) : (
+        <>
         {/* Search Bar */}
         <View style={styles.searchContainer}>
           <View style={styles.searchIconWrap}>
@@ -192,6 +284,22 @@ export function ApplicationTreatmentGuidesScreen({
           </TouchableOpacity>
         </View>
 
+        {/* Include retired toggle (sends includeInactive=true) */}
+        <View style={styles.statusChipsRow}>
+          <TouchableOpacity
+            style={[styles.statusChip, includeRetired && styles.statusChipActive]}
+            onPress={() => setIncludeRetired((v) => !v)}
+            activeOpacity={0.8}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: includeRetired }}
+            testID="guide-include-retired"
+          >
+            <Text style={[styles.statusChipText, includeRetired && styles.statusChipTextActive]}>
+              {t('pestCatalog.filter.includeRetired')}
+            </Text>
+          </TouchableOpacity>
+        </View>
+
         {/* Records Count Line */}
         <View style={styles.countRow}>
           <Text style={styles.recordsCountText}>
@@ -207,11 +315,14 @@ export function ApplicationTreatmentGuidesScreen({
         {/* Guides List */}
         <View style={styles.cardsList}>
           {filteredGuides.map((item) => {
-            const isPublished = item.status === 'Published';
+            const isRetired = item.isActive === false;
+            const isPublished = !isRetired && item.status === 'Published';
             return (
               <View key={item.id} style={styles.guideCard}>
                 <Text style={styles.guideMetaText}>
-                  {item.guideType} · Linked: {item.linkedItem} · Crops: {item.crops}
+                  {item.guideType}
+                  {item.hasLinkedPest === false ? '' : ` · ${t('pestCatalog.guides.linked', { name: item.linkedItem })}`}
+                  {` · Crops: ${item.crops}`}
                 </Text>
 
                 <View style={styles.guideTitleRow}>
@@ -228,7 +339,7 @@ export function ApplicationTreatmentGuidesScreen({
                         isPublished ? styles.badgeTextPublished : styles.badgeTextDraft,
                       ]}
                     >
-                      {item.version}
+                      {isRetired ? t('pestCatalog.badge.retired') : item.version}
                     </Text>
                   </View>
                 </View>
@@ -253,7 +364,12 @@ export function ApplicationTreatmentGuidesScreen({
                     onPress={() => {
                       Alert.alert(
                         'Version History',
-                        `${item.title}\n\nCurrent: ${item.version}\nPrevious: v1.0 created on 10 Oct 2026\nUpdated by Agronomy team.`
+                        [
+                          item.title,
+                          '',
+                          `Current: ${isRetired ? t('pestCatalog.badge.retired') : item.version}`,
+                          ...guideHistoryLines(item),
+                        ].join('\n'),
                       );
                     }}
                     activeOpacity={0.7}
@@ -262,19 +378,30 @@ export function ApplicationTreatmentGuidesScreen({
                     <Text style={styles.actionText}>Version History</Text>
                   </TouchableOpacity>
 
-                  <TouchableOpacity
-                    onPress={() => {
-                      if (onEditGuide) {
-                        onEditGuide(item);
-                      } else {
-                        onAddNewGuide();
-                      }
-                    }}
-                    activeOpacity={0.7}
-                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
-                  >
-                    <Text style={styles.actionText}>Edit</Text>
-                  </TouchableOpacity>
+                  {canManage ? (
+                    <TouchableOpacity
+                      onPress={() => onEditGuide?.(item)}
+                      activeOpacity={0.7}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      testID={`guide-edit-${item.id}`}
+                    >
+                      <Text style={styles.actionText}>Edit</Text>
+                    </TouchableOpacity>
+                  ) : null}
+
+                  {canManage ? (
+                    <TouchableOpacity
+                      onPress={() => confirmToggleActive(item)}
+                      disabled={toggleActive.isPending}
+                      activeOpacity={0.7}
+                      hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                      testID={`guide-toggle-${item.id}`}
+                    >
+                      <Text style={styles.actionText}>
+                        {isRetired ? t('pestCatalog.action.reactivate') : t('pestCatalog.action.retire')}
+                      </Text>
+                    </TouchableOpacity>
+                  ) : null}
                 </View>
               </View>
             );
@@ -290,7 +417,7 @@ export function ApplicationTreatmentGuidesScreen({
         {guidesQuery.isError && (
           <View style={styles.emptyContainer}>
             <Text style={styles.emptyTitle}>Could not load guides</Text>
-            <TouchableOpacity onPress={() => void guidesQuery.refetch()} activeOpacity={0.7}>
+            <TouchableOpacity onPress={() => void guidesQuery.refetch()} activeOpacity={0.7} testID="guide-retry">
               <Text style={styles.clearFilterText}>Retry</Text>
             </TouchableOpacity>
           </View>
@@ -301,6 +428,8 @@ export function ApplicationTreatmentGuidesScreen({
             <Text style={styles.emptyTitle}>No application guides found</Text>
             <Text style={styles.emptySubtitle}>Try searching for another crop, pest or input name.</Text>
           </View>
+        )}
+        </>
         )}
 
         <View style={{ height: adminSpacing.xxxl }} />
@@ -369,7 +498,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
-    height: 48,
+    minHeight: tokens.size.adminButtonHeight,
     marginBottom: adminSpacing.md,
     ...adminShadow.sm,
   },
@@ -378,9 +507,9 @@ const styles = StyleSheet.create({
   },
   searchInput: {
     flex: 1,
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
-    paddingVertical: 0,
+    paddingVertical: adminSpacing.xs,
   },
   filterBtn: {
     padding: 6,
@@ -478,5 +607,31 @@ const styles = StyleSheet.create({
     ...adminType.rowMeta,
     color: adminColors.muted,
     marginTop: 4,
+  },
+  // "Include retired" chip: copied from PestLibraryScreen's status chip so both lists look the same.
+  statusChipsRow: {
+    flexDirection: 'row',
+    gap: adminSpacing.sm,
+    marginBottom: adminSpacing.sm,
+  },
+  statusChip: {
+    paddingVertical: adminSpacing.sm,
+    paddingHorizontal: adminSpacing.mdLg,
+    borderRadius: adminRadius.sm,
+    backgroundColor: adminColors.card,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+  },
+  statusChipActive: {
+    backgroundColor: adminColors.brandTint,
+    borderColor: adminColors.brand,
+  },
+  statusChipText: {
+    ...adminType.caption,
+    color: adminColors.ink,
+  },
+  statusChipTextActive: {
+    color: adminColors.brand,
+    fontWeight: '700',
   },
 });

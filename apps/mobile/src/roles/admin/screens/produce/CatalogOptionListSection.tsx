@@ -1,7 +1,7 @@
 /**
  * One admin-managed master list on Farm Data (Plants, Livestock, Assets): the options a farmer's dropdown offers
  * for one kind, retired ones included. One component for every kind; the scope says which list:
- *   Plants    -> PLANT_TYPE
+ *   Plants    -> the kind the Plants CatalogKindSwitch selects (PLANT_TYPE / APPLICATION_METHOD / INPUT_PURPOSE)
  *   Livestock -> LIVESTOCK_SPECIES; a species card (or its Breeds link) opens LIVESTOCK_BREED for that species,
  *                with a back link to the species
  *   Assets    -> the kind CatalogKindSwitch selects (TOOL / EQUIPMENT / MACHINERY / FUEL_TYPE)
@@ -14,11 +14,11 @@
  * mounts this with admin.catalog_options.manage, so the list hook never runs for an admin who cannot see it.
  */
 import React, { useState } from 'react';
-import { StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { tokens } from '@tohfa/design-tokens';
-import type { CatalogOptionDto } from '../../api/catalogOptions';
+import type { CatalogOptionDto, CatalogOptionKind } from '../../api/catalogOptions';
 import { useCatalogOptionList } from '../../api/catalogOptionsHooks';
-import { t } from '../../i18n';
+import { t, type TranslationKey } from '../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../theme';
 import { CatalogOptionForm } from './CatalogOptionForm';
 import { CatalogOptionRetireConfirm } from './CatalogOptionRetireConfirm';
@@ -90,11 +90,17 @@ export function CatalogOptionListSection({
         </TouchableOpacity>
       )}
 
-      <Text style={styles.sectionHeading} testID="catalog.heading">
-        {heading}
-      </Text>
+      <View style={styles.headingRow}>
+        <Text style={styles.sectionHeading} testID="catalog.heading">
+          {heading}
+        </Text>
 
-      {items !== undefined && <Text style={styles.countText}>{t('produce.catalog.count', { count: items.length })}</Text>}
+        {items !== undefined && (
+          <Text style={styles.countText} testID="catalog.count">
+            {t('produce.catalog.count', { count: items.length })}
+          </Text>
+        )}
+      </View>
 
       {list.data === undefined && list.isError ? (
         <View testID="catalog.error">
@@ -115,7 +121,9 @@ export function CatalogOptionListSection({
         </Text>
       ) : items.length === 0 ? (
         <Text style={[styles.stateHint, styles.emptyBlock]} testID="catalog.empty">
-          {t('produce.catalog.empty')}
+          {(list.data?.items.length ?? 0) > 0 && searchQuery.trim() !== ''
+            ? t('produce.cropData.searchEmpty')
+            : t('produce.catalog.empty')}
         </Text>
       ) : (
         <View style={styles.listContainer}>
@@ -132,7 +140,7 @@ export function CatalogOptionListSection({
                     tone={active ? 'success' : 'default'}
                   />
                 </View>
-                {/* Tamil name, then the code where the kind has one (only a species does). */}
+                {/* Tamil name, then the code where the kind has one (a species or an input purpose). */}
                 <Text style={styles.cardItemSubtitle}>
                   {item.code === null ? (item.nameTa ?? PRODUCE_DASH) : `${item.nameTa ?? PRODUCE_DASH} · ${item.code}`}
                 </Text>
@@ -204,16 +212,37 @@ export function CatalogOptionListSection({
   );
 }
 
-export interface CatalogKindSwitchProps {
-  selected: AssetCatalogKind;
-  onSelect: (kind: AssetCatalogKind) => void;
+export interface CatalogKindSwitchProps<K extends CatalogOptionKind = AssetCatalogKind> {
+  selected: K;
+  onSelect: (kind: K) => void;
+  /** The chips, left to right. Defaults to the Assets tab's four kinds. */
+  kinds?: readonly K[] | undefined;
+  /** Each chip's label. Defaults to the Assets labels. */
+  labels?: Readonly<Record<K, TranslationKey>> | undefined;
+  testID?: string | undefined;
 }
 
-/** The Assets tab's switch between its four lists, in the Farm Data chip style. */
-export function CatalogKindSwitch({ selected, onSelect }: CatalogKindSwitchProps): React.JSX.Element {
+/**
+ * A tab's switch between its lists, in the Farm Data chip style: the Assets tab's four lists by default, and the
+ * Plants tab's plant types / application methods / input purposes when given those kinds.
+ */
+export function CatalogKindSwitch<K extends CatalogOptionKind = AssetCatalogKind>({
+  selected,
+  onSelect,
+  kinds,
+  labels,
+  testID = 'catalog.kindSwitch',
+}: CatalogKindSwitchProps<K>): React.JSX.Element {
+  const chips = (kinds ?? ASSET_KINDS) as readonly K[];
+  const chipLabels = (labels ?? ASSET_KIND_LABEL) as Readonly<Record<K, TranslationKey>>;
   return (
-    <View style={styles.kindRow} testID="catalog.kindSwitch">
-      {ASSET_KINDS.map((kind) => {
+    <ScrollView
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      contentContainerStyle={styles.kindRow}
+      testID={testID}
+    >
+      {chips.map((kind) => {
         const isActive = kind === selected;
         return (
           <TouchableOpacity
@@ -225,11 +254,11 @@ export function CatalogKindSwitch({ selected, onSelect }: CatalogKindSwitchProps
             accessibilityRole="button"
             accessibilityState={{ selected: isActive }}
           >
-            <Text style={[styles.kindChipText, isActive && styles.kindChipTextActive]}>{t(ASSET_KIND_LABEL[kind])}</Text>
+            <Text style={[styles.kindChipText, isActive && styles.kindChipTextActive]}>{t(chipLabels[kind])}</Text>
           </TouchableOpacity>
         );
       })}
-    </View>
+    </ScrollView>
   );
 }
 
@@ -242,8 +271,15 @@ const styles = StyleSheet.create({
     minHeight: tokens.size.minTouchTarget,
   },
   backText: { ...adminType.rowTitle, color: adminColors.brandDeep },
-  sectionHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, marginBottom: adminSpacing.sm },
-  countText: { ...adminType.body, color: adminColors.muted, marginBottom: adminSpacing.sm },
+  headingRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'baseline',
+    gap: adminSpacing.sm,
+    marginBottom: adminSpacing.sm,
+  },
+  sectionHeading: { ...adminType.sectionHead, color: adminColors.brandDeep, flexShrink: 1 },
+  countText: { ...adminType.body, color: adminColors.muted },
   stateHint: { ...adminType.body, color: adminColors.muted, marginBottom: adminSpacing.sm },
   // The empty list gets the room a short list would take.
   emptyBlock: { paddingVertical: adminSpacing.xl, paddingHorizontal: adminSpacing.md },
@@ -288,14 +324,16 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   pillButtonText: { ...adminType.rowTitle, color: adminColors.ink },
-  kindRow: { flexDirection: 'row', flexWrap: 'wrap', gap: adminSpacing.xs, marginBottom: adminSpacing.sm },
+  kindRow: { flexDirection: 'row', alignItems: 'center', gap: adminSpacing.xs, paddingBottom: adminSpacing.sm },
   kindChip: {
+    minHeight: tokens.size.buttonSmallHeight,
     paddingHorizontal: adminSpacing.md,
     paddingVertical: adminSpacing.xs,
     borderRadius: adminRadius.full,
     backgroundColor: adminColors.canvas,
     borderWidth: 1,
     borderColor: adminColors.border,
+    justifyContent: 'center',
   },
   kindChipActive: { backgroundColor: adminColors.brand, borderColor: adminColors.brand },
   kindChipText: { ...adminType.rowTitle, color: adminColors.ink },

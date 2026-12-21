@@ -379,8 +379,19 @@ describe('Super Admin home: the greeting shows the server name, never a person',
 
   it('shows the dash, not a name, when /auth/me fails', async () => {
     h.fetchMe.mockRejectedValue(new Error('offline'));
-    const tree = await mount();
+    // /auth/me is retried (1s, 2s, 4s) before it counts as failed: the dash and the Retry banner appear after that.
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let tree!: renderer.ReactTestRenderer;
+    try {
+      tree = await mount();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(7000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     const text = allText(tree);
+    expect(tree.root.findAll((n) => typeof n.type === 'string' && n.props.testID === 'adminSession.error')).toHaveLength(1);
     expect(text).not.toContain('Rajesh Kumar');
     expect(text).toContain(t(adminGreetingKey(new Date()), { name: ADMIN_NO_VALUE }));
   });

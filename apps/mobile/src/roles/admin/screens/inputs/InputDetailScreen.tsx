@@ -3,10 +3,12 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   TouchableOpacity,
   View,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { tokens } from '@tohfa/design-tokens';
 
 import {
   adminColors,
@@ -21,6 +23,19 @@ import { BackArrowIcon, PencilEditIcon } from './inputsIcons';
 import type { ApprovedInputItem } from './ApprovedInputsScreen';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
 import { t } from '../../i18n';
+import { useUpdateAdminInput } from '../../api/inputsHooks';
+import { adminErrorKey } from '../../api/errors';
+import { formatAdminDay } from '../../utils/datetime';
+import {
+  buildReviewBody,
+  canReview,
+  formatNpkTotal,
+  inputStatusKey,
+  inputTypeKey,
+  inputUnitKey,
+  reviewValuesFromDto,
+  type ReviewErrors,
+} from './inputFormLogic';
 
 export interface InputDetailScreenProps {
   inputItem?: ApprovedInputItem | undefined;
@@ -33,11 +48,15 @@ export interface InputDetailScreenProps {
 }
 
 /**
- * One approved input. There is no inputs endpoint (inputs.catalog.manage has
- * no route), so every value comes from the item passed in or is the dash; the
- * status is never defaulted; the registration id, documents and approval
- * history have no source and are dashed; Deactivate / Terminate / Delete and
- * the document links are drawn and disabled (R3).
+ * One catalogue input (GET /v1/admin/inputs row, carried in `inputItem.dto`). Every
+ * value is the server's or the dash; the status is never defaulted; the registration
+ * id is the server's own column, never derived from the code. Documents, approval
+ * history and Deactivate / Terminate / Delete are drawn and disabled (no route).
+ *
+ * A PENDING row is a farmer's request (BR-305). With `inputs.catalog.manage` (Super
+ * Admin, Tohfa Admin; a Farmer Admin only views) the review section approves or rejects
+ * it through PATCH /v1/admin/inputs/{id}; both need a category and a manufacturer
+ * (rule 4), rejecting also needs a reason (rule 5).
  */
 export function InputDetailScreen({
   inputItem,
@@ -46,25 +65,64 @@ export function InputDetailScreen({
   can,
 }: InputDetailScreenProps): React.JSX.Element {
   const isElevatedAdmin = can ? (can('admin.decision.override') || can('system.config.manage')) : false;
+  const canManage = can ? can('inputs.catalog.manage') : false;
+  // Editing is PATCH /admin/inputs/{id}: inputs.catalog.manage only (a Farmer Admin views).
+  const canEdit = Boolean(onEdit) && canManage;
   const [activeTab, setActiveTab] = useState<'basic' | 'composition' | 'documents' | 'history'>('basic');
+  const dto = inputItem?.dto;
 
   const name = inputItem?.name || ADMIN_NO_VALUE;
   const code = inputItem?.code || ADMIN_NO_VALUE;
-  const status = inputItem?.status || ADMIN_NO_VALUE;
-  const isApproved = status === 'Approved';
+  const statusKey = inputStatusKey(dto?.status ?? inputItem?.statusCode);
+  const status = statusKey ? t(statusKey) : inputItem?.status || ADMIN_NO_VALUE;
+  const isApproved = (dto?.status ?? inputItem?.statusCode) === 'APPROVED' || inputItem?.status === 'Approved';
 
   const category = inputItem?.category || ADMIN_NO_VALUE;
   const manufacturer = inputItem?.manufacturer || ADMIN_NO_VALUE;
-  // No registration id is stored anywhere; it is not derived from the code.
-  const registrationId = ADMIN_NO_VALUE;
+  // The server's registrationId column; never derived from the code.
+  const registrationId = dto?.registrationId || ADMIN_NO_VALUE;
 
-  const composition = inputItem?.method || ADMIN_NO_VALUE;
+  const composition = dto ? dto.composition || ADMIN_NO_VALUE : inputItem?.method || ADMIN_NO_VALUE;
   const applicableCrops = inputItem?.applicableCrops
     ? inputItem.applicableCrops.replace(/^Applicable:\s*/, '')
     : ADMIN_NO_VALUE;
 
-  const dosage = inputItem?.usage || ADMIN_NO_VALUE;
-  const applicationMethod = inputItem?.frequency || ADMIN_NO_VALUE;
+  const dosage = dto ? dto.dosage || ADMIN_NO_VALUE : inputItem?.usage || ADMIN_NO_VALUE;
+  const applicationMethod = dto ? dto.applicationMethod || ADMIN_NO_VALUE : inputItem?.frequency || ADMIN_NO_VALUE;
+
+  const num = (v: number | null | undefined) => (v === null || v === undefined ? ADMIN_NO_VALUE : String(v));
+  const typeKey = inputTypeKey(dto?.inputType);
+  const inputTypeText = typeKey ? t(typeKey) : ADMIN_NO_VALUE;
+  const unitKey = inputUnitKey(dto?.defaultUnit);
+  const defaultUnitText = unitKey ? t(unitKey) : ADMIN_NO_VALUE;
+  const npkParts = [dto?.nitrogenPct, dto?.phosphorusPct, dto?.potassiumPct].filter(
+    (v): v is number => typeof v === 'number',
+  );
+  const npkTotalText =
+    npkParts.length > 0 ? formatNpkTotal(npkParts.reduce((sum, v) => sum + Math.round(v * 100), 0) / 100) : ADMIN_NO_VALUE;
+  const statusReason = dto?.statusReason || ADMIN_NO_VALUE;
+  const requestNote = dto?.referenceNote || ADMIN_NO_VALUE;
+  const requestedAt = (dto?.createdAt && formatAdminDay(dto.createdAt)) || ADMIN_NO_VALUE;
+  const approvedAt = (dto?.approvedAt && formatAdminDay(dto.approvedAt)) || ADMIN_NO_VALUE;
+
+  // Review of a farmer request (BR-305).
+  const showReview = Boolean(dto) && canReview(dto?.status, canManage);
+  const review = useUpdateAdminInput(dto?.id ?? '');
+  const [reviewValues, setReviewValues] = useState(() => reviewValuesFromDto(dto));
+  const [reviewErrors, setReviewErrors] = useState<ReviewErrors>({});
+  const submitReview = (kind: 'approve' | 'reject') => {
+    const result = buildReviewBody(kind, reviewValues);
+    if (!result.ok) {
+      setReviewErrors(result.errors);
+      return;
+    }
+    setReviewErrors({});
+    review.mutate(result.body, { onSuccess: () => onBack() });
+  };
+  const reviewError = (field: keyof ReviewErrors) => {
+    const key = reviewErrors[field];
+    return key ? <Text style={styles.errorText}>{t(key)}</Text> : null;
+  };
 
   return (
     <View style={styles.root}>
@@ -92,9 +150,9 @@ export function InputDetailScreen({
           </View>
 
           <TouchableOpacity
-            style={[styles.headerPencilBtn, !onEdit && styles.actionUnavailable]}
+            style={[styles.headerPencilBtn, !canEdit && styles.actionUnavailable]}
             onPress={onEdit}
-            disabled={!onEdit}
+            disabled={!canEdit}
             activeOpacity={0.7}
             accessibilityRole="button"
             accessibilityLabel="Edit Input"
@@ -204,6 +262,12 @@ export function InputDetailScreen({
               <View style={styles.divider} />
 
               <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.code')}</Text>
+                <Text style={styles.tableValue}>{code}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
                 <Text style={styles.tableLabel}>Category</Text>
                 <Text style={styles.tableValue}>{category}</Text>
               </View>
@@ -232,6 +296,30 @@ export function InputDetailScreen({
                   {status}
                 </Text>
               </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.statusReason')}</Text>
+                <Text style={styles.tableValue}>{statusReason}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.requestNote')}</Text>
+                <Text style={styles.tableValue}>{requestNote}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.requestedAt')}</Text>
+                <Text style={styles.tableValue}>{requestedAt}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.approvedAt')}</Text>
+                <Text style={styles.tableValue}>{approvedAt}</Text>
+              </View>
             </View>
 
             {/* Section 2: Composition & Usage */}
@@ -258,6 +346,112 @@ export function InputDetailScreen({
               <View style={styles.tableRow}>
                 <Text style={styles.tableLabel}>Application method</Text>
                 <Text style={styles.tableValue}>{applicationMethod}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.inputType')}</Text>
+                <Text style={styles.tableValue}>{inputTypeText}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.defaultUnit')}</Text>
+                <Text style={styles.tableValue}>{defaultUnitText}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.phiDays')}</Text>
+                <Text style={styles.tableValue}>{num(dto?.phiDays)}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.nitrogen')}</Text>
+                <Text style={styles.tableValue}>{num(dto?.nitrogenPct)}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.phosphorus')}</Text>
+                <Text style={styles.tableValue}>{num(dto?.phosphorusPct)}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.potassium')}</Text>
+                <Text style={styles.tableValue}>{num(dto?.potassiumPct)}</Text>
+              </View>
+              <View style={styles.divider} />
+
+              <View style={styles.tableRow}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.detail.npkTotal')}</Text>
+                <Text style={styles.tableValue}>{npkTotalText}</Text>
+              </View>
+            </View>
+          </>
+        )}
+
+        {showReview && (
+          <>
+            {/* Farmer request review (BR-305): only with inputs.catalog.manage. */}
+            <Text style={styles.sectionHeading}>{t('inputsCatalog.review.title')}</Text>
+            <View style={styles.tableCard}>
+              <View style={styles.reviewField}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.review.category')}</Text>
+                <TextInput
+                  style={styles.reviewInput}
+                  value={reviewValues.category}
+                  onChangeText={(v) => setReviewValues((cur) => ({ ...cur, category: v }))}
+                  placeholderTextColor={adminColors.placeholder}
+                />
+                {reviewError('category')}
+              </View>
+              <View style={styles.reviewField}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.review.manufacturer')}</Text>
+                <TextInput
+                  style={styles.reviewInput}
+                  value={reviewValues.manufacturer}
+                  onChangeText={(v) => setReviewValues((cur) => ({ ...cur, manufacturer: v }))}
+                  placeholderTextColor={adminColors.placeholder}
+                />
+                {reviewError('manufacturer')}
+              </View>
+              <View style={styles.reviewField}>
+                <Text style={styles.tableLabel}>{t('inputsCatalog.review.reason')}</Text>
+                <TextInput
+                  style={[styles.reviewInput, styles.reviewMultiline]}
+                  value={reviewValues.reason}
+                  onChangeText={(v) => setReviewValues((cur) => ({ ...cur, reason: v }))}
+                  multiline
+                  numberOfLines={3}
+                  placeholderTextColor={adminColors.placeholder}
+                />
+                {reviewError('reason')}
+              </View>
+              {review.error ? <Text style={styles.errorText}>{t(adminErrorKey(review.error))}</Text> : null}
+              <View style={styles.reviewActionsRow}>
+                <TouchableOpacity
+                  style={[styles.editBtn, review.isPending && styles.actionUnavailable]}
+                  onPress={() => submitReview('reject')}
+                  disabled={review.isPending}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: review.isPending }}
+                >
+                  <Text style={styles.editBtnText}>{t('inputsCatalog.review.reject')}</Text>
+                </TouchableOpacity>
+                <TouchableOpacity
+                  style={[styles.reviewApproveBtn, review.isPending && styles.actionUnavailable]}
+                  onPress={() => submitReview('approve')}
+                  disabled={review.isPending}
+                  activeOpacity={0.8}
+                  accessibilityRole="button"
+                  accessibilityState={{ disabled: review.isPending }}
+                >
+                  <Text style={styles.reviewApproveBtnText}>{t('inputsCatalog.review.approve')}</Text>
+                </TouchableOpacity>
               </View>
             </View>
           </>
@@ -347,9 +541,9 @@ export function InputDetailScreen({
       {!isElevatedAdmin && (
         <View style={styles.bottomBar}>
           <TouchableOpacity
-            style={[styles.editBtn, !onEdit && styles.actionUnavailable]}
+            style={[styles.editBtn, !canEdit && styles.actionUnavailable]}
             onPress={onEdit}
-            disabled={!onEdit}
+            disabled={!canEdit}
             activeOpacity={0.8}
           >
             <Text style={styles.editBtnText}>Edit</Text>
@@ -575,5 +769,51 @@ const styles = StyleSheet.create({
     ...adminType.caption,
     color: adminColors.muted,
     marginBottom: adminSpacing.xs,
+  },
+  // Review section: inputs copy the Add Input form's textInput / multilineInput.
+  reviewField: {
+    paddingVertical: 10,
+  },
+  reviewInput: {
+    backgroundColor: adminColors.card,
+    borderRadius: adminRadius.md,
+    borderWidth: 1,
+    borderColor: adminColors.border,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
+    marginTop: adminSpacing.xsSm,
+    ...adminType.readableBody,
+    color: adminColors.ink,
+  },
+  reviewMultiline: {
+    minHeight: tokens.size.adminButtonHeight * 2 + adminSpacing.sm,
+    textAlignVertical: 'top',
+    paddingTop: adminSpacing.md,
+    paddingBottom: adminSpacing.md,
+  },
+  reviewActionsRow: {
+    flexDirection: 'row',
+    gap: adminSpacing.md,
+    paddingVertical: 10,
+  },
+  // Approve: the filled brand button of the Add Input form (saveBtn).
+  reviewApproveBtn: {
+    flex: 1,
+    height: 48,
+    borderRadius: adminRadius.md,
+    backgroundColor: adminColors.brand,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  reviewApproveBtnText: {
+    ...adminType.rowTitle,
+    color: adminColors.onBrand,
+  },
+  // Inline validation / server error: the requiredStar colour on the caption type.
+  errorText: {
+    ...adminType.caption,
+    color: adminColors.danger.text,
+    marginTop: adminSpacing.xs,
   },
 });

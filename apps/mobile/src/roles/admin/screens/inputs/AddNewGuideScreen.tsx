@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { tokens } from '@tohfa/design-tokens';
 
 import {
   adminColors,
@@ -20,9 +21,31 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
-import { useAdminMutation } from '../../api/hooks';
-import { createTreatmentGuide, type TreatmentMethod } from '../../api/pestLibrary';
+import { useAdminMutation, useAdminQuery } from '../../api/hooks';
+import {
+  createTreatmentGuide,
+  listPestLibrary,
+  updateTreatmentGuide,
+  type TreatmentGuideView,
+  type UpdateTreatmentGuideDto,
+} from '../../api/pestLibrary';
 import { adminKeys } from '../../api/queryKeys';
+import { adminErrorKey } from '../../api/errors';
+import { useAdminInputs } from '../../api/inputsHooks';
+import { useCropMasterList } from '../../api/produceHooks';
+import type { Can } from '../../permissions/can';
+import { t } from '../../i18n';
+import { PEST_LIBRARY_MODULE } from './PestLibraryScreen';
+import {
+  PEST_LIST_LIMIT,
+  buildGuideCreate,
+  buildGuidePatch,
+  cropPickerOptions,
+  guideFormFromView,
+  pestListQuery,
+  validateGuideForm,
+  type GuideFormValues,
+} from './pestFormLogic';
 import {
   type ApplicationTreatmentGuideItem,
   TREATMENT_GUIDES_MODULE,
@@ -50,96 +73,269 @@ export interface ApplicationGuideDraft {
 }
 
 export interface AddNewGuideScreenProps {
+  /** Fail closed: Save needs pest.library.manage; the crop picker needs admin.crop_taxonomy.manage. */
+  can?: Can | undefined;
   onBack: () => void;
   onSave?: (draft: ApplicationGuideDraft) => void;
   initialGuide?: ApplicationTreatmentGuideItem | ApplicationGuideDraft | null | undefined;
   isEditing?: boolean;
 }
 
+type GuidePickerKind = 'guideType' | 'input' | 'pest' | 'crop' | 'stage' | 'unit';
+
+interface PickerOption {
+  value: string;
+  label: string;
+}
+
+const GUIDE_TYPE_OPTIONS = ['Preventive', 'Curative', 'Integrated Pest Management', 'Nutritional', 'Organic Treatment'];
+const GROWING_STAGE_OPTIONS = [
+  'Vegetative stage',
+  'Flowering stage',
+  'Fruiting stage',
+  'Seedling stage',
+  'Maturity stage',
+  'All stages',
+];
+const UNIT_OPTIONS = ['mL/L', 'g/L', 'L/acre', 'kg/acre', 'g/plant', 'mL/plant'];
+const asOptions = (values: readonly string[]): PickerOption[] => values.map((v) => ({ value: v, label: v }));
+
 export function AddNewGuideScreen({
+  can,
   onBack,
   onSave,
   initialGuide,
   isEditing = false,
 }: AddNewGuideScreenProps): React.JSX.Element {
   const guideItem = initialGuide as (ApplicationTreatmentGuideItem & Partial<ApplicationGuideDraft>) | undefined;
+  const raw = guideItem?.raw;
+  const canManage = can?.('pest.library.manage') === true;
+  /** The crop master list needs admin.crop_taxonomy.manage (Farmer Admin lacks it): then the crop is read-only. */
+  const cropsEditable = can?.('admin.crop_taxonomy.manage') === true;
+  const canViewInputs = can?.('inputs.catalog.view') === true;
+  const canViewPests = can?.('pest.library.view') === true;
+  // Edit starts from the server row; create starts empty (no sample text).
+  const [initialForm] = useState(() => guideFormFromView(isEditing ? raw : undefined, guideItem?.guideType ?? ''));
 
   // Section 1: Overview
-  const [guideTitle, setGuideTitle] = useState(guideItem?.guideTitle || guideItem?.title || '');
-  const [guideType, setGuideType] = useState(guideItem?.guideType || '');
-  const [linkedInput, setLinkedInput] = useState(guideItem?.linkedInput || guideItem?.linkedItem || '');
-  const [linkedPestDisease, setLinkedPestDisease] = useState(guideItem?.linkedPestDisease || guideItem?.linkedItem || '');
-  const [applicableCrops, setApplicableCrops] = useState(guideItem?.applicableCrops || guideItem?.crops || '');
-  const [growingStage, setGrowingStage] = useState(guideItem?.growingStage || 'Vegetative stage');
+  const [guideTitle, setGuideTitle] = useState(initialForm.title);
+  const [guideType, setGuideType] = useState(initialForm.guideType);
+  const [inputId, setInputId] = useState<string | null>(initialForm.inputId);
+  const [pestId, setPestId] = useState<string | null>(initialForm.pestId);
+  const [cropId, setCropId] = useState<string | null>(initialForm.cropId);
+  const [cropName, setCropName] = useState<string | null>(initialForm.cropName);
+  const [growingStage, setGrowingStage] = useState(initialForm.growingStage);
 
   // Section 2: Instructions
-  const [applicationMethod, setApplicationMethod] = useState(guideItem?.applicationMethod || 'Foliar spray');
-  const [instructions, setInstructions] = useState(guideItem?.instructions || 'Apply thoroughly on upper and lower leaf surfaces.');
-  const [dosage, setDosage] = useState(guideItem?.dosage || '5');
-  const [unit, setUnit] = useState(guideItem?.unit || 'mL/L');
-  const [timingFrequency, setTimingFrequency] = useState(guideItem?.timingFrequency || 'Every 7-10 days, early morning');
+  const [applicationMethod, setApplicationMethod] = useState(initialForm.applicationMethod);
+  const [instructions, setInstructions] = useState(initialForm.instructions);
+  const [dosage, setDosage] = useState(initialForm.dosage);
+  const [unit, setUnit] = useState(initialForm.unit);
+  const [timingFrequency, setTimingFrequency] = useState(initialForm.frequency);
 
   // Section 3: Safety & restrictions
-  const [precautions, setPrecautions] = useState(guideItem?.precautions || 'Wear protective mask and gloves.');
-  const [restrictions, setRestrictions] = useState(guideItem?.restrictions || 'Do not spray during peak noon heat.');
+  const [precautions, setPrecautions] = useState(initialForm.precautions);
+  const [restrictions, setRestrictions] = useState(initialForm.restrictions);
 
-  // Dropdown Picker Modal
-  const [pickerTitle, setPickerTitle] = useState('');
-  const [pickerOptions, setPickerOptions] = useState<string[]>([]);
-  const [pickerOnSelect, setPickerOnSelect] = useState<(v: string) => void>(() => () => {});
-  const [showPicker, setShowPicker] = useState(false);
+  // Dropdown Picker Modal; option lists load the first time their picker opens (or to name a linked row).
+  const [pickerKind, setPickerKind] = useState<GuidePickerKind | null>(null);
+  const [inputsWanted, setInputsWanted] = useState(false);
+  const [pestsWanted, setPestsWanted] = useState(false);
+  const [cropsWanted, setCropsWanted] = useState(false);
 
-  const openSelect = (title: string, options: string[], onSelect: (v: string) => void) => {
-    setPickerTitle(title);
-    setPickerOptions(options);
-    setPickerOnSelect(() => onSelect);
-    setShowPicker(true);
+  const approvedInputs = useAdminInputs(
+    { status: 'APPROVED', limit: PEST_LIST_LIMIT },
+    { enabled: canViewInputs && (inputsWanted || inputId !== null) },
+  );
+  const pestQuery = pestListQuery(false);
+  const pestsQuery = useAdminQuery(
+    adminKeys.scoped(PEST_LIBRARY_MODULE, undefined, { resource: 'list', ...pestQuery }),
+    (signal) => listPestLibrary(pestQuery, signal),
+    { enabled: canViewPests && (pestsWanted || pestId !== null) },
+  );
+  const cropMaster = useCropMasterList({ enabled: cropsEditable && cropsWanted });
+
+  const inputLabel =
+    inputId === null
+      ? ''
+      : approvedInputs.items.find((i) => i.id === inputId)?.name ??
+        (approvedInputs.isLoading ? t('pestCatalog.picker.loading') : t('pestCatalog.guide.inputNotListed'));
+  const pestLabel =
+    pestId === null
+      ? ''
+      : pestsQuery.data?.items.find((p) => p.id === pestId)?.name ??
+        (pestsQuery.isLoading ? t('pestCatalog.picker.loading') : t('pestCatalog.guide.pestNotListed'));
+
+  const openPicker = (kind: GuidePickerKind) => {
+    if (kind === 'input') setInputsWanted(true);
+    if (kind === 'pest') setPestsWanted(true);
+    if (kind === 'crop') setCropsWanted(true);
+    setPickerKind(kind);
   };
+
+  /** Rows for the open picker; `clear` adds a "None" row for an optional link; `state` is a loading / error / empty line. */
+  const picker = useMemo((): {
+    title: string;
+    options: PickerOption[];
+    clear: boolean;
+    state: string | null;
+    onSelect: (option: PickerOption | null) => void;
+  } | null => {
+    switch (pickerKind) {
+      case 'guideType':
+        return {
+          title: 'Select Guide Type',
+          options: asOptions(GUIDE_TYPE_OPTIONS),
+          clear: false,
+          state: null,
+          onSelect: (o) => setGuideType(o?.value ?? ''),
+        };
+      case 'input': {
+        const options = approvedInputs.items.map((i) => ({ value: i.id, label: i.name }));
+        return {
+          title: 'Select Linked Input',
+          options,
+          clear: true,
+          state: !canViewInputs
+            ? t('pestCatalog.picker.noInputAccess')
+            : approvedInputs.isLoading
+              ? t('pestCatalog.picker.loading')
+              : approvedInputs.error
+                ? t('pestCatalog.picker.loadError')
+                : options.length === 0
+                  ? t('pestCatalog.picker.emptyInputs')
+                  : null,
+          onSelect: (o) => setInputId(o?.value ?? null),
+        };
+      }
+      case 'pest': {
+        const options = (pestsQuery.data?.items ?? []).map((p) => ({ value: p.id, label: p.name }));
+        return {
+          title: 'Select Linked Pest or Disease',
+          options,
+          clear: true,
+          state: pestsQuery.isLoading
+            ? t('pestCatalog.picker.loading')
+            : pestsQuery.isError
+              ? t('pestCatalog.picker.loadError')
+              : options.length === 0
+                ? t('pestCatalog.picker.emptyPests')
+                : null,
+          onSelect: (o) => setPestId(o?.value ?? null),
+        };
+      }
+      case 'crop': {
+        const options = cropPickerOptions(cropMaster.data?.items ?? [], cropId ? [cropId] : []).map((c) => ({
+          value: c.id,
+          label: c.name,
+        }));
+        return {
+          title: 'Select Applicable Crops',
+          options,
+          clear: true,
+          state: cropMaster.isLoading
+            ? t('pestCatalog.crops.loading')
+            : cropMaster.isError
+              ? t('pestCatalog.crops.loadError')
+              : options.length === 0
+                ? t('pestCatalog.crops.empty')
+                : null,
+          onSelect: (o) => {
+            setCropId(o?.value ?? null);
+            setCropName(o?.label ?? null);
+          },
+        };
+      }
+      case 'stage':
+        return {
+          title: 'Select Growing Stage',
+          options: asOptions(GROWING_STAGE_OPTIONS),
+          clear: true,
+          state: null,
+          onSelect: (o) => setGrowingStage(o?.value ?? ''),
+        };
+      case 'unit':
+        return {
+          title: 'Select Unit',
+          options: asOptions(UNIT_OPTIONS),
+          clear: true,
+          state: null,
+          onSelect: (o) => setUnit(o?.value ?? ''),
+        };
+      default:
+        return null;
+    }
+  }, [
+    pickerKind,
+    approvedInputs.items,
+    approvedInputs.isLoading,
+    approvedInputs.error,
+    canViewInputs,
+    pestsQuery.data,
+    pestsQuery.isLoading,
+    pestsQuery.isError,
+    cropMaster.data,
+    cropMaster.isLoading,
+    cropMaster.isError,
+    cropId,
+  ]);
 
   const createGuide = useAdminMutation({
     mutationFn: createTreatmentGuide,
     invalidates: [adminKeys.module(TREATMENT_GUIDES_MODULE)],
   });
+  const updateGuide = useAdminMutation({
+    mutationFn: ({ id, body }: { id: string; body: UpdateTreatmentGuideDto }) => updateTreatmentGuide(id, body),
+    invalidates: [adminKeys.module(TREATMENT_GUIDES_MODULE)],
+  });
 
   const handleSave = async () => {
-    // The API has no update endpoint for treatment guides yet (GET/POST only), so
-    // an edit cannot be persisted. Say so rather than silently dropping it.
-    if (isEditing) {
-      Alert.alert('Editing not available', 'Existing guides cannot be edited yet.');
-      return;
-    }
-
-    const title = guideTitle.trim();
-    if (title.length < 2 || !guideType || instructions.trim().length < 3) {
+    if (!canManage) return;
+    const values: GuideFormValues = {
+      title: guideTitle,
+      guideType,
+      inputId,
+      pestId,
+      cropId,
+      cropName,
+      growingStage,
+      applicationMethod,
+      instructions,
+      dosage,
+      unit,
+      frequency: timingFrequency,
+      precautions,
+      restrictions,
+    };
+    if (validateGuideForm(values) !== null) {
       Alert.alert('Missing details', 'Guide title, guide type and instructions are required.');
       return;
     }
 
-    const dosageText = [dosage.trim(), unit.trim()].filter(Boolean).join(' ');
-    const steps = [
-      applicationMethod.trim() && `Method: ${applicationMethod.trim()}`,
-      timingFrequency.trim() && `Timing: ${timingFrequency.trim()}`,
-    ].filter((v): v is string => Boolean(v));
-    const safety = [precautions.trim(), restrictions.trim()].filter(Boolean).join('\n');
-
     try {
-      const created = await createGuide.mutateAsync({
-        title,
-        method: (guideType.toLowerCase().replace(/ /g, '_') || 'organic') as TreatmentMethod,
-        summary: instructions.trim(),
-        ...(applicableCrops ? { cropName: applicableCrops } : {}),
-        ...(dosageText ? { dosage: dosageText } : {}),
-        ...(steps.length > 0 ? { applicationSteps: steps } : {}),
-        ...(safety ? { safetyNotes: safety } : {}),
-      });
+      let saved: TreatmentGuideView;
+      if (isEditing) {
+        if (!raw) {
+          Alert.alert('Could not save guide', t('admin.error.generic'));
+          return;
+        }
+        const body = buildGuidePatch(raw, values, { cropsEditable, initialGuideType: initialForm.guideType });
+        if (Object.keys(body).length === 0) {
+          Alert.alert(t('pestCatalog.form.nothingChanged'));
+          return;
+        }
+        saved = await updateGuide.mutateAsync({ id: raw.id, body });
+      } else {
+        saved = await createGuide.mutateAsync(buildGuideCreate(values, { cropsEditable }));
+      }
 
       const draft: ApplicationGuideDraft = {
-        id: created.id,
-        guideTitle: created.title,
+        id: saved.id,
+        guideTitle: saved.title,
         guideType,
-        linkedInput,
-        linkedPestDisease,
-        applicableCrops,
+        linkedInput: inputLabel,
+        linkedPestDisease: pestLabel,
+        applicableCrops: cropName ?? '',
         growingStage,
         applicationMethod,
         instructions,
@@ -154,8 +350,8 @@ export function AddNewGuideScreen({
       } else {
         onBack();
       }
-    } catch {
-      Alert.alert('Could not save guide', 'Check your connection and try again.');
+    } catch (err) {
+      Alert.alert('Could not save guide', t(adminErrorKey(err)));
     }
   };
 
@@ -207,13 +403,7 @@ export function AddNewGuideScreen({
             <TouchableOpacity
               style={styles.selectBox}
               activeOpacity={0.75}
-              onPress={() =>
-                openSelect(
-                  'Select Guide Type',
-                  ['Preventive', 'Curative', 'Integrated Pest Management', 'Nutritional', 'Organic Treatment'],
-                  setGuideType
-                )
-              }
+              onPress={() => openPicker('guideType')}
             >
               <Text style={[styles.selectText, !guideType && styles.selectPlaceholder]}>
                 {guideType || 'Select'}
@@ -227,23 +417,11 @@ export function AddNewGuideScreen({
             <TouchableOpacity
               style={styles.selectBox}
               activeOpacity={0.75}
-              onPress={() =>
-                openSelect(
-                  'Select Linked Input',
-                  [
-                    'Neem Oil Concentrate',
-                    'Panchagavya Mix',
-                    'Bio-NPK Liquid',
-                    'Trichoderma Viride',
-                    'Pseudomonas Fluorescens',
-                    'Vermiwash',
-                  ],
-                  setLinkedInput
-                )
-              }
+              onPress={() => openPicker('input')}
+              testID="guide-input-select"
             >
-              <Text style={[styles.selectText, !linkedInput && styles.selectPlaceholder]}>
-                {linkedInput || 'Select'}
+              <Text style={[styles.selectText, !inputLabel && styles.selectPlaceholder]} numberOfLines={1}>
+                {inputLabel || 'Select'}
               </Text>
               <ChevronDownIcon size={18} color={adminColors.muted} />
             </TouchableOpacity>
@@ -255,23 +433,11 @@ export function AddNewGuideScreen({
             <TouchableOpacity
               style={styles.selectBox}
               activeOpacity={0.75}
-              onPress={() =>
-                openSelect(
-                  'Select Linked Pest or Disease',
-                  [
-                    'Late Blight (Tomato)',
-                    'Early Blight (Tomato)',
-                    'Aphids (Carrot)',
-                    'Fruit Borer (Tomato)',
-                    'Powdery Mildew (Cabbage)',
-                    'Damping Off (Seedlings)',
-                  ],
-                  setLinkedPestDisease
-                )
-              }
+              onPress={() => openPicker('pest')}
+              testID="guide-pest-select"
             >
-              <Text style={[styles.selectText, !linkedPestDisease && styles.selectPlaceholder]}>
-                {linkedPestDisease || 'Select'}
+              <Text style={[styles.selectText, !pestLabel && styles.selectPlaceholder]} numberOfLines={1}>
+                {pestLabel || 'Select'}
               </Text>
               <ChevronDownIcon size={18} color={adminColors.muted} />
             </TouchableOpacity>
@@ -279,22 +445,28 @@ export function AddNewGuideScreen({
 
           <View style={styles.fieldGroup}>
             <Text style={styles.label}>Applicable crops</Text>
-            <TouchableOpacity
-              style={styles.selectBox}
-              activeOpacity={0.75}
-              onPress={() =>
-                openSelect(
-                  'Select Applicable Crops',
-                  ['Tomato', 'Potato', 'Carrot', 'Cabbage', 'Beans', 'All Crops'],
-                  setApplicableCrops
-                )
-              }
-            >
-              <Text style={[styles.selectText, !applicableCrops && styles.selectPlaceholder]}>
-                {applicableCrops || 'Select..'}
-              </Text>
-              <ChevronDownIcon size={18} color={adminColors.muted} />
-            </TouchableOpacity>
+            {cropsEditable ? (
+              <TouchableOpacity
+                style={styles.selectBox}
+                activeOpacity={0.75}
+                onPress={() => openPicker('crop')}
+                testID="guide-crop-select"
+              >
+                <Text style={[styles.selectText, !cropName && styles.selectPlaceholder]} numberOfLines={1}>
+                  {cropName || 'Select..'}
+                </Text>
+                <ChevronDownIcon size={18} color={adminColors.muted} />
+              </TouchableOpacity>
+            ) : (
+              <>
+                <View style={styles.selectBox} testID="guide-crop-readonly">
+                  <Text style={[styles.selectText, !cropName && styles.selectPlaceholder]} numberOfLines={1}>
+                    {cropName || t('pestCatalog.crops.noneSaved')}
+                  </Text>
+                </View>
+                <Text style={styles.subtextNote}>{t('pestCatalog.guide.cropNoAccess')}</Text>
+              </>
+            )}
           </View>
 
           <View style={styles.fieldGroup}>
@@ -302,20 +474,7 @@ export function AddNewGuideScreen({
             <TouchableOpacity
               style={styles.selectBox}
               activeOpacity={0.75}
-              onPress={() =>
-                openSelect(
-                  'Select Growing Stage',
-                  [
-                    'Vegetative stage',
-                    'Flowering stage',
-                    'Fruiting stage',
-                    'Seedling stage',
-                    'Maturity stage',
-                    'All stages',
-                  ],
-                  setGrowingStage
-                )
-              }
+              onPress={() => openPicker('stage')}
             >
               <Text style={[styles.selectText, !growingStage && styles.selectPlaceholder]}>
                 {growingStage || 'Select'}
@@ -369,13 +528,7 @@ export function AddNewGuideScreen({
               <TouchableOpacity
                 style={styles.selectBox}
                 activeOpacity={0.75}
-                onPress={() =>
-                  openSelect(
-                    'Select Unit',
-                    ['mL/L', 'g/L', 'L/acre', 'kg/acre', 'g/plant', 'mL/plant'],
-                    setUnit
-                  )
-                }
+                onPress={() => openPicker('unit')}
               >
                 <Text style={[styles.selectText, !unit && styles.selectPlaceholder]}>
                   {unit || 'Select'}
@@ -426,14 +579,21 @@ export function AddNewGuideScreen({
           </View>
         </View>
 
-        <TouchableOpacity
-          style={styles.saveBtn}
-          onPress={() => void handleSave()}
-          disabled={createGuide.isPending}
-          activeOpacity={0.85}
-        >
-          <Text style={styles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save Guide'}</Text>
-        </TouchableOpacity>
+        {canManage ? (
+          <TouchableOpacity
+            style={styles.saveBtn}
+            onPress={() => void handleSave()}
+            disabled={createGuide.isPending || updateGuide.isPending}
+            activeOpacity={0.85}
+            testID="guide-save"
+          >
+            <Text style={styles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save Guide'}</Text>
+          </TouchableOpacity>
+        ) : (
+          <Text style={styles.subtextNote} testID="guide-no-manage">
+            {t('pestCatalog.form.noManage')}
+          </Text>
+        )}
 
         <TouchableOpacity
           style={styles.cancelBtn}
@@ -448,37 +608,50 @@ export function AddNewGuideScreen({
 
       {/* Picker Modal */}
       <Modal
-        visible={showPicker}
+        visible={picker !== null}
         transparent
         animationType="fade"
-        onRequestClose={() => setShowPicker(false)}
+        onRequestClose={() => setPickerKind(null)}
       >
         <TouchableOpacity
           style={styles.modalOverlay}
           activeOpacity={1}
-          onPress={() => setShowPicker(false)}
+          onPress={() => setPickerKind(null)}
         >
           <View style={styles.modalContent}>
             <View style={styles.modalHeader}>
-              <Text style={styles.modalTitle}>{pickerTitle}</Text>
-              <TouchableOpacity onPress={() => setShowPicker(false)} hitSlop={8}>
+              <Text style={styles.modalTitle}>{picker?.title}</Text>
+              <TouchableOpacity onPress={() => setPickerKind(null)} hitSlop={8}>
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
             </View>
+            {picker?.clear ? (
+              <TouchableOpacity
+                style={styles.modalOption}
+                onPress={() => {
+                  picker.onSelect(null);
+                  setPickerKind(null);
+                }}
+                activeOpacity={0.7}
+              >
+                <Text style={styles.modalOptionText}>{t('pestCatalog.picker.clear')}</Text>
+              </TouchableOpacity>
+            ) : null}
+            {picker?.state ? <Text style={styles.subtextNote}>{picker.state}</Text> : null}
             <FlatList
-              data={pickerOptions}
-              keyExtractor={(item) => item}
+              data={picker?.options ?? []}
+              keyExtractor={(item) => item.value}
               showsVerticalScrollIndicator={false}
               renderItem={({ item }) => (
                 <TouchableOpacity
                   style={styles.modalOption}
                   onPress={() => {
-                    pickerOnSelect(item);
-                    setShowPicker(false);
+                    picker?.onSelect(item);
+                    setPickerKind(null);
                   }}
                   activeOpacity={0.7}
                 >
-                  <Text style={styles.modalOptionText}>{item}</Text>
+                  <Text style={styles.modalOptionText}>{item.label}</Text>
                 </TouchableOpacity>
               )}
             />
@@ -546,48 +719,51 @@ const styles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.ink,
-    marginBottom: 6,
+    marginBottom: adminSpacing.xsSm,
   },
   requiredStar: {
     color: adminColors.danger.text,
     fontWeight: '800',
   },
   subtextNote: {
-    ...adminType.rowMeta,
+    ...adminType.readableMeta,
     color: adminColors.muted,
-    marginTop: 4,
+    marginTop: adminSpacing.xs,
     paddingHorizontal: 2,
   },
   textInput: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: 12,
-    height: 44,
-    ...adminType.body,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   multilineInput: {
-    height: 76,
+    minHeight: tokens.size.adminButtonHeight * 2 + adminSpacing.sm,
     textAlignVertical: 'top',
-    paddingTop: 10,
+    paddingTop: adminSpacing.md,
+    paddingBottom: adminSpacing.md,
   },
   selectBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: 12,
-    height: 44,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
   },
   selectText: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   selectPlaceholder: {

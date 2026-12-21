@@ -4,7 +4,6 @@ import {
   KeyboardAvoidingView,
   Modal,
   Platform,
-  SafeAreaView,
   ScrollView,
    
   StyleSheet,
@@ -20,7 +19,7 @@ import {
   adminSpacing,
   adminType,
 } from '../../theme';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import {
   BackArrowIcon,
   CheckmarkIcon,

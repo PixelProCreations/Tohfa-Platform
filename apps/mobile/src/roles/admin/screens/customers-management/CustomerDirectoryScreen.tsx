@@ -15,7 +15,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Modal,
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -23,7 +22,7 @@ import {
   TouchableOpacity,
   View,
 } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { useCursorList } from '../../api/hooks';
 import { listCustomers, type AdminCustomerListItemDto, type CustomerListPage } from '../../api/customers';

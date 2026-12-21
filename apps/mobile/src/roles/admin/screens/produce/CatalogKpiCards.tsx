@@ -14,9 +14,9 @@
 import React from 'react';
 import type { StyleProp, ViewStyle } from 'react-native';
 import { useCatalogOptionList } from '../../api/catalogOptionsHooks';
-import { OverviewCardsGrid, OverviewDashboardCard } from '../../components/OverviewDashboardCard';
 import { t } from '../../i18n';
 import { catalogKpis, livestockKpis, type CatalogScope } from './catalogOptionLogic';
+import { FarmDataStatStrip } from './FarmDataStatStrip';
 import { countText } from './produceLogic';
 
 export interface CatalogKpiCardsProps {
@@ -33,17 +33,15 @@ function SpeciesKpiCards({ style }: { style: StyleProp<ViewStyle> | undefined })
   const breeds = useCatalogOptionList({ kind: 'LIVESTOCK_BREED' }, { enabled: true });
   const k = livestockKpis(species.data?.items, breeds.data?.items);
   return (
-    <OverviewCardsGrid style={style}>
-      <OverviewDashboardCard title={t('produce.kpi.catalog.species')} value={countText(k.species)} titlePosition="top" />
-      <OverviewDashboardCard
-        title={t('produce.kpi.catalog.activeSpecies')}
-        value={countText(k.activeSpecies)}
-        titlePosition="top"
-        tone="success"
-      />
-      <OverviewDashboardCard title={t('produce.kpi.catalog.breeds')} value={countText(k.breeds)} titlePosition="top" />
-      <OverviewDashboardCard title={t('produce.kpi.catalog.retired')} value={countText(k.retired)} titlePosition="top" />
-    </OverviewCardsGrid>
+    <FarmDataStatStrip
+      style={style}
+      stats={[
+        { label: t('produce.kpi.catalog.species'), value: countText(k.species) },
+        { label: t('produce.kpi.catalog.activeSpecies'), value: countText(k.activeSpecies), tone: 'success' },
+        { label: t('produce.kpi.catalog.breeds'), value: countText(k.breeds) },
+        { label: t('produce.kpi.catalog.retired'), value: countText(k.retired) },
+      ]}
+    />
   );
 }
 
@@ -53,14 +51,17 @@ function ListKpiCards({ scope, style }: { scope: CatalogScope; style: StyleProp<
     { enabled: true },
   );
   const k = catalogKpis(list.data?.items);
-  // Inside a species the list is its breeds, so the first card says BREEDS rather than TOTAL.
+  // Inside a species the list is its breeds, so the first stat says BREEDS rather than TOTAL.
   const totalTitle = scope.kind === 'LIVESTOCK_BREED' ? t('produce.kpi.catalog.breeds') : t('produce.kpi.catalog.total');
   return (
-    <OverviewCardsGrid style={style}>
-      <OverviewDashboardCard title={totalTitle} value={countText(k?.total)} titlePosition="top" />
-      <OverviewDashboardCard title={t('produce.kpi.catalog.active')} value={countText(k?.active)} titlePosition="top" tone="success" />
-      <OverviewDashboardCard title={t('produce.kpi.catalog.retired')} value={countText(k?.retired)} titlePosition="top" />
-      <OverviewDashboardCard title={t('produce.kpi.catalog.inUse')} value={countText(k?.inUse)} titlePosition="top" />
-    </OverviewCardsGrid>
+    <FarmDataStatStrip
+      style={style}
+      stats={[
+        { label: totalTitle, value: countText(k?.total) },
+        { label: t('produce.kpi.catalog.active'), value: countText(k?.active), tone: 'success' },
+        { label: t('produce.kpi.catalog.retired'), value: countText(k?.retired) },
+        { label: t('produce.kpi.catalog.inUse'), value: countText(k?.inUse) },
+      ]}
+    />
   );
 }

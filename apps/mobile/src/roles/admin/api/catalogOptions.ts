@@ -1,6 +1,7 @@
 /**
  * BR-274: admin-managed master lists ("catalog options") that fill the farmer app's dropdowns: plant types, livestock
- * species and their breeds, tools, equipment, machinery and fuel types (docs/openapi.yaml):
+ * species and their breeds, tools, equipment, machinery and fuel types, and (BR-306) the crop-input application
+ * methods and input purposes (docs/openapi.yaml):
  *
  *   GET    /admin/catalog-options?kind=&parentId=&includeInactive=true   admin.catalog_options.manage
  *   POST   /admin/catalog-options                                       admin.catalog_options.manage
@@ -8,7 +9,8 @@
  *
  * There is no DELETE: retiring an option is PATCH isActive=false. It only hides the option from farmers'
  * dropdowns; farmer records that already point at it keep it. kind, parentId and code are fixed once created
- * (the server generates the code), so the PATCH body never carries them.
+ * (the server generates the code from the name for a LIVESTOCK_SPECIES and an INPUT_PURPOSE; every other kind,
+ * APPLICATION_METHOD included, has code null), so neither the POST nor the PATCH body ever carries a code.
  *
  * None of these writes moves money, so none sends an Idempotency-Key. No UI imports.
  */
@@ -24,14 +26,21 @@ export type CatalogOptionKind =
   | 'TOOL'
   | 'EQUIPMENT'
   | 'MACHINERY'
-  | 'FUEL_TYPE';
+  | 'FUEL_TYPE'
+  /** BR-306: how a crop input is applied; code null (the farmer's log stores the method NAME). */
+  | 'APPLICATION_METHOD'
+  /** BR-306: why a crop input is applied; the server derives an immutable code (the log stores the CODE). */
+  | 'INPUT_PURPOSE';
 
 export interface CatalogOptionDto {
   id: string;
   kind: CatalogOptionKind;
   /** The species id for a LIVESTOCK_BREED; null for every other kind. */
   parentId: string | null;
-  /** Server-generated from the name and immutable; only a LIVESTOCK_SPECIES has one, every other kind sends null. */
+  /**
+   * Server-generated from the name and immutable; only a LIVESTOCK_SPECIES and an INPUT_PURPOSE have one, every
+   * other kind sends null.
+   */
   code: string | null;
   name: string;
   nameTa: string | null;

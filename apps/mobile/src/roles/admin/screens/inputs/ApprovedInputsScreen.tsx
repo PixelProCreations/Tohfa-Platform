@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import {
   Modal,
   Pressable,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
   ScrollView,
   StyleSheet,
   Text,
@@ -10,6 +12,7 @@ import {
   View,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { tokens } from '@tohfa/design-tokens';
 
 import {
   adminColors,
@@ -30,9 +33,34 @@ import {
   UploadTrayIcon,
 } from './inputsIcons';
 import { ADMIN_NO_VALUE } from '../../utils/noValue';
-import { AdminEmptyState } from '../warehouse/shared/AsyncStates';
-import { useCreateAdminInput, useUpdateAdminInput } from '../../api/inputsHooks';
+import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../warehouse/shared/AsyncStates';
+import { useAdminInputs, useCreateAdminInput, useUpdateAdminInput } from '../../api/inputsHooks';
+import { INPUT_TYPES, INPUT_UNITS, type ApprovedInputDto, type InputStatus } from '../../api/inputs';
+import { adminErrorKey } from '../../api/errors';
+import type { Can } from '../../permissions/can';
 import { t } from '../../i18n';
+import {
+  buildCreateInputBody,
+  buildUpdateInputBody,
+  DOSAGE_UNIT_OPTIONS,
+  dtoToRow,
+  formatNpkTotal,
+  formValuesFromDto,
+  inputStatusKey,
+  inputTypeKey,
+  inputUnitKey,
+  listInputsQuery,
+  npkTotal,
+  validateInputForm,
+  type InputFormErrors,
+  type InputFormValues,
+  type InputStatusFilter,
+} from './inputFormLogic';
+
+/** Distance from the bottom (px) at which the next page is requested (same as the listing queue). */
+const LOAD_MORE_EDGE = 200;
+/** Form errors shown while typing; the "required" ones wait for a save attempt. */
+const LIVE_FIELDS = ['phiDays', 'nitrogenPct', 'phosphorusPct', 'potassiumPct', 'npkTotal'] as const;
 
 // ─── Data Types ──────────────────────────────────────────────────────────────
 
@@ -55,21 +83,28 @@ export interface CatalogInputItem {
   subcategory?: string | undefined;
   farmingType?: string | undefined;
   approvedDate?: string | undefined;
+  /** The server status, when the row came from GET /admin/inputs. */
+  statusCode?: InputStatus | undefined;
+  /** createdAt, formatted: for a farmer request, when it was requested. */
+  requestedDate?: string | undefined;
+  /** The real row, so the detail and edit screens read the server's values. */
+  dto?: ApprovedInputDto | undefined;
 }
 
 export type ApprovedInputItem = CatalogInputItem;
 
 /**
- * There is no approved-inputs endpoint: `inputs.catalog.manage` has no route
- * in apps/api and docs/openapi.yaml has no catalogue read. So the catalogue
- * shows the "not available" state (never fixture rows), and Add / Save are
- * drawn and disabled.
+ * The admin catalogue, GET /v1/admin/inputs (BR-235, BR-304), cursor-paged. Reading needs
+ * `inputs.catalog.view` (Super Admin, Tohfa Admin, Farmer Admin); Add and Edit need
+ * `inputs.catalog.manage` (Super Admin, Tohfa Admin). The status chips and search go to the
+ * server; "Requests" is the PENDING filter, where farmer requests (BR-305) live.
  */
 export interface ApprovedInputsScreenProps {
   onBack: () => void;
   onSelectInput?: (inputItem: CatalogInputItem) => void;
   onAddNewInput?: () => void;
   onEditInput?: (inputItem: CatalogInputItem) => void;
+  can?: Can | undefined;
 }
 
 export function ApprovedInputsScreen({
@@ -77,13 +112,34 @@ export function ApprovedInputsScreen({
   onSelectInput,
   onAddNewInput,
   onEditInput,
+  can,
 }: ApprovedInputsScreenProps): React.JSX.Element {
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'All' | 'Approved' | 'Pending' | 'Inactive'>('All');
+  const [statusFilter, setStatusFilter] = useState<InputStatusFilter>('All');
   const [showFiltersModal, setShowFiltersModal] = useState(false);
 
-  // No source exists yet (see above); a list here would only ever be invented.
-  const filteredInputs: CatalogInputItem[] = [];
+  // Fail closed: no `can` means no permission (permissions/can.ts).
+  const canView = can ? can('inputs.catalog.view') : false;
+  const canManage = can ? can('inputs.catalog.manage') : false;
+  const list = useAdminInputs(listInputsQuery(statusFilter, searchQuery), { enabled: canView });
+  const filteredInputs: CatalogInputItem[] = canView ? list.items.map((dto) => dtoToRow(dto, canManage)) : [];
+
+  const onScroll = (e: NativeSyntheticEvent<NativeScrollEvent>) => {
+    const { layoutMeasurement, contentOffset, contentSize } = e.nativeEvent;
+    if (canView && list.hasMore && layoutMeasurement.height + contentOffset.y >= contentSize.height - LOAD_MORE_EDGE) {
+      list.loadMore();
+    }
+  };
+
+  const showRows = canView && !list.isLoading && !list.error && filteredInputs.length > 0;
+  let recordsText: string = ADMIN_NO_VALUE;
+  if (showRows) {
+    recordsText = list.hasMore
+      ? t('inputsCatalog.list.countMore', { count: filteredInputs.length })
+      : t('inputsCatalog.list.count', { count: filteredInputs.length });
+  } else if (canView && !list.isLoading && !list.error) {
+    recordsText = t('inputsCatalog.list.count', { count: 0 });
+  }
 
   return (
     <View style={styles.root}>
@@ -103,14 +159,16 @@ export function ApprovedInputsScreen({
 
           <Text style={styles.headerTitle}>Approved Inputs Catalog</Text>
 
-          <TouchableOpacity
-            style={styles.headerAddBtn}
-            onPress={onAddNewInput}
-            activeOpacity={0.8}
-            accessibilityLabel="Add input"
-          >
-            <PlusIcon size={20} color={adminColors.onBrand} />
-          </TouchableOpacity>
+          {canManage ? (
+            <TouchableOpacity
+              style={styles.headerAddBtn}
+              onPress={onAddNewInput}
+              activeOpacity={0.8}
+              accessibilityLabel="Add input"
+            >
+              <PlusIcon size={20} color={adminColors.onBrand} />
+            </TouchableOpacity>
+          ) : null}
         </View>
       </View>
 
@@ -119,6 +177,8 @@ export function ApprovedInputsScreen({
         style={styles.scroll}
         contentContainerStyle={styles.scrollPad}
         showsVerticalScrollIndicator={false}
+        onScroll={onScroll}
+        scrollEventThrottle={16}
       >
         {/* Search Bar with Filter Sliders Icon */}
         <View style={styles.searchBar}>
@@ -140,12 +200,41 @@ export function ApprovedInputsScreen({
           </TouchableOpacity>
         </View>
 
+        {/* All / Requests: farmer requests are the PENDING rows (BR-305). Same chips as the filter sheet. */}
+        <View style={styles.statusChipsRow}>
+          {(
+            [
+              ['All', t('inputsCatalog.list.tabAll')],
+              ['Pending', t('inputsCatalog.list.tabRequests')],
+            ] as const
+          ).map(([value, label]) => {
+            const isActive = statusFilter === value;
+            return (
+              <TouchableOpacity
+                key={value}
+                style={[styles.statusChip, isActive && styles.statusChipActive]}
+                onPress={() => setStatusFilter(value)}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+                accessibilityState={{ selected: isActive }}
+              >
+                <Text style={[styles.statusChipText, isActive && styles.statusChipTextActive]}>{label}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+
         {/* Records Count */}
-        <Text style={styles.recordsCount}>{ADMIN_NO_VALUE}</Text>
-        <AdminEmptyState
-          title={t('wiringFarmers.inputs.catalog.unavailable')}
-          subtitle={t('wiringFarmers.inputs.catalog.unavailableSub')}
-        />
+        <Text style={styles.recordsCount}>{recordsText}</Text>
+        {!canView ? (
+          <AdminEmptyState title={t('inputsCatalog.list.noAccess')} subtitle={t('inputsCatalog.list.noAccessSub')} />
+        ) : list.isLoading ? (
+          <AdminLoadingState />
+        ) : list.error ? (
+          <AdminErrorState error={list.error} onRetry={list.refresh} />
+        ) : filteredInputs.length === 0 ? (
+          <AdminEmptyState title={t('inputsCatalog.list.empty')} subtitle={t('inputsCatalog.list.emptySub')} />
+        ) : null}
 
         {/* Input Cards List */}
         {filteredInputs.map((item) => {
@@ -179,25 +268,48 @@ export function ApprovedInputsScreen({
                       isInactive && styles.badgeTextInactive,
                     ]}
                   >
-                    {item.status}
+                    {(() => {
+                      const key = inputStatusKey(item.statusCode);
+                      return key ? t(key) : item.status;
+                    })()}
                   </Text>
                 </View>
               </View>
 
-              {/* Line 1: Code · Category · Manufacturer */}
-              <Text style={styles.cardLineMeta}>
-                {item.code} · {item.category} · {item.manufacturer}
-              </Text>
-
-              {/* Line 2: Applicable crops / Reference notes */}
-              {item.referenceNote ? (
-                <Text style={styles.cardLineMeta}>
-                  Updated {item.updatedDate} · {item.referenceNote}
-                </Text>
+              {isPending && item.dto ? (
+                <>
+                  {/* Farmer request (BR-305): code · input type, then requested date and the farmer's note. */}
+                  <Text style={styles.cardLineMeta}>
+                    {item.code} · {(() => {
+                      const key = inputTypeKey(item.dto?.inputType);
+                      return key ? t(key) : ADMIN_NO_VALUE;
+                    })()}
+                  </Text>
+                  <Text style={styles.cardLineMeta}>
+                    {t('inputsCatalog.list.requested', { date: item.requestedDate ?? ADMIN_NO_VALUE })}
+                  </Text>
+                  <Text style={styles.cardLineMeta}>
+                    {t('inputsCatalog.list.farmerNote', { note: item.referenceNote ?? ADMIN_NO_VALUE })}
+                  </Text>
+                </>
               ) : (
-                <Text style={styles.cardLineMeta}>
-                  {item.applicableCrops} · Updated {item.updatedDate} · {item.updatedBy}
-                </Text>
+                <>
+                  {/* Line 1: Code · Category · Manufacturer */}
+                  <Text style={styles.cardLineMeta}>
+                    {item.code} · {item.category} · {item.manufacturer}
+                  </Text>
+
+                  {/* Line 2: Applicable crops / Reference notes */}
+                  {item.referenceNote ? (
+                    <Text style={styles.cardLineMeta}>
+                      Updated {item.updatedDate} · {item.referenceNote}
+                    </Text>
+                  ) : (
+                    <Text style={styles.cardLineMeta}>
+                      {item.applicableCrops} · Updated {item.updatedDate} · {item.updatedBy}
+                    </Text>
+                  )}
+                </>
               )}
 
               {/* Actions Row: View · Edit · History */}
@@ -209,7 +321,7 @@ export function ApprovedInputsScreen({
                   <Text style={styles.actionLink}>View</Text>
                 </TouchableOpacity>
 
-                {item.hasEdit ? (
+                {item.hasEdit && canManage ? (
                   <TouchableOpacity
                     onPress={() => {
                       if (onEditInput) {
@@ -298,39 +410,132 @@ export function ApprovedInputsScreen({
 
 // ─── Add New Input Screen ───────────────────────────────────────────────────
 
+/**
+ * POST /v1/admin/inputs (create) and PATCH /v1/admin/inputs/{id} (edit), both
+ * `inputs.catalog.manage`. The mapping to the server lives in ./inputFormLogic.ts.
+ *
+ * Fields with no server column are kept on screen and NOT sent: Referred Pest &
+ * Disease, Validity date, Approved usage purpose, Frequency, and Restrictions /
+ * safety instructions. They start empty (they used to be prefilled from unrelated
+ * fields).
+ */
 export interface AddNewInputScreenProps {
   onBack: () => void;
   onSave?: (newItem: Partial<CatalogInputItem>) => void;
   initialItem?: CatalogInputItem | null | undefined;
   isEditing?: boolean;
+  can?: Can | undefined;
+}
+
+/** Edit values from the real row; a legacy item with no row keeps only what it has. */
+function initialFormValues(item: CatalogInputItem | null | undefined): InputFormValues {
+  const values = formValuesFromDto(item?.dto);
+  if (item && !item.dto) {
+    const real = (v: string | undefined) => (v && v !== ADMIN_NO_VALUE ? v : '');
+    values.name = real(item.name);
+    values.code = real(item.code);
+    values.category = real(item.category);
+    values.manufacturer = real(item.manufacturer);
+  }
+  return values;
 }
 
 export function AddNewInputScreen({
   onBack,
-  onSave: _onSave,
+  onSave,
   initialItem,
   isEditing = false,
+  can,
 }: AddNewInputScreenProps): React.JSX.Element {
-  const [inputName, setInputName] = useState(initialItem?.name || '');
-  const [pestDisease, setPestDisease] = useState(initialItem?.referenceNote || '');
-  const [inputCategory, setInputCategory] = useState(initialItem?.category || '');
-  const [manufacturer, setManufacturer] = useState(initialItem?.manufacturer || '');
-  const [registrationId, setRegistrationId] = useState(initialItem?.code || initialItem?.id || '');
-  const [description, setDescription] = useState(initialItem?.referenceNote || '');
-  const [validityDate, setValidityDate] = useState(initialItem?.approvedDate || '');
+  const canManage = can ? can('inputs.catalog.manage') : false;
+  const [initial] = useState<InputFormValues>(() => initialFormValues(initialItem));
+  const [inputName, setInputName] = useState(initial.name);
+  const [inputCode, setInputCode] = useState(initial.code);
+  // No server column: kept on screen, never sent.
+  const [pestDisease, setPestDisease] = useState('');
+  const [inputCategory, setInputCategory] = useState(initial.category);
+  const [manufacturer, setManufacturer] = useState(initial.manufacturer);
+  const [registrationId, setRegistrationId] = useState(initial.registrationId);
+  const [description, setDescription] = useState(initial.description);
+  // No server column: kept on screen, never sent.
+  const [validityDate, setValidityDate] = useState('');
   const createInput = useCreateAdminInput();
   const updateInput = useUpdateAdminInput(initialItem?.id ?? '');
 
-  const [composition, setComposition] = useState(initialItem?.method || '');
-  const [usagePurpose, setUsagePurpose] = useState(initialItem?.category || '');
-  const [applicableCrops, setApplicableCrops] = useState(
-    initialItem?.crops ? initialItem.crops.join(', ') : (initialItem?.applicableCrops ? initialItem.applicableCrops.replace(/^Applicable:\s*/, '') : '')
-  );
-  const [dosage, setDosage] = useState(initialItem?.usage ? initialItem.usage.split(' ')[0] : '');
-  const [unit, setUnit] = useState(initialItem?.usage && initialItem.usage.split(' ')[1] ? initialItem.usage.split(' ')[1] : 'mL/L');
-  const [applicationMethod, setApplicationMethod] = useState(initialItem?.frequency || '');
-  const [frequency, setFrequency] = useState(initialItem?.frequency || '');
+  const [composition, setComposition] = useState(initial.composition);
+  // No server column: kept on screen, never sent.
+  const [usagePurpose, setUsagePurpose] = useState('');
+  const [applicableCrops, setApplicableCrops] = useState(initial.applicableCrops);
+  const [dosage, setDosage] = useState(initial.dosage);
+  const [unit, setUnit] = useState(initial.unit);
+  const [applicationMethod, setApplicationMethod] = useState(initial.applicationMethod);
+  // No server column: kept on screen, never sent.
+  const [frequency, setFrequency] = useState('');
+  // No server column: kept on screen, never sent.
   const [safetyInstructions, setSafetyInstructions] = useState('');
+  const [inputType, setInputType] = useState<InputFormValues['inputType']>(initial.inputType);
+  const [defaultUnit, setDefaultUnit] = useState<InputFormValues['defaultUnit']>(initial.defaultUnit);
+  const [phiDays, setPhiDays] = useState(initial.phiDays);
+  const [nitrogenPct, setNitrogenPct] = useState(initial.nitrogenPct);
+  const [phosphorusPct, setPhosphorusPct] = useState(initial.phosphorusPct);
+  const [potassiumPct, setPotassiumPct] = useState(initial.potassiumPct);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const values: InputFormValues = {
+    name: inputName,
+    code: inputCode,
+    category: inputCategory,
+    manufacturer,
+    registrationId,
+    description,
+    composition,
+    applicableCrops,
+    dosage,
+    unit,
+    applicationMethod,
+    inputType,
+    defaultUnit,
+    phiDays,
+    nitrogenPct,
+    phosphorusPct,
+    potassiumPct,
+  };
+  const allErrors = validateInputForm(values);
+  // Number errors show as you type; "required" errors only after a save attempt.
+  const errors: InputFormErrors = submitAttempted
+    ? allErrors
+    : Object.fromEntries(LIVE_FIELDS.filter((f) => allErrors[f]).map((f) => [f, allErrors[f]]));
+  const fieldError = (field: keyof InputFormErrors) => {
+    const key = errors[field];
+    return key ? <Text style={addStyles.errorText}>{t(key)}</Text> : null;
+  };
+  const total = npkTotal(nitrogenPct, phosphorusPct, potassiumPct);
+  const isPending = createInput.isPending || updateInput.isPending;
+
+  const onSubmit = () => {
+    setSubmitAttempted(true);
+    if (Object.keys(allErrors).length > 0) {
+      setFormError(t('inputsCatalog.form.fixFields'));
+      return;
+    }
+    setFormError(null);
+    const onSuccess = (dto: ApprovedInputDto) => {
+      onSave?.(dtoToRow(dto, canManage));
+      onBack();
+    };
+    const onError = (err: unknown) => setFormError(t(adminErrorKey(err)));
+    if (isEditing && initialItem?.id) {
+      const body = buildUpdateInputBody(initial, values);
+      if (Object.keys(body).length === 0) {
+        setFormError(t('inputsCatalog.form.noChanges'));
+        return;
+      }
+      updateInput.mutate(body, { onSuccess, onError });
+    } else {
+      createInput.mutate(buildCreateInputBody(values), { onSuccess, onError });
+    }
+  };
 
   const [pickerModalTitle, setPickerModalTitle] = useState('');
   const [pickerModalOptions, setPickerModalOptions] = useState<string[]>([]);
@@ -383,6 +588,21 @@ export function AddNewInputScreen({
               onChangeText={setInputName}
               placeholderTextColor={adminColors.placeholder}
             />
+            {fieldError('name')}
+          </View>
+
+          <View style={addStyles.fieldGroup}>
+            <Text style={addStyles.label}>
+              {t('inputsCatalog.form.code')} <Text style={addStyles.requiredStar}>*</Text>
+            </Text>
+            <TextInput
+              style={addStyles.textInput}
+              value={inputCode}
+              onChangeText={setInputCode}
+              autoCapitalize="characters"
+              placeholderTextColor={adminColors.placeholder}
+            />
+            {fieldError('code')}
           </View>
 
           <View style={addStyles.fieldGroup}>
@@ -453,16 +673,44 @@ export function AddNewInputScreen({
               </Text>
               <ChevronDownIcon size={16} color={adminColors.muted} />
             </TouchableOpacity>
+            {fieldError('category')}
           </View>
 
           <View style={addStyles.fieldGroup}>
-            <Text style={addStyles.label}>Manufacturer / supplier</Text>
+            <Text style={addStyles.label}>{t('inputsCatalog.form.inputType')}</Text>
+            <TouchableOpacity
+              style={addStyles.selectBox}
+              onPress={() => {
+                const labels = INPUT_TYPES.map((code) => t(`inputsCatalog.inputType.${code}`));
+                openPicker(t('inputsCatalog.form.selectInputType'), [t('inputsCatalog.form.none'), ...labels], (label) => {
+                  const idx = labels.indexOf(label);
+                  setInputType(idx >= 0 ? INPUT_TYPES[idx]! : '');
+                });
+              }}
+              activeOpacity={0.8}
+              accessibilityRole="button"
+            >
+              <Text style={[addStyles.selectText, !inputType && addStyles.selectPlaceholder]}>
+                {(() => {
+                  const key = inputTypeKey(inputType);
+                  return key ? t(key) : t('inputsCatalog.form.select');
+                })()}
+              </Text>
+              <ChevronDownIcon size={16} color={adminColors.muted} />
+            </TouchableOpacity>
+          </View>
+
+          <View style={addStyles.fieldGroup}>
+            <Text style={addStyles.label}>
+              Manufacturer / supplier <Text style={addStyles.requiredStar}>*</Text>
+            </Text>
             <TextInput
               style={addStyles.textInput}
               value={manufacturer}
               onChangeText={setManufacturer}
               placeholderTextColor={adminColors.placeholder}
             />
+            {fieldError('manufacturer')}
           </View>
 
           <View style={addStyles.fieldGroup}>
@@ -577,7 +825,7 @@ export function AddNewInputScreen({
               <TouchableOpacity
                 style={addStyles.selectBox}
                 onPress={() =>
-                  openPicker('Select Unit', ['mL / litre', 'g / litre', 'kg / acre', 'litre / acre'], setUnit)
+                  openPicker('Select Unit', [...DOSAGE_UNIT_OPTIONS], setUnit)
                 }
                 activeOpacity={0.8}
               >
@@ -603,6 +851,88 @@ export function AddNewInputScreen({
               placeholderTextColor={adminColors.placeholder}
             />
           </View>
+
+          <View style={addStyles.twoColRow}>
+            <View style={addStyles.colLeft}>
+              <Text style={addStyles.label}>{t('inputsCatalog.form.defaultUnit')}</Text>
+              <TouchableOpacity
+                style={addStyles.selectBox}
+                onPress={() => {
+                  const labels = INPUT_UNITS.map((code) => t(`inputsCatalog.unit.${code}`));
+                  openPicker(t('inputsCatalog.form.selectDefaultUnit'), [t('inputsCatalog.form.none'), ...labels], (label) => {
+                    const idx = labels.indexOf(label);
+                    setDefaultUnit(idx >= 0 ? INPUT_UNITS[idx]! : '');
+                  });
+                }}
+                activeOpacity={0.8}
+                accessibilityRole="button"
+              >
+                <Text style={[addStyles.selectText, !defaultUnit && addStyles.selectPlaceholder]}>
+                  {(() => {
+                    const key = inputUnitKey(defaultUnit);
+                    return key ? t(key) : t('inputsCatalog.form.select');
+                  })()}
+                </Text>
+                <ChevronDownIcon size={16} color={adminColors.muted} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={addStyles.colRight}>
+              <Text style={addStyles.label}>{t('inputsCatalog.form.phiDays')}</Text>
+              <TextInput
+                style={addStyles.textInput}
+                value={phiDays}
+                onChangeText={setPhiDays}
+                keyboardType="number-pad"
+                placeholderTextColor={adminColors.placeholder}
+              />
+              {fieldError('phiDays')}
+            </View>
+          </View>
+
+          <View style={addStyles.twoColRow}>
+            <View style={addStyles.colLeft}>
+              <Text style={addStyles.label}>{t('inputsCatalog.form.nitrogen')}</Text>
+              <TextInput
+                style={addStyles.textInput}
+                value={nitrogenPct}
+                onChangeText={setNitrogenPct}
+                keyboardType="decimal-pad"
+                placeholderTextColor={adminColors.placeholder}
+              />
+              {fieldError('nitrogenPct')}
+            </View>
+            <View style={addStyles.colLeft}>
+              <Text style={addStyles.label}>{t('inputsCatalog.form.phosphorus')}</Text>
+              <TextInput
+                style={addStyles.textInput}
+                value={phosphorusPct}
+                onChangeText={setPhosphorusPct}
+                keyboardType="decimal-pad"
+                placeholderTextColor={adminColors.placeholder}
+              />
+              {fieldError('phosphorusPct')}
+            </View>
+            <View style={addStyles.colRight}>
+              <Text style={addStyles.label}>{t('inputsCatalog.form.potassium')}</Text>
+              <TextInput
+                style={addStyles.textInput}
+                value={potassiumPct}
+                onChangeText={setPotassiumPct}
+                keyboardType="decimal-pad"
+                placeholderTextColor={adminColors.placeholder}
+              />
+              {fieldError('potassiumPct')}
+            </View>
+          </View>
+          {total !== null ? (
+            <View style={addStyles.fieldGroup}>
+              <Text style={addStyles.hintText}>
+                {t('inputsCatalog.form.npkTotalHint', { total: formatNpkTotal(total) })}
+              </Text>
+              {fieldError('npkTotal')}
+            </View>
+          ) : null}
 
           <View style={addStyles.fieldGroup}>
             <Text style={addStyles.label}>Frequency, if established</Text>
@@ -642,25 +972,14 @@ export function AddNewInputScreen({
 
       {/* Pinned Bottom Save Button */}
       <View style={addStyles.bottomBar}>
+        {formError ? <Text style={addStyles.formErrorText}>{formError}</Text> : null}
         <TouchableOpacity
-          style={addStyles.saveBtn}
-          disabled={createInput.isPending || updateInput.isPending || !inputName.trim()}
-          onPress={() => {
-            const payload = {
-              name: inputName.trim(),
-              category: inputCategory.trim() || 'GENERAL',
-              ...(manufacturer.trim() ? { brand: manufacturer.trim() } : {}),
-              ...(description.trim() ? { safetyNotes: description.trim() } : {}),
-            };
-            if (isEditing && initialItem?.id) {
-              updateInput.mutate(payload, { onSuccess: () => onBack() });
-            } else {
-              createInput.mutate(payload, { onSuccess: () => onBack() });
-            }
-            _onSave?.(payload);
-          }}
+          style={[addStyles.saveBtn, (isPending || !canManage) && addStyles.actionUnavailable]}
+          disabled={isPending || !canManage}
+          onPress={onSubmit}
           activeOpacity={0.85}
           accessibilityRole="button"
+          accessibilityState={{ disabled: isPending || !canManage }}
         >
           <Text style={addStyles.saveBtnText}>{isEditing ? 'Save Changes' : 'Save'}</Text>
         </TouchableOpacity>
@@ -765,7 +1084,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: adminColors.border,
     paddingHorizontal: adminSpacing.md,
-    height: 48,
+    minHeight: tokens.size.adminButtonHeight,
     marginBottom: adminSpacing.sm,
     gap: adminSpacing.xs,
     ...adminShadow.sm,
@@ -773,7 +1092,8 @@ const styles = StyleSheet.create({
   searchInput: {
     flex: 1,
     paddingHorizontal: adminSpacing.xs,
-    ...adminType.body,
+    paddingVertical: adminSpacing.xs,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   filterBtn: {
@@ -983,9 +1303,9 @@ const addStyles = StyleSheet.create({
     marginBottom: 14,
   },
   label: {
-    ...adminType.caption,
+    ...adminType.readableLabel,
     color: adminColors.ink,
-    marginBottom: 6,
+    marginBottom: adminSpacing.xsSm,
   },
   requiredStar: {
     color: adminColors.danger.text,
@@ -993,32 +1313,35 @@ const addStyles = StyleSheet.create({
   },
   textInput: {
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: 12,
-    height: 44,
-    ...adminType.body,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   multilineInput: {
-    height: 76,
+    minHeight: tokens.size.adminButtonHeight * 2 + adminSpacing.sm,
     textAlignVertical: 'top',
-    paddingTop: 10,
+    paddingTop: adminSpacing.md,
+    paddingBottom: adminSpacing.md,
   },
   selectBox: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: 12,
-    height: 44,
+    paddingHorizontal: adminSpacing.md,
+    paddingVertical: adminSpacing.sm,
+    minHeight: tokens.size.adminButtonHeight,
   },
   selectText: {
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
   },
   selectPlaceholder: {
@@ -1029,17 +1352,17 @@ const addStyles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     backgroundColor: adminColors.card,
-    borderRadius: adminRadius.sm,
+    borderRadius: adminRadius.md,
     borderWidth: 1,
     borderColor: adminColors.border,
-    paddingHorizontal: 12,
-    height: 44,
+    paddingHorizontal: adminSpacing.md,
+    minHeight: tokens.size.adminButtonHeight,
   },
   dateInput: {
     flex: 1,
-    ...adminType.body,
+    ...adminType.readableBody,
     color: adminColors.ink,
-    paddingVertical: 0,
+    paddingVertical: adminSpacing.xs,
   },
   twoColRow: {
     flexDirection: 'row',
@@ -1140,5 +1463,22 @@ const addStyles = StyleSheet.create({
     color: adminColors.muted,
     textAlign: 'center',
     marginTop: adminSpacing.xs,
+  },
+  // Inline validation text: the requiredStar colour on the caption type.
+  errorText: {
+    ...adminType.caption,
+    color: adminColors.danger.text,
+    marginTop: adminSpacing.xs,
+  },
+  formErrorText: {
+    ...adminType.caption,
+    color: adminColors.danger.text,
+    textAlign: 'center',
+    marginBottom: adminSpacing.xs,
+  },
+  // The N+P+K total hint: same look as unavailableNote, left-aligned.
+  hintText: {
+    ...adminType.caption,
+    color: adminColors.muted,
   },
 });

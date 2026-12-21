@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   ScrollView,
   StyleSheet,
@@ -8,6 +8,8 @@ import {
 } from 'react-native';
 import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { fetchMe, type UserMe } from '../../../farmer/api/auth';
+import { useAdminMe } from '../../permissions/useAdminMe';
+import { AdminSessionErrorBanner } from './AdminSessionErrorBanner';
 import { makeCan, type Can } from '../../permissions/can';
 import {
   adminColors,
@@ -73,7 +75,6 @@ import {
   saHomeWorkItems,
   unreadBadgeText,
   type AdminWeatherDisplay,
-  type MeStatus,
   type SaHomeActivityItem,
   type SaHomeApprovalItem,
   type SaHomeKpiValues,
@@ -172,8 +173,8 @@ export function SuperAdminDashboardScreen({
 }: SuperAdminDashboardScreenProps) {
   const [activeTab, setActiveTab] = useState<SuperAdminTab>(initialTab);
   const [profileInitialScreen, setProfileInitialScreen] = useState<ProfileRoute>('Settings');
-  const [user, setUser] = useState<UserMe | null>(null);
-  const [meStatus, setMeStatus] = useState<MeStatus>('loading');
+  // /auth/me is retried and, if it still fails, said out loud with a Retry (never a silent deny-all).
+  const { user, status: meStatus, retry: retryMe } = useAdminMe<UserMe>(fetchMe);
   const [selectedPayoutId, setSelectedPayoutId] = useState<string | undefined>(undefined);
   // Set when the Market Control card opens the schedule screen to edit a grouped row.
   const [scheduleEdit, setScheduleEdit] = useState<UpcomingScheduleGroup | undefined>(undefined);
@@ -269,14 +270,6 @@ export function SuperAdminDashboardScreen({
     setActiveTab(tab);
   };
 
-  useEffect(() => {
-    fetchMe()
-      .then((me) => {
-        setUser(me);
-        setMeStatus('ready');
-      })
-      .catch(() => setMeStatus('error'));
-  }, []);
 
   const adminCan = useMemo(() => makeCan(user?.permissions), [user]);
   const activeCan = propsCan ?? adminCan;
@@ -997,6 +990,7 @@ export function SuperAdminDashboardScreen({
           saSearchResults,
         )}
 
+        {meStatus === 'error' ? <AdminSessionErrorBanner onRetry={retryMe} /> : null}
         <View style={styles.mainContent}>
           {/* 1. Operational Hero & Live Weather Card */}
           <AdminHomeHeroCard

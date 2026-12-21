@@ -8,7 +8,6 @@
  */
 import React, { useState, useMemo } from 'react';
 import {
-  SafeAreaView,
   ScrollView,
   StyleSheet,
   Text,
@@ -17,7 +16,7 @@ import {
   View,
 } from 'react-native';
 import Svg, { Circle, Path } from 'react-native-svg';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import { adminColors, adminShadow, adminSpacing, adminType } from '../../theme';
 import { financeReturnView, ReturnsRmaDetailScreen } from './ReturnsRmaDetailScreen';
 import { useReturnList } from '../warehouse/returns-rma/useReturnsData';
