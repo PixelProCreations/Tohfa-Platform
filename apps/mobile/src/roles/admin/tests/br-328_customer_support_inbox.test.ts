@@ -1,5 +1,5 @@
 /**
- * BR-317: the central customer support inbox in the admin app.
+ * BR-328: the central customer support inbox in the admin app.
  *
  *   - api: `listCustomerSupportInbox` GETs /admin/customers/support-tickets with only status,
  *     cursor and limit (never a warehouseId, BR-30: the server scopes, BR-91),
@@ -68,22 +68,22 @@ function anItem(overrides: Partial<AdminCustomerSupportInboxItemDto> = {}): Admi
   };
 }
 
-describe('BR-317 api: listCustomerSupportInbox', () => {
-  it('BR-317: GETs /admin/customers/support-tickets, sending only status, cursor and limit', async () => {
+describe('BR-328 api: listCustomerSupportInbox', () => {
+  it('BR-328: GETs /admin/customers/support-tickets, sending only status, cursor and limit', async () => {
     await listCustomerSupportInbox();
     expect(requestMock.mock.calls.at(-1)![0]).toBe('/admin/customers/support-tickets');
     await listCustomerSupportInbox({ status: 'IN_PROGRESS', cursor: 'c-1', limit: 50 });
     expect(requestMock.mock.calls.at(-1)![0]).toBe('/admin/customers/support-tickets?status=IN_PROGRESS&cursor=c-1&limit=50');
   });
 
-  it('BR-317 / BR-30: never sends a warehouseId, whatever a caller passes', async () => {
+  it('BR-328 / BR-30: never sends a warehouseId, whatever a caller passes', async () => {
     await listCustomerSupportInbox({ warehouseId: 'x' } as unknown as Parameters<typeof listCustomerSupportInbox>[0]);
     expect(requestMock.mock.calls.at(-1)![0]).toBe('/admin/customers/support-tickets');
   });
 });
 
-describe('BR-317 pure logic', () => {
-  it('BR-317: a row carries the ticket fields and the customer it belongs to (id, name, code), never a contact field', () => {
+describe('BR-328 pure logic', () => {
+  it('BR-328: a row carries the ticket fields and the customer it belongs to (id, name, code), never a contact field', () => {
     const row = toSupportInboxRow(anItem(), new Date('2026-12-17T10:00:00.000Z'));
     expect(row.ticketNumber).toBe('TKT-2026-00001');
     expect(row.subject).toBe('Carrots were soft');
@@ -92,12 +92,12 @@ describe('BR-317 pure logic', () => {
     expect(JSON.stringify(row)).not.toMatch(/mobile|email|farmer/i);
   });
 
-  it('BR-317: a CANCELLED ticket (BR-196) shows as cancelled, not unknown', () => {
+  it('BR-328: a CANCELLED ticket (BR-196) shows as cancelled, not unknown', () => {
     const row = toSupportInboxRow(anItem({ status: 'CANCELLED' }), new Date());
     expect(row.status).toBe('cancelled');
   });
 
-  it('BR-317: the status filter maps to the API vocabulary; All sends no status', () => {
+  it('BR-328: the status filter maps to the API vocabulary; All sends no status', () => {
     expect(SUPPORT_INBOX_STATUS_FILTERS.map((f) => f.value)).toEqual(['all', 'open', 'inProgress', 'resolved', 'closed']);
     expect(supportInboxStatusParam('all')).toBeUndefined();
     expect(supportInboxStatusParam('open')).toBe('OPEN');
@@ -106,14 +106,14 @@ describe('BR-317 pure logic', () => {
     expect(supportInboxStatusParam('closed')).toBe('CLOSED');
   });
 
-  it('BR-317: the inbox opens only with customer.support_history.view', () => {
+  it('BR-328: the inbox opens only with customer.support_history.view', () => {
     expect(SUPPORT_INBOX_PERMISSION).toBe('customer.support_history.view');
     expect(canOpenSupportInbox(makeCan(['customer.support_history.view']))).toBe(true);
     expect(canOpenSupportInbox(makeCan(['support.ticket.respond', 'customer.list.view']))).toBe(false);
     expect(canOpenSupportInbox(undefined)).toBe(false);
   });
 
-  it('BR-317 / BR-97d / BR-97i: reply needs BOTH customer.support_history.view and support.ticket.respond, and a ticket that is not CLOSED', () => {
+  it('BR-328 / BR-97d / BR-97i: reply needs BOTH customer.support_history.view and support.ticket.respond, and a ticket that is not CLOSED', () => {
     expect(SUPPORT_REPLY_PERMISSION).toBe('support.ticket.respond');
     const both = makeCan(['customer.support_history.view', 'support.ticket.respond']);
     expect(canReplyToTicket(both, true)).toBe(true);
@@ -123,24 +123,24 @@ describe('BR-317 pure logic', () => {
   });
 });
 
-describe('BR-317 who gets the entry', () => {
+describe('BR-328 who gets the entry', () => {
   const rbac = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'rbac.json'), 'utf8')) as {
     permissions: Array<{ code: string; grants: Record<string, string> }>;
   };
   const grants = rbac.permissions.find((p) => p.code === 'customer.support_history.view')!.grants;
 
-  it('BR-317: docs/rbac.json grants the inbox code to SUPER/TOHFA (all) and MAIN/SUB (own), and not to FARMER_ADMIN', () => {
+  it('BR-328: docs/rbac.json grants the inbox code to SUPER/TOHFA (all) and MAIN/SUB (own), and not to FARMER_ADMIN', () => {
     expect(grants).toMatchObject({ SUPER_ADMIN: 'all', TOHFA_ADMIN: 'all', MAIN_WH_ADMIN: 'own', SUB_WH_ADMIN: 'own', FARMER_ADMIN: 'none' });
   });
 
-  it('BR-317: the app\'s grant tables agree: the warehouse admins and the super admin hold it', () => {
+  it('BR-328: the app\'s grant tables agree: the warehouse admins and the super admin hold it', () => {
     expect(DEMO_ROLE_PERMISSIONS.SUB_WH_ADMIN).toContain('customer.support_history.view');
     expect(DEMO_ROLE_PERMISSIONS.MAIN_WH_ADMIN).toContain('customer.support_history.view');
     expect(SUPER_ADMIN_PERMISSIONS).toContain('customer.support_history.view');
   });
 });
 
-describe('BR-317 wiring (source-reading)', () => {
+describe('BR-328 wiring (source-reading)', () => {
   const FLOW = read('screens', 'warehouse', 'customers', 'CustomersFlow.tsx');
   const LIST = read('screens', 'warehouse', 'customers', 'CustomersListScreen.tsx');
   const INBOX = read('screens', 'warehouse', 'customers', 'CustomerSupportInboxScreen.tsx');
@@ -150,49 +150,49 @@ describe('BR-317 wiring (source-reading)', () => {
   const MGMT = read('screens', 'customers-management', 'CustomersManagementScreen.tsx');
   const FARMER_SUPPORT = read('screens', 'dashboard', 'AdminSupportScreen.tsx');
 
-  it('BR-317: the customers flow has the SupportInbox route, and a row opens the existing ticket detail for ITS customer', () => {
+  it('BR-328: the customers flow has the SupportInbox route, and a row opens the existing ticket detail for ITS customer', () => {
     expect(FLOW).toMatch(/case 'SupportInbox':/);
     expect(FLOW).toMatch(/<CustomerSupportInboxScreen/);
     expect(FLOW).toMatch(/navigate\('SupportDetail', \{ customer: row\.customer, ticket: row \}\)/);
   });
 
-  it('BR-317: the customers list (MAIN / SUB / TOHFA hosts) offers the entry only when the flow passes it, and the flow passes it only with the inbox code', () => {
+  it('BR-328: the customers list (MAIN / SUB / TOHFA hosts) offers the entry only when the flow passes it, and the flow passes it only with the inbox code', () => {
     expect(FLOW).toMatch(/onOpenSupportInbox=\{canOpenSupportInbox\(base\.can\) \? \(\) => navigate\('SupportInbox'\) : undefined\}/);
     expect(LIST).toMatch(/onOpenSupportInbox \?/);
   });
 
-  it('BR-317: the Customers Management hub (SUPER / TOHFA) has a gated quick action that opens the same flow on SupportInbox', () => {
+  it('BR-328: the Customers Management hub (SUPER / TOHFA) has a gated quick action that opens the same flow on SupportInbox', () => {
     expect(MGMT).toMatch(/canOpenSupportInbox\(can\)/);
     expect(MGMT_FLOW).toMatch(/initialScreen="SupportInbox"/);
     expect(MGMT_FLOW).toMatch(/setSubScreen\('supportInbox'\)/);
   });
 
-  it('BR-317: the inbox reads the server list (server-side status filter), never filters by warehouse itself', () => {
-    // BR-318 adds the server-side assignee filter alongside status.
+  it('BR-328: the inbox reads the server list (server-side status filter), never filters by warehouse itself', () => {
+    // BR-329 adds the server-side assignee filter alongside status.
     expect(DATA).toMatch(/listCustomerSupportInbox\(\{ status, (assignee, )?cursor \}, signal\)/);
     expect(INBOX).not.toMatch(/warehouseId/);
   });
 
-  it('BR-317: the ticket detail offers a reply only through canReplyToTicket, and a reply refreshes the inbox too', () => {
+  it('BR-328: the ticket detail offers a reply only through canReplyToTicket, and a reply refreshes the inbox too', () => {
     expect(DETAIL).toMatch(/canReplyToTicket\(can, detail\.canReply\)/);
     expect(DATA).toMatch(/resource: 'supportInbox'/);
   });
 
-  it('BR-317: the farmer helpdesk (AdminSupportScreen, /admin/support-tickets) is left as it was', () => {
+  it('BR-328: the farmer helpdesk (AdminSupportScreen, /admin/support-tickets) is left as it was', () => {
     expect(FARMER_SUPPORT).toMatch(/from '\.\.\/\.\.\/api\/supportTickets'/);
     expect(FARMER_SUPPORT).not.toMatch(/listCustomerSupportInbox|CustomerSupportInbox/);
   });
 
-  it('BR-317: the new screen uses theme tokens, not hex colours', () => {
+  it('BR-328: the new screen uses theme tokens, not hex colours', () => {
     expect(INBOX).not.toMatch(/['"`]#[0-9A-Fa-f]{3,8}['"`]/);
   });
 });
 
-describe('BR-317 strings', () => {
+describe('BR-328 strings', () => {
   const en = JSON.parse(read('i18n', 'customerSupportInbox.en.json')) as Record<string, string>;
   const ta = JSON.parse(read('i18n', 'customerSupportInbox.ta.json')) as Record<string, string>;
 
-  it('BR-317: every key has an English and a Tamil string, and the Tamil is not a copy of the English', () => {
+  it('BR-328: every key has an English and a Tamil string, and the Tamil is not a copy of the English', () => {
     expect(Object.keys(en).length).toBeGreaterThan(0);
     expect(Object.keys(ta).sort()).toEqual(Object.keys(en).sort());
     for (const key of Object.keys(en)) {
@@ -202,7 +202,7 @@ describe('BR-317 strings', () => {
     }
   });
 
-  it('BR-317: every t() key the inbox sources use exists in the English catalogue', async () => {
+  it('BR-328: every t() key the inbox sources use exists in the English catalogue', async () => {
     const { en: catalogue } = await import('../i18n');
     const used = [INBOX_SRC(), read('screens', 'warehouse', 'customers', 'supportInbox.ts')]
       .flatMap((src) => [...src.matchAll(/'((?:customers\.supportInbox|customers\.support\.status)\.[A-Za-z0-9_.]+)'/g)].map((m) => m[1]!));

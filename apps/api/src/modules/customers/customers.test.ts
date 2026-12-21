@@ -80,7 +80,7 @@ function aCustomerRow(overrides: Partial<CustomerRow> = {}): CustomerRow {
     isActive: true,
     isNew: false,
     createdAt: '2026-01-01T00:00:00.000Z',
-    // BR-312 (migration 0257): a RETAIL fixture has no business contact or billing address.
+    // BR-323 (migration 0265): a RETAIL fixture has no business contact or billing address.
     contactPerson: null,
     businessPhone: null,
     businessEmail: null,

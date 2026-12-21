@@ -1,5 +1,5 @@
 /**
- * BR-312: the GST & business record of a business customer (owner design 2026-12-16).
+ * BR-323: the GST & business record of a business customer (owner design 2026-12-16).
  *
  *   1. the pure `gstRecord()` function: every combination of missing required items, GSTIN format,
  *      RETAIL has no record,
@@ -177,7 +177,7 @@ async function rejection(promise: Promise<unknown>): Promise<AppError> {
 // ===========================================================================
 // 1. The pure function
 // ===========================================================================
-describe('BR-312 gstRecord()', () => {
+describe('BR-323 gstRecord()', () => {
   const complete: GstRecordInput = {
     customerType: 'B2B',
     businessName: 'Nilgiri Traders',
@@ -186,12 +186,12 @@ describe('BR-312 gstRecord()', () => {
     businessAddress: { line1: '44 Industrial Estate', city: 'Ooty', state: 'Tamil Nadu', pincode: '643005' },
   };
 
-  it('BR-312: a business customer with name, type, a format-valid GSTIN and a billing address is RECORDED with nothing missing', () => {
+  it('BR-323: a business customer with name, type, a format-valid GSTIN and a billing address is RECORDED with nothing missing', () => {
     expect(gstRecord(complete)).toEqual({ gstRecordStatus: 'RECORDED', missingRequired: [] });
     expect(gstRecord({ ...complete, customerType: 'HORECA' })).toEqual({ gstRecordStatus: 'RECORDED', missingRequired: [] });
   });
 
-  it('BR-312: every combination of missing required items is INCOMPLETE and lists exactly those items, in the fixed order', () => {
+  it('BR-323: every combination of missing required items is INCOMPLETE and lists exactly those items, in the fixed order', () => {
     const blankers: Record<(typeof gstMissingItems)[number], (i: GstRecordInput) => GstRecordInput> = {
       BUSINESS_NAME: (i) => ({ ...i, businessName: null }),
       BUSINESS_TYPE: (i) => ({ ...i, businessType: '   ' }),
@@ -206,13 +206,13 @@ describe('BR-312 gstRecord()', () => {
     }
   });
 
-  it('BR-312: a GSTIN that is not format-valid counts as missing (lower case, wrong length, wrong shape, blank)', () => {
+  it('BR-323: a GSTIN that is not format-valid counts as missing (lower case, wrong length, wrong shape, blank)', () => {
     for (const gstin of ['33aabcn1234f1z5', '33AABCN1234F1Z', '33AABCN1234F1Z55', 'AAABCN1234F1Z5X', '', '   ']) {
       expect(gstRecord({ ...complete, gstin }).missingRequired, gstin).toEqual(['GSTIN']);
     }
   });
 
-  it('BR-312: a billing address with a blank line 1, city or state, or a bad pincode, is missing', () => {
+  it('BR-323: a billing address with a blank line 1, city or state, or a bad pincode, is missing', () => {
     const address = complete.businessAddress!;
     for (const bad of [
       { ...address, line1: ' ' },
@@ -226,7 +226,7 @@ describe('BR-312 gstRecord()', () => {
     }
   });
 
-  it('BR-312: a RETAIL customer has no GST record (null status, nothing missing), whatever its fields', () => {
+  it('BR-323: a RETAIL customer has no GST record (null status, nothing missing), whatever its fields', () => {
     expect(gstRecord({ ...complete, customerType: 'RETAIL', gstin: null, businessAddress: null })).toEqual({
       gstRecordStatus: null,
       missingRequired: [],
@@ -237,8 +237,8 @@ describe('BR-312 gstRecord()', () => {
 // ===========================================================================
 // 2. Request schemas
 // ===========================================================================
-describe('BR-312 request schemas', () => {
-  it('BR-312: PATCH accepts the new business fields, and null clears each of them', () => {
+describe('BR-323 request schemas', () => {
+  it('BR-323: PATCH accepts the new business fields, and null clears each of them', () => {
     const ok = updateCustomerBody.safeParse({
       contactPerson: CONTACT,
       businessPhone: PHONE,
@@ -259,7 +259,7 @@ describe('BR-312 request schemas', () => {
     expect(cleared.success).toBe(true);
   });
 
-  it('BR-312: a malformed business phone, e-mail, pincode, over-long field or blank string is refused on that field', () => {
+  it('BR-323: a malformed business phone, e-mail, pincode, over-long field or blank string is refused on that field', () => {
     const cases: [Record<string, unknown>, string][] = [
       [{ businessPhone: '12345' }, 'businessPhone'],
       [{ businessPhone: '+91 98765 43210' }, 'businessPhone'],
@@ -279,7 +279,7 @@ describe('BR-312 request schemas', () => {
     }
   });
 
-  it('BR-312: the list takes segment (INDIVIDUAL | BUSINESS) and gstRecord (RECORDED | INCOMPLETE) and nothing else', () => {
+  it('BR-323: the list takes segment (INDIVIDUAL | BUSINESS) and gstRecord (RECORDED | INCOMPLETE) and nothing else', () => {
     expect(listCustomersQuery.safeParse({ segment: 'BUSINESS', gstRecord: 'INCOMPLETE' }).success).toBe(true);
     expect(listCustomersQuery.safeParse({ segment: 'INDIVIDUAL' }).success).toBe(true);
     expect(listCustomersQuery.safeParse({ segment: 'B2B' }).success).toBe(false);
@@ -290,8 +290,8 @@ describe('BR-312 request schemas', () => {
 // ===========================================================================
 // 3. Service
 // ===========================================================================
-describe('BR-312 service: reads', () => {
-  it('BR-312: list items carry gstRecordStatus, missingRequired, contact person and updatedAt; the summary businessIncomplete is the repo whole-set count, not the page', async () => {
+describe('BR-323 service: reads', () => {
+  it('BR-323: list items carry gstRecordStatus, missingRequired, contact person and updatedAt; the summary businessIncomplete is the repo whole-set count, not the page', async () => {
     const repo = stubRepo({
       listCustomers: vi.fn(async () => ({
         rows: [aListRow(), aListRow({ id: newId(), gstin: null, businessAddress: null })],
@@ -312,7 +312,7 @@ describe('BR-312 service: reads', () => {
     expect(repo.listCustomers).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ segment: 'BUSINESS', gstRecord: 'INCOMPLETE' }));
   });
 
-  it('BR-312: a RETAIL list item has a null gstRecordStatus and no missing items', async () => {
+  it('BR-323: a RETAIL list item has a null gstRecordStatus and no missing items', async () => {
     const repo = stubRepo({
       listCustomers: vi.fn(async () => ({ rows: [aListRow({ customerType: 'RETAIL', businessName: null, gstin: null })], hasMore: false })),
     });
@@ -320,7 +320,7 @@ describe('BR-312 service: reads', () => {
     expect(res.items[0]).toMatchObject({ gstRecordStatus: null, missingRequired: [] });
   });
 
-  it('BR-312 / BR-92: a masked (own) actor gets no business phone, e-mail or billing address, but the status is still computed from them', async () => {
+  it('BR-323 / BR-92: a masked (own) actor gets no business phone, e-mail or billing address, but the status is still computed from them', async () => {
     const res = await service(stubRepo()).list(subOoty('customer.list.view'), { limit: 20 });
     expect(adminCustomerListResponseSchema.parse(res)).toEqual(res);
     const [item] = res.items;
@@ -335,7 +335,7 @@ describe('BR-312 service: reads', () => {
     for (const key of ['businessPhone', 'businessEmail', 'businessAddress']) expect(detail).not.toHaveProperty(key);
   });
 
-  it('BR-312: the detail carries every business field, the status, missing items, invoicesIssued and updatedAt', async () => {
+  it('BR-323: the detail carries every business field, the status, missing items, invoicesIssued and updatedAt', async () => {
     const repo = stubRepo({ findCustomer: vi.fn(async () => aBusinessRow({ businessType: null })) });
     const res = await service(repo).get(superAll('customer.detail.view'), IDS.customer);
     expect(adminCustomerDetailSchema.parse(res)).toEqual(res);
@@ -354,7 +354,7 @@ describe('BR-312 service: reads', () => {
     expect(repo.countIssuedInvoices).toHaveBeenCalledWith(expect.anything(), IDS.customer);
   });
 
-  it('BR-312 / BR-91c: an out-of-scope customer is 404 on the detail and on PATCH, and nothing is written', async () => {
+  it('BR-323 / BR-91c: an out-of-scope customer is 404 on the detail and on PATCH, and nothing is written', async () => {
     const repo = stubRepo({ findCustomer: vi.fn(async () => null), isVisible: vi.fn(async () => false) });
     expect((await rejection(service(repo).get(subOoty('customer.detail.view'), IDS.customer))).status).toBe(404);
     const err = await rejection(
@@ -365,11 +365,11 @@ describe('BR-312 service: reads', () => {
   });
 });
 
-describe('BR-312 service: PATCH', () => {
+describe('BR-323 service: PATCH', () => {
   const edit = superAll('customer.profile.edit');
   const gst = superAll('customer.gst_details.manage');
 
-  it('BR-312: the business identity fields and a new billing address are written; the previous billing row is retired; the response is the detail', async () => {
+  it('BR-323: the business identity fields and a new billing address are written; the previous billing row is retired; the response is the detail', async () => {
     const repo = stubRepo();
     const res = await service(repo).update(edit, null, IDS.customer, {
       contactPerson: 'Ms. Kavya',
@@ -396,14 +396,14 @@ describe('BR-312 service: PATCH', () => {
     expect(adminCustomerDetailSchema.parse(res)).toEqual(res);
   });
 
-  it('BR-312: businessAddress null clears the billing pointer without inserting an address', async () => {
+  it('BR-323: businessAddress null clears the billing pointer without inserting an address', async () => {
     const repo = stubRepo();
     await service(repo).update(edit, null, IDS.customer, { businessAddress: null });
     expect(repo.insertCustomerAddress).not.toHaveBeenCalled();
     expect(repo.updateCustomer).toHaveBeenCalledWith(expect.anything(), IDS.customer, expect.objectContaining({ billingAddressId: null }));
   });
 
-  it('BR-312: registered business name and GST registered address need a non-view customer.gst_details.manage scope (403 otherwise)', async () => {
+  it('BR-323: registered business name and GST registered address need a non-view customer.gst_details.manage scope (403 otherwise)', async () => {
     for (const body of [{ registeredBusinessName: 'X Pvt Ltd' }, { gstRegisteredAddress: 'Somewhere 643001' }]) {
       const repo = stubRepo();
       expect((await rejection(service(repo).update(edit, null, IDS.customer, body))).status).toBe(403);
@@ -414,13 +414,13 @@ describe('BR-312 service: PATCH', () => {
     }
   });
 
-  it('BR-312: the business identity fields do NOT need the GST scope', async () => {
+  it('BR-323: the business identity fields do NOT need the GST scope', async () => {
     const repo = stubRepo();
     await service(repo).update(edit, null, IDS.customer, { businessName: 'Nilgiri Traders', businessType: 'Wholesale trader', contactPerson: 'A' });
     expect(repo.updateCustomer).toHaveBeenCalled();
   });
 
-  it('BR-312: the audit row lists the changed field names and never carries the contact person, phone, e-mail or address values', async () => {
+  it('BR-323: the audit row lists the changed field names and never carries the contact person, phone, e-mail or address values', async () => {
     const tx = recordingExecutor();
     const repo = stubRepo();
     await service(repo, tx).update(edit, gst, IDS.customer, {
@@ -444,14 +444,14 @@ describe('BR-312 service: PATCH', () => {
     expect(image).toContain('gstRegisteredAddress');
   });
 
-  it('BR-312: the GST verified flag plays no part in the status (gstVerified false, everything present = RECORDED)', async () => {
+  it('BR-323: the GST verified flag plays no part in the status (gstVerified false, everything present = RECORDED)', async () => {
     const res = await service(stubRepo()).get(superAll('customer.detail.view'), IDS.customer);
     expect(res.gstVerified).toBe(false);
     expect(res.gstRecordStatus).toBe('RECORDED');
   });
 });
 
-describe('BR-312 routes (real middleware, stub service)', async () => {
+describe('BR-323 routes (real middleware, stub service)', async () => {
   const { signAccessToken } = await import('../../auth/jwt.js');
   const calls: string[] = [];
   const stub = new Proxy({} as CustomersService, {
@@ -473,7 +473,7 @@ describe('BR-312 routes (real middleware, stub service)', async () => {
     `Bearer ${signAccessToken({ sub: newId(), roles: [{ code, ...(warehouseId === undefined ? {} : { warehouseId }) }], farmerId: null, customerId: null })}`;
   const path = `/v1/admin/customers/${IDS.customer}`;
 
-  it('BR-312: a malformed business phone / e-mail / billing pincode is 422 VALIDATION_FAILED keyed on the body field, and never reaches the service', async () => {
+  it('BR-323: a malformed business phone / e-mail / billing pincode is 422 VALIDATION_FAILED keyed on the body field, and never reaches the service', async () => {
     calls.length = 0;
     const cases: [Record<string, unknown>, string][] = [
       [{ businessPhone: '12-34' }, 'body.businessPhone'],
@@ -489,7 +489,7 @@ describe('BR-312 routes (real middleware, stub service)', async () => {
     expect(calls).toEqual([]);
   });
 
-  it('BR-312: valid business fields reach the service for SUPER_ADMIN; a SUB_WH_ADMIN (no customer.profile.edit) is 403', async () => {
+  it('BR-323: valid business fields reach the service for SUPER_ADMIN; a SUB_WH_ADMIN (no customer.profile.edit) is 403', async () => {
     calls.length = 0;
     const body = { contactPerson: CONTACT, businessPhone: PHONE, businessEmail: BIZ_EMAIL };
     expect((await request(server).patch(path).set('Authorization', token(RoleCode.SUPER_ADMIN)).send(body)).status).toBe(200);
@@ -497,7 +497,7 @@ describe('BR-312 routes (real middleware, stub service)', async () => {
     expect((await request(server).patch(path).set('Authorization', token(RoleCode.SUB_WH_ADMIN, OOTY)).send(body)).status).toBe(403);
   });
 
-  it('BR-312: the list accepts segment=BUSINESS&gstRecord=INCOMPLETE and refuses an unknown gstRecord with 422', async () => {
+  it('BR-323: the list accepts segment=BUSINESS&gstRecord=INCOMPLETE and refuses an unknown gstRecord with 422', async () => {
     const ok = await request(server).get('/v1/admin/customers?segment=BUSINESS&gstRecord=INCOMPLETE').set('Authorization', token(RoleCode.SUPER_ADMIN));
     expect(ok.status).toBe(200);
     const bad = await request(server).get('/v1/admin/customers?gstRecord=VERIFIED').set('Authorization', token(RoleCode.SUPER_ADMIN));

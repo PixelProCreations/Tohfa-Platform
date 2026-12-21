@@ -213,7 +213,7 @@ export function CreateListingScreen({
                 accessibilityRole="radio"
                 accessibilityState={{ selected: isSelected }}
               >
-                {/* BR-263 / BR-313: the crop type's own image (admin upload, signed URL), or this empty
+                {/* BR-263 / BR-324: the crop type's own image (admin upload, signed URL), or this empty
                     neutral tile. Never a bundled stock photo. */}
                 <View style={[styles.cropIconBox, { backgroundColor: colors.brandGreenLight }]}>
                   <CropThumb uri={crop.imageUrl} label={displayNameOf(crop)} fallback={null} style={styles.realCropImg} />

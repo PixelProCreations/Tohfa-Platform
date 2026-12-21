@@ -1,5 +1,5 @@
 /**
- * BR-318: assigning a customer support ticket to an admin
+ * BR-329: assigning a customer support ticket to an admin
  * (`PATCH /v1/admin/customers/{customerId}/support-tickets/{ticketId}/assign`), the `assignedTo`
  * field on every customer ticket shape, and the inbox `assignee` filter. Unit tests, no database:
  *
@@ -136,8 +136,8 @@ const audits = (e: { calls: Recorded[] }) => e.calls.filter((c) => c.sql.include
 // ===========================================================================
 // 1. Service
 // ===========================================================================
-describe('BR-318 assign a customer support ticket: service', () => {
-  it('BR-318: SUPER_ADMIN and TOHFA_ADMIN assign a ticket to an eligible admin, inside one transaction, and get the updated detail back', async () => {
+describe('BR-329 assign a customer support ticket: service', () => {
+  it('BR-329: SUPER_ADMIN and TOHFA_ADMIN assign a ticket to an eligible admin, inside one transaction, and get the updated detail back', async () => {
     for (const scope of [superAll(), tohfaAll()]) {
       const repo = stubRepo();
       const { svc, tx } = service(repo);
@@ -150,7 +150,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     }
   });
 
-  it('BR-318: a CLOSED ticket cannot be (re)assigned: 409 INVALID_STATE_TRANSITION, nothing written or audited', async () => {
+  it('BR-329: a CLOSED ticket cannot be (re)assigned: 409 INVALID_STATE_TRANSITION, nothing written or audited', async () => {
     const repo = stubRepo({ findTicket: vi.fn(async () => aTicket({ status: 'CLOSED' })) });
     const { svc, tx } = service(repo);
     const error = await rejection(svc.assignSupportTicket(superAll(), CUSTOMER, TICKET, { assignedToUserId: ADMIN_A }));
@@ -160,7 +160,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     expect(audits(tx)).toHaveLength(0);
   });
 
-  it('BR-318: an assignee who is not a live admin holding support.ticket.manage_any is 422 VALIDATION_FAILED on the field, nothing written or audited', async () => {
+  it('BR-329: an assignee who is not a live admin holding support.ticket.manage_any is 422 VALIDATION_FAILED on the field, nothing written or audited', async () => {
     const repo = stubRepo({ userHoldsPermission: vi.fn(async () => false) });
     const { svc, tx } = service(repo);
     const error = await rejection(svc.assignSupportTicket(superAll(), CUSTOMER, TICKET, { assignedToUserId: ADMIN_B }));
@@ -172,7 +172,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     expect(audits(tx)).toHaveLength(0);
   });
 
-  it('BR-318: an unknown ticket, a ticket of another customer, or a customer outside the scope is 404 (never 403), nothing written', async () => {
+  it('BR-329: an unknown ticket, a ticket of another customer, or a customer outside the scope is 404 (never 403), nothing written', async () => {
     const missing = stubRepo({ findTicket: vi.fn(async () => null) });
     const e1 = await rejection(service(missing).svc.assignSupportTicket(superAll(), CUSTOMER, TICKET, { assignedToUserId: ADMIN_A }));
     expect(e1.status).toBe(404);
@@ -187,7 +187,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     expect(hidden.updateTicketAssignment).not.toHaveBeenCalled();
   });
 
-  it('BR-318: one audit row customer_support_ticket.assign with before / after assignee is written on the SAME transaction as the update, none on the pool', async () => {
+  it('BR-329: one audit row customer_support_ticket.assign with before / after assignee is written on the SAME transaction as the update, none on the pool', async () => {
     const repo = stubRepo({ findTicket: vi.fn()
       .mockResolvedValueOnce(aTicket({ assignedToUserId: ADMIN_B, assignedToName: 'Old Admin' }))
       .mockResolvedValue(aTicket({ assignedToUserId: ADMIN_A, assignedToName: 'Priya Admin' })) });
@@ -206,7 +206,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     expect(values).toContainEqual(['assignedToUserId']);
   });
 
-  it('BR-318: assignedToUserId null unassigns: no permission lookup, the update writes null, the audit records the change', async () => {
+  it('BR-329: assignedToUserId null unassigns: no permission lookup, the update writes null, the audit records the change', async () => {
     const repo = stubRepo(
       { findTicket: vi.fn().mockResolvedValueOnce(aTicket({ assignedToUserId: ADMIN_A, assignedToName: 'Priya Admin' })).mockResolvedValue(aTicket()) },
     );
@@ -219,7 +219,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     expect(audits(tx)[0]!.values).toContain(JSON.stringify({ assignedToUserId: null, customerId: CUSTOMER }));
   });
 
-  it('BR-318: assigning the current assignee again changes nothing: no update and no audit row, the same detail is returned (a safe replay)', async () => {
+  it('BR-329: assigning the current assignee again changes nothing: no update and no audit row, the same detail is returned (a safe replay)', async () => {
     const repo = stubRepo({ findTicket: vi.fn(async () => aTicket({ assignedToUserId: ADMIN_A, assignedToName: 'Priya Admin' })) });
     const { svc, tx } = service(repo);
     const res = await svc.assignSupportTicket(superAll(), CUSTOMER, TICKET, { assignedToUserId: ADMIN_A });
@@ -228,7 +228,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     expect(res.assignedTo).toEqual({ id: ADMIN_A, name: 'Priya Admin' });
   });
 
-  it('BR-318: the inbox assignee filter: me is the caller, unassigned is null, a uuid is passed as is, absent sends nothing', async () => {
+  it('BR-329: the inbox assignee filter: me is the caller, unassigned is null, a uuid is passed as is, absent sends nothing', async () => {
     const me = stubRepo();
     await service(me).svc.listAllSupportTickets(superAll(), { limit: 20, assignee: 'me' });
     expect(me.listAllTickets).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ assignedTo: IDS.userSuperAdmin }));
@@ -246,7 +246,7 @@ describe('BR-318 assign a customer support ticket: service', () => {
     expect((all.listAllTickets as ReturnType<typeof vi.fn>).mock.calls[0]![1]).not.toHaveProperty('assignedTo');
   });
 
-  it('BR-318: assignedTo (id and display name only, or null) is on the inbox row, the per-customer list row and the detail, for an own reader too', async () => {
+  it('BR-329: assignedTo (id and display name only, or null) is on the inbox row, the per-customer list row and the detail, for an own reader too', async () => {
     const view = (level: typeof ScopeLevel.ALL | typeof ScopeLevel.OWN) =>
       aScope({ level, roleCode: level === ScopeLevel.ALL ? RoleCode.SUPER_ADMIN : RoleCode.SUB_WH_ADMIN, warehouseIds: level === ScopeLevel.ALL ? [] : [OOTY], permission: 'customer.support_history.view' });
     for (const level of [ScopeLevel.ALL, ScopeLevel.OWN] as const) {
@@ -271,8 +271,8 @@ describe('BR-318 assign a customer support ticket: service', () => {
 // ===========================================================================
 // 2. Repo SQL
 // ===========================================================================
-describe('BR-318 assign a customer support ticket: repo SQL', () => {
-  it('BR-318: the assignment update is bound to the ticket AND its customer, sets updated_at, and is parameterised', async () => {
+describe('BR-329 assign a customer support ticket: repo SQL', () => {
+  it('BR-329: the assignment update is bound to the ticket AND its customer, sets updated_at, and is parameterised', async () => {
     const db = recordingExecutor();
     await customersRepo.updateTicketAssignment(db, CUSTOMER, TICKET, ADMIN_A);
     const { sql, values } = db.calls[0]!;
@@ -284,7 +284,7 @@ describe('BR-318 assign a customer support ticket: repo SQL', () => {
     expect(sql).not.toContain(ADMIN_A);
   });
 
-  it('BR-318: the eligibility lookup needs an ACTIVE, live user with a current role granting the code at a scope other than none', async () => {
+  it('BR-329: the eligibility lookup needs an ACTIVE, live user with a current role granting the code at a scope other than none', async () => {
     const db = recordingExecutor();
     await customersRepo.userHoldsPermission(db, ADMIN_A, PERMISSION);
     const { sql, values } = db.calls[0]!;
@@ -295,7 +295,7 @@ describe('BR-318 assign a customer support ticket: repo SQL', () => {
     expect(values).toEqual([ADMIN_A, PERMISSION]);
   });
 
-  it('BR-318: the inbox assignee filter is IS NULL for unassigned and a parameter for a user; ticket reads carry the assignee name', async () => {
+  it('BR-329: the inbox assignee filter is IS NULL for unassigned and a parameter for a user; ticket reads carry the assignee name', async () => {
     const access = { warehouseIds: null, denyAll: false, masked: false };
     const unassigned = recordingExecutor([]);
     await customersRepo.listAllTickets(unassigned, { access, limit: 20, assignedTo: null });
@@ -317,7 +317,7 @@ describe('BR-318 assign a customer support ticket: repo SQL', () => {
 // ===========================================================================
 // 3. Routes
 // ===========================================================================
-describe('BR-318 assign a customer support ticket: routes (real middleware, stub service)', async () => {
+describe('BR-329 assign a customer support ticket: routes (real middleware, stub service)', async () => {
   const { signAccessToken } = await import('../../auth/jwt.js');
   const calls: Array<{ name: string; args: unknown[] }> = [];
   const stub = new Proxy({} as CustomersService, {
@@ -349,7 +349,7 @@ describe('BR-318 assign a customer support ticket: routes (real middleware, stub
   };
   const path = `/v1/admin/customers/${CUSTOMER}/support-tickets/${TICKET}/assign`;
 
-  it('BR-318: 401 without a token; 403 for MAIN_WH_ADMIN, SUB_WH_ADMIN, FARMER_ADMIN, FARMER and CUSTOMER; SUPER and TOHFA reach assignSupportTicket with the manage_any scope', async () => {
+  it('BR-329: 401 without a token; 403 for MAIN_WH_ADMIN, SUB_WH_ADMIN, FARMER_ADMIN, FARMER and CUSTOMER; SUPER and TOHFA reach assignSupportTicket with the manage_any scope', async () => {
     expect((await request(server).patch(path).send({ assignedToUserId: ADMIN_A })).status).toBe(401);
     calls.length = 0;
     for (const role of ['MAIN_WH_ADMIN', 'SUB_WH_ADMIN', 'FARMER_ADMIN', 'FARMER', 'CUSTOMER'] as const) {
@@ -366,7 +366,7 @@ describe('BR-318 assign a customer support ticket: routes (real middleware, stub
     expect(calls[0]!.args.slice(1)).toEqual([CUSTOMER, TICKET, { assignedToUserId: ADMIN_A }]);
   });
 
-  it('BR-318: the body is strict: assignedToUserId is required, a uuid or null; anything else is 422', async () => {
+  it('BR-329: the body is strict: assignedToUserId is required, a uuid or null; anything else is 422', async () => {
     calls.length = 0;
     expect((await request(server).patch(path).set('Authorization', tokens.SUPER_ADMIN).send({ assignedToUserId: null })).status).toBe(200);
     expect(calls[0]!.args[3]).toEqual({ assignedToUserId: null });
@@ -378,7 +378,7 @@ describe('BR-318 assign a customer support ticket: routes (real middleware, stub
     expect(badId.status).toBe(422);
   });
 
-  it('BR-318: the inbox accepts assignee=me | unassigned | a uuid, and nothing else', async () => {
+  it('BR-329: the inbox accepts assignee=me | unassigned | a uuid, and nothing else', async () => {
     const inbox = '/v1/admin/customers/support-tickets';
     for (const assignee of ['me', 'unassigned', ADMIN_A]) {
       calls.length = 0;

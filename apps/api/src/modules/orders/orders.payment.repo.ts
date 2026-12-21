@@ -1,10 +1,10 @@
 /**
- * SQL for gateway-paid online orders (BR-304..BR-306). SQL only: every decision lives in
+ * SQL for gateway-paid online orders (BR-315..BR-317). SQL only: every decision lives in
  * orders.payment.service.ts. Every method takes an Executor so the service can run several of
  * them in one transaction.
  *
  * The gateway payment of an order is ONE `payments` row (ref_type 'ORDER', ref_id the order),
- * the same table wallet top-ups use; migration 0255 makes it one row per order.
+ * the same table wallet top-ups use; migration 0263 makes it one row per order.
  *
  * Farm anonymity (BR-16): nothing here reads a farmer, farm or batch-origin column; the only
  * stock data touched is allocation ids and quantities, and none of it reaches a response.
@@ -29,7 +29,7 @@ export interface OrderGatewayPaymentRow {
   gatewayPaymentId: string | null;
   amount: string;
   status: string;
-  /** orders.payment_expires_at of the order (BR-306). */
+  /** orders.payment_expires_at of the order (BR-317). */
   expiresAt: Date | null;
 }
 
@@ -55,10 +55,10 @@ export interface LockedOrderRow {
 }
 
 export interface OrderPaymentRepo {
-  /** BR-306: raw system_config `checkout.gateway_payment_window_minutes`; undefined when missing. */
+  /** BR-317: raw system_config `checkout.gateway_payment_window_minutes`; undefined when missing. */
   getPaymentWindowMinutesRaw(db: Executor): Promise<unknown>;
 
-  /** BR-304: the caller's gateway order created with this checkout Idempotency-Key. */
+  /** BR-315: the caller's gateway order created with this checkout Idempotency-Key. */
   findOrderIdByCheckoutKey(db: Executor, customerId: string, key: string): Promise<string | null>;
 
   insertOrderPayment(
@@ -100,12 +100,12 @@ export interface OrderPaymentRepo {
   cancelPendingOrder(db: Executor, orderId: string, reason: string): Promise<boolean>;
 
   /**
-   * BR-306: gives the order's held quantity back to its allocations. Flips the converted cart
+   * BR-317: gives the order's held quantity back to its allocations. Flips the converted cart
    * lines to RELEASED and returns exactly what it released, so a second call releases nothing.
    */
   releasePendingOrderHold(db: Executor, orderId: string): Promise<{ allocationId: string; qtyKg: string }[]>;
 
-  /** BR-306: the slot booking a cancelled delivery order no longer needs. */
+  /** BR-317: the slot booking a cancelled delivery order no longer needs. */
   releaseDeliverySlot(db: Executor, warehouseId: string, slotDate: string, slot: DeliverySlot): Promise<void>;
 
   insertStatusHistory(
@@ -113,7 +113,7 @@ export interface OrderPaymentRepo {
     entry: { orderId: string; from: OrderStatus; to: OrderStatus; changedBy: string | null; note: string },
   ): Promise<void>;
 
-  /** BR-306: ONLINE PENDING_PAYMENT orders whose payment_expires_at is at or before `now`. */
+  /** BR-317: ONLINE PENDING_PAYMENT orders whose payment_expires_at is at or before `now`. */
   findExpiredPendingOrderIds(db: Executor, limit: number, now: Date): Promise<string[]>;
 }
 

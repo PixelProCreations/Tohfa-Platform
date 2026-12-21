@@ -592,7 +592,7 @@ export function toSupportTicketRow(dto: AdminCustomerSupportTicketDto, now: Date
     tone: TICKET_STATUS_TONE[status],
     createdLabel: dateLabel(dto.createdAt, now),
     resolvedLabel: dto.resolvedAt === null ? null : dateLabel(dto.resolvedAt, now),
-    // BR-318: an older server omits the key; that reads as unassigned.
+    // BR-329: an older server omits the key; that reads as unassigned.
     assignee: dto.assignedTo === undefined || dto.assignedTo === null ? null : { id: dto.assignedTo.id, name: dto.assignedTo.name },
   };
 }

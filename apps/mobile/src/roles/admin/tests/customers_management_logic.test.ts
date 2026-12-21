@@ -156,7 +156,7 @@ describe('Customers Management dashboard KPIs and registration trend', () => {
 
 describe('GST & Business logic', () => {
   // The All / Pending / Verified filter and the manual "verified" rule were replaced by the
-  // server's Recorded / Incomplete status (BR-312, owner design 2026-12-16): see
+  // server's Recorded / Incomplete status (BR-323, owner design 2026-12-16): see
   // gst_business_logic.test.ts.
   it('normalizes and validates Indian 15-character GSTINs', () => {
     expect(normalizeGstinInput('  ')).toBeNull();

@@ -1,5 +1,5 @@
 /**
- * BR-303: the Receiving wizard's "Quality Check Photos", everything that is not
+ * BR-314: the Receiving wizard's "Quality Check Photos", everything that is not
  * drawing. Pure apart from the injected upload, so plain-Node vitest drives it
  * (../../../tests/qc_photo_upload.test.ts).
  *
@@ -134,7 +134,7 @@ export function withQcPhotos(body: QualityCheckCreate, uploadIds: readonly strin
 
 /**
  * The photo URLs of a quality check answer that may be drawn. The API answers
- * signed read URLs (BR-303); anything that is not an http(s) URL (a storage key
+ * signed read URLs (BR-314); anything that is not an http(s) URL (a storage key
  * from an older server, say) is dropped rather than handed to <Image> as if it
  * were one.
  */

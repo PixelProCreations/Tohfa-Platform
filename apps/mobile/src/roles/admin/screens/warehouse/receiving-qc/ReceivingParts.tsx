@@ -78,7 +78,7 @@ export const RECEIVING_CODES = {
   batchAssign: 'inventory.batch.assign',
   /** View batches / receipts. MAIN=all, SUB=own (BR-30). */
   batchView: 'inventory.batch.view',
-  /** Close a partly received purchase order short of its quantity (BR-310). SUB=own. */
+  /** Close a partly received purchase order short of its quantity (BR-321). SUB=own. */
   purchaseOrderCloseShort: 'purchase.order.close_short',
 } as const;
 

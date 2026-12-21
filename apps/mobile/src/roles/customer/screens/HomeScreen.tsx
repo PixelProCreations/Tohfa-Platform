@@ -168,7 +168,7 @@ const CATEGORY_CIRCLES: CategoryCircleItem[] = [
   { id: 'c18', label: 'Flowers', image: CategoryImages.flowers, emoji: '🌸' },
 ];
 
-/** BR-313: a Home rail's side picture is the category's own uploaded image URL, or none. */
+/** BR-324: a Home rail's side picture is the category's own uploaded image URL, or none. */
 export function railPictureSource(imageUrl: string | null | undefined): { uri: string } | undefined {
   return imageUrl ? { uri: imageUrl } : undefined;
 }
@@ -345,7 +345,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
     return allHomeProducts.slice(-10).reverse();
   }, [selectedBannerFilter, allHomeProducts, homeCategories]);
 
-  // BR-313: a cart line's own picture (the cart line's signed crop image, else the product's first photo),
+  // BR-324: a cart line's own picture (the cart line's signed crop image, else the product's first photo),
   // or null for an empty tile. Never a bundled photo picked by the product's name.
   const cartThumbnails = useMemo(() => {
     if (!cart?.items || cart.items.length === 0) return [];
@@ -867,7 +867,7 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
                 {renderSectionHeader(
                   section.title,
                   // One picture per rail on alternating sides (the first rail on the right, the next on the
-                  // left, and so on). BR-313: only the category's own admin-uploaded imageUrl; a category
+                  // left, and so on). BR-324: only the category's own admin-uploaded imageUrl; a category
                   // without one gets no rail picture, never bundled category art.
                   railPictureSource(homeCategories.find((c) => c.id === section.id || c.name === section.title)?.imageUrl),
                   sectionIndex % 2 === 0 ? 'right' : 'left',

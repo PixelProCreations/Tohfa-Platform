@@ -239,7 +239,7 @@ export function toOrderListRow(dto: OrderSummaryDto, now: Date): OrderListRow {
 
 // ─── Detail ──────────────────────────────────────────────────────────────────
 
-/** orders.payment_status -> its label key. Exported for the invoice detail (BR-314), so there is one table. */
+/** orders.payment_status -> its label key. Exported for the invoice detail (BR-325), so there is one table. */
 export const PAYMENT_STATUS_LABEL: Readonly<Record<string, TranslationKey>> = {
   PENDING: 'orders.payment.status.PENDING',
   PAID: 'orders.payment.status.PAID',
@@ -248,7 +248,7 @@ export const PAYMENT_STATUS_LABEL: Readonly<Record<string, TranslationKey>> = {
   FAILED: 'orders.payment.status.FAILED',
 };
 
-/** docs/openapi.yaml PaymentMethod -> its label key. Exported for the invoice detail (BR-314). */
+/** docs/openapi.yaml PaymentMethod -> its label key. Exported for the invoice detail (BR-325). */
 export const PAYMENT_METHOD_LABEL: Readonly<Record<string, TranslationKey>> = {
   WALLET: 'orders.payment.method.WALLET',
   UPI: 'orders.payment.method.UPI',

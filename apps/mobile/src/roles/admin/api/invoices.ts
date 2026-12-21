@@ -59,7 +59,7 @@ export interface InvoiceDto {
 }
 
 /**
- * docs/openapi.yaml InvoiceListItem: one row of GET /invoices. BR-314: the
+ * docs/openapi.yaml InvoiceListItem: one row of GET /invoices. BR-325: the
  * buyer (the BR-128 rule, a name only, never a mobile) and the number of the
  * order the invoice names, read by the server in the same query; null on a
  * farmer-side invoice. Optional so an older server still parses.
@@ -69,7 +69,7 @@ export interface InvoiceListItemDto extends InvoiceDto {
   orderNumber?: string | null;
 }
 
-/** docs/openapi.yaml InvoiceAdminContext (BR-314): what an admin reader gets on the detail. */
+/** docs/openapi.yaml InvoiceAdminContext (BR-325): what an admin reader gets on the detail. */
 export interface InvoiceAdminContextDto {
   /** When the invoice was generated (ISO instant). */
   createdAt: string;
@@ -127,7 +127,7 @@ export interface InvoiceDetailDto extends InvoiceDto {
   gstInclusive?: boolean;
   lines: InvoiceLineDto[];
   /**
-   * BR-314: the admin block. The SERVER decides who gets it (admin readers
+   * BR-325: the admin block. The SERVER decides who gets it (admin readers
    * only; null for a customer or farmer reading their own invoice).
    */
   adminContext?: InvoiceAdminContextDto | null;

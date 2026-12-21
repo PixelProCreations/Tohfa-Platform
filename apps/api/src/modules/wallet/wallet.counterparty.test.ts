@@ -1,5 +1,5 @@
 /**
- * BR-315: a wallet transfer's row in the customer's own ledger (GET /wallets/me/transactions) names
+ * BR-326: a wallet transfer's row in the customer's own ledger (GET /wallets/me/transactions) names
  * the other party of the transfer by display name only (users.full_name, trimmed). Never the id,
  * the email or the mobile of that person. Every other row has `counterparty: null`.
  *
@@ -107,20 +107,20 @@ function walk(value: unknown, out: { keys: string[]; strings: string[] } = { key
   return out;
 }
 
-describe('BR-315: a wallet transfer row names the other party (display name only)', () => {
-  it('BR-315a: a received transfer (TRANSFER_IN) names the sender', async () => {
+describe('BR-326: a wallet transfer row names the other party (display name only)', () => {
+  it('BR-326a: a received transfer (TRANSFER_IN) names the sender', async () => {
     const { db } = fakeDb([transferLeg(KUMAR_WALLET)]);
     const page = await walletRepo.listTransactions(db, KUMAR_WALLET, { limit: 20, tab: 'all' });
     expect(page.items[0]!.counterparty).toEqual({ displayName: 'Ganesh' });
   });
 
-  it('BR-315b: a sent transfer (TRANSFER_OUT) names the recipient', async () => {
+  it('BR-326b: a sent transfer (TRANSFER_OUT) names the recipient', async () => {
     const { db } = fakeDb([transferLeg(GANESH_WALLET)]);
     const page = await walletRepo.listTransactions(db, GANESH_WALLET, { limit: 20, tab: 'all' });
     expect(page.items[0]!.counterparty).toEqual({ displayName: 'Kumar' });
   });
 
-  it('BR-315c: every non-transfer row has counterparty null', async () => {
+  it('BR-326c: every non-transfer row has counterparty null', async () => {
     const { db } = fakeDb([
       row({}),
       row({ type: 'ORDER_DEBIT', direction: 'DEBIT', ref_type: 'ORDER', amount: '50.00' }),
@@ -132,7 +132,7 @@ describe('BR-315: a wallet transfer row names the other party (display name only
     expect(page.items.map((i) => i.counterparty)).toEqual([null, null, null, null]);
   });
 
-  it('BR-315d: a transfer row whose wallet is neither side, or whose name is blank, gets null (no guessed party)', async () => {
+  it('BR-326d: a transfer row whose wallet is neither side, or whose name is blank, gets null (no guessed party)', async () => {
     const stray = { ...transferLeg(KUMAR_WALLET), wallet_id: newId() };
     const blank = { ...transferLeg(KUMAR_WALLET), xfer_sender_name: '   ' };
     const { db } = fakeDb([stray, blank]);
@@ -140,7 +140,7 @@ describe('BR-315: a wallet transfer row names the other party (display name only
     expect(page.items.map((i) => i.counterparty)).toEqual([null, null]);
   });
 
-  it('BR-315e: no mobile, email, id or digit run reaches the response at any depth, and it parses strictly', async () => {
+  it('BR-326e: no mobile, email, id or digit run reaches the response at any depth, and it parses strictly', async () => {
     const { db } = fakeDb([transferLeg(KUMAR_WALLET), transferLeg(GANESH_WALLET)]);
     const page = await walletRepo.listTransactions(db, KUMAR_WALLET, { limit: 20, tab: 'all' });
     for (const item of page.items) {
@@ -157,7 +157,7 @@ describe('BR-315: a wallet transfer row names the other party (display name only
     expect(all).not.toMatch(/9876548740|9688427011|ganesh@example\.com/);
   });
 
-  it('BR-315f: one statement; the transfer is joined by ref_id, the party names come from users.full_name, no mobile/email column is read', async () => {
+  it('BR-326f: one statement; the transfer is joined by ref_id, the party names come from users.full_name, no mobile/email column is read', async () => {
     const { db, sql } = fakeDb([]);
     await walletRepo.listTransactions(db, KUMAR_WALLET, { limit: 20, tab: 'all' });
     expect(sql).toHaveLength(1);
@@ -170,7 +170,7 @@ describe('BR-315: a wallet transfer row names the other party (display name only
     expect(text).toMatch(/t\.wallet_id = \$1/);
   });
 
-  it("BR-315g / BR-36: the service lists only the actor's own wallet; another customer's rows are never asked for", async () => {
+  it("BR-326g / BR-36: the service lists only the actor's own wallet; another customer's rows are never asked for", async () => {
     const mine: WalletRow = {
       id: KUMAR_WALLET,
       owner_type: 'CUSTOMER',

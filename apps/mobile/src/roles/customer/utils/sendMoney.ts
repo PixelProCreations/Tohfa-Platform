@@ -1,5 +1,5 @@
 /**
- * BR-316 "Send Money" (owner Figma designs 2026-12-17): the pure rules behind the screen, so they
+ * BR-327 "Send Money" (owner Figma designs 2026-12-17): the pure rules behind the screen, so they
  * can be tested in plain Node. Money goes through integer paise (@tohfa/shared-types), never
  * floats. The limits and the fee come from GET /wallets/me/transfers/config (system_config); the
  * server re-checks everything, these rules only decide what the screen enables and shows.
@@ -55,7 +55,7 @@ export function recipientDetailLine(r: { mode: RecipientMode; mobile?: string | 
 
 const WALLET_CODE_RE = /^TOHFA[0-9]{9}$/;
 
-/** Same rule as the API (BR-316a): TOHFA + 9 digits, the last a Luhn check digit of the first 8. */
+/** Same rule as the API (BR-327a): TOHFA + 9 digits, the last a Luhn check digit of the first 8. */
 export function isValidWalletCode(code: string): boolean {
   if (!WALLET_CODE_RE.test(code)) return false;
   const digits = code.slice(5);

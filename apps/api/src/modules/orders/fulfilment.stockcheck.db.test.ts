@@ -1,5 +1,5 @@
 /**
- * BR-309 against a real database: the shared stock-check statement (stockCheck.repo.ts) with the
+ * BR-320 against a real database: the shared stock-check statement (stockCheck.repo.ts) with the
  * rule (stockCheck.rule.ts), through the fulfilment service.
  *
  * Every test runs on one client inside BEGIN ... ROLLBACK (src/test/restockWorld.ts), so nothing is
@@ -14,7 +14,7 @@ import { requireDatabaseTables, requireTestDatabaseName } from '../../test/dbFix
 import { buildRestockWorld, type RestockWorld } from '../../test/restockWorld.js';
 import { createFulfilmentService } from './fulfilment.service.js';
 
-describeIfDatabase('BR-309: order stock check and the shortage count (database)', () => {
+describeIfDatabase('BR-320: order stock check and the shortage count (database)', () => {
   let ready = false;
   let client: pg.PoolClient;
   let world: RestockWorld;
@@ -59,7 +59,7 @@ describeIfDatabase('BR-309: order stock check and the shortage count (database)'
     return orderId;
   }
 
-  it("BR-309: an order whose checkout already took its stock is AVAILABLE, even off a DEPLETED batch", async () => {
+  it("BR-320: an order whose checkout already took its stock is AVAILABLE, even off a DEPLETED batch", async () => {
     const result = await service().checkStock(aScope(), world.orderId);
     expect(result.status).toBe('AVAILABLE');
     const byItem = Object.fromEntries(result.lines.map((l) => [l.orderItemId, l]));
@@ -82,10 +82,10 @@ describeIfDatabase('BR-309: order stock check and the shortage count (database)'
     });
   });
 
-  it('BR-309: a cancellation restock (RETURN_IN, ORDER_CANCEL) nets off the set-aside and returns to the free shelf', async () => {
+  it('BR-320: a cancellation restock (RETURN_IN, ORDER_CANCEL) nets off the set-aside and returns to the free shelf', async () => {
     await client.query(
       `INSERT INTO stock_ledger (batch_id, warehouse_id, movement_type, qty_delta, balance_after, ref_type, ref_id, remarks)
-       VALUES ($1, $2, 'RETURN_IN', 3.000, 0, 'ORDER_CANCEL', $3, 'BR-309 fixture')`,
+       VALUES ($1, $2, 'RETURN_IN', 3.000, 0, 'ORDER_CANCEL', $3, 'BR-320 fixture')`,
       [world.batchB, world.warehouseId, world.orderId],
     );
     const result = await service().checkStock(aScope(), world.orderId);
@@ -93,7 +93,7 @@ describeIfDatabase('BR-309: order stock check and the shortage count (database)'
     expect(lineB).toMatchObject({ reservedKg: '0.000', availableStockKg: '3.000', availableKg: '3.000', status: 'IN_STOCK' });
   });
 
-  it('BR-309: a real shortage when set-aside + free shelf is less than ordered', async () => {
+  it('BR-320: a real shortage when set-aside + free shelf is less than ordered', async () => {
     const cropA = await cropOfBatch(world.batchA);
     const orderId = await addOrder('CONFIRMED', cropA, '10.000');
     const result = await service().checkStock(aScope(), orderId);
@@ -107,7 +107,7 @@ describeIfDatabase('BR-309: order stock check and the shortage count (database)'
     });
   });
 
-  it('BR-309: the summary counts only CONFIRMED orders with a shortage, and agrees with the single-order check', async () => {
+  it('BR-320: the summary counts only CONFIRMED orders with a shortage, and agrees with the single-order check', async () => {
     const cropA = await cropOfBatch(world.batchA);
     const shortConfirmed = await addOrder('CONFIRMED', cropA, '10.000');
     await addOrder('PACKED', cropA, '20.000');

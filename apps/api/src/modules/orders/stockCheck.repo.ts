@@ -1,5 +1,5 @@
 /**
- * BR-309: the figures of the order stock check, as ONE read-only statement.
+ * BR-320: the figures of the order stock check, as ONE read-only statement.
  *
  * The same statement (`stockCheckFiguresSql`) serves `GET /admin/orders/{id}/stock-check` (filtered to
  * one order) and the `stockShortageOrders` figure of `GET /admin/orders/summary` (filtered to the

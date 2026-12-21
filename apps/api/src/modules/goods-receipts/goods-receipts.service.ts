@@ -205,7 +205,7 @@ interface StockReceiptInput {
  */
 
 /**
- * BR-303: how a quality check's photos are attached and served. The SAME two halves as a crop
+ * BR-314: how a quality check's photos are attached and served. The SAME two halves as a crop
  * image and a learning article photo (crops/cropImage.ts): `attach` checks each upload is the
  * caller's own QC_PHOTO, an image whose bytes are in storage, and strips any EXIF/GPS still in it;
  * `sign` turns a stored key into a short-lived read URL. Injected so unit tests use fakes.
@@ -217,11 +217,11 @@ export interface QcPhotoDeps {
 
 export const defaultQcPhotoDeps: QcPhotoDeps = { attach: defaultCropImageAttachDeps, sign: signCropImage };
 
-/** The after-commit notifications of a new receipt (BR-310). Injected so unit tests record them. */
+/** The after-commit notifications of a new receipt (BR-321). Injected so unit tests record them. */
 export type ReceiptEventPublisher = Pick<EventBus, 'publish'>;
 
 /**
- * BR-310: the shortfall of a receipt, in integer grams, from what the purchase order still expected
+ * BR-321: the shortfall of a receipt, in integer grams, from what the purchase order still expected
  * (ordered minus the gross of its earlier receipts) and what arrived. Never negative: an over
  * delivery is not short, and an order already received in full expects nothing more.
  */
@@ -230,7 +230,7 @@ export function receiptShortfallGrams(orderedKg: string, priorGrossKg: string, g
   return Math.max(0, outstanding - kgToGrams(grossKg));
 }
 
-/** BR-310: the statuses a receipt moves on; RECEIVED and CANCELLED are left as they are. */
+/** BR-321: the statuses a receipt moves on; RECEIVED and CANCELLED are left as they are. */
 const RECEIVING_PO_STATUSES: ReadonlySet<string> = new Set(['ISSUED', 'PARTIALLY_RECEIVED']);
 
 export function createGoodsReceiptsService(
@@ -243,7 +243,7 @@ export function createGoodsReceiptsService(
   events: ReceiptEventPublisher = eventBus,
 ): GoodsReceiptsService {
   /**
-   * BR-303: the storage keys of `uploadIds`, in the order given, or 422 on `body.photoUploadIds`
+   * BR-314: the storage keys of `uploadIds`, in the order given, or 422 on `body.photoUploadIds`
    * before anything is written. Each id must be the caller's own upload signed for QC_PHOTO (the
    * shared resolveImageUpload checks, so a QC photo cannot be weaker than a crop image).
    */
@@ -265,7 +265,7 @@ export function createGoodsReceiptsService(
   }
 
   /**
-   * BR-303: the repo and the idempotency store hold storage keys; every response carries signed
+   * BR-314: the repo and the idempotency store hold storage keys; every response carries signed
    * read URLs instead, minted at response time so a replayed answer never hands out an expired URL.
    */
   async function withSignedPhotos<T extends { photos: string[] }>(qc: T): Promise<T> {
@@ -404,23 +404,23 @@ export function createGoodsReceiptsService(
           });
         }
 
-        // BR-310: the order is locked and its earlier receipts summed, so the outstanding quantity
+        // BR-321: the order is locked and its earlier receipts summed, so the outstanding quantity
         // cannot move under this receipt. An order an admin closed short takes no new delivery (the
         // balance was declared not coming). Any other status keeps today's behaviour: an extra
         // delivery on a RECEIVED order is recorded (an over-delivery), and CANCELLED is not
-        // re-decided here (UNCONFIRMED, BR-310 Not covered).
+        // re-decided here (UNCONFIRMED, BR-321 Not covered).
         const intake = await repo.findReceiptIntake(tx, po.id);
         if (intake === null) {
           throw new AppError('NOT_FOUND', { detail: `Purchase order "${input.purchaseOrderId}" was not found.` });
         }
         if (intake.shortClosed) {
           throw new AppError('INVALID_STATE_TRANSITION', {
-            detail: `Purchase order "${po.poNumber}" was closed short and takes no new goods receipt (BR-310).`,
+            detail: `Purchase order "${po.poNumber}" was closed short and takes no new goods receipt (BR-321).`,
             meta: { purchaseOrderStatus: intake.status },
           });
         }
 
-        // BR-310: the shortfall is the SERVER's, from the stored order and receipts, never the
+        // BR-321: the shortfall is the SERVER's, from the stored order and receipts, never the
         // client's figure. A short receipt needs a reason (and a note for OTHER); a receipt that is
         // not short ignores a reason it was sent, because the app compares with the ordered
         // quantity and may ask for one on a later receipt that the server finds is not short.
@@ -436,7 +436,7 @@ export function createGoodsReceiptsService(
         if (shortfall !== null && shortfall.reason === null) {
           const detail = `This delivery is ${shortfall.qtyKg} kg short of the ${gramsToKg(
             Math.max(0, kgToGrams(intake.quantityKg) - kgToGrams(intake.priorGrossQtyKg)),
-          )} kg still expected on the purchase order; a shortfall reason is required (BR-310).`;
+          )} kg still expected on the purchase order; a shortfall reason is required (BR-321).`;
           throw new AppError('VALIDATION_FAILED', {
             detail,
             errors: { 'body.shortfallReason': ['A shortfall reason is required when the delivery is short.'] },
@@ -445,7 +445,7 @@ export function createGoodsReceiptsService(
         }
         if (shortfall !== null && shortfall.reason === 'OTHER' && shortfall.note === null) {
           throw new AppError('VALIDATION_FAILED', {
-            detail: 'A shortfall reason of OTHER needs a note (BR-310).',
+            detail: 'A shortfall reason of OTHER needs a note (BR-321).',
             errors: { 'body.shortfallNote': ['A note is required when the shortfall reason is OTHER.'] },
           });
         }
@@ -461,7 +461,7 @@ export function createGoodsReceiptsService(
           shortfallNote: shortfall?.note ?? null,
         });
 
-        // BR-310: the order moves on with its deliveries: RECEIVED once the gross received in total
+        // BR-321: the order moves on with its deliveries: RECEIVED once the gross received in total
         // covers the ordered quantity, PARTIALLY_RECEIVED while a balance is still outstanding.
         const receivedGrams = kgToGrams(intake.priorGrossQtyKg) + kgToGrams(input.grossQtyKg);
         const nextPoStatus = !RECEIVING_PO_STATUSES.has(intake.status)
@@ -509,7 +509,7 @@ export function createGoodsReceiptsService(
           // BR-123: as stored; null / null when the request carried none.
           packageCount: grnRow.package_count ?? null,
           packageUnit: grnRow.package_unit ?? null,
-          // BR-310: as stored.
+          // BR-321: as stored.
           shortfallQtyKg: grnRow.shortfall_qty_kg ?? null,
           shortfallReason: grnRow.shortfall_reason ?? null,
           shortfallNote: grnRow.shortfall_note ?? null,
@@ -534,7 +534,7 @@ export function createGoodsReceiptsService(
               produceName: response.cropName ?? 'Produce',
               quantityKg: Number(response.grossQtyKg),
             });
-            // BR-310: only this farmer's own receipt, and the reason CODE only: the admin's
+            // BR-321: only this farmer's own receipt, and the reason CODE only: the admin's
             // free-text note never leaves the admin surface (allow-list discipline).
             if (shortfallToNotify !== null) {
               const notice: { shortfallKg: string; reasonCode: ShortfallReason } = shortfallToNotify;
@@ -686,7 +686,7 @@ export function createGoodsReceiptsService(
           storageLocation ??= location.code;
         }
 
-        // BR-303: the photos are checked last among the refusals (each one reads storage), and
+        // BR-314: the photos are checked last among the refusals (each one reads storage), and
         // still before anything is written. Only their storage keys are stored.
         const photoKeys = await resolveQcPhotoKeys(tx, actor.userId, input.photoUploadIds ?? []);
 
@@ -754,7 +754,7 @@ export function createGoodsReceiptsService(
         await idem.complete(recorded);
         return recorded;
       });
-      // BR-303: signed after the claim is stored, for a fresh answer and a replay alike.
+      // BR-314: signed after the claim is stored, for a fresh answer and a replay alike.
       return { ...result, qualityCheck: await withSignedPhotos(result.qualityCheck) };
     },
 
@@ -957,7 +957,7 @@ export function createGoodsReceiptsService(
       // BR-119: read only once the receipt itself passed the scope filter above, so the check adds
       // no path to another warehouse's data.
       const qualityCheck = await repo.findQualityCheckByGoodsReceiptId(db, id);
-      // BR-303: the check's photos as signed read URLs, never the stored keys.
+      // BR-314: the check's photos as signed read URLs, never the stored keys.
       return { ...grn, qualityCheck: qualityCheck === null ? null : await withSignedPhotos(qualityCheck) };
     },
 

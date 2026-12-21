@@ -8,7 +8,7 @@
  * `[redacted]` (BR-97); a redacted message and an internal note are marked as
  * such. Pull to refresh re-reads the thread.
  *
- * Reply (BR-317, BR-97): a plain composer below the thread, drawn only when
+ * Reply (BR-328, BR-97): a plain composer below the thread, drawn only when
  * canReplyToTicket(can, detail.canReply) holds (BOTH customer.support_history.view
  * and support.ticket.respond, BR-97d, and the ticket is not CLOSED, BR-97i) and
  * the host passes `onSendReply` (useSupportReply, POST .../replies). The server
@@ -16,7 +16,7 @@
  * error is shown under the box. The design has no composer yet: this one uses
  * the shared card, input and button styles and awaits a design pass.
  *
- * Assignment (BR-318): every reader sees an "Assigned to" row. The Assign /
+ * Assignment (BR-329): every reader sees an "Assigned to" row. The Assign /
  * Reassign / Unassign control is drawn only when canAssignTicket(can,
  * detail.status) holds (support.ticket.manage_any: SUPER_ADMIN and TOHFA_ADMIN,
  * and the ticket is not CLOSED) and the host passes `onAssign`. The picker
@@ -66,7 +66,7 @@ export interface CustomerSupportDetailScreenProps extends WarehouseScreenBasePro
   replyPending?: boolean | undefined;
   /** The last reply failure (409 CLOSED, 422 naming a farmer, ...). */
   replyError?: unknown;
-  /** BR-318: assign to a user id, or un-assign with null. Undefined: no control. */
+  /** BR-329: assign to a user id, or un-assign with null. Undefined: no control. */
   onAssign?: ((assignedToUserId: string | null, onDone: () => void) => void) | undefined;
   assignPending?: boolean | undefined;
   /** The last assignment failure (409 CLOSED, 422 assignee not eligible, ...). */
@@ -77,7 +77,7 @@ export interface CustomerSupportDetailScreenProps extends WarehouseScreenBasePro
   assignableError?: unknown;
 }
 
-/** BR-318: the Assign / Reassign / Unassign control with an inline admin picker. */
+/** BR-329: the Assign / Reassign / Unassign control with an inline admin picker. */
 function AssignControl({
   current,
   onAssign,
@@ -292,7 +292,7 @@ export function CustomerSupportDetailScreen({
             { label: t('customers.support.priorityLabel'), value: detail.priorityLabel },
             { label: 'Order', value: ADMIN_NO_VALUE },
           ],
-          // BR-318: every reader of the ticket sees who it is assigned to.
+          // BR-329: every reader of the ticket sees who it is assigned to.
           [
             {
               label: t('customers.supportAssign.assignedTo'),

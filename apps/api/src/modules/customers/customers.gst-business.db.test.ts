@@ -1,8 +1,8 @@
 /**
- * BR-312 against PostgreSQL (rolled back): the SQL mirror of `gstRecord()` (`GST_INCOMPLETE_SQL`,
+ * BR-323 against PostgreSQL (rolled back): the SQL mirror of `gstRecord()` (`GST_INCOMPLETE_SQL`,
  * used by `summary.businessIncomplete` and the `gstRecord` filter) agrees with the pure function the
  * items carry, and a PATCH stores the business fields and billing address and audits field names
- * only. Needs migration 0257; skips visibly when no migrated database is configured.
+ * only. Needs migration 0265; skips visibly when no migrated database is configured.
  */
 import { expect, it } from 'vitest';
 import { RoleCode, ScopeLevel } from '@tohfa/shared-types';
@@ -26,9 +26,9 @@ function dbIt(name: string, fn: () => Promise<void>): void {
 async function inRolledBackTx(fn: (tx: Executor, adminId: string, warehouseId: string) => Promise<void>): Promise<void> {
   const { withTransaction } = await import('../../db/pool.js');
   await withTransaction(async (tx) => {
-    const adminId = await insertUser(tx, 'ADMIN', 'BR-312 admin');
+    const adminId = await insertUser(tx, 'ADMIN', 'BR-323 admin');
     const warehouseId = newId();
-    await tx.query(`INSERT INTO warehouses (id, code, name) VALUES ($1, $2, 'BR-312 Warehouse')`, [warehouseId, `WH-312-${warehouseId.slice(0, 8)}`]);
+    await tx.query(`INSERT INTO warehouses (id, code, name) VALUES ($1, $2, 'BR-323 Warehouse')`, [warehouseId, `WH-312-${warehouseId.slice(0, 8)}`]);
     await fn(tx, adminId, warehouseId);
     throw new RollbackFixture();
   }).catch((error: unknown) => {
@@ -42,7 +42,7 @@ async function businessCustomer(
   opts: { type?: 'RETAIL' | 'B2B' | 'HORECA'; businessType?: string | null; gstin?: string | null; billing?: boolean },
 ): Promise<string> {
   const userId = newId();
-  await tx.query(`INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-312 customer', 'CUSTOMER', 'ACTIVE')`, [
+  await tx.query(`INSERT INTO users (id, mobile, full_name, user_type, status) VALUES ($1, $2, 'BR-323 customer', 'CUSTOMER', 'ACTIVE')`, [
     userId,
     randomMobile(),
   ]);
@@ -56,7 +56,7 @@ async function businessCustomer(
       userId,
       `CUST-312-${id.slice(0, 8)}`,
       type,
-      type === 'RETAIL' ? null : 'BR-312 Traders',
+      type === 'RETAIL' ? null : 'BR-323 Traders',
       opts.businessType === undefined ? 'Wholesale trader' : opts.businessType,
       opts.gstin ?? null,
       warehouseId,
@@ -75,8 +75,8 @@ async function businessCustomer(
 /** A GSTIN unique per call (uq_customers_gstin), still matching the format. */
 const gstin = (): string => `33${'ABCDE'}${String(Math.floor(1000 + Math.random() * 8999))}F1Z${'ABCDEFGHJK'[Math.floor(Math.random() * 10)]}`;
 
-describeIfDatabase('BR-312 GST & business record (PostgreSQL)', () => {
-  dbIt('BR-312: summary.businessIncomplete and the gstRecord filter agree with the gstRecordStatus each item carries', async () => {
+describeIfDatabase('BR-323 GST & business record (PostgreSQL)', () => {
+  dbIt('BR-323: summary.businessIncomplete and the gstRecord filter agree with the gstRecordStatus each item carries', async () => {
     await inRolledBackTx(async (tx, adminId, warehouseId) => {
       await businessCustomer(tx, warehouseId, { gstin: gstin(), billing: true }); // RECORDED
       await businessCustomer(tx, warehouseId, { type: 'HORECA', gstin: gstin(), billing: true }); // RECORDED
@@ -102,7 +102,7 @@ describeIfDatabase('BR-312 GST & business record (PostgreSQL)', () => {
     });
   });
 
-  dbIt('BR-312: PATCH stores the business fields and a billing address row, and the audit row names fields without their values', async () => {
+  dbIt('BR-323: PATCH stores the business fields and a billing address row, and the audit row names fields without their values', async () => {
     await inRolledBackTx(async (tx, adminId, warehouseId) => {
       const id = await businessCustomer(tx, warehouseId, { gstin: gstin(), billing: false });
       const svc = createCustomersService({ repo: customersRepo, db: tx, transaction: async (work) => work(tx) });

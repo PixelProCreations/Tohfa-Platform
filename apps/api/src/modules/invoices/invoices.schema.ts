@@ -81,7 +81,7 @@ export interface InvoiceLineItem {
 }
 
 /**
- * One row of GET /invoices (openapi `Invoice`). `buyerName` and `orderNumber` (BR-314) come from
+ * One row of GET /invoices (openapi `Invoice`). `buyerName` and `orderNumber` (BR-325) come from
  * the same query as the row (LEFT JOINs, no per-row read): the buyer by the BR-128 rule, and the
  * number of the order the invoice names; both null on a farmer-side invoice.
  */
@@ -169,7 +169,7 @@ export interface InvoiceDetailView extends InvoiceDetailResponse {
   /** BR-211: TOHFA as seller, from system_config (empty strings until the client supplies them). */
   seller: InvoiceSeller;
   /**
-   * BR-314: what only an ADMIN reader gets (scope `all`, or a Sub admin of the order's warehouse);
+   * BR-325: what only an ADMIN reader gets (scope `all`, or a Sub admin of the order's warehouse);
    * null for a customer or farmer reading their own invoice, and on every internal read.
    */
   adminContext: InvoiceAdminContext | null;
@@ -179,7 +179,7 @@ const isoInstant = z.string().datetime({ offset: true });
 const responseMoney = z.string().regex(/^[0-9]{1,14}\.[0-9]{2}$/);
 
 /**
- * BR-314 (openapi `InvoiceAdminContext`). Strict: the tests parse every block with it, so a key
+ * BR-325 (openapi `InvoiceAdminContext`). Strict: the tests parse every block with it, so a key
  * that is not documented here fails them.
  */
 export const invoiceAdminContextSchema = z

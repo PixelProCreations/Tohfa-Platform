@@ -7,7 +7,7 @@
  * generation, order cancellation and order issues are offered like every other
  * area with no API. Areas that now have a live API (issues, activity,
  * documents, transfers, stock counts, stock adjustments, the order invoice and,
- * since BR-309 (2026-12-15), the order stock check on `order.list.view_all`)
+ * since BR-320 (2026-12-15), the order stock check on `order.list.view_all`)
  * are offered on the view permission that API
  * enforces, as Staff is on `admin.staff.list_view` (docs/rbac.json grants it
  * MAIN_WH_ADMIN own and, since BR-84 (2026-12-11), SUB_WH_ADMIN own): real permission rules, not
@@ -74,7 +74,7 @@ describe('AREAS_WITHOUT_API', () => {
       'stockAdjustments',
       'stockCounts',
       'orderInvoices',
-      // BR-309: moved here from the no-API list deliberately (2026-12-15): the stock check now has
+      // BR-320: moved here from the no-API list deliberately (2026-12-15): the stock check now has
       // GET /admin/orders/{id}/stock-check and is gated on order.list.view_all.
       'orderStockCheck',
     ];

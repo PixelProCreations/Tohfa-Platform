@@ -3,7 +3,7 @@
  * dashboard's "Stock Shortage" title. Pure (no React), so plain-Node vitest
  * covers it (../../../tests/orders_stock_check.test.ts).
  *
- * BR-309 (owner decision 2026-12-15): the SERVER decides every figure and
+ * BR-320 (owner decision 2026-12-15): the SERVER decides every figure and
  * every status; nothing here recomputes the rule. Per line it sends:
  *   orderedKg        what was ordered;
  *   reservedKg       already set aside for THIS order at checkout;
@@ -81,7 +81,7 @@ export function toStockCheckView(dto: StockCheckDto): StockCheckView {
 }
 
 /**
- * The Main dashboard's "Stock Shortage" card title (BR-309 `stockShortageOrders`):
+ * The Main dashboard's "Stock Shortage" card title (BR-320 `stockShortageOrders`):
  * no value while loading, a plain "none" at 0 (a real figure, not a missing
  * one), singular at 1, plural above.
  */

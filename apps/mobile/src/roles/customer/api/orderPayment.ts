@@ -100,7 +100,7 @@ const defaultDeps: OrderPaymentDeps = {
 /**
  * Dev-only: the API under PAYMENT_PROVIDER=mock hands out this placeholder key id (no Razorpay account
  * exists), which the real Razorpay sheet would reject. In a development build we skip the sheet and
- * "pay" with the stand-in signature the mock API accepts (API: MOCK_CHECKOUT_SIGNATURE, BR-305). A
+ * "pay" with the stand-in signature the mock API accepts (API: MOCK_CHECKOUT_SIGNATURE, BR-316). A
  * release build, or any real key, always opens the real sheet.
  */
 const MOCK_GATEWAY_KEY_ID = 'rzp_test_mock_publishable_key';

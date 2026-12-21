@@ -20,8 +20,8 @@ export interface WalletRow {
   created_at: Date;
   updated_at: Date | null;
   /**
-   * BR-316: public wallet ID (migration 0258). Optional because the wallet is read with SELECT *:
-   * on a database without 0258 the key is absent and GET /wallets/me reports null.
+   * BR-327: public wallet ID (migration 0266). Optional because the wallet is read with SELECT *:
+   * on a database without 0266 the key is absent and GET /wallets/me reports null.
    */
   wallet_code?: string | null;
 }
@@ -98,7 +98,7 @@ export function ledgerOrderNumber(row: {
 }
 
 /**
- * BR-315: the other party of a wallet transfer, as the wallet owner sees it. The query returns both
+ * BR-326: the other party of a wallet transfer, as the wallet owner sees it. The query returns both
  * parties' names and wallet ids for a WALLET_TRANSFER row; the side is chosen here by comparing the
  * row's wallet with the transfer's wallets (not by reading the txn type), so a row that is neither
  * side, or a blank name, gives null rather than a guessed party. Only the trimmed name leaves this
@@ -323,7 +323,7 @@ export const walletRepo: WalletRepo = {
     // ORDER_DEBIT stores the CART id in ref_id instead, and the ledger is append-only, so the order
     // is found at read time through orders.cart_id (`cart_orders`), limited to the wallet owner's
     // own orders. Only the order number is read: nothing about farms reaches this row (BR-16).
-    // BR-315: a WALLET_TRANSFER row joins its transfer (ref_id) and both parties' users rows, in this
+    // BR-326: a WALLET_TRANSFER row joins its transfer (ref_id) and both parties' users rows, in this
     // same statement, reading only the two names and the two wallet ids (never mobile or email).
     // `transferCounterparty` then picks the side that is not the owner's wallet.
     const querySql = `

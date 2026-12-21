@@ -1,5 +1,5 @@
 /**
- * BR-303 (unit): a quality check carries up to five photos, each the inspecting admin's own QC_PHOTO
+ * BR-314 (unit): a quality check carries up to five photos, each the inspecting admin's own QC_PHOTO
  * upload, attached by upload id; the storage keys are stored and every response serves them as
  * short-lived signed read URLs. Service-level against fakes (no database): an in-memory blob
  * storage, an uploads lookup and a minimal goods-receipts repo.
@@ -182,8 +182,8 @@ function expectSignedUrlFor(url: string | undefined, key: string): void {
   expect(ttlMs).toBeLessThanOrEqual(CROP_IMAGE_READ_URL_TTL_MINUTES * 60_000 + 1000);
 }
 
-describe('BR-303: quality check photos are the caller\'s own QC_PHOTO uploads, served as signed URLs', () => {
-  it('BR-303a: photoUploadIds takes 0-5 upload ids; a sixth, a non-uuid, or anything in photos is refused', () => {
+describe('BR-314: quality check photos are the caller\'s own QC_PHOTO uploads, served as signed URLs', () => {
+  it('BR-314a: photoUploadIds takes 0-5 upload ids; a sixth, a non-uuid, or anything in photos is refused', () => {
     const ids = (n: number) => Array.from({ length: n }, () => newId());
     expect(qualityCheckCreateBody.safeParse(rawBody({ photoUploadIds: ids(5) })).success).toBe(true);
     const paths = (overrides: Record<string, unknown>) => {
@@ -201,7 +201,7 @@ describe('BR-303: quality check photos are the caller\'s own QC_PHOTO uploads, s
     expect(plain.photos).toEqual([]);
   });
 
-  it('BR-303b: own QC_PHOTO uploads are stored as storage keys, in order, and answered as signed URLs', async () => {
+  it('BR-314b: own QC_PHOTO uploads are stored as storage keys, in order, and answered as signed URLs', async () => {
     const s = setup();
     const first = await s.addUpload();
     const second = await s.addUpload({ mime_type: 'image/png', storage_key: `qc_photo/${newId()}.png` }, await sharp({ create: { width: 4, height: 4, channels: 3, background: { r: 1, g: 2, b: 3 } } }).png().toBuffer());
@@ -217,7 +217,7 @@ describe('BR-303: quality check photos are the caller\'s own QC_PHOTO uploads, s
     expect(result.qualityCheck.photos).not.toContain(first.storage_key);
   });
 
-  it('BR-303c: another user\'s upload, another purpose, a missing file or a repeated id is 422 on body.photoUploadIds and nothing is written', async () => {
+  it('BR-314c: another user\'s upload, another purpose, a missing file or a repeated id is 422 on body.photoUploadIds and nothing is written', async () => {
     const s = setup();
     const foreign = await s.addUpload({ uploaded_by: OTHER_USER });
     const cropImage = await s.addUpload({ storage_key: `crop_image/${newId()}.jpg` });
@@ -233,7 +233,7 @@ describe('BR-303: quality check photos are the caller\'s own QC_PHOTO uploads, s
     expect(s.inserted).toHaveLength(0);
   });
 
-  it('BR-303d: a photo that still carries EXIF/GPS is stripped in storage before it is attached', async () => {
+  it('BR-314d: a photo that still carries EXIF/GPS is stripped in storage before it is attached', async () => {
     const s = setup();
     const up = await s.addUpload({}, await realJpeg(true));
     expect((await sharp((await s.storage.download(up.storage_key))!).metadata()).exif).toBeDefined();
@@ -245,7 +245,7 @@ describe('BR-303: quality check photos are the caller\'s own QC_PHOTO uploads, s
     expect(meta.format).toBe('jpeg');
   });
 
-  it('BR-303e: a replayed Idempotency-Key answers fresh signed URLs and does not attach the photos again', async () => {
+  it('BR-314e: a replayed Idempotency-Key answers fresh signed URLs and does not attach the photos again', async () => {
     const s = setup();
     const up = await s.addUpload();
     const key = newId();
@@ -261,7 +261,7 @@ describe('BR-303: quality check photos are the caller\'s own QC_PHOTO uploads, s
     expectSignedUrlFor(replay.qualityCheck.photos[0], up.storage_key);
   });
 
-  it('BR-303f: the receipt read serves the stored photos as signed URLs, never the keys', async () => {
+  it('BR-314f: the receipt read serves the stored photos as signed URLs, never the keys', async () => {
     const s = setup();
     const up = await s.addUpload();
     await s.record({ photoUploadIds: [up.id] });
@@ -274,7 +274,7 @@ describe('BR-303: quality check photos are the caller\'s own QC_PHOTO uploads, s
   });
 });
 
-describe('BR-303g: who may sign a QC_PHOTO upload', () => {
+describe('BR-314g: who may sign a QC_PHOTO upload', () => {
   const repo: UploadsRepo = {
     createUpload: async (_db, p) => uploadRow({ storage_key: p.storageKey, mime_type: p.mimeType, uploaded_by: p.uploadedBy ?? null }),
     findByKey: async () => null,
@@ -282,14 +282,14 @@ describe('BR-303g: who may sign a QC_PHOTO upload', () => {
   };
   const service = createUploadsService(new InMemoryBlobStorage('http://api.test'), repo);
 
-  it('BR-303g: a Main or Sub warehouse admin (inventory.quality_check.perform) signs a private QC_PHOTO under qc_photo/', async () => {
+  it('BR-314g: a Main or Sub warehouse admin (inventory.quality_check.perform) signs a private QC_PHOTO under qc_photo/', async () => {
     for (const actor of [aSubWarehouseAdmin(WH), anActor({ roles: [{ code: RoleCode.MAIN_WH_ADMIN }] })]) {
       const target = await service.signUpload(actor, { purpose: 'QC_PHOTO', contentType: 'image/jpeg', sizeBytes: 2048 });
       expect(target.storageKey).toMatch(/^qc_photo\/[0-9a-f-]{36}\.jpg$/);
     }
   });
 
-  it('BR-303g: a farmer or customer is 403 for QC_PHOTO, and a PDF is refused with 422', async () => {
+  it('BR-314g: a farmer or customer is 403 for QC_PHOTO, and a PDF is refused with 422', async () => {
     for (const actor of [aFarmer(), anActor({ roles: [{ code: RoleCode.CUSTOMER }], customerId: IDS.customer })]) {
       const err = await rejection(service.signUpload(actor, { purpose: 'QC_PHOTO', contentType: 'image/jpeg', sizeBytes: 2048 }));
       expect(err.status).toBe(403);

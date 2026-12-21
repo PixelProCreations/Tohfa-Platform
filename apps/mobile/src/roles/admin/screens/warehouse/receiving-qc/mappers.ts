@@ -19,7 +19,7 @@
  * today (server gap), so a shipment's receiving progress is derived from its
  * receipts when they are known (shipmentStatusOf).
  *
- * BR-310 short delivery: shortfallDraftProblem / shortfallReasonProblem decide
+ * BR-321 short delivery: shortfallDraftProblem / shortfallReasonProblem decide
  * whether a shortfall reason (and its note) can be sent; buildGoodsReceiptBody
  * sends it only when the wizard shows a shortage, and buildCloseShortBody
  * builds the close-short body. A receipt's recorded shortfall and an order's
@@ -405,7 +405,7 @@ export function toReceivingRecord(gr: GoodsReceiptDto, ctx: RecordContext): Rece
   };
 }
 
-/** BR-310: the receipt's recorded shortfall; nothing for none (null / 0) or a receipt recorded before BR-310. */
+/** BR-321: the receipt's recorded shortfall; nothing for none (null / 0) or a receipt recorded before BR-321. */
 function shortfallOf(gr: GoodsReceiptDto): Pick<ReceivingRecord, 'shortfallGrams' | 'shortfallReason' | 'shortfallNote'> {
   const shortfall = grams(gr.shortfallQtyKg);
   return {
@@ -607,7 +607,7 @@ export function buildQualityCheckBody(draft: QcDraft): QualityCheckCreate {
   };
 }
 
-// ─── Shortfall reason (BR-310) ───────────────────────────────────────────────
+// ─── Shortfall reason (BR-321) ───────────────────────────────────────────────
 
 /** The API's length limit on a shortfall / close-short note (a validation limit, not a business threshold). */
 export const SHORTFALL_NOTE_MAX = 500;
@@ -647,7 +647,7 @@ export function shortfallReasonProblem(reason: ShortfallReason | undefined, note
 }
 
 /**
- * BR-310 on a goods receipt: a reason is needed only when the delivery is
+ * BR-321 on a goods receipt: a reason is needed only when the delivery is
  * short (`shortageGrams` > 0, the wizard's expected minus received). The
  * server works the shortfall out again from the order's outstanding quantity
  * and ignores a reason it does not need, so asking on the wizard's figures is
@@ -658,7 +658,7 @@ export function shortfallDraftProblem(shortageGrams: number | null, reason: Shor
   return shortfallReasonProblem(reason, note);
 }
 
-/** The close-short body (BR-310); throws on what shortfallReasonProblem refuses. */
+/** The close-short body (BR-321); throws on what shortfallReasonProblem refuses. */
 export function buildCloseShortBody(reason: ShortfallReason | undefined, note: string): PurchaseOrderCloseShort {
   const problem = shortfallReasonProblem(reason, note);
   if (problem !== null || reason === undefined) throw new RangeError(`close-short draft is not valid: ${problem ?? 'reasonRequired'}`);
@@ -673,7 +673,7 @@ export interface GoodsReceiptDraft {
   warehouseId: string;
   grossGrams: number;
   vehicleNumber?: string | undefined;
-  /** BR-310: expected minus received when the wizard shows a shortage; null / 0 / undefined when it does not. */
+  /** BR-321: expected minus received when the wizard shows a shortage; null / 0 / undefined when it does not. */
   shortageGrams?: number | null | undefined;
   shortfallReason?: ShortfallReason | undefined;
   /** As typed; trimmed, and left out when empty. */

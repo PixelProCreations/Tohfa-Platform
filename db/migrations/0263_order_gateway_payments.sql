@@ -1,6 +1,6 @@
 -- =============================================================================
--- 0255_order_gateway_payments.sql
--- BR-304 / BR-305 / BR-306 (owner decision 2026-12-15, all payment methods wanted): a customer
+-- 0263_order_gateway_payments.sql
+-- BR-315 / BR-316 / BR-317 (owner decision 2026-12-15, all payment methods wanted): a customer
 -- order can be paid by UPI / CARD / NETBANKING through Razorpay, not only from the wallet.
 --
 --   * orders.checkout_idempotency_key: the checkout Idempotency-Key of a gateway order. A wallet
@@ -8,7 +8,7 @@
 --     row until it is paid, so the key is stored on the order. Unique per customer, so two
 --     concurrent requests with the same key cannot both create an order.
 --   * orders.payment_expires_at: when the unpaid order is expired by the order-payment-expiry-sweep
---     job (BR-306). Computed at checkout from system_config checkout.gateway_payment_window_minutes
+--     job (BR-317). Computed at checkout from system_config checkout.gateway_payment_window_minutes
 --     and returned to the app as payment.expiresAt.
 --   * orders.gst_rate_basis_points: the GST rate the order was priced at, so the invoice issued
 --     when the payment is captured (BR-251) states what checkout charged even if the rate changed.
@@ -45,16 +45,16 @@ CREATE INDEX IF NOT EXISTS idx_payments_gateway_order_id
     ON payments (gateway_order_id);
 
 COMMENT ON COLUMN orders.checkout_idempotency_key IS
-    'BR-304: the checkout Idempotency-Key of a UPI/CARD/NETBANKING order; a replay returns this order and its gateway order. NULL for wallet orders (found through their ORDER_DEBIT row).';
+    'BR-315: the checkout Idempotency-Key of a UPI/CARD/NETBANKING order; a replay returns this order and its gateway order. NULL for wallet orders (found through their ORDER_DEBIT row).';
 COMMENT ON COLUMN orders.payment_expires_at IS
-    'BR-306: an ONLINE order still PENDING_PAYMENT after this instant is cancelled by the order-payment-expiry-sweep job and its stock hold released. From system_config checkout.gateway_payment_window_minutes at checkout.';
+    'BR-317: an ONLINE order still PENDING_PAYMENT after this instant is cancelled by the order-payment-expiry-sweep job and its stock hold released. From system_config checkout.gateway_payment_window_minutes at checkout.';
 COMMENT ON COLUMN orders.gst_rate_basis_points IS
-    'BR-251 / BR-304: the retail GST rate (basis points of a percent) a gateway order was priced at; used for the invoice issued at capture.';
+    'BR-251 / BR-315: the retail GST rate (basis points of a percent) a gateway order was priced at; used for the invoice issued at capture.';
 
 INSERT INTO system_config (key, value, data_type, description) VALUES
     ('checkout.gateway_payment_window_minutes',
      '15'::jsonb, 'number',
-     'BR-306: minutes an online order paid by UPI/card/net banking may stay PENDING_PAYMENT (holding its stock and slot) before the order-payment-expiry-sweep job cancels it. A positive whole number; a missing or invalid value refuses gateway checkout (503 PAYMENT_GATEWAY_UNAVAILABLE) rather than holding stock without a deadline. Read by the order payment service -- NOT a literal in code.')
+     'BR-317: minutes an online order paid by UPI/card/net banking may stay PENDING_PAYMENT (holding its stock and slot) before the order-payment-expiry-sweep job cancels it. A positive whole number; a missing or invalid value refuses gateway checkout (503 PAYMENT_GATEWAY_UNAVAILABLE) rather than holding stock without a deadline. Read by the order payment service -- NOT a literal in code.')
 ON CONFLICT (key) DO NOTHING;
 
 -- +migrate Down

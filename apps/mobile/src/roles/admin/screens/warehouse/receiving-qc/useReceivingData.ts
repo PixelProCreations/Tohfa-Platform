@@ -334,7 +334,7 @@ export function useReceivingWrites(): ReceivingWrites {
 }
 
 /**
- * BR-310: close a partly received purchase order short. A success refetches
+ * BR-321: close a partly received purchase order short. A success refetches
  * every receiving query (the order, its list rows, the dashboard) and the
  * Purchase Orders screens' queries, so the order shows RECEIVED at once.
  */

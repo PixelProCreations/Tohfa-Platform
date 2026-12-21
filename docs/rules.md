@@ -358,12 +358,12 @@ Sources: Requirements v1.0 (Chapters 2, 5, 6, and the FR-* lists) and Role & Fea
 ### BR-17 — Wallet-first checkout
 | | |
 |---|---|
-| **Source** | Requirements v1.0 §2.3, FR-C04. **Amended by owner decision 2026-12-15 (all payment methods wanted)**: gateway methods added beside the wallet (BR-304..BR-308) |
+| **Source** | Requirements v1.0 §2.3, FR-C04. **Amended by owner decision 2026-12-15 (all payment methods wanted)**: gateway methods added beside the wallet (BR-315..BR-319) |
 | **Status** | LOCKED (as amended 2026-12-15) |
 | **Layer** | Server-side, checkout service |
 | **Scope** | Track 1 |
 
-**Rule.** The wallet is the primary payment method and is still the first one offered. A WALLET checkout debits the wallet; if the balance is insufficient the response instructs a top-up for the shortfall. Since the 2026-12-15 amendment the customer may instead pay the order by UPI, card or net banking through the payment gateway (BR-304..BR-306); CASH is not offered for customer checkout (BR-307). Whatever the method, an order is never confirmed with an unpaid balance: a gateway order stays `PENDING_PAYMENT` until the server has verified the captured payment (BR-305, BR-308).
+**Rule.** The wallet is the primary payment method and is still the first one offered. A WALLET checkout debits the wallet; if the balance is insufficient the response instructs a top-up for the shortfall. Since the 2026-12-15 amendment the customer may instead pay the order by UPI, card or net banking through the payment gateway (BR-315..BR-317); CASH is not offered for customer checkout (BR-318). Whatever the method, an order is never confirmed with an unpaid balance: a gateway order stays `PENDING_PAYMENT` until the server has verified the captured payment (BR-316, BR-319).
 
 **Amendment note (2026-12-15).** Before the amendment every non-wallet method was refused with 501 ("WALLET only, Track 1"). UPI / CARD / NETBANKING are now accepted by `POST /orders` and `POST /orders/quote`; CASH is refused with 422 `PAYMENT_METHOD_DISABLED`. The WALLET path (debit, invoice, `order.confirmed`, replay) is unchanged.
 
@@ -3897,12 +3897,12 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Layer** | Server-side: `apps/api/src/modules/orders/` |
 | **Scope** | Track 1 |
 
-**Amended 2026-12-15: the per-line maths below is superseded by BR-309** (owner decision). The old definition compared the ordered quantity with the shelf after checkout had already taken the order's stock off it, so it reported shortages that did not exist. Items 1 and 3 stand; the field meanings are BR-309 item 4.
+**Amended 2026-12-15: the per-line maths below is superseded by BR-320** (owner decision). The old definition compared the ordered quantity with the shelf after checkout had already taken the order's stock off it, so it reported shortages that did not exist. Items 1 and 3 stand; the field meanings are BR-320 item 4.
 
 **Rule.**
 `GET /admin/orders/{id}/stock-check`:
 1. Requires `order.list.view_all` within caller's warehouse scope.
-2. ~~Computes per order line in the fulfilling warehouse: `availableStockKg` = shelf `qty_available`; `reservedKg` = allocation reservations; `availableKg` = max(0, availableStockKg − reservedKg); `shortageKg` = max(0, orderedKg − availableKg).~~ Superseded: see BR-309.
+2. ~~Computes per order line in the fulfilling warehouse: `availableStockKg` = shelf `qty_available`; `reservedKg` = allocation reservations; `availableKg` = max(0, availableStockKg − reservedKg); `shortageKg` = max(0, orderedKg − availableKg).~~ Superseded: see BR-320.
 3. Returns overall status: `'AVAILABLE'` if all lines are in stock; `'INSUFFICIENT'` if any line has a shortage.
 
 **Test contract.**
@@ -4095,7 +4095,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
    - Authorized by `order.list.view_all` permission.
    - Returns order counts aggregated by `status` and `warehouseId`.
    - Strictly confined by the caller's warehouse scope (Sub Warehouse Admin sees only its own warehouse).
-   - Also returns `stockShortageOrders` (added 2026-12-15): the CONFIRMED orders in the same scope and filters with a stock shortage, defined by BR-309.
+   - Also returns `stockShortageOrders` (added 2026-12-15): the CONFIRMED orders in the same scope and filters with a stock shortage, defined by BR-320.
 
 **Test contract.**
 - `BR-163a`: Returns accurate counts grouped by status and warehouse with scope isolation.
@@ -4635,7 +4635,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 | **Status** | DERIVED |
 | **Layer** | `apps/api/src/modules/` (see test contract) |
 
-**Rule.** Each row of `GET /v1/orders` has `itemCount` and `thumbnails[]` (at most 3, largest line first): `productName` and `imageUrl`. The image URL is built only from the catalog CDN base and the product icon key (the same helper as the catalog, `catalog/catalog.image.ts`), never from a listing or upload, so it carries no farm information (BR-16). **Amended by BR-263 / BR-313 (2026-12-16):** `imageUrl` is now the crop type's signed admin-uploaded image, or `null` when it has none; the icon-key CDN URL is no longer emitted (it pointed at a picture nobody uploaded).
+**Rule.** Each row of `GET /v1/orders` has `itemCount` and `thumbnails[]` (at most 3, largest line first): `productName` and `imageUrl`. The image URL is built only from the catalog CDN base and the product icon key (the same helper as the catalog, `catalog/catalog.image.ts`), never from a listing or upload, so it carries no farm information (BR-16). **Amended by BR-263 / BR-324 (2026-12-16):** `imageUrl` is now the crop type's signed admin-uploaded image, or `null` when it has none; the icon-key CDN URL is no longer emitted (it pointed at a picture nobody uploaded).
 
 **Test contract.** `orders/orders.test.ts` (BR-195 DB case).
 
@@ -6294,7 +6294,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Open owner items.** (1) Alternate mobile: Indian-only format, no OTP check and no uniqueness are the implemented defaults, not confirmed by the owner. (2) Locked fields: `docs/openapi.yaml` says sending mobile/Aadhaar on `PATCH /farmers/me` is 422 `INVALID_STATE_TRANSITION`, the code answers 403 `FIELD_LOCKED`; behaviour left unchanged pending a decision. (3) The 409 at code request reveals that an address is in use (accepted because the customer flow already does it).
 
-### BR-303 — A quality check carries up to five photos: the inspecting admin's own QC_PHOTO uploads, served only as signed URLs
+### BR-314 — A quality check carries up to five photos: the inspecting admin's own QC_PHOTO uploads, served only as signed URLs
 
 | | |
 |---|---|
@@ -6311,36 +6311,36 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** Any string reaches `photo_keys` and is later signed: an admin could plant another purpose's key (a farmer document, a staff ID) on a check and read it back; a photo with dock GPS in its EXIF is served as-is; a farmer or customer could fill storage with QC_PHOTO uploads.
 
-**Test contract.** `apps/api/src/modules/goods-receipts/goods-receipts.qc-photos.test.ts` (`BR-303a`..`BR-303g`); mobile `apps/mobile/src/roles/admin/tests/qc_photo_upload.test.ts` (`BR-303`: the body sends only finished uploads, at most five).
+**Test contract.** `apps/api/src/modules/goods-receipts/goods-receipts.qc-photos.test.ts` (`BR-314a`..`BR-314g`); mobile `apps/mobile/src/roles/admin/tests/qc_photo_upload.test.ts` (`BR-314`: the body sends only finished uploads, at most five).
 
 **Open owner items.** (1) The per-item `QualityCheckItemCreate.photoKeys` is still a free-string array stored as-is and returned as-is (no UI sends it); it should get the same treatment before anything uses it. (2) `GoodsReceiptCreate.photos` (GRN photos) likewise stores free strings and returns them raw. (3) No orphan sweep removes a QC photo that was uploaded but never attached.
 
 ---
 
-### BR-304 — A UPI / card / net-banking checkout creates a PENDING_PAYMENT order with a gateway order for the server total
+### BR-315 — A UPI / card / net-banking checkout creates a PENDING_PAYMENT order with a gateway order for the server total
 
 | | |
 |---|---|
 | **Source** | Owner decision 2026-12-15 (all payment methods wanted). Amends BR-17; reuses BR-200 (one pricing path), BR-22 (cart hold), BR-251 (invoice), BR-16, BR-20 |
 | **Status** | DERIVED |
-| **Layer** | API: `apps/api/src/modules/orders/orders.service.ts` (`checkout` → `placeGatewayOrder`), `orders.payment.service.ts`, `orders.payment.repo.ts`, `orders.repo.ts` (`createOrder` `pending`), `src/payments/` (gateway provider: `mock` / `razorpay`). Migration `0255_order_gateway_payments.sql`. Mobile client: `apps/mobile/src/roles/customer/api/orderPayment.ts` (cites this rule as "BR-220") |
+| **Layer** | API: `apps/api/src/modules/orders/orders.service.ts` (`checkout` → `placeGatewayOrder`), `orders.payment.service.ts`, `orders.payment.repo.ts`, `orders.repo.ts` (`createOrder` `pending`), `src/payments/` (gateway provider: `mock` / `razorpay`). Migration `0263_order_gateway_payments.sql`. Mobile client: `apps/mobile/src/roles/customer/api/orderPayment.ts` (cites this rule as "BR-220") |
 | **Scope** | Track 1 (Customer app) |
 
 **Rule.**
 1. `POST /orders` with `paymentMethod` `UPI`, `CARD` or `NETBANKING` (Idempotency-Key required) prices the cart through the same path as WALLET and the quote (BR-200), opens a gateway order (Razorpay Orders API) for **exactly the server total in integer paise**, receipt = the order number, and stores the order `PENDING_PAYMENT` / `paymentStatus PENDING` with one `payments` row (`ref_type ORDER`).
 2. The response is the `Order` plus a `payment` block: `gateway RAZORPAY`, `gatewayOrderId`, `razorpayKeyId` (the PUBLIC key id; the secret never leaves the API), `amount` (= `totalAmount`), `currency INR`, `expiresAt`. The block is present only while the order is `PENDING_PAYMENT`. The client never sends an amount.
-3. **Stock hold.** The cart's allocation reservation (`allocations.reserved_qty`, BR-22) becomes the order's hold: the cart is converted, the reservation is NOT released, and nothing is written to the stock ledger. `shelfAvailability` already counts every reservation as a claim, so the held stock cannot be sold twice. No wallet row, no SALE ledger row, no invoice and no `order.confirmed` event exist until the payment is confirmed (BR-305).
+3. **Stock hold.** The cart's allocation reservation (`allocations.reserved_qty`, BR-22) becomes the order's hold: the cart is converted, the reservation is NOT released, and nothing is written to the stock ledger. `shelfAvailability` already counts every reservation as a claim, so the held stock cannot be sold twice. No wallet row, no SALE ledger row, no invoice and no `order.confirmed` event exist until the payment is confirmed (BR-316).
 4. **Replay.** The same Idempotency-Key returns the same order and the same `gatewayOrderId`, and opens no second gateway order (the key is stored on the order, unique per customer; a concurrent duplicate gets the winner's order).
 5. **Unavailable.** When the gateway has no configured key id / secret, when the gateway refuses or does not answer, or when `system_config.checkout.gateway_payment_window_minutes` is missing or not a positive whole number, checkout is 503 `PAYMENT_GATEWAY_UNAVAILABLE` and nothing is written (the app shows its "online payment unavailable" path). Under `PAYMENT_PROVIDER=mock` the gateway order id and key id are synthetic, but the signature scheme is the real HMAC (mock secret), so the same verify code runs.
 6. The order response is the same allow-list serializer as every customer order: no farm identity (BR-16), no handover OTP or its hash (BR-20).
 
 **Failure mode if unenforced.** An amount chosen by the client is charged; a retried request opens a second gateway order or a second order; the held stock is sold to someone else while the customer pays; an unpaid order looks like a purchase.
 
-**Test contract.** `apps/api/src/modules/orders/orders.gateway-payment.test.ts` (`BR-304: …`, unit, fakes) and `orders.gateway-payment.db.test.ts` (`BR-304 / BR-305 (DB)`, PostgreSQL, needs migration 0255).
+**Test contract.** `apps/api/src/modules/orders/orders.gateway-payment.test.ts` (`BR-315: …`, unit, fakes) and `orders.gateway-payment.db.test.ts` (`BR-315 / BR-316 (DB)`, PostgreSQL, needs migration 0263).
 
 ---
 
-### BR-305 — Only a verified, captured payment confirms a gateway order, through ONE confirm function shared by verify and the webhook
+### BR-316 — Only a verified, captured payment confirms a gateway order, through ONE confirm function shared by verify and the webhook
 
 | | |
 |---|---|
@@ -6354,22 +6354,22 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 2. Under the `razorpay` provider the server then reads the payment from Razorpay: a different gateway order is 422 `PAYMENT_SIGNATURE_INVALID`; an amount other than the server total is 409 `PAYMENT_AMOUNT_MISMATCH`; a payment only `authorized` (or Razorpay unreachable) is **202** `{code: PAYMENT_PENDING, orderId}` — not an Order, the app polls `GET /orders/{id}`.
 3. A captured payment for the right amount runs `confirmCapture`, which locks the order row and, only while it is `PENDING_PAYMENT`: converts the held reservation into SALE stock-ledger rows exactly as wallet checkout does, sets `CONFIRMED` / `PAID`, marks the `payments` row `CAPTURED` with the gateway payment id, writes `order_status_history`, issues the BR-251 invoice (payment reference: none from the wallet) and an `audit_log` row in the same transaction, and publishes `order.confirmed` after commit. A second verify, or a webhook for the same capture, changes nothing (200 with the Order / `duplicate: true`).
 4. The `payment.captured` webhook (signature checked with `RAZORPAY_WEBHOOK_SECRET`, as for top-ups) calls the same `confirmCapture`, so a payment the app never verified still confirms the order.
-5. A capture for an order that is already `CANCELLED` (expired or cancelled, BR-306) never re-confirms it: `paymentStatus` becomes `REFUND_DUE` (a person refunds it) and verify answers 409 `ORDER_PAYMENT_EXPIRED`. If the held stock is gone when the capture arrives (the SALE row is refused), the order is cancelled, its hold released, and the payment marked `REFUND_DUE` the same way.
+5. A capture for an order that is already `CANCELLED` (expired or cancelled, BR-317) never re-confirms it: `paymentStatus` becomes `REFUND_DUE` (a person refunds it) and verify answers 409 `ORDER_PAYMENT_EXPIRED`. If the held stock is gone when the capture arrives (the SALE row is refused), the order is cancelled, its hold released, and the payment marked `REFUND_DUE` the same way.
 6. Another customer's order is 404 (never 403, BR-36). A WALLET order has nothing to verify: 409 `ORDER_NOT_AWAITING_PAYMENT`.
 
 **Failure mode if unenforced.** A forged or replayed client callback confirms an unpaid order; verify and the webhook each convert stock and issue an invoice (double sale); a late capture silently resurrects a cancelled order or is silently kept.
 
-**Test contract.** `orders.gateway-payment.test.ts` (`BR-305: …`), `orders.gateway-payment.db.test.ts`, `apps/api/src/modules/topup/topup.order-webhook.test.ts` (`BR-305: …` webhook routing).
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-316: …`), `orders.gateway-payment.db.test.ts`, `apps/api/src/modules/topup/topup.order-webhook.test.ts` (`BR-316: …` webhook routing).
 
 ---
 
-### BR-306 — An unpaid gateway order is cancelled by the customer or expires after a configured window, releasing its hold and slot
+### BR-317 — An unpaid gateway order is cancelled by the customer or expires after a configured window, releasing its hold and slot
 
 | | |
 |---|---|
 | **Source** | Owner decision 2026-12-15 (all payment methods wanted). Extends BR-247 (customer cancel), BR-22 (hold release) |
 | **Status** | DERIVED |
-| **Layer** | API: `orders.service.ts` (`cancelOwnOrder`), `orders.payment.service.ts` (`cancelPendingInTx`, `expireUnpaidOrders`), job `order-payment-expiry-sweep` (`src/jobs/queue.ts`, `worker.ts`). Config `system_config.checkout.gateway_payment_window_minutes` (migration 0255, seeded 15). Mobile client cites this rule as "BR-222" |
+| **Layer** | API: `orders.service.ts` (`cancelOwnOrder`), `orders.payment.service.ts` (`cancelPendingInTx`, `expireUnpaidOrders`), job `order-payment-expiry-sweep` (`src/jobs/queue.ts`, `worker.ts`). Config `system_config.checkout.gateway_payment_window_minutes` (migration 0263, seeded 15). Mobile client cites this rule as "BR-222" |
 | **Scope** | Track 1 (Customer app) |
 
 **Rule.**
@@ -6377,17 +6377,17 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 2. `POST /orders/{id}/cancel` on the caller's own UPI/CARD/NETBANKING order while `PENDING_PAYMENT`: `CANCELLED`, the held reservation goes back to its allocations exactly once, a booked delivery slot is released, history + `audit_log` in the same transaction, `order.cancelled` after commit; the response is the full `Order`. No money moves and no stock-ledger row is written (none was).
 3. For a UPI/CARD/NETBANKING order in any other status the cancel is 409 `ORDER_NOT_AWAITING_PAYMENT`: a paid gateway order is not cancelled through the wallet-refund path of BR-247 (its money is at the gateway). WALLET orders keep BR-247 unchanged.
 4. The `order-payment-expiry-sweep` job (every minute) cancels each ONLINE order still `PENDING_PAYMENT` past `payment_expires_at`, the same way (actor `JOB`, action `order.payment.expire`). It re-checks under the row lock and is idempotent: a second run expires nothing.
-5. A capture that arrives for an order still `PENDING_PAYMENT` but past `expiresAt` and not yet swept is confirmed (its hold was never released). After expiry/cancel it becomes `REFUND_DUE` (BR-305.5).
+5. A capture that arrives for an order still `PENDING_PAYMENT` but past `expiresAt` and not yet swept is confirmed (its hold was never released). After expiry/cancel it becomes `REFUND_DUE` (BR-316.5).
 
 **Failure mode if unenforced.** An abandoned payment holds stock and a slot forever; a double cancel releases the hold twice (phantom stock); a paid UPI order is cancelled with no refund.
 
-**Test contract.** `orders.gateway-payment.test.ts` (`BR-306: …`), `orders.gateway-payment.db.test.ts` (`BR-306 (DB)`).
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-317: …`), `orders.gateway-payment.db.test.ts` (`BR-317 (DB)`).
 
 **Open owner items.** (1) Refunds of `REFUND_DUE` order payments are manual (no automatic gateway refund for orders yet). (2) A customer cannot self-cancel a CONFIRMED order paid by UPI/card/net banking (needs a gateway refund flow). (3) Admin cancel (`POST /admin/orders/{id}/cancel`) and warehouse reassignment of a `PENDING_PAYMENT` online order do not release or move the hold (`fulfilment.service.ts` was not changed); only the customer cancel and the expiry sweep release it. Until that is decided, staff should let such an order expire rather than cancel or reassign it.
 
 ---
 
-### BR-307 — CASH is not a customer checkout method
+### BR-318 — CASH is not a customer checkout method
 
 | | |
 |---|---|
@@ -6400,26 +6400,26 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A cash-on-delivery order is confirmed with nothing paid, contradicting BR-17.
 
-**Test contract.** `orders.gateway-payment.test.ts` (`BR-307: …`), `orders.test.ts` (`BR-307: rejects CASH payment method with 422 PAYMENT_METHOD_DISABLED`, formerly the BR-15 501 test).
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-318: …`), `orders.test.ts` (`BR-318: rejects CASH payment method with 422 PAYMENT_METHOD_DISABLED`, formerly the BR-15 501 test).
 
 ---
 
-### BR-308 — Only a server-CONFIRMED order is shown to the customer as a successful purchase
+### BR-319 — Only a server-CONFIRMED order is shown to the customer as a successful purchase
 
 | | |
 |---|---|
 | **Source** | Owner decision 2026-12-15 (all payment methods wanted) |
 | **Status** | DERIVED |
-| **Layer** | API: order status is only ever set `CONFIRMED` for a gateway order by `confirmCapture` (BR-305); `GET /orders/{id}` exposes `status`, `paymentStatus` and the `payment` block. Client: `apps/mobile/src/roles/customer/api/orderPayment.ts` `outcomeForOrder`, `CheckoutScreen` (cites this rule as "BR-224") |
+| **Layer** | API: order status is only ever set `CONFIRMED` for a gateway order by `confirmCapture` (BR-316); `GET /orders/{id}` exposes `status`, `paymentStatus` and the `payment` block. Client: `apps/mobile/src/roles/customer/api/orderPayment.ts` `outcomeForOrder`, `CheckoutScreen` (cites this rule as "BR-224") |
 | **Scope** | Track 1 (Customer app) |
 
 **Rule.** The app shows success only for an order whose server `status` is `CONFIRMED`; an SDK "success" alone is never success. Server side: a gateway order stays `PENDING_PAYMENT` (with its `payment` block) until a verified capture; verify answers 202 `PAYMENT_PENDING` while the payment is only authorized; pending/unpaid orders are not purchases (customer purchase stats and catalog "bought" signals already exclude `PENDING_PAYMENT`).
 
 **Failure mode if unenforced.** A customer is told an order is placed when the payment failed, or an unpaid order is packed.
 
-**Test contract.** `orders.gateway-payment.test.ts` (`BR-308: …`, `BR-305 / BR-308: … authorized -> pending`).
+**Test contract.** `orders.gateway-payment.test.ts` (`BR-319: …`, `BR-316 / BR-319: … authorized -> pending`).
 
-### BR-309 — The order stock check counts what checkout already set aside for the order, plus the free shelf; the dashboard counts CONFIRMED orders that are short
+### BR-320 — The order stock check counts what checkout already set aside for the order, plus the free shelf; the dashboard counts CONFIRMED orders that are short
 
 | | |
 |---|---|
@@ -6450,23 +6450,23 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** Warehouse staff see shortages for orders whose stock is already set aside (and the dashboard inflates the count), chase stock that is not missing or hold up packing; or, read the other way, an order without its stock is packed as if covered.
 
-**Test contract.** `apps/api/src/modules/orders/fulfilment.stockcheck.test.ts` (unit: `BR-309: …` covered by set-aside; free shelf fills the gap; real shortage; cancelled/restocked netting; exact grams; same crop+grade lines; summary counts only CONFIRMED orders with a shortage; out-of-scope order 404 and out-of-scope summary filter 0), `apps/api/src/modules/orders/fulfilment.stockcheck.db.test.ts` (PostgreSQL, rolled back: the shared SQL on a real ledger, ORDER_CANCEL netting, summary agrees with the single-order check), `apps/mobile/src/roles/admin/tests/orders_stock_check.test.ts` (mappers and wiring).
+**Test contract.** `apps/api/src/modules/orders/fulfilment.stockcheck.test.ts` (unit: `BR-320: …` covered by set-aside; free shelf fills the gap; real shortage; cancelled/restocked netting; exact grams; same crop+grade lines; summary counts only CONFIRMED orders with a shortage; out-of-scope order 404 and out-of-scope summary filter 0), `apps/api/src/modules/orders/fulfilment.stockcheck.db.test.ts` (PostgreSQL, rolled back: the shared SQL on a real ledger, ORDER_CANCEL netting, summary agrees with the single-order check), `apps/mobile/src/roles/admin/tests/orders_stock_check.test.ts` (mappers and wiring).
 
 ---
 
-### BR-310 — A farmer delivery received short of what the purchase order still expects records the shortfall and a reason, moves the order to PARTIALLY_RECEIVED, tells the farmer, and can be closed short
+### BR-321 — A farmer delivery received short of what the purchase order still expects records the shortfall and a reason, moves the order to PARTIALLY_RECEIVED, tells the farmer, and can be closed short
 
 | | |
 |---|---|
 | **Source** | Owner request 2026-12-15 ("yes, draft and implement": the Quantity Verification step showed Expected / Received / Difference / Shortage and nothing was saved, explained, reflected on the purchase order or told to the farmer). Wording and behaviour follow the transfer receipt precedent (BR-102 item 5: a short line records the variance and needs a note; BR-126), which is NOT changed. Interacts with BR-106 (stocking), BR-10 (quality counter-offer), BR-30, BR-35, BR-118 |
 | **Status** | DERIVED (the rule is the owner's request; every default listed under *Not covered* is an UNCONFIRMED implementer default) |
-| **Layer** | API: `POST /admin/goods-receipts` (`goodsReceiptsService.createGoodsReceipt`, `receiptShortfallGrams`; repo `findReceiptIntake`, `setPurchaseOrderStatus`), the receipt reads (`GET /admin/goods-receipts`, `/{id}`, the receipts nested in `GET /admin/purchase-orders/{id}`), `POST /admin/purchase-orders/{id}/close-short` (`purchaseOrdersService.closeShort`, permission `purchase.order.close_short`); `db/migrations/0256_goods_receipt_shortfall.sql`; event `goods.receipt.short` -> template `GOODS_RECEIPT_SHORT`. Client: the admin Goods Receiving wizard (Quantity Verification / Quantity detail), Receiving History detail, Shipment detail "Close as short" |
+| **Layer** | API: `POST /admin/goods-receipts` (`goodsReceiptsService.createGoodsReceipt`, `receiptShortfallGrams`; repo `findReceiptIntake`, `setPurchaseOrderStatus`), the receipt reads (`GET /admin/goods-receipts`, `/{id}`, the receipts nested in `GET /admin/purchase-orders/{id}`), `POST /admin/purchase-orders/{id}/close-short` (`purchaseOrdersService.closeShort`, permission `purchase.order.close_short`); `db/migrations/0264_goods_receipt_shortfall.sql`; event `goods.receipt.short` -> template `GOODS_RECEIPT_SHORT`. Client: the admin Goods Receiving wizard (Quantity Verification / Quantity detail), Receiving History detail, Shipment detail "Close as short" |
 | **Scope** | Track 1 (Admin app, Main and Sub Warehouse; farmer in-app notification) |
 
 **Rule.**
 1. **Expected vs received.** For a new goods receipt, `expectedKg` = the purchase order's `quantity_kg` minus the `gross_qty_kg` of ALL its earlier receipts (whatever their quality-check outcome: the same "received so far" the admin app's "Received X of Y" sums), never below 0. `shortfallKg` = max(0, `expectedKg` - `grossQtyKg`). Computed by the SERVER in integer grams from the stored order and receipts, with the purchase order row locked (`FOR UPDATE`) so two receipts of one order are measured one after the other. Never taken from the client.
 2. **Reason.** A receipt with `shortfallKg` > 0 requires `shortfallReason` in `TRANSIT_LOSS`, `WEIGHING_DIFFERENCE`, `PARTIAL_HARVEST`, `FARMER_NOT_DELIVERED_BALANCE`, `OTHER`; when `OTHER`, a non-empty `shortfallNote` (trimmed, at most 500 characters; optional for the other reasons). Missing reason: 422 `VALIDATION_FAILED` on `body.shortfallReason`; `OTHER` without a note: 422 on `body.shortfallNote`; nothing is written (no receipt, purchase-order change, audit row, idempotency claim or notification). A receipt that is NOT short **ignores** a reason or note it was sent (all three columns NULL), because the app compares with the ordered quantity and may ask for a reason on a later receipt the server finds is not short (see *Not covered*).
-3. **Persisted and read back.** `goods_receipts.shortfall_qty_kg`, `shortfall_reason`, `shortfall_note` (nullable; a quantity always with its reason; `OTHER` always with a note: CHECK constraints). Returned as `shortfallQtyKg` / `shortfallReason` / `shortfallNote` on the create response, the list rows, the detail and the receipts nested in the purchase-order detail. Receipts recorded before 0256 keep NULL: nothing is computed retroactively.
+3. **Persisted and read back.** `goods_receipts.shortfall_qty_kg`, `shortfall_reason`, `shortfall_note` (nullable; a quantity always with its reason; `OTHER` always with a note: CHECK constraints). Returned as `shortfallQtyKg` / `shortfallReason` / `shortfallNote` on the create response, the list rows, the detail and the receipts nested in the purchase-order detail. Receipts recorded before 0264 keep NULL: nothing is computed retroactively.
 4. **Purchase order.** After the receipt, an `ISSUED` or `PARTIALLY_RECEIVED` order becomes `RECEIVED` when the gross received in total covers `quantity_kg`, else `PARTIALLY_RECEIVED` (existing `po_status` values; no enum value is added). A `RECEIVED` or `CANCELLED` order keeps its status. The receipt's audit row carries `purchaseOrderStatus: { before, after }`.
 5. **Close short.** `POST /admin/purchase-orders/{id}/close-short` (`purchase.order.close_short`) with `{ reason, note? }` (same reason set; note required for `OTHER`) moves a `PARTIALLY_RECEIVED` order to `RECEIVED` and stores `short_closed_at`, `short_closed_by`, `short_close_reason`, `short_close_note`, with one `purchase.order.close_short` audit row in the same transaction (BR-35). Any other status: 409 `INVALID_STATE_TRANSITION`, nothing written. Another warehouse's order is the same 404 as an unknown one (BR-30). A closed-short order is no longer an incoming shipment and a new receipt on it is 409 `INVALID_STATE_TRANSITION`.
 6. **Farmer notification.** After commit, best-effort (the BR-163 pattern), never failing the receipt: the farmer of the order gets `goods.receipt.short` (template `GOODS_RECEIPT_SHORT`: GRN number, produce name, shortfall kg, reason CODE). Never the admin's note, never another farmer's data. A replay (BR-118) notifies nobody again.
@@ -6482,9 +6482,9 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A short farmer delivery leaves no record of how much was missing or why, the purchase order still looks fully open, the farmer never learns the warehouse received less, and an order whose balance will never come sits in the incoming queue forever; or a client-side figure decides the shortfall.
 
-**Test contract.** `apps/api/src/modules/goods-receipts/goods-receipts.shortfall.test.ts` (unit, `BR-310: …`: server-computed shortfall from the outstanding quantity including a second receipt on the same order, exact grams, missing reason 422, OTHER needs a note, reason ignored when not short, closed-short order 409, audit carries the purchase-order move, notification after commit with the code and never the note, notification failure does not fail the receipt), `apps/api/src/modules/purchase-orders/purchase-orders.close-short.test.ts` (unit: close moves to RECEIVED with an audit row, 409 from any other status, out-of-scope 404, audit failure rolls back, body rules), `apps/api/src/rbac/rbac.test.ts` (grant rows), `apps/mobile/src/roles/admin/tests/receiving_shortfall.test.ts` (mappers and wiring). The SQL runs only against a database with 0256 applied (the existing DATABASE_URL-gated goods-receipt suites exercise it).
+**Test contract.** `apps/api/src/modules/goods-receipts/goods-receipts.shortfall.test.ts` (unit, `BR-321: …`: server-computed shortfall from the outstanding quantity including a second receipt on the same order, exact grams, missing reason 422, OTHER needs a note, reason ignored when not short, closed-short order 409, audit carries the purchase-order move, notification after commit with the code and never the note, notification failure does not fail the receipt), `apps/api/src/modules/purchase-orders/purchase-orders.close-short.test.ts` (unit: close moves to RECEIVED with an audit row, 409 from any other status, out-of-scope 404, audit failure rolls back, body rules), `apps/api/src/rbac/rbac.test.ts` (grant rows), `apps/mobile/src/roles/admin/tests/receiving_shortfall.test.ts` (mappers and wiring). The SQL runs only against a database with 0264 applied (the existing DATABASE_URL-gated goods-receipt suites exercise it).
 
-### BR-311 — Home shows one rail per category that has products, after the curated rails
+### BR-322 — Home shows one rail per category that has products, after the curated rails
 
 | | |
 |---|---|
@@ -6500,11 +6500,11 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A customer sees only "For You" and the few curated rails and has to open Categories to find anything else; or a curated category shows twice.
 
-**Test contract.** `apps/api/src/modules/catalog/catalog.test.ts` (`BR-311: …`: a rail per category with products and none for an empty one, titles/ids, at most 10 items, no farm identity; a curated category is not repeated).
+**Test contract.** `apps/api/src/modules/catalog/catalog.test.ts` (`BR-322: …`: a rail per category with products and none for an empty one, titles/ids, at most 10 items, no farm identity; a curated category is not repeated).
 
 ---
 
-### BR-312 — A business customer's GST & business record is "Recorded" only when every required item is present; a GSTIN is format-checked and recorded, never marked verified
+### BR-323 — A business customer's GST & business record is "Recorded" only when every required item is present; a GSTIN is format-checked and recorded, never marked verified
 
 | | |
 |---|---|
@@ -6520,7 +6520,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 4. ONE pure function computes status and missing items for the list items and the detail. The list `summary.business` (existing) and `summary.businessIncomplete` count the whole visible set (BR-91e), not the page or the filters; the `gstRecord` list filter and the count use an SQL predicate that mirrors the function item for item.
 5. GST is recorded, not verified: this release integrates no GST verification service. The GST & Business page shows a fixed "Not verified (no verification service is integrated)" and "Verification reference or date: Not supported", and has no verified toggle. `customers.gst_verified` and the `gstVerified` request/response field are KEPT for compatibility (other clients and the existing BR-160 PATCH contract); the app never sends `gstVerified`, and `gstVerified` plays no part in the Recorded/Incomplete status.
 6. New editable fields on `PATCH /admin/customers/{customerId}` (`customer.profile.edit`): `contactPerson`, `businessPhone` (`^\+?[0-9]{10,15}$`, the BR-180 contact-phone pattern), `businessEmail` (an e-mail, at most 254 characters), `businessAddress` (a `CustomerAddressInput`, or `null` to clear). `gstin`, `gstVerified`, `registeredBusinessName` and `gstRegisteredAddress` additionally require a non-`view` `customer.gst_details.manage` scope (403 `FORBIDDEN` otherwise, as BR-160e already does for `gstin`). A malformed field is 422 `VALIDATION_FAILED` with `errors["body.<field>"]`.
-7. The billing address is stored like the existing create-time `businessAddress`: a `customer_addresses` row (label `OFFICE` when none is given, never the default address), now pointed at by `customers.billing_address_id` (migration 0257). Replacing it inserts a new row and soft-deletes the previous billing row only when it is not the default address and no order uses it as a delivery address (an order's address is never rewritten).
+7. The billing address is stored like the existing create-time `businessAddress`: a `customer_addresses` row (label `OFFICE` when none is given, never the default address), now pointed at by `customers.billing_address_id` (migration 0265). Replacing it inserts a new row and soft-deletes the previous billing row only when it is not the default address and no order uses it as a delivery address (an order's address is never rewritten).
 8. The audit row (`customer.profile.edit`, same transaction) lists the changed field NAMES in `after.changedFields`; it never carries the values of the contact person, business phone, business e-mail or any address (personal data), and nothing logs them.
 9. Masking (BR-92): for an `own` (masked) actor `businessPhone`, `businessEmail` and `businessAddress` are ABSENT; the status is still computed from the full record.
 10. `invoicesIssued` (detail only) counts the customer's invoices with status `ISSUED` or `CREDIT_NOTED` that are not credit notes. `updatedAt` is `customers.updated_at`, or `createdAt` when the row was never updated.
@@ -6529,11 +6529,11 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** An admin believes a B2B buyer's GST record is complete when the GSTIN or billing address is missing and invoices go out without them; or the app shows a "verified" GSTIN that nobody verified.
 
-**Test contract.** `apps/api/src/modules/customers/customers.gst-business.test.ts` (`BR-312: …`: every missing combination and GSTIN format; RETAIL has no record; list items and detail carry the status; summary count passed through; PATCH accepts and rejects the new fields with 422 on the field; GST fields need the GST scope; audit image has field names and no values; masked actor; out-of-scope 404). Mobile: `apps/mobile/src/roles/admin/tests/gst_business_logic.test.ts` and `gst_business_wiring.test.ts`.
+**Test contract.** `apps/api/src/modules/customers/customers.gst-business.test.ts` (`BR-323: …`: every missing combination and GSTIN format; RETAIL has no record; list items and detail carry the status; summary count passed through; PATCH accepts and rejects the new fields with 422 on the field; GST fields need the GST scope; audit image has field names and no values; masked actor; out-of-scope 404). Mobile: `apps/mobile/src/roles/admin/tests/gst_business_logic.test.ts` and `gst_business_wiring.test.ts`.
 
 ---
 
-### BR-313 — No invented or default pictures: a product, cart line, order thumbnail or listing crop shows its own admin-uploaded picture or an empty neutral tile
+### BR-324 — No invented or default pictures: a product, cart line, order thumbnail or listing crop shows its own admin-uploaded picture or an empty neutral tile
 
 | | |
 |---|---|
@@ -6550,11 +6550,11 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A customer or farmer sees a photo that is not of the product being sold (a stock strawberry on a cart holding carrots), or a broken link to a file nobody uploaded, and trusts it as the real produce.
 
-**Test contract.** `apps/api/src/modules/catalog/catalog.test.ts` (`BR-313: …`: in-stock and restocking products with no photo and no crop image have `photos` `[]`, the restocking product carries only its own signed image, both pass the response schema), `apps/api/src/modules/orders/orders.thumbnails.test.ts` (`BR-313: …`: a thumbnail without a crop image carries `imageUrl: null` and passes the order summary schema), `apps/api/src/modules/cart/cart.image.test.ts` (`BR-313: …`: a cart line without a crop image carries `imageUrl: null`). Mobile: `apps/mobile/src/tests/br-313_no_invented_pictures.test.ts` (source-reading: the listing screens, product card, Home, modals, grid, detail, cart, checkout and order screens reference no stock-photo fallback; the Home rails use only the category's own `imageUrl`; the cart bar has no default fruit pictures; the order thumbnail type allows `null` and is guarded).
+**Test contract.** `apps/api/src/modules/catalog/catalog.test.ts` (`BR-324: …`: in-stock and restocking products with no photo and no crop image have `photos` `[]`, the restocking product carries only its own signed image, both pass the response schema), `apps/api/src/modules/orders/orders.thumbnails.test.ts` (`BR-324: …`: a thumbnail without a crop image carries `imageUrl: null` and passes the order summary schema), `apps/api/src/modules/cart/cart.image.test.ts` (`BR-324: …`: a cart line without a crop image carries `imageUrl: null`). Mobile: `apps/mobile/src/tests/br-324_no_invented_pictures.test.ts` (source-reading: the listing screens, product card, Home, modals, grid, detail, cart, checkout and order screens reference no stock-photo fallback; the Home rails use only the category's own `imageUrl`; the cart bar has no default fruit pictures; the order thumbnail type allows `null` and is guarded).
 
 ---
 
-### BR-314 — The admin invoice detail shows each figure from its real source (the invoice row and the order it names), to admin readers only; a figure with no source stays the dash
+### BR-325 — The admin invoice detail shows each figure from its real source (the invoice row and the order it names), to admin readers only; a figure with no source stays the dash
 
 | | |
 |---|---|
@@ -6572,11 +6572,11 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** The admin sees dashes for facts the system holds; or a customer reading their own invoice receives TOHFA-internal fields (warehouse, staff names); or a customer's name is shown as the staff member who generated an invoice; or a mobile reaches the invoice view.
 
-**Test contract.** API (`apps/api/src/modules/invoices/invoice-admin-context.test.ts`, fake repo / fake executor): `BR-314a` every admin visibility gets the block built from the source and it parses with the strict schema; extra source columns (farm, batch, mobile, address, OTP) never reach it at any depth. `BR-314b` a customer and a farmer reading their own invoice get `adminContext: null` and the source is never read. `BR-314c` a Sub admin's warehouse visibility is handed to `findById`; an invoice outside it is 404 and no block is read. `BR-314d` an invoice that names no order has `order: null`. `BR-314e` the "generated by" classification. `BR-314f` the list is one statement and maps `buyerName` / `orderNumber` by allow-list. The DB-backed key-set test `BR-128a` lists `adminContext`. Mobile (`apps/mobile/src/roles/admin/tests/br-314_invoice_admin_detail.test.ts`): the detail mapper fills every figure from the block, hides the discount and linked-to-order rows without an order, never emits a mobile, applies the "Generated by" rule, and the screens are wired to those fields (source-reading checks).
+**Test contract.** API (`apps/api/src/modules/invoices/invoice-admin-context.test.ts`, fake repo / fake executor): `BR-325a` every admin visibility gets the block built from the source and it parses with the strict schema; extra source columns (farm, batch, mobile, address, OTP) never reach it at any depth. `BR-325b` a customer and a farmer reading their own invoice get `adminContext: null` and the source is never read. `BR-325c` a Sub admin's warehouse visibility is handed to `findById`; an invoice outside it is 404 and no block is read. `BR-325d` an invoice that names no order has `order: null`. `BR-325e` the "generated by" classification. `BR-325f` the list is one statement and maps `buyerName` / `orderNumber` by allow-list. The DB-backed key-set test `BR-128a` lists `adminContext`. Mobile (`apps/mobile/src/roles/admin/tests/br-325_invoice_admin_detail.test.ts`): the detail mapper fills every figure from the block, hides the discount and linked-to-order rows without an order, never emits a mobile, applies the "Generated by" rule, and the screens are wired to those fields (source-reading checks).
 
 ---
 
-### BR-315 — A wallet transfer's history row names the other party, by display name only
+### BR-326 — A wallet transfer's history row names the other party, by display name only
 
 | | |
 |---|---|
@@ -6593,19 +6593,19 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** The customer sees "Money Received" with no idea who sent it; or the row leaks the other person's mobile, email or ids; or a guessed party is shown.
 
-**Test contract.** API (`apps/api/src/modules/wallet/wallet.counterparty.test.ts`, fake executor / fake repo): `BR-315a` a received row names the sender; `BR-315b` a sent row names the recipient; `BR-315c` non-transfer rows are `null`; `BR-315d` a row that is neither side, or a blank name, is `null`; `BR-315e` no mobile, email, id key or digit run at any depth, strict schema parse; `BR-315f` one statement, joined by `ref_id`, names from `full_name`, no mobile/email column read; `BR-315g` the service lists only the actor's own wallet. Mobile (`apps/mobile/src/roles/customer/tests/br-315_wallet_transfer_counterparty.test.ts`): the row view model builds the From/To line from `counterparty`, no line when it is null, both catalogues carry the keys with the `{{name}}` placeholder, and the screen renders the line (source-reading check).
+**Test contract.** API (`apps/api/src/modules/wallet/wallet.counterparty.test.ts`, fake executor / fake repo): `BR-326a` a received row names the sender; `BR-326b` a sent row names the recipient; `BR-326c` non-transfer rows are `null`; `BR-326d` a row that is neither side, or a blank name, is `null`; `BR-326e` no mobile, email, id key or digit run at any depth, strict schema parse; `BR-326f` one statement, joined by `ref_id`, names from `full_name`, no mobile/email column read; `BR-326g` the service lists only the actor's own wallet. Mobile (`apps/mobile/src/roles/customer/tests/br-326_wallet_transfer_counterparty.test.ts`): the row view model builds the From/To line from `counterparty`, no line when it is null, both catalogues carry the keys with the `{{name}}` placeholder, and the screen renders the line (source-reading check).
 
-### BR-316 — Send Money by mobile or wallet ID, from recent recipients, confirmed by an OTP to the sender's own mobile, with the fee shown from config
+### BR-327 — Send Money by mobile or wallet ID, from recent recipients, confirmed by an OTP to the sender's own mobile, with the fee shown from config
 
 | | |
 |---|---|
-| **Source** | Owner Figma designs 2026-12-17 ("Send Money", "Search person", mobile / wallet-ID filled states, "Confirm Transfer" sheet, "Money Sent Successfully!"); extends BR-150 (wallet transfers), BR-32 (OTP machinery), BR-197 (txnCode), BR-315 (names shown) |
+| **Source** | Owner Figma designs 2026-12-17 ("Send Money", "Search person", mobile / wallet-ID filled states, "Confirm Transfer" sheet, "Money Sent Successfully!"); extends BR-150 (wallet transfers), BR-32 (OTP machinery), BR-197 (txnCode), BR-326 (names shown) |
 | **Status** | DERIVED. Amends BR-150g: lookup and the create response now return the recipient's FULL name (owner decision relayed 2026-12-17, like UPI apps show the registered name) instead of `maskName`. The `GET /wallets/me/transfers` history keeps the masked name (BR-150i). UNCONFIRMED defaults listed below await the owner. |
-| **Layer** | DB: migration `0258_wallet_code_and_transfer_otp.sql`. API: `wallet-transfers.{schema,repo,service,routes}.ts`, `wallet.{repo,schema,service}.ts` (`walletCode`), `auth.schema.ts` / `auth.service.ts` (internal OTP purpose type). Mobile: `roles/customer/api/transfers.ts`, `roles/customer/utils/sendMoney.ts`, `CustomerSendMoneyScreen.tsx`, `CustomerWalletScreen.tsx`, `customer.wallet.{en,ta}.json`. |
+| **Layer** | DB: migration `0266_wallet_code_and_transfer_otp.sql`. API: `wallet-transfers.{schema,repo,service,routes}.ts`, `wallet.{repo,schema,service}.ts` (`walletCode`), `auth.schema.ts` / `auth.service.ts` (internal OTP purpose type). Mobile: `roles/customer/api/transfers.ts`, `roles/customer/utils/sendMoney.ts`, `CustomerSendMoneyScreen.tsx`, `CustomerWalletScreen.tsx`, `customer.wallet.{en,ta}.json`. |
 | **Scope** | Track 1 (customer app: Wallet, Send Money) |
 
 **Rule.**
-1. **Wallet ID.** Every wallet has `wallets.wallet_code`: `TOHFA` + 8 random digits + a Luhn check digit (the column default `app_new_wallet_code()`, so every insert path gets one; existing wallets are backfilled by 0258; UNIQUE, never changed). The owner sees their own code on `GET /wallets/me` (`walletCode`) and on the Wallet screen ("Your wallet ID", copyable). The API rejects a code that fails the pattern or the check digit with 422 before any lookup.
+1. **Wallet ID.** Every wallet has `wallets.wallet_code`: `TOHFA` + 8 random digits + a Luhn check digit (the column default `app_new_wallet_code()`, so every insert path gets one; existing wallets are backfilled by 0266; UNIQUE, never changed). The owner sees their own code on `GET /wallets/me` (`walletCode`) and on the Wallet screen ("Your wallet ID", copyable). The API rejects a code that fails the pattern or the check digit with 422 before any lookup.
 2. **Recipient.** Lookup, OTP request and create take exactly one of mobile / wallet code (both or neither: 422). A wallet code finds only an eligible CUSTOMER wallet (same eligibility as BR-150f/j); unknown is the same 404 as an unknown mobile; the caller's own code is 422 `WALLET_TRANSFER_SELF`. The OTP request shares the lookup rate-limit buckets (BR-150g).
 3. **Names.** Lookup, the create response and the recent-recipients list carry `displayName` = `users.full_name`, trimmed. Lookup and create never return another person's full mobile (only `mobileMasked`); the app shows the number the user typed or picked.
 4. **Recent recipients.** `GET /wallets/me/transfers/recipients` lists the distinct recipients of the caller's OWN sent transfers, newest first, still eligible, `limit` 1..50 (default 20): `{ displayName, mobile, walletCode }` only; never ids or emails, never anyone who only sent money TO the caller. No customer profile: empty list.
@@ -6618,10 +6618,10 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A stolen or shoulder-surfed session moves money without the owner's phone; an OTP sent for Rs 10 to a friend is replayed for Rs 2,000 to a stranger; a mistyped wallet ID pays the wrong person; the fee is hard-coded in the app and disagrees with the debit; the recent list leaks the mobiles of people who paid the caller.
 
-**Test contract.** API `apps/api/src/modules/wallet-transfers/wallet-transfers.br316.test.ts` (fake repos, `BR-316a`..`BR-316x`): Luhn wallet code; exactly-one identifier; lookup by code (full name, masked mobile, no ids); unknown code 404 = unknown mobile; own code refused; OTP required (422 on `body.otp`), sent to the caller's own mobile, single use, wrong code counted and locking, another user's OTP = unknown, bound to recipient and amount (no number probing), expired, not burned by a failed transfer, switch off = no OTP, malformed switch = required, idempotent replay without OTP and 409 on a changed payload, transfer by code with `txnCode`, fee arithmetic in paise (debit total, credit amount, audit), malformed fee fails closed, config endpoint, recipients (own sent only, distinct, newest first, no ids/emails, strict schema), non-customer empty. `apps/api/src/modules/wallet/wallet.wallet-code.test.ts` (`BR-316y`/`z`: `walletCode` on GET /wallets/me, null before 0258). Amended: `wallet-transfers.test.ts` BR-150b/g (full name), `wallet-transfers.e2e.test.ts` (OTP switch off for the BR-150 money cases). Mobile `apps/mobile/src/roles/customer/tests/br-316_send_money_design.test.ts` (pure logic and source-reading wiring).
+**Test contract.** API `apps/api/src/modules/wallet-transfers/wallet-transfers.br327.test.ts` (fake repos, `BR-327a`..`BR-327x`): Luhn wallet code; exactly-one identifier; lookup by code (full name, masked mobile, no ids); unknown code 404 = unknown mobile; own code refused; OTP required (422 on `body.otp`), sent to the caller's own mobile, single use, wrong code counted and locking, another user's OTP = unknown, bound to recipient and amount (no number probing), expired, not burned by a failed transfer, switch off = no OTP, malformed switch = required, idempotent replay without OTP and 409 on a changed payload, transfer by code with `txnCode`, fee arithmetic in paise (debit total, credit amount, audit), malformed fee fails closed, config endpoint, recipients (own sent only, distinct, newest first, no ids/emails, strict schema), non-customer empty. `apps/api/src/modules/wallet/wallet.wallet-code.test.ts` (`BR-327y`/`z`: `walletCode` on GET /wallets/me, null before 0266). Amended: `wallet-transfers.test.ts` BR-150b/g (full name), `wallet-transfers.e2e.test.ts` (OTP switch off for the BR-150 money cases). Mobile `apps/mobile/src/roles/customer/tests/br-327_send_money_design.test.ts` (pure logic and source-reading wiring).
 
 
-### BR-317 — Customer support tickets are reviewable from one central inbox, with exactly the BR-91 visibility of the per-customer Support tab
+### BR-328 — Customer support tickets are reviewable from one central inbox, with exactly the BR-91 visibility of the per-customer Support tab
 
 | | |
 |---|---|
@@ -6641,14 +6641,14 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A warehouse admin reads tickets of customers never seen at their warehouse; a Farmer Admin reads customer tickets; one customer's farmer or contact data leaks into another row through a merged redaction list; tickets go unanswered because nobody opens every customer.
 
-**Test contract.** API `apps/api/src/modules/customers/customers.support-inbox.test.ts` (stub repo, recording executor, real middleware): `BR-317a` SUPER/TOHFA: repo gets no confinement, nothing redacted; `BR-317b` SUB/MAIN: repo gets `own` access with their warehouse ids; `BR-317c` an unconfinable scope fails closed with an empty page and no read; `BR-317d` per-customer redaction and counts for `own`; `BR-317e` status filter IN_PROGRESS -> INVESTIGATING; `BR-317f` keyset paging; `BR-317g` strict allow-list shape, no farmer or contact key; `BR-317h` the BR-91 predicate is in the SQL for `own`, with a customers join (no farmer tickets) and newest-first order; `BR-317i` no predicate for `all`, FALSE for deny, status and keyset parameterised; `BR-317j` permission matrix (401; 403 FARMER_ADMIN, FARMER, CUSTOMER; 200 four admins) and the path is not captured by `/:customerId`; `BR-317k` the resolved scope reaches the service; `BR-317l` query validation. Amended: `customers.test.ts` route table. Mobile `apps/mobile/src/roles/admin/tests/br-317_customer_support_inbox.test.ts`: the API call (no warehouseId), the row view model, the status filter, both gates, rbac.json and grant tables agree on who gets the entry, source-reading wiring, and the en + ta catalogues.
+**Test contract.** API `apps/api/src/modules/customers/customers.support-inbox.test.ts` (stub repo, recording executor, real middleware): `BR-328a` SUPER/TOHFA: repo gets no confinement, nothing redacted; `BR-328b` SUB/MAIN: repo gets `own` access with their warehouse ids; `BR-328c` an unconfinable scope fails closed with an empty page and no read; `BR-328d` per-customer redaction and counts for `own`; `BR-328e` status filter IN_PROGRESS -> INVESTIGATING; `BR-328f` keyset paging; `BR-328g` strict allow-list shape, no farmer or contact key; `BR-328h` the BR-91 predicate is in the SQL for `own`, with a customers join (no farmer tickets) and newest-first order; `BR-328i` no predicate for `all`, FALSE for deny, status and keyset parameterised; `BR-328j` permission matrix (401; 403 FARMER_ADMIN, FARMER, CUSTOMER; 200 four admins) and the path is not captured by `/:customerId`; `BR-328k` the resolved scope reaches the service; `BR-328l` query validation. Amended: `customers.test.ts` route table. Mobile `apps/mobile/src/roles/admin/tests/br-328_customer_support_inbox.test.ts`: the API call (no warehouseId), the row view model, the status filter, both gates, rbac.json and grant tables agree on who gets the entry, source-reading wiring, and the en + ta catalogues.
 
 
-### BR-318 — A customer support ticket can be assigned to an admin by SUPER_ADMIN or TOHFA_ADMIN only; every reader sees who it is assigned to
+### BR-329 — A customer support ticket can be assigned to an admin by SUPER_ADMIN or TOHFA_ADMIN only; every reader sees who it is assigned to
 
 | | |
 |---|---|
-| **Source** | User request 2026-12-17 (assign customer tickets from the central inbox), owner decisions 2026-12-17: only SUPER_ADMIN and TOHFA_ADMIN assign, with the EXISTING `support.ticket.manage_any`; warehouse admins cannot assign but see the assignee; reading stays `customer.support_history.view` (BR-317). Mirrors the farmer help-desk assignment (`PATCH /admin/support-tickets/{id}/assign`, BR-60). |
+| **Source** | User request 2026-12-17 (assign customer tickets from the central inbox), owner decisions 2026-12-17: only SUPER_ADMIN and TOHFA_ADMIN assign, with the EXISTING `support.ticket.manage_any`; warehouse admins cannot assign but see the assignee; reading stays `customer.support_history.view` (BR-328). Mirrors the farmer help-desk assignment (`PATCH /admin/support-tickets/{id}/assign`, BR-60). |
 | **Status** | DERIVED. No new permission code, no rbac.json change, no migration (`support_tickets.assigned_to`, migration 0008, already exists with its index). |
 | **Layer** | API: `customers.{routes,schema,service,repo}.ts` (`PATCH /admin/customers/{customerId}/support-tickets/{ticketId}/assign`, `assignSupportTicket`, `updateTicketAssignment`, `userHoldsPermission`; `assignedTo` on every customer ticket shape; `assignee` inbox filter). Mobile admin: `api/customers.ts` (`assignCustomerSupportTicket`, `assignee` param), `screens/warehouse/customers/{supportAssign.ts,CustomerSupportDetailScreen.tsx,CustomerSupportInboxScreen.tsx,CustomersFlow.tsx,useCustomersData.ts,mappers.ts,types.ts}`, `i18n/customerSupportAssign.{en,ta}.json`. |
 | **Scope** | Track 1 (admin app, Customers area) |
@@ -6666,7 +6666,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Failure mode if unenforced.** A warehouse admin re-routes tickets; a ticket is assigned to a customer, a farmer, a disabled account or an admin who cannot work the queue; a closed ticket is silently reopened in someone's queue; the assignee changes with no audit trail, or the audit claims a change that rolled back.
 
-**Test contract.** API `apps/api/src/modules/customers/customers.support-assign.test.ts` (stub repo, recording executor, real middleware), every test named `BR-318: …`: SUPER and TOHFA assign in one transaction and get the detail; CLOSED 409 with nothing written; a non-permitted assignee 422 on the field; unknown / other-customer / out-of-scope ticket 404 with nothing written; one audit row on the transaction and none on the pool, with before/after; null unassigns without a permission lookup; the same assignee writes and audits nothing; the inbox filter (`me`, `unassigned`, uuid, absent); `assignedTo` on inbox row, list row and detail for `all` and `own`; repo SQL (update bound to ticket and customer, eligibility lookup, filter parameterised); routes (401; 403 MAIN, SUB, FARMER_ADMIN, FARMER, CUSTOMER; 200 SUPER, TOHFA), strict body, strict `assignee`. Amended: `customers.test.ts` route table, `customers.support-inbox.test.ts` BR-317g allow-list (now includes `assignedTo`). Mobile `apps/mobile/src/roles/admin/tests/br-318_customer_support_assign.test.ts`: the API call and body, the `assignee` query, the row and detail mapping, the gate, the picker filter, source wiring and en + ta parity.
+**Test contract.** API `apps/api/src/modules/customers/customers.support-assign.test.ts` (stub repo, recording executor, real middleware), every test named `BR-329: …`: SUPER and TOHFA assign in one transaction and get the detail; CLOSED 409 with nothing written; a non-permitted assignee 422 on the field; unknown / other-customer / out-of-scope ticket 404 with nothing written; one audit row on the transaction and none on the pool, with before/after; null unassigns without a permission lookup; the same assignee writes and audits nothing; the inbox filter (`me`, `unassigned`, uuid, absent); `assignedTo` on inbox row, list row and detail for `all` and `own`; repo SQL (update bound to ticket and customer, eligibility lookup, filter parameterised); routes (401; 403 MAIN, SUB, FARMER_ADMIN, FARMER, CUSTOMER; 200 SUPER, TOHFA), strict body, strict `assignee`. Amended: `customers.test.ts` route table, `customers.support-inbox.test.ts` BR-328g allow-list (now includes `assignedTo`). Mobile `apps/mobile/src/roles/admin/tests/br-329_customer_support_assign.test.ts`: the API call and body, the `assignee` query, the row and detail mapping, the gate, the picker filter, source wiring and en + ta parity.
 
 ---
 

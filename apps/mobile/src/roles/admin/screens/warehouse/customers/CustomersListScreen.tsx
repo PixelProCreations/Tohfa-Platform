@@ -19,7 +19,7 @@
  * the per-row purchases total (no such figures). The design's filter icon
  * (inside the search box) is shown disabled: the list takes no status filter.
  *
- * BR-317: a "Support Tickets" link opens the central customer support inbox.
+ * BR-328: a "Support Tickets" link opens the central customer support inbox.
  * Drawn only when the flow passes `onOpenSupportInbox`, which it does only for
  * a caller holding customer.support_history.view.
  */
@@ -57,7 +57,7 @@ export interface CustomersListScreenProps extends WarehouseScreenBaseProps, Cust
   /** The search box text; the flow sends it as `q`. */
   searchText?: string | undefined;
   onSearchTextChange?: ((text: string) => void) | undefined;
-  /** BR-317: open the central support inbox. Undefined: no entry is drawn. */
+  /** BR-328: open the central support inbox. Undefined: no entry is drawn. */
   onOpenSupportInbox?: (() => void) | undefined;
 }
 

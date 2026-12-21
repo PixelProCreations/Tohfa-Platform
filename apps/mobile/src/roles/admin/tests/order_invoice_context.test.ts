@@ -112,13 +112,13 @@ describe('wiring: the order invoice passes its order into the invoice view', () 
 
   it('the detail draws Order Number and the Bill To customer name only through invoiceOrderContext', () => {
     expect(DETAIL).toMatch(/const orderContext = invoiceOrderContext\(record, order\);/);
-    // BR-314: the invoice's own order number (adminContext) first, then the order the host passed.
+    // BR-325: the invoice's own order number (adminContext) first, then the order the host passed.
     expect(DETAIL).toMatch(/t\('billing\.detail\.orderNumberFull'\), value: record\.orderNumber \?\? orderContext\?\.orderNumber \?\? dash/);
     expect(DETAIL).toMatch(/record\.buyerName \?\? orderContext\?\.customerName \?\? dash/);
   });
 
-  it('BR-92: the detail never reads a mobile or phone VALUE; the Bill To line has no mobile slot at all (BR-314)', () => {
-    // BR-314 removed the Mobile placeholder: the Bill To line shows the customer code only.
+  it('BR-92: the detail never reads a mobile or phone VALUE; the Bill To line has no mobile slot at all (BR-325)', () => {
+    // BR-325 removed the Mobile placeholder: the Bill To line shows the customer code only.
     expect(DETAIL).toMatch(/t\('billing\.detail\.billToDetails', \{ id: record\.customerCode \}\)/);
     // Nothing in the code may name a mobile or a phone: no property access, destructure, key or string.
     expect(DETAIL).not.toMatch(/mobile|phone/i);

@@ -203,7 +203,7 @@ function visibilitySql(visibility: InvoiceVisibility, values: unknown[]): string
 }
 
 /**
- * BR-314: the raw facts the ADMIN invoice detail block is built from (the service's
+ * BR-325: the raw facts the ADMIN invoice detail block is built from (the service's
  * `toInvoiceAdminContext` picks from this by name). Read by invoice id only: the caller has already
  * proved the invoice visible through `findById`. Selected column by column (an allow-list): nothing
  * of batches, allocations, farms or farmers, no mobile, no address and no OTP is read.
@@ -253,7 +253,7 @@ export interface InvoicesRepo {
   createInvoice(db: Executor, input: CreateInvoiceInput): Promise<InvoiceDetailResponse>;
   /** The invoice when it exists AND `visibility` covers it; otherwise null (one answer for both). */
   findById(db: Executor, id: string, visibility: InvoiceVisibility): Promise<InvoiceDetailView | null>;
-  /** BR-314: the admin block's source for an invoice the caller can already see; null if it does not exist. */
+  /** BR-325: the admin block's source for an invoice the caller can already see; null if it does not exist. */
   findAdminContext(db: Executor, id: string): Promise<InvoiceAdminSource | null>;
   findByIdempotencyKey(db: Executor, key: string): Promise<InvoiceDetailView | null>;
   findOrderForInvoice(db: Executor, orderId: string, scopeWarehouseIds: string[] | null): Promise<OrderForInvoiceRow | null>;
@@ -293,7 +293,7 @@ function listFilterSql(query: InvoiceSummaryQuery, values: unknown[]): string[] 
     values.push(query.type);
     conditions.push("invoices.invoice_type = $" + values.length);
   }
-  // Qualified: the list joins orders / customers / users (BR-314).
+  // Qualified: the list joins orders / customers / users (BR-325).
   if (query.fromDate) {
     values.push(query.fromDate);
     conditions.push("invoices.issue_date >= $" + values.length);
@@ -534,7 +534,7 @@ export const invoicesRepo: InvoicesRepo = {
       buyerName: invoice.buyer_name,
       buyerGstin: invoice.buyer_gstin,
       seller: await readSeller(db),
-      // BR-314: never built here. Only the service adds it, and only for an admin reader, so no
+      // BR-325: never built here. Only the service adds it, and only for an admin reader, so no
       // internal read (checkout, credit note, replay, signed PDF) can carry it to a customer.
       adminContext: null,
     };
@@ -833,7 +833,7 @@ export const invoicesRepo: InvoicesRepo = {
     const limitPlusOne = query.limit + 1;
     values.push(limitPlusOne);
 
-    // BR-314: the row's buyer (the BR-128 rule, as findById) and its order's number, joined in this
+    // BR-325: the row's buyer (the BR-128 rule, as findById) and its order's number, joined in this
     // one query so a page is one statement. A farmer-side invoice gets neither. The visibility
     // predicate is unchanged, so a row is still only ever one the caller may see.
     const result = await db.query<InvoiceDbRow & { buyer_name: string | null; order_number: string | null }>(

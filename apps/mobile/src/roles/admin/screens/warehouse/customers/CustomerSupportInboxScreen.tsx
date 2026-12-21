@@ -1,5 +1,5 @@
 /**
- * BR-317: Customer Support inbox. Every support ticket raised by a customer the caller can see,
+ * BR-328: Customer Support inbox. Every support ticket raised by a customer the caller can see,
  * newest first, in one list (GET /admin/customers/support-tickets), so an admin does not have to
  * open each customer's Support tab.
  *
@@ -9,7 +9,7 @@
  * search box narrows the rows already loaded. Tapping a row opens the existing ticket detail
  * (CustomerSupportDetailScreen) for that row's customer.
  *
- * BR-318: each row shows its assignee (or "Unassigned"), and a second chip row (All / Assigned to
+ * BR-329: each row shows its assignee (or "Unassigned"), and a second chip row (All / Assigned to
  * me / Unassigned) is the server's `assignee` filter, applied together with the status chips.
  */
 import React, { useState } from 'react';
@@ -27,7 +27,7 @@ export interface CustomerSupportInboxScreenProps extends WarehouseScreenBaseProp
   rows?: readonly SupportInboxRow[] | undefined;
   filter: SupportInboxFilter;
   onFilterChange: (filter: SupportInboxFilter) => void;
-  /** BR-318: the assignee chip; absent = the chips are not drawn. */
+  /** BR-329: the assignee chip; absent = the chips are not drawn. */
   assigneeFilter?: SupportInboxAssigneeFilter | undefined;
   onAssigneeFilterChange?: ((filter: SupportInboxAssigneeFilter) => void) | undefined;
   onSelectTicket?: ((row: SupportInboxRow) => void) | undefined;

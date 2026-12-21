@@ -93,12 +93,12 @@ export function useOrder(warehouseId: string | undefined, orderId: string | unde
 }
 
 export interface LiveOrderStockCheck extends LiveQueryState {
-  /** BR-309: the server's figures and statuses; undefined while loading or with no order. */
+  /** BR-320: the server's figures and statuses; undefined while loading or with no order. */
   stock: StockCheckView | undefined;
 }
 
 /**
- * GET /admin/orders/{id}/stock-check (BR-309); nothing while `orderId` is undefined. Keyed under the
+ * GET /admin/orders/{id}/stock-check (BR-320); nothing while `orderId` is undefined. Keyed under the
  * orders module, so a pack / cancel / any order write refetches it. 404 outside the scope (BR-30).
  */
 export function useOrderStockCheck(warehouseId: string | undefined, orderId: string | undefined): LiveOrderStockCheck {
@@ -131,7 +131,7 @@ export interface LiveOrderTotals {
   byWarehouse: Readonly<Record<string, number>> | undefined;
   /** Open + in-progress order issues over the selected warehouse(s) (BR-103); undefined until loaded or when not permitted. */
   openIssues: number | undefined;
-  /** BR-309: CONFIRMED orders in scope with a stock shortage (summary `stockShortageOrders`); undefined until it loads. 0 is real. */
+  /** BR-320: CONFIRMED orders in scope with a stock shortage (summary `stockShortageOrders`); undefined until it loads. 0 is real. */
   stockShortageOrders: number | undefined;
 }
 

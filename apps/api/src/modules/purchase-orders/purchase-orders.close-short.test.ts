@@ -1,5 +1,5 @@
 /**
- * BR-310 (unit): a warehouse admin closes a partially received purchase order short — the balance
+ * BR-321 (unit): a warehouse admin closes a partially received purchase order short — the balance
  * will not be delivered. Only a PARTIALLY_RECEIVED order can be closed (409 otherwise); another
  * warehouse's order is the same 404 as an unknown one; the move to RECEIVED and its audit row are
  * written in one transaction, and a failing audit row rolls the close back.
@@ -116,8 +116,8 @@ async function rejection(promise: Promise<unknown>): Promise<AppError> {
   return outcome;
 }
 
-describe('BR-310: close a partially received purchase order short', () => {
-  it('BR-310: a PARTIALLY_RECEIVED order closes to RECEIVED with its reason, and one audit row records it', async () => {
+describe('BR-321: close a partially received purchase order short', () => {
+  it('BR-321: a PARTIALLY_RECEIVED order closes to RECEIVED with its reason, and one audit row records it', async () => {
     const w = world('PARTIALLY_RECEIVED');
     const res = await w.close({ reason: 'FARMER_NOT_DELIVERED_BALANCE', note: 'Farmer confirmed no more harvest' });
     expect(res.status).toBe('RECEIVED');
@@ -135,7 +135,7 @@ describe('BR-310: close a partially received purchase order short', () => {
     expect(audit.after).toMatchObject({ status: 'RECEIVED', reason: 'FARMER_NOT_DELIVERED_BALANCE', outstandingQtyKg: '20.000' });
   });
 
-  it('BR-310: an order in any other state is 409 INVALID_STATE_TRANSITION and nothing is written', async () => {
+  it('BR-321: an order in any other state is 409 INVALID_STATE_TRANSITION and nothing is written', async () => {
     for (const status of ['ISSUED', 'RECEIVED', 'CANCELLED']) {
       const w = world(status);
       const err = await rejection(w.close({ reason: 'TRANSIT_LOSS' }));
@@ -146,7 +146,7 @@ describe('BR-310: close a partially received purchase order short', () => {
     }
   });
 
-  it("BR-310: another warehouse's order is 404 NOT_FOUND, the same as an unknown id, and nothing is written", async () => {
+  it("BR-321: another warehouse's order is 404 NOT_FOUND, the same as an unknown id, and nothing is written", async () => {
     const w = world('PARTIALLY_RECEIVED');
     const other = await rejection(w.close({ reason: 'TRANSIT_LOSS' }, [IDS.warehouseCoonoor]));
     const unknown = await rejection(w.close({ reason: 'TRANSIT_LOSS' }, [WH], '7c0d2b63-0000-4000-8000-0000000003ff'));
@@ -157,14 +157,14 @@ describe('BR-310: close a partially received purchase order short', () => {
     expect(w.audits).toHaveLength(0);
   });
 
-  it('BR-310: a failing audit row rolls the close back', async () => {
+  it('BR-321: a failing audit row rolls the close back', async () => {
     const w = world('PARTIALLY_RECEIVED', { failAudit: true });
     await expect(w.close({ reason: 'TRANSIT_LOSS' })).rejects.toThrow('AUDIT_LOG_FAILED');
     expect(w.counts()).toEqual({ committed: 0, rolledBack: 1 });
     expect(w.po.status).toBe('PARTIALLY_RECEIVED');
   });
 
-  it('BR-310: the body needs a reason, and a note when the reason is OTHER', () => {
+  it('BR-321: the body needs a reason, and a note when the reason is OTHER', () => {
     expect(closeShortBody.safeParse({}).success).toBe(false);
     expect(closeShortBody.safeParse({ reason: 'LOST' }).success).toBe(false);
     const other = closeShortBody.safeParse({ reason: 'OTHER' });

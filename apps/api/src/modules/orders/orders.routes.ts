@@ -97,7 +97,7 @@ ordersRouter.post(
   }),
 );
 
-// BR-305: confirm a UPI/CARD/NETBANKING order from the Razorpay handler response. Same permission
+// BR-316: confirm a UPI/CARD/NETBANKING order from the Razorpay handler response. Same permission
 // as checkout: paying is the second half of placing. 200 -> the Order; 202 -> not captured yet.
 // No Idempotency-Key: the confirm is idempotent by state (guarded PENDING_PAYMENT, row lock).
 ordersRouter.post(
@@ -124,7 +124,7 @@ ordersRouter.post(
 );
 
 // BR-247: customer-initiated order cancellation while status = CONFIRMED (WALLET);
-// BR-306: a UPI/CARD/NETBANKING order only while PENDING_PAYMENT.
+// BR-317: a UPI/CARD/NETBANKING order only while PENDING_PAYMENT.
 ordersRouter.post(
   '/:id/cancel',
   requireAuth,

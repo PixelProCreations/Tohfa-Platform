@@ -1,10 +1,10 @@
 /**
- * BR-312: is a business customer's GST & business record complete?
+ * BR-323: is a business customer's GST & business record complete?
  *
  * The ONE place the Recorded/Incomplete decision is made for a single customer: the list items and
  * the detail both call `gstRecord()`. The list's whole-set count and `gstRecord` filter need the
  * same decision inside SQL; `GST_INCOMPLETE_SQL` in customers.repo.ts mirrors this function item by
- * item, so a change here must be made there too (both cite BR-312).
+ * item, so a change here must be made there too (both cite BR-323).
  *
  * Pure: no I/O, no Request, no scope. `gstVerified` is deliberately NOT an input: this release has
  * no GST verification service, so a GSTIN is recorded (format-checked), never verified.
@@ -16,7 +16,7 @@ export const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/;
 /** The 6-digit Indian pincode, as `customer_addresses_pincode_check`. */
 const PINCODE_PATTERN = /^[1-9][0-9]{5}$/;
 
-/** Codes, never display text, in this fixed order (BR-312 rule 3). */
+/** Codes, never display text, in this fixed order (BR-323 rule 3). */
 export const gstMissingItems = ['BUSINESS_NAME', 'BUSINESS_TYPE', 'GSTIN', 'BILLING_ADDRESS'] as const;
 export type GstMissingItem = (typeof gstMissingItems)[number];
 

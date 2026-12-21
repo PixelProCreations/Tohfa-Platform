@@ -14,15 +14,15 @@
  *  - BR-92a / BR-97g  the same masked actor never sees the customer's own stored mobile (no run of
  *           more than four of its digits) or e-mail in ticket text either: a customer types them
  *           into tickets ("call me on ..."), and the ticket shapes are otherwise contact-free.
- *  - BR-317 the central support inbox: every visible customer's tickets in one list, the BR-91
+ *  - BR-328 the central support inbox: every visible customer's tickets in one list, the BR-91
  *           predicate applied in SQL for `own`, each row redacted with its own customer's BR-97
  *           redaction (the same `ticket()` / `message()` serializers as the per-customer list).
- *  - BR-318 assigning a customer ticket to an admin (`support.ticket.manage_any`): the farmer
+ *  - BR-329 assigning a customer ticket to an admin (`support.ticket.manage_any`): the farmer
  *           help-desk pattern (support-tickets.service.ts assignTicket) on `support_tickets`: row
  *           locked, CLOSED refused, the assignee must be a live admin holding the same code, the
  *           audit row on the same transaction. Every ticket shape carries `assignedTo`.
  *  - BR-98  the active window is read from system_config on every request.
- *  - BR-312 the GST & business record status (`gstRecord()`, one function for list and detail);
+ *  - BR-323 the GST & business record status (`gstRecord()`, one function for list and detail);
  *           GST registration fields need `customer.gst_details.manage`; the audit image names the
  *           changed fields and never carries contact or address values.
  */
@@ -98,7 +98,7 @@ import type {
  */
 export const DEFAULT_ACTIVE_CUSTOMER_WINDOW_DAYS = 90;
 
-/** BR-312 rule 7: the `customer_addresses.label` a billing address gets when none is given. */
+/** BR-323 rule 7: the `customer_addresses.label` a billing address gets when none is given. */
 const BILLING_ADDRESS_LABEL = 'OFFICE';
 
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
@@ -130,7 +130,7 @@ export interface CustomersService {
   listIssues(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerIssue>>;
   listSupportTickets(scope: ResolvedScope, customerId: string, page: PageQuery): Promise<Paged<AdminCustomerSupportTicket>>;
   getSupportTicket(scope: ResolvedScope, customerId: string, ticketId: string): Promise<AdminCustomerSupportTicketDetail>;
-  /** BR-317: every visible customer's support tickets, newest first (`customer.support_history.view`). */
+  /** BR-328: every visible customer's support tickets, newest first (`customer.support_history.view`). */
   listAllSupportTickets(scope: ResolvedScope, query: SupportInboxQuery): Promise<Paged<AdminCustomerSupportInboxItem>>;
   /**
    * `respondScope` is `support.ticket.respond` (authorises the write, names the actor);
@@ -144,7 +144,7 @@ export interface CustomersService {
     body: ReplyBody,
   ): Promise<AdminCustomerSupportMessage>;
   /**
-   * BR-318: assign the ticket to an admin, or un-assign it with null. `scope` is
+   * BR-329: assign the ticket to an admin, or un-assign it with null. `scope` is
    * `support.ticket.manage_any`; it also decides customer visibility (BR-91), so an out-of-scope
    * customer is the same 404 as an unknown ticket.
    */
@@ -156,7 +156,7 @@ export interface CustomersService {
   ): Promise<AdminCustomerSupportTicketDetail>;
 }
 
-/** BR-318: the code an assignee must hold (docs/rbac.json: SUPER_ADMIN and TOHFA_ADMIN). */
+/** BR-329: the code an assignee must hold (docs/rbac.json: SUPER_ADMIN and TOHFA_ADMIN). */
 export const SUPPORT_ASSIGN_PERMISSION = 'support.ticket.manage_any';
 
 // ---------------------------------------------------------------------------
@@ -185,7 +185,7 @@ type GstBusinessKeys =
   | 'updatedAt';
 
 /**
- * BR-312: the GST & business keys of a list item or detail. The status is computed from the full
+ * BR-323: the GST & business keys of a list item or detail. The status is computed from the full
  * row for every actor; the business phone, e-mail and billing address are personal data and are
  * ABSENT (not null) for a masked actor (BR-92).
  */
@@ -294,7 +294,7 @@ function ticketStatus(dbStatus: string): AdminTicketStatus {
   return dbStatus === 'INVESTIGATING' ? 'IN_PROGRESS' : (dbStatus as AdminTicketStatus);
 }
 
-/** The inverse of `ticketStatus`, for a status filter (BR-317). */
+/** The inverse of `ticketStatus`, for a status filter (BR-328). */
 function storedTicketStatus(apiStatus: AdminTicketStatus): string {
   return apiStatus === 'IN_PROGRESS' ? 'INVESTIGATING' : apiStatus;
 }
@@ -318,7 +318,7 @@ function ticket(r: TicketRow, messageCount: number, redaction: TicketRedaction |
     subject: redaction === null ? r.subject : redaction.text.redact(r.subject).text,
     status: ticketStatus(r.status),
     priority: r.priority as AdminCustomerSupportTicket['priority'],
-    // BR-318: id and display name only. Not redacted: it names an admin, never a farmer or the customer.
+    // BR-329: id and display name only. Not redacted: it names an admin, never a farmer or the customer.
     assignedTo: r.assignedToUserId === null ? null : { id: r.assignedToUserId, name: r.assignedToName ?? '' },
     messageCount,
     resolvedAt: r.resolvedAt,
@@ -524,7 +524,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         }
 
         if (body.businessAddress) {
-          // BR-312 rule 7: customer_addresses.label is NOT NULL, so an unlabelled business
+          // BR-323 rule 7: customer_addresses.label is NOT NULL, so an unlabelled business
           // address is OFFICE; the row becomes the customer's billing address.
           const billingAddressId = await repo.insertCustomerAddress(tx, {
             customerId,
@@ -587,7 +587,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
       const existing = await repo.getCustomerById(db, customerId);
       if (existing === null) throw customerNotFound();
 
-      // BR-160e / BR-312: GST registration fields need a mutating customer.gst_details.manage scope.
+      // BR-160e / BR-323: GST registration fields need a mutating customer.gst_details.manage scope.
       const touchesGst = GST_FIELDS.some((field) => body[field] !== undefined);
       if (touchesGst) {
         if (gstScope === null || gstScope.level === ScopeLevel.VIEW) {
@@ -647,7 +647,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           gstVerified = body.gstVerified;
         }
 
-        // BR-312 rule 7: the billing address stays a customer_addresses row (never the default);
+        // BR-323 rule 7: the billing address stays a customer_addresses row (never the default);
         // a replacement is a new row, and the old one is retired only if nothing else uses it.
         let billingAddressId: string | null | undefined = undefined;
         if (body.businessAddress === null) {
@@ -690,7 +690,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
           await repo.setDefaultAddress(tx, customerId, addrId);
         }
 
-        // BR-312 rule 8: field NAMES only for personal data and addresses; the pre-existing
+        // BR-323 rule 8: field NAMES only for personal data and addresses; the pre-existing
         // non-personal keys (name, type, business name, GSTIN, verified) keep their before/after.
         const changedFields = Object.keys(body).filter((key) => body[key as keyof UpdateCustomerBody] !== undefined);
         await writeAuditLog(tx, {
@@ -866,7 +866,7 @@ export function createCustomersService(deps: Partial<CustomersServiceDeps> = {})
         access,
         limit: query.limit,
         ...(query.status === undefined ? {} : { status: storedTicketStatus(query.status) }),
-        // BR-318: `me` is the caller (from the resolved scope, never from the query).
+        // BR-329: `me` is the caller (from the resolved scope, never from the query).
         ...(query.assignee === undefined
           ? {}
           : { assignedTo: query.assignee === 'me' ? scope.userId : query.assignee === 'unassigned' ? null : query.assignee }),
@@ -1044,11 +1044,11 @@ async function detailOf(
   return detail;
 }
 
-/** BR-312: PATCH fields that are GST registration details (need `customer.gst_details.manage`). */
+/** BR-323: PATCH fields that are GST registration details (need `customer.gst_details.manage`). */
 const GST_FIELDS = ['gstin', 'gstVerified', 'registeredBusinessName', 'gstRegisteredAddress'] as const;
 
 /**
- * BR-312 rule 8: the audit image names changed fields; these are personal data or addresses and
+ * BR-323 rule 8: the audit image names changed fields; these are personal data or addresses and
  * their VALUES never enter audit_log (or a log line).
  */
 const VALUE_FREE_AUDIT_FIELDS = new Set(['email', 'contactPerson', 'businessPhone', 'businessEmail', 'gstRegisteredAddress', 'address', 'businessAddress']);

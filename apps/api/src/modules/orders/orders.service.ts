@@ -91,7 +91,7 @@ export interface OrdersService {
 
   /**
    * BR-247: customer-initiated cancellation while a WALLET order is CONFIRMED.
-   * BR-306: a gateway (UPI/CARD/NETBANKING) order is cancellable only while PENDING_PAYMENT; the
+   * BR-317: a gateway (UPI/CARD/NETBANKING) order is cancellable only while PENDING_PAYMENT; the
    * full Order is returned for it. Any other gateway-order status is 409 ORDER_NOT_AWAITING_PAYMENT.
    */
   cancelOwnOrder(
@@ -102,7 +102,7 @@ export interface OrdersService {
   ): Promise<{ id: string; orderNumber: string; status: string }>;
 
   /**
-   * BR-305: verify the Razorpay handler response for the caller's own gateway order. `order` when
+   * BR-316: verify the Razorpay handler response for the caller's own gateway order. `order` when
    * the server confirmed it (200), `pending` when the payment is not captured yet (202).
    */
   verifyPayment(
@@ -133,7 +133,7 @@ export function shouldLogDevHandoverOtp(cfg: { NODE_ENV?: string; SMS_PROVIDER?:
 
 /**
  * BR-263: the thumbnail picture is the crop's signed admin-uploaded image.
- * BR-313: a crop with none gets `imageUrl: null` (the app shows an empty tile), never a URL made up
+ * BR-324: a crop with none gets `imageUrl: null` (the app shows an empty tile), never a URL made up
  * from the icon key or crop id.
  */
 async function thumbnail(productName: string, imageKey?: string | null): Promise<OrderThumbnail> {
@@ -143,7 +143,7 @@ async function thumbnail(productName: string, imageKey?: string | null): Promise
 async function mapOrderResponse(
   order: OrderRecord,
   items: OrderItemRecord[],
-  /** BR-304: only a PENDING_PAYMENT gateway order has one; omitted otherwise. */
+  /** BR-315: only a PENDING_PAYMENT gateway order has one; omitted otherwise. */
   payment: OrderGatewayPaymentResponse | null = null,
 ): Promise<OrderResponse> {
   const thumbnails = await Promise.all(items.slice(0, 3).map((it) => thumbnail(it.name, it.imageKey)));
@@ -198,7 +198,7 @@ export function createOrdersService(opts: {
   runTx?: <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
   /** BR-252: credits the order's checkout invoice on the cancel's transaction. */
   creditNotes?: Pick<InvoicesService, 'creditOrderRefund'>;
-  /** BR-304..BR-306: gateway checkout seams (unit tests inject fakes). */
+  /** BR-315..BR-317: gateway checkout seams (unit tests inject fakes). */
   paymentRepo?: OrderPaymentRepo;
   gateway?: PaymentGateway;
   gatewayKeys?: () => GatewayKeys;
@@ -232,7 +232,7 @@ export function createOrdersService(opts: {
     });
 
   /**
-   * BR-17 as amended + BR-307 (owner decision 2026-12-15): WALLET, UPI, CARD and NETBANKING are
+   * BR-17 as amended + BR-318 (owner decision 2026-12-15): WALLET, UPI, CARD and NETBANKING are
    * accepted; CASH is switched off for customer checkout. Shared by checkout and quote, and checked
    * before anything is read, so a refused method reads and writes nothing.
    */
@@ -240,12 +240,12 @@ export function createOrdersService(opts: {
     if (input.paymentMethod === 'CASH') {
       throw new AppError('PAYMENT_METHOD_DISABLED', {
         status: 422,
-        detail: 'Cash payment is not available for online orders (BR-307). Pay by wallet, UPI, card or net banking.',
+        detail: 'Cash payment is not available for online orders (BR-318). Pay by wallet, UPI, card or net banking.',
       });
     }
   }
 
-  /** The customer-facing Order, with the Razorpay block while it awaits payment (BR-304). */
+  /** The customer-facing Order, with the Razorpay block while it awaits payment (BR-315). */
   async function respond(order: OrderRecord, items: OrderItemRecord[]): Promise<OrderResponse> {
     return mapOrderResponse(order, items, await paymentSvc.paymentBlock(db, order.id, order.status));
   }
@@ -291,10 +291,10 @@ export function createOrdersService(opts: {
   }
 
   /**
-   * BR-304: UPI / CARD / NETBANKING. Opens the Razorpay order for the server total, then stores the
+   * BR-315: UPI / CARD / NETBANKING. Opens the Razorpay order for the server total, then stores the
    * order PENDING_PAYMENT with its gateway payment row in one transaction. The cart's reservation
    * becomes the order's hold (orders.repo createOrder); no wallet debit, no stock ledger row and no
-   * invoice until the capture is confirmed (BR-305), and no order.confirmed event now.
+   * invoice until the capture is confirmed (BR-316), and no order.confirmed event now.
    *
    * The gateway call happens BEFORE the transaction so no database lock is held across a network
    * call. If the transaction then fails, the Razorpay order is simply never paid and lapses on the
@@ -485,7 +485,7 @@ export function createOrdersService(opts: {
       const viaGateway = isGatewayPaymentMethod(input.paymentMethod);
 
       // Replay check before the cart lookup: a replay returns the original order and writes nothing.
-      // A gateway order is found by the key stored on it (BR-304: same order, same gatewayOrderId);
+      // A gateway order is found by the key stored on it (BR-315: same order, same gatewayOrderId);
       // a wallet order by its debit row, as before.
       if (viaGateway) {
         const existingId = await paymentRepo.findOrderIdByCheckoutKey(db, actor.customerId, key);
@@ -868,7 +868,7 @@ export function createOrdersService(opts: {
           throw new AppError('NOT_FOUND', { detail: `Order ${orderId} not found.` });
         }
 
-        // BR-306: a gateway-paid order is cancelled here only while it awaits payment; that releases
+        // BR-317: a gateway-paid order is cancelled here only while it awaits payment; that releases
         // its hold and slot and moves no money. Once paid, its money is at the gateway, not in the
         // wallet, so the BR-247 wallet-refund path below must not run for it (it would cancel a paid
         // order without a refund): 409 ORDER_NOT_AWAITING_PAYMENT, and the app re-reads the order.
@@ -985,7 +985,7 @@ export function createOrdersService(opts: {
       await events.publish('order.cancelled', outcome.id);
 
       if ('pendingPayment' in outcome) {
-        // BR-306: the app expects the Order back (it reads `status` to decide what to show).
+        // BR-317: the app expects the Order back (it reads `status` to decide what to show).
         const fresh = await repo.findOrderById(db, outcome.id, actor.customerId);
         if (fresh) return await respond(fresh.order, fresh.items);
         return { id: outcome.id, orderNumber: outcome.orderNumber, status: outcome.status };

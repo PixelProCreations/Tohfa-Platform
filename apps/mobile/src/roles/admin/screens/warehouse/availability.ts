@@ -39,7 +39,7 @@
  *         BR-36) needs `invoice.view_own` (SA/TOHFA/MAIN all, SUB own); the
  *         order detail also hides the entry when the order has no invoice.
  *       * the order stock check (M5S05, GET /admin/orders/{id}/stock-check,
- *         BR-309, live since 2026-12-15) needs `order.list.view_all`
+ *         BR-320, live since 2026-12-15) needs `order.list.view_all`
  *         (SA/TOHFA/MAIN all, SUB own), the code the API enforces.
  *   - Staff (roster and attendance) is offered only with
  *     `admin.staff.list_view`. docs/rbac.json grants it MAIN_WH_ADMIN `own` and
@@ -94,7 +94,7 @@ export const STOCK_ADJUSTMENTS_AREA_CODE = 'inventory.stock_adjustment.create';
 /** The docs/rbac.json code that reads and downloads an invoice, here an order's (M5S18, BR-36). */
 export const ORDER_INVOICES_AREA_CODE = 'invoice.view_own';
 
-/** The docs/rbac.json code GET /admin/orders/{id}/stock-check enforces (M5S05, BR-309). */
+/** The docs/rbac.json code GET /admin/orders/{id}/stock-check enforces (M5S05, BR-320). */
 export const STOCK_CHECK_AREA_CODE = 'order.list.view_all';
 
 export function isAreaAvailable(area: WarehouseArea, can: PermissionCheck): boolean {
@@ -171,7 +171,7 @@ export function isBillingRouteExcluded(route: string): boolean {
 
 /** The area an order route (design id, OrdersFlow) belongs to. */
 const ORDERS_ROUTE_AREA: Readonly<Record<string, WarehouseArea>> = {
-  M5S05: 'orderStockCheck', // stock check + shortage (live, gated on order.list.view_all, BR-309)
+  M5S05: 'orderStockCheck', // stock check + shortage (live, gated on order.list.view_all, BR-320)
   M5S13: 'orderDelivery', // delivery preparation
   M5S14: 'orderDelivery', // dispatch to a delivery partner
   M5S16: 'orderIssues', // report an order issue

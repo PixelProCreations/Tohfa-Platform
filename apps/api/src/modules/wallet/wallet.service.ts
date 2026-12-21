@@ -93,7 +93,7 @@ export function createWalletService(
   return {
     async getWalletWithLimits(actor): Promise<WalletResponse> {
       const row = await loadOwnWallet(actor);
-      // BR-316: the own wallet ID is added here only, so the admin serializers stay unchanged.
+      // BR-327: the own wallet ID is added here only, so the admin serializers stay unchanged.
       const walletCode = typeof row.wallet_code === 'string' ? row.wallet_code : null;
       return { ...toWalletResponse(row), walletCode, topupLimits: await readTopupLimits(db) };
     },

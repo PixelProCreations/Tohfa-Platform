@@ -1,5 +1,5 @@
 /**
- * BR-318: assigning a customer support ticket in the admin app.
+ * BR-329: assigning a customer support ticket in the admin app.
  *
  *   - api: `assignCustomerSupportTicket` PATCHes .../assign with `{ assignedToUserId }` only;
  *     `listCustomerSupportInbox` sends `assignee`; `listAssignableSupportAdmins` reuses the existing
@@ -80,8 +80,8 @@ function anAccount(overrides: Partial<AdminAccountListItemDto> = {}): AdminAccou
   return { id: ADMIN_A, fullName: 'Priya Admin', email: null, roleCode: 'TOHFA_ADMIN', roles: ['TOHFA_ADMIN'], status: 'ACTIVE', zones: [], ...overrides };
 }
 
-describe('BR-318 api', () => {
-  it('BR-318: assignCustomerSupportTicket PATCHes .../assign with { assignedToUserId } only; null un-assigns', async () => {
+describe('BR-329 api', () => {
+  it('BR-329: assignCustomerSupportTicket PATCHes .../assign with { assignedToUserId } only; null un-assigns', async () => {
     await assignCustomerSupportTicket(CUSTOMER, TICKET, ADMIN_A);
     const [url, init] = requestMock.mock.calls.at(-1)! as [string, { method: string; body: unknown }];
     expect(url).toBe(`/admin/customers/${CUSTOMER}/support-tickets/${TICKET}/assign`);
@@ -91,14 +91,14 @@ describe('BR-318 api', () => {
     expect((requestMock.mock.calls.at(-1)![1] as { body: unknown }).body).toEqual({ assignedToUserId: null });
   });
 
-  it('BR-318: the inbox sends assignee (me | unassigned) with status, cursor and limit, and still never a warehouseId', async () => {
+  it('BR-329: the inbox sends assignee (me | unassigned) with status, cursor and limit, and still never a warehouseId', async () => {
     await listCustomerSupportInbox({ assignee: 'me' });
     expect(requestMock.mock.calls.at(-1)![0]).toBe('/admin/customers/support-tickets?assignee=me');
     await listCustomerSupportInbox({ status: 'OPEN', assignee: 'unassigned', limit: 5 });
     expect(requestMock.mock.calls.at(-1)![0]).toBe('/admin/customers/support-tickets?status=OPEN&assignee=unassigned&limit=5');
   });
 
-  it('BR-318: the picker reuses GET /admin/accounts, one ACTIVE page per eligible role, merged without duplicates', async () => {
+  it('BR-329: the picker reuses GET /admin/accounts, one ACTIVE page per eligible role, merged without duplicates', async () => {
     requestMock.mockImplementation(async (url: string) =>
       url.includes('role=SUPER_ADMIN')
         ? { items: [anAccount({ id: 'a', fullName: 'Zed', roleCode: 'SUPER_ADMIN', roles: ['SUPER_ADMIN', 'TOHFA_ADMIN'] })], nextCursor: null, hasMore: false }
@@ -115,8 +115,8 @@ describe('BR-318 api', () => {
   });
 });
 
-describe('BR-318 pure logic', () => {
-  it('BR-318: the assign control is offered only with support.ticket.manage_any and a ticket that is not CLOSED (fail closed without a checker)', () => {
+describe('BR-329 pure logic', () => {
+  it('BR-329: the assign control is offered only with support.ticket.manage_any and a ticket that is not CLOSED (fail closed without a checker)', () => {
     expect(SUPPORT_ASSIGN_PERMISSION).toBe('support.ticket.manage_any');
     const holder = makeCan(['customer.support_history.view', 'support.ticket.manage_any']);
     expect(canAssignTicket(holder, 'open')).toBe(true);
@@ -126,14 +126,14 @@ describe('BR-318 pure logic', () => {
     expect(canAssignTicket(undefined, 'open')).toBe(false);
   });
 
-  it('BR-318: the assignee chips are All / Assigned to me / Unassigned; All sends no assignee', () => {
+  it('BR-329: the assignee chips are All / Assigned to me / Unassigned; All sends no assignee', () => {
     expect(SUPPORT_INBOX_ASSIGNEE_FILTERS.map((f) => f.value)).toEqual(['any', 'me', 'unassigned']);
     expect(supportInboxAssigneeParam('any')).toBeUndefined();
     expect(supportInboxAssigneeParam('me')).toBe('me');
     expect(supportInboxAssigneeParam('unassigned')).toBe('unassigned');
   });
 
-  it('BR-318: the picker keeps ACTIVE accounts holding an eligible role, once each, sorted by name, as id + name only', () => {
+  it('BR-329: the picker keeps ACTIVE accounts holding an eligible role, once each, sorted by name, as id + name only', () => {
     const list = toAssignableAdmins([
       anAccount({ id: '1', fullName: 'Meena' }),
       anAccount({ id: '2', fullName: 'Arun', roleCode: 'SUPER_ADMIN', roles: ['SUPER_ADMIN'] }),
@@ -144,7 +144,7 @@ describe('BR-318 pure logic', () => {
     expect(list).toEqual([{ id: '2', name: 'Arun' }, { id: '1', name: 'Meena' }]);
   });
 
-  it('BR-318: an inbox row and a ticket detail carry the assignee (id and name) or null', () => {
+  it('BR-329: an inbox row and a ticket detail carry the assignee (id and name) or null', () => {
     const now = new Date('2026-12-17T10:00:00.000Z');
     expect(toSupportInboxRow(anItem(), now).assignee).toBeNull();
     expect(toSupportInboxRow(anItem({ assignedTo: { id: ADMIN_A, name: 'Priya Admin' } }), now).assignee).toEqual({ id: ADMIN_A, name: 'Priya Admin' });
@@ -156,30 +156,30 @@ describe('BR-318 pure logic', () => {
   });
 });
 
-describe('BR-318 who may assign', () => {
+describe('BR-329 who may assign', () => {
   const rbac = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'rbac.json'), 'utf8')) as {
     permissions: Array<{ code: string; grants: Record<string, string> }>;
   };
   const grants = rbac.permissions.find((p) => p.code === 'support.ticket.manage_any')!.grants;
 
-  it('BR-318: the picker roles are exactly the roles docs/rbac.json grants support.ticket.manage_any to', () => {
+  it('BR-329: the picker roles are exactly the roles docs/rbac.json grants support.ticket.manage_any to', () => {
     const granted = Object.entries(grants).filter(([, scope]) => scope !== 'none').map(([role]) => role).sort();
     expect([...SUPPORT_ASSIGNEE_ROLES].sort()).toEqual(granted);
     expect(granted).toEqual(['SUPER_ADMIN', 'TOHFA_ADMIN']);
   });
 
-  it('BR-318: the super admin grant table holds the code', () => {
+  it('BR-329: the super admin grant table holds the code', () => {
     expect(SUPER_ADMIN_PERMISSIONS).toContain('support.ticket.manage_any');
   });
 });
 
-describe('BR-318 wiring (source-reading)', () => {
+describe('BR-329 wiring (source-reading)', () => {
   const FLOW = read('screens', 'warehouse', 'customers', 'CustomersFlow.tsx');
   const INBOX = read('screens', 'warehouse', 'customers', 'CustomerSupportInboxScreen.tsx');
   const DETAIL = read('screens', 'warehouse', 'customers', 'CustomerSupportDetailScreen.tsx');
   const DATA = read('screens', 'warehouse', 'customers', 'useCustomersData.ts');
 
-  it('BR-318: the detail shows "Assigned to" to every reader, and the control only through canAssignTicket', () => {
+  it('BR-329: the detail shows "Assigned to" to every reader, and the control only through canAssignTicket', () => {
     expect(DETAIL).toMatch(/t\('customers\.supportAssign\.assignedTo'\)/);
     expect(DETAIL).toMatch(/canAssignTicket\(can, detail\.status\)/);
     // A server refusal (409 closed, 422 assignee) is shown, through the shared error-key mapping.
@@ -187,29 +187,29 @@ describe('BR-318 wiring (source-reading)', () => {
     expect(DETAIL).toMatch(/error=\{assignError\}/);
   });
 
-  it('BR-318: the flow wires the assign mutation and loads the picker only for a holder', () => {
+  it('BR-329: the flow wires the assign mutation and loads the picker only for a holder', () => {
     expect(FLOW).toMatch(/useSupportAssign\(warehouseId, customerId, ticketId\)/);
     expect(FLOW).toMatch(/useAssignableSupportAdmins\(canAssignTicket\(base\.can, 'open'\)\)/);
     expect(DATA).toMatch(/assignCustomerSupportTicket\(customerId, ticketId, assignedToUserId\)/);
     expect(DATA).toMatch(/inboxKey\(warehouseId\)/);
   });
 
-  it('BR-318: the inbox shows the assignee on each row and sends the assignee chip to the server', () => {
+  it('BR-329: the inbox shows the assignee on each row and sends the assignee chip to the server', () => {
     expect(INBOX).toMatch(/row\.assignee/);
     expect(INBOX).toMatch(/SUPPORT_INBOX_ASSIGNEE_FILTERS/);
     expect(DATA).toMatch(/listCustomerSupportInbox\(\{ status, assignee, cursor \}, signal\)/);
   });
 
-  it('BR-318: the changed screens use theme tokens, not hex colours', () => {
+  it('BR-329: the changed screens use theme tokens, not hex colours', () => {
     for (const src of [INBOX, DETAIL]) expect(src).not.toMatch(/['"`]#[0-9A-Fa-f]{3,8}['"`]/);
   });
 });
 
-describe('BR-318 strings', () => {
+describe('BR-329 strings', () => {
   const en = JSON.parse(read('i18n', 'customerSupportAssign.en.json')) as Record<string, string>;
   const ta = JSON.parse(read('i18n', 'customerSupportAssign.ta.json')) as Record<string, string>;
 
-  it('BR-318: every key has an English and a Tamil string, and the Tamil is not a copy of the English', () => {
+  it('BR-329: every key has an English and a Tamil string, and the Tamil is not a copy of the English', () => {
     expect(Object.keys(en).length).toBeGreaterThan(0);
     expect(Object.keys(ta).sort()).toEqual(Object.keys(en).sort());
     for (const key of Object.keys(en)) {
@@ -219,7 +219,7 @@ describe('BR-318 strings', () => {
     }
   });
 
-  it('BR-318: every customers.supportAssign key the sources use exists in the English catalogue', async () => {
+  it('BR-329: every customers.supportAssign key the sources use exists in the English catalogue', async () => {
     const { en: catalogue } = await import('../i18n');
     const sources = [
       read('screens', 'warehouse', 'customers', 'CustomerSupportDetailScreen.tsx'),

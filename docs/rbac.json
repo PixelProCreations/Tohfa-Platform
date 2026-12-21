@@ -1866,7 +1866,7 @@
     {
       "code": "purchase.order.close_short",
       "module": "Purchase Management",
-      "description": "Close a partially received purchase order short: the balance will not be delivered (BR-310).",
+      "description": "Close a partially received purchase order short: the balance will not be delivered (BR-321).",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",
@@ -1876,7 +1876,7 @@
         "FARMER": "none",
         "CUSTOMER": "none"
       },
-      "source": "inferred — owner request 2026-12-15 (BR-310); grants mirror purchase.order.view, the warehouse admins who receive the goods; UNCONFIRMED"
+      "source": "inferred — owner request 2026-12-15 (BR-321); grants mirror purchase.order.view, the warehouse admins who receive the goods; UNCONFIRMED"
     },
     {
       "code": "inventory.goods_receipt.record",
@@ -4285,7 +4285,7 @@
     {
       "code": "upload.signed_url.create",
       "module": "Settings & Profile",
-      "description": "Request a pre-signed URL for a direct document, certificate or photo upload. Purpose CROP_IMAGE (BR-263) additionally requires admin.crop_taxonomy.manage, and QC_PHOTO (BR-303) additionally requires inventory.quality_check.perform (uploads.schema.ts PURPOSE_SIGN_PERMISSION).",
+      "description": "Request a pre-signed URL for a direct document, certificate or photo upload. Purpose CROP_IMAGE (BR-263) additionally requires admin.crop_taxonomy.manage, and QC_PHOTO (BR-314) additionally requires inventory.quality_check.perform (uploads.schema.ts PURPOSE_SIGN_PERMISSION).",
       "grants": {
         "SUPER_ADMIN": "all",
         "TOHFA_ADMIN": "all",

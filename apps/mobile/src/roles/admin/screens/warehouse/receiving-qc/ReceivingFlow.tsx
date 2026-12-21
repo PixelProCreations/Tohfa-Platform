@@ -544,7 +544,7 @@ function ShipmentDetailRoute({
   onStartReceiving: (shipment: IncomingShipment, resume: boolean) => void;
 }) {
   const live = usePurchaseOrder(warehouseId, purchaseOrderId, naming);
-  // BR-310: the screen offers it only on a PARTIALLY_RECEIVED order and to a holder of purchase.order.close_short.
+  // BR-321: the screen offers it only on a PARTIALLY_RECEIVED order and to a holder of purchase.order.close_short.
   const closeShort = useCloseShortPurchaseOrder();
   return (
     <ShipmentDetailScreen

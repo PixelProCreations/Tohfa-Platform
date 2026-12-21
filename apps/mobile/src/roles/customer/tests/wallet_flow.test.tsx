@@ -176,7 +176,7 @@ describe('walletMoney helpers', () => {
 });
 
 describe('CustomerWalletScreen', () => {
-  it('BR-316: shows the own wallet ID when the API returns one, and nothing before migration 0258', async () => {
+  it('BR-327: shows the own wallet ID when the API returns one, and nothing before migration 0266', async () => {
     h.wallet.data = { ...h.wallet.data, walletCode: 'TOHFA123456782' };
     const out = json(await mount(<CustomerWalletScreen />));
     expect(out).toContain('Your wallet ID');
@@ -276,7 +276,7 @@ describe('CustomerWalletScreen', () => {
   });
 });
 
-describe('CustomerSendMoneyScreen (BR-316 owner designs 2026-12-17)', () => {
+describe('CustomerSendMoneyScreen (BR-327 owner designs 2026-12-17)', () => {
   /** Lets the debounced recipient lookup fire. */
   const settle = async () => {
     await act(async () => {

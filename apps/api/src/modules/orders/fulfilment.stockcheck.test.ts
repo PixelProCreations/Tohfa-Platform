@@ -1,5 +1,5 @@
 /**
- * BR-309: the order stock check and the dashboard's shortage count (owner decision 2026-12-15).
+ * BR-320: the order stock check and the dashboard's shortage count (owner decision 2026-12-15).
  *
  * Unit tests: the pure rule (`evaluateOrderStock`) on hand-built figures, and the service wired to a
  * fake repo / fake executor. The SQL that produces the figures is exercised against a real database
@@ -34,8 +34,8 @@ function row(overrides: Partial<StockFigureRow> = {}): StockFigureRow {
   };
 }
 
-describe('BR-309: evaluateOrderStock (the rule, integer grams)', () => {
-  it('BR-309: a line whose stock was already set aside at checkout is IN_STOCK (no double count of its own SALE rows)', () => {
+describe('BR-320: evaluateOrderStock (the rule, integer grams)', () => {
+  it('BR-320: a line whose stock was already set aside at checkout is IN_STOCK (no double count of its own SALE rows)', () => {
     // The old BR-156 maths compared 5 kg with (shelf - reservations) AFTER checkout had already taken
     // the 5 kg off the shelf, and reported a 5 kg shortage that did not exist.
     const result = evaluateOrderStock([row({ orderedKg: '5.000', setAsideKg: '5.000', freeShelfKg: '0.000' })]);
@@ -50,7 +50,7 @@ describe('BR-309: evaluateOrderStock (the rule, integer grams)', () => {
     });
   });
 
-  it('BR-309: free shelf stock fills the gap the set-aside leaves', () => {
+  it('BR-320: free shelf stock fills the gap the set-aside leaves', () => {
     const result = evaluateOrderStock([row({ orderedKg: '5.000', setAsideKg: '3.000', freeShelfKg: '4.000' })]);
     expect(result.status).toBe('AVAILABLE');
     expect(result.lines[0]).toMatchObject({
@@ -62,7 +62,7 @@ describe('BR-309: evaluateOrderStock (the rule, integer grams)', () => {
     });
   });
 
-  it('BR-309: a real shortage when set-aside + free shelf is less than ordered; the order is INSUFFICIENT', () => {
+  it('BR-320: a real shortage when set-aside + free shelf is less than ordered; the order is INSUFFICIENT', () => {
     const result = evaluateOrderStock([
       row({ orderedKg: '5.000', setAsideKg: '1.000', freeShelfKg: '2.500' }),
       row({ cropId: CROP_B, cropName: 'Beans', orderedKg: '2.000', setAsideKg: '2.000' }),
@@ -72,17 +72,17 @@ describe('BR-309: evaluateOrderStock (the rule, integer grams)', () => {
     expect(result.lines[1]).toMatchObject({ availableKg: '2.000', shortageKg: '0.000', status: 'IN_STOCK' });
   });
 
-  it('BR-309: nothing set aside and nothing free is a full shortage', () => {
+  it('BR-320: nothing set aside and nothing free is a full shortage', () => {
     const result = evaluateOrderStock([row({ orderedKg: '0.750' })]);
     expect(result.lines[0]).toMatchObject({ availableKg: '0.000', shortageKg: '0.750', status: 'SHORTAGE' });
   });
 
-  it('BR-309: quantities are exact (grams, not floats): 0.1 set aside + 0.2 free covers 0.3 ordered', () => {
+  it('BR-320: quantities are exact (grams, not floats): 0.1 set aside + 0.2 free covers 0.3 ordered', () => {
     const result = evaluateOrderStock([row({ orderedKg: '0.300', setAsideKg: '0.100', freeShelfKg: '0.200' })]);
     expect(result.lines[0]).toMatchObject({ availableKg: '0.300', shortageKg: '0.000', status: 'IN_STOCK' });
   });
 
-  it('BR-309: a restocked (cancelled) order nets to nothing set aside, so only the free shelf can cover it', () => {
+  it('BR-320: a restocked (cancelled) order nets to nothing set aside, so only the free shelf can cover it', () => {
     // The SQL nets the RETURN_IN (ORDER_CANCEL) rows off the SALE rows; a fully restocked order arrives
     // with setAsideKg 0 and the restored kilograms back in the free shelf figure.
     const result = evaluateOrderStock([
@@ -91,7 +91,7 @@ describe('BR-309: evaluateOrderStock (the rule, integer grams)', () => {
     expect(result.lines[0]).toMatchObject({ reservedKg: '0.000', availableKg: '5.000', status: 'IN_STOCK' });
   });
 
-  it('BR-309: two lines of the same crop and grade share one set-aside and one free shelf, in line order', () => {
+  it('BR-320: two lines of the same crop and grade share one set-aside and one free shelf, in line order', () => {
     const result = evaluateOrderStock([
       row({ orderedKg: '3.000', setAsideKg: '4.000', freeShelfKg: '1.500' }),
       row({ orderedKg: '3.000', setAsideKg: '4.000', freeShelfKg: '1.500' }),
@@ -103,13 +103,13 @@ describe('BR-309: evaluateOrderStock (the rule, integer grams)', () => {
     expect(result.status).toBe('INSUFFICIENT');
   });
 
-  it('BR-309: an order with no lines is AVAILABLE with no lines', () => {
+  it('BR-320: an order with no lines is AVAILABLE with no lines', () => {
     expect(evaluateOrderStock([])).toEqual({ status: 'AVAILABLE', lines: [] });
   });
 });
 
-describe('BR-309: countShortOrders (the dashboard figure, same rule)', () => {
-  it('BR-309: counts only CONFIRMED orders with at least one SHORTAGE line, each order once', () => {
+describe('BR-320: countShortOrders (the dashboard figure, same rule)', () => {
+  it('BR-320: counts only CONFIRMED orders with at least one SHORTAGE line, each order once', () => {
     const confirmedShort = newId();
     const confirmedCovered = newId();
     const packedShort = newId();
@@ -160,8 +160,8 @@ function service(opts: {
   });
 }
 
-describe('BR-309: GET /admin/orders/{id}/stock-check (service)', () => {
-  it('BR-309: answers the rule for an order in scope, in the documented response shape', async () => {
+describe('BR-320: GET /admin/orders/{id}/stock-check (service)', () => {
+  it('BR-320: answers the rule for an order in scope, in the documented response shape', async () => {
     const calls: { filter: unknown }[] = [];
     const s = service({
       order: fakeOrder(WH_OWN),
@@ -175,26 +175,26 @@ describe('BR-309: GET /admin/orders/{id}/stock-check (service)', () => {
     expect(calls).toEqual([{ filter: { orderId: ORDER_ID } }]);
   });
 
-  it("BR-309 / BR-30: a Sub admin asking for another warehouse's order gets 404 and no stock is read", async () => {
+  it("BR-320 / BR-30: a Sub admin asking for another warehouse's order gets 404 and no stock is read", async () => {
     const calls: { filter: unknown }[] = [];
     const s = service({ order: fakeOrder(WH_OTHER), calls });
     await expect(s.checkStock(subScope(), ORDER_ID)).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(calls).toEqual([]);
   });
 
-  it('BR-309: an unknown order is 404', async () => {
+  it('BR-320: an unknown order is 404', async () => {
     const s = service({ order: null });
     await expect(s.checkStock(aScope(), ORDER_ID)).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  it('BR-309: a PACKED order still answers (not 404)', async () => {
+  it('BR-320: a PACKED order still answers (not 404)', async () => {
     const s = service({ order: { ...fakeOrder(WH_OWN), status: 'PACKED' }, figures: [row({ orderStatus: 'PACKED' })] });
     const result = await s.checkStock(aScope(), ORDER_ID);
     expect(result.lines).toHaveLength(1);
   });
 });
 
-describe('BR-309: GET /admin/orders/summary stockShortageOrders (service)', () => {
+describe('BR-320: GET /admin/orders/summary stockShortageOrders (service)', () => {
   function summaryDb(): Executor {
     return {
       query: async (sql: string) => {
@@ -204,7 +204,7 @@ describe('BR-309: GET /admin/orders/summary stockShortageOrders (service)', () =
     } as unknown as Executor;
   }
 
-  it('BR-309: counts CONFIRMED orders with a shortage, reading the figures with the summary filters', async () => {
+  it('BR-320: counts CONFIRMED orders with a shortage, reading the figures with the summary filters', async () => {
     const calls: { filter: unknown }[] = [];
     const short = newId();
     const s = service({
@@ -224,7 +224,7 @@ describe('BR-309: GET /admin/orders/summary stockShortageOrders (service)', () =
     ]);
   });
 
-  it("BR-309 / BR-30: naming a warehouse outside the caller's scope is 0, not 403, and reads no stock", async () => {
+  it("BR-320 / BR-30: naming a warehouse outside the caller's scope is 0, not 403, and reads no stock", async () => {
     const calls: { filter: unknown }[] = [];
     const s = service({ order: null, calls, db: summaryDb() });
     const result = await s.getOrdersSummary(subScope(), { warehouseId: WH_OTHER });
@@ -232,7 +232,7 @@ describe('BR-309: GET /admin/orders/summary stockShortageOrders (service)', () =
     expect(calls).toEqual([]);
   });
 
-  it('BR-309: an all-scope caller filtering one warehouse passes that warehouse', async () => {
+  it('BR-320: an all-scope caller filtering one warehouse passes that warehouse', async () => {
     const calls: { filter: unknown }[] = [];
     const s = service({ order: null, calls, db: summaryDb() });
     await s.getOrdersSummary(aScope(), { warehouseId: WH_OTHER });
@@ -240,21 +240,21 @@ describe('BR-309: GET /admin/orders/summary stockShortageOrders (service)', () =
   });
 });
 
-describe('BR-309: the shared SQL', () => {
+describe('BR-320: the shared SQL', () => {
   const sql = stockCheckFiguresSql('o.id = $1');
 
-  it('BR-309: set-aside reads only the ledger rows of this order: SALE (ORDER) less RETURN_IN (ORDER_CANCEL, return_request)', () => {
+  it('BR-320: set-aside reads only the ledger rows of this order: SALE (ORDER) less RETURN_IN (ORDER_CANCEL, return_request)', () => {
     expect(sql).toMatch(/ref_type = 'ORDER'\s+AND l\.ref_id = so\.order_id\s+AND l\.movement_type = 'SALE'/);
     expect(sql).toMatch(/ref_type = 'ORDER_CANCEL'\s+AND l\.ref_id = so\.order_id\s+AND l\.movement_type = 'RETURN_IN'/);
     expect(sql).toMatch(/ref_type = 'return_request'\s+AND l\.ref_id = rr\.id\s+AND l\.movement_type = 'RETURN_IN'/);
   });
 
-  it("BR-309 / BR-100: free shelf is the shared shelfFreeSql over ACTIVE batches at the order's warehouse", () => {
+  it("BR-320 / BR-100: free shelf is the shared shelfFreeSql over ACTIVE batches at the order's warehouse", () => {
     expect(sql).toContain('shelf_a.reserved_qty');
     expect(sql).toMatch(/b\.status = 'ACTIVE'/);
   });
 
-  it('BR-309 / BR-16: selects no farmer column', () => {
+  it('BR-320 / BR-16: selects no farmer column', () => {
     expect(sql).not.toMatch(/farmer/i);
   });
 });

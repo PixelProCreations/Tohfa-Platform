@@ -787,7 +787,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
         {/* ── 2. CART SUMMARY FLOATING DARK PILL ────────────────────────────── */}
         <TouchableOpacity activeOpacity={0.9} onPress={() => (onGoBack ? onGoBack() : onNavigate?.('Cart'))} style={styles.darkCartPill}>
           <View style={styles.darkCartLeft}>
-            {/* BR-313: the first cart line's own picture, or this empty neutral circle; never a stock photo. */}
+            {/* BR-324: the first cart line's own picture, or this empty neutral circle; never a stock photo. */}
             <View style={styles.cartThumbnailCircle}>
               {cartThumbUri ? <Image source={{ uri: cartThumbUri }} style={styles.cartThumbnailImage} resizeMode="contain" /> : null}
             </View>

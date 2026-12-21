@@ -1,5 +1,5 @@
 /**
- * BR-309 in the admin app: the order stock check (M5S05) and the Main
+ * BR-320 in the admin app: the order stock check (M5S05) and the Main
  * dashboard's "Stock Shortage" card read the server's figures and statuses.
  *
  * The screen never decides a shortage itself: the server applies the rule
@@ -74,8 +74,8 @@ function dto(overrides: Partial<StockCheckDto> = {}): StockCheckDto {
   };
 }
 
-describe('BR-309: getOrderStockCheck', () => {
-  it('BR-309: GETs /admin/orders/{id}/stock-check with the order id encoded', async () => {
+describe('BR-320: getOrderStockCheck', () => {
+  it('BR-320: GETs /admin/orders/{id}/stock-check with the order id encoded', async () => {
     await getOrderStockCheck(ORDER);
     const call = vi.mocked(request).mock.calls.at(-1);
     expect(call?.[0]).toBe(`/admin/orders/${ORDER}/stock-check`);
@@ -83,8 +83,8 @@ describe('BR-309: getOrderStockCheck', () => {
   });
 });
 
-describe('BR-309: toStockCheckView (the server decides; the app shows)', () => {
-  it('BR-309: shows each figure the server sent, in kg from integer grams', () => {
+describe('BR-320: toStockCheckView (the server decides; the app shows)', () => {
+  it('BR-320: shows each figure the server sent, in kg from integer grams', () => {
     const view = toStockCheckView(dto());
     expect(view.status).toBe('INSUFFICIENT');
     expect(view.lines[0]).toMatchObject({
@@ -108,14 +108,14 @@ describe('BR-309: toStockCheckView (the server decides; the app shows)', () => {
     expect(view.shortLines.map((l) => l.key)).toEqual([ITEM_B]);
   });
 
-  it('BR-309: an AVAILABLE order with every line IN_STOCK is all in stock', () => {
+  it('BR-320: an AVAILABLE order with every line IN_STOCK is all in stock', () => {
     const first = dto().lines[0]!;
     const view = toStockCheckView(dto({ status: 'AVAILABLE', lines: [first] }));
     expect(view.status).toBe('AVAILABLE');
     expect(view.shortLines).toEqual([]);
   });
 
-  it('BR-309: never reads all-in-stock when a line says SHORTAGE (belt and braces)', () => {
+  it('BR-320: never reads all-in-stock when a line says SHORTAGE (belt and braces)', () => {
     expect(toStockCheckView(dto({ status: 'AVAILABLE' })).status).toBe('INSUFFICIENT');
   });
 
@@ -125,8 +125,8 @@ describe('BR-309: toStockCheckView (the server decides; the app shows)', () => {
   });
 });
 
-describe('BR-309: the dashboard Stock Shortage card', () => {
-  it('BR-309: no value only while loading; 0 reads "no stock shortages"; singular and plural wording', () => {
+describe('BR-320: the dashboard Stock Shortage card', () => {
+  it('BR-320: no value only while loading; 0 reads "no stock shortages"; singular and plural wording', () => {
     expect(stockShortageTitle(undefined)).toBe(t('ordersLive.dashboard.stockShortage', { count: t('orders.noValue') }));
     expect(stockShortageTitle(0)).toBe(t('ordersLive.dashboard.stockShortageNone'));
     expect(stockShortageTitle(1)).toBe(t('ordersLive.dashboard.stockShortageOne'));
@@ -143,7 +143,7 @@ describe('BR-309: the dashboard Stock Shortage card', () => {
     }
   });
 
-  it('BR-309: the Main dashboard reads stockShortageOrders from GET /admin/orders/summary (no hard-coded no-value)', () => {
+  it('BR-320: the Main dashboard reads stockShortageOrders from GET /admin/orders/summary (no hard-coded no-value)', () => {
     const data = read(`${ORDERS}/useOrdersData.ts`);
     expect(data).toMatch(/stockShortageOrders: summary\.data\?\.stockShortageOrders/);
     const flow = read(`${ORDERS}/OrdersFlow.tsx`);
@@ -154,8 +154,8 @@ describe('BR-309: the dashboard Stock Shortage card', () => {
   });
 });
 
-describe('BR-309: the Stock Check route is live', () => {
-  it('BR-309: M5S05 is gated on order.list.view_all, the permission its API enforces (Sub own, Main all)', () => {
+describe('BR-320: the Stock Check route is live', () => {
+  it('BR-320: M5S05 is gated on order.list.view_all, the permission its API enforces (Sub own, Main all)', () => {
     expect(STOCK_CHECK_AREA_CODE).toBe('order.list.view_all');
     expect(ordersRouteArea('M5S05')).toBe('orderStockCheck');
     expect(isAreaAvailable('orderStockCheck', makeCan(DEMO_ROLE_PERMISSIONS.SUB_WH_ADMIN))).toBe(true);
@@ -164,7 +164,7 @@ describe('BR-309: the Stock Check route is live', () => {
     expect(isAreaAvailable('orderStockCheck', makeCan(null))).toBe(false);
   });
 
-  it('BR-309: the route loads the stock check with the order and hands the view to the screen', () => {
+  it('BR-320: the route loads the stock check with the order and hands the view to the screen', () => {
     const flow = read(`${ORDERS}/OrdersFlow.tsx`);
     expect(flow).toMatch(/const stock = useOrderStockCheck\(warehouseId, orderId\);/);
     expect(flow).toMatch(/stock=\{stock\.stock\}/);
@@ -173,9 +173,9 @@ describe('BR-309: the Stock Check route is live', () => {
     expect(data).toMatch(/toStockCheckView\(query\.data\)/);
   });
 
-  it('BR-309: the screen draws the server statuses and figures, not ADMIN_NO_VALUE placeholders', () => {
+  it('BR-320: the screen draws the server statuses and figures, not ADMIN_NO_VALUE placeholders', () => {
     const screen = read(`${ORDERS}/StockCheckScreen.tsx`);
-    expect(screen).toMatch(/BR-309/);
+    expect(screen).toMatch(/BR-320/);
     expect(screen).toMatch(/stock\.status === 'INSUFFICIENT'/);
     expect(screen).not.toMatch(/available: null/);
     expect(screen).not.toMatch(/shortage\.short', \{ qty: ADMIN_NO_VALUE \}/);

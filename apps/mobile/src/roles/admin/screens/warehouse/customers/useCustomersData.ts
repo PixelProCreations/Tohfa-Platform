@@ -216,7 +216,7 @@ function inboxKey(warehouseId: string | undefined, filter?: SupportInboxFilter, 
 }
 
 /**
- * BR-317: every visible customer's support tickets, newest first. The status filter is the
+ * BR-328: every visible customer's support tickets, newest first. The status filter is the
  * server's; the scope is the server's too (BR-91), the warehouse only keys the cache (BR-30).
  */
 export function useCustomerSupportInbox(
@@ -226,7 +226,7 @@ export function useCustomerSupportInbox(
 ): CursorList<SupportInboxRow> {
   const map = useCallback((dto: AdminCustomerSupportInboxItemDto) => toSupportInboxRow(dto, new Date()), []);
   const status = supportInboxStatusParam(filter);
-  // BR-318: the assignee chip is the server's filter too (`me` is resolved from the token).
+  // BR-329: the assignee chip is the server's filter too (`me` is resolved from the token).
   const assignee = supportInboxAssigneeParam(assigneeFilter);
   return useCursorList(
     inboxKey(warehouseId, filter, assigneeFilter),
@@ -286,7 +286,7 @@ export function useSupportReply(
     invalidates: [
       ticketKey(warehouseId, customerId, ticketId),
       adminKeys.scoped(CUSTOMERS, warehouseId, { resource: 'tickets', customerId: customerId ?? null }),
-      // BR-317: the inbox rows carry the message count and status, so they refetch too.
+      // BR-328: the inbox rows carry the message count and status, so they refetch too.
       inboxKey(warehouseId),
     ],
   });
@@ -311,7 +311,7 @@ export interface LiveAssignableAdmins extends LiveQueryState {
 }
 
 /**
- * BR-318: the admins the picker offers (the existing /admin/accounts directory, ACTIVE
+ * BR-329: the admins the picker offers (the existing /admin/accounts directory, ACTIVE
  * SUPER_ADMIN and TOHFA_ADMIN). Loaded only when `enabled` (the caller holds
  * support.ticket.manage_any), so a warehouse admin never calls the directory for it.
  */
@@ -332,7 +332,7 @@ export interface LiveSupportAssign {
 }
 
 /**
- * BR-318: PATCH .../assign. A success refetches the thread, the customer's ticket list and every
+ * BR-329: PATCH .../assign. A success refetches the thread, the customer's ticket list and every
  * inbox page, so the assignee shows everywhere. No Idempotency-Key: no money moves and the same
  * assignee again is a no-op on the server.
  */

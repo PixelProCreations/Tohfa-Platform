@@ -97,7 +97,7 @@ export function createTopupService(opts: {
   idempotency?: IdempotencyStore;
   publishWalletCredited?: WalletCreditedPublisher;
   /**
-   * BR-305: Razorpay has ONE webhook URL per account, so captures for gateway-paid orders arrive
+   * BR-316: Razorpay has ONE webhook URL per account, so captures for gateway-paid orders arrive
    * here too. An event whose gateway order is not a top-up's is handed to the order payment
    * service (the same confirm function POST /orders/{id}/payment/verify uses).
    */
@@ -114,7 +114,7 @@ export function createTopupService(opts: {
     opts.publishWalletCredited ?? createWalletCreditedPublisher({ db });
   const orderPayments = opts.orderPayments ?? orderPaymentService;
 
-  /** Not a top-up's gateway order: an online order's capture/failure (BR-305), or not ours. */
+  /** Not a top-up's gateway order: an online order's capture/failure (BR-316), or not ours. */
   async function delegateToOrders(event: ReturnType<PaymentGateway['parseEvent']>): Promise<WebhookResponse> {
     const handled = await orderPayments.handleWebhookEvent(event);
     return handled.duplicate === undefined ? { received: true } : { received: true, duplicate: handled.duplicate };

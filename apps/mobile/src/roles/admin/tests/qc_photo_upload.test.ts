@@ -1,5 +1,5 @@
 /**
- * BR-303: the Receiving wizard's Quality Check Photos, pure parts
+ * BR-314: the Receiving wizard's Quality Check Photos, pure parts
  * (screens/warehouse/receiving-qc/qcPhotoUpload.ts). Up to five photos, each
  * uploaded as a QC_PHOTO when picked; the quality check sends only the finished
  * photos' upload ids; a running or failed upload holds the wizard; removing a
@@ -83,12 +83,12 @@ beforeEach(() => {
   );
 });
 
-describe('BR-303: at most five photos, and removal takes a photo out of what is sent', () => {
-  it('BR-303: the limit is the API contract\'s five', () => {
+describe('BR-314: at most five photos, and removal takes a photo out of what is sent', () => {
+  it('BR-314: the limit is the API contract\'s five', () => {
     expect(QC_PHOTOS_MAX).toBe(5);
   });
 
-  it('BR-303: a sixth photo is not added, and the Add box goes away at five', () => {
+  it('BR-314: a sixth photo is not added, and the Add box goes away at five', () => {
     const five = uploaded(5);
     expect(canAddQcPhoto(five)).toBe(false);
     expect(canAddQcPhoto(uploaded(4))).toBe(true);
@@ -97,7 +97,7 @@ describe('BR-303: at most five photos, and removal takes a photo out of what is 
     expect(qcPhotoUploadIds(six)).toEqual(['up-1', 'up-2', 'up-3', 'up-4', 'up-5']);
   });
 
-  it('BR-303: the same thumbnail id is never added twice', () => {
+  it('BR-314: the same thumbnail id is never added twice', () => {
     const state = run([
       { type: 'added', localId: 'p1', file: FILE },
       { type: 'added', localId: 'p1', file: FILE },
@@ -105,7 +105,7 @@ describe('BR-303: at most five photos, and removal takes a photo out of what is 
     expect(state.photos).toHaveLength(1);
   });
 
-  it('BR-303: removing a finished or failed photo takes it out of the upload ids; a running upload cannot be removed', () => {
+  it('BR-314: removing a finished or failed photo takes it out of the upload ids; a running upload cannot be removed', () => {
     let state = run([{ type: 'removed', localId: 'p2' }], uploaded(3));
     expect(qcPhotoUploadIds(state)).toEqual(['up-1', 'up-3']);
 
@@ -121,22 +121,22 @@ describe('BR-303: at most five photos, and removal takes a photo out of what is 
   });
 });
 
-describe('BR-303: upload progress, failure and retry', () => {
-  it('BR-303: progress is clamped to 0-100; success records the upload id', () => {
+describe('BR-314: upload progress, failure and retry', () => {
+  it('BR-314: progress is clamped to 0-100; success records the upload id', () => {
     let state = run([{ type: 'added', localId: 'p1', file: FILE }, { type: 'progress', localId: 'p1', pct: 140.4 }]);
     expect(state.photos[0]!.status).toEqual({ kind: 'uploading', pct: 100 });
     state = run([{ type: 'uploaded', localId: 'p1', uploadId: 'up-9' }], state);
     expect(state.photos[0]!.status).toEqual({ kind: 'uploaded', uploadId: 'up-9' });
   });
 
-  it('BR-303: a failed upload is kept on screen with its file, and retry starts it again', () => {
+  it('BR-314: a failed upload is kept on screen with its file, and retry starts it again', () => {
     let state = run([{ type: 'added', localId: 'p1', file: FILE }, { type: 'failed', localId: 'p1', error: 'failed' }]);
     expect(state.photos[0]).toMatchObject({ file: FILE, status: { kind: 'failed', error: 'failed' } });
     state = run([{ type: 'retried', localId: 'p1' }], state);
     expect(state.photos[0]!.status).toEqual({ kind: 'uploading', pct: 0 });
   });
 
-  it('BR-303: a running upload holds the wizard, then a failed one does, then nothing', () => {
+  it('BR-314: a running upload holds the wizard, then a failed one does, then nothing', () => {
     const running = run([{ type: 'added', localId: 'p2', file: FILE }], uploaded(1));
     expect(qcPhotosBlocker(running)).toBe('uploading');
     const failed = run([{ type: 'failed', localId: 'p2', error: 'failed' }], running);
@@ -148,21 +148,21 @@ describe('BR-303: upload progress, failure and retry', () => {
   });
 });
 
-describe('BR-303: uploading a QC photo', () => {
-  it('BR-303: signs and PUTs the picked photo as QC_PHOTO and returns the upload id', async () => {
+describe('BR-314: uploading a QC photo', () => {
+  it('BR-314: signs and PUTs the picked photo as QC_PHOTO and returns the upload id', async () => {
     signedUploadMocks.uploadSignedFile.mockResolvedValue({ id: 'up-1' });
     await expect(uploadQcPhoto(FILE)).resolves.toEqual({ kind: 'uploaded', uploadId: 'up-1' });
     const [input] = signedUploadMocks.uploadSignedFile.mock.calls[0]!;
     expect(input).toMatchObject({ purpose: 'QC_PHOTO', contentType: 'image/jpeg', sizeBytes: 5, fileName: 'dock-1.jpg' });
   });
 
-  it('BR-303: a photo over the shared upload limit is refused before anything is read or signed', async () => {
+  it('BR-314: a photo over the shared upload limit is refused before anything is read or signed', async () => {
     await expect(uploadQcPhoto({ ...FILE, sizeBytes: UPLOAD_MAX_BYTES + 1 })).resolves.toEqual({ kind: 'error', error: 'tooLarge' });
     expect(fetch).not.toHaveBeenCalled();
     expect(signedUploadMocks.uploadSignedFile).not.toHaveBeenCalled();
   });
 
-  it('BR-303: failures are classified: 422 on sizeBytes is too large, 422 on contentType is wrong type, 403 or offline is failed', async () => {
+  it('BR-314: failures are classified: 422 on sizeBytes is too large, 422 on contentType is wrong type, 403 or offline is failed', async () => {
     signedUploadMocks.uploadSignedFile.mockRejectedValueOnce(problem(422, 'VALIDATION_FAILED', { 'body.sizeBytes': ['too big'] }));
     await expect(uploadQcPhoto(FILE)).resolves.toEqual({ kind: 'error', error: 'tooLarge' });
     signedUploadMocks.uploadSignedFile.mockRejectedValueOnce(problem(422, 'VALIDATION_FAILED', { 'body.contentType': ['images only'] }));
@@ -173,7 +173,7 @@ describe('BR-303: uploading a QC photo', () => {
     await expect(uploadQcPhoto(FILE)).resolves.toEqual({ kind: 'error', error: 'failed' });
   });
 
-  it('BR-303: add = pick, show at once, then upload; the events land in that order', async () => {
+  it('BR-314: add = pick, show at once, then upload; the events land in that order', async () => {
     pickerMocks.pick.mockResolvedValue([{ uri: 'content://x/1', name: 'dock-1.jpg', type: 'image/jpeg', size: 5 }]);
     signedUploadMocks.uploadSignedFile.mockImplementation(async (_input, opts: { onProgress?: (p: number) => void }) => {
       opts.onProgress?.(50);
@@ -185,7 +185,7 @@ describe('BR-303: uploading a QC photo', () => {
     expect(qcPhotoUploadIds(run(events))).toEqual(['up-7']);
   });
 
-  it('BR-303: a refused pick (not an image) is reported and uploads nothing; a cancelled pick does nothing; at five the picker is not opened', async () => {
+  it('BR-314: a refused pick (not an image) is reported and uploads nothing; a cancelled pick does nothing; at five the picker is not opened', async () => {
     pickerMocks.pick.mockResolvedValueOnce([{ uri: 'content://x/2', name: 'scan.pdf', type: 'application/pdf', size: 5 }]);
     const events: QcPhotosEvent[] = [];
     await addQcPhoto(initialQcPhotosState, (e) => events.push(e), () => 'p1');
@@ -203,7 +203,7 @@ describe('BR-303: uploading a QC photo', () => {
     expect(signedUploadMocks.uploadSignedFile).not.toHaveBeenCalled();
   });
 
-  it('BR-303: retrying a failed photo re-sends the same file', async () => {
+  it('BR-314: retrying a failed photo re-sends the same file', async () => {
     signedUploadMocks.uploadSignedFile.mockResolvedValue({ id: 'up-2' });
     const events: QcPhotosEvent[] = [];
     await sendQcPhoto('p1', FILE, (e) => events.push(e));
@@ -213,15 +213,15 @@ describe('BR-303: uploading a QC photo', () => {
   });
 });
 
-describe('BR-303: the quality check body', () => {
-  it('BR-303: without photos the body is exactly what it was (no photoUploadIds key)', () => {
+describe('BR-314: the quality check body', () => {
+  it('BR-314: without photos the body is exactly what it was (no photoUploadIds key)', () => {
     const body = withQcPhotos(BASE_BODY, []);
     expect(body).toEqual(BASE_BODY);
     expect(body).not.toHaveProperty('photoUploadIds');
     expect(body).not.toHaveProperty('photos');
   });
 
-  it('BR-303: the finished photos go as photoUploadIds, in the order added; never the old photos field', () => {
+  it('BR-314: the finished photos go as photoUploadIds, in the order added; never the old photos field', () => {
     const state = run([{ type: 'added', localId: 'late', file: FILE }], uploaded(2));
     const body = withQcPhotos(BASE_BODY, qcPhotoUploadIds(state));
     expect(body.photoUploadIds).toEqual(['up-1', 'up-2']);
@@ -229,7 +229,7 @@ describe('BR-303: the quality check body', () => {
     expect(() => withQcPhotos(BASE_BODY, ['a', 'b', 'c', 'd', 'e', 'f'])).toThrow(RangeError);
   });
 
-  it('BR-303: a retried submit re-sends the same ids under the same Idempotency-Key and uploads nothing again', async () => {
+  it('BR-314: a retried submit re-sends the same ids under the same Idempotency-Key and uploads nothing again', async () => {
     const receipt = { id: 'grn-1', status: 'AWAITING_QC' } as GoodsReceiptDto;
     const keyRing = createReceivingKeyRing(((n) => () => `key-${(n += 1)}`)(0));
     const photos = uploaded(2);
@@ -266,8 +266,8 @@ describe('BR-303: the quality check body', () => {
   });
 });
 
-describe('BR-303: only signed URLs are drawn', () => {
-  it('BR-303: http(s) URLs pass; a raw storage key, an empty value or nothing is dropped', () => {
+describe('BR-314: only signed URLs are drawn', () => {
+  it('BR-314: http(s) URLs pass; a raw storage key, an empty value or nothing is dropped', () => {
     expect(
       displayableQcPhotoUrls([
         'https://files.test/qc_photo/a.jpg?sig=abc',

@@ -53,7 +53,7 @@ const qcQuantity = /^[0-9]{1,9}(\.[0-9]{1,3})?$/;
 const MEASURED_VALUE_COLUMN_MAX = 9_999_999.999;
 
 /**
- * BR-303: the most photos one quality check carries (docs/openapi.yaml QualityCheckCreate
+ * BR-314: the most photos one quality check carries (docs/openapi.yaml QualityCheckCreate
  * `photoUploadIds.maxItems`, the same 5 the old `photos` array allowed). The admin app mirrors it
  * in receiving-qc/qcPhotoUpload.ts QC_PHOTOS_MAX.
  */
@@ -125,7 +125,7 @@ export const createGoodsReceiptBody = z
       .max(PACKAGE_COUNT_MAX, `packageCount must be at most ${PACKAGE_COUNT_MAX}`)
       .optional(),
     packageUnit: z.enum(packageUnits).optional(),
-    // BR-310: why the delivery is short of what the purchase order still expects. Whether it is
+    // BR-321: why the delivery is short of what the purchase order still expects. Whether it is
     // required (and whether the note is) depends on the shortfall, which only the SERVICE can
     // compute (from the stored order and its earlier receipts), so the schema checks the shape only.
     // Optional, not defaulted, so a body without them keeps its Idempotency-Key binding (BR-118).
@@ -211,7 +211,7 @@ export const qualityCheckCreateBody = z
     moisturePct: z.number().min(0).max(100).optional(),
     visualScore: z.number().int().min(0).max(10).optional(),
     defectNotes: z.string().max(500).optional(),
-    // BR-303: the check's photos are the caller's own QC_PHOTO uploads, by upload id; the service
+    // BR-314: the check's photos are the caller's own QC_PHOTO uploads, by upload id; the service
     // stores their storage keys and every response serves them as signed read URLs. Optional
     // rather than defaulted, so a body without it parses as before and keeps its Idempotency-Key
     // binding (BR-118).
@@ -219,10 +219,10 @@ export const qualityCheckCreateBody = z
       .array(z.string().uuid('photoUploadIds must be upload ids (UUIDs)'))
       .max(QC_PHOTOS_MAX, `At most ${QC_PHOTOS_MAX} photos`)
       .optional(),
-    // BR-303: no longer a way in. It took any string and stored it, and a stored key is now signed
+    // BR-314: no longer a way in. It took any string and stored it, and a stored key is now signed
     // for reading, so a caller-chosen key would read any object in storage. Kept (empty) so
     // existing callers that send `photos: []` still pass `.strict()`.
-    photos: z.array(z.string()).max(0, 'photos cannot be set; attach photos with photoUploadIds (BR-303)').default([]),
+    photos: z.array(z.string()).max(0, 'photos cannot be set; attach photos with photoUploadIds (BR-314)').default([]),
     priceAdjustment: z.string().default('0.00'),
     storageLocation: z.string().max(40).optional(),
     // BR-125: a live, active storage location of the receipt's warehouse, linked to the batch. The
@@ -323,8 +323,8 @@ export const goodsReceiptResponse = z.object({
   // BR-123: null / null when no package count was recorded.
   packageCount: z.number().int().nullable().optional(),
   packageUnit: z.enum(packageUnits).nullable().optional(),
-  // BR-310: the shortfall the server computed at intake (kg string, 3 decimals), the reason and the
-  // note; all null when the receipt was not short, and for receipts recorded before BR-310.
+  // BR-321: the shortfall the server computed at intake (kg string, 3 decimals), the reason and the
+  // note; all null when the receipt was not short, and for receipts recorded before BR-321.
   shortfallQtyKg: z.string().nullable().optional(),
   shortfallReason: z.enum(shortfallReasons).nullable().optional(),
   shortfallNote: z.string().nullable().optional(),

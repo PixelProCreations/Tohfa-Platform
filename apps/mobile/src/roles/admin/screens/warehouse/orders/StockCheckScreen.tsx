@@ -12,7 +12,7 @@
  *
  * Live data: the order (id, number) is GET /admin/orders/{orderId}; the lines,
  * figures and statuses are GET /admin/orders/{id}/stock-check. The rule now
- * exists: BR-309 (owner decision 2026-12-15). Per line the server counts what
+ * exists: BR-320 (owner decision 2026-12-15). Per line the server counts what
  * checkout already set aside for THIS order plus what is free on the shelf at
  * the order's warehouse, against what was ordered, and decides IN_STOCK /
  * SHORTAGE and the order's AVAILABLE / INSUFFICIENT. The screen shows those
@@ -50,7 +50,7 @@ export interface StockCheckScreenProps extends OrderScreenBaseProps, OrdersLiveS
   initialStep?: StockCheckStep | undefined;
   /** The order; undefined while loading or when the route names no order the API knows. */
   order?: OrderDetailView | undefined;
-  /** BR-309: the server's stock check for the order; undefined while loading. */
+  /** BR-320: the server's stock check for the order; undefined while loading. */
   stock?: StockCheckView | undefined;
 }
 
@@ -167,7 +167,7 @@ interface CheckStepViewProps {
 function CheckStepView({ order, stock, canMarkPacked, onBack, onReviewShortage, onNavigate }: CheckStepViewProps) {
   const stockItems = stock.lines;
   const shortageCount = stock.shortLines.length;
-  // BR-309: the server's order status decides; the screen never works it out.
+  // BR-320: the server's order status decides; the screen never works it out.
   const hasShortage = stock.status === 'INSUFFICIENT';
 
   return (
@@ -270,7 +270,7 @@ interface ShortageStepViewProps {
 }
 
 /**
- * One block per SHORTAGE line (BR-309), in line order: how much is short, the
+ * One block per SHORTAGE line (BR-320), in line order: how much is short, the
  * ordered / available / short figures, then the free shelf and what is already
  * set aside for this order. With no short line (a deep link to this step) it
  * says the order is in stock.

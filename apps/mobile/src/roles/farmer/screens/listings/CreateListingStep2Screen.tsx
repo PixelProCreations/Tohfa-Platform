@@ -336,7 +336,7 @@ export function CreateListingStep2Screen({
 
         {/* Crop Card */}
         <View style={styles.cropCard}>
-          {/* BR-263 / BR-313: the crop type's own image (admin upload, signed URL), or this empty neutral
+          {/* BR-263 / BR-324: the crop type's own image (admin upload, signed URL), or this empty neutral
               tile when it has none or the signed URL has expired. Never a bundled stock photo. */}
           <View style={styles.cropPhotoBox}>
             <CropThumb uri={crop.imageUrl} label={crop.displayName} fallback={null} style={styles.cropPhotoImg} />

@@ -3,7 +3,7 @@ import { isCalendarDate } from '../certifications/certifications.schema.js';
 
 // docs/openapi.yaml PurchaseOrderStatus and the database enum po_status (migration 0001). This
 // list used to say FULLY_RECEIVED / CLOSED, values the database cannot hold, so `status=RECEIVED`
-// on the list was refused; BR-310 is the first code path that moves an order past ISSUED.
+// on the list was refused; BR-321 is the first code path that moves an order past ISSUED.
 export const poStatuses = [
   'ISSUED',
   'PARTIALLY_RECEIVED',
@@ -16,9 +16,9 @@ export const produceGrades = ['GRADE_1', 'GRADE_2', 'GRADE_3', 'REJECT'] as cons
 export type ProduceGrade = (typeof produceGrades)[number];
 
 /**
- * BR-310 (UNCONFIRMED set): why a farmer delivery came in short of what the purchase order still
+ * BR-321 (UNCONFIRMED set): why a farmer delivery came in short of what the purchase order still
  * expected, and why an order was closed short. Mirrored by docs/openapi.yaml ShortfallReason and
- * the CHECK constraints of migration 0256.
+ * the CHECK constraints of migration 0264.
  */
 export const shortfallReasons = [
   'TRANSIT_LOSS',
@@ -29,7 +29,7 @@ export const shortfallReasons = [
 ] as const;
 export type ShortfallReason = (typeof shortfallReasons)[number];
 
-/** BR-310: the free-text note next to a shortfall reason; same 500 bound as the other receiving notes. */
+/** BR-321: the free-text note next to a shortfall reason; same 500 bound as the other receiving notes. */
 export const SHORTFALL_NOTE_MAX = 500;
 export const shortfallNote = z
   .string()
@@ -94,7 +94,7 @@ export const purchaseOrderResponse = z.object({
   issuedAt: z.string(),
   // BR-119: crop_master.name, joined in the read; null when the crop row is missing.
   cropName: z.string().nullable().optional(),
-  // BR-310: set when an admin closed the order short (the balance will not be delivered); null
+  // BR-321: set when an admin closed the order short (the balance will not be delivered); null
   // otherwise. Optional because the approval response (createForListing) does not read them.
   shortClosedAt: z.string().nullable().optional(),
   shortCloseReason: z.enum(shortfallReasons).nullable().optional(),
@@ -114,7 +114,7 @@ export const goodsReceiptSummary = z.object({
   receivedAt: z.string(),
   // BR-119: the purchase order's crop name, joined in the receipts query (no per-row lookup).
   cropName: z.string().nullable().optional(),
-  // BR-310: the shortfall recorded at intake; null when the receipt was not short or predates BR-310.
+  // BR-321: the shortfall recorded at intake; null when the receipt was not short or predates BR-321.
   shortfallQtyKg: z.string().nullable().optional(),
   shortfallReason: z.enum(shortfallReasons).nullable().optional(),
   shortfallNote: z.string().nullable().optional(),
@@ -150,7 +150,7 @@ export const listPurchaseOrdersResponse = z.object({
 export type ListPurchaseOrdersResponse = z.infer<typeof listPurchaseOrdersResponse>;
 
 /**
- * BR-310: POST /admin/purchase-orders/{id}/close-short. The reason is required; the note is
+ * BR-321: POST /admin/purchase-orders/{id}/close-short. The reason is required; the note is
  * required when the reason is OTHER (the same rule as a short receipt's note).
  */
 export const closeShortBody = z

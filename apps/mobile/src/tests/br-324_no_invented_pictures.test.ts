@@ -1,5 +1,5 @@
 /**
- * BR-313: no invented or default pictures. A product, cart line, order thumbnail or listing crop shows
+ * BR-324: no invented or default pictures. A product, cart line, order thumbnail or listing crop shows
  * its own admin-uploaded picture, or an empty neutral tile; never a bundled stock photo.
  *
  * Source-reading (plain Node, no React): the screens below must not reach for the bundled stock art
@@ -34,9 +34,9 @@ const CUSTOMER_PICTURE_FILES = [
   'roles/customer/screens/OrderTrackingScreen.tsx',
 ];
 
-describe('BR-313: no invented or default pictures', () => {
+describe('BR-324: no invented or default pictures', () => {
   for (const file of LISTING_SCREENS) {
-    it(`BR-313: ${file} shows the crop's own picture or an empty tile, never a stock photo`, () => {
+    it(`BR-324: ${file} shows the crop's own picture or an empty tile, never a stock photo`, () => {
       const src = read(file);
       for (const re of STOCK) expect(src).not.toMatch(re);
       // The crop's own picture goes through CropThumb with no fallback picture.
@@ -46,7 +46,7 @@ describe('BR-313: no invented or default pictures', () => {
   }
 
   for (const file of CUSTOMER_PICTURE_FILES) {
-    it(`BR-313: ${file} never substitutes a bundled product picture`, () => {
+    it(`BR-324: ${file} never substitutes a bundled product picture`, () => {
       const src = read(file);
       // HomeScreen keeps CategoryImages for the pre-existing "Fresh Finds" category circles (outside this
       // rule's scope, reported to the owner); the rails test below pins that the rails do not use them.
@@ -59,7 +59,7 @@ describe('BR-313: no invented or default pictures', () => {
     });
   }
 
-  it('BR-313: the Home category rails take only the category\'s own uploaded imageUrl', () => {
+  it('BR-324: the Home category rails take only the category\'s own uploaded imageUrl', () => {
     const src = read('roles/customer/screens/HomeScreen.tsx');
     const rails = src.slice(src.indexOf('ADMIN-CURATED RAILS'), src.indexOf('ADMIN-CURATED RAILS') + 1500);
     expect(rails).not.toMatch(/resolveCategoryImage/);
@@ -69,12 +69,12 @@ describe('BR-313: no invented or default pictures', () => {
     expect(src).not.toMatch(/id: 'c19'/);
   });
 
-  it('BR-313: the cart bar shows empty tiles, not default fruit pictures, when a line has no picture', () => {
+  it('BR-324: the cart bar shows empty tiles, not default fruit pictures, when a line has no picture', () => {
     const src = read('roles/customer/screens/ProductModals.tsx');
     expect(src).not.toMatch(/foryouWatermelon|foryouStrawberries/);
   });
 
-  it('BR-313: an order thumbnail picture may be null and every consumer guards it', () => {
+  it('BR-324: an order thumbnail picture may be null and every consumer guards it', () => {
     expect(read('roles/customer/api/orders.ts')).toMatch(/imageUrl: string \| null/);
     // OrderTracking used to hand `firstThumb.imageUrl` to <Image> whenever a thumbnail existed.
     expect(read('roles/customer/screens/OrderTrackingScreen.tsx')).not.toMatch(/firstThumb \? <Image/);

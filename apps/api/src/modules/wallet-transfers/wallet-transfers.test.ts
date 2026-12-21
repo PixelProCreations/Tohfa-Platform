@@ -49,7 +49,7 @@ class World {
   audits: AuditEntry[] = [];
   events: { name: string; payload: unknown }[] = [];
   locks: string[][] = [];
-  // BR-316: these BR-150 cases run with the OTP switch off; the OTP path is covered in wallet-transfers.br316.test.ts.
+  // BR-327: these BR-150 cases run with the OTP switch off; the OTP path is covered in wallet-transfers.br327.test.ts.
   config: TransferConfigRaw = { enabled: true, minAmount: '10.00', maxPerTxn: '2000.00', maxDaily: '5000.00', maxMonthly: '20000.00', maxDailyCount: 10, otpRequired: false, fee: '0.00' };
   /** Sent earlier this month but not today (BR-150e monthly cap). */
   sentEarlierThisMonth = parseMoney('0');
@@ -103,7 +103,7 @@ class World {
     getLookupLimits: async () => ({ perCustomerPerHour: 10, perIpPerHour: 30 }),
     // Mirrors the SQL: only ACTIVE, non-deleted customers whose wallet (if any) is ACTIVE.
     findCustomerByMobile: async (_db, m) => PEOPLE.find((c) => c.mobile === m && this.eligible(c.customer_id)) ?? null,
-    // BR-316 additions, unused by the BR-150 cases (covered in wallet-transfers.br316.test.ts).
+    // BR-327 additions, unused by the BR-150 cases (covered in wallet-transfers.br327.test.ts).
     findCustomerByWalletCode: async () => null,
     listRecentRecipients: async () => [],
     findOtpChallenge: async () => null,
@@ -188,7 +188,7 @@ describe('wallet transfers (BR-150)', () => {
     expect(w.balances.get(`w-${B.customer_id}`)).toBe('120.50'); // recipient wallet created on demand
     expect(w.transfers).toHaveLength(1);
     expect(res).toMatchObject({ direction: 'SENT', amount: '120.50', balanceAfter: '379.50', note: 'veg share', status: 'COMPLETED' });
-    // BR-316 (owner decision 2026-12-17, UNCONFIRMED): the create response names the recipient in full; mobile stays masked.
+    // BR-327 (owner decision 2026-12-17, UNCONFIRMED): the create response names the recipient in full; mobile stays masked.
     expect(res.counterparty).toEqual({ displayName: 'Bala Kumar', mobileMasked: '*********0002' });
     expect(() => createTransferResponse.parse(res)).not.toThrow();
     expect(w.locks[0]!.sort()).toEqual([`w-${A.customer_id}`, `w-${B.customer_id}`].sort());
@@ -311,7 +311,7 @@ describe('wallet transfers (BR-150)', () => {
     }
   });
 
-  it('BR-150g (amended by BR-316): lookup returns the full name and only a masked mobile', async () => {
+  it('BR-150g (amended by BR-327): lookup returns the full name and only a masked mobile', async () => {
     const w = new World();
     const r = await w.service().lookup(actorA, { mobile: B.mobile });
     expect(r).toEqual({ displayName: 'Bala Kumar', mobileMasked: '*********0002' });

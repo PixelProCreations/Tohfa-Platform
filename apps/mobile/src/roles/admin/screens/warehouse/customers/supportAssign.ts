@@ -1,5 +1,5 @@
 /**
- * BR-318: pure logic of customer support ticket assignment (no React, so it is unit-tested).
+ * BR-329: pure logic of customer support ticket assignment (no React, so it is unit-tested).
  *
  * Only SUPER_ADMIN and TOHFA_ADMIN (docs/rbac.json `support.ticket.manage_any`) may assign. Every
  * reader of a ticket sees its assignee; the gate below only decides whether to OFFER the control.

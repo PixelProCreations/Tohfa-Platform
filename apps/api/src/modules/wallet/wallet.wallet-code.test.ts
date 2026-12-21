@@ -1,6 +1,6 @@
 /**
- * BR-316: GET /wallets/me carries the caller's own public wallet ID (`walletCode`), read from the
- * wallet row (migration 0258). The wallet is read with `SELECT *`, so before 0258 is applied the
+ * BR-327: GET /wallets/me carries the caller's own public wallet ID (`walletCode`), read from the
+ * wallet row (migration 0266). The wallet is read with `SELECT *`, so before 0266 is applied the
  * key is simply absent from the row and the field is null instead of the endpoint failing.
  */
 import { describe, expect, it } from 'vitest';
@@ -25,15 +25,15 @@ function svc(r: WalletRow) {
   return createWalletService({ repo, db, runTx: async (fn) => fn(db) });
 }
 
-describe('BR-316: own wallet ID on GET /wallets/me', () => {
-  it('BR-316y: walletCode is the row\'s wallet_code and the response passes the strict schema', async () => {
+describe('BR-327: own wallet ID on GET /wallets/me', () => {
+  it('BR-327y: walletCode is the row\'s wallet_code and the response passes the strict schema', async () => {
     const res = await svc(row({ wallet_code: 'TOHFA123456782' })).getWalletWithLimits(actor);
     expect(res.walletCode).toBe('TOHFA123456782');
     expect(res.balance).toBe('1280.00');
     expect(() => walletResponse.parse(res)).not.toThrow();
   });
 
-  it('BR-316z: before migration 0258 (no wallet_code key on the row) walletCode is null, not an error', async () => {
+  it('BR-327z: before migration 0266 (no wallet_code key on the row) walletCode is null, not an error', async () => {
     const res = await svc(row()).getWalletWithLimits(actor);
     expect(res.walletCode).toBeNull();
     expect(() => walletResponse.parse(res)).not.toThrow();

@@ -13,7 +13,7 @@
  * Both wallets are row-locked (id order) before the caps are read, so concurrent sends from one
  * wallet are serialised: they can neither overdraw nor both slip under a daily/monthly cap.
  *
- * BR-316 (owner Figma designs 2026-12-17): the recipient is named by mobile OR public wallet code;
+ * BR-327 (owner Figma designs 2026-12-17): the recipient is named by mobile OR public wallet code;
  * while system_config `wallet.transfer_otp_required` is true the send needs an OTP that was sent
  * to the sender's own registered mobile, BOUND to this recipient identifier and amount, and used
  * once; the debit is amount + the configured fee (integer paise), the credit is the amount.
@@ -75,7 +75,7 @@ const DEFAULT_LOOKUP_FLOOR_MS = 150;
 /** Same body for every "no eligible recipient" outcome: unknown, disabled, deleted or frozen. */
 const RECIPIENT_NOT_FOUND_DETAIL = 'No customer account uses this mobile number.';
 const RECIPIENT_CODE_NOT_FOUND_DETAIL = 'No customer wallet has this wallet ID.';
-/** otp_verifications.purpose for a transfer confirmation (0258 widens the CHECK). */
+/** otp_verifications.purpose for a transfer confirmation (0266 widens the CHECK). */
 export const TRANSFER_OTP_PURPOSE = 'WALLET_TRANSFER';
 /** One body for "no such challenge", "not yours", "wrong purpose": nothing to tell them apart. */
 const OTP_UNKNOWN_DETAIL = 'This OTP is not valid. Request a new one.';
@@ -87,7 +87,7 @@ interface RecipientSelector {
 }
 
 /**
- * BR-316: what an OTP is bound to. The identifier as typed (not the resolved customer), so a bound
+ * BR-327: what an OTP is bound to. The identifier as typed (not the resolved customer), so a bound
  * OTP used against any other recipient is OTP_INVALID before the recipient is even looked up and a
  * stolen OTP cannot be used to probe numbers.
  */
@@ -128,16 +128,16 @@ interface TransferConfig {
   maxDaily: Money;
   maxMonthly: Money;
   maxDailyCount: number;
-  /** BR-316: anything but boolean false means required (fail safe). */
+  /** BR-327: anything but boolean false means required (fail safe). */
   otpRequired: boolean;
-  /** BR-316: >= 0.00; a missing key is 0.00, a malformed one fails closed. */
+  /** BR-327: >= 0.00; a missing key is 0.00, a malformed one fails closed. */
   fee: Money;
 }
 
 function configFee(v: unknown): Money {
   if (v === null || v === undefined) return ZERO;
   if (typeof v === 'string' && isMoney(v) && !isNegative(parseMoney(v))) return parseMoney(v);
-  throw new AppError('INTERNAL', { detail: 'system_config.wallet_transfer.fee is not a money value >= 0 (BR-316).' });
+  throw new AppError('INTERNAL', { detail: 'system_config.wallet_transfer.fee is not a money value >= 0 (BR-327).' });
 }
 
 function configMoney(key: string, v: unknown): Money {
@@ -152,11 +152,11 @@ function configCount(key: string, v: unknown): number {
 
 export interface WalletTransfersService {
   lookup(actor: Actor, body: TransferLookupBody): Promise<TransferRecipient>;
-  /** BR-316: limits, fee and the OTP switch for the "Send Money" screen. */
+  /** BR-327: limits, fee and the OTP switch for the "Send Money" screen. */
   config(actor: Actor): Promise<TransferConfigResponse>;
-  /** BR-316: the caller's own recent recipients (sent transfers only). */
+  /** BR-327: the caller's own recent recipients (sent transfers only). */
   recipients(actor: Actor, query: RecentRecipientsQuery): Promise<RecentRecipientsResponse>;
-  /** BR-316: quote + OTP to the caller's own mobile, bound to this recipient and amount. */
+  /** BR-327: quote + OTP to the caller's own mobile, bound to this recipient and amount. */
   requestOtp(actor: Actor, body: TransferOtpBody): Promise<TransferOtpResponse>;
   send(actor: Actor, scope: ResolvedScope, body: CreateTransferBody, idempotencyKey: string | undefined): Promise<CreateTransferResponse>;
   list(actor: Actor, query: ListTransfersQuery): Promise<ListTransfersResponse>;
@@ -262,7 +262,7 @@ export function createWalletTransfersService(
   }
 
   /**
-   * BR-316: the OTP must be this caller's WALLET_TRANSFER challenge, unused, unlocked, unexpired,
+   * BR-327: the OTP must be this caller's WALLET_TRANSFER challenge, unused, unlocked, unexpired,
    * bound to this recipient identifier and amount, with the right code. A wrong code is counted on
    * the POOL (`db`), so the rollback of this failed send does not undo it; the claim is made on
    * `tx`, so a send that fails later (balance, caps) leaves the OTP usable for a retry.
@@ -351,7 +351,7 @@ export function createWalletTransfersService(
         await loadEnabledConfig(db);
         await assertSenderEligible(db, me);
         const r = await resolveRecipient(db, me, selectorOf({ recipientMobile: body.mobile, recipientWalletCode: body.walletCode }));
-        // BR-316 (owner decision, UNCONFIRMED): the real name, like UPI apps; the mobile stays masked.
+        // BR-327 (owner decision, UNCONFIRMED): the real name, like UPI apps; the mobile stays masked.
         return { displayName: r.full_name.trim(), mobileMasked: maskMobile(r.mobile) };
       } finally {
         // Pad found and not-found alike so response time does not tell them apart.
@@ -420,7 +420,7 @@ export function createWalletTransfersService(
           key,
           operation: OPERATION,
           // The OTP is deliberately NOT part of the fingerprint: a replay of the same transfer needs
-          // no fresh OTP (BR-316p), and the claim comes before any OTP check.
+          // no fresh OTP (BR-327p), and the claim comes before any OTP check.
           request: sel.recipientMobile !== undefined
             ? { recipientMobile: sel.recipientMobile, amount, note }
             : { recipientWalletCode: sel.recipientWalletCode, amount, note },
@@ -433,7 +433,7 @@ export function createWalletTransfersService(
         const sender = await assertSenderEligible(tx, me);
         if (cfg.otpRequired) await verifyTransferOtp(tx, actor, sender.mobile, sel, amount, body.otp);
         const recipient = await resolveRecipient(tx, me, sel);
-        // BR-316: integer paise. The sender pays amount + fee; the recipient receives the amount.
+        // BR-327: integer paise. The sender pays amount + fee; the recipient receives the amount.
         const fee = cfg.fee;
         const total = add(amount, fee);
         const senderWallet = await walletFor(tx, me);

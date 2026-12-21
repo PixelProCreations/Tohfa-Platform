@@ -12,7 +12,7 @@
  *   quantity_verification  the received (gross) weight, against the ordered quantity
  *   quantity_detail        M2-06 "<product> — Quantity": expected / received /
  *                          difference and the shortage or excess detail
- *                          Both quantity steps ask for a shortfall reason (BR-310)
+ *                          Both quantity steps ask for a shortfall reason (BR-321)
  *                          while the received weight is below the expected one:
  *                          one of five reasons, and a note (required for Other,
  *                          at most 500 characters). Continue and the submit wait
@@ -23,7 +23,7 @@
  *                          reason it does not need. A resumed receipt is not
  *                          created again, so it is not asked for.
  *   quality_check          the five checklist rows, moisture, visual score, defect notes,
- *                          and up to five Quality Check Photos (BR-303)
+ *                          and up to five Quality Check Photos (BR-314)
  *   quality_summary        M2-07 Quality Summary: the checklist counts
  *   grade_verification     the assigned grade (may differ from the listed one); a
  *                          mismatch shows the quantity affected and a summary,
@@ -255,7 +255,7 @@ const QTY_STATUS_LABEL = {
   Match: 'receiving.qtyDetail.match',
 } as const;
 
-/** BR-303: why a picked or uploaded QC photo was refused (cropImageUpload.ts CropImageErrorKind). */
+/** BR-314: why a picked or uploaded QC photo was refused (cropImageUpload.ts CropImageErrorKind). */
 const QC_PHOTO_ERROR_TEXT = {
   tooLarge: 'receiving.qc.photos.error.tooLarge',
   wrongType: 'receiving.qc.photos.error.wrongType',
@@ -405,7 +405,7 @@ export function GoodsReceivingWizardScreen({
   const [grossInput, setGrossInput] = useState('');
   const grossGrams = pendingReceipt === undefined ? positiveGrams(grossInput) : resumedGross;
 
-  // Shortfall reason (BR-310): asked while the typed weight is below the ordered
+  // Shortfall reason (BR-321): asked while the typed weight is below the ordered
   // one, from the same figures the quantity steps show. A resumed receipt is
   // already recorded, so nothing is asked for it.
   const [shortfallReason, setShortfallReason] = useState<ShortfallReason | undefined>(undefined);
@@ -423,7 +423,7 @@ export function GoodsReceivingWizardScreen({
   const [visualScore, setVisualScore] = useState('');
   const [defectNotes, setDefectNotes] = useState('');
 
-  // Quality Check Photos (BR-303): uploaded when picked; the check sends their upload ids.
+  // Quality Check Photos (BR-314): uploaded when picked; the check sends their upload ids.
   const [qcPhotos, dispatchQcPhoto] = useReducer(qcPhotosReducer, initialQcPhotosState);
   /** One picker at a time: a second tap while it is open must not start a second photo. */
   const qcPhotoPicking = useRef(false);
@@ -512,7 +512,7 @@ export function GoodsReceivingWizardScreen({
     submittingRef.current = true;
     setIsSubmitting(true);
     const createBody = buildGoodsReceiptBody({ purchaseOrderId: ship.purchaseOrderId, warehouseId, grossGrams, vehicleNumber, shortageGrams, shortfallReason, shortfallNote });
-    // BR-303: the finished photos' upload ids only; a retry re-sends the same ids, nothing is uploaded again.
+    // BR-314: the finished photos' upload ids only; a retry re-sends the same ids, nothing is uploaded again.
     const qcBody = canQc ? withQcPhotos(buildQualityCheckBody(qcDraft), qcPhotoUploadIds(qcPhotos)) : null;
     const outcome = await submitReceiving(
       submission,
@@ -586,7 +586,7 @@ export function GoodsReceivingWizardScreen({
   };
 
   /**
-   * BR-310: the shortfall reason and its note, on both quantity steps while the
+   * BR-321: the shortfall reason and its note, on both quantity steps while the
    * delivery is short. Locked like the gross once a create was sent, so a
    * retry sends the same body.
    */
@@ -1180,7 +1180,7 @@ export function GoodsReceivingWizardScreen({
             placeholderTextColor={adminColors.placeholder}
           />
 
-          {/* BR-303: Quality Check Photos. Each uploads when picked; the check sends the upload ids. */}
+          {/* BR-314: Quality Check Photos. Each uploads when picked; the check sends the upload ids. */}
           <Text style={styles.inputLabel}>{t('receiving.qc.photos.title')}</Text>
           <View style={styles.qcPhotosRow}>
             {qcPhotos.photos.map((photo, index) => {
@@ -2051,7 +2051,7 @@ export function GoodsReceivingWizardScreen({
     // The assigned grade is the check's own answer; nothing is shown when that answer was lost.
     const confirmedGrade =
       qc === undefined ? null : gradeVerificationOf(ship.apiGrade, qc.assignedGrade, parseKgToGrams(result.receipt.grossQtyKg));
-    // BR-303: the photos the server stored, as the signed URLs it answered (never a raw key).
+    // BR-314: the photos the server stored, as the signed URLs it answered (never a raw key).
     const qcPhotoUrls = displayableQcPhotoUrls(qc?.photos);
     const isFullReject = outcome === 'REJECTED';
     const isFullAccept = outcome === 'ACCEPTED';
@@ -2746,7 +2746,7 @@ const styles = StyleSheet.create({
     color: adminColors.muted,
     marginTop: 4,
   },
-  /* BR-303: the picked photo fills its thumbnail; the badge stays outside the clip. */
+  /* BR-314: the picked photo fills its thumbnail; the badge stays outside the clip. */
   qcPhotoImage: {
     width: '100%',
     height: '100%',

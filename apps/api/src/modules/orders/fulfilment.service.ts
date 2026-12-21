@@ -127,7 +127,7 @@ export interface FulfilmentService {
   ): Promise<OrderIssueResponse>;
 
   /**
-   * BR-309 (supersedes the BR-156 maths): per line, what checkout already set aside for this order
+   * BR-320 (supersedes the BR-156 maths): per line, what checkout already set aside for this order
    * plus the free shelf, against what was ordered. Any status answers; out of scope is 404 (BR-30).
    */
   checkStock(
@@ -137,7 +137,7 @@ export interface FulfilmentService {
 
   /**
    * Get aggregated orders summary by status and warehouse (BR-163), and the number of CONFIRMED
-   * orders with a stock shortage under BR-309 (`stockShortageOrders`).
+   * orders with a stock shortage under BR-320 (`stockShortageOrders`).
    */
   getOrdersSummary(
     scope: ResolvedScope,
@@ -329,7 +329,7 @@ class WrongOtpAttempt extends Error {
 
 export function createFulfilmentService(opts: {
   repo?: FulfilmentRepo;
-  /** BR-309: the stock check figures (one statement shared by the check and the summary count). */
+  /** BR-320: the stock check figures (one statement shared by the check and the summary count). */
   stockRepo?: StockCheckRepo;
   db?: Executor;
   emitter?: EventEmitter;
@@ -1061,7 +1061,7 @@ export function createFulfilmentService(opts: {
         });
       }
 
-      // BR-309: one statement for every line (no per-line query), the rule applied once in TS.
+      // BR-320: one statement for every line (no per-line query), the rule applied once in TS.
       const figures = await stockRepo.stockFigures(db, { orderId: order.id });
       const result = evaluateOrderStock(figures);
       return {
@@ -1162,7 +1162,7 @@ export function createFulfilmentService(opts: {
         count: Number(r.count),
       }));
 
-      // BR-309: CONFIRMED orders (still to be packed) with at least one SHORTAGE line, under the same
+      // BR-320: CONFIRMED orders (still to be packed) with at least one SHORTAGE line, under the same
       // warehouse / from / to confinement as the counts above, read with the same statement and rule
       // as the single-order stock check.
       const shortageFilter: StockFigureFilter = { status: SHORTAGE_COUNTED_STATUS };

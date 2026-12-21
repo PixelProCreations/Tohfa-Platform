@@ -19,7 +19,7 @@ export const MOCK_RAZORPAY_KEY_SECRET = 'mock_key_secret';
 /**
  * Dev-only stand-in for the Razorpay sheet's signature. Under PAYMENT_PROVIDER=mock (refused in
  * production by config.ts) the verify endpoint accepts it for the mock gateway order, so the whole
- * order-payment flow can be exercised on a device without a Razorpay account (BR-305).
+ * order-payment flow can be exercised on a device without a Razorpay account (BR-316).
  */
 export const MOCK_CHECKOUT_SIGNATURE = 'MOCK_PAYMENT_SIGNATURE';
 

@@ -21,9 +21,9 @@
  * current status, the batch it was stocked as). No quality-check times: the
  * API keeps none on a receipt, so none are shown (never sample times).
  *
- * Shortfall (BR-310): when the server recorded one on the receipt, its size,
+ * Shortfall (BR-321): when the server recorded one on the receipt, its size,
  * reason and note are shown under the quantity summary; a receipt with none
- * (or one recorded before BR-310) shows nothing.
+ * (or one recorded before BR-321) shows nothing.
  *
  * Read-only: nothing here mutates. "Take Action" on a receipt awaiting its
  * quality check hands control to the host, which resumes the wizard on it.
@@ -384,7 +384,7 @@ export function ReceivingHistoryDetailScreen({
           </View>
         </View>
 
-        {/* ─── Shortfall (BR-310): only when the server recorded one ─── */}
+        {/* ─── Shortfall (BR-321): only when the server recorded one ─── */}
         {rec.shortfallGrams !== null && (
           <>
             <Text style={styles.sectionHeader}>{t('receiving.shortfall.history.title')}</Text>

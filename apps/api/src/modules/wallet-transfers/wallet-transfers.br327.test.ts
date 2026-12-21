@@ -1,5 +1,5 @@
 /**
- * BR-316 (owner Figma designs 2026-12-17, "Send Money"): wallet ID, recent recipients, OTP-confirmed
+ * BR-327 (owner Figma designs 2026-12-17, "Send Money"): wallet ID, recent recipients, OTP-confirmed
  * transfer, fee from config, full display name. Service against fake repos (no database), the same
  * pattern as wallet-transfers.test.ts.
  */
@@ -187,8 +187,8 @@ async function otpFor(svc: ReturnType<World['service']>, body: { recipientMobile
   return { challengeId: r.challengeId!, code: r._mockCode! };
 }
 
-describe('BR-316: wallet ID (public wallet code)', () => {
-  it('BR-316a: a wallet code is TOHFA + 9 digits whose last digit is a Luhn check digit', () => {
+describe('BR-327: wallet ID (public wallet code)', () => {
+  it('BR-327a: a wallet code is TOHFA + 9 digits whose last digit is a Luhn check digit', () => {
     expect(isValidWalletCode('TOHFA123456782')).toBe(true);
     expect(isValidWalletCode('TOHFA000000000')).toBe(true);
     expect(isValidWalletCode('TOHFA123456781')).toBe(false); // wrong check digit (one typo)
@@ -198,7 +198,7 @@ describe('BR-316: wallet ID (public wallet code)', () => {
     expect(isValidWalletCode('TOHFA1234567820')).toBe(false);
   });
 
-  it('BR-316b: lookup and create accept exactly one of mobile / wallet code (422 otherwise)', () => {
+  it('BR-327b: lookup and create accept exactly one of mobile / wallet code (422 otherwise)', () => {
     expect(transferLookupBody.safeParse({ mobile: B.mobile }).success).toBe(true);
     expect(transferLookupBody.safeParse({ walletCode: B.wallet_code }).success).toBe(true);
     expect(transferLookupBody.safeParse({ mobile: B.mobile, walletCode: B.wallet_code }).success).toBe(false);
@@ -213,14 +213,14 @@ describe('BR-316: wallet ID (public wallet code)', () => {
     expect(createTransferBody.safeParse({ ...base, recipientMobile: B.mobile, otp: { challengeId: 'x', code: '123456' } }).success).toBe(false);
   });
 
-  it('BR-316c: lookup by wallet code returns the trimmed full name and the masked mobile, never ids', async () => {
+  it('BR-327c: lookup by wallet code returns the trimmed full name and the masked mobile, never ids', async () => {
     const r = await new World().service().lookup(actorA, { walletCode: B.wallet_code });
     expect(r).toEqual({ displayName: 'Bala  Kumar', mobileMasked: '*********0002' });
     expect(JSON.stringify(r)).not.toContain(B.mobile);
     expect(JSON.stringify(r)).not.toContain(B.customer_id);
   });
 
-  it('BR-316d: an unknown wallet code is the same 404 as an unknown mobile; own wallet code is WALLET_TRANSFER_SELF', async () => {
+  it('BR-327d: an unknown wallet code is the same 404 as an unknown mobile; own wallet code is WALLET_TRANSFER_SELF', async () => {
     const svc = new World().service();
     await expect(svc.lookup(actorA, { walletCode: 'TOHFA555555556' })).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
     await expect(svc.lookup(actorA, { mobile: '+919899999999' })).rejects.toMatchObject({ code: 'NOT_FOUND', status: 404 });
@@ -228,14 +228,14 @@ describe('BR-316: wallet ID (public wallet code)', () => {
     await expect(svc.requestOtp(actorA, { recipientWalletCode: A.wallet_code, amount: '10.00' })).rejects.toMatchObject({ code: 'WALLET_TRANSFER_SELF' });
   });
 
-  it('BR-316e: lookup by mobile now shows the full (trimmed) name: owner decision, UNCONFIRMED', async () => {
+  it('BR-327e: lookup by mobile now shows the full (trimmed) name: owner decision, UNCONFIRMED', async () => {
     const r = await new World().service().lookup(actorA, { mobile: B.mobile });
     expect(r).toEqual({ displayName: 'Bala  Kumar', mobileMasked: '*********0002' });
   });
 });
 
-describe('BR-316: OTP-confirmed transfer', () => {
-  it('BR-316f: with OTP required, a create without otp is 422 and moves nothing', async () => {
+describe('BR-327: OTP-confirmed transfer', () => {
+  it('BR-327f: with OTP required, a create without otp is 422 and moves nothing', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const err = await w.service().send(actorA, scope, { recipientMobile: B.mobile, amount: '100.00' }, 'k1').catch((e: unknown) => e);
     expect(err).toMatchObject({ code: 'VALIDATION_FAILED', status: 422 });
@@ -243,7 +243,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     expect(w.ledger).toHaveLength(0);
   });
 
-  it('BR-316g: the OTP goes to the CALLER\'s registered mobile; the response carries the server quote', async () => {
+  it('BR-327g: the OTP goes to the CALLER\'s registered mobile; the response carries the server quote', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const r = await w.service().requestOtp(actorA, { recipientMobile: B.mobile, amount: '500.00' });
     expect(w.smsTo).toEqual([A.mobile]);
@@ -252,7 +252,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     expect(() => transferOtpResponse.parse(r)).not.toThrow();
   });
 
-  it('BR-316h: a valid OTP sends once; the same OTP cannot be used again', async () => {
+  it('BR-327h: a valid OTP sends once; the same OTP cannot be used again', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const svc = w.service();
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '500.00' });
@@ -264,7 +264,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     expect(w.balances.get(`w-${A.customer_id}`)).toBe('500.00');
   });
 
-  it('BR-316i: a wrong code counts an attempt and the third wrong code locks the challenge', async () => {
+  it('BR-327i: a wrong code counts an attempt and the third wrong code locks the challenge', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const svc = w.service();
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '50.00' });
@@ -279,7 +279,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     expect(w.ledger).toHaveLength(0);
   });
 
-  it('BR-316j: another customer\'s OTP is rejected exactly like an unknown challenge', async () => {
+  it('BR-327j: another customer\'s OTP is rejected exactly like an unknown challenge', async () => {
     const w = new World(); fund(w, A, '1000.00'); fund(w, C, '1000.00');
     const svc = w.service();
     const cOtp = await otpFor(svc, { recipientMobile: B.mobile, amount: '50.00' }, actorOf(C));
@@ -291,7 +291,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     expect(w.ledger).toHaveLength(0);
   });
 
-  it('BR-316k: the OTP is bound to the recipient and amount it was requested for', async () => {
+  it('BR-327k: the OTP is bound to the recipient and amount it was requested for', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const svc = w.service();
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '50.00' });
@@ -303,7 +303,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     await expect(svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '50.00', otp }, 'k4')).resolves.toMatchObject({ status: 'COMPLETED' });
   });
 
-  it('BR-316l: an expired OTP is OTP_EXPIRED', async () => {
+  it('BR-327l: an expired OTP is OTP_EXPIRED', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const svc = w.service();
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '50.00' });
@@ -311,7 +311,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     await expect(svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '50.00', otp }, 'k1')).rejects.toMatchObject({ code: 'OTP_EXPIRED' });
   });
 
-  it('BR-316m: a failed transfer (insufficient balance) does not burn the OTP', async () => {
+  it('BR-327m: a failed transfer (insufficient balance) does not burn the OTP', async () => {
     const w = new World(); fund(w, A, '40.00');
     const svc = w.service();
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '50.00' });
@@ -319,7 +319,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     expect(w.otps.get(otp.challengeId)!.consumed_at).toBeNull();
   });
 
-  it('BR-316n: with wallet.transfer_otp_required = false no OTP is needed and none is sent', async () => {
+  it('BR-327n: with wallet.transfer_otp_required = false no OTP is needed and none is sent', async () => {
     const w = new World(); fund(w, A, '1000.00'); w.config.otpRequired = false;
     const svc = w.service();
     const q = await svc.requestOtp(actorA, { recipientMobile: B.mobile, amount: '20.00' });
@@ -328,14 +328,14 @@ describe('BR-316: OTP-confirmed transfer', () => {
     await expect(svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '20.00' }, 'k1')).resolves.toMatchObject({ status: 'COMPLETED' });
   });
 
-  it('BR-316o: a missing or non-boolean otp_required setting fails safe (OTP required)', async () => {
+  it('BR-327o: a missing or non-boolean otp_required setting fails safe (OTP required)', async () => {
     for (const v of [null, 'false', 0]) {
       const w = new World(); fund(w, A, '1000.00'); w.config.otpRequired = v;
       await expect(w.service().send(actorA, scope, { recipientMobile: B.mobile, amount: '20.00' }, 'k1')).rejects.toMatchObject({ code: 'VALIDATION_FAILED' });
     }
   });
 
-  it('BR-316p: an idempotent replay returns the first result without a fresh OTP; a changed payload is 409', async () => {
+  it('BR-327p: an idempotent replay returns the first result without a fresh OTP; a changed payload is 409', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const svc = w.service();
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '100.00' });
@@ -348,7 +348,7 @@ describe('BR-316: OTP-confirmed transfer', () => {
     await expect(svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '200.00' }, 'same')).rejects.toMatchObject({ code: 'IDEMPOTENCY_KEY_REUSED', status: 409 });
   });
 
-  it('BR-316q: a transfer by wallet code moves money and returns txnCode of the debit row', async () => {
+  it('BR-327q: a transfer by wallet code moves money and returns txnCode of the debit row', async () => {
     const w = new World(); fund(w, A, '1000.00');
     const svc = w.service();
     const otp = await otpFor(svc, { recipientWalletCode: B.wallet_code, amount: '75.50' });
@@ -359,14 +359,14 @@ describe('BR-316: OTP-confirmed transfer', () => {
     expect(() => createTransferResponse.parse(res)).not.toThrow();
   });
 
-  it('BR-316r: own wallet by code is refused on create too', async () => {
+  it('BR-327r: own wallet by code is refused on create too', async () => {
     const w = new World(); fund(w, A, '1000.00'); w.config.otpRequired = false;
     await expect(w.service().send(actorA, scope, { recipientWalletCode: A.wallet_code, amount: '20.00' }, 'k1')).rejects.toMatchObject({ code: 'WALLET_TRANSFER_SELF' });
   });
 });
 
-describe('BR-316: fee from config', () => {
-  it('BR-316s: the sender is debited amount + fee exactly in paise; the recipient is credited the amount', async () => {
+describe('BR-327: fee from config', () => {
+  it('BR-327s: the sender is debited amount + fee exactly in paise; the recipient is credited the amount', async () => {
     const w = new World(); fund(w, A, '1000.00'); w.config.fee = '2.35';
     const svc = w.service();
     const q = await svc.requestOtp(actorA, { recipientMobile: B.mobile, amount: '0.10' }).catch((e: unknown) => e);
@@ -379,7 +379,7 @@ describe('BR-316: fee from config', () => {
     expect(w.audits[0]!.after).toMatchObject({ amount: '100.20', fee: '2.35', total: '102.55' });
   });
 
-  it('BR-316t: a malformed fee fails closed; a missing fee is 0.00', async () => {
+  it('BR-327t: a malformed fee fails closed; a missing fee is 0.00', async () => {
     for (const bad of ['-1.00', 'free', 5]) {
       const w = new World(); fund(w, A, '1000.00'); w.config.fee = bad;
       await expect(w.service().requestOtp(actorA, { recipientMobile: B.mobile, amount: '20.00' })).rejects.toMatchObject({ code: 'INTERNAL' });
@@ -388,7 +388,7 @@ describe('BR-316: fee from config', () => {
     expect((await w.service().config(actorA)).fee).toBe('0.00');
   });
 
-  it('BR-316u: GET config exposes the limits, fee and OTP switch from system_config', async () => {
+  it('BR-327u: GET config exposes the limits, fee and OTP switch from system_config', async () => {
     const w = new World(); w.config.fee = '1.00';
     const c = await w.service().config(actorA);
     expect(c).toEqual({ minAmount: '10.00', maxPerTxn: '2000.00', fee: '1.00', otpRequired: true, noteMaxLength: 100 });
@@ -398,8 +398,8 @@ describe('BR-316: fee from config', () => {
   });
 });
 
-describe('BR-316: recent recipients', () => {
-  it('BR-316v: only the caller\'s own SENT transfers, distinct, newest first, name + mobile + wallet code only', async () => {
+describe('BR-327: recent recipients', () => {
+  it('BR-327v: only the caller\'s own SENT transfers, distinct, newest first, name + mobile + wallet code only', async () => {
     const w = new World(); fund(w, A, '5000.00'); fund(w, C, '5000.00'); w.config.otpRequired = false;
     const svc = w.service();
     await svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '10.00' }, 'k1');
@@ -421,12 +421,12 @@ describe('BR-316: recent recipients', () => {
     expect((await svc.recipients(actorA, { limit: 1 })).items).toHaveLength(1);
   });
 
-  it('BR-316w: a non-customer caller gets an empty list, not 403', async () => {
+  it('BR-327w: a non-customer caller gets an empty list, not 403', async () => {
     const list = await new World().service().recipients({ ...actorA, customerId: null }, { limit: 20 });
     expect(list).toEqual({ items: [] });
   });
 
-  it('BR-316x: the recipient list response schema refuses any extra key (allow-list)', () => {
+  it('BR-327x: the recipient list response schema refuses any extra key (allow-list)', () => {
     expect(recentRecipientsResponse.safeParse({ items: [{ displayName: 'x', mobile: '+919800000002', walletCode: 'TOHFA000000000', customerId: 'c' }] }).success).toBe(false);
   });
 });

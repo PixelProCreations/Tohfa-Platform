@@ -28,7 +28,7 @@ const DETAIL_KEYS = [
   'seller', 'taxableAmount', 'totalAmount',
   // BR-252 / BR-251 (migration 0221): null on an invoice that is not a credit note / has no payment row.
   'creditReason', 'originalInvoiceId', 'originalInvoiceNumber', 'paymentReference',
-  // BR-314: always present; an object for an admin reader, null for a customer or farmer.
+  // BR-325: always present; an object for an admin reader, null for a customer or farmer.
   'adminContext',
 ].sort();
 

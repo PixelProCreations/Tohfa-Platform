@@ -44,7 +44,7 @@ purchaseOrdersRouter.get(
   }),
 );
 
-// POST /v1/admin/purchase-orders/:id/close-short — BR-310: close a partially received order short
+// POST /v1/admin/purchase-orders/:id/close-short — BR-321: close a partially received order short
 purchaseOrdersRouter.post(
   '/:id/close-short',
   requireAuth,

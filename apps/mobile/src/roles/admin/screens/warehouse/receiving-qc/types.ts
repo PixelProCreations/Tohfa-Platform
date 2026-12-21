@@ -191,11 +191,11 @@ export interface ReceivingRecord {
   batchId?: string | undefined;
   /** That batch's code (GoodsReceipt.batchCode). */
   batchCode?: string | undefined;
-  /** BR-310: the shortfall the server recorded on this receipt; null when none (or recorded before BR-310). */
+  /** BR-321: the shortfall the server recorded on this receipt; null when none (or recorded before BR-321). */
   shortfallGrams: number | null;
-  /** BR-310: its reason, when the app knows the value. */
+  /** BR-321: its reason, when the app knows the value. */
   shortfallReason?: ShortfallReason | undefined;
-  /** BR-310: the note given with it. */
+  /** BR-321: the note given with it. */
   shortfallNote?: string | undefined;
 }
 
@@ -229,13 +229,13 @@ export interface IncomingShipment extends WizardShipmentData {
   issuedAt?: string | undefined;
   /** Gross received over the order's receipts; null when the receipts are not known. */
   receivedGrams: number | null;
-  /** The order's own server status (BR-310: close-short is offered on PARTIALLY_RECEIVED only); undefined for a value the app does not know. */
+  /** The order's own server status (BR-321: close-short is offered on PARTIALLY_RECEIVED only); undefined for a value the app does not know. */
   apiStatus?: PurchaseOrderStatus | undefined;
-  /** BR-310: when the order was closed short (ISO instant). */
+  /** BR-321: when the order was closed short (ISO instant). */
   shortClosedAt?: string | undefined;
-  /** BR-310: why it was closed short, when the app knows the value. */
+  /** BR-321: why it was closed short, when the app knows the value. */
   shortCloseReason?: ShortfallReason | undefined;
-  /** BR-310: the note given when it was closed short. */
+  /** BR-321: the note given when it was closed short. */
   shortCloseNote?: string | undefined;
 }
 

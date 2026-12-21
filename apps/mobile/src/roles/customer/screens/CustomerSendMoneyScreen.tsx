@@ -1,15 +1,15 @@
 /**
- * "Send Money" (BR-150, BR-316; owner Figma designs 2026-12-17, six frames):
+ * "Send Money" (BR-150, BR-327; owner Figma designs 2026-12-17, six frames):
  *  1. empty form: From (TOHFA Wallet + real balance), Send to [Mobile Number | Wallet ID], the
  *     recipient field (contacts icon -> frame 2), Amount, Note, disabled Send Money;
  *  2. "Search person": the caller's own recent recipients from the API, filterable;
  *  3./4. filled: the recipient is looked up automatically (debounced) once the entry is complete,
- *     and shown on a green card; Send Money is enabled by the BR-316 rules (utils/sendMoney.ts);
+ *     and shown on a green card; Send Money is enabled by the BR-327 rules (utils/sendMoney.ts);
  *  5. Confirm Transfer sheet: server quote (amount, fee, total) and the OTP sent to the caller's
  *     own mobile (hidden by default, eye toggle);
  *  6. Money Sent Successfully!: the real txnCode, IST date-time and balanceAfter.
  * Limits, fee and the OTP switch come from GET /wallets/me/transfers/config, never constants.
- * Vector icons only (BR-313: no pictures).
+ * Vector icons only (BR-324: no pictures).
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {

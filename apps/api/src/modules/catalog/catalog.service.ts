@@ -28,13 +28,13 @@ import { bannerDeeplink } from '../home-content/home-content.service.js';
  * Positively constructs every Product with exactly the permitted allow-list fields.
  * NO object spread (...row), NO key deletion (delete row.x).
  */
-/** BR-311: how many products one category rail shows on Home (a layout size, not a business rule). */
+/** BR-322: how many products one category rail shows on Home (a layout size, not a business rule). */
 const HOME_CATEGORY_RAIL_ITEMS = 10;
 
 export function serializeProduct(row: RawCatalogProductRow, imageUrl: string | null = null): ProductView {
   // BR-263: the mobile app renders `photos`, so the admin-uploaded crop image (signed by the
   // service) leads when the product has no photo of its own.
-  // BR-313: with neither there is NO picture (photos []): the app shows an empty tile. A URL built
+  // BR-324: with neither there is NO picture (photos []): the app shows an empty tile. A URL built
   // from the icon key would be an invented picture that no admin ever uploaded.
   const photos = row.photo_url ? [row.photo_url] : imageUrl ? [imageUrl] : [];
 
@@ -111,7 +111,7 @@ export function serializeRestockingProduct(row: RawRestockingRow, imageUrl: stri
     availability: 'RESTOCKING_SOON',
     availableQty: '0.000',
     unit: 'kg',
-    // BR-313: the crop's own signed image, or no picture at all.
+    // BR-324: the crop's own signed image, or no picture at all.
     photos: imageUrl ? [imageUrl] : [],
     certificationBadges: [],
     warehouseIds: [],
@@ -336,7 +336,7 @@ export class CatalogService {
   }
 
   /**
-   * BR-311: one rail per category that has products, after the curated rails (BR-152) and without
+   * BR-322: one rail per category that has products, after the curated rails (BR-152) and without
    * repeating a category a curated rail already shows. Items go through the same BR-16 serializer.
    */
   private async categoryRails(

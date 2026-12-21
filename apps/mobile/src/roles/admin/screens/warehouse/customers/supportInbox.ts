@@ -1,5 +1,5 @@
 /**
- * BR-317: pure logic of the central customer support inbox (no React, so it is unit-tested).
+ * BR-328: pure logic of the central customer support inbox (no React, so it is unit-tested).
  *
  * The inbox lists every customer support ticket the server lets the caller see
  * (GET /admin/customers/support-tickets): SUPER_ADMIN / TOHFA_ADMIN every customer, MAIN_WH_ADMIN /

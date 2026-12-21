@@ -83,7 +83,7 @@ describe('BR-118: goods receipt, quality check and quality counter-offer honour 
         pricePerKg: '50.00',
         status: 'ISSUED',
       }),
-      // BR-310: no earlier receipt, so a 100 kg delivery is not short.
+      // BR-321: no earlier receipt, so a 100 kg delivery is not short.
       findReceiptIntake: async () => ({ status: 'ISSUED', quantityKg: '100.000', priorGrossQtyKg: '0.000', shortClosed: false }),
       setPurchaseOrderStatus: async () => {},
       findFarmerUserId: async () => null,

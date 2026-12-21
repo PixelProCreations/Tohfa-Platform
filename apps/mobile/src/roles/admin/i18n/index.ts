@@ -116,19 +116,19 @@ import staffAccountsTa from './staffAccounts.ta.json';
 // Super Admin Market Control card + schedule screen (BR-296).
 import marketControlEn from './marketControl.en.json';
 import marketControlTa from './marketControl.ta.json';
-// Receiving wizard "Quality Check Photos" (BR-303).
+// Receiving wizard "Quality Check Photos" (BR-314).
 import receivingQcPhotosEn from './receivingQcPhotos.en.json';
 import receivingQcPhotosTa from './receivingQcPhotos.ta.json';
-// Receiving short delivery: shortfall reason, receipt shortfall, close-short (BR-310).
+// Receiving short delivery: shortfall reason, receipt shortfall, close-short (BR-321).
 import receivingShortfallEn from './receivingShortfall.en.json';
 import receivingShortfallTa from './receivingShortfall.ta.json';
-// Customers Management "GST & Business" list and details (BR-312).
+// Customers Management "GST & Business" list and details (BR-323).
 import gstBusinessEn from './gstBusiness.en.json';
 import gstBusinessTa from './gstBusiness.ta.json';
-// Customer support inbox: every visible customer's tickets in one list, and the reply (BR-317).
+// Customer support inbox: every visible customer's tickets in one list, and the reply (BR-328).
 import customerSupportInboxEn from './customerSupportInbox.en.json';
 import customerSupportInboxTa from './customerSupportInbox.ta.json';
-// Customer support ticket assignment: assignee row, assign control, inbox chips (BR-318).
+// Customer support ticket assignment: assignee row, assign control, inbox chips (BR-329).
 import customerSupportAssignEn from './customerSupportAssign.en.json';
 import customerSupportAssignTa from './customerSupportAssign.ta.json';
 

@@ -3,8 +3,8 @@
  * Fulfilment):
  *   GET  /admin/orders                     order.list.view_all      (BR-101, BR-30; Sub = own)
  *   GET  /admin/orders/{orderId}           order.list.view_all      (BR-99, BR-30)
- *   GET  /admin/orders/{id}/stock-check    order.list.view_all      (BR-309, BR-30)
- *   GET  /admin/orders/summary             order.list.view_all      (BR-163, BR-309)
+ *   GET  /admin/orders/{id}/stock-check    order.list.view_all      (BR-320, BR-30)
+ *   GET  /admin/orders/summary             order.list.view_all      (BR-163, BR-320)
  *   POST /admin/orders/{id}/pack           order.mark_packed        (BR-37; Idempotency-Key)
  *   POST /admin/orders/{id}/dispatch       order.dispatch           (BR-21; Idempotency-Key)
  *   POST /admin/orders/{id}/verify-otp     order.pickup_otp.verify  (BR-20; Idempotency-Key)
@@ -308,7 +308,7 @@ export interface OrdersSummaryDto {
   total: number;
   byStatus: Record<string, number>;
   byWarehouse: { warehouseId: string; name: string; count: number }[];
-  /** CONFIRMED orders in the same scope and filters with at least one SHORTAGE line (BR-309). */
+  /** CONFIRMED orders in the same scope and filters with at least one SHORTAGE line (BR-320). */
   stockShortageOrders: number;
 }
 
@@ -319,7 +319,7 @@ export type StockLineStatus = 'IN_STOCK' | 'SHORTAGE';
 export type StockCheckStatus = 'AVAILABLE' | 'INSUFFICIENT';
 
 /**
- * One line of GET /admin/orders/{id}/stock-check (BR-309). Every quantity is a
+ * One line of GET /admin/orders/{id}/stock-check (BR-320). Every quantity is a
  * kg string with exactly three decimals; the screens turn them into grams.
  */
 export interface StockCheckLineDto {
@@ -340,7 +340,7 @@ export interface StockCheckLineDto {
   status: StockLineStatus;
 }
 
-/** docs/openapi.yaml GET /admin/orders/{id}/stock-check 200 (BR-309). Farm-anonymous. */
+/** docs/openapi.yaml GET /admin/orders/{id}/stock-check 200 (BR-320). Farm-anonymous. */
 export interface StockCheckDto {
   orderId: string;
   orderNumber: string;
@@ -349,7 +349,7 @@ export interface StockCheckDto {
 }
 
 /**
- * BR-309: per line, what checkout already set aside for this order plus the
+ * BR-320: per line, what checkout already set aside for this order plus the
  * free shelf at its warehouse, against what was ordered. Any order status
  * answers; 404 outside the caller's scope (BR-30).
  */

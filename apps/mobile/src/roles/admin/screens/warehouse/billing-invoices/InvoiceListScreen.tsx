@@ -14,7 +14,7 @@
  * by warehouse. Gates: read-only; View / Preview need invoice.view_own.
  *
  * Every designed element is drawn. The customer name and order number come
- * from the row (BR-314: buyerName / orderNumber, the dash when null). One the
+ * from the row (BR-325: buyerName / orderNumber, the dash when null). One the
  * API cannot back renders the dash: the time of day (the issue date is a
  * calendar date). The filter
  * button opens the filters screen (status, customer, order, amount and sort

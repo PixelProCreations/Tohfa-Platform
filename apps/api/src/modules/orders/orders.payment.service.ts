@@ -2,15 +2,15 @@
  * Gateway-paid online orders: UPI / CARD / NETBANKING through Razorpay (owner decision
  * 2026-12-15, BR-17 as amended). WALLET checkout is untouched and lives in orders.service.ts.
  *
- *   BR-304  checkout opens a Razorpay order for the server total and stores the order
+ *   BR-315  checkout opens a Razorpay order for the server total and stores the order
  *           PENDING_PAYMENT / PENDING. The cart's reservation becomes the order's hold; nothing
  *           is debited, ledgered or invoiced yet.
- *   BR-305  POST /orders/{id}/payment/verify and the payment.captured webhook BOTH go through
+ *   BR-316  POST /orders/{id}/payment/verify and the payment.captured webhook BOTH go through
  *           `confirmCapture`, the one function that converts the hold to SALE ledger rows, marks
  *           the order CONFIRMED / PAID, issues the invoice (BR-251) and publishes order.confirmed.
  *           It locks the order row and is guarded on PENDING_PAYMENT, so verify + webhook + replays
  *           confirm exactly once.
- *   BR-306  an unpaid order is cancelled by the customer or expired by the sweep after
+ *   BR-317  an unpaid order is cancelled by the customer or expired by the sweep after
  *           system_config `checkout.gateway_payment_window_minutes`; its hold and slot are released.
  *           A capture that arrives after that marks the order REFUND_DUE (never re-confirms it).
  *
@@ -87,22 +87,22 @@ export interface OrderPaymentService {
   keys(): GatewayKeys;
 
   /**
-   * BR-306: the payment window from system_config. Throws 503 PAYMENT_GATEWAY_UNAVAILABLE when
+   * BR-317: the payment window from system_config. Throws 503 PAYMENT_GATEWAY_UNAVAILABLE when
    * it is missing or not a positive whole number: a gateway order must never hold stock unbounded.
    */
   paymentWindowMinutes(db: Executor): Promise<number>;
 
-  /** BR-304: refuse before any write when the gateway cannot take a payment. */
+  /** BR-315: refuse before any write when the gateway cannot take a payment. */
   assertGatewayUsable(): void;
 
-  /** BR-304: open the Razorpay order for `amount` (receipt = order number). 503 on failure. */
+  /** BR-315: open the Razorpay order for `amount` (receipt = order number). 503 on failure. */
   openGatewayOrder(params: { amount: Money; orderNumber: string }): Promise<{ gatewayOrderId: string }>;
 
   /** The `payment` block of a PENDING_PAYMENT order; null for anything else. */
   paymentBlock(db: Executor, orderId: string, status: string): Promise<OrderGatewayPaymentResponse | null>;
 
   /**
-   * BR-305: verify the app's Razorpay handler response for the caller's own order. Returns
+   * BR-316: verify the app's Razorpay handler response for the caller's own order. Returns
    * 'confirmed' (200 with the Order) or 'pending' (202, not captured yet). Throws 404 (not own),
    * 409 ORDER_NOT_AWAITING_PAYMENT, 422 PAYMENT_SIGNATURE_INVALID, 409 PAYMENT_AMOUNT_MISMATCH,
    * 409 ORDER_PAYMENT_EXPIRED.
@@ -114,14 +114,14 @@ export interface OrderPaymentService {
     body: { razorpayOrderId: string; razorpayPaymentId: string; razorpaySignature: string },
   ): Promise<'confirmed' | 'pending'>;
 
-  /** BR-305: the ONE confirm function (verify + webhook). */
+  /** BR-316: the ONE confirm function (verify + webhook). */
   confirmCapture(input: CaptureInput): Promise<ConfirmOutcome>;
 
-  /** BR-305: webhook hook; `handled: false` when the gateway order is not an order's (a top-up). */
+  /** BR-316: webhook hook; `handled: false` when the gateway order is not an order's (a top-up). */
   handleWebhookEvent(event: WebhookEvent): Promise<{ handled: boolean; duplicate?: boolean }>;
 
   /**
-   * BR-306: PENDING_PAYMENT -> CANCELLED on the caller's transaction (the order must already be
+   * BR-317: PENDING_PAYMENT -> CANCELLED on the caller's transaction (the order must already be
    * locked by it): releases the hold and the slot, writes history + audit. False when the order
    * was no longer PENDING_PAYMENT (nothing changed).
    */
@@ -131,7 +131,7 @@ export interface OrderPaymentService {
     by: { userId: string | null; role: string; actionCode: string; reason: string; actorType?: 'USER' | 'SYSTEM' | 'JOB' },
   ): Promise<boolean>;
 
-  /** BR-306: the expiry sweep. Idempotent: a second run finds nothing to expire. */
+  /** BR-317: the expiry sweep. Idempotent: a second run finds nothing to expire. */
   expireUnpaidOrders(batchSize: number): Promise<{ scanned: number; expired: number }>;
 }
 

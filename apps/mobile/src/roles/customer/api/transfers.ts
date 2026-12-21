@@ -1,8 +1,8 @@
 /**
- * Wallet-to-wallet transfers (BR-150, BR-316).
+ * Wallet-to-wallet transfers (BR-150, BR-327).
  *
  * The recipient is named by exactly ONE of mobile (E.164) or public wallet ID (`TOHFA` + 9
- * digits). Lookup returns the recipient's full name and a masked mobile (BR-316, owner decision,
+ * digits). Lookup returns the recipient's full name and a masked mobile (BR-327, owner decision,
  * UNCONFIRMED). The limits, the fee and whether an OTP is needed come from
  * `GET /wallets/me/transfers/config` (system_config), never from app constants.
  *
@@ -22,7 +22,7 @@ import type { PageMeta } from './wallet';
 import { walletQueryKeys } from './wallet';
 
 export interface TransferRecipient {
-  /** Full trimmed name on lookup / create (BR-316); masked (`B*** K***`) in the history list. */
+  /** Full trimmed name on lookup / create (BR-327); masked (`B*** K***`) in the history list. */
   displayName: string;
   /** Masked, e.g. `******3210`. */
   mobileMasked: string;

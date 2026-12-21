@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
 
 /**
- * Razorpay Standard Checkout signature (BR-305): HMAC-SHA256 of `<order_id>|<payment_id>` keyed
+ * Razorpay Standard Checkout signature (BR-316): HMAC-SHA256 of `<order_id>|<payment_id>` keyed
  * with the account's KEY SECRET (not the webhook secret), hex encoded. The SDK hands this to the
  * app on success; only the server holds the secret, so a valid signature proves the payment id
  * really belongs to the gateway order the server created.

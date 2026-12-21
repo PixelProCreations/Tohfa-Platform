@@ -1,5 +1,5 @@
 /**
- * BR-304 / BR-305 / BR-306 against PostgreSQL: the SQL of a gateway-paid order (UPI here, mock
+ * BR-315 / BR-316 / BR-317 against PostgreSQL: the SQL of a gateway-paid order (UPI here, mock
  * provider, real HMAC signature). Proves what the unit test (orders.gateway-payment.test.ts) can
  * only assert through fakes:
  *   - a PENDING_PAYMENT order keeps the cart's allocation reservation as its hold and writes no
@@ -10,7 +10,7 @@
  *   - the expiry sweep does the same for an order past payment_expires_at.
  *
  * Every test runs on one client inside BEGIN ... ROLLBACK, so nothing is committed. Needs
- * migration 0255 (orders.checkout_idempotency_key etc.); fails loudly, never skips, when the
+ * migration 0263 (orders.checkout_idempotency_key etc.); fails loudly, never skips, when the
  * database is configured but not migrated (same policy as requireDatabaseTables).
  */
 import type pg from 'pg';
@@ -83,7 +83,7 @@ async function buildWorld(db: Executor): Promise<World> {
   return { warehouseId, customerUserId, customerId, batchId, allocationId };
 }
 
-describeIfDatabase('BR-304/BR-305/BR-306: gateway-paid online orders (PostgreSQL, rolled back)', () => {
+describeIfDatabase('BR-315/BR-316/BR-317: gateway-paid online orders (PostgreSQL, rolled back)', () => {
   let ready = false;
   let client: pg.PoolClient;
   let world: World;
@@ -96,7 +96,7 @@ describeIfDatabase('BR-304/BR-305/BR-306: gateway-paid online orders (PostgreSQL
       `SELECT 1 FROM information_schema.columns WHERE table_name = 'orders' AND column_name = 'checkout_idempotency_key'`,
     );
     if (col.rowCount === 0) {
-      throw new Error('orders.checkout_idempotency_key is missing: apply db/migrations/0255_order_gateway_payments.sql first.');
+      throw new Error('orders.checkout_idempotency_key is missing: apply db/migrations/0263_order_gateway_payments.sql first.');
     }
   });
 
@@ -146,7 +146,7 @@ describeIfDatabase('BR-304/BR-305/BR-306: gateway-paid online orders (PostgreSQL
 
   const body = { fulfillmentType: 'WAREHOUSE_PICKUP' as const, warehouseId: '', paymentMethod: 'UPI' as const };
 
-  it('BR-304 / BR-305 (DB): pending order holds the reservation; verify converts it once and invoices once', async () => {
+  it('BR-315 / BR-316 (DB): pending order holds the reservation; verify converts it once and invoices once', async () => {
     const { orders } = services();
     const order = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-key-1');
     expect(order.status).toBe('PENDING_PAYMENT');
@@ -175,7 +175,7 @@ describeIfDatabase('BR-304/BR-305/BR-306: gateway-paid online orders (PostgreSQL
     expect(pay.rows).toEqual([{ status: 'CAPTURED', gateway_payment_id: 'pay_db_1' }]);
   });
 
-  it('BR-306 (DB): cancelling a pending order releases the reservation once and writes no ledger row', async () => {
+  it('BR-317 (DB): cancelling a pending order releases the reservation once and writes no ledger row', async () => {
     const { orders } = services();
     const order = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-key-2');
     const res = await orders.cancelOwnOrder(customer(), scope(), order.id, 'no longer needed');
@@ -186,7 +186,7 @@ describeIfDatabase('BR-304/BR-305/BR-306: gateway-paid online orders (PostgreSQL
     expect(await reservation()).toEqual({ reserved: '0.000', consumed: '0.000' });
   });
 
-  it('BR-306 (DB): the expiry sweep cancels an order past payment_expires_at and releases its hold; a rerun does nothing', async () => {
+  it('BR-317 (DB): the expiry sweep cancels an order past payment_expires_at and releases its hold; a rerun does nothing', async () => {
     let clock = new Date();
     const { orders, payments } = services(() => clock);
     const order = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-key-3');

@@ -59,14 +59,14 @@ export interface GoodsReceiptRow {
   /** BR-123: both or neither (migration 0078); absent on rows built by unit-test mocks. */
   package_count?: number | null;
   package_unit?: PackageUnit | null;
-  /** BR-310 (migration 0256): null when not short, and on rows written before it; absent on mocks. */
+  /** BR-321 (migration 0264): null when not short, and on rows written before it; absent on mocks. */
   shortfall_qty_kg?: string | null;
   shortfall_reason?: ShortfallReason | null;
   shortfall_note?: string | null;
 }
 
 /**
- * BR-310: what the shortfall of a new receipt is computed from, read with the purchase order row
+ * BR-321: what the shortfall of a new receipt is computed from, read with the purchase order row
  * locked (FOR UPDATE) so two receipts of one order are measured one after the other, never both
  * against the same outstanding quantity.
  */
@@ -79,7 +79,7 @@ export interface ReceiptIntake {
   shortClosed: boolean;
 }
 
-/** BR-310: the receipt row as insertGoodsReceipt writes it; the shortfall is the service's, never the client's. */
+/** BR-321: the receipt row as insertGoodsReceipt writes it; the shortfall is the service's, never the client's. */
 export type InsertGoodsReceiptData = Omit<CreateGoodsReceiptBody, 'shortfallReason' | 'shortfallNote'> & {
   farmerId: string;
   receivedBy: string;
@@ -249,9 +249,9 @@ export interface GoodsReceiptsRepo {
   /** BR-124: call only for a receipt that already passed the caller's scope filter. */
   findDocumentContext(tx: Executor, goodsReceiptId: string): Promise<GoodsReceiptDocumentContext | null>;
   insertGoodsReceipt(tx: Executor, data: InsertGoodsReceiptData): Promise<GoodsReceiptRow>;
-  /** BR-310: locks the purchase order and sums its earlier receipts; null for an unknown order. */
+  /** BR-321: locks the purchase order and sums its earlier receipts; null for an unknown order. */
   findReceiptIntake(tx: Executor, purchaseOrderId: string): Promise<ReceiptIntake | null>;
-  /** BR-310: moves an ISSUED / PARTIALLY_RECEIVED order on; any other status is left as it is. */
+  /** BR-321: moves an ISSUED / PARTIALLY_RECEIVED order on; any other status is left as it is. */
   setPurchaseOrderStatus(tx: Executor, purchaseOrderId: string, status: 'PARTIALLY_RECEIVED' | 'RECEIVED'): Promise<void>;
   /** users.id of a farmer (the notification recipient), or null. */
   findFarmerUserId(db: Executor, farmerId: string): Promise<string | null>;
@@ -442,7 +442,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       // BR-123: both or neither (the schema and goods_receipts_package_pair_chk).
       data.packageCount ?? null,
       data.packageUnit ?? null,
-      // BR-310: computed by the service; all three null when the receipt is not short.
+      // BR-321: computed by the service; all three null when the receipt is not short.
       data.shortfallQtyKg,
       data.shortfallReason,
       data.shortfallNote,
@@ -453,7 +453,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
   },
 
   async findReceiptIntake(tx: Executor, purchaseOrderId: string): Promise<ReceiptIntake | null> {
-    // BR-310: "received so far" is the gross of EVERY earlier receipt of the order, whatever its
+    // BR-321: "received so far" is the gross of EVERY earlier receipt of the order, whatever its
     // quality-check outcome: the same figure the admin app's "Received X of Y" sums. FOR UPDATE OF po
     // serialises concurrent receipts of one order.
     const result = await tx.query<ReceiptIntake>(

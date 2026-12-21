@@ -291,11 +291,11 @@ export const orderIssueResponseSchema = z.object({
 });
 export type OrderIssueResponse = z.infer<typeof orderIssueResponseSchema>;
 
-/** kg with exactly three decimals, as every quantity of the stock check is sent (BR-309). */
+/** kg with exactly three decimals, as every quantity of the stock check is sent (BR-320). */
 const stockKg = z.string().regex(/^\d+\.\d{3}$/);
 
 /**
- * BR-309 (owner decision 2026-12-15; supersedes the BR-156 definitions). Per order line, at the
+ * BR-320 (owner decision 2026-12-15; supersedes the BR-156 definitions). Per order line, at the
  * order's warehouse, for the line's crop and grade:
  *   orderedKg        the line's ordered quantity;
  *   reservedKg       already set aside for THIS order: its checkout SALE ledger rows net of any
@@ -340,12 +340,12 @@ export const warehouseOrderCountSchema = z.object({
 });
 export type WarehouseOrderCount = z.infer<typeof warehouseOrderCountSchema>;
 
-/** docs/openapi.yaml GET /admin/orders/summary 200 (BR-163; `stockShortageOrders` BR-309). */
+/** docs/openapi.yaml GET /admin/orders/summary 200 (BR-163; `stockShortageOrders` BR-320). */
 export const ordersSummaryResponseSchema = z.object({
   total: z.number().int().nonnegative(),
   byStatus: z.record(z.number().int().nonnegative()),
   byWarehouse: z.array(warehouseOrderCountSchema),
-  /** CONFIRMED orders in the same filter with at least one SHORTAGE line under BR-309. */
+  /** CONFIRMED orders in the same filter with at least one SHORTAGE line under BR-320. */
   stockShortageOrders: z.number().int().nonnegative(),
 });
 export type OrdersSummaryResponse = z.infer<typeof ordersSummaryResponseSchema>;

@@ -310,7 +310,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
   },
   // A real picture tile: large enough to recognise the product, filled edge to edge, rounded, on a neutral
-  // base (no picture = the same empty tile, BR-313).
+  // base (no picture = the same empty tile, BR-324).
   productThumb: {
     width: 56,
     height: 56,

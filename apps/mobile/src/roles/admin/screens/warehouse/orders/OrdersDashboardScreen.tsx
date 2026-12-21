@@ -21,7 +21,7 @@
  * for shows ADMIN_NO_VALUE. "Pending" is CONFIRMED + PACKED + READY_FOR_PICKUP
  * (owner definition), the sum of the three task counts. Main's recent orders
  * are the newest rows of GET /admin/orders. Main's "Stock Shortage" card is
- * the summary's `stockShortageOrders` (BR-309: CONFIRMED orders with a line the
+ * the summary's `stockShortageOrders` (BR-320: CONFIRMED orders with a line the
  * warehouse cannot fill); no value only while it loads, and 0 reads as "no
  * stock shortages".
  */
@@ -54,7 +54,7 @@ export interface OrdersDashboardScreenProps extends OrderScreenBaseProps, Orders
   warehouseOrderCounts?: Readonly<Record<string, number>> | undefined;
   /** Main only: open + in-progress order issues; undefined until loaded. */
   openIssues?: number | undefined;
-  /** Main only: CONFIRMED orders with a stock shortage (BR-309); undefined until loaded, 0 is real. */
+  /** Main only: CONFIRMED orders with a stock shortage (BR-320); undefined until loaded, 0 is real. */
   stockShortageOrders?: number | undefined;
   /** Main only: the newest orders of the selected warehouse(s). */
   recentOrders?: readonly OrderListRow[] | undefined;

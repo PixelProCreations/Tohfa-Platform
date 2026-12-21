@@ -52,13 +52,13 @@ export interface CustomerRow {
   isActive: boolean;
   isNew: boolean;
   createdAt: string;
-  /** BR-312 business contact and GST registration details (migration 0257). */
+  /** BR-323 business contact and GST registration details (migration 0265). */
   contactPerson: string | null;
   businessPhone: string | null;
   businessEmail: string | null;
   registeredBusinessName: string | null;
   gstRegisteredAddress: string | null;
-  /** BR-312: the live `customer_addresses` row `customers.billing_address_id` points at, or null. */
+  /** BR-323: the live `customer_addresses` row `customers.billing_address_id` points at, or null. */
   businessAddress: AddressRow | null;
   /** `customers.updated_at`, or `created_at` when never updated. */
   updatedAt: string;
@@ -166,7 +166,7 @@ export interface TicketRow {
   description: string | null;
   status: string;
   priority: string;
-  /** BR-318: `support_tickets.assigned_to`, and that user's `full_name` (null while unassigned). */
+  /** BR-329: `support_tickets.assigned_to`, and that user's `full_name` (null while unassigned). */
   assignedToUserId: string | null;
   assignedToName: string | null;
   resolvedAt: string | null;
@@ -175,7 +175,7 @@ export interface TicketRow {
   cursorTs: string;
 }
 
-/** BR-317: a ticket of the central inbox, with the customer it belongs to (name and code only, BR-92). */
+/** BR-328: a ticket of the central inbox, with the customer it belongs to (name and code only, BR-92). */
 export interface InboxTicketRow extends TicketRow {
   customerId: string;
   customerName: string;
@@ -186,7 +186,7 @@ export interface ListAllTicketsArgs {
   access: CustomerAccess;
   /** A stored `support_tickets.status` value (the service maps the API vocabulary). */
   status?: string;
-  /** BR-318: absent = any assignee; null = unassigned only; a user id = that admin's tickets only. */
+  /** BR-329: absent = any assignee; null = unassigned only; a user id = that admin's tickets only. */
   assignedTo?: string | null;
   after?: TimeKey;
   limit: number;
@@ -214,9 +214,9 @@ export interface ListCustomersArgs {
   /** Inclusive Asia/Kolkata days of `orders.placed_at`. */
   from?: string;
   to?: string;
-  /** BR-312: RETAIL only, or B2B + HORECA only. */
+  /** BR-323: RETAIL only, or B2B + HORECA only. */
   segment?: CustomerSegment;
-  /** BR-312: business customers whose record is RECORDED / INCOMPLETE (`GST_INCOMPLETE_SQL`). */
+  /** BR-323: business customers whose record is RECORDED / INCOMPLETE (`GST_INCOMPLETE_SQL`). */
   gstRecord?: GstRecordStatus;
   /** Default `name`. */
   sort?: CustomerSort;
@@ -270,17 +270,17 @@ export interface CustomersRepo {
   listIssues(db: Executor, customerId: string, args: PageArgs<TimeKey>): Promise<Fetched<IssueRow>>;
   listTickets(db: Executor, customerId: string, after: TimeKey | undefined, limit: number): Promise<Fetched<TicketRow>>;
   /**
-   * BR-317: every CUSTOMER ticket whose customer is inside the access (the BR-91 predicate), newest
+   * BR-328: every CUSTOMER ticket whose customer is inside the access (the BR-91 predicate), newest
    * first. Farmer tickets in the same table (customer_id NULL) are never listed.
    */
   listAllTickets(db: Executor, args: ListAllTicketsArgs): Promise<Fetched<InboxTicketRow>>;
   findTicket(db: Executor, customerId: string, ticketId: string, forUpdate?: boolean): Promise<TicketRow | null>;
   /**
-   * BR-318: set (or clear, with null) `support_tickets.assigned_to` and bump `updated_at`, for the
+   * BR-329: set (or clear, with null) `support_tickets.assigned_to` and bump `updated_at`, for the
    * ticket only when it is this customer's. False when no such row.
    */
   updateTicketAssignment(db: Executor, customerId: string, ticketId: string, assignedToUserId: string | null): Promise<boolean>;
-  /** BR-318: an ACTIVE, live user holding a current role that grants `permissionCode` at a scope other than none. */
+  /** BR-329: an ACTIVE, live user holding a current role that grants `permissionCode` at a scope other than none. */
   userHoldsPermission(db: Executor, userId: string, permissionCode: string): Promise<boolean>;
   /** Oldest first. */
   listMessages(db: Executor, ticketIds: string[]): Promise<MessageRow[]>;
@@ -357,10 +357,10 @@ export interface CustomersRepo {
       billingAddressId?: string | null | undefined;
     },
   ): Promise<void>;
-  /** BR-312 rule 10: ISSUED / CREDIT_NOTED invoices of the customer, credit notes excluded. */
+  /** BR-323 rule 10: ISSUED / CREDIT_NOTED invoices of the customer, credit notes excluded. */
   countIssuedInvoices(db: Executor, customerId: string): Promise<number>;
   /**
-   * BR-312 rule 7: soft-delete a replaced billing address row, but only when it is not the default
+   * BR-323 rule 7: soft-delete a replaced billing address row, but only when it is not the default
    * address and no order delivers to it (an order's address is never rewritten). Otherwise a no-op.
    */
   retireBillingAddress(db: Executor, customerId: string, addressId: string): Promise<void>;
@@ -489,7 +489,7 @@ function toCustomer(row: CustomerDbRow): CustomerRow {
 }
 
 /**
- * BR-312: the business columns of `customers` (alias `c`) plus the billing address as one JSON
+ * BR-323: the business columns of `customers` (alias `c`) plus the billing address as one JSON
  * object (camelCase, the `AddressRow` shape) or NULL, for every query that builds a CustomerRow.
  */
 const BUSINESS_SELECT = `c.contact_person, c.business_phone, c.business_email, c.registered_business_name,
@@ -501,7 +501,7 @@ const BUSINESS_SELECT = `c.contact_person, c.business_phone, c.business_email, c
                WHERE ba.id = c.billing_address_id AND ba.customer_id = c.id AND ba.deleted_at IS NULL) AS business_address`;
 
 /**
- * BR-312: the SQL mirror of `gstRecord()` (gstRecord.ts) over the `classified` CTE columns: TRUE for
+ * BR-323: the SQL mirror of `gstRecord()` (gstRecord.ts) over the `classified` CTE columns: TRUE for
  * a B2B/HORECA customer missing the business name, the business type, a format-valid GSTIN or a
  * billing address with line 1, city, state and a 6-digit pincode. Change both together.
  */
@@ -1600,7 +1600,7 @@ interface TicketDbRow {
   cursor_ts: string;
 }
 
-// BR-318: the assignee's display name is a scalar subquery (not a join) so `findTicket ... FOR UPDATE`
+// BR-329: the assignee's display name is a scalar subquery (not a join) so `findTicket ... FOR UPDATE`
 // locks only the ticket row, never the assignee's users row.
 const TICKET_COLUMNS = `st.id, st.ticket_number, st.order_id, st.category, st.subject, st.description, st.status,
   st.priority, st.assigned_to, (SELECT au.full_name FROM users au WHERE au.id = st.assigned_to) AS assigned_to_name,

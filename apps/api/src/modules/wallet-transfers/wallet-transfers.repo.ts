@@ -9,20 +9,20 @@ export interface TransferConfigRaw {
   maxMonthly: unknown;
   /** 0150: number of transfers per Asia/Kolkata calendar day. */
   maxDailyCount: unknown;
-  /** 0258 `wallet.transfer_otp_required`: boolean; anything else means required (BR-316). */
+  /** 0266 `wallet.transfer_otp_required`: boolean; anything else means required (BR-327). */
   otpRequired: unknown;
-  /** 0258 `wallet_transfer.fee`: money string >= 0; missing means 0.00 (BR-316). */
+  /** 0266 `wallet_transfer.fee`: money string >= 0; missing means 0.00 (BR-327). */
   fee: unknown;
 }
 
-/** BR-316: one recent recipient of the caller's own sent transfers. Never an id or email. */
+/** BR-327: one recent recipient of the caller's own sent transfers. Never an id or email. */
 export interface RecentRecipientRow {
   full_name: string;
   mobile: string;
   wallet_code: string;
 }
 
-/** BR-316: the otp_verifications columns the transfer confirmation reads (0002 + 0258 context_hash). */
+/** BR-327: the otp_verifications columns the transfer confirmation reads (0002 + 0266 context_hash). */
 export interface OtpChallengeRow {
   id: string;
   user_id: string | null;
@@ -123,7 +123,7 @@ export interface WalletTransfersRepo {
   getLookupLimits(db: Executor): Promise<LookupLimitsRaw>;
   /** An active, non-deleted customer (whose wallet, if any, is ACTIVE) with this exact mobile. */
   findCustomerByMobile(db: Executor, mobile: string): Promise<CustomerIdentityRow | null>;
-  /** BR-316: the same eligibility as by mobile, found by the public wallet code of a CUSTOMER wallet. */
+  /** BR-327: the same eligibility as by mobile, found by the public wallet code of a CUSTOMER wallet. */
   findCustomerByWalletCode(db: Executor, walletCode: string): Promise<CustomerIdentityRow | null>;
   findCustomerById(db: Executor, customerId: string): Promise<CustomerIdentityRow | null>;
   /** Status of the customer, its user and its wallet, whatever they are. */
@@ -147,7 +147,7 @@ export interface WalletTransfersRepo {
     limit: number,
   ): Promise<AdminTransferRow[]>;
   /**
-   * BR-316: distinct recipients of transfers this customer SENT (never people who sent to them),
+   * BR-327: distinct recipients of transfers this customer SENT (never people who sent to them),
    * newest first, still eligible to receive. Reads only name, mobile and wallet code.
    */
   listRecentRecipients(db: Executor, senderCustomerId: string, limit: number): Promise<RecentRecipientRow[]>;
@@ -217,7 +217,7 @@ export const walletTransfersRepo: WalletTransfersRepo = {
   },
 
   async findCustomerByWalletCode(db, walletCode) {
-    // wallets.wallet_code exists from migration 0258; this path is new and only runs after it.
+    // wallets.wallet_code exists from migration 0266; this path is new and only runs after it.
     const res = await db.query<CustomerIdentityRow>(
       `SELECT c.id AS customer_id, u.id AS user_id, u.full_name, u.mobile
          FROM wallets w

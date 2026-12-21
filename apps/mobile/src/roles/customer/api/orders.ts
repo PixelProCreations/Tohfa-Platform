@@ -126,7 +126,7 @@ export interface DeliverySlotAvailability {
 
 export interface OrderThumbnail {
   productName: string;
-  /** BR-313: the crop's signed uploaded image, or null when it has none (render an empty tile). */
+  /** BR-324: the crop's signed uploaded image, or null when it has none (render an empty tile). */
   imageUrl: string | null;
 }
 

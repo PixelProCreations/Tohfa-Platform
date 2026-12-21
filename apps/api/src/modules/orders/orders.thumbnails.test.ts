@@ -1,5 +1,5 @@
 /**
- * BR-313 (unit, fake repo): an order-list thumbnail carries the crop's own signed image or null.
+ * BR-324 (unit, fake repo): an order-list thumbnail carries the crop's own signed image or null.
  * It never carries a picture the API made up (the old cdn.tohfa.in/products/<icon>.jpg placeholder).
  */
 import { describe, expect, it } from 'vitest';
@@ -44,13 +44,13 @@ function serviceWithOneOrder() {
   return createOrdersService({ repo, db: {} as Executor });
 }
 
-describe('BR-313: no invented or default pictures (order thumbnails)', () => {
-  it('BR-313: an order thumbnail whose crop has no uploaded image carries imageUrl null', async () => {
+describe('BR-324: no invented or default pictures (order thumbnails)', () => {
+  it('BR-324: an order thumbnail whose crop has no uploaded image carries imageUrl null', async () => {
     const res = await serviceWithOneOrder().listOrders(actor, {} as ResolvedScope, { limit: 20 } as never);
     expect(res.items[0]!.thumbnails).toEqual([{ productName: 'Onion', imageUrl: null }]);
   });
 
-  it('BR-313: the order summary schema accepts a thumbnail with imageUrl null', async () => {
+  it('BR-324: the order summary schema accepts a thumbnail with imageUrl null', async () => {
     const res = await serviceWithOneOrder().listOrders(actor, {} as ResolvedScope, { limit: 20 } as never);
     expect(orderSummaryResponseSchema.safeParse(res.items[0]).success).toBe(true);
   });

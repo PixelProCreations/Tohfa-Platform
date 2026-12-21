@@ -523,7 +523,7 @@ export const payoutSettlementPoll: Handler<'payout-settlement-poll'> = async (pa
 };
 
 /**
- * BR-306: expire unpaid gateway orders. The decision (window passed, still PENDING_PAYMENT, under
+ * BR-317: expire unpaid gateway orders. The decision (window passed, still PENDING_PAYMENT, under
  * the row lock) lives in the order payment service; this only records the run.
  */
 export const orderPaymentExpirySweep: Handler<'order-payment-expiry-sweep'> = async (payload) => {

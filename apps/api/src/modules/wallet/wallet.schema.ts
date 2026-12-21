@@ -44,7 +44,7 @@ export const walletResponse = z
     updatedAt: z.string().nullable().optional(),
     /** BR-193: only on GET /wallets/me. */
     topupLimits: z.object({ min: moneySchema, max: moneySchema }).strict().optional(),
-    /** BR-316: only on GET /wallets/me, the caller's own public wallet ID; null before migration 0258. */
+    /** BR-327: only on GET /wallets/me, the caller's own public wallet ID; null before migration 0266. */
     walletCode: z.string().regex(/^TOHFA[0-9]{9}$/).nullable().optional(),
   })
   .strict();
@@ -70,7 +70,7 @@ export const walletTransactionResponse = z
     txnCode: z.string().optional(),
     orderNumber: z.string().nullable().optional(),
     /**
-     * BR-315: own-ledger only. On a TRANSFER_IN / TRANSFER_OUT row, the other party's display name;
+     * BR-326: own-ledger only. On a TRANSFER_IN / TRANSFER_OUT row, the other party's display name;
      * null on every other row. Name only: never their id, email or mobile.
      */
     counterparty: z.object({ displayName: z.string().min(1) }).strict().nullable().optional(),

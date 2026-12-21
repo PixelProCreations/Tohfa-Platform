@@ -254,7 +254,7 @@ export interface SupportTicketRow {
   tone: AdminTone;
   createdLabel: string;
   resolvedLabel: string | null;
-  /** BR-318: the admin the ticket is assigned to (id and display name), or null. */
+  /** BR-329: the admin the ticket is assigned to (id and display name), or null. */
   assignee: { id: string; name: string } | null;
 }
 
@@ -341,7 +341,7 @@ export type CustomersRoute =
   | 'CustomerIssueDetail'
   | 'SupportHistory'
   | 'SupportDetail'
-  /** BR-317: every visible customer's tickets in one list. */
+  /** BR-328: every visible customer's tickets in one list. */
   | 'SupportInbox';
 
 /**

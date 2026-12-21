@@ -339,7 +339,7 @@ export const customersManagementStyles = StyleSheet.create({
     color: adminColors.onBrand,
   },
 
-  // GST & Business (BR-312): list card states and the details page.
+  // GST & Business (BR-323): list card states and the details page.
   customerCardIncomplete: {
     borderColor: adminColors.danger.border,
     borderWidth: 1.5,

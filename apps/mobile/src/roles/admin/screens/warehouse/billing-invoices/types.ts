@@ -170,9 +170,9 @@ export interface InvoiceRow {
   /** The issue date as sent (`YYYY-MM-DD`); the history layout groups by it. */
   issueDate: string;
   issueDateLabel: string;
-  /** BR-128 / BR-314: the buyer's name the server sent, or null (shown as the dash). Never a mobile (BR-92). */
+  /** BR-128 / BR-325: the buyer's name the server sent, or null (shown as the dash). Never a mobile (BR-92). */
   buyerName: string | null;
-  /** BR-314: the number of the order the invoice names, or null (shown as the dash). */
+  /** BR-325: the number of the order the invoice names, or null (shown as the dash). */
   orderNumber: string | null;
 }
 
@@ -188,7 +188,7 @@ export interface InvoiceLineView {
   unitPriceLabel: string;
   totalPaise: Paise | null;
   totalLabel: string;
-  /** BR-314: the line's unit as issued (InvoiceDetail.lines[].unit), or null (a fee line). */
+  /** BR-325: the line's unit as issued (InvoiceDetail.lines[].unit), or null (a fee line). */
   unitLabel: string | null;
 }
 
@@ -233,7 +233,7 @@ export interface InvoiceDetailView extends InvoiceRow {
   taxRows: InvoiceTaxRow[];
   totalPaise: Paise | null;
   totalLabel: string;
-  // BR-314: from InvoiceDetail.adminContext (admin readers only). Null = no source: the screen
+  // BR-325: from InvoiceDetail.adminContext (admin readers only). Null = no source: the screen
   // shows the dash, or hides the row where the rule says so (discount, linked-to-order).
   /** The invoice customer's code (Bill To), never a mobile (BR-92). */
   customerCode: string | null;

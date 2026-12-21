@@ -158,7 +158,7 @@ describe('GoodsReceiptsService (Unit & Business Rules S-25)', () => {
       if (poId === samplePO.id) return samplePO;
       return null;
     },
-    // BR-310: an order with no earlier receipt; the shortfall rules run in goods-receipts.shortfall.test.ts.
+    // BR-321: an order with no earlier receipt; the shortfall rules run in goods-receipts.shortfall.test.ts.
     findReceiptIntake: async (_tx, poId) =>
       poId === samplePO.id ? { status: 'ISSUED', quantityKg: samplePO.quantityKg, priorGrossQtyKg: '0.000', shortClosed: false } : null,
     setPurchaseOrderStatus: async () => {},

@@ -1,5 +1,5 @@
 /**
- * BR-317: the central customer support inbox (`GET /v1/admin/customers/support-tickets`).
+ * BR-328: the central customer support inbox (`GET /v1/admin/customers/support-tickets`).
  * Unit tests, no database:
  *
  *   1. service against a stub repo: who sees what (scope `all` vs BR-91 `own`), BR-97 stripping
@@ -123,8 +123,8 @@ function allKeys(value: unknown, into: Set<string> = new Set()): Set<string> {
 // ===========================================================================
 // 1. Service
 // ===========================================================================
-describe('BR-317 customer support inbox: service', () => {
-  it('BR-317a: SUPER_ADMIN and TOHFA_ADMIN (scope all) list every customer\'s tickets: the repo gets no warehouse confinement and nothing is redacted', async () => {
+describe('BR-328 customer support inbox: service', () => {
+  it('BR-328a: SUPER_ADMIN and TOHFA_ADMIN (scope all) list every customer\'s tickets: the repo gets no warehouse confinement and nothing is redacted', async () => {
     for (const scope of [superAll(), tohfaAll()]) {
       const repo = stubRepo({
         listAllTickets: vi.fn(async () => ({
@@ -146,7 +146,7 @@ describe('BR-317 customer support inbox: service', () => {
     }
   });
 
-  it('BR-317b: SUB_WH_ADMIN and MAIN_WH_ADMIN (scope own) pass their own warehouse ids to the repo, which applies the BR-91 predicate', async () => {
+  it('BR-328b: SUB_WH_ADMIN and MAIN_WH_ADMIN (scope own) pass their own warehouse ids to the repo, which applies the BR-91 predicate', async () => {
     for (const [scope, wh] of [[subOoty(), OOTY], [mainCoonoor(), COONOOR]] as const) {
       const repo = stubRepo();
       await service(repo).listAllSupportTickets(scope, { limit: 20 });
@@ -156,14 +156,14 @@ describe('BR-317 customer support inbox: service', () => {
     }
   });
 
-  it('BR-317c: a scope that cannot be confined to a warehouse fails closed with an empty page (never 403) and reads nothing', async () => {
+  it('BR-328c: a scope that cannot be confined to a warehouse fails closed with an empty page (never 403) and reads nothing', async () => {
     const repo = stubRepo();
     const res = await service(repo).listAllSupportTickets(farmerOwned(), { limit: 20 });
     expect(res).toEqual({ items: [], page: { nextCursor: null, hasMore: false } });
     expect(repo.listAllTickets).not.toHaveBeenCalled();
   });
 
-  it('BR-317d: for an own actor each row is redacted with ITS customer\'s farmer identity and contact (BR-97, BR-92a); internal notes naming a farmer are not counted', async () => {
+  it('BR-328d: for an own actor each row is redacted with ITS customer\'s farmer identity and contact (BR-97, BR-92a); internal notes naming a farmer are not counted', async () => {
     const internalNamingFarmer = aMessage({ isInternal: true, senderRole: 'SUPER_ADMIN', body: 'Batch came from Ramesh Kumar.' });
     const plain = aMessage({ body: 'call me on 9876543210' });
     const otherCustomers = aMessage({ ticketId: TICKET_B, body: 'hello' });
@@ -195,7 +195,7 @@ describe('BR-317 customer support inbox: service', () => {
     expect(JSON.stringify(res)).not.toMatch(/Ramesh|Green Valley|Blue Hill/i);
   });
 
-  it('BR-317e: the status filter speaks the API vocabulary: IN_PROGRESS reaches the repo as the stored INVESTIGATING and is returned as IN_PROGRESS', async () => {
+  it('BR-328e: the status filter speaks the API vocabulary: IN_PROGRESS reaches the repo as the stored INVESTIGATING and is returned as IN_PROGRESS', async () => {
     const repo = stubRepo({ listAllTickets: vi.fn(async () => ({ rows: [anInboxRow({ status: 'INVESTIGATING' })], hasMore: false })) });
     const res = await service(repo).listAllSupportTickets(superAll(), { limit: 20, status: 'IN_PROGRESS' });
     expect(repo.listAllTickets).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ status: 'INVESTIGATING' }));
@@ -208,7 +208,7 @@ describe('BR-317 customer support inbox: service', () => {
     expect((none.listAllTickets as ReturnType<typeof vi.fn>).mock.calls[0]![1]).not.toHaveProperty('status');
   });
 
-  it('BR-317f: pages newest first with the opaque time keyset; the cursor round-trips to the repo', async () => {
+  it('BR-328f: pages newest first with the opaque time keyset; the cursor round-trips to the repo', async () => {
     const last = anInboxRow({ id: TICKET_B, cursorTs: '2026-09-01T09:00:00.000000Z' });
     const repo = stubRepo({ listAllTickets: vi.fn(async () => ({ rows: [anInboxRow(), last], hasMore: true })) });
     const res = await service(repo).listAllSupportTickets(superAll(), { limit: 2 });
@@ -219,7 +219,7 @@ describe('BR-317 customer support inbox: service', () => {
     expect(next.listAllTickets).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ after: { ts: last.cursorTs, id: TICKET_B } }));
   });
 
-  it('BR-317g: the row is a strict allow-list: ticket fields plus customer id, name and code; no farmer and no contact key at any depth', async () => {
+  it('BR-328g: the row is a strict allow-list: ticket fields plus customer id, name and code; no farmer and no contact key at any depth', async () => {
     const res = await service(stubRepo()).listAllSupportTickets(subOoty(), { limit: 20 });
     expect(adminCustomerSupportInboxResponseSchema.parse(res)).toEqual(res);
     expect(Object.keys(res.items[0]!).sort()).toEqual(
@@ -244,8 +244,8 @@ function recordingExecutor(): Executor & { calls: Array<{ sql: string; values: u
   } as Executor & { calls: Array<{ sql: string; values: unknown[] }> };
 }
 
-describe('BR-317 customer support inbox: repo SQL', () => {
-  it('BR-317h: for own access the BR-91 predicate (order, top-up or preferred warehouse) is in the WHERE with the warehouse ids as a parameter', async () => {
+describe('BR-328 customer support inbox: repo SQL', () => {
+  it('BR-328h: for own access the BR-91 predicate (order, top-up or preferred warehouse) is in the WHERE with the warehouse ids as a parameter', async () => {
     const db = recordingExecutor();
     await customersRepo.listAllTickets(db, { access: { warehouseIds: [OOTY], denyAll: false, masked: true }, limit: 20 });
     const { sql, values } = db.calls[0]!;
@@ -258,7 +258,7 @@ describe('BR-317 customer support inbox: repo SQL', () => {
     expect(values).toContain(21); // limit + 1 for hasMore
   });
 
-  it('BR-317i: for all access there is no warehouse predicate; denyAll is FALSE; a status and a keyset are parameters, never inlined', async () => {
+  it('BR-328i: for all access there is no warehouse predicate; denyAll is FALSE; a status and a keyset are parameters, never inlined', async () => {
     const all = recordingExecutor();
     await customersRepo.listAllTickets(all, { access: { warehouseIds: null, denyAll: false, masked: false }, limit: 20 });
     expect(all.calls[0]!.sql).not.toMatch(/preferred_warehouse_id|FROM orders vo|FROM topups vt/);
@@ -280,7 +280,7 @@ describe('BR-317 customer support inbox: repo SQL', () => {
 // ===========================================================================
 // 3. Routes
 // ===========================================================================
-describe('BR-317 customer support inbox: routes (real middleware, stub service)', async () => {
+describe('BR-328 customer support inbox: routes (real middleware, stub service)', async () => {
   const { signAccessToken } = await import('../../auth/jwt.js');
   const calls: Array<{ name: string; args: unknown[] }> = [];
   const stub = new Proxy({} as CustomersService, {
@@ -312,7 +312,7 @@ describe('BR-317 customer support inbox: routes (real middleware, stub service)'
   };
   const path = '/v1/admin/customers/support-tickets';
 
-  it('BR-317j: 401 without a token; 403 for FARMER_ADMIN, FARMER and CUSTOMER; 200 for SUPER, TOHFA, MAIN and SUB, reaching listAllSupportTickets (not the per-customer route)', async () => {
+  it('BR-328j: 401 without a token; 403 for FARMER_ADMIN, FARMER and CUSTOMER; 200 for SUPER, TOHFA, MAIN and SUB, reaching listAllSupportTickets (not the per-customer route)', async () => {
     expect((await request(server).get(path)).status).toBe(401);
     for (const role of ['FARMER_ADMIN', 'FARMER', 'CUSTOMER'] as const) {
       const res = await request(server).get(path).set('Authorization', tokens[role]);
@@ -326,7 +326,7 @@ describe('BR-317 customer support inbox: routes (real middleware, stub service)'
     expect(calls.map((c) => c.name)).toEqual(Array(4).fill('listAllSupportTickets'));
   });
 
-  it('BR-317k: the warehouse admin\'s resolved scope reaches the service as own with its warehouse; super admin as all', async () => {
+  it('BR-328k: the warehouse admin\'s resolved scope reaches the service as own with its warehouse; super admin as all', async () => {
     calls.length = 0;
     await request(server).get(path).set('Authorization', tokens.SUB_WH_ADMIN);
     await request(server).get(path).set('Authorization', tokens.SUPER_ADMIN);
@@ -335,7 +335,7 @@ describe('BR-317 customer support inbox: routes (real middleware, stub service)'
     expect(sup).toMatchObject({ level: ScopeLevel.ALL, permission: PERMISSION });
   });
 
-  it('BR-317l: status accepts the API vocabulary only; limit is bounded; unknown query keys are 422', async () => {
+  it('BR-328l: status accepts the API vocabulary only; limit is bounded; unknown query keys are 422', async () => {
     calls.length = 0;
     const ok = await request(server).get(path).query({ status: 'IN_PROGRESS', limit: 5 }).set('Authorization', tokens.SUPER_ADMIN);
     expect(ok.status).toBe(200);

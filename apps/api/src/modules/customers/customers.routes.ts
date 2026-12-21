@@ -8,7 +8,7 @@
  * BR-93: the wallet paths are GET-only. There is deliberately no POST/PUT/PATCH/DELETE on any
  * wallet path, so a write falls through to the 404 handler; the test suite asserts the route
  * table. The mutating routes are create, profile edit, the support reply and the support ticket
- * assignment (BR-318, `support.ticket.manage_any`: SUPER_ADMIN and TOHFA_ADMIN only).
+ * assignment (BR-329, `support.ticket.manage_any`: SUPER_ADMIN and TOHFA_ADMIN only).
  *
  * The reply route resolves TWO scopes. `support.ticket.respond` is granted at `all` to the
  * warehouse admins in docs/rbac.json (it predates the per-warehouse customer surface), so it
@@ -80,7 +80,7 @@ export function createCustomersRouter(service: CustomersService = customersServi
     }),
   );
 
-  // BR-317: the central support inbox. Registered before '/:customerId' so the literal segment is
+  // BR-328: the central support inbox. Registered before '/:customerId' so the literal segment is
   // never read as a customer id. Visibility is `customer.support_history.view` (BR-91), the same
   // code as the per-customer ticket routes; the service applies the scope in SQL.
   router.get(
@@ -231,7 +231,7 @@ export function createCustomersRouter(service: CustomersService = customersServi
     }),
   );
 
-  // BR-318: only `support.ticket.manage_any` (SUPER_ADMIN, TOHFA_ADMIN) may assign. Its resolved
+  // BR-329: only `support.ticket.manage_any` (SUPER_ADMIN, TOHFA_ADMIN) may assign. Its resolved
   // scope also decides customer visibility in the service (out of scope = 404, never 403).
   router.patch(
     '/:customerId/support-tickets/:ticketId/assign',

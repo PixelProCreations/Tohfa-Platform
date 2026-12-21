@@ -1,6 +1,6 @@
 -- =============================================================================
--- 0256_goods_receipt_shortfall.sql
--- BR-310 (owner, 2026-12-15: "yes, draft and implement"): a farmer delivery received short of what
+-- 0264_goods_receipt_shortfall.sql
+-- BR-321 (owner, 2026-12-15: "yes, draft and implement"): a farmer delivery received short of what
 -- the purchase order still expected records the shortfall and why, and an admin can close a
 -- partially received purchase order short.
 --
@@ -10,7 +10,7 @@
 --   2. purchase_orders.short_closed_at / short_closed_by / short_close_reason / short_close_note:
 --      set together when an admin closes a PARTIALLY_RECEIVED order short (it becomes RECEIVED).
 --   3. The reason set is a CHECK, like goods_receipts.package_unit (0078): it is part of the HTTP
---      contract (docs/openapi.yaml ShortfallReason) and of the Zod schema. UNCONFIRMED set (BR-310);
+--      contract (docs/openapi.yaml ShortfallReason) and of the Zod schema. UNCONFIRMED set (BR-321);
 --      changing it is a new migration that replaces the constraint.
 --   4. GOODS_RECEIPT_SHORT in-app templates (en, ta) for the farmer notification. The reason is the
 --      code only; the admin's note is never sent.
@@ -44,11 +44,11 @@ ALTER TABLE goods_receipts
     );
 
 COMMENT ON COLUMN goods_receipts.shortfall_qty_kg IS
-    'BR-310: max(0, outstanding before this receipt - gross_qty_kg), computed by the API; NULL when not short or recorded before 0256.';
+    'BR-321: max(0, outstanding before this receipt - gross_qty_kg), computed by the API; NULL when not short or recorded before 0264.';
 COMMENT ON COLUMN goods_receipts.shortfall_reason IS
-    'BR-310: why the delivery was short (UNCONFIRMED set); set exactly when shortfall_qty_kg is.';
+    'BR-321: why the delivery was short (UNCONFIRMED set); set exactly when shortfall_qty_kg is.';
 COMMENT ON COLUMN goods_receipts.shortfall_note IS
-    'BR-310: the admin''s note on the shortfall; required for OTHER. Admin surface only, never sent to the farmer.';
+    'BR-321: the admin''s note on the shortfall; required for OTHER. Admin surface only, never sent to the farmer.';
 
 ALTER TABLE purchase_orders
     ADD COLUMN IF NOT EXISTS short_closed_at    timestamptz,
@@ -75,7 +75,7 @@ ALTER TABLE purchase_orders
 CREATE INDEX IF NOT EXISTS idx_purchase_orders_short_closed_by ON purchase_orders (short_closed_by);
 
 COMMENT ON COLUMN purchase_orders.short_closed_at IS
-    'BR-310: when an admin closed this PARTIALLY_RECEIVED order short (the balance will not be delivered); NULL otherwise.';
+    'BR-321: when an admin closed this PARTIALLY_RECEIVED order short (the balance will not be delivered); NULL otherwise.';
 
 INSERT INTO notification_templates (code, channel, locale, subject, body_template, is_active) VALUES
     ('GOODS_RECEIPT_SHORT', 'IN_APP', 'en', 'Delivery received short',

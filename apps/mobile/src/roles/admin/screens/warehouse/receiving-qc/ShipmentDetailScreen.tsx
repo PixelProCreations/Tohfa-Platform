@@ -24,7 +24,7 @@
  * received), or resumes the receipt awaiting its quality check, so a delivery
  * is never recorded twice.
  *
- * Close as short (BR-310): a PARTIALLY_RECEIVED order (the server's own status)
+ * Close as short (BR-321): a PARTIALLY_RECEIVED order (the server's own status)
  * can be closed short of its quantity by a holder of
  * purchase.order.close_short (Sub = own warehouse): a reason, a note (required
  * for Other), a confirmation, then POST .../close-short. The order becomes
@@ -86,7 +86,7 @@ export interface ShipmentDetailScreenProps extends WarehouseScreenBaseProps, Rec
   onOpenTimeline?: (() => void) | undefined;
   /** Start Receiving, or resume the receipt awaiting QC (`resume`); the host opens the wizard. */
   onStartReceiving: (shipment: IncomingShipment, resume: boolean) => void;
-  /** BR-310: close the order short (POST .../close-short); the host refetches the order and the lists. */
+  /** BR-321: close the order short (POST .../close-short); the host refetches the order and the lists. */
   onCloseShort?: ((body: PurchaseOrderCloseShort) => Promise<unknown>) | undefined;
 }
 
@@ -115,7 +115,7 @@ export function ShipmentDetailScreen({
   onStartReceiving,
   onCloseShort,
 }: ShipmentDetailScreenProps) {
-  // Close as short (BR-310). State lives above the early returns (hooks order).
+  // Close as short (BR-321). State lives above the early returns (hooks order).
   const [closeOpen, setCloseOpen] = useState(false);
   const [closeReason, setCloseReason] = useState<ShortfallReason | undefined>(undefined);
   const [closeNote, setCloseNote] = useState('');
@@ -344,7 +344,7 @@ export function ShipmentDetailScreen({
 
         {closeDone ? <InfoNote tone="success">{t('receiving.shortfall.closeShort.success')}</InfoNote> : null}
 
-        {/* BR-310: an order closed short says when and why. */}
+        {/* BR-321: an order closed short says when and why. */}
         {s.shortClosedAt !== undefined ? (
           <>
             <SectionTitle>{t('receiving.shortfall.closeShort.closedTitle')}</SectionTitle>
@@ -360,7 +360,7 @@ export function ShipmentDetailScreen({
           </>
         ) : null}
 
-        {/* BR-310: close a partly received order short; the server checks the status and the scope again. */}
+        {/* BR-321: close a partly received order short; the server checks the status and the scope again. */}
         {offerCloseShort ? (
           <>
             <SectionTitle>{t('receiving.shortfall.closeShort.title')}</SectionTitle>

@@ -25,7 +25,7 @@
  * nothing opens them from a live screen: the API cannot filter by any of
  * their fields, so applying them only returns.
  *
- * BR-317: 'SupportInbox' lists every visible customer's support tickets in one
+ * BR-328: 'SupportInbox' lists every visible customer's support tickets in one
  * place (GET /admin/customers/support-tickets). The customers list offers it
  * only with customer.support_history.view (canOpenSupportInbox); a row opens
  * the same 'SupportDetail' route as a customer's Support tab, for that row's
@@ -394,7 +394,7 @@ function LiveSupportRoute({ base, warehouseId, customer, customerId, navigate }:
   );
 }
 
-/** BR-317: the central inbox; a row opens the ticket detail with ITS customer in focus. */
+/** BR-328: the central inbox; a row opens the ticket detail with ITS customer in focus. */
 function LiveSupportInboxRoute({ base, warehouseId, navigate }: LiveRouteProps) {
   const [filter, setFilter] = useState<SupportInboxFilter>('all');
   const [assignee, setAssignee] = useState<SupportInboxAssigneeFilter>('any');
@@ -423,7 +423,7 @@ function LiveSupportDetailRoute({ base, warehouseId, customer, customerId, param
   const ticketId = uuidParam(params.ticket?.id);
   const live = useCustomerSupportTicket(warehouseId, customerId, ticketId);
   const reply = useSupportReply(warehouseId, customerId, ticketId);
-  // BR-318: the mutation is always wired; the screen offers it only via canAssignTicket. The picker
+  // BR-329: the mutation is always wired; the screen offers it only via canAssignTicket. The picker
   // (the /admin/accounts directory) is fetched only for a holder of support.ticket.manage_any.
   const assign = useSupportAssign(warehouseId, customerId, ticketId);
   const assignable = useAssignableSupportAdmins(canAssignTicket(base.can, 'open'));

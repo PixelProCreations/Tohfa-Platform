@@ -20,7 +20,7 @@ export const sendOtpBody = z.object({
 });
 export type SendOtpBody = z.infer<typeof sendOtpBody>;
 /**
- * The purposes the OTP issuer accepts from inside the API. WALLET_TRANSFER (BR-316) is issued only
+ * The purposes the OTP issuer accepts from inside the API. WALLET_TRANSFER (BR-327) is issued only
  * by POST /wallets/me/transfers/otp to the caller's own mobile, so it is deliberately NOT in the
  * public /auth/otp/send schema above.
  */

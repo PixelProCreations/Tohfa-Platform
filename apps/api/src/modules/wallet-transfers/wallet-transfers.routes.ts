@@ -4,7 +4,7 @@
  * lookup + send: `wallet.transfer.send` (CUSTOMER own); history: `wallet.own.view`;
  * admin list: `wallet.transfer.view` (SUPER_ADMIN / TOHFA_ADMIN all).
  * Kill switch: system_config `wallet_transfer.enabled` (ON since 0150), checked inside the service.
- * BR-316: config / recipients / otp also use `wallet.transfer.send` (no new permission). The otp
+ * BR-327: config / recipients / otp also use `wallet.transfer.send` (no new permission). The otp
  * endpoint resolves the recipient like lookup does, so it shares lookup's rate-limit buckets.
  */
 import { Router, type RequestHandler } from 'express';

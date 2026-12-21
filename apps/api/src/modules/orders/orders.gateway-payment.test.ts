@@ -1,8 +1,8 @@
 /**
  * Gateway checkout (UPI / CARD / NETBANKING through Razorpay), owner decision 2026-12-15
- * (all payment methods wanted). BR-17 as amended, BR-304 (gateway order creation), BR-305
- * (verify + webhook share one confirm), BR-306 (cancel / expiry of an unpaid order),
- * BR-307 (CASH disabled), BR-308 (only a server-CONFIRMED order is a success).
+ * (all payment methods wanted). BR-17 as amended, BR-315 (gateway order creation), BR-316
+ * (verify + webhook share one confirm), BR-317 (cancel / expiry of an unpaid order),
+ * BR-318 (CASH disabled), BR-319 (only a server-CONFIRMED order is a success).
  *
  * Pure unit tests: an in-memory world fakes the orders repo, the order-payment repo, the
  * gateway, the invoice issuer and the event bus, so the state machine is verified without a
@@ -249,8 +249,8 @@ async function placePending(w: ReturnType<typeof world>, method: PaymentMethod =
   return w.service.checkout(w.actor, aScope(), body(method), key);
 }
 
-describe('BR-307: CASH is switched off for customer checkout', () => {
-  it('BR-307: checkout and quote with CASH are 422 PAYMENT_METHOD_DISABLED and nothing is read or written', async () => {
+describe('BR-318: CASH is switched off for customer checkout', () => {
+  it('BR-318: checkout and quote with CASH are 422 PAYMENT_METHOD_DISABLED and nothing is read or written', async () => {
     const w = world();
     await expect(w.service.checkout(w.actor, aScope(), body('CASH'), 'k')).rejects.toMatchObject({ code: 'PAYMENT_METHOD_DISABLED', status: 422 });
     await expect(w.service.quote(w.actor, aScope(), body('CASH'))).rejects.toMatchObject({ code: 'PAYMENT_METHOD_DISABLED', status: 422 });
@@ -259,8 +259,8 @@ describe('BR-307: CASH is switched off for customer checkout', () => {
   });
 });
 
-describe('BR-304: a gateway method creates a PENDING_PAYMENT order with a Razorpay order for the server total', () => {
-  it('BR-304: UPI checkout holds the cart, opens a gateway order for the exact total in paise, and moves no money', async () => {
+describe('BR-315: a gateway method creates a PENDING_PAYMENT order with a Razorpay order for the server total', () => {
+  it('BR-315: UPI checkout holds the cart, opens a gateway order for the exact total in paise, and moves no money', async () => {
     const w = world();
     const order = await placePending(w);
     expect(order.status).toBe('PENDING_PAYMENT');
@@ -282,7 +282,7 @@ describe('BR-304: a gateway method creates a PENDING_PAYMENT order with a Razorp
     expect(w.published).toEqual([]);
   });
 
-  it('BR-304: CARD and NETBANKING take the same path; the quote accepts every gateway method', async () => {
+  it('BR-315: CARD and NETBANKING take the same path; the quote accepts every gateway method', async () => {
     for (const m of ['CARD', 'NETBANKING'] as const) {
       const w = world();
       const order = await placePending(w, m);
@@ -296,7 +296,7 @@ describe('BR-304: a gateway method creates a PENDING_PAYMENT order with a Razorp
     }
   });
 
-  it('BR-304: replaying the Idempotency-Key returns the same order and the same gatewayOrderId, and opens no second gateway order', async () => {
+  it('BR-315: replaying the Idempotency-Key returns the same order and the same gatewayOrderId, and opens no second gateway order', async () => {
     const w = world();
     const first = await placePending(w, 'UPI', 'same-key');
     const replay = await placePending(w, 'UPI', 'same-key');
@@ -306,20 +306,20 @@ describe('BR-304: a gateway method creates a PENDING_PAYMENT order with a Razorp
     expect(w.writes.filter((x) => x.startsWith('createOrder'))).toHaveLength(1);
   });
 
-  it('BR-304: razorpay without configured keys is 503 PAYMENT_GATEWAY_UNAVAILABLE and nothing is written', async () => {
+  it('BR-315: razorpay without configured keys is 503 PAYMENT_GATEWAY_UNAVAILABLE and nothing is written', async () => {
     const w = world({ provider: 'razorpay', keys: { keyId: '', keySecret: '' } });
     await expect(placePending(w)).rejects.toMatchObject({ code: 'PAYMENT_GATEWAY_UNAVAILABLE', status: 503 });
     expect(w.writes).toEqual([]);
     expect(w.gatewayCalls).toEqual([]);
   });
 
-  it('BR-304: a gateway that refuses the order is 503 PAYMENT_GATEWAY_UNAVAILABLE and nothing is written', async () => {
+  it('BR-315: a gateway that refuses the order is 503 PAYMENT_GATEWAY_UNAVAILABLE and nothing is written', async () => {
     const w = world({ gatewayFails: true });
     await expect(placePending(w)).rejects.toMatchObject({ code: 'PAYMENT_GATEWAY_UNAVAILABLE', status: 503 });
     expect(w.writes).toEqual([]);
   });
 
-  it('BR-304: the payment window comes from system_config; a missing or invalid value refuses the checkout (no unbounded hold)', async () => {
+  it('BR-315: the payment window comes from system_config; a missing or invalid value refuses the checkout (no unbounded hold)', async () => {
     for (const raw of [null, 'abc', 0, -5]) {
       const w = world({ windowRaw: raw });
       await expect(placePending(w)).rejects.toMatchObject({ code: 'PAYMENT_GATEWAY_UNAVAILABLE', status: 503 });
@@ -330,7 +330,7 @@ describe('BR-304: a gateway method creates a PENDING_PAYMENT order with a Razorp
     expect(order.payment?.expiresAt).toBe('2026-12-15T10:30:00.000Z');
   });
 
-  it('BR-304 / BR-20 / BR-16: the pending order response is the Order allow-list: no OTP or its hash, no farm identity', async () => {
+  it('BR-315 / BR-20 / BR-16: the pending order response is the Order allow-list: no OTP or its hash, no farm identity', async () => {
     const w = world();
     const order = await placePending(w);
     const json = JSON.stringify(order);
@@ -348,8 +348,8 @@ describe('BR-304: a gateway method creates a PENDING_PAYMENT order with a Razorp
   });
 });
 
-describe('BR-305: POST /orders/{id}/payment/verify confirms through the one confirm function', () => {
-  it('BR-305: a valid signature confirms the order once: CONFIRMED/PAID, stock converted, invoice issued, order.confirmed published', async () => {
+describe('BR-316: POST /orders/{id}/payment/verify confirms through the one confirm function', () => {
+  it('BR-316: a valid signature confirms the order once: CONFIRMED/PAID, stock converted, invoice issued, order.confirmed published', async () => {
     const w = world();
     const order = await placePending(w);
     const gid = order.payment!.gatewayOrderId;
@@ -375,7 +375,7 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(w.published).toHaveLength(1);
   });
 
-  it('BR-305: a forged signature, or one for another gateway order, is 422 PAYMENT_SIGNATURE_INVALID and confirms nothing', async () => {
+  it('BR-316: a forged signature, or one for another gateway order, is 422 PAYMENT_SIGNATURE_INVALID and confirms nothing', async () => {
     const w = world();
     const order = await placePending(w);
     const gid = order.payment!.gatewayOrderId;
@@ -387,7 +387,7 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(w.published).toEqual([]);
   });
 
-  it('BR-305: under the mock provider the stand-in signature confirms the order; under razorpay it is just a forged signature', async () => {
+  it('BR-316: under the mock provider the stand-in signature confirms the order; under razorpay it is just a forged signature', async () => {
     const mockWorld = world();
     const o1 = await placePending(mockWorld);
     const g1 = o1.payment!.gatewayOrderId;
@@ -401,7 +401,7 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(real.writes.some((x) => x.startsWith('convert:'))).toBe(false);
   });
 
-  it("BR-305 / BR-36: another customer's order is 404 (never 403), and nothing is confirmed", async () => {
+  it("BR-316 / BR-36: another customer's order is 404 (never 403), and nothing is confirmed", async () => {
     const w = world();
     const order = await placePending(w);
     const gid = order.payment!.gatewayOrderId;
@@ -411,7 +411,7 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(w.writes).not.toContain('order.confirmed');
   });
 
-  it('BR-305 / BR-308: razorpay reports the payment only authorized -> pending (202), the order stays PENDING_PAYMENT', async () => {
+  it('BR-316 / BR-319: razorpay reports the payment only authorized -> pending (202), the order stays PENDING_PAYMENT', async () => {
     const w = world({ provider: 'razorpay', fetched: { status: 'authorized', amountPaise: 18900, orderId: 'order_test_1' } });
     const order = await placePending(w);
     const res = await w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: 'order_test_1', razorpayPaymentId: 'pay_9', razorpaySignature: sign('order_test_1', 'pay_9') });
@@ -420,14 +420,14 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(w.published).toEqual([]);
   });
 
-  it('BR-305: razorpay unreachable while verifying -> pending (the webhook still confirms later)', async () => {
+  it('BR-316: razorpay unreachable while verifying -> pending (the webhook still confirms later)', async () => {
     const w = world({ provider: 'razorpay', fetched: 'throw' });
     const order = await placePending(w);
     const res = await w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: 'order_test_1', razorpayPaymentId: 'pay_9', razorpaySignature: sign('order_test_1', 'pay_9') });
     expect(res.kind).toBe('pending');
   });
 
-  it('BR-305: a captured amount that differs from the server total is 409 PAYMENT_AMOUNT_MISMATCH and confirms nothing', async () => {
+  it('BR-316: a captured amount that differs from the server total is 409 PAYMENT_AMOUNT_MISMATCH and confirms nothing', async () => {
     const w = world({ provider: 'razorpay', fetched: { status: 'captured', amountPaise: 100, orderId: 'order_test_1' } });
     const order = await placePending(w);
     await expect(w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: 'order_test_1', razorpayPaymentId: 'pay_9', razorpaySignature: sign('order_test_1', 'pay_9') }))
@@ -435,14 +435,14 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(w.orders.get(order.id)!.record.status).toBe('PENDING_PAYMENT');
   });
 
-  it('BR-305: razorpay captured for the right amount confirms', async () => {
+  it('BR-316: razorpay captured for the right amount confirms', async () => {
     const w = world({ provider: 'razorpay', fetched: { status: 'captured', amountPaise: 18900, orderId: 'order_test_1' } });
     const order = await placePending(w);
     const res = await w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: 'order_test_1', razorpayPaymentId: 'pay_9', razorpaySignature: sign('order_test_1', 'pay_9') });
     expect(res.kind === 'order' && res.order.status).toBe('CONFIRMED');
   });
 
-  it('BR-305: the webhook confirms an order the app never verified (same function, same effects, once)', async () => {
+  it('BR-316: the webhook confirms an order the app never verified (same function, same effects, once)', async () => {
     const w = world();
     const order = await placePending(w);
     const ev = { event: 'payment.captured', createdAt: 0, rawPayload: {}, payment: { paymentId: 'pay_w', orderId: order.payment!.gatewayOrderId, amountPaise: 18900, currency: 'INR', status: 'captured' } };
@@ -454,13 +454,13 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(w.published).toEqual([['order.confirmed', order.id]]);
   });
 
-  it('BR-305: a webhook for an unknown gateway order is not handled (a top-up, or not ours)', async () => {
+  it('BR-316: a webhook for an unknown gateway order is not handled (a top-up, or not ours)', async () => {
     const w = world();
     expect(await w.payments.handleWebhookEvent({ event: 'payment.captured', createdAt: 0, rawPayload: {}, payment: { paymentId: 'p', orderId: 'order_unknown', amountPaise: 1, currency: 'INR', status: 'captured' } }))
       .toEqual({ handled: false });
   });
 
-  it('BR-305 / BR-306: a capture after the order was cancelled marks REFUND_DUE; verify answers 409 ORDER_PAYMENT_EXPIRED', async () => {
+  it('BR-316 / BR-317: a capture after the order was cancelled marks REFUND_DUE; verify answers 409 ORDER_PAYMENT_EXPIRED', async () => {
     const w = world();
     const order = await placePending(w);
     const gid = order.payment!.gatewayOrderId;
@@ -474,7 +474,7 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
     expect(w.invoiceCalls).toEqual([]);
   });
 
-  it('BR-305: stock that vanished before the capture cancels the order with REFUND_DUE instead of confirming it', async () => {
+  it('BR-316: stock that vanished before the capture cancels the order with REFUND_DUE instead of confirming it', async () => {
     const w = world({ stockFailsOnConvert: true });
     const order = await placePending(w);
     const gid = order.payment!.gatewayOrderId;
@@ -488,8 +488,8 @@ describe('BR-305: POST /orders/{id}/payment/verify confirms through the one conf
   });
 });
 
-describe('BR-306: an unpaid gateway order is cancelled by the customer or expires, releasing its hold', () => {
-  it('BR-306: the customer cancels a PENDING_PAYMENT order: hold released once, CANCELLED, the Order is returned', async () => {
+describe('BR-317: an unpaid gateway order is cancelled by the customer or expires, releasing its hold', () => {
+  it('BR-317: the customer cancels a PENDING_PAYMENT order: hold released once, CANCELLED, the Order is returned', async () => {
     const w = world();
     const order = await placePending(w);
     const res = await w.service.cancelOwnOrder(w.actor, aScope(), order.id, 'changed my mind');
@@ -504,7 +504,7 @@ describe('BR-306: an unpaid gateway order is cancelled by the customer or expire
     expect(w.writes.filter((x) => x.startsWith('hold.released'))).toHaveLength(1);
   });
 
-  it('BR-306: a CONFIRMED gateway-paid order is not customer-cancellable here (409 ORDER_NOT_AWAITING_PAYMENT, no refund-less cancel)', async () => {
+  it('BR-317: a CONFIRMED gateway-paid order is not customer-cancellable here (409 ORDER_NOT_AWAITING_PAYMENT, no refund-less cancel)', async () => {
     const w = world();
     const order = await placePending(w);
     const gid = order.payment!.gatewayOrderId;
@@ -513,7 +513,7 @@ describe('BR-306: an unpaid gateway order is cancelled by the customer or expire
     expect(w.orders.get(order.id)!.record.status).toBe('CONFIRMED');
   });
 
-  it("BR-306 / BR-36: cancelling another customer's order is 404", async () => {
+  it("BR-317 / BR-36: cancelling another customer's order is 404", async () => {
     const w = world();
     const order = await placePending(w);
     const stranger: Actor = { userId: newId(), roles: [{ code: 'CUSTOMER' }], farmerId: null, customerId: newId() };
@@ -521,7 +521,7 @@ describe('BR-306: an unpaid gateway order is cancelled by the customer or expire
     expect(w.orders.get(order.id)!.record.status).toBe('PENDING_PAYMENT');
   });
 
-  it('BR-306: the expiry sweep cancels only orders past expiresAt, and running it twice changes nothing more', async () => {
+  it('BR-317: the expiry sweep cancels only orders past expiresAt, and running it twice changes nothing more', async () => {
     const w = world();
     const early = await placePending(w, 'UPI', 'k-early');
     w.advance(16 * 60_000); // the 15-minute window has passed
@@ -533,7 +533,7 @@ describe('BR-306: an unpaid gateway order is cancelled by the customer or expire
     expect(audits.some((a) => a.actionCode === 'order.payment.expire' && a.actorType === 'JOB')).toBe(true);
   });
 
-  it('BR-306: an order still inside its window is not expired', async () => {
+  it('BR-317: an order still inside its window is not expired', async () => {
     const w = world();
     const order = await placePending(w);
     w.advance(14 * 60_000);
@@ -541,7 +541,7 @@ describe('BR-306: an unpaid gateway order is cancelled by the customer or expire
     expect(w.orders.get(order.id)!.record.status).toBe('PENDING_PAYMENT');
   });
 
-  it('BR-306: a capture for a PENDING_PAYMENT order past expiresAt but not yet swept still confirms (its hold was never released)', async () => {
+  it('BR-317: a capture for a PENDING_PAYMENT order past expiresAt but not yet swept still confirms (its hold was never released)', async () => {
     const w = world();
     const order = await placePending(w);
     w.advance(20 * 60_000);
@@ -551,8 +551,8 @@ describe('BR-306: an unpaid gateway order is cancelled by the customer or expire
   });
 });
 
-describe('BR-308: only a server-CONFIRMED order is a success', () => {
-  it('BR-308: GET of a pending order carries the payment block, and the status is PENDING_PAYMENT until a capture is confirmed', async () => {
+describe('BR-319: only a server-CONFIRMED order is a success', () => {
+  it('BR-319: GET of a pending order carries the payment block, and the status is PENDING_PAYMENT until a capture is confirmed', async () => {
     const w = world();
     const order = await placePending(w);
     const read = await w.service.getOrder(w.actor, aScope(), order.id);
@@ -561,7 +561,7 @@ describe('BR-308: only a server-CONFIRMED order is a success', () => {
     expect(read.payment?.expiresAt).toBe(order.payment?.expiresAt);
   });
 
-  it('BR-308: verify on a WALLET order (nothing to verify) is 409 ORDER_NOT_AWAITING_PAYMENT', async () => {
+  it('BR-319: verify on a WALLET order (nothing to verify) is 409 ORDER_NOT_AWAITING_PAYMENT', async () => {
     const w = world();
     const order = await placePending(w);
     w.orders.get(order.id)!.payment = null;

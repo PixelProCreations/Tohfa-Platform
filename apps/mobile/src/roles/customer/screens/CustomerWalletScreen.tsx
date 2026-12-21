@@ -131,7 +131,7 @@ const CloseSvg = ({ color = customerColors.neutral.neutral600, size = 18 }: { co
   </Svg>
 );
 
-/** BR-316: share glyph for the own wallet ID (vector, no picture). */
+/** BR-327: share glyph for the own wallet ID (vector, no picture). */
 const WalletIdShareSvg = ({ color = customerColors.primary, size = 16 }: { color?: string; size?: number }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <Circle cx={18} cy={5} r={3} stroke={color} strokeWidth={1.8} />
@@ -466,7 +466,7 @@ export const CustomerWalletScreen: React.FC<CustomerWalletScreenProps> = ({
           </View>
         </View>
 
-        {/* BR-316: the own wallet ID others can send money to (selectable to copy; share sheet). */}
+        {/* BR-327: the own wallet ID others can send money to (selectable to copy; share sheet). */}
         {typeof wallet?.walletCode === 'string' && wallet.walletCode !== '' ? (
           <View style={extra.walletIdRow}>
             <Text style={extra.walletIdLabel}>{t('customer.wallet.yourWalletId')}</Text>
@@ -1298,7 +1298,7 @@ const styles = StyleSheet.create({
 });
 
 const extra = StyleSheet.create({
-  // BR-316: "Your wallet ID" line under the wallet card (tokens only).
+  // BR-327: "Your wallet ID" line under the wallet card (tokens only).
   walletIdRow: {
     flexDirection: 'row',
     alignItems: 'center',

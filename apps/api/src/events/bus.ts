@@ -44,7 +44,7 @@ export interface DomainEvents {
     quantityKg: number;
   };
   /**
-   * BR-310: the farmer's delivery was received short of what the purchase order still expected.
+   * BR-321: the farmer's delivery was received short of what the purchase order still expected.
    * The reason CODE only: the admin's free-text note never reaches the farmer.
    */
   'goods.receipt.short': {

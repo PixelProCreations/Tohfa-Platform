@@ -1,12 +1,12 @@
 /**
  * GstBusinessDetailScreen: "GST & Business Details" (owner design 2026-12-16,
- * frame "M12-574a Edit GST & Business Details", BR-312).
+ * frame "M12-574a Edit GST & Business Details", BR-323).
  *
  * Reads `GET /admin/customers/{id}` (`customer.detail.view`): a summary card
  * (name, code, type, Recorded / Incomplete, missing items, invoices issued,
  * last updated) and a full-page form. The form is editable only for a caller
  * with BOTH `customer.profile.edit` and `customer.gst_details.manage`, read-only
- * otherwise; the server enforces the same split (BR-312 rule 6).
+ * otherwise; the server enforces the same split (BR-323 rule 6).
  *
  * Save sends `PATCH /admin/customers/{id}` with ONLY the changed fields
  * (gstBusinessLogic.buildPatchBody); a 422 is mapped back onto the fields.

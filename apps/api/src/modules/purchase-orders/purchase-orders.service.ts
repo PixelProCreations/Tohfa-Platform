@@ -59,7 +59,7 @@ export interface PurchaseOrdersService {
   ): Promise<ListPurchaseOrdersResponse>;
 
   /**
-   * BR-310: close a PARTIALLY_RECEIVED order short (the balance will not be delivered). It becomes
+   * BR-321: close a PARTIALLY_RECEIVED order short (the balance will not be delivered). It becomes
    * RECEIVED, so it is no longer an incoming shipment and takes no new receipt. 409 from any other
    * status; another warehouse's order is the same 404 as an unknown one. Payout maths is untouched.
    */

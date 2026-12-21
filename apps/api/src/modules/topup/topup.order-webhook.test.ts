@@ -1,5 +1,5 @@
 /**
- * BR-305: Razorpay has one webhook URL per account. A signed event whose gateway order is not a
+ * BR-316: Razorpay has one webhook URL per account. A signed event whose gateway order is not a
  * top-up's is handed to the order payment service (the confirm function verify also uses); a
  * top-up's event never reaches it, and an unsigned event reaches nothing.
  *
@@ -48,8 +48,8 @@ function harness(topupForOrder: boolean) {
   return { service, seen };
 }
 
-describe('BR-305: the shared Razorpay webhook routes order captures to the order confirm function', () => {
-  it('BR-305: a signed capture for a gateway order that is not a top-up is handed to the order payment service', async () => {
+describe('BR-316: the shared Razorpay webhook routes order captures to the order confirm function', () => {
+  it('BR-316: a signed capture for a gateway order that is not a top-up is handed to the order payment service', async () => {
     const h = harness(false);
     const { raw, sig } = captured('order_for_an_order');
     expect(await h.service.processRazorpayWebhook(raw, sig, 'evt_1')).toEqual({ received: true, duplicate: false });
@@ -57,21 +57,21 @@ describe('BR-305: the shared Razorpay webhook routes order captures to the order
     expect(h.seen[0]!.payment).toMatchObject({ paymentId: 'pay_1', orderId: 'order_for_an_order', amountPaise: 18900 });
   });
 
-  it('BR-305: a payment.failed for an order is handed over too (the order stays PENDING_PAYMENT there)', async () => {
+  it('BR-316: a payment.failed for an order is handed over too (the order stays PENDING_PAYMENT there)', async () => {
     const h = harness(false);
     const { raw, sig } = captured('order_for_an_order', 'payment.failed');
     await h.service.processRazorpayWebhook(raw, sig, 'evt_2');
     expect(h.seen.map((e) => e.event)).toEqual(['payment.failed']);
   });
 
-  it("BR-305: a top-up's capture never reaches the order payment service", async () => {
+  it("BR-316: a top-up's capture never reaches the order payment service", async () => {
     const h = harness(true);
     const { raw, sig } = captured('order_for_a_topup');
     expect(await h.service.processRazorpayWebhook(raw, sig, 'evt_3')).toEqual({ received: true, duplicate: true });
     expect(h.seen).toEqual([]);
   });
 
-  it('BR-305: a forged signature is 401 and reaches nothing', async () => {
+  it('BR-316: a forged signature is 401 and reaches nothing', async () => {
     const h = harness(false);
     const { raw } = captured('order_for_an_order');
     await expect(h.service.processRazorpayWebhook(raw, 'f'.repeat(64), 'evt_4')).rejects.toMatchObject({ status: 401 });

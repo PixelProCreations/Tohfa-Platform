@@ -1,6 +1,6 @@
 /**
  * GstBusinessScreen: the "GST & Business" list of the Customers Management hub
- * (owner design 2026-12-16, BR-312). One card per business customer (B2B and
+ * (owner design 2026-12-16, BR-323). One card per business customer (B2B and
  * HORECA; retail never appears), with the server's Recorded / Incomplete status.
  * Tapping a card opens GstBusinessDetailScreen.
  *

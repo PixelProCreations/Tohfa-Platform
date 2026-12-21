@@ -506,7 +506,7 @@ describe('BR-263: the crop image reaches the app through photos', () => {
   });
 });
 
-describe('BR-313: no invented or default pictures', () => {
+describe('BR-324: no invented or default pictures', () => {
   // An icon key IS set: the old serializer turned it into a made-up cdn.tohfa.in/products/<key>.jpg.
   const inStock = { crop_id: '20000000-0000-4000-8000-000000000313', name: 'Onion', category_id: '30000000-0000-4000-8000-000000000313', grade: 'GRADE_1', price_per_kg: '40.00', available_qty: '10', photo_url: null, icon_key: 'onion' } as unknown as Parameters<typeof serializeProduct>[0];
   const restocking = {
@@ -516,30 +516,30 @@ describe('BR-313: no invented or default pictures', () => {
     rating_average: null, rating_count: 0,
   } as Parameters<typeof serializeRestockingProduct>[0];
 
-  it('BR-313: an in-stock product with no photo and no crop image has no photos at all', () => {
+  it('BR-324: an in-stock product with no photo and no crop image has no photos at all', () => {
     const p = serializeProduct(inStock, null);
     expect(p.photos).toEqual([]);
     expect(p.imageUrl).toBeNull();
   });
 
-  it('BR-313: a restocking-soon product with no crop image has no photos at all', () => {
+  it('BR-324: a restocking-soon product with no crop image has no photos at all', () => {
     const p = serializeRestockingProduct(restocking, null);
     expect(p.photos).toEqual([]);
     expect(p.imageUrl).toBeNull();
   });
 
-  it('BR-313: a restocking-soon product shows its own signed crop image, and only that', () => {
+  it('BR-324: a restocking-soon product shows its own signed crop image, and only that', () => {
     expect(serializeRestockingProduct(restocking, 'https://signed.example/leek.jpg').photos).toEqual(['https://signed.example/leek.jpg']);
   });
 
-  it('BR-313: the in-stock and restocking photos pass the response schema when empty', () => {
+  it('BR-324: the in-stock and restocking photos pass the response schema when empty', () => {
     expect(productSchema.safeParse(serializeProduct(inStock, null)).success).toBe(true);
     expect(productSchema.safeParse(serializeRestockingProduct(restocking, null)).success).toBe(true);
   });
 });
 
-describe('BR-311: Home shows one rail per category that has products', () => {
-  it('BR-311: every category with products gets a rail titled by the category, and a category with none is left out', async () => {
+describe('BR-322: Home shows one rail per category that has products', () => {
+  it('BR-322: every category with products gets a rail titled by the category, and a category with none is left out', async () => {
     const { service, repo } = createTestService();
     const res = await service.getCatalogHome();
     const withProducts = repo.categories.filter((c) => repo.products.some((p) => p.category_id === c.id && (p.grade as string) !== 'REJECT'));
@@ -554,7 +554,7 @@ describe('BR-311: Home shows one rail per category that has products', () => {
     assertNoDenylistKeys(res);
   });
 
-  it('BR-311: a category a curated BR-152 rail already shows is not repeated', async () => {
+  it('BR-322: a category a curated BR-152 rail already shows is not repeated', async () => {
     const repo = new MockCatalogRepo();
     const home = {
       listActiveSections: async () => [

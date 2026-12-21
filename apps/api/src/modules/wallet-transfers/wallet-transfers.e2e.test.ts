@@ -53,8 +53,8 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
   beforeAll(async () => {
     app = createApp();
     enabledBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet_transfer.enabled'`))[0]?.value;
-    // BR-316: these BR-150 cases exercise the money path with the OTP switch off (needs 0258);
-    // the OTP confirmation itself is unit-tested in wallet-transfers.br316.test.ts.
+    // BR-327: these BR-150 cases exercise the money path with the OTP switch off (needs 0266);
+    // the OTP confirmation itself is unit-tested in wallet-transfers.br327.test.ts.
     otpRequiredBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet.transfer_otp_required'`))[0]?.value;
     await q(`UPDATE system_config SET value = 'false'::jsonb WHERE key = 'wallet.transfer_otp_required'`);
     // Lookup buckets are per IP too; start every run with a clean IP window for 127.0.0.1.
@@ -79,7 +79,7 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
     expect(enabledBefore).toBe(true);
   });
 
-  it('BR-150g/f (amended by BR-316): lookup names a real customer, masks the mobile; disabled and unknown numbers get the identical 404', async () => {
+  it('BR-150g/f (amended by BR-327): lookup names a real customer, masks the mobile; disabled and unknown numbers get the identical 404', async () => {
     const ok = await request(app).post('/v1/wallets/me/transfers/lookup').set(auth('a')).send({ mobile: people.b.mobile });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
     expect(ok.body).toEqual({ displayName: 'Bala Kumar', mobileMasked: expect.stringMatching(/^\*+\d{4}$/) });

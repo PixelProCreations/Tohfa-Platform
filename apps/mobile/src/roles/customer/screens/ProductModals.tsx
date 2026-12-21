@@ -377,7 +377,7 @@ export interface CartToastProps {
 export function CartToast({ visible, itemCount, totalPrice, thumbUri, thumbnails, hasFab = true, onViewCart }: CartToastProps) {
   if (!visible || itemCount <= 0) return null;
 
-  // BR-313: one tile per cart line shown (at most two). A tile holds that line's own picture, or stays an
+  // BR-324: one tile per cart line shown (at most two). A tile holds that line's own picture, or stays an
   // empty neutral circle; never a default fruit picture standing in for it.
   const toSource = (t: ImageSourcePropType | string | null | undefined): ImageSourcePropType | null => {
     if (typeof t === 'string') return t.length > 0 ? { uri: t } : null;

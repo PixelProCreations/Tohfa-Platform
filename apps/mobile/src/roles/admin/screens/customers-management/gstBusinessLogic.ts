@@ -1,6 +1,6 @@
 /**
  * Pure helpers for the GST & Business list and the GST & Business Details page
- * (BR-312, owner design 2026-12-16). No React, no react-native, so plain-Node
+ * (BR-323, owner design 2026-12-16). No React, no react-native, so plain-Node
  * vitest covers them.
  *
  * The Recorded/Incomplete decision is the SERVER's (`gstRecordStatus`,
@@ -25,7 +25,7 @@ import { formatAdminDay, formatAdminTime } from '../../utils/datetime';
 
 /** Same pattern as the server (`GSTIN_PATTERN`, customers_gstin_format_chk). */
 const GSTIN_PATTERN = /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$/;
-/** BR-312 / BR-180 business phone, after spaces, dashes and brackets are removed. */
+/** BR-323 / BR-180 business phone, after spaces, dashes and brackets are removed. */
 const PHONE_PATTERN = /^\+?[0-9]{10,15}$/;
 const EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const PINCODE_PATTERN = /^[1-9][0-9]{5}$/;
@@ -172,7 +172,7 @@ export const GST_REQUIRED_FIELDS: readonly GstFormField[] = [
   'billingPincode',
 ];
 
-/** Fields that need `customer.gst_details.manage` (BR-312 rule 6). */
+/** Fields that need `customer.gst_details.manage` (BR-323 rule 6). */
 export const GST_SCOPED_FIELDS: readonly GstFormField[] = ['gstin', 'registeredBusinessName', 'gstRegisteredAddress'];
 
 const BILLING_FIELDS: readonly GstFormField[] = ['billingLine1', 'billingLine2', 'billingCity', 'billingState', 'billingPincode'];

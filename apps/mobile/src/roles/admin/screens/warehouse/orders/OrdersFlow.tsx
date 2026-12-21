@@ -30,7 +30,7 @@
  * writes (POST .../cancel, .../issues, .../dispatch) through useOrderAction,
  * exactly like pack and verify-otp: each reaches its success step only after a
  * 2xx. The stock check (M5S05) reads the live order and GET
- * /admin/orders/{id}/stock-check (BR-309), and is gated on order.list.view_all
+ * /admin/orders/{id}/stock-check (BR-320), and is gated on order.list.view_all
  * (availability.ts 'orderStockCheck').
  * Delivery preparation and dispatch (M5S13, M5S14) are wired but availability.ts
  * takes delivery out of the app (pickup only, BR-21), so the flow refuses those
@@ -340,7 +340,7 @@ const STOCK_CHECK_STEPS: readonly StockCheckStep[] = ['check', 'shortage'];
 function LiveStockCheckRoute({ base, warehouseId, params }: LiveRouteProps) {
   const orderId = orderIdParam(params);
   const live = useOrder(warehouseId, orderId);
-  // BR-309: the figures and statuses come from the server's stock check, loaded with the order.
+  // BR-320: the figures and statuses come from the server's stock check, loaded with the order.
   const stock = useOrderStockCheck(warehouseId, orderId);
   const refresh = () => {
     live.refresh();

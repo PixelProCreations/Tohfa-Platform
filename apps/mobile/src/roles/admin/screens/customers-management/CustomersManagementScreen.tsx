@@ -11,7 +11,7 @@
  * (filtered by the period modal), plus the Recent customers cards and search box
  * via GET /admin/customers (mobile masked as sent, BR-92).
  *
- * BR-317: the "Support Tickets" quick action opens the central customer support
+ * BR-328: the "Support Tickets" quick action opens the central customer support
  * inbox. Drawn only with customer.support_history.view (canOpenSupportInbox)
  * and when the host passes `onOpenSupportInbox`.
  *
@@ -93,7 +93,7 @@ export interface CustomersManagementScreenProps {
   /** Quick action "GST & Business". Undefined until that screen exists: the card still draws. */
   onOpenGstBusiness?: (() => void) | undefined;
   onSelectCustomer?: ((customer: { id: string; name: string }) => void) | undefined;
-  /** BR-317: quick action "Support Tickets" (the central customer support inbox). */
+  /** BR-328: quick action "Support Tickets" (the central customer support inbox). */
   onOpenSupportInbox?: (() => void) | undefined;
 }
 

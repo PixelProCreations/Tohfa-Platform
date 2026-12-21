@@ -84,13 +84,13 @@ export interface InsertPurchaseOrderData {
   expectedDeliveryDate?: string | null | undefined;
 }
 
-/** BR-310: the order a close-short decides on, read with its row locked. */
+/** BR-321: the order a close-short decides on, read with its row locked. */
 export interface PurchaseOrderForClose {
   id: string;
   status: PoStatus;
   warehouseId: string;
   quantityKg: string;
-  /** Gross of every receipt of the order (the "received so far" of BR-310). */
+  /** Gross of every receipt of the order (the "received so far" of BR-321). */
   receivedGrossQtyKg: string;
 }
 
@@ -115,14 +115,14 @@ export interface PurchaseOrdersRepo {
     query: ListPurchaseOrdersQuery,
   ): Promise<{ items: PurchaseOrderListItem[]; nextCursor: string | null; hasMore: boolean }>;
   findGoodsReceiptsByPoId(tx: Executor, poId: string): Promise<GoodsReceiptSummary[]>;
-  /** BR-310: the order (FOR UPDATE), only when `scope` reaches its warehouse; null otherwise (404). */
+  /** BR-321: the order (FOR UPDATE), only when `scope` reaches its warehouse; null otherwise (404). */
   lockPurchaseOrderForClose(tx: Executor, id: string, scope: ResolvedScope): Promise<PurchaseOrderForClose | null>;
-  /** BR-310: PARTIALLY_RECEIVED -> RECEIVED with who, when and why it was closed short. */
+  /** BR-321: PARTIALLY_RECEIVED -> RECEIVED with who, when and why it was closed short. */
   markClosedShort(tx: Executor, id: string, data: MarkClosedShortData): Promise<void>;
   recordAudit(tx: Executor, entry: AuditEntry): Promise<string>;
 }
 
-/** BR-310: the close-short columns of `po`, as every purchase-order read returns them. */
+/** BR-321: the close-short columns of `po`, as every purchase-order read returns them. */
 const SHORT_CLOSE_COLUMNS = `
         po.short_closed_at AS "shortClosedAt",
         po.short_close_reason AS "shortCloseReason",

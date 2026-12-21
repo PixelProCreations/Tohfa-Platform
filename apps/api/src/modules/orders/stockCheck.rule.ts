@@ -1,5 +1,5 @@
 /**
- * BR-309: the order stock check rule (owner decision 2026-12-15). Pure: no I/O, no floats.
+ * BR-320: the order stock check rule (owner decision 2026-12-15). Pure: no I/O, no floats.
  *
  * The figures come from ONE statement (`stockCheckFiguresSql`, stockCheck.repo.ts); this file is the
  * only place the rule itself is applied, by the single-order check AND by the dashboard count, so the
@@ -41,14 +41,14 @@ export interface StockFigureRow {
 
 export type StockCheckLine = StockCheckResponse['lines'][number];
 
-/** The only order status the dashboard's shortage count looks at: still to be packed (BR-309). */
+/** The only order status the dashboard's shortage count looks at: still to be packed (BR-320). */
 export const SHORTAGE_COUNTED_STATUS = 'CONFIRMED';
 
 function groupKey(row: StockFigureRow): string {
   return `${row.orderId}|${row.cropId}|${row.grade}`;
 }
 
-/** BR-309 applied to the lines of ONE order, in the order the rows are given (line order). */
+/** BR-320 applied to the lines of ONE order, in the order the rows are given (line order). */
 export function evaluateOrderStock(rows: readonly StockFigureRow[]): {
   status: StockCheckResponse['status'];
   lines: StockCheckLine[];
@@ -91,7 +91,7 @@ export function evaluateOrderStock(rows: readonly StockFigureRow[]): {
 }
 
 /**
- * BR-309: how many CONFIRMED orders among `rows` have at least one SHORTAGE line. Rows of any other
+ * BR-320: how many CONFIRMED orders among `rows` have at least one SHORTAGE line. Rows of any other
  * status are ignored here even if the query let them through (belt and braces).
  */
 export function countShortOrders(rows: readonly StockFigureRow[]): number {

@@ -46,7 +46,7 @@ export const paymentStatuses = [
   'REFUNDED',
   'FAILED',
   // Migration 0068: a captured payment owed back (a counter sale cancelled with its UPI payment,
-  // BR-94i; a gateway capture that arrived after its online order was cancelled, BR-305/BR-306).
+  // BR-94i; a gateway capture that arrived after its online order was cancelled, BR-316/BR-317).
   'REFUND_DUE',
 ] as const;
 export type PaymentStatus = (typeof paymentStatuses)[number];
@@ -64,7 +64,7 @@ export const paymentMethods = [
 ] as const;
 export type PaymentMethod = (typeof paymentMethods)[number];
 
-/** Paid through the Razorpay sheet: the order starts PENDING_PAYMENT (BR-304). */
+/** Paid through the Razorpay sheet: the order starts PENDING_PAYMENT (BR-315). */
 export const gatewayPaymentMethods = ['UPI', 'CARD', 'NETBANKING'] as const;
 export type GatewayPaymentMethod = (typeof gatewayPaymentMethods)[number];
 export function isGatewayPaymentMethod(m: string | null | undefined): m is GatewayPaymentMethod {
@@ -155,7 +155,7 @@ export type OrderItemResponse = {
 };
 
 /** BR-195: catalog name + allow-listed CDN image; never any farm information. */
-/** BR-313: `imageUrl` is the crop's signed uploaded image, or null when it has none (never a placeholder). */
+/** BR-324: `imageUrl` is the crop's signed uploaded image, or null when it has none (never a placeholder). */
 export const orderThumbnailSchema = z.object({ productName: z.string(), imageUrl: z.string().url().nullable() });
 export type OrderThumbnail = { productName: string; imageUrl: string | null };
 
@@ -217,7 +217,7 @@ export const orderResponseSchema = orderSummaryResponseSchema.extend({
 });
 
 /**
- * BR-304: what the Razorpay sheet needs for a PENDING_PAYMENT gateway order. Present only while
+ * BR-315: what the Razorpay sheet needs for a PENDING_PAYMENT gateway order. Present only while
  * the order awaits payment. `razorpayKeyId` is the PUBLIC key id; the secret never leaves the API.
  */
 export interface OrderGatewayPaymentResponse {
@@ -227,7 +227,7 @@ export interface OrderGatewayPaymentResponse {
   /** The server total; the client never sends an amount. */
   amount: Money;
   currency: 'INR';
-  /** After this the order is expired by the sweep and its hold released (BR-306). */
+  /** After this the order is expired by the sweep and its hold released (BR-317). */
   expiresAt: string;
 }
 export type OrderResponse = OrderSummaryResponse & {
@@ -248,7 +248,7 @@ export type OrderResponse = OrderSummaryResponse & {
   invoiceId?: string | null | undefined;
   /** BR-194: PICKUP orders only; order number + pickup code, HMAC-signed. */
   pickupQr?: { payload: string } | null | undefined;
-  /** BR-304: present only on a PENDING_PAYMENT gateway order. */
+  /** BR-315: present only on a PENDING_PAYMENT gateway order. */
   payment?: OrderGatewayPaymentResponse | undefined;
 };
 
@@ -291,7 +291,7 @@ export interface ReorderResponse {
 }
 
 // ---------------------------------------------------------------------------
-// POST /v1/orders/:id/payment/verify (BR-305): the Razorpay handler response, forwarded as-is.
+// POST /v1/orders/:id/payment/verify (BR-316): the Razorpay handler response, forwarded as-is.
 // ---------------------------------------------------------------------------
 export const verifyOrderPaymentSchema = z.object({
   razorpayOrderId: z.string().min(1).max(100),

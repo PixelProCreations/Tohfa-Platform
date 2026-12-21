@@ -2,7 +2,7 @@
  * Goods receiving against purchase orders (docs/openapi.yaml tag Purchase):
  *   GET  /admin/purchase-orders                        purchase.order.view             (BR-30; Sub = own)
  *   GET  /admin/purchase-orders/{id}                   purchase.order.view
- *   POST /admin/purchase-orders/{id}/close-short       purchase.order.close_short      (BR-310; Sub = own)
+ *   POST /admin/purchase-orders/{id}/close-short       purchase.order.close_short      (BR-321; Sub = own)
  *   GET  /admin/goods-receipts                         inventory.goods_receipt.record  (BR-30)
  *   POST /admin/goods-receipts                         inventory.goods_receipt.record  (BR-30, BR-37; Idempotency-Key)
  *   GET  /admin/goods-receipts/{id}                    inventory.goods_receipt.record
@@ -30,11 +30,11 @@
  *    quality check answer (`batch`) and on every receipt (`batchId`,
  *    `batchCode`, null until stocked); the app shows one only when it is sent.
  *
- * BR-310 short farmer delivery: a receipt whose gross is below what the order
+ * BR-321 short farmer delivery: a receipt whose gross is below what the order
  * still expects carries a `shortfallReason` (and a `shortfallNote`, required
  * for OTHER). The server computes the shortfall itself (`shortfallQtyKg` on
  * every receipt read, null when there is none or for receipts recorded before
- * BR-310) and ignores a reason it does not need, so the app may send one
+ * BR-321) and ignores a reason it does not need, so the app may send one
  * whenever it shows a shortage. A PARTIALLY_RECEIVED order can be closed short
  * (closeShortPurchaseOrder): it becomes RECEIVED with `shortClosedAt`,
  * `shortCloseReason` and `shortCloseNote` set. That write takes no
@@ -59,7 +59,7 @@ export type QualityOutcome = 'ACCEPTED' | 'PARTIALLY_ACCEPTED' | 'REJECTED';
 /** docs/openapi.yaml `CounterOfferStatus`. */
 export type CounterOfferStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COUNTERED' | 'LAPSED';
 
-/** BR-310: why a delivery came in short of the order (the docs/openapi.yaml shortfall reason enum). */
+/** BR-321: why a delivery came in short of the order (the docs/openapi.yaml shortfall reason enum). */
 export type ShortfallReason = 'TRANSIT_LOSS' | 'WEIGHING_DIFFERENCE' | 'PARTIAL_HARVEST' | 'FARMER_NOT_DELIVERED_BALANCE' | 'OTHER';
 
 /** The five shortfall reasons, in the order a picker offers them. */
@@ -89,11 +89,11 @@ export interface PurchaseOrderDto {
   issuedAt?: string;
   /** `crop_master.name`, joined by the API on the list and the detail; null when the crop row is missing. Admin surface only. */
   cropName?: string | null;
-  /** BR-310: when the order was closed short (ISO instant); null / absent when it never was. */
+  /** BR-321: when the order was closed short (ISO instant); null / absent when it never was. */
   shortClosedAt?: string | null;
-  /** BR-310: why it was closed short. */
+  /** BR-321: why it was closed short. */
   shortCloseReason?: ShortfallReason | null;
-  /** BR-310: the note given when it was closed short. */
+  /** BR-321: the note given when it was closed short. */
   shortCloseNote?: string | null;
 }
 
@@ -133,14 +133,14 @@ export interface GoodsReceiptDto {
   /** Sent by the server, not in the spec (spec gap). */
   grade?: Grade;
   /**
-   * BR-310: how far this receipt fell short of what the order still expected
+   * BR-321: how far this receipt fell short of what the order still expected
    * (kg string), computed by the server. Null when it did not, and absent /
-   * null on receipts recorded before BR-310.
+   * null on receipts recorded before BR-321.
    */
   shortfallQtyKg?: QuantityKg | null;
-  /** BR-310: the reason given for that shortfall. */
+  /** BR-321: the reason given for that shortfall. */
   shortfallReason?: ShortfallReason | null;
-  /** BR-310: the note given with it. */
+  /** BR-321: the note given with it. */
   shortfallNote?: string | null;
 }
 
@@ -152,13 +152,13 @@ export interface GoodsReceiptCreate {
   vehicleNumber?: string;
   photos?: string[];
   remarks?: string;
-  /** BR-310: required by the server when the gross is below what the order still expects. */
+  /** BR-321: required by the server when the gross is below what the order still expects. */
   shortfallReason?: ShortfallReason;
-  /** BR-310: trimmed, 1-500 characters; required when the reason is OTHER. */
+  /** BR-321: trimmed, 1-500 characters; required when the reason is OTHER. */
   shortfallNote?: string;
 }
 
-/** The body of POST /admin/purchase-orders/{id}/close-short (BR-310). */
+/** The body of POST /admin/purchase-orders/{id}/close-short (BR-321). */
 export interface PurchaseOrderCloseShort {
   reason: ShortfallReason;
   /** Trimmed, 1-500 characters; required when the reason is OTHER. */
@@ -184,7 +184,7 @@ export interface QualityCheckCreate {
   visualScore?: number;
   defectNotes?: string;
   /**
-   * BR-303: up to 5 ids of the admin's own QC_PHOTO uploads (`SignedUploadTarget.id`).
+   * BR-314: up to 5 ids of the admin's own QC_PHOTO uploads (`SignedUploadTarget.id`).
    * The old `photos` field is not sent: the server refuses anything in it.
    */
   photoUploadIds?: string[];
@@ -208,7 +208,7 @@ export interface QualityCheckDto {
   moisturePct?: number | null;
   visualScore?: number | null;
   defectNotes?: string | null;
-  /** BR-303: short-lived signed read URLs of the check's photos (never storage keys). */
+  /** BR-314: short-lived signed read URLs of the check's photos (never storage keys). */
   photos?: string[];
   priceAdjustment?: Money;
   checkedBy?: string;
@@ -326,7 +326,7 @@ export function createCounterOffer(id: string, body: CounterOfferCreate, idempot
 }
 
 /**
- * BR-310: close a PARTIALLY_RECEIVED order short of its quantity; it becomes
+ * BR-321: close a PARTIALLY_RECEIVED order short of its quantity; it becomes
  * RECEIVED. 409 INVALID_STATE_TRANSITION in any other status, 404 outside the
  * caller's scope, 422 on the reason / note. No Idempotency-Key: it moves no
  * money, and a replay finds the order RECEIVED (409).

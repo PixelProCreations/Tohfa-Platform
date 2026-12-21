@@ -104,7 +104,7 @@ export interface InvoicesGstBillingScreenProps {
 /**
  * Invoices & GST billing on GET /invoices (the caller's scope, newest first)
  * and GET /invoices/summary for the counter (R4: never one page's length).
- * Each row shows its buyer and order number from the list row (BR-314:
+ * Each row shows its buyer and order number from the list row (BR-325:
  * buyerName / orderNumber), else the dash (R9: the order UUID is never shown
  * in their place). Details opens
  * the live invoice detail by its real id; Preview (the designed Download slot)

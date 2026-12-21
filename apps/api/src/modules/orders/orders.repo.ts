@@ -178,7 +178,7 @@ export interface OrdersRepo {
       items: CartCheckoutItem[];
       actorUserId: string;
       /**
-       * BR-304: a gateway (UPI/CARD/NETBANKING) order. It is stored PENDING_PAYMENT / PENDING with
+       * BR-315: a gateway (UPI/CARD/NETBANKING) order. It is stored PENDING_PAYMENT / PENDING with
        * its checkout Idempotency-Key (replay lookup), its payment deadline and the GST rate it was
        * priced at (so the invoice issued at the capture says what checkout charged). Absent for
        * WALLET, whose insert is unchanged: CONFIRMED / PAID.
@@ -557,8 +557,8 @@ export const ordersRepo: OrdersRepo = {
         params.handlingFee,
     ];
     // WALLET: the statement is exactly the one checkout has always run (CONFIRMED / PAID). A gateway
-    // order (BR-304) is the same row, PENDING_PAYMENT / PENDING, plus its three payment columns
-    // (migration 0255). Two literal statements rather than one interpolated one, so neither can be
+    // order (BR-315) is the same row, PENDING_PAYMENT / PENDING, plus its three payment columns
+    // (migration 0263). Two literal statements rather than one interpolated one, so neither can be
     // assembled wrong at runtime.
     const orderRes = params.pending
       ? await db.query<OrderRecord>(
@@ -638,10 +638,10 @@ export const ordersRepo: OrdersRepo = {
       );
     }
 
-    // Mark cart and cart_items as CONVERTED. For a gateway order (BR-304) this is what turns the
+    // Mark cart and cart_items as CONVERTED. For a gateway order (BR-315) this is what turns the
     // cart's reservation into the order's hold: allocations.reserved_qty is NOT released here, and
     // the cart-lock reaper only sweeps ACTIVE/LOCKED carts, so the reserved quantity stays held
-    // (and counted by shelfAvailability's claims) until the capture converts it or BR-306 releases it.
+    // (and counted by shelfAvailability's claims) until the capture converts it or BR-317 releases it.
     await db.query(
       `UPDATE cart_items SET status = 'CONVERTED', updated_at = now() WHERE cart_id = $1 AND status = 'HELD'`,
       [params.cartId],

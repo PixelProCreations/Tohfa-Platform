@@ -146,7 +146,7 @@ export const ReviewFeedbackScreen: React.FC<ReviewFeedbackScreenProps> = ({ orde
     }
   };
 
-  // BR-313: a thumbnail picture may be null (no uploaded crop image): undefined here, so an empty tile shows.
+  // BR-324: a thumbnail picture may be null (no uploaded crop image): undefined here, so an empty tile shows.
   const thumbFor = (name: string) => order?.thumbnails?.find((t) => t.productName === name)?.imageUrl ?? undefined;
 
   return (

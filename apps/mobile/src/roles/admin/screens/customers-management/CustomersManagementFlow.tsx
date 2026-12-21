@@ -3,9 +3,9 @@
  * Sub-screens: management hub → customer directory → add customer, and the
  * shared customer-detail flow (warehouse/customers/CustomersFlow) opened on
  * 'CustomerDetails' for whichever customer was tapped. The GST & Business list
- * opens its own full-page GST & Business Details (BR-312), not the profile.
+ * opens its own full-page GST & Business Details (BR-323), not the profile.
  *
- * BR-317: 'supportInbox' opens the shared customer flow on 'SupportInbox' (every
+ * BR-328: 'supportInbox' opens the shared customer flow on 'SupportInbox' (every
  * visible customer's tickets); a row opens that customer's ticket detail there.
  *
  * Android back (useFlowBack): the GST & Business pages step back inside the
@@ -87,7 +87,7 @@ export function CustomersManagementFlow({ can, onBack }: CustomersManagementFlow
   const [selected, setSelected] = useState<{ id: string; name?: string | undefined } | undefined>(undefined);
   const [gstCustomerId, setGstCustomerId] = useState<string | undefined>(undefined);
 
-  // BR-312 pages and Add Customer handle the hardware back themselves; anything else falls through (returns false).
+  // BR-323 pages and Add Customer handle the hardware back themselves; anything else falls through (returns false).
   useFlowBack(() => {
     if (subScreen === 'gstDetail') {
       setSubScreen('gstBusiness');

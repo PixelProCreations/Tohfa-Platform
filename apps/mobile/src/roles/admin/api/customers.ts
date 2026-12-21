@@ -8,13 +8,13 @@
  *   GET  /admin/customers/{id}/wallet/transactions         customer.wallet.view           (BR-93)
  *   GET  /admin/customers/{id}/wallet/transactions/{txnId} customer.wallet.view           (BR-93d)
  *   GET  /admin/customers/{id}/issues                      customer.issues.view           (BR-91h)
- *   GET  /admin/customers/support-tickets                  customer.support_history.view  (BR-317, every visible customer)
+ *   GET  /admin/customers/support-tickets                  customer.support_history.view  (BR-328, every visible customer)
  *   GET  /admin/customers/{id}/support-tickets             customer.support_history.view  (BR-97)
  *   GET  /admin/customers/{id}/support-tickets/{ticketId}  customer.support_history.view  (BR-97)
  *   POST /admin/customers/{id}/support-tickets/{ticketId}/replies
  *        support.ticket.respond + customer.support_history.view (BR-97, double gate)
  *   PATCH /admin/customers/{id}/support-tickets/{ticketId}/assign
- *        support.ticket.manage_any (BR-318: SUPER_ADMIN, TOHFA_ADMIN only)
+ *        support.ticket.manage_any (BR-329: SUPER_ADMIN, TOHFA_ADMIN only)
  *
  * Scope is the server's (BR-91): an `own` actor (the Sub Warehouse Admin) sees
  * only customers with an order or a top-up at its warehouse, or who prefer it;
@@ -85,17 +85,17 @@ export type SupportTicketCategory = 'QUALITY' | 'QUANTITY' | 'MISSING' | 'WRONG_
 /** docs/openapi.yaml AdminCustomerSupportTicket.priority. */
 export type SupportTicketPriority = 'LOW' | 'NORMAL' | 'HIGH' | 'URGENT';
 
-/** docs/openapi.yaml GstRecordStatus (BR-312): recorded, never "verified". */
+/** docs/openapi.yaml GstRecordStatus (BR-323): recorded, never "verified". */
 export type GstRecordStatus = 'RECORDED' | 'INCOMPLETE';
 
-/** docs/openapi.yaml GstMissingItem (BR-312): codes, turned into text by the screen. */
+/** docs/openapi.yaml GstMissingItem (BR-323): codes, turned into text by the screen. */
 export type GstMissingItem = 'BUSINESS_NAME' | 'BUSINESS_TYPE' | 'GSTIN' | 'BILLING_ADDRESS';
 
-/** docs/openapi.yaml `segment` list filter (BR-312). */
+/** docs/openapi.yaml `segment` list filter (BR-323). */
 export type CustomerSegment = 'INDIVIDUAL' | 'BUSINESS';
 
 /**
- * BR-312 keys shared by the list item and the detail. `businessPhone`,
+ * BR-323 keys shared by the list item and the detail. `businessPhone`,
  * `businessEmail` and `businessAddress` are personal data: ABSENT when
  * `piiMasked` is true (BR-92).
  */
@@ -145,7 +145,7 @@ export interface CustomerListSummaryDto {
   new: number;
   individual?: number | undefined;
   business?: number | undefined;
-  /** BR-312: business customers whose GST & business record is INCOMPLETE (whole visible set). */
+  /** BR-323: business customers whose GST & business record is INCOMPLETE (whole visible set). */
   businessIncomplete?: number | undefined;
 }
 
@@ -199,9 +199,9 @@ export interface AdminCustomerDetailDto extends Partial<GstBusinessFieldsDto> {
   businessName: string | null;
   businessType?: string | null;
   gstin?: string | null;
-  /** Kept for compatibility (BR-312): never set by this app; no verification service exists. */
+  /** Kept for compatibility (BR-323): never set by this app; no verification service exists. */
   gstVerified?: boolean;
-  /** BR-312: the customer's issued invoices (credit notes excluded). */
+  /** BR-323: the customer's issued invoices (credit notes excluded). */
   invoicesIssued?: number;
   status: CustomerStatus;
   isNew: boolean;
@@ -301,7 +301,7 @@ export interface AdminCustomerIssueDto {
   resolvedAt: string | null;
 }
 
-/** docs/openapi.yaml SupportTicketAssignee (BR-318): the admin's user id and display name only. */
+/** docs/openapi.yaml SupportTicketAssignee (BR-329): the admin's user id and display name only. */
 export interface SupportTicketAssigneeDto {
   id: string;
   name: string;
@@ -316,7 +316,7 @@ export interface AdminCustomerSupportTicketDto {
   subject: string;
   status: SupportTicketStatus;
   priority: SupportTicketPriority;
-  /** BR-318: the admin the ticket is assigned to, or null. */
+  /** BR-329: the admin the ticket is assigned to, or null. */
   assignedTo: SupportTicketAssigneeDto | null;
   messageCount: number;
   resolvedAt: string | null;
@@ -325,7 +325,7 @@ export interface AdminCustomerSupportTicketDto {
 }
 
 /**
- * docs/openapi.yaml AdminCustomerSupportInboxItem (BR-317): a ticket of the central inbox plus the
+ * docs/openapi.yaml AdminCustomerSupportInboxItem (BR-328): a ticket of the central inbox plus the
  * customer it belongs to. Id, name and code only: no contact field (BR-92), no farmer field (BR-97).
  */
 export interface AdminCustomerSupportInboxItemDto extends AdminCustomerSupportTicketDto {
@@ -334,10 +334,10 @@ export interface AdminCustomerSupportInboxItemDto extends AdminCustomerSupportTi
   customerCode: string;
 }
 
-/** Query of GET /admin/customers/support-tickets (BR-317). */
+/** Query of GET /admin/customers/support-tickets (BR-328). */
 export interface CustomerSupportInboxParams extends CustomerPageParams {
   status?: SupportTicketStatus | undefined;
-  /** BR-318: `me` (the server resolves the caller), `unassigned`, or one admin's user id. */
+  /** BR-329: `me` (the server resolves the caller), `unassigned`, or one admin's user id. */
   assignee?: 'me' | 'unassigned' | (string & {}) | undefined;
 }
 
@@ -375,9 +375,9 @@ export interface ListCustomersParams {
   /** Name or customer code (mobile only for scope `all`, BR-92h); 1-100 characters after trimming. */
   q?: string | undefined;
   status?: CustomerStatusFilter | undefined;
-  /** BR-312: RETAIL only, or B2B + HORECA only. */
+  /** BR-323: RETAIL only, or B2B + HORECA only. */
   segment?: CustomerSegment | undefined;
-  /** BR-312: only business customers whose record has this status. */
+  /** BR-323: only business customers whose record has this status. */
   gstRecord?: GstRecordStatus | undefined;
   cursor?: string | undefined;
   /** 1-100, server default 20. */
@@ -552,7 +552,7 @@ export function listCustomerSupportTickets(
 }
 
 /**
- * BR-317: every visible customer's support tickets in one list, newest first. The server applies
+ * BR-328: every visible customer's support tickets in one list, newest first. The server applies
  * BR-91 for an `own` actor; only status, cursor and limit are sent (no warehouseId, BR-30).
  */
 export function listCustomerSupportInbox(
@@ -599,7 +599,7 @@ export function replyToSupportTicket(
 }
 
 /**
- * BR-318: assign the ticket to an admin, or un-assign it with null (200, the ticket detail).
+ * BR-329: assign the ticket to an admin, or un-assign it with null (200, the ticket detail).
  * The body is built here and carries `assignedToUserId` only. 403 without
  * support.ticket.manage_any; 409 INVALID_STATE_TRANSITION on a CLOSED ticket; 422 when the user is
  * not an active admin holding the code. No Idempotency-Key: the write moves no money and a replay
@@ -617,7 +617,7 @@ export function assignCustomerSupportTicket(
 }
 
 /**
- * BR-318: the roles docs/rbac.json grants support.ticket.manage_any to. The admin directory
+ * BR-329: the roles docs/rbac.json grants support.ticket.manage_any to. The admin directory
  * (GET /admin/accounts) filters by role, not by permission, so the picker asks per role; the
  * server re-checks the chosen user's permission on assign.
  */
@@ -630,7 +630,7 @@ export interface AssignableAdmin {
 }
 
 /**
- * BR-318: the picker list from admin directory rows: ACTIVE accounts holding an eligible role, once
+ * BR-329: the picker list from admin directory rows: ACTIVE accounts holding an eligible role, once
  * each, sorted by name, id and display name only (no e-mail or role reaches the picker).
  */
 export function toAssignableAdmins(accounts: readonly AdminAccountListItemDto[]): AssignableAdmin[] {
@@ -643,7 +643,7 @@ export function toAssignableAdmins(accounts: readonly AdminAccountListItemDto[])
 }
 
 /**
- * BR-318: the admins a ticket can be assigned to, from the existing admin directory
+ * BR-329: the admins a ticket can be assigned to, from the existing admin directory
  * (GET /admin/accounts, one ACTIVE page of up to 100 per eligible role; needs admin.staff.list_view,
  * which every assigner holds).
  */
@@ -666,14 +666,14 @@ export interface UpdateAdminCustomerBody {
   gstVerified?: boolean | undefined;
   preferredWarehouseId?: string | null | undefined;
   address?: CustomerAddressInput | null | undefined;
-  /** BR-312 business contact (customer.profile.edit). */
+  /** BR-323 business contact (customer.profile.edit). */
   contactPerson?: string | null | undefined;
   businessPhone?: string | null | undefined;
   businessEmail?: string | null | undefined;
-  /** BR-312 GST registration (also needs customer.gst_details.manage). */
+  /** BR-323 GST registration (also needs customer.gst_details.manage). */
   registeredBusinessName?: string | null | undefined;
   gstRegisteredAddress?: string | null | undefined;
-  /** BR-312 billing address; null clears it. */
+  /** BR-323 billing address; null clears it. */
   businessAddress?: CustomerAddressInput | null | undefined;
 }
 

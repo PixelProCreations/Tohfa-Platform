@@ -1902,13 +1902,13 @@ const GRANT_CASES: readonly GrantCase[] = [
   { permission: 'farmer.catalog_options.view', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-274: warehouse admins have no farm lists (403).' },
   { permission: 'farmer.catalog_options.view', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.NONE, because: 'BR-274: warehouse admins have no farm lists (403).' },
   { permission: 'farmer.catalog_options.view', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-274 / BR-16: customers never see farm lists (403).' },
-  { permission: 'purchase.order.close_short', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-310: a platform admin may close a partially received order short.' },
-  { permission: 'purchase.order.close_short', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-310: mirrors purchase.order.view.' },
-  { permission: 'purchase.order.close_short', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.ALL, because: 'BR-310: the Main warehouse admin who receives the goods closes the order short (confined to assigned warehouses by the service).' },
-  { permission: 'purchase.order.close_short', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.OWN, because: 'BR-310: a Sub warehouse admin closes only the orders of its own warehouse (BR-30).' },
-  { permission: 'purchase.order.close_short', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-310: elected farmer admins have no purchasing authority.' },
-  { permission: 'purchase.order.close_short', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-310: a farmer never closes its own purchase order.' },
-  { permission: 'purchase.order.close_short', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-310: customers never see purchase orders (BR-16).' },
+  { permission: 'purchase.order.close_short', role: RoleCode.SUPER_ADMIN, expected: ScopeLevel.ALL, because: 'BR-321: a platform admin may close a partially received order short.' },
+  { permission: 'purchase.order.close_short', role: RoleCode.TOHFA_ADMIN, expected: ScopeLevel.ALL, because: 'BR-321: mirrors purchase.order.view.' },
+  { permission: 'purchase.order.close_short', role: RoleCode.MAIN_WH_ADMIN, expected: ScopeLevel.ALL, because: 'BR-321: the Main warehouse admin who receives the goods closes the order short (confined to assigned warehouses by the service).' },
+  { permission: 'purchase.order.close_short', role: RoleCode.SUB_WH_ADMIN, expected: ScopeLevel.OWN, because: 'BR-321: a Sub warehouse admin closes only the orders of its own warehouse (BR-30).' },
+  { permission: 'purchase.order.close_short', role: RoleCode.FARMER_ADMIN, expected: ScopeLevel.NONE, because: 'BR-321: elected farmer admins have no purchasing authority.' },
+  { permission: 'purchase.order.close_short', role: RoleCode.FARMER, expected: ScopeLevel.NONE, because: 'BR-321: a farmer never closes its own purchase order.' },
+  { permission: 'purchase.order.close_short', role: RoleCode.CUSTOMER, expected: ScopeLevel.NONE, because: 'BR-321: customers never see purchase orders (BR-16).' },
 ];
 
 describe('docs/rbac.json grants', () => {

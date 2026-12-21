@@ -1,5 +1,5 @@
 /**
- * BR-313 (unit, fake repo): a cart line shows the crop's own signed image or nothing (imageUrl null),
+ * BR-324 (unit, fake repo): a cart line shows the crop's own signed image or nothing (imageUrl null),
  * never a picture the API made up.
  */
 import { describe, expect, it } from 'vitest';
@@ -14,8 +14,8 @@ const CROP = '20000000-0000-4000-8000-000000000313';
 
 const actor: Actor = { userId: 'u1', roles: [], farmerId: null, customerId: CUSTOMER };
 
-describe('BR-313: no invented or default pictures (cart lines)', () => {
-  it('BR-313: a cart line whose crop has no uploaded image carries imageUrl null', async () => {
+describe('BR-324: no invented or default pictures (cart lines)', () => {
+  it('BR-324: a cart line whose crop has no uploaded image carries imageUrl null', async () => {
     const repo = {
       findActiveCart: async () => ({ id: 'c1', customer_id: CUSTOMER, warehouse_id: null, status: 'ACTIVE', subtotal: '40.00', locked_at: null, locked_until: null, created_at: new Date(), updated_at: null }),
       getCartItems: async () => [

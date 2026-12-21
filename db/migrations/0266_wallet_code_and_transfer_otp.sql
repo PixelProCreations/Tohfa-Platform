@@ -1,6 +1,6 @@
 -- =============================================================================
--- 0258_wallet_code_and_transfer_otp.sql
--- BR-316 (owner Figma designs 2026-12-17, "Send Money"): a public wallet ID, an OTP-confirmed
+-- 0266_wallet_code_and_transfer_otp.sql
+-- BR-327 (owner Figma designs 2026-12-17, "Send Money"): a public wallet ID, an OTP-confirmed
 -- transfer and a configurable transfer fee.
 --
 -- 1. wallets.wallet_code: 'TOHFA' + 9 digits = 8 random digits + 1 Luhn check digit.
@@ -82,7 +82,7 @@ END
 $$;
 
 COMMENT ON COLUMN wallets.wallet_code IS
-    'BR-316: public wallet ID shown to the owner and typed by a sender. TOHFA + 8 random digits + '
+    'BR-327: public wallet ID shown to the owner and typed by a sender. TOHFA + 8 random digits + '
     'a Luhn check digit (app_new_wallet_code(), the column default). Never reused or changed.';
 
 -- OTP purpose for the transfer confirmation.
@@ -93,17 +93,17 @@ ALTER TABLE otp_verifications ADD CONSTRAINT otp_verifications_purpose_check
 
 ALTER TABLE otp_verifications ADD COLUMN IF NOT EXISTS context_hash text;
 COMMENT ON COLUMN otp_verifications.context_hash IS
-    'BR-316: for a WALLET_TRANSFER OTP, sha256 of the sender, recipient identifier and amount it was '
+    'BR-327: for a WALLET_TRANSFER OTP, sha256 of the sender, recipient identifier and amount it was '
     'requested for; the transfer is refused when it does not match. NULL for every other purpose.';
 
 -- DO NOTHING, not DO UPDATE: re-running must never overwrite a value an admin has since changed.
 INSERT INTO system_config (key, value, data_type, description) VALUES
     ('wallet.transfer_otp_required',
      'true'::jsonb, 'boolean',
-     'BR-316: a customer-to-customer transfer needs an OTP sent to the sender''s registered mobile. Set false to switch the OTP step off.'),
+     'BR-327: a customer-to-customer transfer needs an OTP sent to the sender''s registered mobile. Set false to switch the OTP step off.'),
     ('wallet_transfer.fee',
      '"0.00"'::jsonb, 'string',
-     'BR-316: flat fee per customer-to-customer transfer, money string >= 0.00. The sender is debited amount + fee; the recipient receives the amount.')
+     'BR-327: flat fee per customer-to-customer transfer, money string >= 0.00. The sender is debited amount + fee; the recipient receives the amount.')
 ON CONFLICT (key) DO NOTHING;
 
 -- +migrate Down
