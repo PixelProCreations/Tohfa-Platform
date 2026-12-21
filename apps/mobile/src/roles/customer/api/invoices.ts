@@ -36,7 +36,8 @@ export interface Invoice {
 export interface InvoiceLine {
   description?: string;
   hsnCode?: string | null;
-  qty?: Quantity;
+  /** The API sends an invoice line's quantity as a JSON number. */
+  qty?: Quantity | number;
   unitPrice?: Money;
   gstRate?: number;
   taxable?: Money;

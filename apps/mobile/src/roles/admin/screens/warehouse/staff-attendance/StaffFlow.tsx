@@ -16,7 +16,9 @@
  *            (AdminAccountsFlow, so its edit / matrix / activity routes are
  *            reused, not copied); back at its detail returns here
  *
- * Gate (docs/rbac.json; BR-83: a Sub Warehouse Admin holds none of these):
+ * Gate (docs/rbac.json; BR-84, 2026-12-11: a Sub Warehouse Admin holds list_view,
+ * attendance.view and attendance.mark for its own warehouse, not manage and not
+ * attendance.correct, so it marks today only and cannot edit the roster):
  *   Staff, StaffDetail                         admin.staff.list_view
  *   EditStaffProfile                           admin.staff.manage
  *   Attendance, AttendanceDetail, History      admin.staff.attendance.view

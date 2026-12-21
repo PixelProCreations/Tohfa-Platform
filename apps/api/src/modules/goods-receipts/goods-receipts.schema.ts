@@ -6,6 +6,8 @@ import {
   fromNotAfterToIssue,
   intakeListSearchFields,
   produceGrades,
+  shortfallNote,
+  shortfallReasons,
 } from '../purchase-orders/purchase-orders.schema.js';
 
 export const qcParameters = [
@@ -49,6 +51,21 @@ const qcQuantity = /^[0-9]{1,9}(\.[0-9]{1,3})?$/;
 
 /** quality_check_items.measured_value is numeric(10,3): the largest value the column can hold. */
 const MEASURED_VALUE_COLUMN_MAX = 9_999_999.999;
+
+/**
+ * BR-314: the most photos one quality check carries (docs/openapi.yaml QualityCheckCreate
+ * `photoUploadIds.maxItems`, the same 5 the old `photos` array allowed). The admin app mirrors it
+ * in receiving-qc/qcPhotoUpload.ts QC_PHOTOS_MAX.
+ */
+export const QC_PHOTOS_MAX = 5;
+
+/**
+ * BR-314: the most photos one goods receipt (`photoUploadIds`, GRN_PHOTO) and one quality-check point
+ * (`items[].photoUploadIds`, QC_ITEM_PHOTO) carry. The SAME limit as a quality check's own photos,
+ * not a number of their own: one source, so the three photo fields cannot drift apart.
+ */
+export const GRN_PHOTOS_MAX = QC_PHOTOS_MAX;
+export const QC_ITEM_PHOTOS_MAX = QC_PHOTOS_MAX;
 
 export const grnStatuses = [
   'AWAITING_QC',
@@ -105,7 +122,17 @@ export const createGoodsReceiptBody = z
       message: 'grossQtyKg must be greater than 0',
     }),
     vehicleNumber: z.string().max(20).optional(),
-    photos: z.array(z.string()).max(5).default([]),
+    // BR-314: the receipt's photos are the caller's own GRN_PHOTO uploads, by upload id; the service stores
+    // their storage keys and every response serves them as signed read URLs. Optional rather than
+    // defaulted, so a body without it parses as before and keeps its Idempotency-Key binding (BR-118).
+    photoUploadIds: z
+      .array(z.string().uuid('photoUploadIds must be upload ids (UUIDs)'))
+      .max(GRN_PHOTOS_MAX, `At most ${GRN_PHOTOS_MAX} photos`)
+      .optional(),
+    // BR-314: a stored key is a claim on a storage object that is now signed for reading, so a
+    // caller-chosen string is refused exactly as on a quality check. Kept as an (empty) array so a body
+    // that sends `photos: []` still passes `.strict()`.
+    photos: z.array(z.string()).max(0, 'photos cannot be set; attach photos with photoUploadIds (BR-314)').default([]),
     remarks: z.string().max(500).optional(),
     // BR-123: optional, both or neither (checked below). Optional rather than defaulted, so a body
     // without them parses to exactly what it did before and keeps its Idempotency-Key binding.
@@ -116,6 +143,12 @@ export const createGoodsReceiptBody = z
       .max(PACKAGE_COUNT_MAX, `packageCount must be at most ${PACKAGE_COUNT_MAX}`)
       .optional(),
     packageUnit: z.enum(packageUnits).optional(),
+    // BR-321: why the delivery is short of what the purchase order still expects. Whether it is
+    // required (and whether the note is) depends on the shortfall, which only the SERVICE can
+    // compute (from the stored order and its earlier receipts), so the schema checks the shape only.
+    // Optional, not defaulted, so a body without them keeps its Idempotency-Key binding (BR-118).
+    shortfallReason: z.enum(shortfallReasons).optional(),
+    shortfallNote: shortfallNote.optional(),
   })
   .strict()
   .superRefine((body, ctx) => {
@@ -136,7 +169,14 @@ export const qualityCheckItemInput = z
     passed: z.boolean(),
     measuredValue: z.number().finite().min(0).max(MEASURED_VALUE_COLUMN_MAX).optional(),
     remarks: z.string().max(500).optional(),
-    photoKeys: z.array(z.string()).max(5).default([]),
+    // BR-314: this point's photos are the caller's own QC_ITEM_PHOTO uploads, by upload id (stored as
+    // storage keys, served as signed URLs). Optional rather than defaulted (BR-118 binding).
+    photoUploadIds: z
+      .array(z.string().uuid('photoUploadIds must be upload ids (UUIDs)'))
+      .max(QC_ITEM_PHOTOS_MAX, `At most ${QC_ITEM_PHOTOS_MAX} photos`)
+      .optional(),
+    // BR-314: a caller-chosen key is refused like the check's own `photos`; only the empty list parses.
+    photoKeys: z.array(z.string()).max(0, 'photoKeys cannot be set; attach photos with photoUploadIds (BR-314)').default([]),
     condition: z.enum(qcConditionLevels).optional(),
   })
   .strict();
@@ -196,7 +236,18 @@ export const qualityCheckCreateBody = z
     moisturePct: z.number().min(0).max(100).optional(),
     visualScore: z.number().int().min(0).max(10).optional(),
     defectNotes: z.string().max(500).optional(),
-    photos: z.array(z.string()).max(5).default([]),
+    // BR-314: the check's photos are the caller's own QC_PHOTO uploads, by upload id; the service
+    // stores their storage keys and every response serves them as signed read URLs. Optional
+    // rather than defaulted, so a body without it parses as before and keeps its Idempotency-Key
+    // binding (BR-118).
+    photoUploadIds: z
+      .array(z.string().uuid('photoUploadIds must be upload ids (UUIDs)'))
+      .max(QC_PHOTOS_MAX, `At most ${QC_PHOTOS_MAX} photos`)
+      .optional(),
+    // BR-314: no longer a way in. It took any string and stored it, and a stored key is now signed
+    // for reading, so a caller-chosen key would read any object in storage. Kept (empty) so
+    // existing callers that send `photos: []` still pass `.strict()`.
+    photos: z.array(z.string()).max(0, 'photos cannot be set; attach photos with photoUploadIds (BR-314)').default([]),
     priceAdjustment: z.string().default('0.00'),
     storageLocation: z.string().max(40).optional(),
     // BR-125: a live, active storage location of the receipt's warehouse, linked to the batch. The
@@ -297,6 +348,11 @@ export const goodsReceiptResponse = z.object({
   // BR-123: null / null when no package count was recorded.
   packageCount: z.number().int().nullable().optional(),
   packageUnit: z.enum(packageUnits).nullable().optional(),
+  // BR-321: the shortfall the server computed at intake (kg string, 3 decimals), the reason and the
+  // note; all null when the receipt was not short, and for receipts recorded before BR-321.
+  shortfallQtyKg: z.string().nullable().optional(),
+  shortfallReason: z.enum(shortfallReasons).nullable().optional(),
+  shortfallNote: z.string().nullable().optional(),
 });
 export type GoodsReceiptResponse = z.infer<typeof goodsReceiptResponse>;
 
@@ -310,7 +366,9 @@ export const qualityCheckItemResponse = z.object({
   // loosely so the in-memory test repos that echo the request's number still type-check.
   measuredValue: z.union([z.string(), z.number()]).nullable().optional(),
   remarks: z.string().nullable().optional(),
-  photoKeys: z.array(z.string()),
+  // BR-314: this point's photos as short-lived signed read URLs, never storage keys. (The stored
+  // keys are `StoredQualityCheckItem.photoKeys` in the repo; they never reach a response.)
+  photos: z.array(z.string()),
   // BR-120: null when the inspector gave no condition.
   condition: z.enum(qcConditionLevels).nullable().optional(),
 });

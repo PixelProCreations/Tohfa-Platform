@@ -1945,7 +1945,8 @@ export function SubWarehouseAdminDashboardScreen({
   if (staffEntry) {
     return (
       // Shared staff & attendance flow (W4, M14), scope-locked to this warehouse.
-      // The roster routes need warehouse.staff.list_view (SUB own); attendance is ungated.
+      // Roster on admin.staff.list_view, attendance on admin.staff.attendance.view / .mark (SUB own,
+      // today only: BR-84); StaffFlow and the screens check each code, the server confines the warehouse.
       <StaffFlow
         scope={scope}
         can={can}

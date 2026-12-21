@@ -17,6 +17,8 @@ export const UploadPurpose = {
   LISTING_PHOTO: 'LISTING_PHOTO',
   GRN_PHOTO: 'GRN_PHOTO',
   QC_PHOTO: 'QC_PHOTO',
+  /** BR-314: a photo of ONE point of a quality check (`items[].photoUploadIds`), private, image only. */
+  QC_ITEM_PHOTO: 'QC_ITEM_PHOTO',
   POD_PHOTO: 'POD_PHOTO',
   PROFILE_PHOTO: 'PROFILE_PHOTO',
   ISSUE_PHOTO: 'ISSUE_PHOTO',
@@ -76,6 +78,12 @@ export function uploadPurposeOfStorageKey(storageKey: string): UploadPurpose | n
 export const IMAGE_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
   UploadPurpose.CROP_IMAGE,
   UploadPurpose.ARTICLE_IMAGE,
+  // BR-314: a quality check photo is attached only if it is a JPEG/PNG/WebP, so a PDF is refused
+  // at signing rather than after its bytes were sent.
+  UploadPurpose.QC_PHOTO,
+  // BR-314: the receipt's and a check point's photos are attached the same way, so a PDF is refused at signing too.
+  UploadPurpose.GRN_PHOTO,
+  UploadPurpose.QC_ITEM_PHOTO,
 ]);
 
 /**
@@ -92,12 +100,18 @@ export const AUDIO_ONLY_PURPOSES: ReadonlySet<UploadPurpose> = new Set([
  * a CROP_IMAGE can only become a crop type's image, which only `admin.crop_taxonomy.manage` may set;
  * an ARTICLE_IMAGE can only become a learning article's photo, which only `learning.admin.manage`
  * may set (BR-269); a DIARY_VOICE_NOTE may only be recorded/attached by a user with
- * `farmer.diary.create_own` (BR-272).
+ * `farmer.diary.create_own` (BR-272); a QC_PHOTO can only become a quality check's photo, which only
+ * `inventory.quality_check.perform` may record (BR-314); a GRN_PHOTO can only become a goods receipt's
+ * photo, which only `inventory.goods_receipt.record` may record, and a QC_ITEM_PHOTO a quality
+ * check point's photo, recorded under `inventory.quality_check.perform` (BR-314).
  */
 export const PURPOSE_SIGN_PERMISSION: Readonly<Partial<Record<UploadPurpose, string>>> = {
   [UploadPurpose.CROP_IMAGE]: 'admin.crop_taxonomy.manage',
   [UploadPurpose.ARTICLE_IMAGE]: 'learning.admin.manage',
   [UploadPurpose.DIARY_VOICE_NOTE]: 'farmer.diary.create_own',
+  [UploadPurpose.QC_PHOTO]: 'inventory.quality_check.perform',
+  [UploadPurpose.GRN_PHOTO]: 'inventory.goods_receipt.record',
+  [UploadPurpose.QC_ITEM_PHOTO]: 'inventory.quality_check.perform',
 };
 
 export const signUploadBody = z.object({
@@ -107,6 +121,7 @@ export const signUploadBody = z.object({
     UploadPurpose.LISTING_PHOTO,
     UploadPurpose.GRN_PHOTO,
     UploadPurpose.QC_PHOTO,
+    UploadPurpose.QC_ITEM_PHOTO,
     UploadPurpose.POD_PHOTO,
     UploadPurpose.PROFILE_PHOTO,
     UploadPurpose.ISSUE_PHOTO,

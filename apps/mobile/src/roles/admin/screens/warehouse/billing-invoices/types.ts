@@ -170,6 +170,10 @@ export interface InvoiceRow {
   /** The issue date as sent (`YYYY-MM-DD`); the history layout groups by it. */
   issueDate: string;
   issueDateLabel: string;
+  /** BR-128 / BR-325: the buyer's name the server sent, or null (shown as the dash). Never a mobile (BR-92). */
+  buyerName: string | null;
+  /** BR-325: the number of the order the invoice names, or null (shown as the dash). */
+  orderNumber: string | null;
 }
 
 /** One line of the live invoice detail. */
@@ -184,6 +188,8 @@ export interface InvoiceLineView {
   unitPriceLabel: string;
   totalPaise: Paise | null;
   totalLabel: string;
+  /** BR-325: the line's unit as issued (InvoiceDetail.lines[].unit), or null (a fee line). */
+  unitLabel: string | null;
 }
 
 /** One tax component the invoice carries (only those the server sent and that are not zero). */
@@ -227,6 +233,22 @@ export interface InvoiceDetailView extends InvoiceRow {
   taxRows: InvoiceTaxRow[];
   totalPaise: Paise | null;
   totalLabel: string;
+  // BR-325: from InvoiceDetail.adminContext (admin readers only). Null = no source: the screen
+  // shows the dash, or hides the row where the rule says so (discount, linked-to-order).
+  /** The invoice customer's code (Bill To), never a mobile (BR-92). */
+  customerCode: string | null;
+  salesChannelLabel: string | null;
+  warehouseName: string | null;
+  paymentStatusLabel: string | null;
+  paymentMethodLabel: string | null;
+  /** The order's discount; null when the invoice names no order (the row is hidden, never 0). */
+  discountLabel: string | null;
+  /** When the invoice was generated (IST). */
+  generatedAtLabel: string | null;
+  /** When the order was placed (IST); null hides the "linked to order" step. */
+  linkedAtLabel: string | null;
+  /** "System" or the staff member's name; null = the dash. */
+  generatedByLabel: string | null;
 }
 
 /**

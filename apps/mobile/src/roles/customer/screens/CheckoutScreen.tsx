@@ -23,7 +23,6 @@ import { useQueryClient } from '@tanstack/react-query';
 import { ApiError, NetworkError } from '../../../shell/api/client';
 import { t } from '../../../i18n/customer';
 import { tohfaMarketLogo } from '../assets/images';
-import { ProductImages } from '../assets/images/products';
 import { ChooseBankModal, POPULAR_BANKS } from './ChooseBankModal';
 import { ModalCloseCrossSvg } from './ProductModals';
 import {
@@ -41,6 +40,7 @@ import {
   type Order,
   type PaymentMethod,
 } from '../api/orders';
+import { onAppForeground } from '../state/onForeground';
 import { outcomeForOrder, useCancelPendingOrder, useOrderPayment, type OrderPaymentOutcome } from '../api/orderPayment';
 import { useWalletBalance } from '../api/wallet';
 import { formatAddressLine, useAddresses } from '../api/addresses';
@@ -420,7 +420,7 @@ type UiPaymentMethod = 'upi' | 'card' | 'cod' | 'netbanking' | 'wallets';
 type PaymentNotice =
   | { kind: 'pending'; order: Order }
   | { kind: 'retryable'; order: Order; message: string }
-  | { kind: 'closed'; message: string };
+  | { kind: 'closed'; message: string; /** BR-330: the order the expired payment belonged to (a way back to it). */ orderId?: string };
 
 function methodLabel(order: Order | null): string {
   if (order?.paymentMethodLabel) return order.paymentMethodLabel;
@@ -484,6 +484,7 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
   const quote = quoteQuery.data;
   const wallet = useWalletBalance();
   const cartQuery = useCart();
+  const cartThumbUri = cartQuery.data?.items?.[0]?.imageUrl ?? null;
   const addressesQuery = useAddresses(isHomeDelivery);
   const pickupQuery = usePickupPoints();
   const paymentM = useOrderPayment();
@@ -590,6 +591,13 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
       backToCart(p.message);
       return;
     }
+    if (err instanceof ApiError && err.status === 501 && inp.paymentMethod !== 'WALLET') {
+      // The server only takes WALLET for now (Track 1): say so, rather than blaming home delivery.
+      setShowWalletModal(false);
+      setSelectedMethod(null);
+      setErrorText(t('customer.checkout.screen.err.methodUnavailable'));
+      return;
+    }
     if (err instanceof ApiError && err.status === 501) {
       checkoutDraftStore.setHomeDeliveryDisabled(true);
       setShowWalletModal(false);
@@ -633,7 +641,8 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
         });
         return;
       case 'expired':
-        setPaymentNotice({ kind: 'closed', message: t('customer.checkout.screen.pay.expired') });
+        // BR-330: the payment can no longer be made; never reopen the gateway for this order.
+        setPaymentNotice({ kind: 'closed', message: t('customer.checkout.screen.pay.paymentExpired'), orderId: outcome.order.id });
         return;
     }
   };
@@ -699,6 +708,17 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
       setErrorText(mapProblem(err).message);
     }
   };
+
+  // BR-330: back in the foreground the unpaid order is re-read, so a payment page that went stale while
+  // the app was away (order cancelled, stock moved) turns into the expired notice instead of Retry.
+  // Skipped while a payment call is running: that call reads the server state itself.
+  useEffect(() => {
+    if (paymentNotice === null || paymentNotice.kind === 'closed' || busy) return undefined;
+    const unpaid = paymentNotice.order;
+    return onAppForeground(() => {
+      void handleCheckStatus(unpaid);
+    });
+  }, [paymentNotice, busy]);
 
   // Quote failures (SLOT_FULL, 501, 404 address...) use the same recovery as checkout.
   useEffect(() => {
@@ -780,8 +800,9 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
         {/* ── 2. CART SUMMARY FLOATING DARK PILL ────────────────────────────── */}
         <TouchableOpacity activeOpacity={0.9} onPress={() => (onGoBack ? onGoBack() : onNavigate?.('Cart'))} style={styles.darkCartPill}>
           <View style={styles.darkCartLeft}>
+            {/* BR-324: the first cart line's own picture, or this empty neutral circle; never a stock photo. */}
             <View style={styles.cartThumbnailCircle}>
-              <Image source={ProductImages.exoticCherryTomato} style={styles.cartThumbnailImage} resizeMode="contain" />
+              {cartThumbUri ? <Image source={{ uri: cartThumbUri }} style={styles.cartThumbnailImage} resizeMode="contain" /> : null}
             </View>
             <View style={styles.darkCartTexts}>
               <Text style={styles.darkCartTitle}>{quote ? t(quote.itemCount === 1 ? 'customer.checkout.screen.cartItem' : 'customer.checkout.screen.cartItems', { count: quote.itemCount }) : t('customer.checkout.screen.yourCart')}</Text>
@@ -1014,6 +1035,17 @@ export const CheckoutScreen: React.FC<CheckoutScreenProps> = ({ onNavigate, onGo
             {paymentNotice.kind === 'closed' && (
               <>
                 <Text style={styles.policyText}>{paymentNotice.message}</Text>
+                {!!paymentNotice.orderId && (
+                  <TouchableOpacity
+                    onPress={() => {
+                      checkoutDraftStore.setDraft(null);
+                      onNavigate?.('OrderTracking', { orderId: paymentNotice.orderId });
+                    }}
+                    testID="checkout-view-expired-order"
+                  >
+                    <Text style={styles.readPolicyLink}>{t('customer.checkout.screen.success.viewOrder')}</Text>
+                  </TouchableOpacity>
+                )}
                 <TouchableOpacity onPress={() => backToCart(null)} testID="checkout-back-to-cart">
                   <Text style={styles.readPolicyLink}>{t('customer.checkout.screen.goToCart')}</Text>
                 </TouchableOpacity>

@@ -195,12 +195,21 @@ function catalogFake(): CatalogRepo {
 describe('GET /catalog/home with home content (BR-152)', () => {
   const db = {} as Executor;
 
-  it('BR-152d: no live admin banner keeps the original static banners and adds no sections', async () => {
+  it('BR-152d: no live admin banner keeps the original static banners and adds no curated sections', async () => {
     const repo = new FakeRepo();
     const home = await new CatalogService(catalogFake(), repo).getCatalogHome(undefined, db);
     expect(home.banners).toHaveLength(2);
     expect(home.heroBanners!.map((b) => b.id)).toEqual(home.banners!.map((b) => b.id));
-    expect(home.sections).toEqual([]);
+    // No curated (admin) section is added: whatever sections exist are the BR-322 category rails, whose id is
+    // the category id, one per category that has products (derived from the fixture, not a magic number).
+    const fake = catalogFake();
+    const categories = await fake.listCategories(db);
+    const withProducts: string[] = [];
+    for (const c of categories) {
+      const res = await fake.listProducts(db, { categoryId: c.id, limit: 10, sort: 'NAME_ASC' } as never);
+      if (res.items.length > 0) withProducts.push(c.id);
+    }
+    expect(home.sections!.map((s) => s.id)).toEqual(withProducts);
     expect(() => catalogHomeSchema.parse(home)).not.toThrow();
   });
 

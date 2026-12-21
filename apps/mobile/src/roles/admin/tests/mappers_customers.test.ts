@@ -213,6 +213,7 @@ function ticket(over: Partial<AdminCustomerSupportTicketDto> = {}): AdminCustome
     subject: 'Pickup was delayed',
     status: 'IN_PROGRESS',
     priority: 'NORMAL',
+    assignedTo: null,
     messageCount: 2,
     resolvedAt: null,
     createdAt: '2026-10-12T04:30:00Z',
@@ -271,7 +272,7 @@ describe('status tables', () => {
       'ADJUSTMENT',
     ];
     const returnStatuses: readonly ReturnStatus[] = ['PENDING', 'INSPECTED', 'APPROVED', 'REJECTED', 'REFUND_PENDING_BANK', 'REFUNDED'];
-    const ticketStatuses: readonly SupportTicketStatus[] = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED'];
+    const ticketStatuses: readonly SupportTicketStatus[] = ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'CLOSED', 'CANCELLED'];
     const categories: readonly SupportTicketCategory[] = ['QUALITY', 'QUANTITY', 'MISSING', 'WRONG_ITEM', 'DAMAGED', 'LATE', 'PAYMENT', 'OTHER'];
     const priorities: readonly SupportTicketPriority[] = ['LOW', 'NORMAL', 'HIGH', 'URGENT'];
     expect(Object.keys(CUSTOMER_STATUS_TABLE).sort()).toEqual([...customerStatuses].sort());

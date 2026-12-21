@@ -39,6 +39,9 @@ import type {
   OrderTrackingEvent,
 } from './fulfilment.schema.js';
 import { orderStatuses, type OrderStatus, type DeliverySlot } from './orders.schema.js';
+import { stockCheckRepo, type StockCheckRepo, type StockFigureFilter } from './stockCheck.repo.js';
+import { orderPaymentRepo, type LockedOrderRow, type OrderPaymentRepo } from './orders.payment.repo.js';
+import { countShortOrders, evaluateOrderStock, SHORTAGE_COUNTED_STATUS } from './stockCheck.rule.js';
 
 export const orderEventsEmitter = new EventEmitter();
 
@@ -124,13 +127,19 @@ export interface FulfilmentService {
     idempotencyKey?: string,
   ): Promise<OrderIssueResponse>;
 
-  /** Check warehouse stock availability and shortage for an order (BR-156). */
+  /**
+   * BR-320 (supersedes the BR-156 maths): per line, what checkout already set aside for this order
+   * plus the free shelf, against what was ordered. Any status answers; out of scope is 404 (BR-30).
+   */
   checkStock(
     scope: ResolvedScope,
     orderId: string,
   ): Promise<StockCheckResponse>;
 
-  /** Get aggregated orders summary by status and warehouse (BR-163). */
+  /**
+   * Get aggregated orders summary by status and warehouse (BR-163), and the number of CONFIRMED
+   * orders with a stock shortage under BR-320 (`stockShortageOrders`).
+   */
   getOrdersSummary(
     scope: ResolvedScope,
     query: OrdersSummaryQuery,
@@ -321,6 +330,13 @@ class WrongOtpAttempt extends Error {
 
 export function createFulfilmentService(opts: {
   repo?: FulfilmentRepo;
+  /** BR-320: the stock check figures (one statement shared by the check and the summary count). */
+  stockRepo?: StockCheckRepo;
+  /**
+   * BR-317: the hold release of an unpaid online order. The SAME functions the customer cancel and
+   * the expiry sweep use (`orders.payment.service` `cancelPendingInTx`), so there is one release path.
+   */
+  paymentRepo?: Pick<OrderPaymentRepo, 'lockOrder' | 'releasePendingOrderHold' | 'releaseDeliverySlot' | 'closeOpenOrderPayments'>;
   db?: Executor;
   emitter?: EventEmitter;
   runTx?: TransactionRunner;
@@ -328,6 +344,8 @@ export function createFulfilmentService(opts: {
   events?: OrderEventPublisher;
 } = {}): FulfilmentService {
   const repo = opts.repo ?? fulfilmentRepo;
+  const stockRepo = opts.stockRepo ?? stockCheckRepo;
+  const paymentRepo = opts.paymentRepo ?? orderPaymentRepo;
   const db = opts.db ?? pool;
   const runTx: TransactionRunner = opts.runTx ?? ((fn) => withTransaction(fn));
   const emitter = opts.emitter ?? orderEventsEmitter;
@@ -345,6 +363,36 @@ export function createFulfilmentService(opts: {
       throw new AppError('INTERNAL', { detail: `Order ${orderId} vanished inside its own transaction.` });
     }
     return updated;
+  }
+
+  /**
+   * BR-317: the row lock plus the facts needed to release an UNPAID ONLINE order's hold, or null
+   * when the order is not one (any other status or channel keeps its stock path: a counter sale has
+   * its own cancel in the sales module, BR-94i). Call it BEFORE the status changes.
+   */
+  async function lockUnpaidOnlineOrder(tx: Executor, orderId: string): Promise<LockedOrderRow | null> {
+    const locked = await paymentRepo.lockOrder(tx, orderId);
+    return locked !== null && locked.status === 'PENDING_PAYMENT' && locked.channel === 'ONLINE' ? locked : null;
+  }
+
+  /**
+   * BR-317: gives the held quantity back to its allocations and frees the booked delivery slot, on
+   * the caller's transaction. No stock-ledger row is written (the checkout wrote none) and a second
+   * call finds nothing CONVERTED, so it releases nothing. BR-330: also closes the order's open
+   * payment attempt(s) and returns their ids for the audit row.
+   */
+  async function releaseUnpaidOnlineHold(
+    tx: Executor,
+    order: LockedOrderRow,
+  ): Promise<{ released: { allocationId: string; qtyKg: string }[]; closedPaymentIds: string[] }> {
+    const released = await paymentRepo.releasePendingOrderHold(tx, order.id);
+    if (order.fulfillmentType === 'DELIVERY' && order.deliveryDate && order.deliverySlot) {
+      await paymentRepo.releaseDeliverySlot(tx, order.warehouseId, order.deliveryDate, order.deliverySlot);
+    }
+    // BR-330: the payment page expires with the hold, in the same transaction: the customer can no
+    // longer pay an order whose stock was given back (verify answers 409 ORDER_PAYMENT_EXPIRED).
+    const closedPaymentIds = await paymentRepo.closeOpenOrderPayments(tx, order.id);
+    return { released, closedPaymentIds };
   }
 
   /**
@@ -449,6 +497,14 @@ export function createFulfilmentService(opts: {
           });
         }
 
+        // BR-317: an unpaid online order's hold sits on the CURRENT warehouse's batches. Moving the
+        // order must not leave that stock claimed by a sale that can no longer be fulfilled from
+        // there, so the hold is released in this transaction. (A capture that arrives later finds no
+        // hold and goes to REFUND_DUE instead of confirming an order that took no stock.)
+        const unpaid = order.status === 'PENDING_PAYMENT' && order.channel === 'ONLINE'
+          ? await lockUnpaidOnlineOrder(tx, orderId)
+          : null;
+
         // With the row locked this cannot match 0 rows; the check stays so that dropping the lock
         // later fails loudly (and rolls back the audit row) instead of reporting a phantom reassign.
         assertOrderUpdated(orderId, await repo.updateOrderStatus(tx, {
@@ -459,13 +515,18 @@ export function createFulfilmentService(opts: {
           warehouseId: input.warehouseId,
           note: `Reassigned to warehouse: ${input.warehouseId}${input.reason ? ` - ${input.reason}` : ''}`,
         }));
+        const closed = unpaid === null ? null : await releaseUnpaidOnlineHold(tx, unpaid);
 
         await writeAuditLog(tx, {
           actorId: actor.userId,
           actionCode: 'order.warehouse.assign',
           entityType: 'orders',
           entityId: orderId,
-          after: { newWarehouseId: input.warehouseId, reason: input.reason },
+          after: {
+            newWarehouseId: input.warehouseId,
+            reason: input.reason,
+            ...(closed === null ? {} : { released: closed.released, closedPaymentIds: closed.closedPaymentIds }),
+          },
         });
       });
 
@@ -920,6 +981,10 @@ export function createFulfilmentService(opts: {
 
         const reason = input.reason?.trim() || 'Cancelled by admin';
 
+        // BR-317: cancelling an unpaid online order must give its held stock back (the customer
+        // cancel and the expiry sweep already do), otherwise the reservation stays claimed forever.
+        const unpaid = order.status === 'PENDING_PAYMENT' ? await lockUnpaidOnlineOrder(tx, orderId) : null;
+
         assertOrderUpdated(
           orderId,
           await repo.updateOrderStatus(tx, {
@@ -932,6 +997,7 @@ export function createFulfilmentService(opts: {
             note: reason,
           }),
         );
+        const closed = unpaid === null ? null : await releaseUnpaidOnlineHold(tx, unpaid);
 
         await writeAuditLog(tx, {
           actorId: actor.userId,
@@ -942,6 +1008,7 @@ export function createFulfilmentService(opts: {
             previousStatus: order.status,
             newStatus: 'CANCELLED',
             reason,
+            ...(closed === null ? {} : { released: closed.released, closedPaymentIds: closed.closedPaymentIds }),
           },
         });
 
@@ -1050,74 +1117,14 @@ export function createFulfilmentService(opts: {
         });
       }
 
-      const linesRes = await db.query<{
-        id: string;
-        crop_id: string;
-        name: string;
-        grade: string;
-        qty_kg: string;
-      }>(
-        `SELECT oi.id, oi.crop_id, cm.name, oi.grade::text AS grade, oi.qty_kg::text AS qty_kg
-           FROM order_items oi
-           JOIN crop_master cm ON cm.id = oi.crop_id
-          WHERE oi.order_id = $1
-          ORDER BY oi.created_at, oi.id`,
-        [orderId],
-      );
-
-      let anyShortage = false;
-      const lines = [];
-
-      for (const line of linesRes.rows) {
-        const orderedKg = Number(line.qty_kg);
-
-        const stockRes = await db.query<{ shelf_stock: string }>(
-          `SELECT COALESCE(SUM(qty_available), 0)::text AS shelf_stock
-             FROM inventory_batches
-            WHERE warehouse_id = $1
-              AND crop_id = $2
-              AND grade = $3::produce_grade
-              AND status = 'ACTIVE'`,
-          [order.warehouseId, line.crop_id, line.grade],
-        );
-        const availableStockKg = Number(stockRes.rows[0]?.shelf_stock ?? 0);
-
-        const reservedRes = await db.query<{ reserved: string }>(
-          `SELECT COALESCE(SUM(a.reserved_qty), 0)::text AS reserved
-             FROM allocations a
-             JOIN inventory_batches b ON b.id = a.batch_id
-            WHERE b.warehouse_id = $1
-              AND b.crop_id = $2
-              AND b.grade = $3::produce_grade
-              AND b.status = 'ACTIVE'`,
-          [order.warehouseId, line.crop_id, line.grade],
-        );
-        const reservedKg = Number(reservedRes.rows[0]?.reserved ?? 0);
-
-        const availableKg = Math.max(0, availableStockKg - reservedKg);
-        const shortageKg = Math.max(0, orderedKg - availableKg);
-        const isShort = shortageKg > 0;
-        if (isShort) anyShortage = true;
-
-        lines.push({
-          orderItemId: line.id,
-          cropId: line.crop_id,
-          cropName: line.name,
-          grade: line.grade,
-          orderedKg: orderedKg.toFixed(3),
-          availableStockKg: availableStockKg.toFixed(3),
-          reservedKg: reservedKg.toFixed(3),
-          availableKg: availableKg.toFixed(3),
-          shortageKg: shortageKg.toFixed(3),
-          status: isShort ? ('SHORTAGE' as const) : ('IN_STOCK' as const),
-        });
-      }
-
+      // BR-320: one statement for every line (no per-line query), the rule applied once in TS.
+      const figures = await stockRepo.stockFigures(db, { orderId: order.id });
+      const result = evaluateOrderStock(figures);
       return {
         orderId: order.id,
         orderNumber: order.orderNumber,
-        status: anyShortage ? ('INSUFFICIENT' as const) : ('AVAILABLE' as const),
-        lines,
+        status: result.status,
+        lines: result.lines,
       };
     },
 
@@ -1127,6 +1134,7 @@ export function createFulfilmentService(opts: {
           total: 0,
           byStatus: Object.fromEntries(orderStatuses.map((s) => [s, 0])),
           byWarehouse: [],
+          stockShortageOrders: 0,
         };
       }
 
@@ -1210,10 +1218,24 @@ export function createFulfilmentService(opts: {
         count: Number(r.count),
       }));
 
+      // BR-320: CONFIRMED orders (still to be packed) with at least one SHORTAGE line, under the same
+      // warehouse / from / to confinement as the counts above, read with the same statement and rule
+      // as the single-order stock check.
+      const shortageFilter: StockFigureFilter = { status: SHORTAGE_COUNTED_STATUS };
+      if (scope.level === 'own' && scope.warehouseIds && scope.warehouseIds.length > 0) {
+        shortageFilter.warehouseIds = scope.warehouseIds;
+      } else if (query.warehouseId) {
+        shortageFilter.warehouseId = query.warehouseId;
+      }
+      if (query.from) shortageFilter.from = query.from;
+      if (query.to) shortageFilter.to = query.to;
+      const stockShortageOrders = countShortOrders(await stockRepo.stockFigures(db, shortageFilter));
+
       return {
         total,
         byStatus,
         byWarehouse,
+        stockShortageOrders,
       };
     },
   };

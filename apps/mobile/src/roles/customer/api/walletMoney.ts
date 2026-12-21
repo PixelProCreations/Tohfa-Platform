@@ -119,10 +119,18 @@ export function istDateString(now: Date, addDays = 0): string {
 
 export type TxVisual = 'topup' | 'order' | 'refund' | 'transfer_in' | 'transfer_out' | 'other';
 
+/** BR-326: the "From <name>" / "To <name>" line of a transfer row, as an i18n key plus its params. */
+export interface TxCounterpartyLine {
+  key: 'customer.wallet.tx.from' | 'customer.wallet.tx.to';
+  params: { name: string };
+}
+
 export interface TxPresentation {
   title: string;
   visual: TxVisual;
   credit: boolean;
+  /** BR-326: null when the row has no (named) counterparty; then no second line is shown. */
+  counterpartyLine: TxCounterpartyLine | null;
 }
 
 const TITLES: Record<WalletTransactionType, [string, TxVisual]> = {
@@ -136,11 +144,20 @@ const TITLES: Record<WalletTransactionType, [string, TxVisual]> = {
   ADJUSTMENT: ['Adjustment', 'other'],
   TRANSFER_OUT: ['Money Sent', 'transfer_out'],
   TRANSFER_IN: ['Money Received', 'transfer_in'],
+  // BR-327: the sender-only fee debit row of a wallet transfer.
+  TRANSFER_FEE: ['Transfer fee', 'other'],
 };
 
-export function presentTransaction(tx: Pick<WalletTransaction, 'txnType' | 'amount'>): TxPresentation {
+export function presentTransaction(
+  tx: Pick<WalletTransaction, 'txnType' | 'amount'> & Partial<Pick<WalletTransaction, 'counterparty'>>,
+): TxPresentation {
   const [title, visual] = TITLES[tx.txnType] ?? ['Wallet Transaction', 'other' as TxVisual];
-  return { title, visual, credit: !tx.amount.startsWith('-') };
+  const credit = !tx.amount.startsWith('-');
+  // BR-326: the API names the other party; money in is "from" them, money out is "to" them.
+  const name = tx.counterparty?.displayName.trim() ?? '';
+  const counterpartyLine: TxCounterpartyLine | null =
+    name === '' ? null : { key: credit ? 'customer.wallet.tx.from' : 'customer.wallet.tx.to', params: { name } };
+  return { title, visual, credit, counterpartyLine };
 }
 
 /** `+ ₹ 1,000.00` / `- ₹ 360.00` from the signed ledger amount. */

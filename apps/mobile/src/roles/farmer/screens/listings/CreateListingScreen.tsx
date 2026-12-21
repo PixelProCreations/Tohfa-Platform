@@ -113,7 +113,12 @@ export function CreateListingScreen({
 
   const handleNext = () => {
     if (selectedCrop === null) return;
-    onNext?.({ id: selectedCrop.id, slug: selectedCrop.slug, displayName: displayNameOf(selectedCrop) });
+    onNext?.({
+      id: selectedCrop.id,
+      slug: selectedCrop.slug,
+      displayName: displayNameOf(selectedCrop),
+      imageUrl: selectedCrop.imageUrl ?? null,
+    });
   };
 
   return (
@@ -208,6 +213,8 @@ export function CreateListingScreen({
                 accessibilityRole="radio"
                 accessibilityState={{ selected: isSelected }}
               >
+                {/* BR-263 / BR-324: the crop type's own image (admin upload, signed URL), or this empty
+                    neutral tile. Never a bundled stock photo. */}
                 <View style={[styles.cropIconBox, { backgroundColor: colors.brandGreenLight }]}>
                   {/* The crop type's own picture (BR-263); none, or one that fails to load, leaves the tinted box empty. */}
                   <CropThumb uri={crop.imageUrl} label={displayNameOf(crop)} fallback={null} />

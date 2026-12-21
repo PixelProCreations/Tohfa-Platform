@@ -70,14 +70,16 @@ describe('Customer Wallet is live and read-only (BR-93)', () => {
     expect(live).not.toMatch(/CUSTOMER_WALLET_TRANSACTIONS|SAMPLE_/);
   });
 
-  it('BR-93: the customer data hooks reach no wallet write; the reply is the only non-GET', () => {
+  it('BR-93: the customer data hooks reach no wallet write; the only non-GETs are the ticket reply (BR-328) and the ticket assign (BR-329)', () => {
     expect(DATA).not.toMatch(/adminPost|adminPatch|adminPut|createCashTopup|topup/i);
     const apiImports = /import \{([^}]*)\} from '\.\.\/\.\.\/\.\.\/api\/customers'/.exec(DATA)?.[1] ?? '';
     const calls = apiImports
       .split(',')
       .map((s) => s.trim())
       .filter((s) => s !== '' && !s.startsWith('type '));
-    expect(calls.filter((name) => !/^(get|list)/.test(name))).toEqual(['replyToSupportTicket']);
+    // Both are real writes to real routes (POST .../replies; PATCH .../assign gated by support.ticket.manage_any),
+    // neither is a wallet write. Any other non-GET here still fails this test.
+    expect(calls.filter((name) => !/^(get|list)/.test(name)).sort()).toEqual(['assignCustomerSupportTicket', 'replyToSupportTicket']);
   });
 
   it('BR-92: the wallet carries the masked mobile, and the uuid apart from the CUS- code', () => {
@@ -136,6 +138,17 @@ describe('the Tohfa Admin customers host', () => {
   it('is the single host the Super Admin shell mounts for Customers', () => {
     expect(SA_SHELL).toMatch(/activeSubScreen === 'customers'[\s\S]{0,120}<CustomersManagementFlow/);
     expect(SA_SHELL).not.toMatch(/customers_directory/);
+  });
+
+  it('wires GST & Business quick action to GstBusinessScreen', () => {
+    expect(MGMT_FLOW).toMatch(/onOpenGstBusiness=\{\(\) => setSubScreen\('gstBusiness'\)\}/);
+    expect(MGMT_FLOW).toMatch(/<GstBusinessScreen/);
+  });
+
+  it('wires Customer Details New Sale quick action inline to SalesFlow', () => {
+    expect(MGMT_FLOW).toMatch(/'NewSale'/);
+    expect(MGMT_FLOW).toMatch(/if \(target === 'NewSale'\)[\s\S]{0,160}<SalesFlow/);
+    expect(MGMT_FLOW).toMatch(/initialScreen="NewSale"/);
   });
 });
 

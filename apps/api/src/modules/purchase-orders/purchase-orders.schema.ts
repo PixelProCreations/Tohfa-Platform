@@ -1,17 +1,41 @@
 import { z } from 'zod';
 import { isCalendarDate } from '../certifications/certifications.schema.js';
 
+// docs/openapi.yaml PurchaseOrderStatus and the database enum po_status (migration 0001). This
+// list used to say FULLY_RECEIVED / CLOSED, values the database cannot hold, so `status=RECEIVED`
+// on the list was refused; BR-321 is the first code path that moves an order past ISSUED.
 export const poStatuses = [
   'ISSUED',
   'PARTIALLY_RECEIVED',
-  'FULLY_RECEIVED',
+  'RECEIVED',
   'CANCELLED',
-  'CLOSED',
 ] as const;
 export type PoStatus = (typeof poStatuses)[number];
 
 export const produceGrades = ['GRADE_1', 'GRADE_2', 'GRADE_3', 'REJECT'] as const;
 export type ProduceGrade = (typeof produceGrades)[number];
+
+/**
+ * BR-321 (UNCONFIRMED set): why a farmer delivery came in short of what the purchase order still
+ * expected, and why an order was closed short. Mirrored by docs/openapi.yaml ShortfallReason and
+ * the CHECK constraints of migration 0264.
+ */
+export const shortfallReasons = [
+  'TRANSIT_LOSS',
+  'WEIGHING_DIFFERENCE',
+  'PARTIAL_HARVEST',
+  'FARMER_NOT_DELIVERED_BALANCE',
+  'OTHER',
+] as const;
+export type ShortfallReason = (typeof shortfallReasons)[number];
+
+/** BR-321: the free-text note next to a shortfall reason; same 500 bound as the other receiving notes. */
+export const SHORTFALL_NOTE_MAX = 500;
+export const shortfallNote = z
+  .string()
+  .trim()
+  .min(1, 'note must not be blank')
+  .max(SHORTFALL_NOTE_MAX, `note must be at most ${SHORTFALL_NOTE_MAX} characters`);
 
 export const purchaseOrderIdParams = z
   .object({
@@ -70,6 +94,11 @@ export const purchaseOrderResponse = z.object({
   issuedAt: z.string(),
   // BR-119: crop_master.name, joined in the read; null when the crop row is missing.
   cropName: z.string().nullable().optional(),
+  // BR-321: set when an admin closed the order short (the balance will not be delivered); null
+  // otherwise. Optional because the approval response (createForListing) does not read them.
+  shortClosedAt: z.string().nullable().optional(),
+  shortCloseReason: z.enum(shortfallReasons).nullable().optional(),
+  shortCloseNote: z.string().nullable().optional(),
 });
 export type PurchaseOrderResponse = z.infer<typeof purchaseOrderResponse>;
 
@@ -85,6 +114,10 @@ export const goodsReceiptSummary = z.object({
   receivedAt: z.string(),
   // BR-119: the purchase order's crop name, joined in the receipts query (no per-row lookup).
   cropName: z.string().nullable().optional(),
+  // BR-321: the shortfall recorded at intake; null when the receipt was not short or predates BR-321.
+  shortfallQtyKg: z.string().nullable().optional(),
+  shortfallReason: z.enum(shortfallReasons).nullable().optional(),
+  shortfallNote: z.string().nullable().optional(),
 });
 export type GoodsReceiptSummary = z.infer<typeof goodsReceiptSummary>;
 
@@ -115,3 +148,20 @@ export const listPurchaseOrdersResponse = z.object({
   }),
 });
 export type ListPurchaseOrdersResponse = z.infer<typeof listPurchaseOrdersResponse>;
+
+/**
+ * BR-321: POST /admin/purchase-orders/{id}/close-short. The reason is required; the note is
+ * required when the reason is OTHER (the same rule as a short receipt's note).
+ */
+export const closeShortBody = z
+  .object({
+    reason: z.enum(shortfallReasons),
+    note: shortfallNote.optional(),
+  })
+  .strict()
+  .superRefine((body, ctx) => {
+    if (body.reason === 'OTHER' && body.note === undefined) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['note'], message: 'note is required when reason is OTHER' });
+    }
+  });
+export type CloseShortBody = z.infer<typeof closeShortBody>;

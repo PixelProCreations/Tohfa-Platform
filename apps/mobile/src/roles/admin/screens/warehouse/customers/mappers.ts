@@ -534,6 +534,7 @@ export const TICKET_STATUS_TABLE: Readonly<Record<SupportTicketStatus, TicketUiS
   IN_PROGRESS: 'inProgress',
   RESOLVED: 'resolved',
   CLOSED: 'closed',
+  CANCELLED: 'cancelled',
 };
 
 const TICKET_STATUS_LABEL: Readonly<Record<TicketUiStatus, TranslationKey>> = {
@@ -541,6 +542,7 @@ const TICKET_STATUS_LABEL: Readonly<Record<TicketUiStatus, TranslationKey>> = {
   inProgress: 'customers.support.status.inProgress',
   resolved: 'customers.support.status.resolved',
   closed: 'customers.support.status.closed',
+  cancelled: 'customers.support.status.cancelled',
   unknown: 'customers.support.status.unknown',
 };
 
@@ -549,6 +551,7 @@ const TICKET_STATUS_TONE: Readonly<Record<TicketUiStatus, AdminTone>> = {
   inProgress: 'warning',
   resolved: 'success',
   closed: 'brandSoft',
+  cancelled: 'brandSoft',
   unknown: 'brandSoft',
 };
 
@@ -589,6 +592,8 @@ export function toSupportTicketRow(dto: AdminCustomerSupportTicketDto, now: Date
     tone: TICKET_STATUS_TONE[status],
     createdLabel: dateLabel(dto.createdAt, now),
     resolvedLabel: dto.resolvedAt === null ? null : dateLabel(dto.resolvedAt, now),
+    // BR-329: an older server omits the key; that reads as unassigned.
+    assignee: dto.assignedTo === undefined || dto.assignedTo === null ? null : { id: dto.assignedTo.id, name: dto.assignedTo.name },
   };
 }
 

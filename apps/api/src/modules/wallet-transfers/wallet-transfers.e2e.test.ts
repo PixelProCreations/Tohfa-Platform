@@ -5,7 +5,7 @@
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { RoleCode, ScopeLevel, parseMoney } from '@tohfa/shared-types';
+import { RoleCode, ScopeLevel, add, parseMoney, subtract } from '@tohfa/shared-types';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
 import { pool } from '../../db/pool.js';
@@ -19,6 +19,7 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
   const people: Record<'a' | 'b' | 'c' | 'd', { userId: string; customerId: string; walletId: string; mobile: string; token: string }> = {} as never;
   let adminTok: string;
   let enabledBefore: unknown;
+  let otpRequiredBefore: unknown;
 
   const q = async <T>(sql: string, p: unknown[] = []) => (await pool.query(sql, p)).rows as T[];
   const auth = (k: keyof typeof people) => ({ Authorization: `Bearer ${people[k].token}` });
@@ -52,6 +53,10 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
   beforeAll(async () => {
     app = createApp();
     enabledBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet_transfer.enabled'`))[0]?.value;
+    // BR-327: these BR-150 cases exercise the money path with the OTP switch off (needs 0266);
+    // the OTP confirmation itself is unit-tested in wallet-transfers.br327.test.ts.
+    otpRequiredBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet.transfer_otp_required'`))[0]?.value;
+    await q(`UPDATE system_config SET value = 'false'::jsonb WHERE key = 'wallet.transfer_otp_required'`);
     // Lookup buckets are per IP too; start every run with a clean IP window for 127.0.0.1.
     const stale = await redis.keys('wallet-transfer-lookup:ip:*');
     if (stale.length > 0) await redis.del(...stale);
@@ -67,6 +72,7 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
 
   afterAll(async () => {
     await q(`UPDATE system_config SET value = $1::jsonb WHERE key = 'wallet_transfer.enabled'`, [JSON.stringify(enabledBefore ?? true)]);
+    await q(`UPDATE system_config SET value = $1::jsonb WHERE key = 'wallet.transfer_otp_required'`, [JSON.stringify(otpRequiredBefore ?? true)]);
   });
 
   it('BR-150a: migration 0150 turned the feature on', () => {
@@ -96,7 +102,8 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
     const body = { recipientMobile: people.b.mobile, amount: '25.50', note: '  rent <b>share</b> ' };
     const first = await send('a', key, body);
     expect(first.status, JSON.stringify(first.body)).toBe(201);
-    expect(first.body).toMatchObject({ direction: 'SENT', amount: '25.50', balanceAfter: '74.50', note: 'rent b share /b', status: 'COMPLETED' });
+    expect(first.body).toMatchObject({ direction: 'SENT', amount: '25.50', balanceAfter: '74.50', note: 'rent b share /b', status: 'COMPLETED', fee: '0.00', total: '25.50' });
+    expect(first.body.txnCode).toMatch(/^TXN-[0-9A-F]{10}$/);
     const replay = await send('a', key, body);
     expect(replay.status).toBe(201);
     expect(replay.body).toEqual(first.body);
@@ -170,6 +177,38 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
     }
     expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
     expect(statuses[10]).toBe(429);
+  });
+
+  it('BR-327 (fee): the fee is its own sender ledger row; debits = credits + fee; a replay writes nothing more; the balance triggers do the rest', async () => {
+    const feeBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet_transfer.fee'`))[0]?.value;
+    await q(`UPDATE system_config SET value = '"1.50"'::jsonb WHERE key = 'wallet_transfer.fee'`);
+    try {
+      const bBefore = parseMoney(await balance('b'));
+      const cBefore = parseMoney(await balance('c'));
+      const key = `wt-e2e-fee-${newId()}`;
+      const body = { recipientMobile: people.c.mobile, amount: '10.00' };
+      const first = await send('b', key, body);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      expect(first.body).toMatchObject({ amount: '10.00', fee: '1.50', total: '11.50' });
+      const replay = await send('b', key, body);
+      expect(replay.body).toEqual(first.body);
+      const legs = await q<{ type: string; direction: string; amount: string; wallet_id: string }>(
+        `SELECT type::text AS type, direction::text AS direction, amount::text AS amount, wallet_id
+           FROM wallet_transactions WHERE ref_type = 'WALLET_TRANSFER' AND ref_id = $1 ORDER BY type`, [first.body.id]);
+      expect(legs).toEqual([
+        { type: 'TRANSFER_FEE', direction: 'DEBIT', amount: '1.50', wallet_id: people.b.walletId },
+        { type: 'TRANSFER_IN', direction: 'CREDIT', amount: '10.00', wallet_id: people.c.walletId },
+        { type: 'TRANSFER_OUT', direction: 'DEBIT', amount: '10.00', wallet_id: people.b.walletId },
+      ]);
+      const link = await q<{ fee_txn_id: string | null }>(`SELECT fee_txn_id FROM wallet_transfers WHERE id = $1`, [first.body.id]);
+      const feeRow = await q<{ id: string }>(`SELECT id FROM wallet_transactions WHERE ref_id = $1 AND type = 'TRANSFER_FEE'`, [first.body.id]);
+      expect(link[0]!.fee_txn_id).toBe(feeRow[0]!.id);
+      expect(await balance('b')).toBe(subtract(bBefore, parseMoney('11.50')));
+      expect(await balance('c')).toBe(add(cBefore, parseMoney('10.00')));
+      expect(first.body.balanceAfter).toBe(await balance('b'));
+    } finally {
+      await q(`UPDATE system_config SET value = $1::jsonb WHERE key = 'wallet_transfer.fee'`, [JSON.stringify(feeBefore ?? '0.00')]);
+    }
   });
 
   it('BR-150a: switching the flag off stops sends immediately', async () => {

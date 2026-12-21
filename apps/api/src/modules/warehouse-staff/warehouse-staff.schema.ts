@@ -512,7 +512,27 @@ export const staffDetailResponse = staffResponse.extend({
 });
 export type StaffDetailResponse = z.infer<typeof staffDetailResponse>;
 
-export const listStaffResponse = z.object({ items: z.array(staffResponse), page: pageMeta });
+/**
+ * BR-84r (owner decision 2026-12-16): what a caller WITHOUT admin.staff.manage (a Sub Warehouse
+ * Admin) gets of a staff member: id, name and designation, nothing else. One shape for a list row
+ * and for the detail read. `.strict()` and built by an explicit pick() in the service, so a field
+ * added to the internal model can never reach it (an allow-list, CLAUDE.md 2.5).
+ */
+export const staffLimitedResponse = z
+  .object({
+    id: z.string().uuid(),
+    fullName: z.string(),
+    designation: z.string(),
+  })
+  .strict();
+export type StaffLimitedResponse = z.infer<typeof staffLimitedResponse>;
+
+/** GET /admin/warehouse-staff/{id}: the full detail for a holder of admin.staff.manage, else the limited shape. */
+export const staffDetailReadResponse = z.union([staffDetailResponse, staffLimitedResponse]);
+export type StaffDetailReadResponse = z.infer<typeof staffDetailReadResponse>;
+
+/** List rows: `staffResponse` for a holder of admin.staff.manage, else `staffLimitedResponse` (BR-84r). */
+export const listStaffResponse = z.object({ items: z.array(z.union([staffResponse, staffLimitedResponse])), page: pageMeta });
 export type ListStaffResponse = z.infer<typeof listStaffResponse>;
 
 export const attendanceResponse = z.object({
@@ -533,8 +553,30 @@ export const attendanceResponse = z.object({
 });
 export type AttendanceResponse = z.infer<typeof attendanceResponse>;
 
+/**
+ * BR-84r: one attendance row for a caller without admin.staff.manage: whose day (staff id, name,
+ * designation) and the day's attendance. No row id, staff code, warehouse, marker or timestamps.
+ */
+export const attendanceLimitedResponse = z
+  .object({
+    staffId: z.string().uuid(),
+    staffName: z.string(),
+    designation: z.string(),
+    workDate: z.string(),
+    status: attendanceStatusEnum,
+    checkIn: z.string().nullable(),
+    checkOut: z.string().nullable(),
+    note: z.string().nullable(),
+  })
+  .strict();
+export type AttendanceLimitedResponse = z.infer<typeof attendanceLimitedResponse>;
+
+/** A mark response or an attendance list row: full with admin.staff.manage, else limited (BR-84r). */
+export const attendanceReadResponse = z.union([attendanceResponse, attendanceLimitedResponse]);
+export type AttendanceReadResponse = z.infer<typeof attendanceReadResponse>;
+
 export const listAttendanceResponse = z.object({
-  items: z.array(attendanceResponse),
+  items: z.array(attendanceReadResponse),
   /** Exact counts over EVERY row matching the filters, not only this page. */
   summary: z.object({
     present: z.number().int(),
@@ -548,35 +590,55 @@ export type ListAttendanceResponse = z.infer<typeof listAttendanceResponse>;
 
 export const bulkAttendanceResponse = z.object({
   date: z.string(),
-  items: z.array(attendanceResponse),
+  items: z.array(attendanceReadResponse),
   created: z.number().int(),
   updated: z.number().int(),
   unchanged: z.number().int(),
 });
 export type BulkAttendanceResponse = z.infer<typeof bulkAttendanceResponse>;
 
+export const rollCallItemResponse = z.object({
+  staffId: z.string().uuid(),
+  staffCode: z.string(),
+  staffName: z.string(),
+  designation: z.string(),
+  warehouseId: z.string().uuid(),
+  staffStatus: staffStatusEnum,
+  /** Null: not marked yet ("Not Checked In" in the design). */
+  attendance: z
+    .object({
+      id: z.string().uuid(),
+      status: attendanceStatusEnum,
+      checkIn: z.string().nullable(),
+      checkOut: z.string().nullable(),
+      note: z.string().nullable(),
+    })
+    .nullable(),
+});
+export type RollCallItemResponse = z.infer<typeof rollCallItemResponse>;
+
+/** BR-84r: a roll-call row for a caller without admin.staff.manage. */
+export const rollCallItemLimitedResponse = z
+  .object({
+    staffId: z.string().uuid(),
+    staffName: z.string(),
+    designation: z.string(),
+    attendance: z
+      .object({
+        status: attendanceStatusEnum,
+        checkIn: z.string().nullable(),
+        checkOut: z.string().nullable(),
+        note: z.string().nullable(),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type RollCallItemLimitedResponse = z.infer<typeof rollCallItemLimitedResponse>;
+
 export const rollCallResponse = z.object({
   date: z.string(),
-  items: z.array(
-    z.object({
-      staffId: z.string().uuid(),
-      staffCode: z.string(),
-      staffName: z.string(),
-      designation: z.string(),
-      warehouseId: z.string().uuid(),
-      staffStatus: staffStatusEnum,
-      /** Null: not marked yet ("Not Checked In" in the design). */
-      attendance: z
-        .object({
-          id: z.string().uuid(),
-          status: attendanceStatusEnum,
-          checkIn: z.string().nullable(),
-          checkOut: z.string().nullable(),
-          note: z.string().nullable(),
-        })
-        .nullable(),
-    }),
-  ),
+  items: z.array(z.union([rollCallItemResponse, rollCallItemLimitedResponse])),
   summary: z.object({
     present: z.number().int(),
     absent: z.number().int(),
@@ -595,38 +657,55 @@ const staffCounts = z.object({
   marked: z.number().int(),
 });
 
+export const staffSummaryRowResponse = staffCounts.extend({
+  staffId: z.string().uuid(),
+  staffCode: z.string(),
+  staffName: z.string(),
+  designation: z.string(),
+  warehouseId: z.string().uuid(),
+});
+
+/** BR-84r: one staff member's counts for a caller without admin.staff.manage. */
+export const staffSummaryRowLimitedResponse = staffCounts
+  .extend({
+    staffId: z.string().uuid(),
+    staffName: z.string(),
+    designation: z.string(),
+  })
+  .strict();
+
 export const attendanceSummaryResponse = z.object({
   from: z.string(),
   to: z.string(),
   totals: staffCounts,
-  byStaff: z.array(
-    staffCounts.extend({
-      staffId: z.string().uuid(),
-      staffCode: z.string(),
-      staffName: z.string(),
-      designation: z.string(),
-      warehouseId: z.string().uuid(),
-    }),
-  ),
+  byStaff: z.array(z.union([staffSummaryRowResponse, staffSummaryRowLimitedResponse])),
 });
 export type AttendanceSummaryResponse = z.infer<typeof attendanceSummaryResponse>;
 
+const historyChangeFields = {
+  action: z.enum(['CREATED', 'UPDATED']),
+  fromStatus: attendanceStatusEnum.nullable(),
+  fromCheckIn: z.string().nullable(),
+  fromCheckOut: z.string().nullable(),
+  fromNote: z.string().nullable(),
+  toStatus: attendanceStatusEnum,
+  toCheckIn: z.string().nullable(),
+  toCheckOut: z.string().nullable(),
+  toNote: z.string().nullable(),
+  /** When the change was made: part of the attendance record itself. */
+  createdAt: z.string(),
+};
+
+export const attendanceHistoryItemResponse = z.object({
+  id: z.string().uuid(),
+  ...historyChangeFields,
+  changedBy: z.string().uuid(),
+});
+
+/** BR-84r: a change of the day for a caller without admin.staff.manage: no row id, no admin who made it. */
+export const attendanceHistoryItemLimitedResponse = z.object(historyChangeFields).strict();
+
 export const attendanceHistoryResponse = z.object({
-  items: z.array(
-    z.object({
-      id: z.string().uuid(),
-      action: z.enum(['CREATED', 'UPDATED']),
-      fromStatus: attendanceStatusEnum.nullable(),
-      fromCheckIn: z.string().nullable(),
-      fromCheckOut: z.string().nullable(),
-      fromNote: z.string().nullable(),
-      toStatus: attendanceStatusEnum,
-      toCheckIn: z.string().nullable(),
-      toCheckOut: z.string().nullable(),
-      toNote: z.string().nullable(),
-      changedBy: z.string().uuid(),
-      createdAt: z.string(),
-    }),
-  ),
+  items: z.array(z.union([attendanceHistoryItemResponse, attendanceHistoryItemLimitedResponse])),
 });
 export type AttendanceHistoryResponse = z.infer<typeof attendanceHistoryResponse>;

@@ -116,5 +116,6 @@
   "pricingUpdate.bulk.done": "முடிந்தது",
 
   "pricingUpdate.ceiling.action.update": "புதுப்பி",
-  "pricingUpdate.ceiling.action.bulk": "மொத்த விலை புதுப்பிப்பு"
+  "pricingUpdate.ceiling.action.bulk": "மொத்த விலை புதுப்பிப்பு",
+  "pricingUpdate.retail.rowStartsTomorrow": "இன்றே ஒரு விலை தொடங்கிவிட்டது, எனவே இந்த விலை {{date}} முதல் அமலுக்கு வரும்."
 }

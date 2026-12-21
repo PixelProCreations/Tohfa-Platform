@@ -19,7 +19,15 @@ import {
   type WalletTransactionRow,
 } from '../wallet/wallet.repo.js';
 import type { CustomerAccess, NameKey, SortKey, TimeKey } from './customers.policy.js';
-import type { AdminWalletTransaction, CustomerSort, CustomerStatusFilter } from './customers.schema.js';
+import type {
+  AdminWalletTransaction,
+  CustomerDashboardPeriod,
+  CustomerRegistrationTrendBucket,
+  CustomerSegment,
+  CustomerSort,
+  CustomerStatusFilter,
+} from './customers.schema.js';
+import type { GstRecordStatus } from './gstRecord.js';
 
 // ---------------------------------------------------------------------------
 // Domain rows handed to the service (unmasked; the service's serializers mask)
@@ -44,6 +52,16 @@ export interface CustomerRow {
   isActive: boolean;
   isNew: boolean;
   createdAt: string;
+  /** BR-323 business contact and GST registration details (migration 0265). */
+  contactPerson: string | null;
+  businessPhone: string | null;
+  businessEmail: string | null;
+  registeredBusinessName: string | null;
+  gstRegisteredAddress: string | null;
+  /** BR-323: the live `customer_addresses` row `customers.billing_address_id` points at, or null. */
+  businessAddress: AddressRow | null;
+  /** `customers.updated_at`, or `created_at` when never updated. */
+  updatedAt: string;
 }
 
 /** A row of the customer list: the customer plus its BR-115 counts and keyset value. */
@@ -148,10 +166,30 @@ export interface TicketRow {
   description: string | null;
   status: string;
   priority: string;
+  /** BR-329: `support_tickets.assigned_to`, and that user's `full_name` (null while unassigned). */
+  assignedToUserId: string | null;
+  assignedToName: string | null;
   resolvedAt: string | null;
   createdAt: string;
   updatedAt: string;
   cursorTs: string;
+}
+
+/** BR-328: a ticket of the central inbox, with the customer it belongs to (name and code only, BR-92). */
+export interface InboxTicketRow extends TicketRow {
+  customerId: string;
+  customerName: string;
+  customerCode: string;
+}
+
+export interface ListAllTicketsArgs {
+  access: CustomerAccess;
+  /** A stored `support_tickets.status` value (the service maps the API vocabulary). */
+  status?: string;
+  /** BR-329: absent = any assignee; null = unassigned only; a user id = that admin's tickets only. */
+  assignedTo?: string | null;
+  after?: TimeKey;
+  limit: number;
 }
 
 export interface MessageRow {
@@ -176,6 +214,10 @@ export interface ListCustomersArgs {
   /** Inclusive Asia/Kolkata days of `orders.placed_at`. */
   from?: string;
   to?: string;
+  /** BR-323: RETAIL only, or B2B + HORECA only. */
+  segment?: CustomerSegment;
+  /** BR-323: business customers whose record is RECORDED / INCOMPLETE (`GST_INCOMPLETE_SQL`). */
+  gstRecord?: GstRecordStatus;
   /** Default `name`. */
   sort?: CustomerSort;
   /** Keyset for the default `name` sort (the pre-BR-115 cursor). */
@@ -196,11 +238,26 @@ export interface Fetched<T> {
   hasMore: boolean;
 }
 
+export interface CustomerDashboardRow {
+  total: number;
+  individual: number;
+  business: number;
+  detailsPending: number;
+  newRegistrations: number;
+  recentOrders: number;
+  registrationsTrend: CustomerRegistrationTrendBucket[];
+}
+
 export interface CustomersRepo {
   /** `system_config.active_customer_window_days`, or null when missing or not a non-negative integer. */
   readActiveWindowDays(db: Executor): Promise<number | null>;
   listCustomers(db: Executor, args: ListCustomersArgs): Promise<Fetched<CustomerListRow>>;
-  summarize(db: Executor, access: CustomerAccess, windowDays: number): Promise<{ total: number; active: number; new: number }>;
+  summarize(
+    db: Executor,
+    access: CustomerAccess,
+    windowDays: number,
+  ): Promise<{ total: number; active: number; new: number; individual: number; business: number; businessIncomplete: number }>;
+  dashboard(db: Executor, access: CustomerAccess, period: CustomerDashboardPeriod): Promise<CustomerDashboardRow>;
   findCustomer(db: Executor, customerId: string, access: CustomerAccess, windowDays: number): Promise<CustomerRow | null>;
   /** BR-91: is the customer inside the access? Used by every sub-resource before it reads. */
   isVisible(db: Executor, customerId: string, access: CustomerAccess): Promise<boolean>;
@@ -212,7 +269,19 @@ export interface CustomersRepo {
   findWalletTransaction(db: Executor, walletId: string, txnId: string): Promise<AdminWalletTransaction | null>;
   listIssues(db: Executor, customerId: string, args: PageArgs<TimeKey>): Promise<Fetched<IssueRow>>;
   listTickets(db: Executor, customerId: string, after: TimeKey | undefined, limit: number): Promise<Fetched<TicketRow>>;
+  /**
+   * BR-328: every CUSTOMER ticket whose customer is inside the access (the BR-91 predicate), newest
+   * first. Farmer tickets in the same table (customer_id NULL) are never listed.
+   */
+  listAllTickets(db: Executor, args: ListAllTicketsArgs): Promise<Fetched<InboxTicketRow>>;
   findTicket(db: Executor, customerId: string, ticketId: string, forUpdate?: boolean): Promise<TicketRow | null>;
+  /**
+   * BR-329: set (or clear, with null) `support_tickets.assigned_to` and bump `updated_at`, for the
+   * ticket only when it is this customer's. False when no such row.
+   */
+  updateTicketAssignment(db: Executor, customerId: string, ticketId: string, assignedToUserId: string | null): Promise<boolean>;
+  /** BR-329: an ACTIVE, live user holding a current role that grants `permissionCode` at a scope other than none. */
+  userHoldsPermission(db: Executor, userId: string, permissionCode: string): Promise<boolean>;
   /** Oldest first. */
   listMessages(db: Executor, ticketIds: string[]): Promise<MessageRow[]>;
   /**
@@ -280,8 +349,21 @@ export interface CustomersRepo {
       gstin?: string | null | undefined;
       gstVerified?: boolean | undefined;
       preferredWarehouseId?: string | null | undefined;
+      contactPerson?: string | null | undefined;
+      businessPhone?: string | null | undefined;
+      businessEmail?: string | null | undefined;
+      registeredBusinessName?: string | null | undefined;
+      gstRegisteredAddress?: string | null | undefined;
+      billingAddressId?: string | null | undefined;
     },
   ): Promise<void>;
+  /** BR-323 rule 10: ISSUED / CREDIT_NOTED invoices of the customer, credit notes excluded. */
+  countIssuedInvoices(db: Executor, customerId: string): Promise<number>;
+  /**
+   * BR-323 rule 7: soft-delete a replaced billing address row, but only when it is not the default
+   * address and no order delivers to it (an order's address is never rewritten). Otherwise a no-op.
+   */
+  retireBillingAddress(db: Executor, customerId: string, addressId: string): Promise<void>;
   updateUser(db: Executor, userId: string, data: { fullName?: string | undefined; email?: string | null | undefined }): Promise<void>;
 }
 
@@ -365,6 +447,14 @@ interface CustomerDbRow {
   is_active: boolean;
   is_new: boolean;
   created_at: Date;
+  contact_person: string | null;
+  business_phone: string | null;
+  business_email: string | null;
+  registered_business_name: string | null;
+  gst_registered_address: string | null;
+  /** json_build_object of the billing address row (camelCase keys), or null. */
+  business_address: AddressRow | null;
+  updated_at: Date;
 }
 
 function toCustomer(row: CustomerDbRow): CustomerRow {
@@ -388,8 +478,43 @@ function toCustomer(row: CustomerDbRow): CustomerRow {
     isActive: row.is_active,
     isNew: row.is_new,
     createdAt: row.created_at.toISOString(),
+    contactPerson: row.contact_person,
+    businessPhone: row.business_phone,
+    businessEmail: row.business_email,
+    registeredBusinessName: row.registered_business_name,
+    gstRegisteredAddress: row.gst_registered_address,
+    businessAddress: row.business_address,
+    updatedAt: row.updated_at.toISOString(),
   };
 }
+
+/**
+ * BR-323: the business columns of `customers` (alias `c`) plus the billing address as one JSON
+ * object (camelCase, the `AddressRow` shape) or NULL, for every query that builds a CustomerRow.
+ */
+const BUSINESS_SELECT = `c.contact_person, c.business_phone, c.business_email, c.registered_business_name,
+             c.gst_registered_address, COALESCE(c.updated_at, c.created_at) AS updated_at,
+             (SELECT json_build_object('id', ba.id, 'label', ba.label, 'line1', ba.line1, 'line2', ba.line2,
+                                       'city', ba.city, 'state', ba.state, 'pincode', ba.pincode,
+                                       'isDefault', ba.is_default)
+                FROM customer_addresses ba
+               WHERE ba.id = c.billing_address_id AND ba.customer_id = c.id AND ba.deleted_at IS NULL) AS business_address`;
+
+/**
+ * BR-323: the SQL mirror of `gstRecord()` (gstRecord.ts) over the `classified` CTE columns: TRUE for
+ * a B2B/HORECA customer missing the business name, the business type, a format-valid GSTIN or a
+ * billing address with line 1, city, state and a 6-digit pincode. Change both together.
+ */
+const GST_INCOMPLETE_SQL = `(customer_type IN ('B2B', 'HORECA') AND (
+      business_name IS NULL OR btrim(business_name) = ''
+      OR business_type IS NULL OR btrim(business_type) = ''
+      OR gstin IS NULL OR gstin !~ '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$'
+      OR business_address IS NULL
+      OR btrim(business_address->>'line1') = ''
+      OR btrim(business_address->>'city') = ''
+      OR btrim(COALESCE(business_address->>'state', '')) = ''
+      OR (business_address->>'pincode') !~ '^[1-9][0-9]{5}$'
+    ))`;
 
 /**
  * The visible customers with their derived activity. Order and top-up aggregates are confined to
@@ -406,6 +531,7 @@ function classifiedCte(access: CustomerAccess, windowDays: number, add: Add, ext
   return `
     base AS (
       SELECT c.id, c.user_id, c.customer_code, c.customer_type, c.business_name, c.business_type, c.gstin, c.gst_verified, c.preferred_warehouse_id, c.created_at,
+             ${BUSINESS_SELECT},
              u.full_name, u.mobile, u.email,
              agg.total_orders, agg.lifetime_value, agg.last_order_at,
              GREATEST(agg.last_completed_at, tp.last_topup_at) AS last_activity_at
@@ -471,7 +597,8 @@ function purchaseFilter(args: ListCustomersArgs, alias: string, add: Add): strin
 }
 
 const CUSTOMER_COLUMNS = `id, user_id, customer_code, customer_type, business_name, business_type, gstin, gst_verified, preferred_warehouse_id, full_name, mobile,
-  email, total_orders, lifetime_value, last_order_at, last_activity_at, is_active, is_new, created_at`;
+  email, total_orders, lifetime_value, last_order_at, last_activity_at, is_active, is_new, created_at,
+  contact_person, business_phone, business_email, registered_business_name, gst_registered_address, business_address, updated_at`;
 
 // ---------------------------------------------------------------------------
 // Implementation
@@ -492,7 +619,12 @@ export const customersRepo: CustomersRepo = {
     const extra: string[] = [];
     if (args.q !== undefined) {
       const like = p.add(`%${likeEscape(args.q)}%`);
-      const clauses = [`u.full_name ILIKE ${like} ESCAPE '\\'`, `c.customer_code ILIKE ${like} ESCAPE '\\'`];
+      const clauses = [
+        `u.full_name ILIKE ${like} ESCAPE '\\'`,
+        `c.customer_code ILIKE ${like} ESCAPE '\\'`,
+        `COALESCE(c.business_name, '') ILIKE ${like} ESCAPE '\\'`,
+        `COALESCE(c.gstin, '') ILIKE ${like} ESCAPE '\\'`,
+      ];
       // Mobile search only for unmasked (scope `all`) actors: otherwise an `own` actor could
       // recover a full number digit by digit through the filter (openapi `q`, BR-92).
       const digits = args.q.replace(/\D/g, '');
@@ -511,6 +643,10 @@ export const customersRepo: CustomersRepo = {
     if (args.status === 'ACTIVE') outer.push('is_active');
     if (args.status === 'INACTIVE') outer.push('NOT is_active');
     if (args.status === 'NEW') outer.push('is_new');
+    if (args.segment === 'INDIVIDUAL') outer.push(`customer_type = 'RETAIL'`);
+    if (args.segment === 'BUSINESS') outer.push(`customer_type IN ('B2B', 'HORECA')`);
+    if (args.gstRecord === 'INCOMPLETE') outer.push(GST_INCOMPLETE_SQL);
+    if (args.gstRecord === 'RECORDED') outer.push(`customer_type IN ('B2B', 'HORECA') AND NOT ${GST_INCOMPLETE_SQL}`);
     if (sort === 'name' && args.after !== undefined) {
       outer.push(`(full_name, id) > (${p.add(args.after.name)}::text, ${p.add(args.after.id)}::uuid)`);
     } else if (args.afterSort !== undefined && args.afterSort.sort === sort) {
@@ -552,16 +688,208 @@ export const customersRepo: CustomersRepo = {
   async summarize(db, access, windowDays) {
     const p = params();
     const cte = classifiedCte(access, windowDays, p.add, []);
-    const res = await db.query<{ total: number; active: number; new: number }>(
+    const res = await db.query<{
+      total: number;
+      active: number;
+      new: number;
+      individual: number;
+      business: number;
+      business_incomplete: number;
+    }>(
       `WITH ${cte}
        SELECT count(*)::int AS total,
               count(*) FILTER (WHERE is_active)::int AS active,
-              count(*) FILTER (WHERE is_new)::int AS new
+              count(*) FILTER (WHERE is_new)::int AS new,
+              count(*) FILTER (WHERE customer_type = 'RETAIL')::int AS individual,
+              count(*) FILTER (WHERE customer_type IN ('B2B', 'HORECA'))::int AS business,
+              count(*) FILTER (WHERE ${GST_INCOMPLETE_SQL})::int AS business_incomplete
          FROM classified`,
       p.values,
     );
     const row = res.rows[0];
-    return { total: row?.total ?? 0, active: row?.active ?? 0, new: row?.new ?? 0 };
+    return {
+      total: row?.total ?? 0,
+      active: row?.active ?? 0,
+      new: row?.new ?? 0,
+      individual: row?.individual ?? 0,
+      business: row?.business ?? 0,
+      businessIncomplete: row?.business_incomplete ?? 0,
+    };
+  },
+
+  async dashboard(db, access, period) {
+    const p = params();
+    const visibility = customerVisibility(access, 'c', p.add);
+    const ordersWh = warehouseConfinement(access, 'o.warehouse_id', p.add);
+
+    let boundsSql: string;
+    let bucketsSql: string;
+    switch (period) {
+      case 'thisWeek':
+        boundsSql = `
+          SELECT date_trunc('week', today::timestamp)::date AS start_date,
+                 (date_trunc('week', today::timestamp)::date + 6) AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT gs::date AS b_start,
+                 gs::date AS b_end,
+                 to_char(gs, 'Dy DD') AS label
+            FROM bounds,
+                 generate_series(bounds.start_date, bounds.end_date, interval '1 day') AS gs`;
+        break;
+      case 'lastWeek':
+        boundsSql = `
+          SELECT (date_trunc('week', today::timestamp)::date - 7) AS start_date,
+                 (date_trunc('week', today::timestamp)::date - 1) AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT gs::date AS b_start,
+                 gs::date AS b_end,
+                 to_char(gs, 'Dy DD') AS label
+            FROM bounds,
+                 generate_series(bounds.start_date, bounds.end_date, interval '1 day') AS gs`;
+        break;
+      case 'thisMonth':
+        boundsSql = `
+          SELECT date_trunc('month', today::timestamp)::date AS start_date,
+                 (date_trunc('month', today::timestamp) + interval '1 month' - interval '1 day')::date AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT (bounds.start_date + gs * 7)::date AS b_start,
+                 LEAST((bounds.start_date + gs * 7 + 6)::date, bounds.end_date) AS b_end,
+                 to_char(bounds.start_date + gs * 7, 'DD') || '-' ||
+                   to_char(LEAST((bounds.start_date + gs * 7 + 6)::date, bounds.end_date), 'DD Mon') AS label
+            FROM bounds,
+                 generate_series(0, 4) AS gs
+           WHERE bounds.start_date + gs * 7 <= bounds.end_date`;
+        break;
+      case 'last30Days':
+        boundsSql = `
+          SELECT (today - 29)::date AS start_date,
+                 today::date AS end_date,
+                 false AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT (bounds.start_date + gs * 6)::date AS b_start,
+                 (bounds.start_date + gs * 6 + 5)::date AS b_end,
+                 CASE
+                   WHEN date_trunc('month', bounds.start_date + gs * 6) = date_trunc('month', bounds.start_date + gs * 6 + 5)
+                     THEN to_char(bounds.start_date + gs * 6, 'DD') || '-' || to_char(bounds.start_date + gs * 6 + 5, 'DD Mon')
+                   ELSE to_char(bounds.start_date + gs * 6, 'DD Mon') || '-' || to_char(bounds.start_date + gs * 6 + 5, 'DD Mon')
+                 END AS label
+            FROM bounds,
+                 generate_series(0, 4) AS gs`;
+        break;
+      case 'allTime':
+        boundsSql = `
+          SELECT NULL::date AS start_date,
+                 today::date AS end_date,
+                 true AS all_time
+            FROM now_ist`;
+        bucketsSql = `
+          SELECT (date_trunc('month', now_ist.today::timestamp) - (gs * interval '1 month'))::date AS b_start,
+                 (date_trunc('month', now_ist.today::timestamp) - ((gs - 1) * interval '1 month') - interval '1 day')::date AS b_end,
+                 to_char(date_trunc('month', now_ist.today::timestamp) - (gs * interval '1 month'), 'Mon YY') AS label
+            FROM now_ist,
+                 generate_series(5, 0, -1) AS gs`;
+        break;
+    }
+
+    const totalsRes = await db.query<{
+      total: number;
+      individual: number;
+      business: number;
+      details_pending: number;
+      new_registrations: number;
+      recent_orders: number;
+    }>(
+      `WITH now_ist AS (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS today),
+            bounds AS (${boundsSql}),
+            visible_customers AS (
+              SELECT c.id, c.customer_type, c.business_name, c.gstin, c.gst_verified, c.created_at
+                FROM customers c
+               WHERE c.deleted_at IS NULL AND ${visibility}
+            ),
+            cust_counts AS (
+              SELECT count(*)::int AS total,
+                     count(*) FILTER (WHERE customer_type = 'RETAIL')::int AS individual,
+                     count(*) FILTER (WHERE customer_type IN ('B2B', 'HORECA'))::int AS business,
+                     count(*) FILTER (
+                       WHERE customer_type IN ('B2B', 'HORECA')
+                         AND (business_name IS NULL OR btrim(business_name) = '' OR gstin IS NULL OR btrim(gstin) = '' OR NOT gst_verified)
+                     )::int AS details_pending,
+                     count(*) FILTER (
+                       WHERE bounds.all_time
+                          OR (created_at >= (bounds.start_date::timestamp AT TIME ZONE 'Asia/Kolkata')
+                              AND created_at < ((bounds.end_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
+                     )::int AS new_registrations
+                FROM visible_customers
+                CROSS JOIN bounds
+            ),
+            ord_counts AS (
+              SELECT count(*)::int AS recent_orders
+                FROM orders o
+                JOIN visible_customers vc ON vc.id = o.customer_id
+                CROSS JOIN bounds
+               WHERE ${ordersWh}
+                 AND o.status <> 'CANCELLED'
+                 AND (
+                   bounds.all_time
+                   OR (o.placed_at >= (bounds.start_date::timestamp AT TIME ZONE 'Asia/Kolkata')
+                       AND o.placed_at < ((bounds.end_date + 1)::timestamp AT TIME ZONE 'Asia/Kolkata'))
+                 )
+            )
+       SELECT cust_counts.*, ord_counts.recent_orders FROM cust_counts CROSS JOIN ord_counts`,
+      p.values,
+    );
+
+    const trendP = params();
+    const trendVisibility = customerVisibility(access, 'c', trendP.add);
+    const trendRes = await db.query<{
+      label: string;
+      start_date: string;
+      end_date: string;
+      count: number;
+    }>(
+      `WITH now_ist AS (SELECT (now() AT TIME ZONE 'Asia/Kolkata')::date AS today),
+            bounds AS (${boundsSql}),
+            buckets AS (${bucketsSql}),
+            visible_customers AS (
+              SELECT c.created_at
+                FROM customers c
+               WHERE c.deleted_at IS NULL AND ${trendVisibility}
+            )
+       SELECT b.label,
+              to_char(b.b_start, 'YYYY-MM-DD') AS start_date,
+              to_char(b.b_end, 'YYYY-MM-DD') AS end_date,
+              count(vc.created_at)::int AS count
+         FROM buckets b
+         LEFT JOIN visible_customers vc
+           ON vc.created_at >= (b.b_start::timestamp AT TIME ZONE 'Asia/Kolkata')
+          AND vc.created_at < ((b.b_end + 1)::timestamp AT TIME ZONE 'Asia/Kolkata')
+        GROUP BY b.b_start, b.b_end, b.label
+        ORDER BY b.b_start ASC`,
+      trendP.values,
+    );
+
+    const row = totalsRes.rows[0];
+    return {
+      total: row?.total ?? 0,
+      individual: row?.individual ?? 0,
+      business: row?.business ?? 0,
+      detailsPending: row?.details_pending ?? 0,
+      newRegistrations: row?.new_registrations ?? 0,
+      recentOrders: row?.recent_orders ?? 0,
+      registrationsTrend: trendRes.rows.map((r) => ({
+        label: r.label,
+        startDate: r.start_date,
+        endDate: r.end_date,
+        count: r.count,
+      })),
+    };
   },
 
   async findCustomer(db, customerId, access, windowDays) {
@@ -867,6 +1195,41 @@ export const customersRepo: CustomersRepo = {
     return fetched(res.rows.map(toTicket), limit);
   },
 
+  async listAllTickets(db, args) {
+    const p = params();
+    // The inner join drops farmer tickets (customer_id NULL) and binds every row to a live customer
+    // the BR-91 predicate is evaluated against, exactly as the per-customer routes' isVisible does.
+    const visible = customerVisibility(args.access, 'c', p.add);
+    const status = args.status === undefined ? 'TRUE' : `st.status = ${p.add(args.status)}`;
+    const assignee =
+      args.assignedTo === undefined
+        ? 'TRUE'
+        : args.assignedTo === null
+          ? 'st.assigned_to IS NULL'
+          : `st.assigned_to = ${p.add(args.assignedTo)}::uuid`;
+    const cond = timeKeyCondition(args.after, 'st.created_at', 'st.id', p.add);
+    const lim = p.add(args.limit + 1);
+    const res = await db.query<TicketDbRow & { customer_id: string; customer_name: string; customer_code: string }>(
+      `SELECT ${TICKET_COLUMNS}, c.id AS customer_id, u.full_name AS customer_name, c.customer_code
+         FROM support_tickets st
+         JOIN customers c ON c.id = st.customer_id
+         JOIN users u ON u.id = c.user_id
+        WHERE c.deleted_at IS NULL AND ${visible} AND ${status} AND ${assignee} AND ${cond}
+        ORDER BY st.created_at DESC, st.id DESC
+        LIMIT ${lim}`,
+      p.values,
+    );
+    return fetched(
+      res.rows.map((row) => ({
+        ...toTicket(row),
+        customerId: row.customer_id,
+        customerName: row.customer_name,
+        customerCode: row.customer_code,
+      })),
+      args.limit,
+    );
+  },
+
   async findTicket(db, customerId, ticketId, forUpdate = false) {
     const res = await db.query<TicketDbRow>(
       `SELECT ${TICKET_COLUMNS}
@@ -877,6 +1240,38 @@ export const customersRepo: CustomersRepo = {
     );
     const row = res.rows[0];
     return row === undefined ? null : toTicket(row);
+  },
+
+  async updateTicketAssignment(db, customerId, ticketId, assignedToUserId) {
+    const res = await db.query(
+      `UPDATE support_tickets
+          SET assigned_to = $3::uuid, updated_at = now()
+        WHERE id = $1 AND customer_id = $2`,
+      [ticketId, customerId, assignedToUserId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  },
+
+  // The same eligibility lookup as the farmer help-desk assignment (support-tickets.repo.ts): the
+  // user must be live and ACTIVE and hold a current (not expired) role that grants the code.
+  async userHoldsPermission(db, userId, permissionCode) {
+    const res = await db.query<{ ok: boolean }>(
+      `SELECT EXISTS (
+         SELECT 1
+           FROM users u
+           JOIN user_roles ur ON ur.user_id = u.id
+           JOIN role_permissions rp ON rp.role_id = ur.role_id
+           JOIN permissions p ON p.id = rp.permission_id
+          WHERE u.id = $1
+            AND u.status = 'ACTIVE'
+            AND u.deleted_at IS NULL
+            AND (ur.valid_to IS NULL OR ur.valid_to > now())
+            AND p.code = $2
+            AND rp.scope <> 'none'
+       ) AS ok`,
+      [userId, permissionCode],
+    );
+    return res.rows[0]?.ok === true;
   },
 
   async listMessages(db, ticketIds) {
@@ -1119,6 +1514,7 @@ export const customersRepo: CustomersRepo = {
     const res = await db.query<CustomerDbRow>(
       `SELECT c.id, c.user_id, c.customer_code, c.customer_type, c.business_name, c.business_type,
               c.gstin, c.gst_verified, c.preferred_warehouse_id, c.created_at,
+              ${BUSINESS_SELECT},
               u.full_name, u.mobile, u.email,
               c.total_orders, c.lifetime_value::text AS lifetime_value,
               NULL::timestamptz AS last_order_at, NULL::timestamptz AS last_activity_at,
@@ -1143,7 +1539,36 @@ export const customersRepo: CustomersRepo = {
     if (data.gstin !== undefined) setClauses.push(`gstin = ${p.add(data.gstin)}`);
     if (data.gstVerified !== undefined) setClauses.push(`gst_verified = ${p.add(data.gstVerified)}`);
     if (data.preferredWarehouseId !== undefined) setClauses.push(`preferred_warehouse_id = ${p.add(data.preferredWarehouseId)}`);
+    if (data.contactPerson !== undefined) setClauses.push(`contact_person = ${p.add(data.contactPerson)}`);
+    if (data.businessPhone !== undefined) setClauses.push(`business_phone = ${p.add(data.businessPhone)}`);
+    if (data.businessEmail !== undefined) setClauses.push(`business_email = ${p.add(data.businessEmail)}`);
+    if (data.registeredBusinessName !== undefined) setClauses.push(`registered_business_name = ${p.add(data.registeredBusinessName)}`);
+    if (data.gstRegisteredAddress !== undefined) setClauses.push(`gst_registered_address = ${p.add(data.gstRegisteredAddress)}`);
+    if (data.billingAddressId !== undefined) setClauses.push(`billing_address_id = ${p.add(data.billingAddressId)}::uuid`);
     await db.query(`UPDATE customers SET ${setClauses.join(', ')} WHERE id = ${idParam}::uuid`, p.values);
+  },
+
+  async countIssuedInvoices(db, customerId) {
+    const res = await db.query<{ n: number }>(
+      `SELECT count(*)::int AS n
+         FROM invoices
+        WHERE customer_id = $1
+          AND status IN ('ISSUED', 'CREDIT_NOTED')
+          AND invoice_type::text <> 'CREDIT_NOTE'`,
+      [customerId],
+    );
+    return res.rows[0]?.n ?? 0;
+  },
+
+  async retireBillingAddress(db, customerId, addressId) {
+    await db.query(
+      `UPDATE customer_addresses a
+          SET deleted_at = now(), updated_at = now()
+        WHERE a.id = $2 AND a.customer_id = $1 AND a.deleted_at IS NULL AND NOT a.is_default
+          AND NOT EXISTS (SELECT 1 FROM customers dc WHERE dc.default_address_id = a.id)
+          AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.delivery_address_id = a.id)`,
+      [customerId, addressId],
+    );
   },
 
   async updateUser(db, userId, data) {
@@ -1167,14 +1592,19 @@ interface TicketDbRow {
   description: string | null;
   status: string;
   priority: string;
+  assigned_to: string | null;
+  assigned_to_name: string | null;
   resolved_at: Date | null;
   created_at: Date;
   updated_at: Date;
   cursor_ts: string;
 }
 
+// BR-329: the assignee's display name is a scalar subquery (not a join) so `findTicket ... FOR UPDATE`
+// locks only the ticket row, never the assignee's users row.
 const TICKET_COLUMNS = `st.id, st.ticket_number, st.order_id, st.category, st.subject, st.description, st.status,
-  st.priority, st.resolved_at, st.created_at, COALESCE(st.updated_at, st.created_at) AS updated_at,
+  st.priority, st.assigned_to, (SELECT au.full_name FROM users au WHERE au.id = st.assigned_to) AS assigned_to_name,
+  st.resolved_at, st.created_at, COALESCE(st.updated_at, st.created_at) AS updated_at,
   ${microTs('st.created_at')} AS cursor_ts`;
 
 function toTicket(row: TicketDbRow): TicketRow {
@@ -1187,6 +1617,8 @@ function toTicket(row: TicketDbRow): TicketRow {
     description: row.description,
     status: row.status,
     priority: row.priority,
+    assignedToUserId: row.assigned_to,
+    assignedToName: row.assigned_to_name,
     resolvedAt: iso(row.resolved_at),
     createdAt: row.created_at.toISOString(),
     updatedAt: row.updated_at.toISOString(),

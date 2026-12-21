@@ -7,6 +7,7 @@
   "staffAccounts.notice.adminsFailed": "Admin accounts could not be loaded.",
   "staffAccounts.notice.retry": "Retry",
   "staffAccounts.counts": "{{staff}} floor staff · {{admins}} admin accounts",
+  "staffAccounts.countsStaffOnly": "{{staff}} floor staff",
   "staffAccounts.count": "{{count}} accounts shown",
   "staffAccounts.loadMoreStaff": "Load more floor staff",
   "staffAccounts.loadMoreAdmins": "Load more admin accounts",

@@ -21,6 +21,10 @@
  * current status, the batch it was stocked as). No quality-check times: the
  * API keeps none on a receipt, so none are shown (never sample times).
  *
+ * Shortfall (BR-321): when the server recorded one on the receipt, its size,
+ * reason and note are shown under the quantity summary; a receipt with none
+ * (or one recorded before BR-321) shows nothing.
+ *
  * Read-only: nothing here mutates. "Take Action" on a receipt awaiting its
  * quality check hands control to the host, which resumes the wizard on it.
  *
@@ -46,6 +50,7 @@ import type { Grade } from '../../../api/inventory';
 import { formatAdminDate } from '../../../utils/datetime';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
 import { AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
+import { SHORTFALL_REASON_LABEL } from './mappers';
 import { ClipboardChecklistIcon, PermissionNote, RECEIVING_CODES, receiptTone } from './ReceivingParts';
 import { receiptActivityOf, receiptGradesOf } from './receivingViews';
 import type { ReceivingLiveStateProps, ReceivingRecord, WarehouseScreenBaseProps } from './types';
@@ -378,6 +383,31 @@ export function ReceivingHistoryDetailScreen({
             </Text>
           </View>
         </View>
+
+        {/* ─── Shortfall (BR-321): only when the server recorded one ─── */}
+        {rec.shortfallGrams !== null && (
+          <>
+            <Text style={styles.sectionHeader}>{t('receiving.shortfall.history.title')}</Text>
+            <View style={styles.listCard}>
+              <View style={[styles.listRow, rec.shortfallNote === undefined && styles.listRowLast]}>
+                <Text style={[styles.listValue, { color: adminColors.danger.text }]}>
+                  {rec.shortfallReason === undefined
+                    ? t('receiving.shortfall.history.lineNoReason', { qty: kg(rec.shortfallGrams) })
+                    : t('receiving.shortfall.history.line', {
+                        qty: kg(rec.shortfallGrams),
+                        reason: t(SHORTFALL_REASON_LABEL[rec.shortfallReason]),
+                      })}
+                </Text>
+              </View>
+              {rec.shortfallNote !== undefined && (
+                <View style={[styles.listRow, styles.listRowLast]}>
+                  <Text style={styles.listLabel}>{t('receiving.shortfall.history.note')}</Text>
+                  <Text style={styles.listValue}>{rec.shortfallNote}</Text>
+                </View>
+              )}
+            </View>
+          </>
+        )}
 
         {/* ─── Batch (internal traceability only, BR-16) ─── */}
         {batchId !== undefined && canViewBatch && (

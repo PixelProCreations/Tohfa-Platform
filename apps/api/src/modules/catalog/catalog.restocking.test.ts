@@ -394,6 +394,8 @@ describe('BR-261e: a restocking-soon crop cannot be added to a cart', () => {
     const reserve = vi.fn();
     const upsert = vi.fn();
     const repo = {
+      // BR-22: an empty cart (no held lines) is not pinned to its old warehouse.
+      getCartItems: async () => [],
       findActiveCart: async () => ({
         id: 'c1',
         customer_id: IDS.customer,

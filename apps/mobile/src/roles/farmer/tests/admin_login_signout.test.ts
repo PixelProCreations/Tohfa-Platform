@@ -236,6 +236,8 @@ describe('App.tsx: no sign-out handler only navigates', () => {
   it('every onSignOut= / onLogout= prop in App.tsx is signOutTo(...)', () => {
     const values = [...APP_SOURCE.matchAll(/on(?:SignOut|Logout)=\{([^\n]*)\}\s*$/gm)].map((m) => m[1]);
     expect(values.length).toBeGreaterThan(0);
+    // Role known -> that role's own page (Login or Welcome). The one handler with no known role (the
+    // unsupported-account screen) is not an on(SignOut|Logout) prop; it is pinned in its own test below.
     for (const v of values) expect(v).toMatch(/^\(\) => signOutTo\('(Login|Welcome)'\)$/);
   });
 
@@ -252,5 +254,29 @@ describe('App.tsx: no sign-out handler only navigates', () => {
     expect(APP_SOURCE).not.toMatch(/<AdminAllFarmersScreen\b/);
     const flow = fs.readFileSync(path.join(FARMER_DIR, '..', 'admin', 'screens', 'farmers', 'FarmerManagementFlow.tsx'), 'utf8');
     expect(flow).not.toMatch(/navigate\('Welcome'\)|signOut|logout/i);
+  });
+});
+
+describe('App.tsx: where a sign-out lands (owner decision: role known -> its own page, no role -> RoleSelection)', () => {
+  it('a known role signs out to its own page: Welcome for the admin shells, farmer and customer; Login for the warehouse Profile / More / scope gate', () => {
+    const targets = [...APP_SOURCE.matchAll(/signOutTo\('(\w+)'\)/g)].map((m) => m[1]);
+    const known = targets.filter((t) => t !== 'RoleSelection');
+    expect(known.length).toBeGreaterThan(0);
+    for (const t of known) expect(['Login', 'Welcome']).toContain(t);
+    expect(known.filter((t) => t === 'Login')).toHaveLength(3);
+  });
+
+  it('only the unsupported-account screen (no recognised role) signs out to RoleSelection', () => {
+    const roleless = [...APP_SOURCE.matchAll(/signOutTo\('RoleSelection'\)/g)];
+    expect(roleless).toHaveLength(1);
+    const at = roleless[0]!.index!;
+    const before = APP_SOURCE.slice(Math.max(0, at - 1500), at);
+    expect(before).toMatch(/screen === 'Unsupported'/);
+    expect(before).toMatch(/fail closed with the unsupported-account message/);
+  });
+
+  it('signOutTo accepts all three landings and still clears the shared query client on every sign-out', () => {
+    expect(APP_SOURCE).toMatch(/\(target: 'Login' \| 'Welcome' \| 'RoleSelection'\) =>/);
+    expect(APP_SOURCE).toMatch(/forget: \(\) => \{[\s\S]*?sharedQueryClient\.clear\(\);/);
   });
 });

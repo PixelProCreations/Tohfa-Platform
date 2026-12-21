@@ -155,7 +155,7 @@ export interface DemoListingSpec {
   quantityKg: string;
   askingPricePerKg: string;
   /** Delivery destination for the purchase order. */
-  warehouseCode: 'WH-OOTY' | 'WH-KOTA';
+  warehouseCode: 'WH-OOTY' | 'WH-KOTA' | 'WH-COON';
   outcome: ListingOutcome;
   counter?: { pricePerKg: string; quantityKg: string; message: string };
   rejection?: {
@@ -168,6 +168,7 @@ export interface DemoListingSpec {
 
 const KOTA = 'WH-KOTA' as const;
 const OOTY = 'WH-OOTY' as const;
+const COON = 'WH-COON' as const;
 
 export const STAGE_B_LISTINGS: readonly DemoListingSpec[] = [
   // --- Mahalingam Bellie, Kotagiri -> Kotagiri sub-warehouse
@@ -208,6 +209,42 @@ export const STAGE_B_LISTINGS: readonly DemoListingSpec[] = [
     key: 'kotagiri-carrot-g1-next', farmerKey: 'farmer-kotagiri', cropSlug: 'carrot', grade: 'GRADE_1',
     quantityKg: '150.000', askingPricePerKg: '47.00', warehouseCode: KOTA, outcome: 'PENDING',
   },
+  // Approved, purchase order ISSUED, nothing delivered yet: these are the Kotagiri sub-warehouse's
+  // "incoming shipments" (no `deliveries`, so no goods receipt exists).
+  {
+    key: 'kotagiri-carrot-g1-incoming', farmerKey: 'farmer-kotagiri', cropSlug: 'carrot', grade: 'GRADE_1',
+    quantityKg: '250.000', askingPricePerKg: '47.00', warehouseCode: KOTA, outcome: 'STOCKED',
+  },
+  {
+    key: 'kotagiri-cabbage-g1-incoming', farmerKey: 'farmer-kotagiri', cropSlug: 'cabbage', grade: 'GRADE_1',
+    quantityKg: '350.000', askingPricePerKg: '23.00', warehouseCode: KOTA, outcome: 'STOCKED',
+  },
+  {
+    key: 'kotagiri-potato-g1-incoming', farmerKey: 'farmer-kotagiri', cropSlug: 'potato', grade: 'GRADE_1',
+    quantityKg: '300.000', askingPricePerKg: '32.00', warehouseCode: KOTA, outcome: 'STOCKED',
+  },
+  {
+    key: 'kotagiri-beetroot-g2-incoming', farmerKey: 'farmer-kotagiri', cropSlug: 'beetroot', grade: 'GRADE_2',
+    quantityKg: '120.000', askingPricePerKg: '27.00', warehouseCode: KOTA, outcome: 'STOCKED',
+  },
+  // Coonoor sub-warehouse incoming shipments: purchase orders ISSUED, nothing delivered yet.
+  {
+    key: 'coonoor-cauliflower-g1-incoming', farmerKey: 'farmer-coonoor', cropSlug: 'cauliflower', grade: 'GRADE_1',
+    quantityKg: '200.000', askingPricePerKg: '41.00', warehouseCode: COON, outcome: 'STOCKED',
+  },
+  {
+    key: 'coonoor-beetroot-g1-incoming', farmerKey: 'farmer-coonoor', cropSlug: 'beetroot', grade: 'GRADE_1',
+    quantityKg: '180.000', askingPricePerKg: '37.00', warehouseCode: COON, outcome: 'STOCKED',
+  },
+  {
+    key: 'coonoor-pear-g1-incoming', farmerKey: 'farmer-coonoor', cropSlug: 'pear', grade: 'GRADE_1',
+    quantityKg: '90.000', askingPricePerKg: '58.00', warehouseCode: COON, outcome: 'STOCKED',
+  },
+  {
+    key: 'coonoor-tea-g1-incoming', farmerKey: 'farmer-coonoor', cropSlug: 'tea', grade: 'GRADE_1',
+    quantityKg: '50.000', askingPricePerKg: '510.00', warehouseCode: COON, outcome: 'STOCKED',
+  },
+
 
   // --- Nanjammal Krishnan, Coonoor -> Ooty main warehouse
   {

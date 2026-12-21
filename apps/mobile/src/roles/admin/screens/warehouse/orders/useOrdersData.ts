@@ -16,6 +16,7 @@ import {
   createAdminOrderIssue,
   dispatchOrder,
   getAdminOrder,
+  getOrderStockCheck,
   listAdminOrders,
   listDeliveryPartners,
   packOrder,
@@ -35,7 +36,10 @@ import {
 } from '../../../api/orders';
 import { adminKeys } from '../../../api/queryKeys';
 import { getTaskSummary } from '../../../api/tasks';
-import { createOrderActionKeyRing, orderTaskCounts, toOrderDetail, toOrderListRow, type OrderActionKeyRing } from './mappers';
+import { getOrdersSummary } from '../../../api/orders';
+import { getOpenIssueCounts } from '../../../api/dashboardFeeds';
+import { createOrderActionKeyRing, openIssueTotal, orderTaskCounts, toOrderDetail, toOrderListRow, type OrderActionKeyRing } from './mappers';
+import { toStockCheckView, type StockCheckView } from './stockCheckMappers';
 import { INITIAL_ORDER_ACTION_STATE, performOrderAction, type OrderActionOutcome, type OrderActionState } from './orderActions';
 import type { OrderAction, OrderDetailView, OrderListRow, OrderTaskCounts } from './types';
 
@@ -88,6 +92,25 @@ export function useOrder(warehouseId: string | undefined, orderId: string | unde
   return { ...queryState(query), isLoading: orderId !== undefined && query.isPending, order };
 }
 
+export interface LiveOrderStockCheck extends LiveQueryState {
+  /** BR-320: the server's figures and statuses; undefined while loading or with no order. */
+  stock: StockCheckView | undefined;
+}
+
+/**
+ * GET /admin/orders/{id}/stock-check (BR-320); nothing while `orderId` is undefined. Keyed under the
+ * orders module, so a pack / cancel / any order write refetches it. 404 outside the scope (BR-30).
+ */
+export function useOrderStockCheck(warehouseId: string | undefined, orderId: string | undefined): LiveOrderStockCheck {
+  const query = useAdminQuery(
+    adminKeys.scoped(ORDERS, warehouseId, { resource: 'stockCheck', id: orderId ?? null }),
+    (signal) => getOrderStockCheck(orderId ?? '', signal),
+    { enabled: orderId !== undefined },
+  );
+  const stock = useMemo(() => (query.data === undefined ? undefined : toStockCheckView(query.data)), [query.data]);
+  return { ...queryState(query), isLoading: orderId !== undefined && query.isPending, stock };
+}
+
 export interface LiveOrderTaskCounts extends LiveQueryState {
   /** null until the summary loads (shown as no value, never 0). */
   counts: OrderTaskCounts | null;
@@ -99,6 +122,43 @@ export function useOrderTaskCounts(warehouseId: string | undefined): LiveOrderTa
     getTaskSummary({ warehouseId }, signal),
   );
   return { ...queryState(query), counts: orderTaskCounts(query.data) };
+}
+
+export interface LiveOrderTotals {
+  /** Every order in scope (GET /admin/orders/summary); undefined until it loads, never 0. */
+  totalOrders: number | undefined;
+  /** Orders per warehouse uuid (summary `byWarehouse`); undefined until the summary loads. */
+  byWarehouse: Readonly<Record<string, number>> | undefined;
+  /** Open + in-progress order issues over the selected warehouse(s) (BR-103); undefined until loaded or when not permitted. */
+  openIssues: number | undefined;
+  /** BR-320: CONFIRMED orders in scope with a stock shortage (summary `stockShortageOrders`); undefined until it loads. 0 is real. */
+  stockShortageOrders: number | undefined;
+}
+
+/**
+ * The two Main-dashboard figures the task counts do not carry. `issueWarehouseIds` is the warehouse
+ * set the issues are counted over (the selected warehouse, or every warehouse for "all").
+ */
+export function useOrderTotals(
+  warehouseId: string | undefined,
+  issueWarehouseIds: readonly string[],
+  canViewIssues: boolean,
+): LiveOrderTotals {
+  const summary = useAdminQuery(adminKeys.scoped('orders', warehouseId, { resource: 'summary' }), (signal) =>
+    getOrdersSummary({ warehouseId }, signal),
+  );
+  const ids = warehouseId !== undefined ? [warehouseId] : [...issueWarehouseIds];
+  const issues = useAdminQuery(
+    adminKeys.scoped('orders', warehouseId, { resource: 'openIssues', ids: [...ids].sort().join(',') }),
+    (signal) => getOpenIssueCounts(ids, signal),
+    { enabled: canViewIssues && ids.length > 0 },
+  );
+  return {
+    totalOrders: summary.data?.total,
+    byWarehouse: summary.data === undefined ? undefined : Object.fromEntries(summary.data.byWarehouse.map((w) => [w.warehouseId, w.count])),
+    openIssues: openIssueTotal(issues.data),
+    stockShortageOrders: summary.data?.stockShortageOrders,
+  };
 }
 
 /** The endpoint each action posts to, always with its Idempotency-Key (exported for the wiring tests). */

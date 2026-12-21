@@ -258,6 +258,9 @@ tags:
       Warehouse Staff and Attendance (Module 14): the floor-staff roster of each warehouse and
       their daily attendance. Staff are not users. No payroll, salary or payout exists for them.
       The permission codes beyond `admin.staff.list_view` are documented spec gaps. See BR-83 and BR-84.
+      Since the owner instruction of 2026-12-11 (AWAITING OWNER SIGN-OFF) a Sub Warehouse Admin
+      lists, reads and marks attendance for its own warehouse only, and marks today only
+      (`admin.staff.attendance.correct`, BR-84q and BR-84r).
   - name: Customers
     description: |
       Customers (Sub Warehouse Module 7): the admin customer list, profile, purchases, orders,
@@ -14471,6 +14474,46 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/purchase-orders/{id}/close-short:
+    post:
+      tags: [Purchase]
+      operationId: closePurchaseOrderShort
+      summary: Close a partially received purchase order short
+      description: |
+        BR-321: the balance of a `PARTIALLY_RECEIVED` purchase order will not be delivered. The order
+        becomes `RECEIVED` with `shortClosedAt`, `shortCloseReason` and `shortCloseNote` (the closing
+        admin is stored, not returned), so it is no longer an incoming shipment and takes no new goods
+        receipt. One `purchase.order.close_short` audit row is written in the same transaction (before
+        and after status, reason, note, ordered / received / outstanding kg). Payouts are unchanged:
+        they pay price x accepted quantity.
+
+        Any other status is 409 `INVALID_STATE_TRANSITION` and nothing is written. Another warehouse's
+        order is the same 404 as an unknown id (BR-30). `note` is required when `reason` is `OTHER`
+        (422 on `body.note`). No Idempotency-Key: the call moves no money, and a repeat is the 409.
+      x-permission: purchase.order.close_short
+      x-business-rules: [BR-30, BR-35, BR-321]
+      parameters: [{ $ref: '#/components/parameters/IdParam' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PurchaseOrderCloseShort' }
+            example:
+              reason: FARMER_NOT_DELIVERED_BALANCE
+              note: Farmer confirmed the rest of the harvest is not coming.
+      responses:
+        '200':
+          description: The purchase order, closed short.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PurchaseOrderDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/goods-receipts:
     get:
       tags: [Purchase]
@@ -14541,8 +14584,29 @@ paths:
         optional and come together or not at all (422 otherwise). They are stored, returned on every
         receipt read, and never change a quantity or stock. They are part of the request the key is
         bound to: a different package value on the same key is 409 `IDEMPOTENCY_KEY_REUSED`.
+
+        Short delivery (BR-321): the server locks the purchase order and computes, in integer grams,
+        `expected` = the order's `quantityKg` minus the `grossQtyKg` of all its earlier receipts (never
+        below 0) and `shortfallQtyKg` = max(0, `expected` - `grossQtyKg`). The client's figures are
+        never used. A short receipt needs `shortfallReason` (422 `VALIDATION_FAILED` on
+        `body.shortfallReason` otherwise) and, when the reason is `OTHER`, a `shortfallNote` (422 on
+        `body.shortfallNote`); nothing is written on a refusal. A receipt that is not short IGNORES a
+        reason or note it was sent: all three shortfall fields are stored and returned as null. The
+        order then moves from `ISSUED` / `PARTIALLY_RECEIVED` to `RECEIVED` when the gross received in
+        total covers `quantityKg`, else to `PARTIALLY_RECEIVED` (a `RECEIVED` or `CANCELLED` order keeps
+        its status). An order closed short (`POST /admin/purchase-orders/{id}/close-short`) takes no new
+        receipt: 409 `INVALID_STATE_TRANSITION`. After commit, best-effort, the farmer is notified
+        (`goods.receipt.short`, reason code only, never the note); a notification failure never fails
+        the receipt.
+
+        Photos (BR-314): up to 5 `photoUploadIds`, each the caller's own `GRN_PHOTO` upload (the
+        `SignedUploadTarget.id` from `POST /uploads/sign`), checked after the warehouse and order
+        checks and before anything is written (422 on `body.photoUploadIds`: another user's upload,
+        another purpose, a missing file, a repeated id). The storage keys are stored; every receipt
+        response carries signed read URLs in `photos`, never keys. The old `photos` request field
+        must be empty.
       x-permission: inventory.goods_receipt.record
-      x-business-rules: [BR-30, BR-37, BR-118, BR-123]
+      x-business-rules: [BR-30, BR-37, BR-118, BR-123, BR-321, BR-314]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -14554,7 +14618,6 @@ paths:
               warehouseId: 3f1b7c2e-2a44-4f0e-9b1a-6b0d2f0f1a01
               grossQtyKg: '250.000'
               vehicleNumber: TN43AB1234
-              photos: [https://cdn.tohfa.in/grn/2026/aug/2b1c-1.jpg]
               packageCount: 12
               packageUnit: CRATE
       responses:
@@ -14668,8 +14731,17 @@ paths:
         crop was delivered (stored only; the batch keeps the purchase order's crop). `rejectionReasonCode`
         is a structured reason and needs a non-zero `rejectedQtyKg`; the free-text `rejectionReason`
         stays an optional note. A non-zero `rejectedQtyKg` needs the code, the note or `defectNotes`.
+
+        Photos (BR-314): up to 5 `photoUploadIds`, each the caller's own `QC_PHOTO` upload, checked
+        before anything is written (422 on `body.photoUploadIds`). The storage keys are stored; the
+        response and the receipt read (`GET /admin/goods-receipts/{id}`) carry signed read URLs. The
+        old `photos` request field must be empty. Each point of `items` may carry up to 5
+        `photoUploadIds` of its own, each the caller's own `QC_ITEM_PHOTO` upload (422 on
+        `body.items.N.photoUploadIds`; an id may be used once in the whole request); the response
+        carries them as signed URLs in `items[].photos`. The old `items[].photoKeys` request field
+        must be empty.
       x-permission: inventory.quality_check.perform
-      x-business-rules: [BR-30, BR-37, BR-12, BR-106, BR-118, BR-120, BR-125]
+      x-business-rules: [BR-30, BR-37, BR-12, BR-106, BR-118, BR-120, BR-125, BR-314]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -16502,11 +16574,22 @@ paths:
     post:
       tags: [Cart & Orders]
       operationId: checkout
-      summary: Place an order (wallet-first checkout)
+      summary: Place an order (wallet-first checkout; UPI / card / net banking through the gateway)
       description: |
         Converts the locked cart into an order. Wallet is the primary payment method
-        (BR-17); an insufficient balance returns 422 `WALLET_INSUFFICIENT` with
-        the shortfall so the client can prompt a top-up. An expired cart lock returns 409
+        (BR-17 as amended 2026-12-15); an insufficient balance returns 402 `WALLET_INSUFFICIENT` with
+        the shortfall so the client can prompt a top-up.
+        Gateway methods (owner decision 2026-12-15, BR-315): `UPI`, `CARD` and `NETBANKING` create the
+        order `PENDING_PAYMENT` / `paymentStatus: PENDING`, open a Razorpay order for exactly the
+        server total in integer paise (receipt = order number) and return the `Order` with a `payment`
+        block (`gatewayOrderId`, `razorpayKeyId` — the public key id —, `amount`, `currency`,
+        `expiresAt`). The cart's reservation becomes the order's stock hold; no wallet debit, no stock
+        ledger row, no invoice and no `order.confirmed` until the payment is verified
+        (`POST /orders/{id}/payment/verify` or the webhook, BR-316). A replayed Idempotency-Key returns
+        the same order and the same `gatewayOrderId`. Unpaid orders expire after
+        `system_config.checkout.gateway_payment_window_minutes` (BR-317). 503
+        `PAYMENT_GATEWAY_UNAVAILABLE` when the gateway is not configured or refuses; nothing is
+        written. `CASH` is 422 `PAYMENT_METHOD_DISABLED` (BR-318). An expired cart lock returns 409
         `CART_LOCK_EXPIRED` (BR-22). Every order supports warehouse pickup (BR-21) and,
         since the owner decision of 2026-11-16, home delivery (BR-161): `HOME_DELIVERY`/`DELIVERY`
         and `PICKUP`/`WAREHOUSE_PICKUP` are aliases of the stored `DELIVERY`/`PICKUP`, which is what
@@ -16516,11 +16599,13 @@ paths:
         `system_config.home_delivery_enabled` is false. Totals are integer paise: GST is
         `round_half_up(subtotal × system_config.retail_gst_rate_percent / 100)` once per order
         (BR-98), the delivery fee applies below `free_delivery_threshold`, discount is 0, and
-        `order.confirmed` is published after commit (BR-163). Payment stays WALLET only (BR-17).
+        `order.confirmed` is published after commit (BR-163) for a WALLET order, and at payment
+        confirmation for a gateway order (BR-316).
         The configured `handling_fee` is added to every order and stored as `handlingFee`; the
         totals are computed by the same pricing path as `POST /orders/quote` (BR-200). A full or
         switched-off delivery slot is 409 `SLOT_FULL` (BR-201).
-        Invoice (BR-251): the same transaction issues the customer's `SALE_RETAIL` invoice (number
+        Invoice (BR-251): for WALLET, the same transaction issues the customer's `SALE_RETAIL` invoice
+        (for a gateway order, the payment-confirmation transaction does; number
         from the `R` series; one line per item, product and grade only, plus one line per charged
         delivery/handling fee; GST at `retail_gst_rate_percent`; total = the order total; payment
         reference = the wallet debit; TOHFA as seller, no farm identity, BR-16). The customer reads
@@ -16529,7 +16614,7 @@ paths:
         Money-moving — `Idempotency-Key` required; a replay never writes a second wallet debit (BR-17)
         and issues no second invoice.
       x-permission: order.place
-      x-business-rules: [BR-16, BR-17, BR-21, BR-22, BR-98, BR-161, BR-163, BR-200, BR-201, BR-251]
+      x-business-rules: [BR-16, BR-17, BR-20, BR-21, BR-22, BR-98, BR-161, BR-163, BR-200, BR-201, BR-251, BR-315, BR-317, BR-318]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -16545,7 +16630,10 @@ paths:
               paymentMethod: WALLET
       responses:
         '201':
-          description: Order confirmed; the wallet has been debited and the delivery OTP issued.
+          description: |
+            WALLET: order `CONFIRMED`; the wallet has been debited and the handover OTP issued.
+            UPI / CARD / NETBANKING: order `PENDING_PAYMENT` with its `payment` block (BR-315); open the
+            Razorpay sheet with it, then call `POST /orders/{id}/payment/verify`.
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Order' }
@@ -16574,8 +16662,17 @@ paths:
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
-        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '422':
+          description: '`VALIDATION_FAILED` (body, or a missing `Idempotency-Key`); `PAYMENT_METHOD_DISABLED` for `CASH` (BR-318).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/ServerError' }
+        '503':
+          description: '`PAYMENT_GATEWAY_UNAVAILABLE`: a UPI/CARD/NETBANKING checkout while the payment gateway is not configured, refuses the order, or the payment window is not configured (BR-315). Nothing is written.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
     get:
       tags: [Cart & Orders]
       operationId: listOrders
@@ -16615,11 +16712,12 @@ paths:
         figure a refused checkout carries, BR-192), the cart lock and, for a delivery, the chosen
         slot (BR-201). Quote and checkout share one pricing path, so `totalAmount` equals the
         placed order's total. Takes the checkout body; nothing is reserved, debited, booked or
-        created, so no `Idempotency-Key`. Fails like checkout (404 no cart or foreign address, 422
-        past date or missing slot, 501 non-wallet method or delivery disabled, 409 `SLOT_FULL` or `SLOT_CUTOFF_PASSED`),
+        created, so no `Idempotency-Key`. Accepts every checkout method (WALLET, UPI, CARD, NETBANKING;
+        BR-17 as amended). Fails like checkout (404 no cart or foreign address, 422
+        past date or missing slot, 422 `PAYMENT_METHOD_DISABLED` for CASH (BR-318), 501 delivery disabled, 409 `SLOT_FULL` or `SLOT_CUTOFF_PASSED`),
         except an expired lock is reported as `lockExpired: true` rather than refused.
       x-permission: order.place
-      x-business-rules: [BR-200, BR-201, BR-98, BR-161, BR-187]
+      x-business-rules: [BR-200, BR-201, BR-98, BR-161, BR-187, BR-318]
       requestBody:
         required: true
         content:
@@ -16642,7 +16740,7 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
         '501':
-          description: Non-wallet payment method, or home delivery disabled.
+          description: Home delivery disabled.
           content:
             application/problem+json:
               schema: { $ref: '#/components/schemas/Problem' }
@@ -16700,6 +16798,75 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
         '500': { $ref: '#/components/responses/ServerError' }
+
+  /orders/{id}/payment/verify:
+    post:
+      tags: [Cart & Orders]
+      operationId: verifyOrderPayment
+      summary: Verify a UPI / card / net-banking payment for the caller's own order
+      description: |
+        BR-316. Takes the Razorpay checkout handler response. The signature must be
+        HMAC-SHA256(`<gatewayOrderId>|<razorpayPaymentId>`, key secret) for THIS order's gateway order,
+        else 422 `PAYMENT_SIGNATURE_INVALID`. Under the `razorpay` provider the server then reads the
+        payment from Razorpay: a captured payment for exactly the server total confirms the order
+        through the same function the webhook uses — the held stock becomes SALE ledger rows, the
+        order becomes `CONFIRMED` / `PAID`, the BR-251 invoice is issued and an `audit_log` row is
+        written in one transaction, and `order.confirmed` is published after commit. Idempotent by
+        state: a repeat (or a webhook for the same capture) changes nothing and returns the Order.
+        A payment only authorized, or Razorpay unreachable, is 202 (`PAYMENT_PENDING`, not an Order:
+        poll `GET /orders/{id}`). BR-330: the payment expires WITH the order: once the order was
+        cancelled (by the customer, an admin or the expiry sweep) or its stock was moved by a warehouse
+        reassignment, its payment attempt is closed in the same transaction and this endpoint is 409
+        `ORDER_PAYMENT_EXPIRED` for ANY body (checked before the signature) and changes nothing. Only a
+        verify carrying a genuine signature for money ALREADY paid at the gateway before the change is
+        the safety net: the order is not confirmed, `paymentStatus` becomes `REFUND_DUE` and the answer
+        is the same 409.
+        Another customer's order is 404, never 403 (BR-36). No Idempotency-Key: it moves no money of
+        its own and is idempotent by order state.
+      x-permission: order.place
+      x-business-rules: [BR-16, BR-36, BR-251, BR-316, BR-319]
+      parameters: [{ $ref: '#/components/parameters/IdParam' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerifyOrderPaymentRequest' }
+      responses:
+        '200':
+          description: Payment verified and captured; the order is `CONFIRMED` / `PAID` (also on a replay).
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '202':
+          description: The payment is not captured yet (only authorized, or the gateway did not answer). Not an Order; poll the order.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, orderId, detail]
+                properties:
+                  code: { type: string, enum: [PAYMENT_PENDING] }
+                  orderId: { type: string, format: uuid }
+                  detail: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: '`PAYMENT_AMOUNT_MISMATCH` (captured amount is not the server total), `ORDER_PAYMENT_EXPIRED` (BR-330: the order was cancelled or its stock moved, so the payment expired and can no longer be made; if money had already been paid at the gateway the payment is now `REFUND_DUE`), `ORDER_NOT_AWAITING_PAYMENT` (not a gateway order).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422':
+          description: '`PAYMENT_SIGNATURE_INVALID`, or `VALIDATION_FAILED` for a malformed body.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '503':
+          description: '`PAYMENT_GATEWAY_UNAVAILABLE`: no key secret is configured to verify with.'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
 
   /orders/{id}/tracking:
     get:
@@ -17220,9 +17387,14 @@ paths:
       tags: [Fulfilment]
       operationId: getOrdersSummary
       summary: Order queue summary breakdown
-      description: Returns counts of orders grouped by status and warehouse within caller scope (BR-101, BR-163).
+      description: |
+        Returns counts of orders grouped by status and warehouse within caller scope (BR-101, BR-163),
+        and `stockShortageOrders`: how many CONFIRMED orders in the same scope and filters have at
+        least one SHORTAGE line under the stock check rule (BR-320, the same figures and rule as
+        `GET /admin/orders/{id}/stock-check`). A `warehouseId` outside the caller's scope answers
+        zeros, never 403 (BR-30).
       x-permission: order.list.view_all
-      x-business-rules: [BR-101, BR-163]
+      x-business-rules: [BR-101, BR-163, BR-320]
       parameters:
         - { name: warehouseId, in: query, required: false, schema: { type: string, format: uuid } }
         - { name: from, in: query, required: false, schema: { type: string, format: date-time } }
@@ -17234,9 +17406,13 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [total, byStatus, byWarehouse]
+                required: [total, byStatus, byWarehouse, stockShortageOrders]
                 properties:
                   total: { type: integer, minimum: 0 }
+                  stockShortageOrders:
+                    type: integer
+                    minimum: 0
+                    description: CONFIRMED orders in scope (and in the warehouseId / from / to filters) with at least one SHORTAGE line under BR-320.
                   byStatus:
                     type: object
                     additionalProperties: { type: integer, minimum: 0 }
@@ -17297,9 +17473,13 @@ paths:
         `INVALID_STATE_TRANSITION`. These checks are made on the order row locked inside the
         reassign transaction (BR-85j), so a pack or cancel that commits first makes the reassign
         409 `INVALID_STATE_TRANSITION`; an update that changes no row is 409 `CONFLICT`. Either
-        way nothing is written (no history row, no audit row).
+        way nothing is written (no history row, no audit row). Reassigning an ONLINE order still
+        `PENDING_PAYMENT` gives its stock hold back (BR-317) and, in the same transaction, closes its
+        open payment attempt (BR-330): the customer can no longer pay it (verify 409
+        `ORDER_PAYMENT_EXPIRED`, `payment.status: EXPIRED`); the audit `after` names the released hold
+        and the closed attempt ids.
       x-permission: order.warehouse.assign
-      x-business-rules: [BR-21, BR-27, BR-85]
+      x-business-rules: [BR-21, BR-27, BR-85, BR-317, BR-330]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -17501,9 +17681,12 @@ paths:
       summary: Cancel an order and release allocated stock
       description: |
         Cancels an order if it is in a cancellable status (BR-99). Rejection with 409 ORDER_NOT_CANCELLABLE
-        occurs if the order has already progressed beyond cancellable stages.
+        occurs if the order has already progressed beyond cancellable stages. Cancelling an ONLINE
+        order still `PENDING_PAYMENT` also gives its stock hold back (BR-317) and closes its open
+        payment attempt in the same transaction (BR-330), so the customer can no longer pay it; the
+        audit `after` names the released hold and the closed attempt ids.
       x-permission: order.cancel
-      x-business-rules: [BR-99]
+      x-business-rules: [BR-99, BR-317, BR-330]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
         - { $ref: '#/components/parameters/IdempotencyKeyHeader' }
@@ -17580,9 +17763,21 @@ paths:
       tags: [Fulfilment]
       operationId: checkOrderStock
       summary: Check stock availability for an order
-      description: Computes ordered vs available stock across line items (BR-99).
+      description: |
+        BR-320 (owner decision 2026-12-15; replaces the BR-156 maths, which compared the ordered
+        quantity with the shelf AFTER checkout had already taken it off and so reported shortages
+        that did not exist). For each order line, at the order's warehouse, for the line's crop and
+        grade: what checkout already set aside for THIS order (its `SALE` stock-ledger rows, net of
+        any cancellation or refunded-return restock, BR-249) plus what is free on the shelf now
+        (BR-100 effective shelf: `qty_available` of ACTIVE batches less cart holds and pending
+        DIRECT/MARKET sale lines), against what was ordered. Lines of the same crop and grade share
+        one set-aside and one free shelf, handed out in line order. Every quantity is kg with three
+        decimals, computed in integer grams. Any order status answers (a PACKED or later, CANCELLED
+        or PENDING_PAYMENT order is not 404); only CONFIRMED orders are counted by the summary's
+        `stockShortageOrders`. Out of scope or unknown is the same 404 (BR-30). Read-only, no audit
+        row; farm-anonymous (no batch, farmer or farm field, BR-16).
       x-permission: order.list.view_all
-      x-business-rules: [BR-99]
+      x-business-rules: [BR-320, BR-100, BR-249, BR-30, BR-16]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
@@ -17592,14 +17787,57 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [orderedKg, availableStockKg, reservedKg, availableKg, shortageKg, status]
+                additionalProperties: false
+                required: [orderId, orderNumber, status, lines]
                 properties:
-                  orderedKg: { type: string }
-                  availableStockKg: { type: string }
-                  reservedKg: { type: string }
-                  availableKg: { type: string }
-                  shortageKg: { type: string }
-                  status: { type: string }
+                  orderId: { type: string, format: uuid }
+                  orderNumber: { type: string }
+                  status:
+                    type: string
+                    enum: [AVAILABLE, INSUFFICIENT]
+                    description: INSUFFICIENT when any line is SHORTAGE, else AVAILABLE (also for an order with no lines).
+                  lines:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [orderItemId, cropId, cropName, grade, orderedKg, availableStockKg, reservedKg, availableKg, shortageKg, status]
+                      properties:
+                        orderItemId: { type: string, format: uuid }
+                        cropId: { type: string, format: uuid }
+                        cropName: { type: string }
+                        grade: { type: string }
+                        orderedKg:
+                          type: string
+                          pattern: '^\d+\.\d{3}$'
+                          description: The line's ordered quantity.
+                        reservedKg:
+                          type: string
+                          pattern: '^\d+\.\d{3}$'
+                          description: |
+                            Set aside for THIS order already: the order's checkout `SALE` rows on
+                            batches of this crop and grade at the order's warehouse, net of the
+                            `RETURN_IN` rows a cancellation or refunded return put back (BR-249),
+                            counted for this line (never more than `orderedKg`).
+                        availableStockKg:
+                          type: string
+                          pattern: '^\d+\.\d{3}$'
+                          description: |
+                            Free on the shelf now and claimed by nothing else: BR-100 effective shelf
+                            summed over the ACTIVE batches of this crop and grade at the order's
+                            warehouse. The same figure on every line of one crop and grade.
+                        availableKg:
+                          type: string
+                          pattern: '^\d+\.\d{3}$'
+                          description: What can fill the line, min(orderedKg, reservedKg + free shelf still unused by earlier lines of the same crop and grade).
+                        shortageKg:
+                          type: string
+                          pattern: '^\d+\.\d{3}$'
+                          description: orderedKg - availableKg (never negative).
+                        status:
+                          type: string
+                          enum: [IN_STOCK, SHORTAGE]
+                          description: SHORTAGE when shortageKg > 0, else IN_STOCK.
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -17941,9 +18179,9 @@ paths:
       tags: [Wallet]
       operationId: getMyWallet
       summary: Own wallet balance
-      description: The balance is derived from the append-only ledger, never edited directly. Also returns `topupLimits` (min and max per digital top-up, from system_config `topup_min_amount` / `topup_max_amount`, defaults 100.00 / 50000.00; BR-193).
+      description: The balance is derived from the append-only ledger, never edited directly. Also returns `topupLimits` (min and max per digital top-up, from system_config `topup_min_amount` / `topup_max_amount`, defaults 100.00 / 50000.00; BR-193) and `walletCode`, the caller's own public wallet ID (BR-327; null on a database without migration 0266).
       x-permission: wallet.own.view
-      x-business-rules: [BR-36]
+      x-business-rules: [BR-36, BR-193, BR-327]
       responses:
         '200':
           description: Wallet.
@@ -17958,6 +18196,7 @@ paths:
                 status: ACTIVE
                 updatedAt: '2026-08-18T06:31:00Z'
                 topupLimits: { min: '100.00', max: '50000.00' }
+                walletCode: TOHFA123456782
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/ServerError' }
 
@@ -17972,9 +18211,11 @@ paths:
         descending; the opaque `cursor` carries both columns, so paging never skips or repeats a
         row. A `cursor` this endpoint did not issue is 422 `VALIDATION_FAILED`. Every row carries
         `status: COMPLETED`, true by construction: only settled movements are written to the
-        ledger (BR-129).
+        ledger (BR-129). A wallet-transfer row (`TRANSFER_IN` / `TRANSFER_OUT`; the separate fee row `TRANSFER_FEE` has no counterparty) carries
+        `counterparty`, the other party's display name only; every other row has
+        `counterparty: null` (BR-326).
       x-permission: wallet.own.view
-      x-business-rules: [BR-36, BR-129]
+      x-business-rules: [BR-36, BR-129, BR-326]
       parameters:
         - $ref: '#/components/parameters/CursorParam'
         - $ref: '#/components/parameters/LimitParam'
@@ -18005,32 +18246,41 @@ paths:
     post:
       tags: [Wallet]
       operationId: lookupTransferRecipient
-      summary: Find a transfer recipient by mobile
+      summary: Find a transfer recipient by mobile or wallet ID
       description: |
-        Exact E.164 match against active customer accounts. Returns only a masked name and masked
-        mobile (BR-150g). Rate limited per customer (`wallet_transfer.lookup_per_hour`, default 10)
+        Exactly one of `mobile` (exact E.164 match) or `walletCode` (public wallet ID, BR-327)
+        against active customer accounts; both or neither is 422. A wallet ID must match
+        `^TOHFA[0-9]{9}$` and pass its Luhn check digit (422 otherwise). Returns the recipient's
+        MASKED name (BR-150g: the initial of each name part followed by `***`, e.g. `B*** K***`)
+        and the masked mobile, never a full name, the full mobile or any id; admins read the full
+        name through `GET /admin/wallet-transfers` (BR-150l). Rate limited per customer (`wallet_transfer.lookup_per_hour`, default 10)
         and per client IP (`wallet_transfer.lookup_ip_per_hour`, default 30) over a sliding hour:
         429 `RATE_LIMITED` with `Retry-After`. Unknown, disabled, deleted and frozen-wallet numbers
         all get the identical 404, and every lookup is padded to the same minimum latency, so the
         response does not reveal why a number is not eligible. 403 `WALLET_TRANSFER_DISABLED` while
         the ops kill switch `system_config.wallet_transfer.enabled` is not `true` (ON since 0150);
         403 `FORBIDDEN` when the caller's own account or wallet is not active; 422
-        `WALLET_TRANSFER_SELF` for the caller's own number.
+        `WALLET_TRANSFER_SELF` for the caller's own number or own wallet ID. An unknown wallet ID is
+        the same 404 as an unknown number.
       x-permission: wallet.transfer.send
-      x-business-rules: [BR-150]
+      x-business-rules: [BR-150, BR-327]
       requestBody:
         required: true
         content:
           application/json:
             schema:
               type: object
-              required: [mobile]
+              description: Exactly one of mobile or walletCode.
               additionalProperties: false
               properties:
                 mobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                walletCode: { $ref: '#/components/schemas/WalletCode' }
+            examples:
+              byMobile: { value: { mobile: '+919876543210' } }
+              byWalletCode: { value: { walletCode: TOHFA123456782 } }
       responses:
         '200':
-          description: Masked recipient.
+          description: Recipient (masked name, masked mobile).
           content:
             application/json:
               schema: { $ref: '#/components/schemas/TransferRecipient' }
@@ -18041,6 +18291,140 @@ paths:
         '429': { $ref: '#/components/responses/TooManyRequests' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /wallets/me/transfers/config:
+    get:
+      tags: [Wallet]
+      operationId: getWalletTransferConfig
+      summary: Transfer limits, fee and OTP switch for the Send Money screen
+      description: |
+        BR-327. Read from system_config: `minAmount` / `maxPerTxn` (`wallet_transfer.min_amount`,
+        `wallet_transfer.max_per_txn`), `fee` (`wallet_transfer.fee`, a missing key is 0.00),
+        `otpRequired` (`wallet.transfer_otp_required`; anything but `false` is true) and the note
+        limit. The app enables "Send Money" from these, never from constants; the server still checks
+        every limit on the transfer itself. 403 `WALLET_TRANSFER_DISABLED` while the kill switch is off.
+      x-permission: wallet.transfer.send
+      x-business-rules: [BR-327, BR-150]
+      responses:
+        '200':
+          description: Transfer settings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [minAmount, maxPerTxn, fee, otpRequired, noteMaxLength]
+                additionalProperties: false
+                properties:
+                  minAmount: { $ref: '#/components/schemas/Money' }
+                  maxPerTxn: { $ref: '#/components/schemas/Money' }
+                  fee: { $ref: '#/components/schemas/Money' }
+                  otpRequired: { type: boolean }
+                  noteMaxLength: { type: integer, minimum: 1 }
+              example: { minAmount: '10.00', maxPerTxn: '2000.00', fee: '0.00', otpRequired: true, noteMaxLength: 100 }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /wallets/me/transfers/recipients:
+    get:
+      tags: [Wallet]
+      operationId: listRecentTransferRecipients
+      summary: People the caller has sent money to
+      description: |
+        BR-327. Distinct recipients of the caller's OWN sent transfers, newest transfer first,
+        limited to recipients still eligible to receive. Each item is the MASKED name (BR-150g, e.g.
+        `B*** K***`), the E.164 mobile (a number the caller already sent to) and the wallet ID; never an id or email,
+        and never anyone who only sent money TO the caller. A caller without a customer profile gets
+        an empty list. Needs migration 0266 (wallets.wallet_code).
+      x-permission: wallet.transfer.send
+      x-business-rules: [BR-327]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 50, default: 20 } }
+      responses:
+        '200':
+          description: Recent recipients.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                additionalProperties: false
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [displayName, mobile, walletCode]
+                      additionalProperties: false
+                      properties:
+                        displayName: { type: string }
+                        mobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                        walletCode: { $ref: '#/components/schemas/WalletCode' }
+              example: { items: [{ displayName: Ramesh Kumar, mobile: '+919876543210', walletCode: TOHFA123456782 }] }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /wallets/me/transfers/otp:
+    post:
+      tags: [Wallet]
+      operationId: requestWalletTransferOtp
+      summary: Quote a transfer and send its confirmation OTP
+      description: |
+        BR-327. Validates the recipient (exactly one of `recipientMobile` / `recipientWalletCode`,
+        the same 404 / 422 `WALLET_TRANSFER_SELF` as lookup) and the per-transfer limits, then
+        returns the server quote (`amount`, `fee`, `total` = amount + fee). While
+        `wallet.transfer_otp_required` is true it sends a one-time code to the CALLER's own
+        registered mobile through the BR-32 OTP machinery (purpose `WALLET_TRANSFER`: 60 s resend
+        cooldown, 429 `OTP_RESEND_TOO_SOON`; three attempts; expiry) and binds the challenge to this
+        recipient identifier and amount. When the switch is off no SMS is sent and the challenge
+        fields are null. `_mockCode` appears only under the local provider over the mock SMS
+        transport, exactly as on the auth OTP endpoints. Shares the lookup rate limit (it resolves
+        the recipient like lookup does). Needs migration 0266.
+      x-permission: wallet.transfer.send
+      x-business-rules: [BR-327, BR-32, BR-150]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Exactly one of recipientMobile or recipientWalletCode.
+              required: [amount]
+              additionalProperties: false
+              properties:
+                recipientMobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                recipientWalletCode: { $ref: '#/components/schemas/WalletCode' }
+                amount: { $ref: '#/components/schemas/Money' }
+            example: { recipientWalletCode: TOHFA123456782, amount: '500.00' }
+      responses:
+        '202':
+          description: Quote, and the OTP challenge when one was sent.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [otpRequired, challengeId, expiresAt, resendAvailableAt, attemptsRemaining, amount, fee, total]
+                additionalProperties: false
+                properties:
+                  otpRequired: { type: boolean }
+                  challengeId: { type: [string, 'null'], format: uuid }
+                  expiresAt: { type: [string, 'null'], format: date-time }
+                  resendAvailableAt: { type: [string, 'null'], format: date-time }
+                  attemptsRemaining: { type: [integer, 'null'] }
+                  amount: { $ref: '#/components/schemas/Money' }
+                  fee: { $ref: '#/components/schemas/Money' }
+                  total: { $ref: '#/components/schemas/Money' }
+                  _mockCode: { type: string, description: Dev/test mock SMS transport only. }
+              example: { otpRequired: true, challengeId: 0b6f1c1e-4a5e-4c8e-9d7e-2f1a3b4c5d6e, expiresAt: '2026-12-17T04:16:00Z', resendAvailableAt: '2026-12-17T04:12:00Z', attemptsRemaining: 3, amount: '500.00', fee: '0.00', total: '500.00' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '429': { $ref: '#/components/responses/TooManyRequests' }
+        '500': { $ref: '#/components/responses/ServerError' }
+        '502': { $ref: '#/components/responses/ServerError' }
+
   /wallets/me/transfers:
     post:
       tags: [Wallet]
@@ -18050,9 +18434,10 @@ paths:
         BR-150, ON since migration 0150; 403 `WALLET_TRANSFER_DISABLED` whenever the ops kill switch
         `system_config.wallet_transfer.enabled` is not `true`. Money-moving, so `Idempotency-Key` is
         required; a replay returns the original 201 body and moves nothing. In one transaction the
-        server writes one `TRANSFER_OUT` debit (sender) and one `TRANSFER_IN` credit (recipient) to the
-        append-only ledger, the transfer record and an `audit_log` row; balances change only through
-        those rows. Both wallets are row-locked first, so parallel sends cannot overdraw or beat a cap.
+        server writes to the append-only ledger one `TRANSFER_OUT` debit of `amount` (sender), one
+        `TRANSFER_FEE` debit of `fee` (sender; only when the fee is above 0.00) and one `TRANSFER_IN` credit
+        of `amount` (recipient), plus the transfer record and an `audit_log` row; balances change only through
+        those rows, and the sender's debits always equal the recipient's credit plus the fee row. Both wallets are row-locked first, so parallel sends cannot overdraw or beat a cap.
         Limits from `system_config` (`wallet_transfer.min_amount` 10.00, `max_per_txn` 2000.00,
         `max_daily` 5000.00 and `max_daily_count` 10 per Asia/Kolkata day, `max_per_month` 20000.00
         per Asia/Kolkata month) give 422 `WALLET_TRANSFER_LIMIT_EXCEEDED`; insufficient balance is 402
@@ -18061,8 +18446,23 @@ paths:
         whose wallet is not ACTIVE 403 `FORBIDDEN`. `note` is plain text: control, zero-width and bidi
         characters and angle brackets are stripped and whitespace collapsed. After commit the recipient
         gets `wallet.credited` and the sender an in-app `wallet.debited` notification.
+
+        BR-327: the recipient is exactly one of `recipientMobile` or `recipientWalletCode` (422
+        otherwise; own wallet ID 422 `WALLET_TRANSFER_SELF`; unknown wallet ID 404). While
+        `system_config.wallet.transfer_otp_required` is not `false` the body must carry `otp` from
+        `POST /wallets/me/transfers/otp` (missing: 422 `VALIDATION_FAILED` on `body.otp`). The OTP
+        must be the caller's own unused `WALLET_TRANSFER` challenge, requested for this same
+        recipient identifier and amount: otherwise 422 `OTP_INVALID` (a wrong code also carries
+        `attemptsRemaining`), 410 `OTP_EXPIRED`, 429 `OTP_LOCKED` after the third wrong code. It
+        is used once; a transfer that fails after it (balance, caps) rolls back and leaves it usable.
+        A replay of the same Idempotency-Key and payload returns the first 201 without any OTP check.
+        The sender pays `total` = `amount` + `fee` (`system_config.wallet_transfer.fee`, default 0.00,
+        as the two debit rows above; a balance below `total` is 402 `WALLET_INSUFFICIENT` for `total`) and
+        the recipient is credited `amount`. There is no platform wallet: the fee row is only the sender's
+        debit. The response adds `txnCode` (BR-197 code of the `TRANSFER_OUT` row), `fee`, `total`, `balanceAfter`
+        (after both debits) and the recipient's MASKED name (BR-150g).
       x-permission: wallet.transfer.send
-      x-business-rules: [BR-150, BR-36]
+      x-business-rules: [BR-150, BR-36, BR-327]
       parameters: [{ $ref: '#/components/parameters/IdempotencyKeyHeader' }]
       requestBody:
         required: true
@@ -18070,13 +18470,23 @@ paths:
           application/json:
             schema:
               type: object
-              required: [recipientMobile, amount]
+              description: Exactly one of recipientMobile or recipientWalletCode.
+              required: [amount]
               additionalProperties: false
               properties:
                 recipientMobile: { type: string, pattern: '^\+[1-9][0-9]{7,14}$' }
+                recipientWalletCode: { $ref: '#/components/schemas/WalletCode' }
                 amount: { $ref: '#/components/schemas/Money' }
                 note: { type: string, maxLength: 100, description: Plain text shown to the recipient; sanitised, blank treated as absent. }
-            example: { recipientMobile: '+919800000002', amount: '250.00', note: Veg share }
+                otp:
+                  type: object
+                  description: Required while wallet.transfer_otp_required is true (BR-327).
+                  required: [challengeId, code]
+                  additionalProperties: false
+                  properties:
+                    challengeId: { type: string, format: uuid }
+                    code: { type: string, pattern: '^[0-9]{4,8}$' }
+            example: { recipientMobile: '+919800000002', amount: '250.00', note: Veg share, otp: { challengeId: 0b6f1c1e-4a5e-4c8e-9d7e-2f1a3b4c5d6e, code: '482913' } }
       responses:
         '201':
           description: Transfer completed (or the replayed original).
@@ -18086,9 +18496,12 @@ paths:
                 allOf:
                   - { $ref: '#/components/schemas/WalletTransfer' }
                   - type: object
-                    required: [balanceAfter]
+                    required: [balanceAfter, txnCode, fee, total]
                     properties:
                       balanceAfter: { $ref: '#/components/schemas/Money' }
+                      txnCode: { type: string, description: 'BR-197 display code of the sender''s debit ledger row, e.g. TXN-0B6F1C1E4A.' }
+                      fee: { $ref: '#/components/schemas/Money' }
+                      total: { $ref: '#/components/schemas/Money', description: amount + fee; exactly what the sender was debited. }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '402':
           description: Insufficient wallet balance (`WALLET_INSUFFICIENT`), carrying `shortfall`, `balance` and `required` (BR-192).
@@ -18212,9 +18625,14 @@ paths:
         Public but authenticated by HMAC — the raw body is verified against
         `X-Razorpay-Signature` before parsing. Events are deduplicated on the Razorpay
         event id, so redelivery is safe. An invalid signature returns 401.
+        One URL serves the whole Razorpay account: an event for a wallet top-up's gateway order
+        credits the wallet; any other gateway order is handed to the order payment service, where
+        `payment.captured` confirms a `PENDING_PAYMENT` customer order through the same function as
+        `POST /orders/{id}/payment/verify` (BR-316; idempotent, `duplicate: true` on a repeat), and a
+        capture for an order already cancelled marks it `REFUND_DUE`.
       security: []
       x-permission: public
-      x-business-rules: []
+      x-business-rules: [BR-316]
       parameters:
         - { name: X-Razorpay-Signature, in: header, required: true, schema: { type: string } }
         - { name: X-Razorpay-Event-Id, in: header, required: true, schema: { type: string } }
@@ -19137,8 +19555,9 @@ paths:
       description: |
         Farmers see purchase invoices, customers see sale invoices, admins see everything in scope. GST invoices exist only for B2B and Horeca, which are out of scope in Track 1 (BR-15).
         Scope follows the `invoice.view_own` grant: SUPER_ADMIN, TOHFA_ADMIN and MAIN_WH_ADMIN (`all`) see every invoice; a farmer sees invoices issued to their own farmer profile and a customer those issued to their own customer profile (BR-36); a Sub Warehouse Admin sees invoices of orders placed at its assigned warehouse (BR-30). An invoice with no order (purchase or payout invoice) has no warehouse, so no Sub Warehouse Admin sees it (unconfirmed default, 2026-10-11). FARMER_ADMIN holds no grant (403). `GET /invoices/{id}` and `/invoices/{id}/download` return exactly the invoices this list returns.
+        Each row also carries `buyerName` (the BR-128 buyer rule, as the detail) and `orderNumber` (the number of the order the invoice names), read in the same query as the rows (BR-325); both are null on a farmer-side invoice. The visibility is unchanged, so a customer only ever reaches their own name and order number.
       x-permission: invoice.view_own
-      x-business-rules: [BR-16, BR-30, BR-36]
+      x-business-rules: [BR-16, BR-30, BR-36, BR-325]
       parameters:
         - $ref: '#/components/parameters/CursorParam'
         - $ref: '#/components/parameters/LimitParam'
@@ -19154,7 +19573,7 @@ paths:
                 type: object
                 required: [items, page]
                 properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/Invoice' } }
+                  items: { type: array, items: { $ref: '#/components/schemas/InvoiceListItem' } }
                   page: { $ref: '#/components/schemas/PageMeta' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
@@ -19213,8 +19632,15 @@ paths:
         and GSTIN as stored, else the walk-in name on its order (no GSTIN); both null on a farmer
         purchase or payout invoice. There is no snapshot column on the invoice, so both are read
         live when the detail is served (UNCONFIRMED). A customer only ever reaches their own.
+        Admin context (BR-325): `adminContext` is always present. For an admin reader (the
+        `invoice.view_own` grant resolving to `all`, or a Sub Warehouse Admin reading an invoice of
+        its own warehouse's order) it carries when the invoice was generated, who generated it
+        (SYSTEM or a staff name), the buyer's customer code and the order the invoice names (number,
+        channel, warehouse, payment status and method, discount, placed time). For a customer or
+        farmer reading their own invoice it is null. Decided on the server from the resolved
+        visibility; never a mobile, an address, an OTP or any farm field.
       x-permission: invoice.view_own
-      x-business-rules: [BR-16, BR-30, BR-36, BR-128]
+      x-business-rules: [BR-16, BR-30, BR-36, BR-128, BR-325]
       parameters: [{ $ref: '#/components/parameters/IdParam' }]
       responses:
         '200':
@@ -21926,9 +22352,13 @@ paths:
         Purpose `CROP_IMAGE` (BR-263) additionally requires `admin.crop_taxonomy.manage` (403
         `FORBIDDEN` otherwise) and accepts images only. Purpose `ARTICLE_IMAGE` (BR-269)
         additionally requires `learning.admin.manage` (403 `FORBIDDEN` otherwise) and accepts
-        images only.
+        images only. Purpose `QC_PHOTO` (BR-314) additionally requires
+        `inventory.quality_check.perform` (403 `FORBIDDEN` otherwise) and accepts images only.
+        Purpose `QC_ITEM_PHOTO` (BR-314, one point of a quality check) needs the same permission;
+        purpose `GRN_PHOTO` (BR-314, a goods receipt) needs `inventory.goods_receipt.record`; both
+        accept images only.
       x-permission: upload.signed_url.create
-      x-business-rules: [BR-263, BR-269]
+      x-business-rules: [BR-263, BR-269, BR-314]
       requestBody:
         required: true
         content:
@@ -22847,9 +23277,15 @@ paths:
         see all warehouses; `warehouseId` naming a warehouse outside the caller's scope is 404.
         `q` matches the name or the staff code, case-insensitively, with `%` and `_` taken literally.
 
-        `admin.staff.list_view` is `none` for SUB_WH_ADMIN in docs/rbac.json, so a Sub Warehouse
-        Admin gets 403 here. Owner decision 2026-10-11: a Sub Warehouse Admin cannot list staff,
-        as the rules say (BR-83).
+        `admin.staff.list_view` is `own` for SUB_WH_ADMIN since the owner instruction of
+        2026-12-11 (awaiting sign-off; it overturns the owner decision of 2026-10-11): a Sub
+        Warehouse Admin sees the staff of its own warehouse only; naming another warehouse is 404
+        (BR-84r).
+
+        Two row shapes (BR-84r, owner decision 2026-12-16): a caller holding `admin.staff.manage`
+        for the row's warehouse (Super Admin, Tohfa Admin, Main Warehouse Admin) gets
+        `WarehouseStaff`; any other caller (a Sub Warehouse Admin) gets `WarehouseStaffLimited`:
+        id, name and designation only. The server builds the limited row from an allow-list.
       x-permission: admin.staff.list_view
       x-business-rules: [BR-83]
       parameters:
@@ -22860,14 +23296,19 @@ paths:
         - { $ref: '#/components/parameters/LimitParam' }
       responses:
         '200':
-          description: A page of staff.
+          description: A page of staff. `WarehouseStaff` rows with `admin.staff.manage`, else `WarehouseStaffLimited` rows (BR-84r).
           content:
             application/json:
               schema:
                 type: object
                 required: [items, page]
                 properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/WarehouseStaff' } }
+                  items:
+                    type: array
+                    items:
+                      oneOf:
+                        - { $ref: '#/components/schemas/WarehouseStaff' }
+                        - { $ref: '#/components/schemas/WarehouseStaffLimited' }
                   page: { $ref: '#/components/schemas/PageMeta' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/WarehouseStaffForbidden' }
@@ -22884,18 +23325,28 @@ paths:
         404, not 403, when the staff member is absent or outside the caller's warehouse scope (BR-83).
         The only read that returns the BR-295 details (date of birth, contact, employment, ID type,
         bank account as last 4 digits only, emergency contact); the list rows do not carry them.
-        Every holder of `admin.staff.list_view` sees them (owner question, BR-295). Also carries the
-        ID number's last 4 (BR-298) and the photo and documents as 15-minute signed URLs (BR-299).
+        Also carries the ID number's last 4 (BR-298) and the photo and documents as 15-minute signed
+        URLs (BR-299).
+
+        Two shapes (BR-84q / BR-84r, owner decision 2026-12-16): only a caller holding
+        `admin.staff.manage` for the staff member's warehouse (Super Admin, Tohfa Admin, Main
+        Warehouse Admin) gets `WarehouseStaffDetail`. Any other holder of `admin.staff.list_view`
+        (a Sub Warehouse Admin) gets `WarehouseStaffLimited`: id, name and designation only; no
+        phone, date of birth, address, ID, employment, photo, documents, bank account or emergency
+        contact, not even as empty keys. Its attendance comes from the attendance routes.
       x-permission: admin.staff.list_view
       x-business-rules: [BR-83, BR-295, BR-298, BR-299]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       responses:
         '200':
-          description: The staff member with every detail.
+          description: The staff member. `WarehouseStaffDetail` with `admin.staff.manage`, else `WarehouseStaffLimited` (BR-84r).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/WarehouseStaffDetail' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/WarehouseStaffDetail' }
+                  - { $ref: '#/components/schemas/WarehouseStaffLimited' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/WarehouseStaffForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -22973,8 +23424,11 @@ paths:
       tags: [Warehouse Staff]
       operationId: getStaffBankAccount
       summary: Read warehouse staff bank account
-      description: Returns the bank account details of a staff member (BR-83).
-      x-permission: admin.staff.list_view
+      description: |
+        Returns the bank account details of a staff member (BR-83). Gated on `admin.staff.manage` (since 2026-12-11; the same holders as
+        `admin.staff.list_view` for every role except SUB_WH_ADMIN), so the Sub Warehouse Admin
+        roster grant does not reach this personal data (BR-84r).
+      x-permission: admin.staff.manage
       x-business-rules: [BR-83]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
@@ -23060,8 +23514,11 @@ paths:
       tags: [Warehouse Staff]
       operationId: listStaffDocuments
       summary: List warehouse staff documents
-      description: Returns all identity documents uploaded for a staff member (BR-83).
-      x-permission: admin.staff.list_view
+      description: |
+        Returns all identity documents uploaded for a staff member (BR-83). Gated on `admin.staff.manage` (since 2026-12-11; the same holders as
+        `admin.staff.list_view` for every role except SUB_WH_ADMIN), so the Sub Warehouse Admin
+        roster grant does not reach this personal data (BR-84r).
+      x-permission: admin.staff.manage
       x-business-rules: [BR-83]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
@@ -23118,8 +23575,11 @@ paths:
       tags: [Warehouse Staff]
       operationId: getStaffEmergencyContact
       summary: Read warehouse staff emergency contact
-      description: Returns emergency contact details for a staff member (BR-83).
-      x-permission: admin.staff.list_view
+      description: |
+        Returns emergency contact details for a staff member (BR-83). Gated on `admin.staff.manage` (since 2026-12-11; the same holders as
+        `admin.staff.list_view` for every role except SUB_WH_ADMIN), so the Sub Warehouse Admin
+        roster grant does not reach this personal data (BR-84r).
+      x-permission: admin.staff.manage
       x-business-rules: [BR-83]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
@@ -23179,8 +23639,12 @@ paths:
         warehouse; `warehouseId` naming another is 404 (BR-84). A Main Warehouse Admin with no
         assigned warehouse sees all four (confirmed by the owner 2026-10-11).
 
-        A Sub Warehouse Admin gets 403: this response names staff, and a Sub Warehouse Admin cannot
-        list staff, so it has no attendance access (owner decision 2026-10-11, BR-83).
+        A Sub Warehouse Admin sees its own warehouse only (BR-84r, owner instruction 2026-12-11).
+
+        Two shapes (BR-84r, owner decision 2026-12-16): a caller holding `admin.staff.manage` for the
+        staff member's warehouse (Super Admin, Tohfa Admin, Main Warehouse Admin) gets the full
+        rows; any other caller (a Sub Warehouse Admin) gets the `...Limited` rows: staff id, name,
+        designation and the attendance only, built from a server-side allow-list.
 
         UNCONFIRMED: `admin.staff.attendance.view` is a documented spec gap (owner approval pending
         for its other grants). The roll call does not exclude staff who joined after `date`.
@@ -23214,6 +23678,11 @@ paths:
         caller's scope is 404. A from/to range is capped by
         `system_config.staff_attendance_max_range_days` (366 by default, UNCONFIRMED), else 422; a
         month is never capped (BR-84).
+
+        Two shapes (BR-84r, owner decision 2026-12-16): a caller holding `admin.staff.manage` for the
+        staff member's warehouse (Super Admin, Tohfa Admin, Main Warehouse Admin) gets the full
+        rows; any other caller (a Sub Warehouse Admin) gets the `...Limited` rows: staff id, name,
+        designation and the attendance only, built from a server-side allow-list. `totals` is the same for both.
       x-permission: admin.staff.attendance.view
       x-business-rules: [BR-84]
       parameters:
@@ -23244,9 +23713,14 @@ paths:
         an inclusive date range (per staff: pass `staffId`; per date: `from` = `to`). `summary`
         counts EVERY matching row, not only the page. Warehouse-scoped: a caller confined to one
         warehouse (a Main Warehouse Admin with an assigned warehouse) sees only that warehouse;
-        `staffId` or `warehouseId` outside the scope is 404. A Sub Warehouse Admin gets 403 (it
-        cannot list staff; owner decision 2026-10-11, BR-83). A range with
+        `staffId` or `warehouseId` outside the scope is 404. A Sub Warehouse Admin sees its own
+        warehouse only (BR-84r). A range with
         both `from` and `to` is capped by `system_config.staff_attendance_max_range_days` (BR-84).
+
+        Two shapes (BR-84r, owner decision 2026-12-16): a caller holding `admin.staff.manage` for the
+        staff member's warehouse (Super Admin, Tohfa Admin, Main Warehouse Admin) gets the full
+        rows; any other caller (a Sub Warehouse Admin) gets the `...Limited` rows: staff id, name,
+        designation and the attendance only, built from a server-side allow-list. `summary` and `page` are the same for both.
       x-permission: admin.staff.attendance.view
       x-business-rules: [BR-84]
       parameters:
@@ -23259,14 +23733,19 @@ paths:
         - { $ref: '#/components/parameters/LimitParam' }
       responses:
         '200':
-          description: A page of attendance rows with the summary of the filtered set.
+          description: A page of attendance rows with the summary of the filtered set. `StaffAttendance` rows with `admin.staff.manage`, else `StaffAttendanceLimited` (BR-84r).
           content:
             application/json:
               schema:
                 type: object
                 required: [items, summary, page]
                 properties:
-                  items: { type: array, items: { $ref: '#/components/schemas/StaffAttendance' } }
+                  items:
+                    type: array
+                    items:
+                      oneOf:
+                        - { $ref: '#/components/schemas/StaffAttendance' }
+                        - { $ref: '#/components/schemas/StaffAttendanceLimited' }
                   summary: { $ref: '#/components/schemas/StaffAttendanceCounts' }
                   page: { $ref: '#/components/schemas/PageMeta' }
         '401': { $ref: '#/components/responses/Unauthorized' }
@@ -23293,8 +23772,26 @@ paths:
         deactivated staff member is 409; a staff member outside the caller's warehouse scope (or
         unknown) is 404. `status` is exactly PRESENT, ABSENT or LEAVE (the three the designed
         screens show; no half day). `checkIn` and `checkOut` are allowed only for PRESENT, a
-        `checkOut` needs a `checkIn` and cannot precede it. No edit window is enforced: none is
-        stated by the owner.
+        `checkOut` needs a `checkIn` and cannot precede it. No edit window is enforced for an
+        actor that holds `admin.staff.attendance.correct` (Super Admin, Main).
+
+        Today only without `admin.staff.attendance.correct` (BR-84q, owner instruction 2026-12-11,
+        awaiting sign-off): a `date` BEFORE today (Asia/Kolkata) also needs that code, which the
+        server resolves for the same actor; without it (a Sub Warehouse Admin) the request is 403
+        `ATTENDANCE_PAST_DAY_LOCKED` and nothing is read or written. A Sub Warehouse Admin marks
+        its own warehouse only: another warehouse's staff is 404 (BR-84r).
+
+        No correction without `admin.staff.attendance.correct` (BR-84t, user instruction 2026-12-11,
+        awaiting sign-off), today included: a mark that would CHANGE an already-recorded fact of the
+        day (a different `status`, or a `checkIn`, `checkOut` or `note` that is already set and would
+        be overwritten or cleared) is 403 `ATTENDANCE_CORRECTION_LOCKED` and nothing is written. A
+        first mark, filling in a missing `checkIn` or `checkOut` (or a first `note`), and an
+        identical replay (no update, history or audit row) stay allowed for every caller with
+        `admin.staff.attendance.mark`.
+
+        Response shape (BR-84r, owner decision 2026-12-16): `StaffAttendance` for a caller holding
+        `admin.staff.manage` for the staff member's warehouse; `StaffAttendanceLimited` (staff id,
+        name, designation and the day's attendance) for any other caller (a Sub Warehouse Admin).
       x-permission: admin.staff.attendance.mark
       x-business-rules: [BR-84]
       parameters:
@@ -23307,15 +23804,21 @@ paths:
             schema: { $ref: '#/components/schemas/StaffAttendanceMark' }
       responses:
         '200':
-          description: Correction or identical replay; the day's row.
+          description: Correction or identical replay; the day's row (`StaffAttendanceLimited` without `admin.staff.manage`, BR-84r).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/StaffAttendance' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/StaffAttendance' }
+                  - { $ref: '#/components/schemas/StaffAttendanceLimited' }
         '201':
-          description: The day's row was created.
+          description: The day's row was created (`StaffAttendanceLimited` without `admin.staff.manage`, BR-84r).
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/StaffAttendance' }
+              schema:
+                oneOf:
+                  - { $ref: '#/components/schemas/StaffAttendance' }
+                  - { $ref: '#/components/schemas/StaffAttendanceLimited' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/WarehouseStaffForbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
@@ -23332,6 +23835,11 @@ paths:
         Every creation and change of the day's row, oldest first, with the previous and the new
         values and who changed it. 404 when the staff member has no row for the day or is outside
         the caller's scope (BR-84).
+
+        Two item shapes (BR-84r, owner decision 2026-12-16): a caller holding `admin.staff.manage`
+        for the staff member's warehouse gets `StaffAttendanceHistoryItem`; any other caller (a Sub
+        Warehouse Admin) gets `StaffAttendanceHistoryItemLimited`: the change and when it was made,
+        without the history row id and without `changedBy`.
       x-permission: admin.staff.attendance.view
       x-business-rules: [BR-84]
       parameters:
@@ -23358,7 +23866,15 @@ paths:
         Applies up to 200 marks for one Asia/Kolkata day in ONE transaction: if any entry fails
         (unknown or out-of-scope staff 404, deactivated staff 409, future date 422) nothing is
         applied (BR-84). A staff member may appear once. Same per-entry semantics, history and audit
-        as the single mark; replaying the same request changes nothing (all `unchanged`).
+        as the single mark; replaying the same request changes nothing (all `unchanged`). A past
+        `date` without `admin.staff.attendance.correct` is 403 `ATTENDANCE_PAST_DAY_LOCKED` for
+        the whole request (BR-84q); one out-of-scope staff member makes the whole request 404 (BR-84r);
+        without `admin.staff.attendance.correct` one entry that would change an already-recorded
+        mark makes the whole request 403 `ATTENDANCE_CORRECTION_LOCKED` (BR-84t), so "mark the
+        unmarked as present" works only on staff that are still unmarked or repeat their mark.
+
+        `items` are `StaffAttendance` for a caller holding `admin.staff.manage` for the staff
+        member's warehouse, else `StaffAttendanceLimited` (BR-84r, owner decision 2026-12-16).
       x-permission: admin.staff.attendance.mark
       x-business-rules: [BR-84]
       parameters:
@@ -23858,8 +24374,14 @@ paths:
         change `summary`. `sort` picks the order; the cursor carries the sort value and the id, so
         a cursor minted for another `sort` is 422 `VALIDATION_FAILED`. Every item also carries
         `issueCount` and `ticketCount`.
+
+        GST & business record (BR-323): every item carries `gstRecordStatus` (`RECORDED` /
+        `INCOMPLETE` for B2B and HORECA, `null` for RETAIL) and `missingRequired`. `segment` keeps
+        only individual or only business customers; `gstRecord` keeps only business customers whose
+        record has that status. Like the other filters they narrow the visible set and do not change
+        `summary`; `summary.businessIncomplete` counts the whole visible set.
       x-permission: customer.list.view
-      x-business-rules: [BR-91, BR-92, BR-98, BR-115]
+      x-business-rules: [BR-91, BR-92, BR-98, BR-115, BR-323]
       parameters:
         - name: q
           in: query
@@ -23889,6 +24411,14 @@ paths:
             type: string
             enum: [name, -name, createdAt, -createdAt, lifetimeValue, -lifetimeValue, totalOrders, -totalOrders]
             default: name
+        - name: segment
+          in: query
+          description: '`INDIVIDUAL` = RETAIL customers only, `BUSINESS` = B2B and HORECA only (BR-323).'
+          schema: { type: string, enum: [INDIVIDUAL, BUSINESS] }
+        - name: gstRecord
+          in: query
+          description: 'Only business customers whose GST & business record has this status (BR-323). Implies business customers.'
+          schema: { $ref: '#/components/schemas/GstRecordStatus' }
         - { $ref: '#/components/parameters/CursorParam' }
         - { $ref: '#/components/parameters/LimitParam' }
       responses:
@@ -23931,6 +24461,95 @@ paths:
         '422': { $ref: '#/components/responses/UnprocessableEntity' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /admin/customers/dashboard:
+    get:
+      tags: [Customers]
+      operationId: getAdminCustomerDashboard
+      summary: Customer management dashboard metrics and registration trend
+      description: |
+        Returns total and type counts across the caller's visible customer set (BR-91), plus
+        period-filtered new registrations, recent non-cancelled orders, and registration trend
+        buckets in Asia/Kolkata (IST).
+      x-permission: customer.list.view
+      x-business-rules: [BR-91, BR-98]
+      parameters:
+        - in: query
+          name: period
+          required: false
+          schema:
+            type: string
+            enum: [thisWeek, lastWeek, thisMonth, last30Days, allTime]
+            default: thisWeek
+      responses:
+        '200':
+          description: Dashboard metrics and registration trend for the selected period.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCustomerDashboardResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/customers/support-tickets:
+    get:
+      tags: [Customers]
+      operationId: listAdminCustomerSupportInbox
+      summary: Central customer support inbox (every visible customer's tickets)
+      description: |
+        Every support ticket raised by a customer the caller can see, newest first
+        (`created_at` DESC, id DESC), in one list, so an admin does not have to open each customer
+        (BR-328). Scope `all` (SUPER_ADMIN, TOHFA_ADMIN) lists every customer's tickets; scope `own`
+        (MAIN_WH_ADMIN, SUB_WH_ADMIN) lists only the tickets of customers visible under BR-91 (an
+        order or a top-up at the actor's warehouse, or `preferred_warehouse_id` equal to it), applied
+        in SQL. Out-of-scope tickets are simply absent: the page is empty, never 403. Farmer tickets
+        (`support_tickets.customer_id` NULL, and `/admin/support-tickets`) are never listed here.
+        Each row is the `AdminCustomerSupportTicket` shape with the same BR-97 redaction (per
+        customer, for an `own` actor) plus the customer's id, name and code; no contact field (BR-92).
+        Open a row with `GET /admin/customers/{customerId}/support-tickets/{ticketId}`; replies go to
+        `POST .../replies` (double-gated, BR-97d).
+        Each row carries `assignedTo` (BR-329), and `assignee` narrows the list by it, always
+        inside the BR-91 visibility (it never widens it).
+      x-permission: customer.support_history.view
+      x-business-rules: [BR-328, BR-329, BR-91, BR-97, BR-92]
+      parameters:
+        - { $ref: '#/components/parameters/CursorParam' }
+        - { $ref: '#/components/parameters/LimitParam' }
+        - in: query
+          name: status
+          required: false
+          description: 'Only tickets in this status (API vocabulary; `IN_PROGRESS` matches the stored `INVESTIGATING`).'
+          schema:
+            type: string
+            enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED, CANCELLED]
+        - in: query
+          name: assignee
+          required: false
+          description: |
+            BR-329: `me` = tickets assigned to the caller (resolved from the access token, never
+            from a parameter); `unassigned` = tickets with no assignee; a user id = tickets assigned
+            to that admin. Any other value is 422.
+          schema:
+            oneOf:
+              - { type: string, enum: [me, unassigned] }
+              - { type: string, format: uuid }
+      responses:
+        '200':
+          description: A page of tickets across the visible customers.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, page]
+                additionalProperties: false
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AdminCustomerSupportInboxItem' } }
+                  page: { $ref: '#/components/schemas/PageMeta' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
   /admin/customers/{customerId}:
     get:
       tags: [Customers]
@@ -23939,10 +24558,12 @@ paths:
       description: |
         404, not 403, when the customer does not exist or is outside the caller's scope (BR-91), with
         the same body in both cases. For an `own` actor the response is masked (BR-92): name, masked
-        mobile, customer code and non-personal aggregates only; `mobile`, `email` and `addresses` are
-        absent.
+        mobile, customer code and non-personal aggregates only; `mobile`, `email`, `addresses`,
+        `businessPhone`, `businessEmail` and `businessAddress` are absent. The GST & business record
+        (`gstRecordStatus`, `missingRequired`), `invoicesIssued` and `updatedAt` are always present
+        (BR-323).
       x-permission: customer.detail.view
-      x-business-rules: [BR-91, BR-92]
+      x-business-rules: [BR-91, BR-92, BR-323]
       parameters:
         - { $ref: '#/components/parameters/CustomerIdPathParam' }
       responses:
@@ -23965,8 +24586,16 @@ paths:
         Authorized by `customer.profile.edit` (BR-160). Allows updating customer name, email, business name, business type,
         customer type, preferred warehouse, and address. `mobile` is locked per BR-33 and cannot be modified.
         Editing `gstin` requires `customer.gst_details.manage` permission and resets `gstVerified` to false.
+
+        BR-323: also edits `contactPerson`, `businessPhone`, `businessEmail` and the billing address
+        (`businessAddress`, a `customer_addresses` row that is never the default; `null` clears it).
+        `registeredBusinessName`, `gstRegisteredAddress`, `gstin` and `gstVerified` need a non-`view`
+        `customer.gst_details.manage` scope (403 `FORBIDDEN` otherwise). A malformed field is 422
+        `VALIDATION_FAILED` keyed `body.<field>`. `gstVerified` is kept for compatibility; no GST
+        verification service is integrated and it does not affect `gstRecordStatus`. The audit row
+        names the changed fields and never carries contact or address values. Returns the detail.
       x-permission: customer.profile.edit
-      x-business-rules: [BR-160, BR-33]
+      x-business-rules: [BR-160, BR-33, BR-323]
       parameters:
         - { $ref: '#/components/parameters/CustomerIdPathParam' }
       requestBody:
@@ -24276,6 +24905,55 @@ paths:
         '422':
           $ref: '#/components/responses/UnprocessableEntity'
           description: '`VALIDATION_FAILED`: invalid body, or the reply names a farmer identity (BR-97c).'
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /admin/customers/{customerId}/support-tickets/{ticketId}/assign:
+    patch:
+      tags: [Customers]
+      operationId: assignAdminCustomerSupportTicket
+      summary: Assign a customer support ticket to an admin (or un-assign it)
+      description: |
+        Sets `support_tickets.assigned_to` (BR-329), the customer-ticket counterpart of
+        `PATCH /admin/support-tickets/{id}/assign` (farmer help-desk). Only
+        `support.ticket.manage_any` may assign (SUPER_ADMIN and TOHFA_ADMIN, both scope `all`);
+        every other role is 403. The resolved scope also decides customer visibility (BR-91).
+
+        `assignedToUserId` is required: a user id assigns, `null` un-assigns. A user id must be an
+        ACTIVE, not deleted user holding a current role that grants `support.ticket.manage_any`
+        (422 `VALIDATION_FAILED` with `errors["body.assignedToUserId"]` otherwise). The ticket row is
+        locked for the change; a `CLOSED` ticket cannot be (re)assigned (409
+        `INVALID_STATE_TRANSITION`). `updated_at` is set, and one audit row
+        `customer_support_ticket.assign` (entity `support_ticket`, before / after assignee id and
+        the customer id, no names) is written in the same transaction. Sending the current assignee
+        again changes nothing: no write and no audit row, the same detail is returned (a safe replay).
+
+        Errors: 404 `NOT_FOUND` when the customer is outside the scope or the ticket is not this
+        customer's (never 403, BR-91). Returns the ticket detail after the change.
+      x-permission: support.ticket.manage_any
+      x-business-rules: [BR-329, BR-91, BR-35]
+      parameters:
+        - { $ref: '#/components/parameters/CustomerIdPathParam' }
+        - { name: ticketId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AdminCustomerSupportAssignRequest' }
+      responses:
+        '200':
+          description: The ticket after the change.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AdminCustomerSupportTicketDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          $ref: '#/components/responses/Conflict'
+          description: '`INVALID_STATE_TRANSITION`: the ticket is CLOSED.'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+          description: '`VALIDATION_FAILED`: invalid body, or the assignee is not an active admin holding `support.ticket.manage_any`.'
         '500': { $ref: '#/components/responses/ServerError' }
 
   /admin/sales/summary:
@@ -25715,10 +26393,18 @@ paths:
     post:
       tags: [Cart & Orders]
       operationId: cancelOwnOrder
-      summary: Cancel caller's own CONFIRMED order (BR-241)
-      description: Allows a customer to cancel their own order while status is `CONFIRMED` (before packing), refunding wallet-paid amounts, putting the stock the checkout took back on the same batches as `RETURN_IN` stock-ledger rows (BR-249) in the same transaction, issuing a full `CREDIT_NOTE` (reason `ORDER_CANCELLED`) against the order's checkout invoice in the same transaction (BR-252; skipped when the order has no checkout invoice; a refused credit note rolls the whole cancel back), and recording `order_status_history` + `audit_log`. A repeat cancel is 409, restocks nothing and issues no second credit note.
+      summary: Cancel caller's own CONFIRMED wallet order (BR-241) or unpaid gateway order (BR-317)
+      description: |
+        BR-317 (owner decision 2026-12-15): for an order paid by UPI / CARD / NETBANKING the cancel is
+        accepted only while it is `PENDING_PAYMENT`: the order becomes `CANCELLED`, its stock hold goes
+        back to the allocations exactly once and a booked delivery slot is released, with history and
+        `audit_log` in the same transaction; no money moves; the response is the full `Order`. In any
+        other status such an order is 409 `ORDER_NOT_AWAITING_PAYMENT` (a paid gateway order is not
+        refunded to the wallet by this endpoint). BR-330: the order's open payment attempt is closed in the
+        same transaction, so the payment can no longer be made. WALLET orders (below) are unchanged.
+        Allows a customer to cancel their own order while status is `CONFIRMED` (before packing), refunding wallet-paid amounts, putting the stock the checkout took back on the same batches as `RETURN_IN` stock-ledger rows (BR-249) in the same transaction, issuing a full `CREDIT_NOTE` (reason `ORDER_CANCELLED`) against the order's checkout invoice in the same transaction (BR-252; skipped when the order has no checkout invoice; a refused credit note rolls the whole cancel back), and recording `order_status_history` + `audit_log`. A repeat cancel is 409, restocks nothing and issues no second credit note.
       x-permission: order.cancel_own
-      x-business-rules: [BR-241, BR-249, BR-252]
+      x-business-rules: [BR-241, BR-249, BR-252, BR-317]
       parameters:
         - { $ref: '#/components/parameters/IdParam' }
       requestBody:
@@ -25731,7 +26417,7 @@ paths:
                 reason: { type: string, maxLength: 500 }
       responses:
         '200':
-          description: Order cancelled.
+          description: Order cancelled. A wallet order returns `{id, orderNumber, status}`; an unpaid gateway order returns the full `Order` (a superset of those three fields).
           content:
             application/json:
               schema:
@@ -25744,7 +26430,11 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/NotFound' }
-        '409': { $ref: '#/components/responses/Conflict' }
+        '409':
+          description: '`CONFLICT` for a wallet order that is not `CONFIRMED` (including a repeat cancel); `ORDER_NOT_AWAITING_PAYMENT` for a UPI/CARD/NETBANKING order that is not `PENDING_PAYMENT` (BR-317).'
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
         '500': { $ref: '#/components/responses/ServerError' }
 
 components:
@@ -25956,11 +26646,14 @@ components:
           schema: { $ref: '#/components/schemas/Problem' }
     WarehouseStaffForbidden:
       description: |
-        `FORBIDDEN`: the caller's roles do not grant this operation's permission. A Sub Warehouse
-        Admin ALWAYS gets 403 on every warehouse staff and attendance operation, for its own
-        warehouse's staff too: it cannot list staff (`admin.staff.list_view` is `none`), so it holds
-        none of the staff or attendance codes (owner decision 2026-10-11, BR-83). Farmers, customers
-        and Farmer Admins get 403 as well; a Tohfa Admin gets 403 on the attendance marks.
+        `FORBIDDEN`: the caller's roles do not grant this operation's permission. Since the owner
+        instruction of 2026-12-11 (awaiting sign-off) a Sub Warehouse Admin may list and read its
+        own warehouse's staff and read and mark its attendance, but gets 403 on every staff write
+        and on the bank, documents and emergency-contact reads (`admin.staff.manage` is `none`);
+        on a mark for a day before today it gets 403 `ATTENDANCE_PAST_DAY_LOCKED` (BR-84q), and on
+        a mark that would change an already-recorded mark 403 `ATTENDANCE_CORRECTION_LOCKED` (BR-84t).
+        Farmers, customers and Farmer Admins get 403 as well; a Tohfa Admin gets 403 on the
+        attendance marks.
       content:
         application/problem+json:
           schema: { $ref: '#/components/schemas/Problem' }
@@ -27182,6 +27875,8 @@ components:
         * `EMAIL_DELIVERY_FAILED` — the email transport failed to deliver the message (BR-184).
         * `AUDIT_QUARTER_TAKEN` — that farmer already has a non-cancelled audit in this fiscal year and quarter (BR-03).
         * `STAFF_EMPLOYEE_ID_TAKEN` — another ACTIVE warehouse staff member already holds that employee id, case-insensitively; HTTP 409 (BR-295).
+        * `ATTENDANCE_PAST_DAY_LOCKED` — staff attendance for a day before today (Asia/Kolkata) was marked or corrected by an actor without `admin.staff.attendance.correct` (a Sub Warehouse Admin marks today only); HTTP 403 (BR-84q).
+        * `ATTENDANCE_CORRECTION_LOCKED` — a staff attendance mark would change an already-recorded fact of the day (a different status, or a check-in, check-out or note already set being overwritten or cleared) and the actor lacks `admin.staff.attendance.correct` (a Sub Warehouse Admin cannot correct attendance; a first mark and filling in a missing time stay allowed); HTTP 403 (BR-84t).
         * `ADMIN_EMAIL_TAKEN` — another live user account already holds that email address, case-insensitively, so a new admin login cannot use it; HTTP 409 (BR-297).
         * `SCORE_OUT_OF_RANGE` — a rating or audit category score is out of range (BR-06).
         * `AUDIT_INCOMPLETE` — an audit cannot be completed because one or more of its 10 category scores is missing; a missing category is incomplete, not zero (BR-06).
@@ -27203,7 +27898,13 @@ components:
         * `SALE_PRICE_CHANGED` — a sale line price differs from the quote the client echoed back; re-quote and confirm (BR-89). HTTP 409.
         * `SALE_STOCK_CHANGED` — stock or the LIVE_MARKET allocation fell below a sale line quantity since the quote (BR-89, BR-95). HTTP 409.
         * `WALKIN_WALLET_NOT_ALLOWED` — a walk-in sale (no customer record) cannot be paid by WALLET (BR-86). HTTP 422.
-        * `PAYMENT_PENDING` — the sale UPI payment is not yet confirmed (BR-94). HTTP 409.
+        * `PAYMENT_PENDING` — the sale UPI payment is not yet confirmed (BR-94). HTTP 409. (`POST /orders/{id}/payment/verify` uses the same code in its 202 body, BR-316.)
+        * `PAYMENT_METHOD_DISABLED` — customer checkout or quote named a payment method that is switched off (cash, BR-318). HTTP 422.
+        * `PAYMENT_GATEWAY_UNAVAILABLE` — the payment gateway is not configured, refused the order, or `checkout.gateway_payment_window_minutes` is not configured, so a UPI/CARD/NETBANKING checkout cannot start; nothing is written (BR-315). HTTP 503.
+        * `PAYMENT_SIGNATURE_INVALID` — the Razorpay checkout signature does not verify for this order's gateway order (BR-316). HTTP 422.
+        * `PAYMENT_AMOUNT_MISMATCH` — the captured gateway amount differs from the order's server total (BR-316). HTTP 409.
+        * `ORDER_PAYMENT_EXPIRED` — the payment can no longer be made because the order was cancelled (payment window passed, customer or admin cancel) or its stock was moved (BR-330); the payment attempt is closed with the order. Money already paid at the gateway before the change is marked refund-due (paymentStatus REFUND_DUE) (BR-316, BR-317). HTTP 409.
+        * `ORDER_NOT_AWAITING_PAYMENT` — the order is not a gateway order awaiting payment, so it cannot be verified or payment-cancelled (BR-317). HTTP 409.
         * `PASSWORD_ALREADY_SET` — `POST /auth/me/set-password` only sets a first password and this account already has one (BR-142). HTTP 409.
         * `ROLE_NOT_HELD` — `POST /auth/switch-role` named a role the signed-in account does not hold; FARMER also needs a live farmers row (BR-262). HTTP 403.
         * `WALLET_TRANSFER_DISABLED` — customer-to-customer wallet transfers are switched off (`system_config.wallet_transfer.enabled`, BR-150). HTTP 403.
@@ -27315,7 +28016,7 @@ components:
       properties:
         purpose:
           type: string
-          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, GROUP_POST_MEDIA, CROP_IMAGE, ARTICLE_IMAGE, STAFF_PHOTO, STAFF_DOCUMENT]
+          enum: [FARMER_DOCUMENT, CERTIFICATE, LISTING_PHOTO, GRN_PHOTO, QC_PHOTO, QC_ITEM_PHOTO, POD_PHOTO, PROFILE_PHOTO, ISSUE_PHOTO, DIARY_PHOTO, DIARY_VOICE_NOTE, SOIL_TEST_REPORT, PEST_PHOTO, WORKER_PHOTO, WORKER_ID_PROOF, AUDIT_REPORT, WAREHOUSE_DOCUMENT, INPUT_DOCUMENT, GROUP_POST_MEDIA, CROP_IMAGE, ARTICLE_IMAGE, STAFF_PHOTO, STAFF_DOCUMENT]
           description: |
             `CROP_IMAGE` (BR-263) is a crop type's image: only `image/jpeg`, `image/png` or `image/webp`
             (else 422 naming `body.contentType`), and signing it also needs `admin.crop_taxonomy.manage`
@@ -27549,13 +28250,19 @@ components:
       type: string
       enum: [RECEIPT, SALE, TRANSFER_OUT, TRANSFER_IN, ADJUSTMENT, WASTAGE, RETURN_IN, RESERVATION, RELEASE]
 
+    WalletCode:
+      type: string
+      description: 'BR-327 public wallet ID: TOHFA + 8 random digits + a Luhn check digit.'
+      pattern: '^TOHFA[0-9]{9}$'
+      example: TOHFA123456782
+
     TransferRecipient:
       type: object
-      description: A transfer counterparty, masked (BR-150g). Never a customer id.
+      description: A transfer counterparty. Never a customer id, never a full mobile.
       required: [displayName, mobileMasked]
       additionalProperties: false
       properties:
-        displayName: { type: string, description: 'Initial of each name part followed by ***, e.g. "B*** K***".' }
+        displayName: { type: string, description: 'Always the MASKED name for a customer (BR-150g/i): the initial of each name part followed by ***, e.g. "B*** K***", on lookup, create, history and the recent-recipient list. Admins see the full name only on GET /admin/wallet-transfers (BR-150l).' }
         mobileMasked: { type: string, description: All but the last four digits replaced by *. }
 
     WalletTransfer:
@@ -27602,8 +28309,8 @@ components:
 
     WalletTransactionType:
       type: string
-      enum: [TOPUP_CASH, TOPUP_DIGITAL, ORDER_DEBIT, ORDER_REFUND, PAYOUT_DEBIT, SALE_CREDIT, SUBSCRIPTION_DEBIT, ADJUSTMENT, TRANSFER_OUT, TRANSFER_IN]
-      description: '`TRANSFER_OUT` / `TRANSFER_IN` are the two legs of a customer-to-customer wallet transfer (BR-150).'
+      enum: [TOPUP_CASH, TOPUP_DIGITAL, ORDER_DEBIT, ORDER_REFUND, PAYOUT_DEBIT, SALE_CREDIT, SUBSCRIPTION_DEBIT, ADJUSTMENT, TRANSFER_OUT, TRANSFER_IN, TRANSFER_FEE]
+      description: '`TRANSFER_OUT` / `TRANSFER_IN` are the two legs of a customer-to-customer wallet transfer (BR-150); `TRANSFER_FEE` is the sender-only debit row of the transfer fee, written only when the fee is above 0.00 (BR-327, migration 0267).'
 
     AllocationChannel:
       type: string
@@ -27638,8 +28345,8 @@ components:
 
     PaymentMethod:
       type: string
-      enum: [WALLET, UPI, CARD, NETBANKING, COD]
-      description: Wallet is the primary method (BR-17). COD availability is configuration-gated.
+      enum: [WALLET, UPI, CARD, NETBANKING, CASH]
+      description: 'The `payment_method` DB enum (the spec used to say `COD`, which the API never accepted). Wallet is the primary method (BR-17 as amended 2026-12-15); UPI, CARD and NETBANKING are paid through the gateway (BR-315); CASH is refused for customer checkout (BR-318).'
 
     CustomerRegistrationRequest:
       type: object
@@ -33860,6 +34567,26 @@ components:
         expectedDeliveryDate: { type: [string, 'null'], format: date }
         issuedAt: { type: string, format: date-time }
         cropName: { type: [string, 'null'], description: '`crop_master.name`, joined in the read; null when the crop row is missing (BR-119). Admin surface only.' }
+        shortClosedAt: { type: [string, 'null'], format: date-time, description: 'BR-321: when an admin closed the order short; null otherwise. Not on the approval response.' }
+        shortCloseReason:
+          description: 'BR-321: why the order was closed short; null when it was not.'
+          oneOf:
+            - { $ref: '#/components/schemas/ShortfallReason' }
+            - { type: 'null' }
+        shortCloseNote: { type: [string, 'null'], description: 'BR-321: the closing admin''s note; null when none. Admin surface only.' }
+
+    ShortfallReason:
+      type: string
+      description: 'BR-321 (UNCONFIRMED set): why a farmer delivery was short of what the purchase order still expected, or why the order was closed short.'
+      enum: [TRANSIT_LOSS, WEIGHING_DIFFERENCE, PARTIAL_HARVEST, FARMER_NOT_DELIVERED_BALANCE, OTHER]
+
+    PurchaseOrderCloseShort:
+      type: object
+      additionalProperties: false
+      required: [reason]
+      properties:
+        reason: { $ref: '#/components/schemas/ShortfallReason' }
+        note: { type: string, minLength: 1, maxLength: 500, description: 'Trimmed; required when `reason` is `OTHER`.' }
 
     PurchaseOrderListItem:
       description: A row of `GET /admin/purchase-orders`. Admin-only, so the farmer's name is not a BR-16 leak.
@@ -33889,10 +34616,19 @@ components:
         warehouseId: { type: string, format: uuid }
         grossQtyKg: { $ref: '#/components/schemas/Quantity' }
         vehicleNumber: { type: string, maxLength: 20 }
-        photos: { type: array, maxItems: 5, items: { type: string, format: uri } }
+        photoUploadIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+          description: 'BR-314: the receipt''s photos, as the ids of the caller''s own `GRN_PHOTO` uploads (`SignedUploadTarget.id` from `POST /uploads/sign`). Each must be a JPEG, PNG or WebP whose bytes are in storage; EXIF/GPS still in it is stripped before it is attached. Another user''s upload, another purpose, a missing file or a repeated id is 422 on `body.photoUploadIds` and nothing is written.'
+        photos: { type: array, maxItems: 0, items: { type: string }, description: 'Deprecated (BR-314): must be empty or omitted; a non-empty array is 422. Attach photos with `photoUploadIds`.' }
         remarks: { type: string, maxLength: 500 }
         packageCount: { type: integer, minimum: 1, maximum: 100000, description: 'BR-123: how many packages arrived (UNCONFIRMED bound). Send with `packageUnit` or not at all (422 otherwise). Descriptive only: never a quantity.' }
         packageUnit: { $ref: '#/components/schemas/GoodsReceiptPackageUnit' }
+        shortfallReason:
+          $ref: '#/components/schemas/ShortfallReason'
+          description: 'BR-321: required when the server finds the delivery short of what the order still expects; ignored (stored null) when it is not.'
+        shortfallNote: { type: string, minLength: 1, maxLength: 500, description: 'BR-321: trimmed; required when `shortfallReason` is `OTHER` on a short receipt, optional otherwise; ignored when the receipt is not short.' }
 
     GoodsReceiptPackageUnit:
       type: string
@@ -33912,7 +34648,7 @@ components:
         rejectedQtyKg: { $ref: '#/components/schemas/Quantity' }
         rejectionReason: { type: [string, 'null'] }
         vehicleNumber: { type: [string, 'null'] }
-        photos: { type: array, items: { type: string, format: uri } }
+        photos: { type: array, items: { type: string, format: uri }, description: 'BR-314: the receipt''s photos as short-lived signed read URLs (15 minutes), never storage keys.' }
         status: { type: string, enum: [AWAITING_QC, ACCEPTED, PARTIALLY_ACCEPTED, REJECTED, COUNTER_OFFERED] }
         receivedBy: { type: string, format: uuid }
         receivedByName: { type: [string, 'null'], description: '`users.full_name` of `receivedBy`; null when missing (BR-119). Admin surface only.' }
@@ -33928,6 +34664,17 @@ components:
           oneOf:
             - { $ref: '#/components/schemas/GoodsReceiptPackageUnit' }
             - { type: 'null' }
+        shortfallQtyKg:
+          description: 'BR-321: max(0, outstanding before this receipt - grossQtyKg), computed by the server at intake; null when the receipt was not short and for receipts recorded before BR-321.'
+          oneOf:
+            - { $ref: '#/components/schemas/Quantity' }
+            - { type: 'null' }
+        shortfallReason:
+          description: 'BR-321: the reason given for the shortfall; null exactly when `shortfallQtyKg` is.'
+          oneOf:
+            - { $ref: '#/components/schemas/ShortfallReason' }
+            - { type: 'null' }
+        shortfallNote: { type: [string, 'null'], description: 'BR-321: the admin''s note on the shortfall; null when none. Admin surface only, never sent to the farmer.' }
 
     GoodsReceiptDetail:
       description: '`GET /admin/goods-receipts/{id}`: the receipt with its quality check (BR-119).'
@@ -34118,7 +34865,16 @@ components:
         moisturePct: { type: number, minimum: 0, maximum: 100 }
         visualScore: { type: integer, minimum: 0, maximum: 10 }
         defectNotes: { type: string, maxLength: 500 }
-        photos: { type: array, maxItems: 5, items: { type: string, format: uri } }
+        photoUploadIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+          description: 'BR-314: the check''s photos, as the ids of the caller''s own `QC_PHOTO` uploads (`SignedUploadTarget.id` from `POST /uploads/sign`). Each must be a JPEG, PNG or WebP whose bytes are in storage; EXIF/GPS still in it is stripped before it is attached. Another user''s upload, another purpose, a missing file or a repeated id is 422 on `body.photoUploadIds` and nothing is written. Only the storage keys are stored; responses carry signed read URLs (`QualityCheck.photos`).'
+        photos:
+          type: array
+          maxItems: 0
+          items: { type: string }
+          description: 'Deprecated (BR-314): must be empty or omitted; a non-empty array is 422. Attach photos with `photoUploadIds`.'
         priceAdjustment: { $ref: '#/components/schemas/Money', description: 'Signed per-kg adjustment when the assigned grade differs from the listed grade.' }
         storageLocation: { type: string, maxLength: 40, description: 'Copied to the batch the accepted goods are stocked as (BR-106). Free text; when omitted and `storageLocationId` is given, the location''s code is used (BR-125).' }
         storageLocationId: { type: string, format: uuid, description: 'A live, ACTIVE storage location of the receipt''s warehouse (else 422). Stored on the check and linked to the batch, also when a quality counter-offer defers the batch (BR-106, BR-125).' }
@@ -34134,7 +34890,12 @@ components:
         passed: { type: boolean }
         measuredValue: { type: number, minimum: 0, maximum: 9999999.999, description: 'Stored as numeric(10,3).' }
         remarks: { type: string, maxLength: 500 }
-        photoKeys: { type: array, maxItems: 5, default: [], items: { type: string } }
+        photoUploadIds:
+          type: array
+          maxItems: 5
+          items: { type: string, format: uuid }
+          description: 'BR-314: this point''s photos, as the ids of the caller''s own `QC_ITEM_PHOTO` uploads. The same checks as the check''s `photoUploadIds`; another user''s upload, another purpose, a missing file or an id repeated within the point or across the points is 422 on `body.items.N.photoUploadIds` and nothing is written.'
+        photoKeys: { type: array, maxItems: 0, default: [], items: { type: string }, description: 'Deprecated (BR-314): must be empty or omitted; a caller-chosen storage key is refused (422 on `items.N.photoKeys`). Attach photos with `photoUploadIds` on the point.' }
         condition: { $ref: '#/components/schemas/QcConditionLevel' }
 
     QcConditionLevel:
@@ -34160,7 +34921,7 @@ components:
         moisturePct: { type: [number, 'null'] }
         visualScore: { type: [integer, 'null'] }
         defectNotes: { type: [string, 'null'] }
-        photos: { type: array, items: { type: string, format: uri } }
+        photos: { type: array, items: { type: string, format: uri }, description: 'BR-314: the check''s photos as short-lived signed read URLs (15 minutes), never storage keys.' }
         priceAdjustment: { $ref: '#/components/schemas/Money' }
         warehouseId: { type: string, format: uuid }
         listedGrade: { $ref: '#/components/schemas/Grade' }
@@ -34181,7 +34942,7 @@ components:
     QualityCheckItem:
       type: object
       description: One point of the 5-point check, as stored.
-      required: [id, qualityCheckId, parameter, passed, photoKeys]
+      required: [id, qualityCheckId, parameter, passed, photos]
       properties:
         id: { type: string, format: uuid }
         qualityCheckId: { type: string, format: uuid }
@@ -34190,7 +34951,7 @@ components:
         passed: { type: boolean }
         measuredValue: { type: [string, 'null'], description: 'The stored numeric(10,3) as a decimal string, e.g. "12.500" (the request sends a number).' }
         remarks: { type: [string, 'null'] }
-        photoKeys: { type: array, items: { type: string } }
+        photos: { type: array, items: { type: string, format: uri }, description: 'BR-314: this point''s photos as short-lived signed read URLs (15 minutes), never storage keys. Replaces the response `photoKeys`.' }
         condition:
           oneOf:
             - { $ref: '#/components/schemas/QcConditionLevel' }
@@ -34225,6 +34986,7 @@ components:
         goodsReceiptId: { type: [string, 'null'], format: uuid }
         goodsReceiptNumber: { type: [string, 'null'], description: 'Goods receipt number (readable GR-1024 / GRN).' }
         sourceFarmerId: { type: [string, 'null'], format: uuid }
+        sourceFarmerName: { type: [string, 'null'], description: 'The source farmer''s full name (`users.full_name`), for the admin batch traceability view; null when the farmer or user row is missing. Admin-only, never on a customer response (BR-16).' }
         qtyReceivedKg: { $ref: '#/components/schemas/Quantity' }
         qtyAvailableKg: { $ref: '#/components/schemas/Quantity' }
         qtyReservedKg: { $ref: '#/components/schemas/Quantity' }
@@ -34646,7 +35408,7 @@ components:
             Pooled ONLINE availability (BR-24): each batch's ONLINE allocation capped by that batch's
             unclaimed shelf (BR-100), so it never offers stock a DIRECT counter sale already took.
         unit: { type: string, enum: [kg] }
-        photos: { type: array, items: { type: string, format: uri } }
+        photos: { type: array, items: { type: string, format: uri }, description: 'BR-263 / BR-324: the product''s own photo when it has one, else the crop type''s signed admin-uploaded image, else EMPTY ([]). Never a placeholder or default picture: with no picture the app shows an empty tile.' }
         certificationBadges: { type: array, items: { $ref: '#/components/schemas/CertificationType' } }
         warehouseIds:
           type: array
@@ -34758,7 +35520,7 @@ components:
               deeplink: { type: [string, 'null'], description: '`/categories/{id}`, `/products/{id}`, a URL, or null.' }
         sections:
           type: array
-          description: BR-152 live curated rails in sortOrder; items are farm-anonymous Products (BR-16). Empty rails are omitted.
+          description: BR-152 live curated rails in sortOrder, then (BR-322) one rail per category that has products and is not already the target of a curated rail; such a rail's `id` is its category id and its `title` the category name. Items are farm-anonymous Products (BR-16). Empty rails are omitted.
           items:
             type: object
             required: [id, title, subtitle, items]
@@ -35010,6 +35772,7 @@ components:
               unitPrice: { $ref: '#/components/schemas/Money' }
               lineTotal: { $ref: '#/components/schemas/Money' }
               certificationBadges: { type: array, items: { $ref: '#/components/schemas/CertificationType' } }
+              imageUrl: { type: [string, 'null'], description: 'BR-263: the crop type image as a short-lived signed URL; null when the crop has none. Never the storage key.' }
               availability:
                 type: string
                 enum: [OK, LOW_STOCK, UNAVAILABLE]
@@ -35048,7 +35811,9 @@ components:
         deliveryAddressId: { type: [string, 'null'], format: uuid, description: Required when fulfillmentType is HOME_DELIVERY. }
         deliveryDate: { type: string, format: date }
         deliverySlot: { $ref: '#/components/schemas/DeliverySlot' }
-        paymentMethod: { $ref: '#/components/schemas/PaymentMethod' }
+        paymentMethod:
+          allOf: [{ $ref: '#/components/schemas/PaymentMethod' }]
+          description: 'BR-17 as amended 2026-12-15. `WALLET` confirms at once; `UPI`, `CARD`, `NETBANKING` start a gateway payment (order `PENDING_PAYMENT`, BR-315); `CASH` is 422 `PAYMENT_METHOD_DISABLED` (BR-318).'
         notes: { type: string, maxLength: 300 }
 
     OrderSummary:
@@ -35065,16 +35830,16 @@ components:
         thumbnails:
           type: array
           maxItems: 3
-          description: 'Customer order list and detail only (BR-195): up to three items, largest line first, for the order card. Catalog name and an allow-listed CDN image URL; never any farm information (BR-16).'
+          description: 'Customer order list and detail only (BR-195): up to three items, largest line first, for the order card. Catalog name and the crop type''s own image as a short-lived signed URL (BR-263), or null when the crop has none (BR-324: never a placeholder or default picture; the app shows an empty tile). Never any farm information (BR-16).'
           items:
             type: object
             additionalProperties: false
             required: [productName, imageUrl]
             properties:
               productName: { type: string }
-              imageUrl: { type: string, format: uri }
+              imageUrl: { type: [string, 'null'], format: uri, description: 'BR-263 / BR-324: the crop type image as a short-lived signed URL; null when the crop has none. Never a made-up or default picture, never the storage key.' }
         totalAmount: { $ref: '#/components/schemas/Money' }
-        paymentStatus: { type: string, enum: [PENDING, PAID, PARTIALLY_PAID, REFUNDED, FAILED] }
+        paymentStatus: { type: string, enum: [PENDING, PAID, PARTIALLY_PAID, REFUNDED, FAILED, REFUND_DUE], description: '`REFUND_DUE`: a captured payment is owed back (a gateway capture after the order was cancelled, BR-316; a cancelled counter sale, BR-94i).' }
         deliveryDate: { type: [string, 'null'], format: date }
         placedAt: { type: string, format: date-time }
 
@@ -35145,6 +35910,29 @@ components:
             invoiceId: { type: [string, 'null'], format: uuid }
             cancellationReason: { type: [string, 'null'] }
             deliveredAt: { type: [string, 'null'], format: date-time }
+            payment:
+              type: [object, 'null']
+              description: 'BR-315: present only while a UPI/CARD/NETBANKING order is `PENDING_PAYMENT`; absent otherwise. Everything the Razorpay sheet needs. `razorpayKeyId` is the PUBLIC key id (the key secret never leaves the API); `amount` is the server total (the client never sends one).'
+              additionalProperties: false
+              required: [gateway, gatewayOrderId, razorpayKeyId, amount, currency, expiresAt, status]
+              properties:
+                gateway: { type: string, enum: [RAZORPAY] }
+                gatewayOrderId: { type: string, examples: [order_NXf3Kq2b9TzQ1a] }
+                razorpayKeyId: { type: string }
+                amount: { $ref: '#/components/schemas/Money' }
+                currency: { type: string, enum: [INR] }
+                expiresAt: { type: string, format: date-time, description: 'After this the order is cancelled by the expiry sweep and its stock released (BR-317); from system_config checkout.gateway_payment_window_minutes.' }
+                status: { type: string, enum: [OPEN, EXPIRED], description: 'BR-330: OPEN while the payment can still be made; EXPIRED once the platform closed the attempt because the order was cancelled or its stock was moved (the order may still read PENDING_PAYMENT until the sweep cancels it). The app must never open the Razorpay sheet for an EXPIRED block; verify answers 409 ORDER_PAYMENT_EXPIRED.' }
+
+    VerifyOrderPaymentRequest:
+      type: object
+      description: The Razorpay checkout handler response, forwarded as-is (BR-316).
+      additionalProperties: false
+      required: [razorpayOrderId, razorpayPaymentId, razorpaySignature]
+      properties:
+        razorpayOrderId: { type: string, minLength: 1, maxLength: 100 }
+        razorpayPaymentId: { type: string, minLength: 1, maxLength: 100 }
+        razorpaySignature: { type: string, minLength: 1, maxLength: 256 }
 
     OrderTrackingEvent:
       type: object
@@ -35186,6 +35974,11 @@ components:
           properties:
             min: { $ref: '#/components/schemas/Money' }
             max: { $ref: '#/components/schemas/Money' }
+        walletCode:
+          description: Only on `GET /wallets/me`, the caller's own public wallet ID (BR-327); null before migration 0266.
+          oneOf:
+            - { $ref: '#/components/schemas/WalletCode' }
+            - { type: 'null' }
 
     WalletTransaction:
       type: object
@@ -35207,6 +36000,15 @@ components:
         remarks: { type: [string, 'null'] }
         txnCode: { type: string, example: TXN-9F3A1C7B20, description: 'Own ledger (`GET /wallets/me/transactions`) only (BR-197). Display code derived from the ledger id: `TXN-` plus ten upper-case hex characters.' }
         orderNumber: { type: [string, 'null'], description: 'Own ledger only (BR-197). Number of the order a row refers to (`refType` ORDER), null otherwise. An online-checkout `ORDER_DEBIT` row references the cart (`refId` is the cart id), so its order is resolved at read time through the order(s) that cart produced: the number when it produced exactly one order, null when none or several. Only the order number is exposed (BR-16).' }
+        counterparty:
+          description: 'Own ledger only (BR-326). On a wallet-transfer row (`refType` WALLET_TRANSFER: `TRANSFER_IN` / `TRANSFER_OUT`) the other party of the transfer: the sender on the received leg, the recipient on the sent leg, chosen by comparing this row''s wallet with the transfer''s wallets. Their display name (`users.full_name`, trimmed) only: never their id, email or mobile. `null` on every other row, and on a transfer row whose other party has no name.'
+          oneOf:
+            - type: 'null'
+            - type: object
+              required: [displayName]
+              additionalProperties: false
+              properties:
+                displayName: { type: string, minLength: 1, example: Ganesh }
         status:
           type: string
           enum: [COMPLETED]
@@ -35618,6 +36420,54 @@ components:
         status: { type: string, enum: [DRAFT, ISSUED, CANCELLED, CREDIT_NOTED] }
         pdfUrl: { type: [string, 'null'], format: uri }
 
+    InvoiceListItem:
+      description: 'One row of `GET /invoices`: the invoice plus its buyer and order number (BR-325), read in the same query as the row.'
+      allOf:
+        - $ref: '#/components/schemas/Invoice'
+        - type: object
+          required: [buyerName, orderNumber]
+          properties:
+            buyerName: { type: [string, 'null'], description: 'BR-128 rule: the customer''s name, else the walk-in name on the order; null for a farmer-side invoice. Never a mobile (BR-92).' }
+            orderNumber: { type: [string, 'null'], description: 'The number of the order the invoice names; null when it names none, and on a farmer-side invoice.' }
+
+    InvoiceAdminContext:
+      type: object
+      additionalProperties: false
+      description: |
+        BR-325: what an admin invoice detail adds. Built by an explicit allow-list from the invoice
+        row and the order it names; returned only to an admin reader (see `getInvoice`).
+      required: [createdAt, generatedBy, customerCode, order]
+      properties:
+        createdAt: { type: string, format: date-time, description: 'When the invoice was generated (`invoices.created_at`).' }
+        generatedBy:
+          type: [object, 'null']
+          additionalProperties: false
+          description: |
+            `SYSTEM` when the invoice was issued on the checkout path (BR-251), by the buyer's own
+            action (a cancellation credit note) or with no issuer: a customer's name is never shown
+            as the issuer. `STAFF` with the issuing user's name when that user holds a staff role
+            (a counter sale, an admin-created invoice, a staff-refunded return). Null when the
+            issuer is neither and cannot be told reliably.
+          required: [source, staffName]
+          properties:
+            source: { type: string, enum: [SYSTEM, STAFF] }
+            staffName: { type: [string, 'null'] }
+        customerCode: { type: [string, 'null'], description: 'The invoice customer''s code (BR-92 allows the code at every admin scope); null for a walk-in or farmer-side invoice. Never a mobile.' }
+        order:
+          type: [object, 'null']
+          additionalProperties: false
+          description: The order the invoice names; null when it names none.
+          required: [orderNumber, channel, warehouseId, warehouseName, paymentStatus, paymentMethod, discount, placedAt]
+          properties:
+            orderNumber: { type: string }
+            channel: { $ref: '#/components/schemas/SalesChannel' }
+            warehouseId: { type: string, format: uuid }
+            warehouseName: { type: string }
+            paymentStatus: { type: string, enum: [PENDING, PAID, PARTIALLY_PAID, REFUNDED, FAILED] }
+            paymentMethod: { $ref: '#/components/schemas/PaymentMethod' }
+            discount: { $ref: '#/components/schemas/Money' }
+            placedAt: { type: string, format: date-time, description: 'When the order was placed (`orders.placed_at`): the invoice''s "linked to order" time.' }
+
     InvoiceSummary:
       type: object
       description: '`GET /invoices/summary`. Every amount is a sum in integer paise rendered as Money.'
@@ -35653,8 +36503,13 @@ components:
       allOf:
         - $ref: '#/components/schemas/Invoice'
         - type: object
-          required: [buyerName, buyerGstin, seller, originalInvoiceId, originalInvoiceNumber, creditReason, paymentReference]
+          required: [buyerName, buyerGstin, seller, originalInvoiceId, originalInvoiceNumber, creditReason, paymentReference, adminContext]
           properties:
+            adminContext:
+              description: 'BR-325: the admin block for an admin reader; null for a customer or farmer reading their own invoice.'
+              oneOf:
+                - $ref: '#/components/schemas/InvoiceAdminContext'
+                - type: 'null'
             seller:
               type: object
               description: 'BR-211: TOHFA as the seller (BR-16b: never the farmer), from system_config invoice_seller_* keys. Empty strings until the client supplies the real values.'
@@ -37145,6 +38000,21 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
 
+    WarehouseStaffLimited:
+      description: |
+        BR-84r (owner decision 2026-12-16): a staff member as seen by a caller WITHOUT
+        `admin.staff.manage` for the staff member's warehouse (a Sub Warehouse Admin), for a list
+        row and for the detail read. Exactly these three keys: no staff code, warehouse, phone,
+        joined date, status, timestamps, personal, ID, employment, bank, emergency-contact, photo or
+        document field, not even as null. Built server-side from an allow-list.
+      type: object
+      additionalProperties: false
+      required: [id, fullName, designation]
+      properties:
+        id: { type: string, format: uuid }
+        fullName: { type: string }
+        designation: { type: string }
+
     WarehouseStaffDetail:
       description: |
         BR-295 detail view: GET by id, and the result of POST and PATCH. Every detail is present
@@ -37260,6 +38130,24 @@ components:
         createdAt: { type: string, format: date-time }
         updatedAt: { type: [string, 'null'], format: date-time }
 
+    StaffAttendanceLimited:
+      description: |
+        BR-84r (owner decision 2026-12-16): one attendance row for a caller WITHOUT
+        `admin.staff.manage` for the staff member's warehouse (a Sub Warehouse Admin): whose day and
+        the day's attendance. No row id, staff code, warehouse, marker or timestamps.
+      type: object
+      additionalProperties: false
+      required: [staffId, staffName, designation, workDate, status, checkIn, checkOut, note]
+      properties:
+        staffId: { type: string, format: uuid }
+        staffName: { type: string }
+        designation: { type: string }
+        workDate: { type: string, format: date, description: Asia/Kolkata calendar date. }
+        status: { type: string, enum: [PRESENT, ABSENT, LEAVE] }
+        checkIn: { type: [string, 'null'], format: date-time }
+        checkOut: { type: [string, 'null'], format: date-time }
+        note: { type: [string, 'null'] }
+
     StaffAttendanceCounts:
       type: object
       required: [present, absent, leave, total]
@@ -37274,7 +38162,13 @@ components:
       required: [date, items, created, updated, unchanged]
       properties:
         date: { type: string, format: date }
-        items: { type: array, items: { $ref: '#/components/schemas/StaffAttendance' }, description: In request order. }
+        items:
+          type: array
+          description: In request order. `StaffAttendanceLimited` without `admin.staff.manage` (BR-84r).
+          items:
+            oneOf:
+              - { $ref: '#/components/schemas/StaffAttendance' }
+              - { $ref: '#/components/schemas/StaffAttendanceLimited' }
         created: { type: integer }
         updated: { type: integer }
         unchanged: { type: integer, description: Entries that matched the stored values (a replay). }
@@ -37286,26 +38180,11 @@ components:
         date: { type: string, format: date }
         items:
           type: array
+          description: '`StaffRollCallItem` with `admin.staff.manage`, else `StaffRollCallItemLimited` (BR-84r).'
           items:
-            type: object
-            required: [staffId, staffCode, staffName, designation, warehouseId, staffStatus, attendance]
-            properties:
-              staffId: { type: string, format: uuid }
-              staffCode: { type: string }
-              staffName: { type: string }
-              designation: { type: string }
-              warehouseId: { type: string, format: uuid }
-              staffStatus: { type: string, enum: [ACTIVE, INACTIVE] }
-              attendance:
-                type: [object, 'null']
-                description: Null when not marked yet.
-                required: [id, status, checkIn, checkOut, note]
-                properties:
-                  id: { type: string, format: uuid }
-                  status: { type: string, enum: [PRESENT, ABSENT, LEAVE] }
-                  checkIn: { type: [string, 'null'], format: date-time }
-                  checkOut: { type: [string, 'null'], format: date-time }
-                  note: { type: [string, 'null'] }
+            oneOf:
+              - { $ref: '#/components/schemas/StaffRollCallItem' }
+              - { $ref: '#/components/schemas/StaffRollCallItemLimited' }
         summary:
           type: object
           required: [present, absent, leave, notMarked, total]
@@ -37315,6 +38194,47 @@ components:
             leave: { type: integer }
             notMarked: { type: integer }
             total: { type: integer, description: present + absent + leave + notMarked. }
+
+    StaffRollCallItem:
+      type: object
+      required: [staffId, staffCode, staffName, designation, warehouseId, staffStatus, attendance]
+      properties:
+        staffId: { type: string, format: uuid }
+        staffCode: { type: string }
+        staffName: { type: string }
+        designation: { type: string }
+        warehouseId: { type: string, format: uuid }
+        staffStatus: { type: string, enum: [ACTIVE, INACTIVE] }
+        attendance:
+          type: [object, 'null']
+          description: Null when not marked yet.
+          required: [id, status, checkIn, checkOut, note]
+          properties:
+            id: { type: string, format: uuid }
+            status: { type: string, enum: [PRESENT, ABSENT, LEAVE] }
+            checkIn: { type: [string, 'null'], format: date-time }
+            checkOut: { type: [string, 'null'], format: date-time }
+            note: { type: [string, 'null'] }
+
+    StaffRollCallItemLimited:
+      description: BR-84r a roll-call row for a caller without `admin.staff.manage` (a Sub Warehouse Admin) - staff id, name, designation and the day's mark only.
+      type: object
+      additionalProperties: false
+      required: [staffId, staffName, designation, attendance]
+      properties:
+        staffId: { type: string, format: uuid }
+        staffName: { type: string }
+        designation: { type: string }
+        attendance:
+          type: [object, 'null']
+          description: Null when not marked yet.
+          additionalProperties: false
+          required: [status, checkIn, checkOut, note]
+          properties:
+            status: { type: string, enum: [PRESENT, ABSENT, LEAVE] }
+            checkIn: { type: [string, 'null'], format: date-time }
+            checkOut: { type: [string, 'null'], format: date-time }
+            note: { type: [string, 'null'] }
 
     StaffAttendanceSummary:
       type: object
@@ -37332,19 +38252,32 @@ components:
             marked: { type: integer, description: present + absent + leave. }
         byStaff:
           type: array
+          description: The first shape with `admin.staff.manage`; the second (no staff code, no warehouse) without it (BR-84r).
           items:
-            type: object
-            required: [staffId, staffCode, staffName, designation, warehouseId, present, absent, leave, marked]
-            properties:
-              staffId: { type: string, format: uuid }
-              staffCode: { type: string }
-              staffName: { type: string }
-              designation: { type: string }
-              warehouseId: { type: string, format: uuid }
-              present: { type: integer }
-              absent: { type: integer }
-              leave: { type: integer }
-              marked: { type: integer }
+            oneOf:
+              - type: object
+                required: [staffId, staffCode, staffName, designation, warehouseId, present, absent, leave, marked]
+                properties:
+                  staffId: { type: string, format: uuid }
+                  staffCode: { type: string }
+                  staffName: { type: string }
+                  designation: { type: string }
+                  warehouseId: { type: string, format: uuid }
+                  present: { type: integer }
+                  absent: { type: integer }
+                  leave: { type: integer }
+                  marked: { type: integer }
+              - type: object
+                additionalProperties: false
+                required: [staffId, staffName, designation, present, absent, leave, marked]
+                properties:
+                  staffId: { type: string, format: uuid }
+                  staffName: { type: string }
+                  designation: { type: string }
+                  present: { type: integer }
+                  absent: { type: integer }
+                  leave: { type: integer }
+                  marked: { type: integer }
 
     StaffAttendanceHistory:
       type: object
@@ -37353,21 +38286,43 @@ components:
         items:
           type: array
           items:
-            type: object
-            required: [id, action, fromStatus, fromCheckIn, fromCheckOut, fromNote, toStatus, toCheckIn, toCheckOut, toNote, changedBy, createdAt]
-            properties:
-              id: { type: string, format: uuid }
-              action: { type: string, enum: [CREATED, UPDATED] }
-              fromStatus: { type: [string, 'null'], enum: [PRESENT, ABSENT, LEAVE, null] }
-              fromCheckIn: { type: [string, 'null'], format: date-time }
-              fromCheckOut: { type: [string, 'null'], format: date-time }
-              fromNote: { type: [string, 'null'] }
-              toStatus: { type: string, enum: [PRESENT, ABSENT, LEAVE] }
-              toCheckIn: { type: [string, 'null'], format: date-time }
-              toCheckOut: { type: [string, 'null'], format: date-time }
-              toNote: { type: [string, 'null'] }
-              changedBy: { type: string, format: uuid }
-              createdAt: { type: string, format: date-time }
+            oneOf:
+              - { $ref: '#/components/schemas/StaffAttendanceHistoryItem' }
+              - { $ref: '#/components/schemas/StaffAttendanceHistoryItemLimited' }
+
+    StaffAttendanceHistoryItem:
+      type: object
+      required: [id, action, fromStatus, fromCheckIn, fromCheckOut, fromNote, toStatus, toCheckIn, toCheckOut, toNote, changedBy, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        action: { type: string, enum: [CREATED, UPDATED] }
+        fromStatus: { type: [string, 'null'], enum: [PRESENT, ABSENT, LEAVE, null] }
+        fromCheckIn: { type: [string, 'null'], format: date-time }
+        fromCheckOut: { type: [string, 'null'], format: date-time }
+        fromNote: { type: [string, 'null'] }
+        toStatus: { type: string, enum: [PRESENT, ABSENT, LEAVE] }
+        toCheckIn: { type: [string, 'null'], format: date-time }
+        toCheckOut: { type: [string, 'null'], format: date-time }
+        toNote: { type: [string, 'null'] }
+        changedBy: { type: string, format: uuid }
+        createdAt: { type: string, format: date-time }
+
+    StaffAttendanceHistoryItemLimited:
+      description: BR-84r one change of the day for a caller without `admin.staff.manage` (a Sub Warehouse Admin) - no history row id, no `changedBy`.
+      type: object
+      additionalProperties: false
+      required: [action, fromStatus, fromCheckIn, fromCheckOut, fromNote, toStatus, toCheckIn, toCheckOut, toNote, createdAt]
+      properties:
+        action: { type: string, enum: [CREATED, UPDATED] }
+        fromStatus: { type: [string, 'null'], enum: [PRESENT, ABSENT, LEAVE, null] }
+        fromCheckIn: { type: [string, 'null'], format: date-time }
+        fromCheckOut: { type: [string, 'null'], format: date-time }
+        fromNote: { type: [string, 'null'] }
+        toStatus: { type: string, enum: [PRESENT, ABSENT, LEAVE] }
+        toCheckIn: { type: [string, 'null'], format: date-time }
+        toCheckOut: { type: [string, 'null'], format: date-time }
+        toNote: { type: [string, 'null'] }
+        createdAt: { type: string, format: date-time, description: When the change was made. }
 
     Expense:
       type: object
@@ -37872,7 +38827,7 @@ components:
         `mobile` and `email` are ABSENT (not null) — only `name`, `mobileMasked` and `customerCode`
         identify the customer (BR-92). Scope `all` actors also receive `mobile` and `email`.
         No farm field ever appears (BR-16).
-      required: [id, customerCode, name, mobileMasked, customerType, businessName, status, isNew, preferredWarehouseId, totalOrders, lastActivityAt, piiMasked, createdAt, issueCount, ticketCount]
+      required: [id, customerCode, name, mobileMasked, customerType, businessName, businessType, gstin, gstVerified, status, isNew, preferredWarehouseId, totalOrders, lastActivityAt, piiMasked, createdAt, issueCount, ticketCount, contactPerson, registeredBusinessName, gstRegisteredAddress, gstRecordStatus, missingRequired, updatedAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -37883,6 +38838,9 @@ components:
         email: { type: [string, 'null'], format: email, description: Present only when `piiMasked` is false (scope `all`). }
         customerType: { type: string, enum: [RETAIL, B2B, HORECA] }
         businessName: { type: [string, 'null'], description: B2B/Horeca account business name (not a person). }
+        businessType: { type: [string, 'null'], description: Business category or subtype. }
+        gstin: { type: [string, 'null'], description: 15-character GSTIN when provided. }
+        gstVerified: { type: boolean, description: Whether GSTIN has been verified. }
         status: { type: string, enum: [ACTIVE, INACTIVE], description: 'Derived from `system_config.active_customer_window_days` (BR-98).' }
         isNew: { type: boolean, description: Created within the active-customer window (BR-98). }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
@@ -37898,6 +38856,26 @@ components:
           type: integer
           minimum: 0
           description: 'Support tickets of this customer, counted exactly as `GET /admin/customers/{customerId}/support-tickets` lists them (BR-115).'
+        contactPerson: { type: [string, 'null'], description: 'BR-323: the business contact person.' }
+        businessPhone: { type: [string, 'null'], description: 'BR-323: business phone. Personal data: present only when `piiMasked` is false.' }
+        businessEmail: { type: [string, 'null'], description: 'BR-323: business e-mail. Personal data: present only when `piiMasked` is false.' }
+        registeredBusinessName: { type: [string, 'null'], description: 'BR-323: name on the GST registration.' }
+        gstRegisteredAddress: { type: [string, 'null'], description: 'BR-323: address on the GST registration, free text.' }
+        businessAddress:
+          description: 'BR-323: the billing address, or null when none is recorded. Present only when `piiMasked` is false.'
+          oneOf:
+            - { $ref: '#/components/schemas/AdminCustomerAddress' }
+            - { type: 'null' }
+        gstRecordStatus:
+          description: 'BR-323: RECORDED when business name, business type, a format-valid GSTIN and a billing address are all present, else INCOMPLETE; null for a RETAIL customer.'
+          oneOf:
+            - { $ref: '#/components/schemas/GstRecordStatus' }
+            - { type: 'null' }
+        missingRequired:
+          type: array
+          description: 'BR-323: the missing required items, in this order; empty exactly when RECORDED (and for RETAIL).'
+          items: { $ref: '#/components/schemas/GstMissingItem' }
+        updatedAt: { type: string, format: date-time, description: 'BR-323: last change to the customer record (`createdAt` when never changed).' }
 
     AdminCustomerListResponse:
       type: object
@@ -37909,12 +38887,67 @@ components:
         summary:
           type: object
           description: Counts over the whole visible set (all pages), never beyond the caller's scope (BR-91e).
-          required: [total, active, new]
+          required: [total, active, new, individual, business, businessIncomplete]
           additionalProperties: false
           properties:
             total: { type: integer, minimum: 0 }
             active: { type: integer, minimum: 0 }
             new: { type: integer, minimum: 0 }
+            individual: { type: integer, minimum: 0, description: 'RETAIL customers in the visible set.' }
+            business: { type: integer, minimum: 0, description: 'B2B and HORECA customers in the visible set.' }
+            businessIncomplete: { type: integer, minimum: 0, description: 'BR-323: business customers in the visible set whose GST & business record is INCOMPLETE.' }
+
+    GstRecordStatus:
+      type: string
+      enum: [RECORDED, INCOMPLETE]
+      description: 'BR-323: a business customer''s GST & business record. Recorded, never "verified": no GST verification service is integrated.'
+
+    GstMissingItem:
+      type: string
+      enum: [BUSINESS_NAME, BUSINESS_TYPE, GSTIN, BILLING_ADDRESS]
+      description: 'BR-323: a required item of the GST & business record that is missing (GSTIN = absent or not format-valid; BILLING_ADDRESS = no address with line 1, city, state and pincode).'
+
+    AdminCustomerAddress:
+      type: object
+      required: [id, label, line1, line2, city, state, pincode, isDefault]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        label: { type: [string, 'null'] }
+        line1: { type: string }
+        line2: { type: [string, 'null'] }
+        city: { type: string }
+        state: { type: [string, 'null'] }
+        pincode: { type: string }
+        isDefault: { type: boolean }
+
+    CustomerRegistrationTrendBucket:
+      type: object
+      required: [label, startDate, endDate, count]
+      additionalProperties: false
+      properties:
+        label: { type: string }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+        count: { type: integer, minimum: 0 }
+
+    AdminCustomerDashboardResponse:
+      type: object
+      required: [period, total, individual, business, detailsPending, newRegistrations, recentOrders, registrationsTrend]
+      additionalProperties: false
+      properties:
+        period:
+          type: string
+          enum: [thisWeek, lastWeek, thisMonth, last30Days, allTime]
+        total: { type: integer, minimum: 0 }
+        individual: { type: integer, minimum: 0 }
+        business: { type: integer, minimum: 0 }
+        detailsPending: { type: integer, minimum: 0 }
+        newRegistrations: { type: integer, minimum: 0 }
+        recentOrders: { type: integer, minimum: 0 }
+        registrationsTrend:
+          type: array
+          items: { $ref: '#/components/schemas/CustomerRegistrationTrendBucket' }
 
     AdminCustomerDetail:
       type: object
@@ -37922,7 +38955,7 @@ components:
         Allow-list. For scope `own` (`piiMasked: true`) `mobile`, `email` and `addresses` are ABSENT;
         only `name`, `mobileMasked`, `customerCode` and non-personal aggregates are returned (BR-92).
         No farm field ever appears (BR-16).
-      required: [id, customerCode, name, mobileMasked, customerType, businessName, businessType, gstin, gstVerified, status, isNew, preferredWarehouseId, totalOrders, lifetimeValue, walletBalance, lastOrderAt, lastActivityAt, piiMasked, createdAt]
+      required: [id, customerCode, name, mobileMasked, customerType, businessName, businessType, gstin, gstVerified, status, isNew, preferredWarehouseId, totalOrders, lifetimeValue, walletBalance, lastOrderAt, lastActivityAt, piiMasked, createdAt, contactPerson, registeredBusinessName, gstRegisteredAddress, gstRecordStatus, missingRequired, updatedAt, invoicesIssued]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -37962,6 +38995,27 @@ components:
         lastActivityAt: { type: [string, 'null'], format: date-time }
         piiMasked: { type: boolean }
         createdAt: { type: string, format: date-time }
+        contactPerson: { type: [string, 'null'], description: 'BR-323: the business contact person.' }
+        businessPhone: { type: [string, 'null'], description: 'BR-323: business phone. Personal data: present only when `piiMasked` is false.' }
+        businessEmail: { type: [string, 'null'], description: 'BR-323: business e-mail. Personal data: present only when `piiMasked` is false.' }
+        registeredBusinessName: { type: [string, 'null'], description: 'BR-323: name on the GST registration.' }
+        gstRegisteredAddress: { type: [string, 'null'], description: 'BR-323: address on the GST registration, free text.' }
+        businessAddress:
+          description: 'BR-323: the billing address, or null when none is recorded. Present only when `piiMasked` is false.'
+          oneOf:
+            - { $ref: '#/components/schemas/AdminCustomerAddress' }
+            - { type: 'null' }
+        gstRecordStatus:
+          description: 'BR-323: RECORDED when business name, business type, a format-valid GSTIN and a billing address are all present, else INCOMPLETE; null for a RETAIL customer.'
+          oneOf:
+            - { $ref: '#/components/schemas/GstRecordStatus' }
+            - { type: 'null' }
+        missingRequired:
+          type: array
+          description: 'BR-323: the missing required items, in this order; empty exactly when RECORDED (and for RETAIL).'
+          items: { $ref: '#/components/schemas/GstMissingItem' }
+        updatedAt: { type: string, format: date-time, description: 'BR-323: last change to the customer record (`createdAt` when never changed).' }
+        invoicesIssued: { type: integer, minimum: 0, description: 'BR-323: the customer''s ISSUED or CREDIT_NOTED invoices, credit notes excluded.' }
 
     CustomerAddressInput:
       type: object
@@ -37988,6 +39042,7 @@ components:
         businessName: { type: [string, 'null'], maxLength: 200 }
         businessType: { type: [string, 'null'], maxLength: 100 }
         gstin: { type: [string, 'null'], pattern: '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$' }
+        gstVerified: { type: boolean }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
         address: { $ref: '#/components/schemas/CustomerAddressInput' }
         businessAddress: { $ref: '#/components/schemas/CustomerAddressInput' }
@@ -38023,8 +39078,19 @@ components:
         businessName: { type: [string, 'null'], maxLength: 200 }
         businessType: { type: [string, 'null'], maxLength: 100 }
         gstin: { type: [string, 'null'], pattern: '^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][0-9A-Z]{3}$' }
+        gstVerified: { type: boolean, description: 'Kept for compatibility (BR-323): no GST verification service is integrated; the admin app never sends it.' }
         preferredWarehouseId: { type: [string, 'null'], format: uuid }
         address: { $ref: '#/components/schemas/CustomerAddressInput' }
+        contactPerson: { type: [string, 'null'], minLength: 1, maxLength: 100, description: 'BR-323.' }
+        businessPhone: { type: [string, 'null'], pattern: '^\+?[0-9]{10,15}$', description: 'BR-323 (the BR-180 contact-phone pattern).' }
+        businessEmail: { type: [string, 'null'], format: email, maxLength: 254, description: 'BR-323.' }
+        registeredBusinessName: { type: [string, 'null'], minLength: 1, maxLength: 200, description: 'BR-323. Needs customer.gst_details.manage.' }
+        gstRegisteredAddress: { type: [string, 'null'], minLength: 1, maxLength: 500, description: 'BR-323. Needs customer.gst_details.manage.' }
+        businessAddress:
+          description: 'BR-323: the billing address (stored as a non-default customer_addresses row); null clears it.'
+          oneOf:
+            - { $ref: '#/components/schemas/CustomerAddressInput' }
+            - { type: 'null' }
 
     AdminCustomerPurchase:
       type: object
@@ -38119,7 +39185,7 @@ components:
       description: |
         A customer's support ticket (`support_tickets`, migration 0008). Allow-list with no farmer
         field (BR-97, BR-16). There is no `closedAt`: the table records no close time.
-      required: [id, ticketNumber, categoryCode, subject, status, priority, messageCount, resolvedAt, createdAt, updatedAt]
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -38134,10 +39200,44 @@ components:
             `INVESTIGATING` for the second state; it is returned as `IN_PROGRESS`. The other values
             are returned as stored.
         priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-329: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
         messageCount: { type: integer, minimum: 0, description: 'Messages the caller can see: for an `own` actor, internal notes removed under BR-97 are not counted.' }
         resolvedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time, description: '`support_tickets.updated_at`, or `createdAt` when the ticket was never updated (the column is nullable).' }
+
+    AdminCustomerSupportInboxItem:
+      type: object
+      description: |
+        One row of the central support inbox (BR-328): every `AdminCustomerSupportTicket` field, with
+        the same BR-97 redaction and `messageCount` rule, plus the customer the ticket belongs to.
+        Only what BR-92 lets a masked actor see of the customer (id, name, code); no mobile, e-mail
+        or address, and no farmer field (BR-16).
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt, customerId, customerName, customerCode]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        ticketNumber: { type: string }
+        categoryCode: { type: string, enum: [QUALITY, QUANTITY, MISSING, WRONG_ITEM, DAMAGED, LATE, PAYMENT, OTHER] }
+        subject: { type: string, description: 'For an `own` actor, farmer-identifying text and the customer''s own contact details are replaced by `[redacted]` (BR-97, BR-92a).' }
+        status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED, CANCELLED], description: 'As `AdminCustomerSupportTicket.status`.' }
+        priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-329: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
+        messageCount: { type: integer, minimum: 0, description: 'As `AdminCustomerSupportTicket.messageCount`.' }
+        resolvedAt: { type: [string, 'null'], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        customerId: { type: string, format: uuid }
+        customerName: { type: string, description: '`users.full_name` of the customer.' }
+        customerCode: { type: string, description: '`customers.customer_code` (e.g. `CUS-…`), a display code, never a key.' }
 
     AdminCustomerSupportMessage:
       type: object
@@ -38173,7 +39273,7 @@ components:
       description: |
         `AdminCustomerSupportTicket` plus `description` and the thread (oldest first). Same
         allow-list rules (BR-97, BR-16).
-      required: [id, ticketNumber, categoryCode, subject, status, priority, messageCount, resolvedAt, createdAt, updatedAt, description, messages]
+      required: [id, ticketNumber, categoryCode, subject, status, priority, assignedTo, messageCount, resolvedAt, createdAt, updatedAt, description, messages]
       additionalProperties: false
       properties:
         id: { type: string, format: uuid }
@@ -38182,12 +39282,38 @@ components:
         subject: { type: string }
         status: { type: string, enum: [OPEN, IN_PROGRESS, RESOLVED, CLOSED], description: 'DB `INVESTIGATING` is returned as `IN_PROGRESS` (see `AdminCustomerSupportTicket.status`).' }
         priority: { type: string, enum: [LOW, NORMAL, HIGH, URGENT] }
+        assignedTo:
+          oneOf:
+            - { $ref: '#/components/schemas/SupportTicketAssignee' }
+            - { type: 'null' }
+          description: 'BR-329: the admin the ticket is assigned to, or null. Shown to every reader of the ticket.'
         messageCount: { type: integer, minimum: 0 }
         resolvedAt: { type: [string, 'null'], format: date-time }
         createdAt: { type: string, format: date-time }
         updatedAt: { type: string, format: date-time }
         description: { type: string, description: '`support_tickets.description`, or an empty string when it is NULL; redacted like `subject` for an `own` actor.' }
         messages: { type: array, items: { $ref: '#/components/schemas/AdminCustomerSupportMessage' } }
+
+    SupportTicketAssignee:
+      type: object
+      description: |
+        BR-329: the admin a customer support ticket is assigned to. The user id and display name
+        (`users.full_name`) only: no mobile, e-mail, role or any farmer field.
+      required: [id, name]
+      additionalProperties: false
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+
+    AdminCustomerSupportAssignRequest:
+      type: object
+      description: |
+        Body of `PATCH /admin/customers/{customerId}/support-tickets/{ticketId}/assign` (BR-329).
+        `assignedToUserId` is required so an empty body is 422, never an accidental un-assignment.
+      required: [assignedToUserId]
+      additionalProperties: false
+      properties:
+        assignedToUserId: { type: [string, 'null'], format: uuid, description: 'An admin holding `support.ticket.manage_any`, or null to un-assign.' }
 
     AdminCustomerSupportReplyRequest:
       type: object

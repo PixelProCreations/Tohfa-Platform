@@ -22,6 +22,7 @@ import { createFulfilmentService } from './fulfilment.service.js';
 const WH_A = '10000000-0000-4000-8000-0000000000a1';
 const WH_B = '10000000-0000-4000-8000-0000000000b2';
 const PERMISSION = 'order.warehouse.assign';
+const PAYMENT_ID = '20000000-0000-4000-8000-0000000000c3';
 
 interface FakeTx extends Executor {
   statements: string[];
@@ -43,6 +44,8 @@ function harness(opts: {
   unlocked: { status: string; channel: string; warehouseId?: string };
   locked: { status: string; channel: string; warehouseId?: string } | null;
   updatedRows?: number;
+  /** BR-317: what the hold-release lookup finds for the locked order (null = none). */
+  paymentLock?: { status: string; channel: string; fulfillmentType?: string; deliveryDate?: string | null; deliverySlot?: string | null } | null;
 }) {
   const orderId = newId();
   const tx = fakeTx();
@@ -64,10 +67,26 @@ function harness(opts: {
     committed = true;
     return result;
   };
-  const service = createFulfilmentService({ repo, db: {} as Executor, runTx, idempotency: createInMemoryIdempotencyStore() });
+  const paymentRepo = {
+    lockOrder: vi.fn(async () =>
+      opts.paymentLock === undefined || opts.paymentLock === null
+        ? null
+        : { id: orderId, warehouseId: WH_A, fulfillmentType: 'WAREHOUSE_PICKUP', deliveryDate: null, deliverySlot: null, ...opts.paymentLock }),
+    releasePendingOrderHold: vi.fn(async () => [{ allocationId: newId(), qtyKg: '2.000' }]),
+    releaseDeliverySlot: vi.fn(async () => undefined),
+    // BR-330: the open payment attempt(s) the reassignment closes; ids go into the audit row.
+    closeOpenOrderPayments: vi.fn(async () => [PAYMENT_ID]),
+  };
+  const service = createFulfilmentService({
+    repo,
+    db: {} as Executor,
+    runTx,
+    idempotency: createInMemoryIdempotencyStore(),
+    paymentRepo: paymentRepo as never,
+  });
   const actor = { userId: newId(), roles: [{ code: RoleCode.MAIN_WH_ADMIN }], farmerId: null, customerId: null };
   const main: ResolvedScope = aScope({ level: ScopeLevel.ALL, roleCode: RoleCode.MAIN_WH_ADMIN, permission: PERMISSION });
-  return { orderId, tx, repo, service, actor, main, wasCommitted: () => committed };
+  return { orderId, tx, repo, paymentRepo, service, actor, main, wasCommitted: () => committed };
 }
 
 describe('assign-warehouse row lock (fake repo) — BR-85j', () => {
@@ -285,5 +304,78 @@ describeIfDatabase('assign-warehouse races a concurrent status change (PostgreSQ
       [orderId],
     );
     expect(audit.rows[0]!.n).toBe('0');
+  });
+});
+
+describe('BR-317: reassigning an unpaid online order releases its stock hold (fake repos)', () => {
+  it('BR-317: a PENDING_PAYMENT ONLINE order gives its hold back in the same transaction, and the audit row names what was released', async () => {
+    const h = harness({
+      unlocked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      locked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      paymentLock: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+    });
+    await h.service.assignWarehouse(h.actor, h.main, h.orderId, { warehouseId: WH_B });
+    expect(h.paymentRepo.releasePendingOrderHold).toHaveBeenCalledWith(h.tx, h.orderId);
+    expect(h.paymentRepo.releaseDeliverySlot).not.toHaveBeenCalled();
+    expect(h.tx.statements.some((sql) => /INSERT INTO audit_log/i.test(sql))).toBe(true);
+    expect(h.wasCommitted()).toBe(true);
+  });
+
+  it('BR-317: a booked delivery slot of the unpaid order is released with the hold', async () => {
+    const h = harness({
+      unlocked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      locked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      paymentLock: { status: 'PENDING_PAYMENT', channel: 'ONLINE', fulfillmentType: 'DELIVERY', deliveryDate: '2026-12-30', deliverySlot: 'MORNING' },
+    });
+    await h.service.assignWarehouse(h.actor, h.main, h.orderId, { warehouseId: WH_B });
+    expect(h.paymentRepo.releaseDeliverySlot).toHaveBeenCalledWith(h.tx, WH_A, '2026-12-30', 'MORNING');
+  });
+
+  it('BR-317: a CONFIRMED order (stock already sold) releases nothing on reassign', async () => {
+    const h = harness({ unlocked: { status: 'CONFIRMED', channel: 'ONLINE' }, locked: { status: 'CONFIRMED', channel: 'ONLINE' } });
+    await h.service.assignWarehouse(h.actor, h.main, h.orderId, { warehouseId: WH_B });
+    expect(h.paymentRepo.lockOrder).not.toHaveBeenCalled();
+    expect(h.paymentRepo.releasePendingOrderHold).not.toHaveBeenCalled();
+  });
+
+  it('BR-317: a reassign that fails (409, no row updated) leaves the hold alone', async () => {
+    const h = harness({
+      unlocked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      locked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      paymentLock: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      updatedRows: 0,
+    });
+    await expect(h.service.assignWarehouse(h.actor, h.main, h.orderId, { warehouseId: WH_B })).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(h.paymentRepo.releasePendingOrderHold).not.toHaveBeenCalled();
+  });
+});
+
+describe('BR-330: reassigning an unpaid online order expires its payment in the same transaction (fake repos)', () => {
+  it('BR-330: the open payment attempt is closed with the hold, and its id is in the audit `after`', async () => {
+    const h = harness({
+      unlocked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      locked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      paymentLock: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+    });
+    await h.service.assignWarehouse(h.actor, h.main, h.orderId, { warehouseId: WH_B });
+    expect(h.paymentRepo.closeOpenOrderPayments).toHaveBeenCalledWith(h.tx, h.orderId);
+    expect(h.wasCommitted()).toBe(true);
+    const auditCall = vi.mocked(h.tx.query).mock.calls.find(([sql]) => /INSERT INTO audit_log/i.test(String(sql)));
+    expect(JSON.stringify(auditCall)).toContain(PAYMENT_ID);
+  });
+
+  it('BR-330: a CONFIRMED order has no payment attempt to close; a failed reassign (409) closes nothing', async () => {
+    const confirmed = harness({ unlocked: { status: 'CONFIRMED', channel: 'ONLINE' }, locked: { status: 'CONFIRMED', channel: 'ONLINE' } });
+    await confirmed.service.assignWarehouse(confirmed.actor, confirmed.main, confirmed.orderId, { warehouseId: WH_B });
+    expect(confirmed.paymentRepo.closeOpenOrderPayments).not.toHaveBeenCalled();
+
+    const failed = harness({
+      unlocked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      locked: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      paymentLock: { status: 'PENDING_PAYMENT', channel: 'ONLINE' },
+      updatedRows: 0,
+    });
+    await expect(failed.service.assignWarehouse(failed.actor, failed.main, failed.orderId, { warehouseId: WH_B })).rejects.toMatchObject({ code: 'CONFLICT' });
+    expect(failed.paymentRepo.closeOpenOrderPayments).not.toHaveBeenCalled();
   });
 });

@@ -80,6 +80,16 @@ export interface InvoiceLineItem {
   unit: string | null;
 }
 
+/**
+ * One row of GET /invoices (openapi `Invoice`). `buyerName` and `orderNumber` (BR-325) come from
+ * the same query as the row (LEFT JOINs, no per-row read): the buyer by the BR-128 rule, and the
+ * number of the order the invoice names; both null on a farmer-side invoice.
+ */
+export interface InvoiceListItem extends InvoiceSummaryResponse {
+  buyerName: string | null;
+  orderNumber: string | null;
+}
+
 export interface InvoiceSummaryResponse {
   id: string;
   invoiceNumber: string;
@@ -158,4 +168,65 @@ export interface InvoiceDetailView extends InvoiceDetailResponse {
   buyerGstin: string | null;
   /** BR-211: TOHFA as seller, from system_config (empty strings until the client supplies them). */
   seller: InvoiceSeller;
+  /**
+   * BR-325: what only an ADMIN reader gets (scope `all`, or a Sub admin of the order's warehouse);
+   * null for a customer or farmer reading their own invoice, and on every internal read.
+   */
+  adminContext: InvoiceAdminContext | null;
 }
+
+const isoInstant = z.string().datetime({ offset: true });
+const responseMoney = z.string().regex(/^[0-9]{1,14}\.[0-9]{2}$/);
+
+/**
+ * BR-325 (openapi `InvoiceAdminContext`). Strict: the tests parse every block with it, so a key
+ * that is not documented here fails them.
+ */
+export const invoiceAdminContextSchema = z
+  .object({
+    /** The invoice row's creation instant (`invoices.created_at`): when it was generated. */
+    createdAt: isoInstant,
+    /** SYSTEM: the checkout path, the buyer's own action, or no issuer. STAFF: a staff issuer, by name. Null: cannot be told. */
+    generatedBy: z
+      .object({ source: z.enum(['SYSTEM', 'STAFF']), staffName: z.string().nullable() })
+      .strict()
+      .nullable(),
+    /** The invoice customer's code (BR-92 allows the code at every admin scope); null for a walk-in or farmer-side invoice. */
+    customerCode: z.string().nullable(),
+    /** The order the invoice names; null when it names none. */
+    order: z
+      .object({
+        orderNumber: z.string(),
+        channel: z.enum(['ONLINE', 'MARKET', 'HORECA', 'B2B', 'DIRECT']),
+        warehouseId: z.string().uuid(),
+        warehouseName: z.string(),
+        paymentStatus: z.enum(['PENDING', 'PAID', 'PARTIALLY_PAID', 'REFUNDED', 'FAILED']),
+        paymentMethod: z.enum(['WALLET', 'UPI', 'CARD', 'NETBANKING', 'CASH']),
+        discount: responseMoney,
+        placedAt: isoInstant,
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+export type InvoiceAdminContext = z.infer<typeof invoiceAdminContextSchema>;
+
+/** One GET /invoices row (openapi `Invoice`), strict. */
+export const invoiceListItemSchema = z
+  .object({
+    id: z.string().uuid(),
+    invoiceNumber: z.string(),
+    invoiceType: z.enum(invoiceTypes),
+    orderId: z.string().uuid().nullable(),
+    purchaseOrderId: z.string().uuid().nullable(),
+    payoutId: z.string().uuid().nullable().optional(),
+    issueDate: z.string(),
+    taxableAmount: responseMoney,
+    totalAmount: responseMoney,
+    gstApplicable: z.boolean(),
+    status: z.enum(invoiceStatuses),
+    pdfUrl: z.string().nullable(),
+    buyerName: z.string().nullable(),
+    orderNumber: z.string().nullable(),
+  })
+  .strict();

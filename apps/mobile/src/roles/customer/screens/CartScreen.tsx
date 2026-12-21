@@ -8,6 +8,7 @@ import {
   TouchableOpacity,
   Platform,
   Alert,
+  Image,
   StatusBar,
 } from 'react-native';
 import { EmptyState } from '@tohfa/mobile-ui';
@@ -165,7 +166,6 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
   const replaceCartM = useReplaceCart();
   const qc = useQueryClient();
   const addressesQuery = useAddresses();
-  const pickupQuery = usePickupPoints();
   const draftState = useCheckoutDraftState();
 
   // Local, not-yet-sent quantity edits (flushed as one PUT after PUT_DEBOUNCE_MS).
@@ -187,10 +187,22 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
   const items: CartLine[] = cart?.items ?? [];
   const addresses = addressesQuery.data;
   const address = addresses?.find((a) => a.id === selectedAddressId) ?? pickDefaultAddress(addresses);
+  // The address's map pin lets the server rank pickup points by distance (BR-170). Without a pin
+  // we fall back to the address's stored nearest point.
+  const addressPin = address && address.lat != null && address.lng != null ? { lat: address.lat, lng: address.lng } : null;
+  const pickupQuery = usePickupPoints(addressPin);
   const points = pickupQuery.data;
-  const nearest = defaultPickupPoint(points, address?.nearestPickupPointId ?? serverCart?.warehouseId ?? null);
-  const customPoint = points?.find((p) => p.id === customPointId) ?? nearest;
-  const pickupPoint = deliveryState === 'customize' ? customPoint : nearest;
+  const nearest = defaultPickupPoint(
+    points,
+    addressPin ? null : (address?.nearestPickupPointId ?? serverCart?.warehouseId ?? null),
+  );
+  // The items are reserved at the cart's warehouse (BR-22). Pickup defaults to that point while the
+  // cart holds a line; the geographically nearest point may not stock these items, and checkout
+  // there would be refused as sold out.
+  const stockPoint = items.length > 0 ? points?.find((p) => p.id === serverCart?.warehouseId) : undefined;
+  const pickupDefault = stockPoint ?? nearest;
+  const customPoint = points?.find((p) => p.id === customPointId) ?? pickupDefault;
+  const pickupPoint = deliveryState === 'customize' ? customPoint : pickupDefault;
   const warehouseId =
     deliveryState === 'home' ? (serverCart?.warehouseId ?? nearest?.id ?? null) : (pickupPoint?.id ?? null);
   const deliveryDate = istDate(dayOffset);
@@ -422,7 +434,11 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
               const unavailable = item.availability === 'UNAVAILABLE';
               return (
                 <View key={cartLineKey(item)} testID={`cart-line-${cartLineKey(item)}`} style={[styles.itemRow, index < items.length - 1 && styles.itemRowDivider]}>
-                  <View style={styles.itemImage} />
+                  {item.imageUrl ? (
+                    <Image source={{ uri: item.imageUrl }} style={styles.itemImage} resizeMode="cover" />
+                  ) : (
+                    <View style={styles.itemImage} />
+                  )}
                   <View style={styles.itemInfo}>
                     <View style={styles.itemNameBadgeRow}>
                       <Text style={styles.itemName}>{item.name}</Text>
@@ -551,10 +567,10 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
           <View style={styles.deliveryStatesCard}>
             <View style={styles.deliveryStatesHeader}>
               <Text style={styles.deliveryStatesTitle}>{t('customer.cart.screen.mode.title')}</Text>
-              {nearest && (
+              {pickupDefault && (
                 <View style={styles.nearMarketHeaderRight}>
                   <Text style={styles.nearMarketHeaderLabel}>{t('customer.cart.screen.mode.yourNear')}</Text>
-                  <Text style={styles.nearMarketHeaderGreen} numberOfLines={1}>{nearest.name}</Text>
+                  <Text style={styles.nearMarketHeaderGreen} numberOfLines={1}>{pickupDefault.name}</Text>
                 </View>
               )}
             </View>
@@ -570,7 +586,11 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
                 )
                   .filter(([mode]) => !(mode === 'home' && draftState.homeDeliveryDisabled))
                   .map(([mode, label]) => (
-                    <TouchableOpacity key={mode} activeOpacity={0.8} onPress={() => setDeliveryState(mode)} style={styles.radioOption} testID={`mode-${mode}`}>
+                    <TouchableOpacity key={mode} activeOpacity={0.8} onPress={() => {
+                      setDeliveryState(mode);
+                      // Customize opens straight onto the full list of pickup points to choose from.
+                      if (mode === 'customize') setMarketDropdownVisible(true);
+                    }} style={styles.radioOption} testID={`mode-${mode}`}>
                       <View style={[styles.radioCircle, deliveryState === mode && styles.radioCircleSelected]}>
                         {deliveryState === mode && <View style={styles.radioInnerDot} />}
                       </View>
@@ -641,10 +661,10 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
 
               {deliveryState === 'pickup' && (
                 <View style={styles.deliveryContentBox} testID="pickup-nearest">
-                  {pointInfo(nearest)}
-                  {nearest && (
+                  {pointInfo(pickupPoint)}
+                  {pickupPoint && (
                     <View style={styles.yourNearSolidBadge}>
-                      <Text style={styles.yourNearSolidBadgeText}>{nearest.name}</Text>
+                      <Text style={styles.yourNearSolidBadgeText}>{pickupPoint.name}</Text>
                     </View>
                   )}
                 </View>
@@ -677,7 +697,13 @@ export const CartScreen: React.FC<CartScreenProps> = ({ onNavigate, onGoBack, on
                           }}
                           style={styles.inlineDropdownItem}
                         >
-                          <Text style={styles.inlineDropdownItemName}>{p.name}</Text>
+                          <View style={styles.inlineDropdownItemText}>
+                            <Text style={styles.inlineDropdownItemName}>{p.name}</Text>
+                            {!!p.address && <Text style={styles.pickupMarketDesc}>{p.address}</Text>}
+                            {typeof p.distanceKm === 'number' && (
+                              <Text style={styles.pickupMarketDesc}>{t('customer.cart.screen.market.distanceKm', { km: p.distanceKm.toFixed(1) })}</Text>
+                            )}
+                          </View>
                           <View style={styles.openNowBadge}>
                             <Text style={styles.openNowBadgeText}>{p.isOpenNow ? t('customer.cart.screen.market.openNow') : t('customer.cart.screen.market.closed')}</Text>
                           </View>
@@ -868,6 +894,7 @@ const styles = StyleSheet.create({
     width: 44,
     height: 44,
     marginRight: 10,
+    borderRadius: 8,
   },
   itemInfo: {
     flex: 1,
@@ -1272,6 +1299,10 @@ const styles = StyleSheet.create({
     paddingVertical: 13,
     borderBottomWidth: 1,
     borderBottomColor: customerColors.neutral.neutral100,
+  },
+  inlineDropdownItemText: {
+    flex: 1,
+    marginRight: 8,
   },
   inlineDropdownItemName: {
     fontSize: 15,

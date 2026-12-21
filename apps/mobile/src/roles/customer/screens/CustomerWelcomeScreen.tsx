@@ -10,6 +10,7 @@ import {
   BackHandler,
 } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { customerFonts, customerColors } from '../theme';
 import { ArrowRightFigmaIcon } from '../components/ArrowRightFigmaIcon';
 
@@ -23,9 +24,16 @@ interface CustomerWelcomeScreenProps {
   onNavigate: (screen: 'RoleSelection' | 'Login' | 'CustomerLogin') => void;
 }
 
+/** Space between the last slide's button and the navigation bar's top edge (layout size). */
+const SLIDE2_BUTTON_GAP = 10;
+
 export const CustomerWelcomeScreen: React.FC<CustomerWelcomeScreenProps> = ({ onNavigate }) => {
   const [currentSlide, setCurrentSlide] = useState(0);
   const [isSplash, setIsSplash] = useState(true);
+  // The screen is edge-to-edge, so the system navigation bar / gesture area overlays its bottom. The last
+  // slide's button stays above it, but no higher: the description is painted into the picture and the
+  // button must not cover its last line.
+  const insets = useSafeAreaInsets();
 
   // Animation values
   const splashOpacity = useRef(new Animated.Value(1)).current;
@@ -201,7 +209,7 @@ export const CustomerWelcomeScreen: React.FC<CustomerWelcomeScreenProps> = ({ on
               <TouchableOpacity
                 activeOpacity={0.85}
                 onPress={handleNext}
-                style={styles.slide2GetStartedButton}
+                style={[styles.slide2GetStartedButton, { bottom: insets.bottom + SLIDE2_BUTTON_GAP }]}
                 accessibilityRole="button"
                 accessibilityLabel={t('customer.onboarding.getStarted') || 'Get Started'}
               >

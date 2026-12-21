@@ -17,6 +17,8 @@ export type UploadPurpose =
   | 'LISTING_PHOTO'
   | 'GRN_PHOTO'
   | 'QC_PHOTO'
+  /** BR-314: a photo of one point of a quality check (items[].photoUploadIds). */
+  | 'QC_ITEM_PHOTO'
   | 'POD_PHOTO'
   | 'PROFILE_PHOTO'
   | 'ISSUE_PHOTO'

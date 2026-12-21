@@ -4,12 +4,13 @@
  * delivery, hidden because the business supports warehouse pickup only
  * (BR-21; docs/rules.md open contradiction 3). Material Handling was removed
  * entirely, product decision 2026-10-23. Invoice
- * generation, order cancellation, order issues and the order stock check have
- * no API and are offered like every other area with no API. Areas that now
- * have a live API (issues, activity, documents, transfers, stock counts, stock
- * adjustments, the order invoice) are offered on the view permission that API
+ * generation, order cancellation and order issues are offered like every other
+ * area with no API. Areas that now have a live API (issues, activity,
+ * documents, transfers, stock counts, stock adjustments, the order invoice and,
+ * since BR-320 (2026-12-15), the order stock check on `order.list.view_all`)
+ * are offered on the view permission that API
  * enforces, as Staff is on `admin.staff.list_view` (docs/rbac.json grants it
- * MAIN_WH_ADMIN own and SUB_WH_ADMIN none): real permission rules, not
+ * MAIN_WH_ADMIN own and, since BR-84 (2026-12-11), SUB_WH_ADMIN own): real permission rules, not
  * no-API hides. The grants used here are the ones generated from rbac.json
  * (demoGrants.ts).
  */
@@ -56,7 +57,6 @@ describe('AREAS_WITHOUT_API', () => {
       'invoiceGeneration',
       'orderCancellation',
       'orderIssues',
-      'orderStockCheck',
     ];
     for (const area of areasWithNoApi) {
       expect({ area, any: isAreaAvailable(area, allowAll) }).toEqual({ area, any: true });
@@ -74,6 +74,9 @@ describe('AREAS_WITHOUT_API', () => {
       'stockAdjustments',
       'stockCounts',
       'orderInvoices',
+      // BR-320: moved here from the no-API list deliberately (2026-12-15): the stock check now has
+      // GET /admin/orders/{id}/stock-check and is gated on order.list.view_all.
+      'orderStockCheck',
     ];
     for (const area of liveAreas) {
       expect({ area, any: isAreaAvailable(area, allowAll) }).toEqual({ area, any: true });
@@ -91,13 +94,13 @@ describe('staff', () => {
     const perm = rbac.permissions.find((p) => p.code === STAFF_AREA_CODE);
     expect(STAFF_AREA_CODE).toBe('admin.staff.list_view');
     expect(perm).toBeDefined();
-    expect(perm?.grants?.['SUB_WH_ADMIN']).toBe('none');
+    expect(perm?.grants?.['SUB_WH_ADMIN']).toBe('own');
     expect(perm?.grants?.['MAIN_WH_ADMIN']).toBe('own');
   });
 
-  it('is unavailable for a Sub admin (rbac grants SUB_WH_ADMIN none)', () => {
-    expect(DEMO_ROLE_PERMISSIONS.SUB_WH_ADMIN).not.toContain(STAFF_AREA_CODE);
-    expect(isAreaAvailable('staff', subCan)).toBe(false);
+  it('BR-84r: is available for a Sub admin (rbac grants SUB_WH_ADMIN own: its warehouse)', () => {
+    expect(DEMO_ROLE_PERMISSIONS.SUB_WH_ADMIN).toContain(STAFF_AREA_CODE);
+    expect(isAreaAvailable('staff', subCan)).toBe(true);
   });
 
   it('is available for a Main admin (rbac grants MAIN_WH_ADMIN own)', () => {
@@ -251,7 +254,7 @@ describe('billingRouteArea', () => {
 });
 
 describe('ordersRouteArea', () => {
-  it('maps the order routes with no API to their area (all offered except delivery, BR-21)', () => {
+  it('maps the gated order routes to their area (all offered to Sub and Main except delivery, BR-21)', () => {
     const expected: Record<string, WarehouseArea> = {
       M5S05: 'orderStockCheck', // stock check + shortage
       M5S13: 'orderDelivery', // delivery preparation

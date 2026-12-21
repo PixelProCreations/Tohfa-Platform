@@ -15,7 +15,7 @@ import type { Actor } from '../../auth/requireAuth.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
 import { config } from '../../config.js';
-import { productImageUrl } from '../catalog/catalog.image.js';
+import { signCropImage } from '../crops/cropImage.js';
 import { walletInsufficientError } from '../wallet/wallet.insufficient.js';
 import { AppError } from '../../http/problem.js';
 import { requireIdempotencyKey } from '../../http/idempotency.js';
@@ -33,11 +33,21 @@ import {
   type OrderItemRecord,
 } from './orders.repo.js';
 import { paymentMethodLabel, pickupCode, pickupQr } from './orders.display.js';
+import { orderPaymentRepo, type OrderPaymentRepo } from './orders.payment.repo.js';
+import {
+  createOrderPaymentService,
+  gatewayKeysFromConfig,
+  type GatewayKeys,
+  type OrderPaymentService,
+} from './orders.payment.service.js';
+import { paymentGateway, type PaymentGateway } from '../../payments/index.js';
+import { isGatewayPaymentMethod, type OrderGatewayPaymentResponse, type VerifyOrderPaymentRequest } from './orders.schema.js';
 import type {
   CheckoutRequest,
   ListOrdersQuery,
   OrderResponse,
   OrderSummaryResponse,
+  OrderThumbnail,
   QuoteRequest,
   QuoteResponse,
   ReorderResponse,
@@ -79,13 +89,28 @@ export interface OrdersService {
     idempotencyKey: string | undefined,
   ): Promise<ReorderResponse>;
 
-  /** BR-247: customer-initiated cancellation while order is CONFIRMED. */
+  /**
+   * BR-247: customer-initiated cancellation while a WALLET order is CONFIRMED.
+   * BR-317: a gateway (UPI/CARD/NETBANKING) order is cancellable only while PENDING_PAYMENT; the
+   * full Order is returned for it. Any other gateway-order status is 409 ORDER_NOT_AWAITING_PAYMENT.
+   */
   cancelOwnOrder(
     actor: Actor,
     scope: ResolvedScope,
     orderId: string,
     reason?: string,
   ): Promise<{ id: string; orderNumber: string; status: string }>;
+
+  /**
+   * BR-316: verify the Razorpay handler response for the caller's own gateway order. `order` when
+   * the server confirmed it (200), `pending` when the payment is not captured yet (202).
+   */
+  verifyPayment(
+    actor: Actor,
+    scope: ResolvedScope,
+    orderId: string,
+    body: VerifyOrderPaymentRequest,
+  ): Promise<{ kind: 'order'; order: OrderResponse } | { kind: 'pending'; orderId: string }>;
 }
 
 /**
@@ -101,14 +126,27 @@ function reorderReason(err: unknown): ReorderUnavailableReason | null {
   return null;
 }
 
-function thumbnail(productName: string, iconKey: string | null, cropId: string) {
-  return { productName, imageUrl: productImageUrl(iconKey, cropId) };
+/** BR-20: the handover OTP is logged only for a mock-SMS, non-production API. */
+export function shouldLogDevHandoverOtp(cfg: { NODE_ENV?: string; SMS_PROVIDER?: string }): boolean {
+  return cfg.NODE_ENV !== 'production' && cfg.SMS_PROVIDER === 'mock';
 }
 
-function mapOrderResponse(
+/**
+ * BR-263: the thumbnail picture is the crop's signed admin-uploaded image.
+ * BR-324: a crop with none gets `imageUrl: null` (the app shows an empty tile), never a URL made up
+ * from the icon key or crop id.
+ */
+async function thumbnail(productName: string, imageKey?: string | null): Promise<OrderThumbnail> {
+  return { productName, imageUrl: await signCropImage(imageKey) };
+}
+
+async function mapOrderResponse(
   order: OrderRecord,
   items: OrderItemRecord[],
-): OrderResponse {
+  /** BR-315: only a PENDING_PAYMENT gateway order has one; omitted otherwise. */
+  payment: OrderGatewayPaymentResponse | null = null,
+): Promise<OrderResponse> {
+  const thumbnails = await Promise.all(items.slice(0, 3).map((it) => thumbnail(it.name, it.imageKey)));
   return {
     id: order.id,
     orderNumber: order.orderNumber,
@@ -117,11 +155,12 @@ function mapOrderResponse(
     fulfillmentType: order.fulfillmentType,
     warehouseId: order.warehouseId,
     itemCount: items.length,
-    thumbnails: items.slice(0, 3).map((it) => thumbnail(it.name, it.iconKey ?? null, it.productId)),
+    thumbnails,
     totalAmount: order.totalAmount as Money,
     paymentStatus: order.paymentStatus,
     deliveryDate: order.deliveryDate,
     placedAt: order.placedAt.toISOString(),
+    invoiceId: order.invoiceId ?? null,
     subtotal: order.subtotal as Money,
     deliveryFee: order.deliveryFee as Money,
     handlingFee: order.handlingFee as Money,
@@ -142,6 +181,7 @@ function mapOrderResponse(
       unitPrice: it.unitPrice as Money,
       lineTotal: it.lineTotal as Money,
     })),
+    ...(payment === null ? {} : { payment }),
   };
 }
 
@@ -158,6 +198,12 @@ export function createOrdersService(opts: {
   runTx?: <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
   /** BR-252: credits the order's checkout invoice on the cancel's transaction. */
   creditNotes?: Pick<InvoicesService, 'creditOrderRefund'>;
+  /** BR-315..BR-317: gateway checkout seams (unit tests inject fakes). */
+  paymentRepo?: OrderPaymentRepo;
+  gateway?: PaymentGateway;
+  gatewayKeys?: () => GatewayKeys;
+  now?: () => Date;
+  paymentSvc?: OrderPaymentService;
 } = {}): OrdersService {
   const repo = opts.repo ?? ordersRepo;
   const walletSvc = opts.walletSvc ?? walletService;
@@ -169,21 +215,170 @@ export function createOrdersService(opts: {
   const invoices = opts.invoices ?? invoicesService;
   const runTx = opts.runTx ?? withTransaction;
   const creditNotes = opts.creditNotes ?? invoicesService;
+  const paymentRepo = opts.paymentRepo ?? orderPaymentRepo;
+  const now = opts.now ?? (() => new Date());
+  const gateway = opts.gateway ?? paymentGateway;
+  const paymentSvc =
+    opts.paymentSvc ??
+    createOrderPaymentService({
+      repo: paymentRepo,
+      ordersRepo: repo,
+      gateway,
+      keys: opts.gatewayKeys ?? (() => gatewayKeysFromConfig(gateway)),
+      db,
+      invoices,
+      events,
+      now,
+    });
 
-  /** BR-15 / BR-17: wallet-only in Track 1. Shared by checkout and quote. */
+  /**
+   * BR-17 as amended + BR-318 (owner decision 2026-12-15): WALLET, UPI, CARD and NETBANKING are
+   * accepted; CASH is switched off for customer checkout. Shared by checkout and quote, and checked
+   * before anything is read, so a refused method reads and writes nothing.
+   */
   function assertPaymentMethod(input: CheckoutRequest): void {
     if (input.paymentMethod === 'CASH') {
-      throw new AppError('INTERNAL', {
-        status: 501,
-        detail: 'Cash on delivery is disabled in Track 1 (BR-17).',
+      throw new AppError('PAYMENT_METHOD_DISABLED', {
+        status: 422,
+        detail: 'Cash payment is not available for online orders (BR-318). Pay by wallet, UPI, card or net banking.',
       });
     }
-    if (input.paymentMethod !== 'WALLET') {
-      throw new AppError('INTERNAL', {
-        status: 501,
-        detail: 'Only WALLET payment method is supported in Track 1.',
-      });
+  }
+
+  /** The customer-facing Order, with the Razorpay block while it awaits payment (BR-315). */
+  async function respond(order: OrderRecord, items: OrderItemRecord[]): Promise<OrderResponse> {
+    return mapOrderResponse(order, items, await paymentSvc.paymentBlock(db, order.id, order.status));
+  }
+
+  /**
+   * The checkout writes both payment paths share, on the order transaction: the BR-296 market gate
+   * and the BR-201 slot booking.
+   */
+  async function gateAndBookSlot(tx: Executor, input: CheckoutRequest, fulfilment: DbFulfilmentType): Promise<void> {
+    if (repo.isWarehouseMarketOpen) {
+      const open = await repo.isWarehouseMarketOpen(tx, input.warehouseId);
+      if (!open) throw marketClosedError(input.warehouseId);
     }
+
+    if (fulfilment === 'DELIVERY' && input.deliveryDate && input.deliverySlot) {
+      try {
+        await repo.checkAndBookDeliverySlot(
+          tx,
+          input.warehouseId,
+          input.deliveryDate,
+          input.deliverySlot,
+        );
+      } catch (err: unknown) {
+        if (err instanceof Error && err.message === 'SLOT_CAPACITY_EXCEEDED') {
+          // BR-201: a specific code so the client can reopen the slot picker.
+          throw slotFull();
+        }
+        throw err;
+      }
+    }
+  }
+
+  /** BR-20: the 4-digit handover OTP; only its hash is stored, it is never in a response. */
+  function newHandoverOtp(orderNumber: string): string {
+    const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
+    // Dev/test convenience only: no SMS is sent under the mock provider, so without this a tester
+    // can never learn the code to finish a pickup. Console only: never in a response, a row or an
+    // audit entry (BR-20b), and config.ts already refuses SMS_PROVIDER=mock in production.
+    if (shouldLogDevHandoverOtp(config)) {
+      logger.info({ orderNumber, handoverOtp: deliveryOtp }, 'DEV ONLY: handover OTP (SMS_PROVIDER=mock)');
+    }
+    return deliveryOtp;
+  }
+
+  /**
+   * BR-315: UPI / CARD / NETBANKING. Opens the Razorpay order for the server total, then stores the
+   * order PENDING_PAYMENT with its gateway payment row in one transaction. The cart's reservation
+   * becomes the order's hold (orders.repo createOrder); no wallet debit, no stock ledger row and no
+   * invoice until the capture is confirmed (BR-316), and no order.confirmed event now.
+   *
+   * The gateway call happens BEFORE the transaction so no database lock is held across a network
+   * call. If the transaction then fails, the Razorpay order is simply never paid and lapses on the
+   * gateway; nothing local refers to it.
+   */
+  async function placeGatewayOrder(
+    actor: Actor,
+    scope: ResolvedScope,
+    input: CheckoutRequest,
+    key: string,
+    cart: CartCheckoutRecord,
+    fulfilment: DbFulfilmentType,
+    totals: CheckoutTotals,
+    gstRateBasisPoints: number,
+  ): Promise<OrderResponse> {
+    const customerId = actor.customerId!;
+    paymentSvc.assertGatewayUsable();
+    const windowMinutes = await paymentSvc.paymentWindowMinutes(db);
+    const orderNumber = await repo.generateOrderNumber(db);
+    const { gatewayOrderId } = await paymentSvc.openGatewayOrder({ amount: totals.totalAmount, orderNumber });
+    const paymentExpiresAt = new Date(now().getTime() + windowMinutes * 60_000);
+
+    let placed: { order: OrderRecord; items: OrderItemRecord[] };
+    try {
+      placed = await runTx(async (tx) => {
+        await gateAndBookSlot(tx, input, fulfilment);
+        const created = await repo.createOrder(tx, {
+          orderNumber,
+          customerId,
+          warehouseId: input.warehouseId,
+          cartId: cart.id,
+          channel: 'ONLINE',
+          fulfillmentType: fulfilment,
+          deliveryAddressId: fulfilment === 'DELIVERY' ? input.deliveryAddressId : null,
+          deliveryDate: fulfilment === 'DELIVERY' ? input.deliveryDate : null,
+          deliverySlot: fulfilment === 'DELIVERY' ? input.deliverySlot : null,
+          subtotal: totals.subtotal,
+          deliveryFee: totals.deliveryFee,
+          handlingFee: totals.handlingFee,
+          discount: totals.discount,
+          gstAmount: totals.gstAmount,
+          totalAmount: totals.totalAmount,
+          paymentMethod: input.paymentMethod,
+          deliveryOtpPlaintext: newHandoverOtp(orderNumber),
+          items: cart.items,
+          actorUserId: actor.userId,
+          pending: { checkoutIdempotencyKey: key, paymentExpiresAt, gstRateBasisPoints },
+        });
+        await paymentRepo.insertOrderPayment(tx, {
+          orderId: created.order.id,
+          gatewayOrderId,
+          amount: totals.totalAmount,
+          method: input.paymentMethod,
+        });
+        await writeAuditLog(tx, {
+          actorId: actor.userId,
+          actorRole: scope.roleCode,
+          actionCode: 'order.place',
+          entityType: 'order',
+          entityId: created.order.id,
+          warehouseId: input.warehouseId,
+          after: {
+            orderNumber: created.order.orderNumber,
+            totalAmount: created.order.totalAmount,
+            status: created.order.status,
+            paymentStatus: created.order.paymentStatus,
+            paymentMethod: input.paymentMethod,
+            gatewayOrderId,
+            paymentExpiresAt: paymentExpiresAt.toISOString(),
+          },
+        });
+        return created;
+      });
+    } catch (err) {
+      // Two concurrent requests with the same key: the loser hits the unique (customer, key) index.
+      // Answer it with the winner's order, exactly like a sequential replay.
+      if ((err as { code?: string }).code === '23505') {
+        const winnerId = await paymentRepo.findOrderIdByCheckoutKey(db, customerId, key);
+        const winner = winnerId ? await repo.findOrderById(db, winnerId, customerId) : null;
+        if (winner) return respond(winner.order, winner.items);
+      }
+      throw err;
+    }
+    return respond(placed.order, placed.items);
   }
 
   /**
@@ -287,11 +482,20 @@ export function createOrdersService(opts: {
       // the shared helper's contract). It used to be optional with a cart-derived fallback, which
       // let a client that forgot the header debit a wallet with no retry key it controls.
       const key = requireIdempotencyKey(idempotencyKey);
+      const viaGateway = isGatewayPaymentMethod(input.paymentMethod);
 
       // Replay check before the cart lookup: a replay returns the original order and writes nothing.
-      const existing = await repo.findOrderByCartOrIdempotencyKey(db, actor.customerId, key);
-      if (existing) {
-        return mapOrderResponse(existing.order, existing.items);
+      // A gateway order is found by the key stored on it (BR-315: same order, same gatewayOrderId);
+      // a wallet order by its debit row, as before.
+      if (viaGateway) {
+        const existingId = await paymentRepo.findOrderIdByCheckoutKey(db, actor.customerId, key);
+        const existing = existingId ? await repo.findOrderById(db, existingId, actor.customerId) : null;
+        if (existing) return await respond(existing.order, existing.items);
+      } else {
+        const existing = await repo.findOrderByCartOrIdempotencyKey(db, actor.customerId, key);
+        if (existing) {
+          return await mapOrderResponse(existing.order, existing.items);
+        }
       }
 
       const cart = await repo.findCartForCheckout(db, actor.customerId);
@@ -323,7 +527,10 @@ export function createOrdersService(opts: {
         if (view.cutoffPassed) throw slotCutoffPassed();
       }
 
-      // Check wallet balance (BR-17): compared in paise, never as floats.
+      if (viaGateway) {
+        return placeGatewayOrder(actor, scope, input, key, cart, fulfilment, totals, gstRateBasisPoints);
+      }
+
       // Check wallet balance (BR-17): compared in paise, never as floats.
       const wallet = await walletSvc.getWalletForActor(actor);
       if (lessThan(wallet.balance as Money, totalAmount)) {
@@ -335,30 +542,10 @@ export function createOrdersService(opts: {
       }
 
       const placed = await withTransaction(async (tx) => {
-        if (repo.isWarehouseMarketOpen) {
-          const open = await repo.isWarehouseMarketOpen(tx, input.warehouseId);
-          if (!open) throw marketClosedError(input.warehouseId);
-        }
-
-        if (fulfilment === 'DELIVERY' && input.deliveryDate && input.deliverySlot) {
-          try {
-            await repo.checkAndBookDeliverySlot(
-              tx,
-              input.warehouseId,
-              input.deliveryDate,
-              input.deliverySlot,
-            );
-          } catch (err: unknown) {
-            if (err instanceof Error && err.message === 'SLOT_CAPACITY_EXCEEDED') {
-              // BR-201: a specific code so the client can reopen the slot picker.
-              throw slotFull();
-            }
-            throw err;
-          }
-        }
+        await gateAndBookSlot(tx, input, fulfilment);
 
         const orderNumber = await repo.generateOrderNumber(tx);
-        const deliveryOtp = String(Math.floor(1000 + Math.random() * 9000));
+        const deliveryOtp = newHandoverOtp(orderNumber);
 
         // Debit wallet via walletService (its row is the invoice's payment reference, BR-251)
         const debit = await walletSvc.move(
@@ -438,7 +625,7 @@ export function createOrdersService(opts: {
           },
         });
 
-        return mapOrderResponse(order, items);
+        return await mapOrderResponse(order, items);
       });
 
       await events.publish('order.confirmed', placed.id);
@@ -594,7 +781,21 @@ export function createOrdersService(opts: {
         });
       }
 
-      return mapOrderResponse(res.order, res.items);
+      return await respond(res.order, res.items);
+    },
+
+    async verifyPayment(actor, _scope, orderId, body) {
+      // BR-36: own orders only; another customer's order is the same 404 as an unknown id.
+      const customerId = actor.customerId;
+      const res = customerId ? await repo.findOrderById(db, orderId, customerId) : null;
+      if (!res || !customerId) {
+        throw new AppError('NOT_FOUND', { status: 404, detail: 'Order not found.' });
+      }
+      const outcome = await paymentSvc.verify(customerId, actor.userId, res.order, body);
+      if (outcome === 'pending') return { kind: 'pending', orderId };
+      const fresh = await repo.findOrderById(db, orderId, customerId);
+      if (!fresh) throw new AppError('NOT_FOUND', { status: 404, detail: 'Order not found.' });
+      return { kind: 'order', order: await respond(fresh.order, fresh.items) };
     },
 
     async listOrders(actor, _scope, query) {
@@ -611,7 +812,7 @@ export function createOrdersService(opts: {
         query,
       );
 
-      const items: OrderSummaryResponse[] = orders.map((o) => ({
+      const items: OrderSummaryResponse[] = await Promise.all(orders.map(async (o) => ({
         id: o.id,
         orderNumber: o.orderNumber,
         status: o.status,
@@ -619,12 +820,12 @@ export function createOrdersService(opts: {
         fulfillmentType: o.fulfillmentType,
         warehouseId: o.warehouseId,
         itemCount: o.itemCount,
-        thumbnails: (o.thumbs ?? []).map((t) => thumbnail(t.productName, t.iconKey, t.cropId)),
+        thumbnails: await Promise.all((o.thumbs ?? []).map((t) => thumbnail(t.productName, t.imageKey))),
         totalAmount: o.totalAmount as Money,
         paymentStatus: o.paymentStatus,
         deliveryDate: o.deliveryDate,
         placedAt: o.placedAt.toISOString(),
-      }));
+      })));
 
       return {
         items,
@@ -666,6 +867,31 @@ export function createOrdersService(opts: {
         if (!order || order.customer_id !== actor.customerId) {
           throw new AppError('NOT_FOUND', { detail: `Order ${orderId} not found.` });
         }
+
+        // BR-317: a gateway-paid order is cancelled here only while it awaits payment; that releases
+        // its hold and slot and moves no money. Once paid, its money is at the gateway, not in the
+        // wallet, so the BR-247 wallet-refund path below must not run for it (it would cancel a paid
+        // order without a refund): 409 ORDER_NOT_AWAITING_PAYMENT, and the app re-reads the order.
+        if (isGatewayPaymentMethod(order.payment_method)) {
+          const notAwaiting = () =>
+            new AppError('ORDER_NOT_AWAITING_PAYMENT', {
+              status: 409,
+              detail: `Order ${order.order_number} is ${order.status}; only an order awaiting payment can be cancelled here.`,
+            });
+          if (order.status !== 'PENDING_PAYMENT') throw notAwaiting();
+          const locked = await paymentRepo.lockOrder(tx, orderId);
+          const cancelled =
+            locked !== null &&
+            (await paymentSvc.cancelPendingInTx(tx, locked, {
+              userId: actor.userId,
+              role: 'CUSTOMER',
+              actionCode: 'order.cancel_own',
+              reason: cleanReason,
+            }));
+          if (!cancelled) throw notAwaiting();
+          return { id: order.id, orderNumber: order.order_number, status: 'CANCELLED', pendingPayment: true as const };
+        }
+
         if (order.status !== 'CONFIRMED') {
           throw new AppError('CONFLICT', {
             status: 409,
@@ -758,6 +984,12 @@ export function createOrdersService(opts: {
 
       await events.publish('order.cancelled', outcome.id);
 
+      if ('pendingPayment' in outcome) {
+        // BR-317: the app expects the Order back (it reads `status` to decide what to show).
+        const fresh = await repo.findOrderById(db, outcome.id, actor.customerId);
+        if (fresh) return await respond(fresh.order, fresh.items);
+        return { id: outcome.id, orderNumber: outcome.orderNumber, status: outcome.status };
+      }
       return outcome;
     },
   };

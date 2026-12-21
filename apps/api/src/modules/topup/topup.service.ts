@@ -15,6 +15,7 @@ import { writeAuditLog } from '../../audit/auditLog.js';
 import { paymentGateway, type PaymentGateway } from '../../payments/index.js';
 import { walletService, type WalletService } from '../wallet/wallet.service.js';
 import { createWalletCreditedPublisher, type WalletCreditedPublisher } from './topup.events.js';
+import { orderPaymentService, type OrderPaymentService } from '../orders/orders.payment.service.js';
 import {
   topupRepo,
   type TopupRecord,
@@ -95,6 +96,12 @@ export function createTopupService(opts: {
   runTx?: TransactionRunner;
   idempotency?: IdempotencyStore;
   publishWalletCredited?: WalletCreditedPublisher;
+  /**
+   * BR-316: Razorpay has ONE webhook URL per account, so captures for gateway-paid orders arrive
+   * here too. An event whose gateway order is not a top-up's is handed to the order payment
+   * service (the same confirm function POST /orders/{id}/payment/verify uses).
+   */
+  orderPayments?: Pick<OrderPaymentService, 'handleWebhookEvent'>;
 } = {}): TopupService {
   const repo = opts.repo ?? topupRepo;
   const gateway = opts.gateway ?? paymentGateway;
@@ -105,6 +112,13 @@ export function createTopupService(opts: {
   // BR-163: wallet.credited after commit, best-effort; never on a replay.
   const publishWalletCredited =
     opts.publishWalletCredited ?? createWalletCreditedPublisher({ db });
+  const orderPayments = opts.orderPayments ?? orderPaymentService;
+
+  /** Not a top-up's gateway order: an online order's capture/failure (BR-316), or not ours. */
+  async function delegateToOrders(event: ReturnType<PaymentGateway['parseEvent']>): Promise<WebhookResponse> {
+    const handled = await orderPayments.handleWebhookEvent(event);
+    return handled.duplicate === undefined ? { received: true } : { received: true, duplicate: handled.duplicate };
+  }
 
   return {
     async getTopupReceipt(actor, topupId) {
@@ -376,7 +390,7 @@ export function createTopupService(opts: {
         }
 
         if (!topup) {
-          return { received: true };
+          return delegateToOrders(event);
         }
 
         // Duplicate delivery check: already succeeded or payment captured
@@ -451,7 +465,8 @@ export function createTopupService(opts: {
 
       if (event.event === 'payment.failed' && event.payment?.orderId) {
         const topup = await repo.findTopupByGatewayOrderId(db, event.payment.orderId);
-        if (topup && topup.status === 'PENDING') {
+        if (!topup) return delegateToOrders(event);
+        if (topup.status === 'PENDING') {
           await repo.markTopupFailed(db, {
             topupId: topup.id,
             paymentId: topup.payment_id!,

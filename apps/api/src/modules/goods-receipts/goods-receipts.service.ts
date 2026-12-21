@@ -1,6 +1,6 @@
 import type { Actor } from '../../auth/requireAuth.js';
 import { pool, withTransaction, type Executor } from '../../db/pool.js';
-import { eventBus } from '../../events/bus.js';
+import { eventBus, type EventBus } from '../../events/bus.js';
 import {
   beginIdempotent,
   idempotencyStore,
@@ -9,16 +9,25 @@ import {
 } from '../../http/idempotency.js';
 import { AppError } from '../../http/problem.js';
 import { kgToGrams, gramsToKg } from '../sales/sales.math.js';
+import {
+  defaultCropImageAttachDeps,
+  resolveImageUpload,
+  signCropImage,
+  type CropImageAttachDeps,
+  type CropImageSigner,
+} from '../crops/cropImage.js';
+import { UploadPurpose } from '../uploads/uploads.schema.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { warehouseVisible } from '../../rbac/warehouseScope.js';
 import { allocationsService, type AllocateBatchInput } from '../allocations/allocations.service.js';
 import type { BatchView } from '../inventory/inventory.schema.js';
-import type { ProduceGrade } from '../purchase-orders/purchase-orders.schema.js';
+import type { ProduceGrade, ShortfallReason } from '../purchase-orders/purchase-orders.schema.js';
 import { confineToAssignedWarehouses, warehouseNotFound } from '../warehouse-ops/scope.js';
 import { findPlaceableLocation } from '../warehouse-ops/storage-locations.repo.js';
 import {
   goodsReceiptsRepo,
   type GoodsReceiptsRepo,
+  type StoredQualityCheck,
   type StockingSource,
 } from './goods-receipts.repo.js';
 import {
@@ -116,6 +125,9 @@ export interface GoodsReceiptsService {
 
 export type QualityCheckResult = { qualityCheck: QualityCheckResponse; batch: BatchView | null };
 
+/** What is stored for an idempotent replay (BR-118): the check with storage KEYS, signed per response (BR-314). */
+type StoredQualityCheckResult = { qualityCheck: StoredQualityCheck; batch: BatchView | null };
+
 export type TransactionRunner = <T>(fn: (tx: Executor) => Promise<T>) => Promise<T>;
 
 /**
@@ -196,13 +208,131 @@ interface StockReceiptInput {
  * confirm that the row exists.
  */
 
+/**
+ * BR-314: how a quality check's photos are attached and served. The SAME two halves as a crop
+ * image and a learning article photo (crops/cropImage.ts): `attach` checks each upload is the
+ * caller's own QC_PHOTO, an image whose bytes are in storage, and strips any EXIF/GPS still in it;
+ * `sign` turns a stored key into a short-lived read URL. Injected so unit tests use fakes.
+ */
+export interface QcPhotoDeps {
+  attach: CropImageAttachDeps;
+  sign: CropImageSigner;
+}
+
+export const defaultQcPhotoDeps: QcPhotoDeps = { attach: defaultCropImageAttachDeps, sign: signCropImage };
+
+/** The after-commit notifications of a new receipt (BR-321). Injected so unit tests record them. */
+export type ReceiptEventPublisher = Pick<EventBus, 'publish'>;
+
+/**
+ * BR-321: the shortfall of a receipt, in integer grams, from what the purchase order still expected
+ * (ordered minus the gross of its earlier receipts) and what arrived. Never negative: an over
+ * delivery is not short, and an order already received in full expects nothing more.
+ */
+export function receiptShortfallGrams(orderedKg: string, priorGrossKg: string, grossKg: string): number {
+  const outstanding = Math.max(0, kgToGrams(orderedKg) - kgToGrams(priorGrossKg));
+  return Math.max(0, outstanding - kgToGrams(grossKg));
+}
+
+/** BR-321: the statuses a receipt moves on; RECEIVED and CANCELLED are left as they are. */
+const RECEIVING_PO_STATUSES: ReadonlySet<string> = new Set(['ISSUED', 'PARTIALLY_RECEIVED']);
+
 export function createGoodsReceiptsService(
   repo: GoodsReceiptsRepo = goodsReceiptsRepo,
   runTx: TransactionRunner = withTransaction,
   db: Executor = pool,
   allocate: BatchAllocator = allocateNewBatch,
   idempotency: IdempotencyStore = idempotencyStore,
+  qcPhotos: QcPhotoDeps = defaultQcPhotoDeps,
+  events: ReceiptEventPublisher = eventBus,
 ): GoodsReceiptsService {
+  /**
+   * BR-314: the storage keys of `uploadIds`, in the order given, or 422 on `body.photoUploadIds`
+   * before anything is written. Each id must be the caller's own upload signed for QC_PHOTO (the
+   * shared resolveImageUpload checks, so a QC photo cannot be weaker than a crop image).
+   */
+  async function resolveQcPhotoKeys(tx: Executor, userId: string, uploadIds: readonly string[]): Promise<string[]> {
+    return resolvePhotoKeys(tx, userId, uploadIds, { purpose: UploadPurpose.QC_PHOTO, field: 'photoUploadIds' }, new Set());
+  }
+
+  /**
+   * BR-314: the shared attach for every photo field of a receipt and its quality check: the SAME
+   * resolveImageUpload for all of them, only the purpose the upload must have been signed for and
+   * the request field a refusal is reported on differ. `seen` is the set of upload ids already
+   * used by the request, so an id repeated within a list OR across the points of one check is 422
+   * on the field where it repeats (an upload is one photo in one place).
+   */
+  async function resolvePhotoKeys(
+    tx: Executor,
+    userId: string,
+    uploadIds: readonly string[],
+    target: { purpose: UploadPurpose; field: string },
+    seen: Set<string>,
+  ): Promise<string[]> {
+    const keys: string[] = [];
+    for (const uploadId of uploadIds) {
+      if (seen.has(uploadId)) {
+        const detail = 'The same photo is listed twice.';
+        throw new AppError('VALIDATION_FAILED', { detail, errors: { [`body.${target.field}`]: [detail] } });
+      }
+      seen.add(uploadId);
+      keys.push(await resolveImageUpload(tx, qcPhotos.attach, userId, uploadId, target));
+    }
+    return keys;
+  }
+
+  /**
+   * BR-314: the storage keys of every point's `photoUploadIds` (QC_ITEM_PHOTO), by point order, or
+   * 422 on `body.items.N.photoUploadIds` before anything is written.
+   */
+  async function resolveItemPhotoKeys(
+    tx: Executor,
+    userId: string,
+    items: ReadonlyArray<{ photoUploadIds?: string[] | undefined }>,
+  ): Promise<string[][]> {
+    const seen = new Set<string>();
+    const all: string[][] = [];
+    for (const [index, item] of items.entries()) {
+      all.push(
+        await resolvePhotoKeys(
+          tx,
+          userId,
+          item.photoUploadIds ?? [],
+          { purpose: UploadPurpose.QC_ITEM_PHOTO, field: `items.${index}.photoUploadIds` },
+          seen,
+        ),
+      );
+    }
+    return all;
+  }
+
+  /** BR-314: stored keys -> signed read URLs, minted at response time so a replay never hands out an expired URL. */
+  async function signKeys(keys: readonly string[]): Promise<string[]> {
+    const urls = await Promise.all(keys.map((key) => qcPhotos.sign(key)));
+    return urls.filter((url): url is string => url !== null);
+  }
+
+  /**
+   * BR-314: the repo and the idempotency store hold storage keys; every response carries signed
+   * read URLs instead.
+   */
+  async function withSignedPhotos<T extends { photos: string[] }>(row: T): Promise<T> {
+    return { ...row, photos: await signKeys(row.photos) };
+  }
+
+  /** BR-314: a stored check as its response: the check's photos and each point's photos signed, no key left. */
+  async function toQualityCheckResponse(qc: StoredQualityCheck): Promise<QualityCheckResponse> {
+    const { items, ...rest } = qc;
+    const signed = await withSignedPhotos(rest);
+    if (items === undefined) return signed;
+    return {
+      ...signed,
+      items: await Promise.all(
+        items.map(async ({ photoKeys, ...item }) => ({ ...item, photos: await signKeys(photoKeys) })),
+      ),
+    };
+  }
+
   /**
    * BR-106: stock an accepted receipt as one batch, on the caller's transaction `tx`: the batch
    * (qty_available 0), one RECEIPT ledger row that fills it through the trigger (never a direct
@@ -296,6 +426,7 @@ export function createGoodsReceiptsService(
       // One transaction for the claim, the receipt and its audit row (BR-35): a refused or failed
       // request leaves no claim and no row, and a replay returns before anything is written.
       let farmerIdToNotify: string | null = null;
+      let shortfallToNotify: { shortfallKg: string; reasonCode: ShortfallReason } | null = null;
       const response = await runTx(async (tx) => {
         const idem = await beginIdempotent<GoodsReceiptResponse>(idempotency, tx, {
           actorUserId: actor.userId,
@@ -333,12 +464,91 @@ export function createGoodsReceiptsService(
           });
         }
 
+        // BR-321: the order is locked and its earlier receipts summed, so the outstanding quantity
+        // cannot move under this receipt. An order an admin closed short takes no new delivery (the
+        // balance was declared not coming). Any other status keeps today's behaviour: an extra
+        // delivery on a RECEIVED order is recorded (an over-delivery), and CANCELLED is not
+        // re-decided here (UNCONFIRMED, BR-321 Not covered).
+        const intake = await repo.findReceiptIntake(tx, po.id);
+        if (intake === null) {
+          throw new AppError('NOT_FOUND', { detail: `Purchase order "${input.purchaseOrderId}" was not found.` });
+        }
+        if (intake.shortClosed) {
+          throw new AppError('INVALID_STATE_TRANSITION', {
+            detail: `Purchase order "${po.poNumber}" was closed short and takes no new goods receipt (BR-321).`,
+            meta: { purchaseOrderStatus: intake.status },
+          });
+        }
+
+        // BR-321: the shortfall is the SERVER's, from the stored order and receipts, never the
+        // client's figure. A short receipt needs a reason (and a note for OTHER); a receipt that is
+        // not short ignores a reason it was sent, because the app compares with the ordered
+        // quantity and may ask for one on a later receipt that the server finds is not short.
+        const shortfallGrams = receiptShortfallGrams(intake.quantityKg, intake.priorGrossQtyKg, input.grossQtyKg);
+        const shortfall =
+          shortfallGrams > 0
+            ? {
+                qtyKg: gramsToKg(shortfallGrams),
+                reason: input.shortfallReason ?? null,
+                note: input.shortfallNote ?? null,
+              }
+            : null;
+        if (shortfall !== null && shortfall.reason === null) {
+          const detail = `This delivery is ${shortfall.qtyKg} kg short of the ${gramsToKg(
+            Math.max(0, kgToGrams(intake.quantityKg) - kgToGrams(intake.priorGrossQtyKg)),
+          )} kg still expected on the purchase order; a shortfall reason is required (BR-321).`;
+          throw new AppError('VALIDATION_FAILED', {
+            detail,
+            errors: { 'body.shortfallReason': ['A shortfall reason is required when the delivery is short.'] },
+            meta: { shortfallQtyKg: shortfall.qtyKg },
+          });
+        }
+        if (shortfall !== null && shortfall.reason === 'OTHER' && shortfall.note === null) {
+          throw new AppError('VALIDATION_FAILED', {
+            detail: 'A shortfall reason of OTHER needs a note (BR-321).',
+            errors: { 'body.shortfallNote': ['A note is required when the shortfall reason is OTHER.'] },
+          });
+        }
+
+        // BR-314: the receipt's photos are checked after the warehouse and order checks (so another
+        // warehouse is a 404 before any upload is read) and before anything is written. Only their
+        // storage keys are stored.
+        const photoKeys = await resolvePhotoKeys(
+          tx,
+          actor.userId,
+          input.photoUploadIds ?? [],
+          { purpose: UploadPurpose.GRN_PHOTO, field: 'photoUploadIds' },
+          new Set(),
+        );
+
         // 3. Insert goods receipt note
+        const {
+          shortfallReason: _sentReason,
+          shortfallNote: _sentNote,
+          photoUploadIds: _photoUploadIds,
+          ...receiptInput
+        } = input;
         const grnRow = await repo.insertGoodsReceipt(tx, {
-          ...input,
+          ...receiptInput,
+          photos: photoKeys,
           farmerId: po.farmerId,
           receivedBy: actor.userId,
+          shortfallQtyKg: shortfall?.qtyKg ?? null,
+          shortfallReason: shortfall?.reason ?? null,
+          shortfallNote: shortfall?.note ?? null,
         });
+
+        // BR-321: the order moves on with its deliveries: RECEIVED once the gross received in total
+        // covers the ordered quantity, PARTIALLY_RECEIVED while a balance is still outstanding.
+        const receivedGrams = kgToGrams(intake.priorGrossQtyKg) + kgToGrams(input.grossQtyKg);
+        const nextPoStatus = !RECEIVING_PO_STATUSES.has(intake.status)
+          ? intake.status
+          : receivedGrams >= kgToGrams(intake.quantityKg)
+            ? 'RECEIVED'
+            : 'PARTIALLY_RECEIVED';
+        if (nextPoStatus !== intake.status && (nextPoStatus === 'RECEIVED' || nextPoStatus === 'PARTIALLY_RECEIVED')) {
+          await repo.setPurchaseOrderStatus(tx, po.id, nextPoStatus);
+        }
 
         // 4. Audit log (BR-35b), through the shared helper on this transaction.
         await repo.recordAudit(tx, {
@@ -348,7 +558,7 @@ export function createGoodsReceiptsService(
           entityType: 'goods_receipt',
           entityId: grnRow.id,
           warehouseId: input.warehouseId,
-          after: grnRow,
+          after: { ...grnRow, purchaseOrderStatus: { before: intake.status, after: nextPoStatus } },
         });
 
         const response: GoodsReceiptResponse = {
@@ -376,31 +586,50 @@ export function createGoodsReceiptsService(
           // BR-123: as stored; null / null when the request carried none.
           packageCount: grnRow.package_count ?? null,
           packageUnit: grnRow.package_unit ?? null,
+          // BR-321: as stored.
+          shortfallQtyKg: grnRow.shortfall_qty_kg ?? null,
+          shortfallReason: grnRow.shortfall_reason ?? null,
+          shortfallNote: grnRow.shortfall_note ?? null,
         };
         await idem.complete(response);
         farmerIdToNotify = po.farmerId;
+        if (shortfall !== null && shortfall.reason !== null) {
+          shortfallToNotify = { shortfallKg: shortfall.qtyKg, reasonCode: shortfall.reason };
+        }
         return response;
       });
+      // After commit, best-effort (the BR-163 pattern): a failing lookup or subscriber never fails
+      // the receipt that is already recorded. A replay returned above without setting these, so it
+      // notifies nobody again (BR-118).
       if (farmerIdToNotify !== null) {
         try {
-          const farmerUser = await pool.query<{ user_id: string }>(
-            `SELECT user_id FROM farmers WHERE id = $1 LIMIT 1`,
-            [farmerIdToNotify],
-          );
-          const userId = farmerUser.rows[0]?.user_id;
+          const userId = await repo.findFarmerUserId(db, farmerIdToNotify);
           if (userId) {
-            await eventBus.publish('goods.received', {
+            await events.publish('goods.received', {
               userId,
               grnNumber: response.grnNumber,
               produceName: response.cropName ?? 'Produce',
               quantityKg: Number(response.grossQtyKg),
             });
+            // BR-321: only this farmer's own receipt, and the reason CODE only: the admin's
+            // free-text note never leaves the admin surface (allow-list discipline).
+            if (shortfallToNotify !== null) {
+              const notice: { shortfallKg: string; reasonCode: ShortfallReason } = shortfallToNotify;
+              await events.publish('goods.receipt.short', {
+                userId,
+                grnNumber: response.grnNumber,
+                produceName: response.cropName ?? 'Produce',
+                shortfallKg: notice.shortfallKg,
+                reasonCode: notice.reasonCode,
+              });
+            }
           }
         } catch {
           // Never fail GRN creation if notification/event lookup fails
         }
       }
-      return response;
+      // BR-314: the stored answer (and a replay of it) holds keys; the caller gets signed URLs.
+      return withSignedPhotos(response);
     },
 
     async recordQualityCheck(
@@ -416,8 +645,8 @@ export function createGoodsReceiptsService(
       // replay must return the original result before the AWAITING_QC check below (the first call
       // has moved the receipt on, so it would be a spurious 409), and must stock nothing again
       // (BR-106: one receipt, one batch, one RECEIPT ledger row). The checks read on `tx`.
-      return runTx(async (tx) => {
-        const idem = await beginIdempotent<QualityCheckResult>(idempotency, tx, {
+      const result = await runTx(async (tx) => {
+        const idem = await beginIdempotent<StoredQualityCheckResult>(idempotency, tx, {
           actorUserId: actor.userId,
           key,
           operation: OPERATION.qualityCheck,
@@ -535,12 +764,23 @@ export function createGoodsReceiptsService(
           storageLocation ??= location.code;
         }
 
+        // BR-314: the photos are checked last among the refusals (each one reads storage), and
+        // still before anything is written. Only their storage keys are stored.
+        const photoKeys = await resolveQcPhotoKeys(tx, actor.userId, input.photoUploadIds ?? []);
+        // BR-314: each point's own photos (QC_ITEM_PHOTO), checked the same way and in the same place.
+        const itemPhotoKeys = await resolveItemPhotoKeys(tx, actor.userId, input.items);
+
         // 4. One transaction: the claim, the quality check & items, the GRN status, the batch the
         // accepted goods are stocked as (BR-106) and the audit rows commit or roll back together.
         const acceptedQtyKg = gramsToKg(acceptedGrams);
         const rejectedQtyKg = gramsToKg(rejectedGrams);
         const qc = await repo.insertQualityCheckWithItems(tx, {
           ...input,
+          photos: photoKeys,
+          items: input.items.map(({ photoUploadIds: _photoUploadIds, ...item }, index) => ({
+            ...item,
+            photoKeys: itemPhotoKeys[index] ?? [],
+          })),
           ...(storageLocation === undefined ? {} : { storageLocation }),
           goodsReceiptId,
           warehouseId: grn.warehouseId,
@@ -594,10 +834,12 @@ export function createGoodsReceiptsService(
           });
         }
 
-        const result: QualityCheckResult = { qualityCheck: qc, batch };
-        await idem.complete(result);
-        return result;
+        const recorded: StoredQualityCheckResult = { qualityCheck: qc, batch };
+        await idem.complete(recorded);
+        return recorded;
       });
+      // BR-314: signed after the claim is stored, for a fresh answer and a replay alike.
+      return { ...result, qualityCheck: await toQualityCheckResponse(result.qualityCheck) };
     },
 
     async stockAcceptedQualityCounterOffer(tx: Executor, offerId: string): Promise<BatchView | null> {
@@ -799,7 +1041,11 @@ export function createGoodsReceiptsService(
       // BR-119: read only once the receipt itself passed the scope filter above, so the check adds
       // no path to another warehouse's data.
       const qualityCheck = await repo.findQualityCheckByGoodsReceiptId(db, id);
-      return { ...grn, qualityCheck };
+      // BR-314: the receipt's, the check's and each point's photos as signed read URLs, never the stored keys.
+      return {
+        ...(await withSignedPhotos(grn)),
+        qualityCheck: qualityCheck === null ? null : await toQualityCheckResponse(qualityCheck),
+      };
     },
 
     async getDocument(
@@ -870,7 +1116,8 @@ export function createGoodsReceiptsService(
       }
       const res = await repo.listGoodsReceipts(db, confined, query);
       return {
-        items: res.items,
+        // BR-314: each receipt's photos as signed read URLs.
+        items: await Promise.all(res.items.map((item) => withSignedPhotos(item))),
         page: {
           nextCursor: res.nextCursor,
           hasMore: res.hasMore,

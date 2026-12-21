@@ -43,6 +43,18 @@ export interface DomainEvents {
     produceName: string;
     quantityKg: number;
   };
+  /**
+   * BR-321: the farmer's delivery was received short of what the purchase order still expected.
+   * The reason CODE only: the admin's free-text note never reaches the farmer.
+   */
+  'goods.receipt.short': {
+    userId: string;
+    grnNumber: string;
+    produceName: string;
+    /** kg string with 3 decimals, as computed by the server. */
+    shortfallKg: string;
+    reasonCode: string;
+  };
   'payout.released': {
     userId: string;
     payoutId: string;

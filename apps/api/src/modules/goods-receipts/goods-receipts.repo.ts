@@ -7,7 +7,7 @@ import { toBatchView, type BatchRow } from '../inventory/inventory.repo.js';
 import type { BatchView } from '../inventory/inventory.schema.js';
 import { counterOffersRepo } from '../listings/counter-offers.repo.js';
 import { istDayFromSql, istDayToSql, likeContains } from '../purchase-orders/purchase-orders.repo.js';
-import type { ProduceGrade } from '../purchase-orders/purchase-orders.schema.js';
+import type { PoStatus, ProduceGrade, ShortfallReason } from '../purchase-orders/purchase-orders.schema.js';
 import type {
   CreateGoodsReceiptBody,
   DiscrepancyType,
@@ -23,6 +23,15 @@ import type {
   QualityCheckResponse,
   QualityCounterOfferResponse,
 } from './goods-receipts.schema.js';
+
+/**
+ * BR-314: what the repo holds and returns for a quality check point and a quality check: the STORAGE
+ * KEYS of the photos (`photoKeys` on a point, `photos` on a check and on a receipt). The service
+ * turns them into signed read URLs before anything leaves the API (`photos` on the response types),
+ * so a key is never a response value.
+ */
+export type StoredQualityCheckItem = Omit<QualityCheckItemResponse, 'photos'> & { photoKeys: string[] };
+export type StoredQualityCheck = Omit<QualityCheckResponse, 'items'> & { items?: StoredQualityCheckItem[] };
 
 /**
  * timestamptz -> ISO-8601 UTC ("2026-10-05T07:42:36.490Z"), the `format: date-time`
@@ -59,7 +68,34 @@ export interface GoodsReceiptRow {
   /** BR-123: both or neither (migration 0078); absent on rows built by unit-test mocks. */
   package_count?: number | null;
   package_unit?: PackageUnit | null;
+  /** BR-321 (migration 0264): null when not short, and on rows written before it; absent on mocks. */
+  shortfall_qty_kg?: string | null;
+  shortfall_reason?: ShortfallReason | null;
+  shortfall_note?: string | null;
 }
+
+/**
+ * BR-321: what the shortfall of a new receipt is computed from, read with the purchase order row
+ * locked (FOR UPDATE) so two receipts of one order are measured one after the other, never both
+ * against the same outstanding quantity.
+ */
+export interface ReceiptIntake {
+  status: PoStatus;
+  quantityKg: string;
+  /** Sum of gross_qty_kg of the order's receipts recorded before this one ('0.000' when none). */
+  priorGrossQtyKg: string;
+  /** True when an admin closed the order short (purchase_orders.short_closed_at is set). */
+  shortClosed: boolean;
+}
+
+/** BR-321: the receipt row as insertGoodsReceipt writes it; the shortfall is the service's, never the client's. */
+export type InsertGoodsReceiptData = Omit<CreateGoodsReceiptBody, 'shortfallReason' | 'shortfallNote'> & {
+  farmerId: string;
+  receivedBy: string;
+  shortfallQtyKg: string | null;
+  shortfallReason: ShortfallReason | null;
+  shortfallNote: string | null;
+};
 
 export interface QualityCheckRow {
   id: string;
@@ -221,10 +257,13 @@ export interface GoodsReceiptsRepo {
   nextGrnNumber(tx: Executor): Promise<string>;
   /** BR-124: call only for a receipt that already passed the caller's scope filter. */
   findDocumentContext(tx: Executor, goodsReceiptId: string): Promise<GoodsReceiptDocumentContext | null>;
-  insertGoodsReceipt(
-    tx: Executor,
-    data: CreateGoodsReceiptBody & { farmerId: string; receivedBy: string },
-  ): Promise<GoodsReceiptRow>;
+  insertGoodsReceipt(tx: Executor, data: InsertGoodsReceiptData): Promise<GoodsReceiptRow>;
+  /** BR-321: locks the purchase order and sums its earlier receipts; null for an unknown order. */
+  findReceiptIntake(tx: Executor, purchaseOrderId: string): Promise<ReceiptIntake | null>;
+  /** BR-321: moves an ISSUED / PARTIALLY_RECEIVED order on; any other status is left as it is. */
+  setPurchaseOrderStatus(tx: Executor, purchaseOrderId: string, status: 'PARTIALLY_RECEIVED' | 'RECEIVED'): Promise<void>;
+  /** users.id of a farmer (the notification recipient), or null. */
+  findFarmerUserId(db: Executor, farmerId: string): Promise<string | null>;
   findGoodsReceiptById(
     tx: Executor,
     id: string,
@@ -244,11 +283,11 @@ export interface GoodsReceiptsRepo {
       listedGrade: ProduceGrade;
       checkedBy: string;
     },
-  ): Promise<QualityCheckResponse>;
+  ): Promise<StoredQualityCheck>;
   findQualityCheckByGoodsReceiptId(
     tx: Executor,
     goodsReceiptId: string,
-  ): Promise<QualityCheckResponse | null>;
+  ): Promise<StoredQualityCheck | null>;
   /** BR-120: the receipt's purchase-order crop and whether `actualCropId` names a crop at all. */
   findCropMismatchContext(
     tx: Executor,
@@ -350,10 +389,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
     return result.rows[0] ?? null;
   },
 
-  async insertGoodsReceipt(
-    tx: Executor,
-    data: CreateGoodsReceiptBody & { farmerId: string; receivedBy: string },
-  ): Promise<GoodsReceiptRow> {
+  async insertGoodsReceipt(tx: Executor, data: InsertGoodsReceiptData): Promise<GoodsReceiptRow> {
     const grnNumber = await this.nextGrnNumber(tx);
     // BR-119: the receiver's name is joined onto the inserted row in the same statement.
     const sql = `
@@ -369,9 +405,12 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         received_by,
         status,
         package_count,
-        package_unit
+        package_unit,
+        shortfall_qty_kg,
+        shortfall_reason,
+        shortfall_note
       )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'AWAITING_QC', $9, $10)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'AWAITING_QC', $9, $10, $11, $12, $13)
       RETURNING
         id,
         grn_number,
@@ -390,7 +429,10 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         created_at,
         updated_at,
         package_count,
-        package_unit
+        package_unit,
+        shortfall_qty_kg::text,
+        shortfall_reason,
+        shortfall_note
       )
       SELECT ins.*, u.full_name AS received_by_name
         FROM ins
@@ -409,10 +451,53 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       // BR-123: both or neither (the schema and goods_receipts_package_pair_chk).
       data.packageCount ?? null,
       data.packageUnit ?? null,
+      // BR-321: computed by the service; all three null when the receipt is not short.
+      data.shortfallQtyKg,
+      data.shortfallReason,
+      data.shortfallNote,
     ];
 
     const result = await tx.query<GoodsReceiptRow>(sql, values);
     return result.rows[0]!;
+  },
+
+  async findReceiptIntake(tx: Executor, purchaseOrderId: string): Promise<ReceiptIntake | null> {
+    // BR-321: "received so far" is the gross of EVERY earlier receipt of the order, whatever its
+    // quality-check outcome: the same figure the admin app's "Received X of Y" sums. FOR UPDATE OF po
+    // serialises concurrent receipts of one order.
+    const result = await tx.query<ReceiptIntake>(
+      `SELECT po.status,
+              po.quantity_kg::text AS "quantityKg",
+              (po.short_closed_at IS NOT NULL) AS "shortClosed",
+              (SELECT COALESCE(sum(gr.gross_qty_kg), 0)::numeric(12,3)::text
+                 FROM goods_receipts gr
+                WHERE gr.purchase_order_id = po.id) AS "priorGrossQtyKg"
+         FROM purchase_orders po
+        WHERE po.id = $1
+          FOR UPDATE OF po`,
+      [purchaseOrderId],
+    );
+    return result.rows[0] ?? null;
+  },
+
+  async setPurchaseOrderStatus(
+    tx: Executor,
+    purchaseOrderId: string,
+    status: 'PARTIALLY_RECEIVED' | 'RECEIVED',
+  ): Promise<void> {
+    await tx.query(
+      `UPDATE purchase_orders
+          SET status = $2::po_status, updated_at = now()
+        WHERE id = $1
+          AND status IN ('ISSUED', 'PARTIALLY_RECEIVED')
+          AND status <> $2::po_status`,
+      [purchaseOrderId, status],
+    );
+  },
+
+  async findFarmerUserId(db: Executor, farmerId: string): Promise<string | null> {
+    const result = await db.query<{ user_id: string }>(`SELECT user_id FROM farmers WHERE id = $1 LIMIT 1`, [farmerId]);
+    return result.rows[0]?.user_id ?? null;
   },
 
   async findPurchaseOrderForReceipt(
@@ -477,7 +562,10 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         ib.id AS "batchId",
         ib.batch_code AS "batchCode",
         gr.package_count AS "packageCount",
-        gr.package_unit AS "packageUnit"
+        gr.package_unit AS "packageUnit",
+        gr.shortfall_qty_kg::text AS "shortfallQtyKg",
+        gr.shortfall_reason AS "shortfallReason",
+        gr.shortfall_note AS "shortfallNote"
       FROM goods_receipts gr
       JOIN purchase_orders po ON po.id = gr.purchase_order_id
       JOIN crop_master c ON c.id = po.crop_id
@@ -506,7 +594,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       listedGrade: ProduceGrade;
       checkedBy: string;
     },
-  ): Promise<QualityCheckResponse> {
+  ): Promise<StoredQualityCheck> {
     // BR-120: the breakdown, reason code and crop mismatch are stored on the check; the mismatched
     // crop's name is joined onto the inserted row in the same statement.
     const qcSql = `
@@ -590,7 +678,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
     const qcRaw = qcResult.rows[0]!;
     const qcRow = { ...qcRaw, checkedAt: qcRaw.checkedAt.toISOString() };
 
-    const itemResponses: QualityCheckItemResponse[] = [];
+    const itemResponses: StoredQualityCheckItem[] = [];
     for (const item of data.items) {
       const itemSql = `
         INSERT INTO quality_check_items (
@@ -627,7 +715,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         item.condition ?? null,
       ];
 
-      const itemRes = await tx.query<QualityCheckItemResponse>(itemSql, itemValues);
+      const itemRes = await tx.query<StoredQualityCheckItem>(itemSql, itemValues);
       itemResponses.push(itemRes.rows[0]!);
     }
 
@@ -640,7 +728,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
   async findQualityCheckByGoodsReceiptId(
     tx: Executor,
     goodsReceiptId: string,
-  ): Promise<QualityCheckResponse | null> {
+  ): Promise<StoredQualityCheck | null> {
     const sql = `
       SELECT
         qc.id,
@@ -696,7 +784,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       WHERE quality_check_id = $1
       ORDER BY created_at, id
     `;
-    const itemsRes = await tx.query<QualityCheckItemResponse>(itemsSql, [qc.id]);
+    const itemsRes = await tx.query<StoredQualityCheckItem>(itemsSql, [qc.id]);
     return {
       ...qc,
       items: itemsRes.rows,
@@ -1101,7 +1189,10 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         ib.id AS "batchId",
         ib.batch_code AS "batchCode",
         gr.package_count AS "packageCount",
-        gr.package_unit AS "packageUnit"
+        gr.package_unit AS "packageUnit",
+        gr.shortfall_qty_kg::text AS "shortfallQtyKg",
+        gr.shortfall_reason AS "shortfallReason",
+        gr.shortfall_note AS "shortfallNote"
       FROM goods_receipts gr
       JOIN purchase_orders po ON po.id = gr.purchase_order_id
       JOIN crop_master c ON c.id = po.crop_id

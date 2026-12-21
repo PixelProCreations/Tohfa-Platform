@@ -10,14 +10,21 @@
  *   - "Review Shortage" (opens the shortage step), and the shortage step's
  *     "Review Order" / "Report Issue", have no code assigned yet and stay ungated.
  *
- * Live data: the order (number, lines, ordered quantities) is GET
- * /admin/orders/{orderId}. Warehouse availability per line has no agreed
- * source: no endpoint answers "how much of this order line can this warehouse
- * fill", and choosing between batch shelf stock, allocation availability and
- * the order's own reservation is an owner decision. Until one exists the
- * Available / Shortage / Reserved figures show ADMIN_NO_VALUE and the line
- * badge and summary box show it on the neutral tone: the screen never decides
- * "Insufficient" or "All items in stock" by itself.
+ * Live data: the order (id, number) is GET /admin/orders/{orderId}; the lines,
+ * figures and statuses are GET /admin/orders/{id}/stock-check. The rule now
+ * exists: BR-320 (owner decision 2026-12-15). Per line the server counts what
+ * checkout already set aside for THIS order plus what is free on the shelf at
+ * the order's warehouse, against what was ordered, and decides IN_STOCK /
+ * SHORTAGE and the order's AVAILABLE / INSUFFICIENT. The screen shows those
+ * decisions and never recomputes them:
+ *   - check step: Ordered; Available = what can fill the line (`availableKg`);
+ *     Shortage (`shortageKg`) on a short line, else Required (= ordered);
+ *   - shortage step, per short line: ORDERED / AVAILABLE / SHORT, then
+ *     "Free on Shelf" (`availableStockKg`) and "Set Aside for This Order"
+ *     (`reservedKg`).
+ * Quantities arrive as kg strings and are shown from integer grams
+ * (stockCheckMappers.ts). The route is gated on order.list.view_all
+ * (availability.ts 'orderStockCheck').
  */
 // Design id: M5S05 (Stock Check), absorbs M5S06 (Stock Shortage)
 import React, { useState } from 'react';
@@ -27,13 +34,11 @@ import Svg, { Path, Circle } from 'react-native-svg';
 
 import { adminColors, adminType, adminRadius, adminSpacing, adminShadow, ADMIN_BUTTON_HEIGHT } from '../../../theme';
 import { t } from '../../../i18n';
-import { formatKg } from '../../../money/quantity';
-import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { queryViewState } from '../shared/queryViewState';
+import type { StockCheckView } from './stockCheckMappers';
 import type {
   OrderDetailView,
-  OrderLineView,
   OrderScreenBaseProps,
   OrdersLiveStateProps,
   StockCheckStep,
@@ -45,31 +50,11 @@ export interface StockCheckScreenProps extends OrderScreenBaseProps, OrdersLiveS
   initialStep?: StockCheckStep | undefined;
   /** The order; undefined while loading or when the route names no order the API knows. */
   order?: OrderDetailView | undefined;
+  /** BR-320: the server's stock check for the order; undefined while loading. */
+  stock?: StockCheckView | undefined;
 }
 
 const HIT_SLOP = { top: 10, bottom: 10, left: 10, right: 10 };
-
-/** One order line as the check step draws it. */
-interface StockLine {
-  key: string;
-  name: string;
-  ordered: string;
-  /** Warehouse availability; null while no API supplies it (see the header). */
-  available: string | null;
-  /** The shortfall; null unless an availability figure says there is one. */
-  shortage: string | null;
-}
-
-function toStockLine(line: OrderLineView): StockLine {
-  const ordered = line.qtyGrams === null ? ADMIN_NO_VALUE : formatKg(line.qtyGrams);
-  return {
-    key: line.key,
-    name: t('orders.stockCheck.itemName', { name: line.name, grade: line.gradeLabel }),
-    ordered,
-    available: null,
-    shortage: null,
-  };
-}
 
 // ─── SVG Icons ───────────────────────────────────────────────────────────────
 
@@ -172,17 +157,18 @@ function DocumentIcon() {
 
 interface CheckStepViewProps {
   order: OrderDetailView;
+  stock: StockCheckView;
   canMarkPacked: boolean;
   onBack: () => void;
   onReviewShortage: () => void;
   onNavigate?: WarehouseNavigate | undefined;
 }
 
-function CheckStepView({ order, canMarkPacked, onBack, onReviewShortage, onNavigate }: CheckStepViewProps) {
-  const stockItems = order.lines.map(toStockLine);
-  const shortageCount = stockItems.filter((it) => it.shortage !== null).length;
-  const hasShortage = shortageCount > 0;
-  const availabilityKnown = stockItems.length > 0 && stockItems.every((it) => it.available !== null);
+function CheckStepView({ order, stock, canMarkPacked, onBack, onReviewShortage, onNavigate }: CheckStepViewProps) {
+  const stockItems = stock.lines;
+  const shortageCount = stock.shortLines.length;
+  // BR-320: the server's order status decides; the screen never works it out.
+  const hasShortage = stock.status === 'INSUFFICIENT';
 
   return (
     <SafeAreaView style={styles.safeArea}>
@@ -201,26 +187,14 @@ function CheckStepView({ order, canMarkPacked, onBack, onReviewShortage, onNavig
         <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
           {stockItems.length === 0 ? <AdminEmptyState title={t('orders.empty.lines')} /> : null}
           {stockItems.map((item) => {
-            const short = item.shortage !== null;
-            const known = item.available !== null;
+            const short = item.short;
             return (
               <View key={item.key} style={styles.itemCard}>
                 <View style={styles.itemHeaderRow}>
                   <Text style={styles.itemName}>{item.name}</Text>
-                  <View
-                    style={[styles.badge, !known ? styles.badgeNeutral : short ? styles.badgeDanger : styles.badgeSuccess]}
-                  >
-                    <Text
-                      style={[
-                        styles.badgeText,
-                        !known ? styles.badgeTextNeutral : short ? styles.badgeTextDanger : styles.badgeTextSuccess,
-                      ]}
-                    >
-                      {!known
-                        ? ADMIN_NO_VALUE
-                        : short
-                          ? t('orders.stockCheck.status.insufficient')
-                          : t('orders.stockCheck.status.available')}
+                  <View style={[styles.badge, short ? styles.badgeDanger : styles.badgeSuccess]}>
+                    <Text style={[styles.badgeText, short ? styles.badgeTextDanger : styles.badgeTextSuccess]}>
+                      {short ? t('orders.stockCheck.status.insufficient') : t('orders.stockCheck.status.available')}
                     </Text>
                   </View>
                 </View>
@@ -232,7 +206,7 @@ function CheckStepView({ order, canMarkPacked, onBack, onReviewShortage, onNavig
                   </View>
                   <View style={styles.col}>
                     <Text style={styles.colLabel}>{t('orders.stockCheck.col.available')}</Text>
-                    <Text style={[styles.colValue, short && styles.dangerText]}>{item.available ?? ADMIN_NO_VALUE}</Text>
+                    <Text style={[styles.colValue, short && styles.dangerText]}>{item.available}</Text>
                   </View>
                   <View style={styles.col}>
                     <Text style={styles.colLabel}>
@@ -252,16 +226,12 @@ function CheckStepView({ order, canMarkPacked, onBack, onReviewShortage, onNavig
               <WarningTriangleIcon />
               <Text style={styles.statusText}>{t('orders.stockCheck.shortageBanner', { count: shortageCount })}</Text>
             </View>
-          ) : availabilityKnown ? (
+          ) : stockItems.length > 0 ? (
             <View style={[styles.statusBox, styles.statusBoxSuccess]}>
               <CheckCircleIcon />
               <Text style={[styles.statusText, styles.statusTextSuccess]}>{t('orders.stockCheck.allInStock')}</Text>
             </View>
-          ) : (
-            <View style={[styles.statusBox, styles.statusBoxNeutral]}>
-              <Text style={[styles.statusText, styles.statusTextNeutral]}>{ADMIN_NO_VALUE}</Text>
-            </View>
-          )}
+          ) : null}
 
           <View style={styles.scrollSpacer} />
         </ScrollView>
@@ -294,15 +264,18 @@ function CheckStepView({ order, canMarkPacked, onBack, onReviewShortage, onNavig
 
 interface ShortageStepViewProps {
   order: OrderDetailView;
+  stock: StockCheckView;
   onBack: () => void;
   onNavigate?: WarehouseNavigate | undefined;
 }
 
 /**
- * Which line is short, and by how much, needs the availability figure the check
- * step lacks (see the header), so every figure here is ADMIN_NO_VALUE.
+ * One block per SHORTAGE line (BR-320), in line order: how much is short, the
+ * ordered / available / short figures, then the free shelf and what is already
+ * set aside for this order. With no short line (a deep link to this step) it
+ * says the order is in stock.
  */
-function ShortageStepView({ order, onBack, onNavigate }: ShortageStepViewProps) {
+function ShortageStepView({ order, stock, onBack, onNavigate }: ShortageStepViewProps) {
   return (
     <SafeAreaView style={styles.safeArea}>
       <View style={styles.container}>
@@ -316,39 +289,50 @@ function ShortageStepView({ order, onBack, onNavigate }: ShortageStepViewProps) 
         <ScrollView style={styles.content} showsVerticalScrollIndicator={false}>
           <Text style={styles.orderRefLabel}>{order.orderNumber}</Text>
 
-          <View style={styles.shortageHeroCard}>
-            <Text style={styles.shortageNumberText}>{t('orders.stockCheck.shortage.short', { qty: ADMIN_NO_VALUE })}</Text>
-            <Text style={styles.shortageCropText}>{ADMIN_NO_VALUE}</Text>
-          </View>
+          {stock.shortLines.length === 0 ? (
+            <View style={[styles.statusBox, styles.statusBoxSuccess]}>
+              <CheckCircleIcon />
+              <Text style={[styles.statusText, styles.statusTextSuccess]}>{t('orders.stockCheck.allInStock')}</Text>
+            </View>
+          ) : null}
 
-          <View style={styles.summaryCardsRow}>
-            <View style={styles.summaryCard}>
-              <Text style={styles.summaryValText}>{ADMIN_NO_VALUE}</Text>
-              <Text style={styles.summaryLblText}>{t('orders.stockCheck.shortage.ordered')}</Text>
-            </View>
-            <View style={styles.summaryCard}>
-              <Text style={styles.summaryValText}>{ADMIN_NO_VALUE}</Text>
-              <Text style={styles.summaryLblText}>{t('orders.stockCheck.shortage.available')}</Text>
-            </View>
-            <View style={styles.summaryCard}>
-              <Text style={[styles.summaryValText, styles.dangerText]}>{ADMIN_NO_VALUE}</Text>
-              <Text style={[styles.summaryLblText, styles.dangerText]}>{t('orders.stockCheck.shortage.shortLabel')}</Text>
-            </View>
-          </View>
+          {stock.shortLines.map((line) => (
+            <View key={line.key}>
+              <View style={styles.shortageHeroCard}>
+                <Text style={styles.shortageNumberText}>{t('orders.stockCheck.shortage.short', { qty: line.shortage })}</Text>
+                <Text style={styles.shortageCropText}>{line.name}</Text>
+              </View>
 
-          <Text style={styles.sectionHeader}>{t('orders.stockCheck.shortage.relatedStock')}</Text>
-          <View style={styles.relatedStockCard}>
-            <View style={styles.twoColRow}>
-              <View style={styles.col}>
-                <Text style={styles.relatedLabel}>{t('orders.stockCheck.shortage.availableStock')}</Text>
-                <Text style={styles.relatedValue}>{ADMIN_NO_VALUE}</Text>
+              <View style={styles.summaryCardsRow}>
+                <View style={styles.summaryCard}>
+                  <Text style={styles.summaryValText}>{line.ordered}</Text>
+                  <Text style={styles.summaryLblText}>{t('orders.stockCheck.shortage.ordered')}</Text>
+                </View>
+                <View style={styles.summaryCard}>
+                  <Text style={styles.summaryValText}>{line.available}</Text>
+                  <Text style={styles.summaryLblText}>{t('orders.stockCheck.shortage.available')}</Text>
+                </View>
+                <View style={styles.summaryCard}>
+                  <Text style={[styles.summaryValText, styles.dangerText]}>{line.shortage}</Text>
+                  <Text style={[styles.summaryLblText, styles.dangerText]}>{t('orders.stockCheck.shortage.shortLabel')}</Text>
+                </View>
               </View>
-              <View style={styles.col}>
-                <Text style={styles.relatedLabel}>{t('orders.stockCheck.shortage.reserved')}</Text>
-                <Text style={styles.relatedValue}>{ADMIN_NO_VALUE}</Text>
+
+              <Text style={styles.sectionHeader}>{t('orders.stockCheck.shortage.relatedStock')}</Text>
+              <View style={styles.relatedStockCard}>
+                <View style={styles.twoColRow}>
+                  <View style={styles.col}>
+                    <Text style={styles.relatedLabel}>{t('orders.stockCheck.shortage.availableStock')}</Text>
+                    <Text style={styles.relatedValue}>{line.freeShelf}</Text>
+                  </View>
+                  <View style={styles.col}>
+                    <Text style={styles.relatedLabel}>{t('orders.stockCheck.shortage.reserved')}</Text>
+                    <Text style={styles.relatedValue}>{line.reserved}</Text>
+                  </View>
+                </View>
               </View>
             </View>
-          </View>
+          ))}
 
           <View style={styles.noticeBox}>
             <InfoCircleIcon />
@@ -388,15 +372,16 @@ export function StockCheckScreen({
   onBack,
   onNavigate,
   order,
+  stock,
   initialStep = 'check',
   isLoading = false,
   error,
   onRetry,
 }: StockCheckScreenProps) {
   const [step, setStep] = useState<StockCheckStep>(initialStep);
-  const view = queryViewState({ isLoading, error, itemCount: order === undefined ? 0 : 1 });
+  const view = queryViewState({ isLoading, error, itemCount: order === undefined || stock === undefined ? 0 : 1 });
 
-  if (view !== 'ready' || order === undefined) {
+  if (view !== 'ready' || order === undefined || stock === undefined) {
     return (
       <SafeAreaView style={styles.safeArea}>
         <ScreenStatusBar barStyle="light-content" backgroundColor={adminColors.brand} />
@@ -422,12 +407,13 @@ export function StockCheckScreen({
   const canMarkPacked = can('order.mark_packed');
 
   if (step === 'shortage') {
-    return <ShortageStepView order={order} onBack={() => setStep('check')} onNavigate={onNavigate} />;
+    return <ShortageStepView order={order} stock={stock} onBack={() => setStep('check')} onNavigate={onNavigate} />;
   }
 
   return (
     <CheckStepView
       order={order}
+      stock={stock}
       canMarkPacked={canMarkPacked}
       onBack={onBack}
       onReviewShortage={() => setStep('shortage')}
@@ -474,11 +460,9 @@ const styles = StyleSheet.create({
   badge: { paddingHorizontal: 10, paddingVertical: adminSpacing.xs, borderRadius: adminRadius.full },
   badgeSuccess: { backgroundColor: adminColors.success.bg },
   badgeDanger: { backgroundColor: adminColors.danger.bg },
-  badgeNeutral: { backgroundColor: adminColors.brandSoft.bg },
   badgeText: { ...adminType.caption },
   badgeTextSuccess: { color: adminColors.success.text },
   badgeTextDanger: { color: adminColors.danger.text },
-  badgeTextNeutral: { color: adminColors.brandSoft.text },
   threeColRow: { flexDirection: 'row', justifyContent: 'space-between' },
   twoColRow: { flexDirection: 'row', justifyContent: 'space-between' },
   col: { flex: 1 },
@@ -499,8 +483,6 @@ const styles = StyleSheet.create({
   statusBoxSuccess: { backgroundColor: adminColors.success.bg, borderColor: adminColors.success.border },
   statusText: { ...adminType.rowTitle, flex: 1, color: adminColors.warning.text },
   statusTextSuccess: { color: adminColors.success.text },
-  statusBoxNeutral: { backgroundColor: adminColors.brandSoft.bg },
-  statusTextNeutral: { color: adminColors.brandSoft.text },
   bottomBar: {
     paddingHorizontal: adminSpacing.lg,
     paddingBottom: adminSpacing.lg,

@@ -4,6 +4,7 @@ import { SafeAreaProvider, initialWindowMetrics } from 'react-native-safe-area-c
 import Svg, { Path } from 'react-native-svg';
 import { configureTokenStorage, setOnAuthFailure } from '../../shell/api/client';
 import { SessionQueryProvider } from '../../shell/api/SessionQueryProvider';
+import { queryClient as sharedQueryClient } from '../../shell/api/queryClient';
 import { configureApiFromEnv } from '../../shell/config/env';
 import { tokenStorage } from './storage/tokenStorage';
 import { fetchMe, hasSessionCredentials, logout, resolveRouteAfterLogin, switchAccountWithProfile } from './api/auth';
@@ -253,7 +254,7 @@ const SALES_ROUTE_ENTRY: Partial<Record<ScreenName, SalesRoute>> = {
  * Legacy Sub staff & attendance route keys -> shared StaffFlow routes (W4, M14).
  * Today's Attendance was folded into Attendance: its key opens Attendance on
  * the 'All' chip. The roster routes (Staff, StaffDetail, EditStaffProfile) need
- * warehouse.staff.list_view; StaffFlow and the screens check it.
+ * admin.staff.list_view (SUB own, BR-84); StaffFlow and the screens check it.
  */
 const STAFF_ROUTE_ENTRY: Partial<Record<ScreenName, { route: StaffRoute; filter?: AttendanceFilter }>> = {
   SubWarehouseStaff: { route: 'Staff' },
@@ -682,7 +683,7 @@ export default function App(): React.JSX.Element {
         return;
       }
 
-      // Sign-in ('AdminMain') and sign-out ('Login') also start a fresh stack, so
+      // Sign-in ('AdminMain') and sign-out ('Login' / 'Welcome' / 'RoleSelection') also start a fresh stack, so
       // back from the Sub warehouse dashboard never pops to the Login screen.
       if (resetsHistoryOn(nextScreen)) {
         setHistory([]);
@@ -697,6 +698,12 @@ export default function App(): React.JSX.Element {
   );
 
   /**
+   * Where a sign-out lands (owner decision): when the signed-in role is known, its own page. The admin shells,
+   * the farmer app and the customer app go to 'Welcome' (Login / Join); the warehouse Profile / More / scope
+   * gate go to 'Login', as they always did. Only when no role is known (the "unsupported account" screen,
+   * whose role the server did not recognise) does it go to 'RoleSelection', the "Join TOHFA" screen that a
+   * cold start with no session also opens.
+   *
    * Every admin and warehouse sign-out. Revokes the server session and clears
    * the Keychain tokens (api/auth `logout`), drops the account's cached state,
    * then leaves for `target`. If the server call fails (offline) the tokens are
@@ -705,11 +712,14 @@ export default function App(): React.JSX.Element {
    * (SplashScreen) restored the previous admin.
    */
   const signOutTo = useCallback(
-    (target: 'Login' | 'Welcome') => {
+    (target: 'Login' | 'Welcome' | 'RoleSelection') => {
       void endSession({
         revoke: logout,
         forget: () => {
           setLastAdminRole(undefined);
+          // The customer app reads through the shared client (it mounts its own provider), which a sign-out
+          // used to leave full of the last account's profile, cart and orders: the next login showed them.
+          sharedQueryClient.clear();
           setSessionEpoch((n) => n + 1);
         },
         leave: () => navigate(target),
@@ -1778,7 +1788,7 @@ export default function App(): React.JSX.Element {
                 styles.unsupportedButton,
                 pressed && styles.unsupportedButtonPressed,
               ]}
-              onPress={() => signOutTo('Welcome')}
+              onPress={() => signOutTo('RoleSelection')}
             >
               <Text style={styles.unsupportedButtonText}>
                 Sign Out & Return to Login

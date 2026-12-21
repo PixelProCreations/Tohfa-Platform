@@ -103,7 +103,7 @@
   "customer.orders.status.PACKED": "பேக் செய்யப்பட்டது",
   "customer.orders.status.PENDING_PAYMENT": "பணம் செலுத்த காத்திருக்கிறது",
   "customer.orders.status.PICKED_UP": "பெற்றுக்கொள்ளப்பட்டது",
-  "customer.orders.status.READY_FOR_PICKUP": "பெற்றுக்கொள்ள தயார்",
+  "customer.orders.status.READY_FOR_PICKUP": "பிக்அப்புக்குத் தயார்",
   "customer.orders.status.RETURNED": "திருப்பி அனுப்பப்பட்டது",
   "customer.orders.status.unknown": "நடைமுறையில் உள்ளது",
   "customer.orders.tracking.actions": "ஆர்டர் செயல்கள்",

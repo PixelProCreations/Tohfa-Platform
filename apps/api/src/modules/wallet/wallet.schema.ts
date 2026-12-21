@@ -18,6 +18,8 @@ export const walletTxnTypes = [
   // BR-150: the two legs of a customer-to-customer transfer (migration 0110).
   'TRANSFER_OUT',
   'TRANSFER_IN',
+  // BR-327: the fee of a wallet transfer, its own sender debit row (migration 0267).
+  'TRANSFER_FEE',
 ] as const;
 export type WalletTxnType = (typeof walletTxnTypes)[number];
 
@@ -44,6 +46,8 @@ export const walletResponse = z
     updatedAt: z.string().nullable().optional(),
     /** BR-193: only on GET /wallets/me. */
     topupLimits: z.object({ min: moneySchema, max: moneySchema }).strict().optional(),
+    /** BR-327: only on GET /wallets/me, the caller's own public wallet ID; null before migration 0266. */
+    walletCode: z.string().regex(/^TOHFA[0-9]{9}$/).nullable().optional(),
   })
   .strict();
 export type WalletResponse = z.infer<typeof walletResponse>;
@@ -67,6 +71,11 @@ export const walletTransactionResponse = z
     /** BR-197: own-ledger display fields. */
     txnCode: z.string().optional(),
     orderNumber: z.string().nullable().optional(),
+    /**
+     * BR-326: own-ledger only. On a TRANSFER_IN / TRANSFER_OUT row, the other party's display name;
+     * null on every other row. Name only: never their id, email or mobile.
+     */
+    counterparty: z.object({ displayName: z.string().min(1) }).strict().nullable().optional(),
   })
   .strict();
 export type WalletTransactionResponse = z.infer<typeof walletTransactionResponse>;

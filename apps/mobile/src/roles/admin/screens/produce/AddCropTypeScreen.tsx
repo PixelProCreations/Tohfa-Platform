@@ -101,6 +101,8 @@ import {
 export interface AddCropTypeScreenProps {
   can: Can;
   crop?: CropTypeItem | undefined;
+  /** View mode: the form is shown but cannot be changed, and there is no Save. */
+  readOnly?: boolean | undefined;
   onBack: () => void;
   onSuccess?: (() => void) | undefined;
 }
@@ -214,7 +216,7 @@ interface AddPromptState {
   onApply: (value: string) => void;
 }
 
-export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeScreenProps): React.JSX.Element {
+export function AddCropTypeScreen({ can, crop, readOnly = false, onBack, onSuccess }: AddCropTypeScreenProps): React.JSX.Element {
   const isEditing = Boolean(crop);
   const canManage = can('admin.crop_taxonomy.manage');
 
@@ -495,7 +497,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
         >
           <BackArrowIcon size={22} color={adminColors.onBrand} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isEditing ? t('produce.addCrop.titleEdit') : t('produce.addCrop.titleAdd')}</Text>
+        <Text style={styles.headerTitle}>{readOnly ? t('produce.addCrop.titleView') : isEditing ? t('produce.addCrop.titleEdit') : t('produce.addCrop.titleAdd')}</Text>
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboardWrap}>
@@ -507,9 +509,12 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
         >
           <Text style={styles.sectionHeading}>{t('produce.addCrop.formHeading')}</Text>
 
+          {/* View mode: each card (and the image box) sets pointerEvents none, which stops every field, picker and
+              button inside while the ScrollView still scrolls. Set per card, not on a wrapper View, so the cards
+              stay direct siblings of the Save / Cancel row (the spacing the form was designed with). */}
           {/* Section 1 · Basic crop information */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section1')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             <Text style={styles.fieldLabel}>{t('produce.addCrop.name')} *</Text>
             <TextInput
               testID="addCrop.input.name"
@@ -577,21 +582,23 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
 
           {/* Upload Crop Image (BR-263): pick, upload as CROP_IMAGE, thumbnail, Replace / Remove */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.uploadImage')}</Text>
-          <CropImageField
-            image={image}
-            enabled={canManage}
-            look={{
-              box: styles.dashedUploadBox,
-              unavailable: styles.actionUnavailable,
-              innerBtn: styles.uploadInnerBtn,
-              innerBtnText: styles.uploadInnerBtnText,
-              helper: styles.helperText,
-            }}
-          />
+          <View pointerEvents={readOnly ? 'none' : 'auto'}>
+            <CropImageField
+              image={image}
+              enabled={canManage}
+              look={{
+                box: styles.dashedUploadBox,
+                unavailable: styles.actionUnavailable,
+                innerBtn: styles.uploadInnerBtn,
+                innerBtnText: styles.uploadInnerBtnText,
+                helper: styles.helperText,
+              }}
+            />
+          </View>
 
           {/* Section 2 · Botanical & classification */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section2')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             {renderSelect({
               fieldKey: 'scientificName',
               label: t('produce.addCrop.scientificName'),
@@ -624,7 +631,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
 
           {/* Section 3 · Growing information */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section3')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             {renderSelect({
               fieldKey: 'season',
               label: t('produce.addCrop.season'),
@@ -674,7 +681,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
           {/* Section 4 · Growth stages */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section4')}</Text>
           <Text style={[styles.helperText, styles.helperTextBeforeCard]}>{t('produce.addCrop.stagesHint')}</Text>
-          <View style={styles.formCard}>
+          <View style={styles.formCard} pointerEvents={readOnly ? 'none' : 'auto'}>
             {/* BR-264: a growth pattern fills the stage rows below; no "+ Add" (patterns are server reference data). */}
             {renderSelect({
               fieldKey: 'growthPattern',
@@ -785,6 +792,13 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
             </View>
           </View>
 
+          {readOnly ? (
+            <View style={styles.btnRow}>
+              <TouchableOpacity testID="addCrop.close" style={[styles.cancelBtn, styles.flexOne]} onPress={onBack} accessibilityRole="button">
+                <Text style={styles.cancelBtnText}>{t('produce.addCrop.close')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
           <View style={styles.btnRow}>
             <TouchableOpacity
               testID="addCrop.save"
@@ -800,9 +814,10 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
               <Text style={styles.cancelBtnText}>{t('produce.cancel')}</Text>
             </TouchableOpacity>
           </View>
+          )}
 
           {/* BR-307: an existing crop's reference values, saved on their own (not by Save Crop above). */}
-          {crop && canManage ? (
+          {crop && canManage && !readOnly ? (
             <CropReferenceValuesSection
               cropId={crop.id}
               cropName={crop.name}

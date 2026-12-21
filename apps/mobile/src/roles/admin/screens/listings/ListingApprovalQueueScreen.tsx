@@ -22,6 +22,7 @@ import { BackHandler, ScrollView, Text, TouchableOpacity, View, type NativeScrol
 import { Icon, SafeAreaView, ScreenStatusBar } from '@tohfa/mobile-ui';
 import { adminErrorKey } from '../../api/errors';
 import type { ListingQueueRow } from '../../api/listings';
+import { useWarehouseOptions } from '../warehouse/shared/useWarehouseOptions';
 import { useApproveListing, useListingQueue, useRejectListing, useSendCounterOffer } from '../../api/listingsHooks';
 import type { ToastData } from '../../components/TohfaToast';
 import { t } from '../../i18n';
@@ -59,7 +60,12 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
   const reject = useRejectListing({ enabled: access.reject });
   const counter = useSendCounterOffer({ enabled: access.counter });
   const busy = approve.isPending || reject.isPending || counter.isPending;
-  const destination = approveBody(warehouseId);
+  // POST /approve requires a destination warehouse. A caller with one (Sub admin) passes it in; Super Admin and
+  // TOHFA Admin have none, so they pick it here (nothing is preselected: a wrong default would route the goods wrong).
+  const needsPicker = warehouseId === undefined && access.approve;
+  const warehouses = useWarehouseOptions({ enabled: needsPicker && can('warehouse.all.view') });
+  const [pickedWarehouse, setPickedWarehouse] = useState<string | undefined>(undefined);
+  const destination = approveBody(warehouseId ?? pickedWarehouse);
 
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
@@ -146,6 +152,39 @@ export function ListingApprovalQueueScreen({ can, onBack, warehouseId, showToast
             );
           })}
         </ScrollView>
+
+        {needsPicker ? (
+          <View testID="listingsAdmin.deliverTo">
+            <Text style={styles.deliverToLabel}>{t('listingsAdmin.deliverTo')}</Text>
+            {warehouses.options.length === 0 ? (
+              <Text style={styles.deliverToHint}>
+                {warehouses.isLoading ? t('listingsAdmin.deliverToLoading') : t('listingsAdmin.deliverToNone')}
+              </Text>
+            ) : (
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabsContainer} style={styles.tabsScroll}>
+                {warehouses.options.map((w) => {
+                  const isActive = pickedWarehouse === w.warehouseId;
+                  return (
+                    <TouchableOpacity
+                      key={w.warehouseId}
+                      onPress={() => setPickedWarehouse(w.warehouseId)}
+                      style={[styles.tab, isActive && styles.tabActive]}
+                      activeOpacity={0.7}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: isActive }}
+                      testID={`listingsAdmin.deliverTo.${w.warehouseCode}`}
+                    >
+                      <Text style={[styles.tabText, isActive && styles.tabTextActive]}>{w.warehouseName}</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+            )}
+            {destination === null && warehouses.options.length > 0 ? (
+              <Text style={styles.deliverToHint}>{t('listingsAdmin.deliverToPick')}</Text>
+            ) : null}
+          </View>
+        ) : null}
 
         {approveError === null ? null : (
           <View style={styles.errorBanner} testID="listingsAdmin.actionError">

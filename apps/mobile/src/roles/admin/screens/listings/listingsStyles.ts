@@ -31,6 +31,8 @@ export const styles = StyleSheet.create({
   scrollContent: { paddingHorizontal: adminSpacing.xl },
   title: { ...adminType.title, color: adminColors.brandDeep, marginBottom: adminSpacing.xs },
   subtitle: { ...adminType.body, color: adminColors.muted, marginBottom: adminSpacing.xl },
+  deliverToLabel: { ...adminType.rowTitle, color: adminColors.ink, marginBottom: adminSpacing.xs },
+  deliverToHint: { ...adminType.rowMeta, color: adminColors.muted, marginBottom: adminSpacing.md },
   tabsScroll: { marginBottom: adminSpacing.xl, marginHorizontal: -adminSpacing.xl },
   tabsContainer: { paddingHorizontal: adminSpacing.xl, gap: adminSpacing.xs },
   tab: {

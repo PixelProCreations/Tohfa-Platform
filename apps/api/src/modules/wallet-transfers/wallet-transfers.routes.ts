@@ -4,6 +4,8 @@
  * lookup + send: `wallet.transfer.send` (CUSTOMER own); history: `wallet.own.view`;
  * admin list: `wallet.transfer.view` (SUPER_ADMIN / TOHFA_ADMIN all).
  * Kill switch: system_config `wallet_transfer.enabled` (ON since 0150), checked inside the service.
+ * BR-327: config / recipients / otp also use `wallet.transfer.send` (no new permission). The otp
+ * endpoint resolves the recipient like lookup does, so it shares lookup's rate-limit buckets.
  */
 import { Router, type RequestHandler } from 'express';
 import type { Redis } from 'ioredis';
@@ -21,7 +23,9 @@ import {
   adminListTransfersQuery,
   createTransferBody,
   listTransfersQuery,
+  recentRecipientsQuery,
   transferLookupBody,
+  transferOtpBody,
 } from './wallet-transfers.schema.js';
 import { walletTransfersService } from './wallet-transfers.service.js';
 
@@ -84,8 +88,39 @@ walletTransfersRouter.post(
   validate({ body: transferLookupBody }),
   asyncHandler(async (req, res) => {
     const actor = requireActor(req.actor);
-    const { mobile } = getValidated(req, 'body', transferLookupBody);
-    res.json(await walletTransfersService.lookup(actor, mobile));
+    res.json(await walletTransfersService.lookup(actor, getValidated(req, 'body', transferLookupBody)));
+  }),
+);
+
+walletTransfersRouter.get(
+  '/me/transfers/config',
+  requireAuth,
+  requirePermission('wallet.transfer.send'),
+  asyncHandler(async (req, res) => {
+    res.json(await walletTransfersService.config(requireActor(req.actor)));
+  }),
+);
+
+walletTransfersRouter.get(
+  '/me/transfers/recipients',
+  requireAuth,
+  requirePermission('wallet.transfer.send'),
+  validate({ query: recentRecipientsQuery }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    res.json(await walletTransfersService.recipients(actor, getValidated(req, 'query', recentRecipientsQuery)));
+  }),
+);
+
+walletTransfersRouter.post(
+  '/me/transfers/otp',
+  requireAuth,
+  requirePermission('wallet.transfer.send'),
+  transferLookupRateLimit(),
+  validate({ body: transferOtpBody }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    res.status(202).json(await walletTransfersService.requestOtp(actor, getValidated(req, 'body', transferOtpBody)));
   }),
 );
 

@@ -19,6 +19,7 @@ import type {
   ProduceGrade,
 } from './cart.schema.js';
 import { gramsToKg } from '../sales/sales.math.js';
+import { signCropImage } from '../crops/cropImage.js';
 import { cartLineTotal, qtyGrams } from './cart.pricing.js';
 import { marketClosedError } from '../warehouses/market-control.js';
 
@@ -117,12 +118,13 @@ export function classifyCartLine(
   return { availability, availableKg: gramsToKg(backed + more) };
 }
 
-function mapCartResponse(
+async function mapCartResponse(
   cart: CartRecord,
   items: CartItemRecord[],
   availability: Map<string, { availability: CartLineAvailability; availableKg: string }>,
-): CartResponse {
-  const mappedItems: CartItemResponse[] = items.map((item) => ({
+): Promise<CartResponse> {
+  const imageUrls = await Promise.all(items.map((item) => signCropImage(item.imageKey)));
+  const mappedItems: CartItemResponse[] = items.map((item, i) => ({
     id: item.id,
     productId: item.productId,
     name: item.name,
@@ -131,6 +133,7 @@ function mapCartResponse(
     unitPrice: item.unitPrice as Money,
     lineTotal: item.lineTotal as Money,
     certificationBadges: [],
+    imageUrl: imageUrls[i] ?? null,
     // A line the availability read did not return (it cannot happen for a HELD line) fails closed.
     ...(availability.get(item.id) ?? { availability: 'UNAVAILABLE' as const, availableKg: '0.000' }),
   }));
@@ -224,7 +227,7 @@ export function createCartService(opts: {
       }
 
       const items = await repo.getCartItems(db, cart.id);
-      return mapCartResponse(cart, items, await lineAvailability(db, cart.id, items));
+      return await mapCartResponse(cart, items, await lineAvailability(db, cart.id, items));
     },
 
     async addItem(actor, _scope, input) {
@@ -251,7 +254,11 @@ export function createCartService(opts: {
           grade,
         );
 
-        const targetWarehouseId = input.warehouseId ?? cart.warehouse_id;
+        // A cart is pinned to one warehouse only while it holds a line (BR-22). An emptied cart keeps
+        // its old warehouse_id, and honouring that would refuse stock that sits in another warehouse
+        // ("sold out") for a customer whose cart is empty.
+        const heldItems = input.warehouseId === undefined || input.warehouseId === null ? await repo.getCartItems(tx, cart.id) : [];
+        const targetWarehouseId = input.warehouseId ?? (heldItems.length > 0 ? cart.warehouse_id : null);
         if (targetWarehouseId !== null && repo.isWarehouseMarketOpen) {
           const open = await repo.isWarehouseMarketOpen(tx, targetWarehouseId);
           if (!open) throw marketClosedError(targetWarehouseId);
@@ -328,7 +335,7 @@ export function createCartService(opts: {
         );
 
         const items = await repo.getCartItems(tx, cart.id);
-        return mapCartResponse(updatedCart, items, await lineAvailability(tx, cart.id, items));
+        return await mapCartResponse(updatedCart, items, await lineAvailability(tx, cart.id, items));
       });
     },
 
@@ -429,7 +436,7 @@ export function createCartService(opts: {
         );
 
         const items = await repo.getCartItems(tx, cart.id);
-        return mapCartResponse(updatedCart, items, await lineAvailability(tx, cart.id, items));
+        return await mapCartResponse(updatedCart, items, await lineAvailability(tx, cart.id, items));
       });
     },
 

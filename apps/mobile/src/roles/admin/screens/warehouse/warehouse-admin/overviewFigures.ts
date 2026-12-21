@@ -9,7 +9,7 @@
  * hides it or shows the dash), never a 0 the server did not say.
  */
 import type { AlertItemDto } from '../../../api/alerts';
-import type { RollCallDto } from '../../../api/attendance';
+import { isFullRollCallItem, type RollCallDto } from '../../../api/attendance';
 import type { WarehousePerformanceDto } from '../../../api/warehouseOps';
 import type { WarehouseCapacityDto } from '../../../api/warehouses';
 import { parseKgToGrams } from '../../../money/quantity';
@@ -175,7 +175,10 @@ export function needsAttentionIds(
  * list carries a total (GET /admin/warehouse-staff is cursor-paged), and the
  * roll call lists every ACTIVE member; a member deactivated later appears only
  * on a day they have a record for, so INACTIVE rows are not counted.
+ * BR-84r: a limited row (caller without admin.staff.manage) carries no warehouse
+ * or staff status; the roll call was requested narrowed to `warehouseId`, so it
+ * is counted as one of that warehouse's listed staff.
  */
 export function activeStaffCount(rollCall: RollCallDto, warehouseId: string): number {
-  return rollCall.items.filter((s) => s.warehouseId === warehouseId && s.staffStatus === 'ACTIVE').length;
+  return rollCall.items.filter((s) => !isFullRollCallItem(s) || (s.warehouseId === warehouseId && s.staffStatus === 'ACTIVE')).length;
 }

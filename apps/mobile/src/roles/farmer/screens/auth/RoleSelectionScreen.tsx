@@ -1,8 +1,11 @@
 import React, { useState } from 'react';
 import { View, StyleSheet, Text, TouchableOpacity, ScrollView, Image } from 'react-native';
-import { useTheme, authPalette as P, typography } from '../../theme';
+import Svg, { Path } from 'react-native-svg';
+import { useTheme, authPalette as P, typography, spacing, MIN_TOUCH_TARGET } from '../../theme';
 import customerCardImage from '../../assets/customer.jpg';
 import farmerCardImage from '../../assets/farmer.jpg';
+import { t, getLocale, setLocale } from '../../../../i18n/farmer';
+import { setLocale as setCustomerLocale } from '../../../../i18n/customer';
 
 interface RoleSelectionProps {
   onNavigate: (screen: 'Login' | 'Register' | 'Welcome' | 'CustomerWelcome') => void;
@@ -11,12 +14,17 @@ interface RoleSelectionProps {
 export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }) => {
   const theme = useTheme();
   const { colors } = theme;
-  const [locale, setLocale] = useState('EN');
+  // No safe-area inset here: the app root (`StatusBarInset` in farmer/App.tsx) already reserves the
+  // status bar height for every non-Customer screen, so adding it again doubled the top gap.
+  const [locale, setLocaleState] = useState(getLocale());
 
-  // We toggle EN/TA locally just for the UI visual match, 
-  // though a real app would use the global i18n handler.
+  // The real language switch: both role catalogues follow, so the screens opened next (customer or
+  // farmer) are in the language picked here.
   const toggleLocale = () => {
-    setLocale(locale === 'EN' ? 'TA' : 'EN');
+    const next = locale === 'en' ? 'ta' : 'en';
+    setLocale(next);
+    setCustomerLocale(next);
+    setLocaleState(next);
   };
 
   return (
@@ -25,6 +33,9 @@ export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }
       <View style={styles.header}>
         <TouchableOpacity
           activeOpacity={0.7}
+          hitSlop={{ top: spacing.sm, bottom: spacing.sm, left: spacing.sm, right: spacing.sm }}
+          accessibilityRole="button"
+          accessibilityLabel={t('farmer.auth.roleSelect.backA11y')}
           style={[
             styles.backButtonCircle,
             {
@@ -34,22 +45,26 @@ export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }
           ]}
           onPress={() => onNavigate('Login')}
         >
-          <Text style={[styles.backButtonArrow, { color: colors.brandGreen }]}>‹</Text>
+          <Svg width={22} height={22} viewBox="0 0 24 24" fill="none">
+            <Path d="M15 5L8 12L15 19" stroke={colors.brandGreen} strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" />
+          </Svg>
         </TouchableOpacity>
 
         <TouchableOpacity
           activeOpacity={0.7}
           style={[styles.localeSelect, { borderColor: colors.borderMedium, backgroundColor: colors.white }]}
           onPress={toggleLocale}
+          accessibilityRole="button"
+          accessibilityLabel={t('farmer.auth.roleSelect.languageA11y')}
         >
-          <Text style={[styles.localeText, { color: colors.brandGreen }]}>{locale}</Text>
+          <Text style={[styles.localeText, { color: colors.brandGreen }]}>{locale.toUpperCase()}</Text>
           <Text style={[styles.localeArrow, { color: colors.brandGreen }]}> ▾</Text>
         </TouchableOpacity>
       </View>
 
       <ScrollView style={styles.scrollArea} contentContainerStyle={styles.scrollContent}>
-        <Text style={[styles.title, { color: colors.textDark }]}>Join TOHFA</Text>
-        <Text style={[styles.subtitle, { color: colors.textSubtle }]}>Pick how you want to join</Text>
+        <Text style={[styles.title, { color: colors.textDark }]}>{t('farmer.auth.roleSelect.title')}</Text>
+        <Text style={[styles.subtitle, { color: colors.textSubtle }]}>{t('farmer.auth.roleSelect.subtitle')}</Text>
 
         {/* Customer Card */}
         <TouchableOpacity
@@ -62,9 +77,9 @@ export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }
             style={styles.cardImage}
           />
           <View style={styles.cardTextContainer}>
-            <Text style={[styles.cardTitle, { color: colors.textDark }]}>Join as Customer</Text>
+            <Text style={[styles.cardTitle, { color: colors.textDark }]}>{t('farmer.auth.roleSelect.customer.title')}</Text>
             <Text style={[styles.cardDesc, { color: colors.textSubtle }]}>
-              Buy fresh organic produce directly from Nilgiris farmers
+              {t('farmer.auth.roleSelect.customer.desc')}
             </Text>
           </View>
         </TouchableOpacity>
@@ -84,9 +99,9 @@ export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }
             style={styles.cardImage}
           />
           <View style={styles.cardTextContainer}>
-            <Text style={[styles.cardTitle, { color: colors.textDark }]}>Apply as Farmer</Text>
+            <Text style={[styles.cardTitle, { color: colors.textDark }]}>{t('farmer.auth.roleSelect.farmer.title')}</Text>
             <Text style={[styles.cardDesc, { color: colors.textSubtle }]}>
-              Sell your organic produce through the TOHFA marketplace
+              {t('farmer.auth.roleSelect.farmer.desc')}
             </Text>
           </View>
         </TouchableOpacity>
@@ -97,9 +112,9 @@ export const RoleSelectionScreen: React.FC<RoleSelectionProps> = ({ onNavigate }
 
       {/* Footer */}
       <View style={styles.footer}>
-        <Text style={[styles.footerText, { color: colors.textSubtle }]}>Already have an account? </Text>
+        <Text style={[styles.footerText, { color: colors.textSubtle }]}>{t('farmer.auth.roleSelect.haveAccount')} </Text>
         <TouchableOpacity onPress={() => onNavigate('Login')}>
-          <Text style={[styles.footerLoginLink, { color: colors.brandGreen }]}>Login</Text>
+          <Text style={[styles.footerLoginLink, { color: colors.brandGreen }]}>{t('farmer.auth.roleSelect.login')}</Text>
         </TouchableOpacity>
       </View>
     </View>
@@ -118,24 +133,19 @@ const styles = StyleSheet.create({
     paddingBottom: 24,
   },
   backButtonCircle: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
+    width: MIN_TOUCH_TARGET,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: MIN_TOUCH_TARGET / 2,
     borderWidth: 1.5,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  backButtonArrow: {
-    fontSize: typography.title,
-    fontWeight: '700',
-    marginTop: -2,
   },
   localeSelect: {
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 12,
-    height: 40,
-    borderRadius: 20,
+    height: MIN_TOUCH_TARGET,
+    borderRadius: MIN_TOUCH_TARGET / 2,
     borderWidth: 1.5,
   },
   localeText: {

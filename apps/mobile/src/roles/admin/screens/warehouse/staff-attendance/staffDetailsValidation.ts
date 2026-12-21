@@ -43,6 +43,7 @@ import {
   type StaffBloodGroup,
   type StaffDetailDto,
   type StaffDto,
+  type StaffLimitedDto,
   type StaffEmergencyRelationship,
   type StaffEmploymentType,
   type StaffGender,
@@ -502,7 +503,7 @@ export function staffProfileRows(d: StaffProfileDetails): StaffProfileRow[] {
   return rows;
 }
 
-/** True when a detail read carries the BR-295 fields (the list rows do not). */
-export function hasProfileDetails(dto: StaffDto | StaffDetailDto): dto is StaffDetailDto {
+/** True when a detail read carries the BR-295 fields (the list rows and a limited read, BR-84r, do not). */
+export function hasProfileDetails(dto: StaffDto | StaffDetailDto | StaffLimitedDto): dto is StaffDetailDto {
   return 'employeeId' in dto;
 }

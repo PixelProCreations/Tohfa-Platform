@@ -18,6 +18,10 @@
  * a preferred warehouse id), the Main "With Orders" / "With Issues" tiles and
  * the per-row purchases total (no such figures). The design's filter icon
  * (inside the search box) is shown disabled: the list takes no status filter.
+ *
+ * BR-328: a "Support Tickets" link opens the central customer support inbox.
+ * Drawn only when the flow passes `onOpenSupportInbox`, which it does only for
+ * a caller holding customer.support_history.view.
  */
 // Design id: M7-S01
 import React from 'react';
@@ -53,6 +57,8 @@ export interface CustomersListScreenProps extends WarehouseScreenBaseProps, Cust
   /** The search box text; the flow sends it as `q`. */
   searchText?: string | undefined;
   onSearchTextChange?: ((text: string) => void) | undefined;
+  /** BR-328: open the central support inbox. Undefined: no entry is drawn. */
+  onOpenSupportInbox?: (() => void) | undefined;
 }
 
 
@@ -71,6 +77,7 @@ export function CustomersListScreen({
   summary = null,
   searchText = '',
   onSearchTextChange,
+  onOpenSupportInbox,
   isLoading = false,
   error,
   onRetry,
@@ -129,6 +136,20 @@ export function CustomersListScreen({
         />
         <OverviewDashboardCard value={countLabel(summary?.new)} title={t('customers.kpi.new')} icon="orders" />
       </View>
+
+      {onOpenSupportInbox ? (
+        <TouchableOpacity
+          style={[cardStyles.card, styles.inboxEntry]}
+          onPress={onOpenSupportInbox}
+          activeOpacity={0.8}
+          accessibilityRole="button"
+          accessibilityLabel={t('customers.supportInbox.entryA11y')}
+          testID="customers.supportInbox.entry"
+        >
+          <Text style={cardStyles.title}>{t('customers.supportInbox.entry')}</Text>
+          <Text style={cardStyles.meta}>{t('customers.supportInbox.subtitle')}</Text>
+        </TouchableOpacity>
+      ) : null}
 
       <SearchField
         value={searchText}
@@ -192,6 +213,7 @@ export function CustomersListScreen({
 
 const styles = StyleSheet.create({
   filterDisabled: { opacity: 0.5 },
+  inboxEntry: { borderColor: adminColors.brand },
   // Design grid (mod1213farmadmin `mainKpiGrid`): the card sets its own 48.5% width.
   kpiGrid: {
     flexDirection: 'row',
