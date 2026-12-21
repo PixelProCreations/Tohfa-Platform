@@ -11,8 +11,10 @@
  *
  * `pest_detections`, `pest_treatment_logs` and `pest_treatment_reminders` are
  * plain mutable rows — none of them is one of CLAUDE.md's four named
- * append-only ledgers. `pest_library` and `weather_risk_notes` are read-only
- * from this module (admin-curated / seeded content).
+ * append-only ledgers. `pest_library`, `treatment_guides` and
+ * `weather_risk_notes` are read-only from this file: the admin writes live in
+ * pest.admin-catalog.repo.ts. Every read here is a farmer read, mapped through
+ * an explicit allow-list.
  *
  * Row mappers live here so snake_case never leaves the repo.
  */
@@ -62,10 +64,16 @@ interface PestLibraryRow {
   recommended_treatment: string | null;
   interval_days: number | null;
   phi_days: number | null;
+  crop_ids: string[];
   created_at: Date;
   updated_at: Date | null;
 }
 
+/**
+ * The farmer-facing library entry: an explicit allow-list (BR-308 rule 4 adds
+ * `cropIds`). `is_active` is deliberately not mapped — retired entries are
+ * filtered out in SQL, and the flag itself is admin data.
+ */
 export interface PestLibraryEntry {
   id: string;
   name: string;
@@ -73,6 +81,7 @@ export interface PestLibraryEntry {
   category: string;
   riskLevel: string;
   crops: string[];
+  cropIds: string[];
   season: string | null;
   symptoms: string[];
   organicTreatments: string[];
@@ -93,6 +102,7 @@ function toPestLibraryEntry(row: PestLibraryRow): PestLibraryEntry {
     category: row.category,
     riskLevel: row.risk_level,
     crops: row.crops ?? [],
+    cropIds: row.crop_ids,
     season: row.season,
     symptoms: row.symptoms ?? [],
     organicTreatments: row.organic_treatments ?? [],
@@ -105,15 +115,98 @@ function toPestLibraryEntry(row: PestLibraryRow): PestLibraryEntry {
   };
 }
 
+/** `crop_ids`: the BR-308 links, in crop-name order (the order `crops` is written in). */
 const PEST_LIBRARY_COLUMNS = `
-  id, name, scientific_name, category, risk_level, crops, season, symptoms,
-  organic_treatments, prevention, recommended_treatment, interval_days, phi_days,
-  created_at, updated_at
+  pl.id, pl.name, pl.scientific_name, pl.category, pl.risk_level, pl.crops, pl.season, pl.symptoms,
+  pl.organic_treatments, pl.prevention, pl.recommended_treatment, pl.interval_days, pl.phi_days,
+  coalesce((SELECT array_agg(plc.crop_id ORDER BY cm.name, cm.id)
+              FROM pest_library_crops plc
+              JOIN crop_master cm ON cm.id = plc.crop_id
+             WHERE plc.pest_library_id = pl.id), '{}'::uuid[]) AS crop_ids,
+  pl.created_at, pl.updated_at
 `;
 
 export interface PestLibraryFilters {
   q?: string;
   crop?: string;
+}
+
+/**
+ * `activeOnly` hides retired entries (BR-308 rule 2): the farmer library read
+ * passes it. The detection / treatment-log body validation does not, so a
+ * farmer record can still reference an entry retired after the app loaded it.
+ */
+export interface PestLibraryLookup {
+  activeOnly?: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// treatment_guides (farmer read, BR-309 rule 3)
+// ---------------------------------------------------------------------------
+
+interface FarmerTreatmentGuideRow {
+  id: string;
+  pest_library_id: string | null;
+  crop_id: string | null;
+  crop_name: string | null;
+  title: string;
+  method: string;
+  summary: string;
+  dosage: string | null;
+  application_steps: unknown;
+  phi_days: number | null;
+  safety_notes: string | null;
+  input_id: string | null;
+  input_name: string | null;
+  growing_stage: string | null;
+  frequency: string | null;
+  restrictions: string | null;
+  created_at: Date;
+}
+
+/** Allow-list: never createdBy, updatedBy or isActive. */
+export interface FarmerTreatmentGuide {
+  id: string;
+  pestId: string | null;
+  cropId: string | null;
+  cropName: string | null;
+  title: string;
+  method: string;
+  summary: string;
+  dosage: string | null;
+  applicationSteps: string[];
+  phiDays: number | null;
+  safetyNotes: string | null;
+  inputId: string | null;
+  inputName: string | null;
+  growingStage: string | null;
+  frequency: string | null;
+  restrictions: string | null;
+  createdAt: string;
+}
+
+function toFarmerTreatmentGuide(row: FarmerTreatmentGuideRow): FarmerTreatmentGuide {
+  return {
+    id: row.id,
+    pestId: row.pest_library_id,
+    cropId: row.crop_id,
+    cropName: row.crop_name,
+    title: row.title,
+    method: row.method,
+    summary: row.summary,
+    dosage: row.dosage,
+    applicationSteps: Array.isArray(row.application_steps)
+      ? row.application_steps.filter((s): s is string => typeof s === 'string')
+      : [],
+    phiDays: row.phi_days === null ? null : Number(row.phi_days),
+    safetyNotes: row.safety_notes,
+    inputId: row.input_id,
+    inputName: row.input_name,
+    growingStage: row.growing_stage,
+    frequency: row.frequency,
+    restrictions: row.restrictions,
+    createdAt: row.created_at.toISOString(),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -127,11 +220,11 @@ interface WeatherRiskNoteRow {
   risk_level: string | null;
   valid_from: Date | null;
   valid_until: Date | null;
-  created_by: string | null;
   created_at: Date;
   updated_at: Date | null;
 }
 
+/** Farmer allow-list (BR-310 rule 3): never createdBy, updatedBy or isActive. */
 export interface WeatherRiskNote {
   id: string;
   region: string;
@@ -139,7 +232,6 @@ export interface WeatherRiskNote {
   riskLevel: string | null;
   validFrom: string | null;
   validUntil: string | null;
-  createdBy: string | null;
   createdAt: string;
   updatedAt: string | null;
 }
@@ -152,14 +244,13 @@ function toWeatherRiskNote(row: WeatherRiskNoteRow): WeatherRiskNote {
     riskLevel: row.risk_level,
     validFrom: row.valid_from === null ? null : toDateOnly(row.valid_from),
     validUntil: row.valid_until === null ? null : toDateOnly(row.valid_until),
-    createdBy: row.created_by,
     createdAt: row.created_at.toISOString(),
     updatedAt: toIsoOrNull(row.updated_at),
   };
 }
 
 const WEATHER_RISK_NOTE_COLUMNS = `
-  id, region, note, risk_level, valid_from, valid_until, created_by, created_at, updated_at
+  id, region, note, risk_level, valid_from, valid_until, created_at, updated_at
 `;
 
 // ---------------------------------------------------------------------------
@@ -525,8 +616,11 @@ export interface PestRepo {
   /** True when `farmCropId` is a live `farm_crops` row on this plot. */
   farmCropExistsOnPlot(db: Executor, plotId: string, farmCropId: string): Promise<boolean>;
 
+  /** Active entries only (BR-308 rule 2). */
   listPestLibrary(db: Executor, filters: PestLibraryFilters): Promise<PestLibraryEntry[]>;
-  findPestLibraryEntryById(db: Executor, id: string): Promise<PestLibraryEntry | null>;
+  findPestLibraryEntryById(db: Executor, id: string, lookup?: PestLibraryLookup): Promise<PestLibraryEntry | null>;
+  /** Active guides of one pest, farmer allow-list (BR-309 rule 3). The caller checks the pest is active. */
+  listActiveTreatmentGuidesForPest(db: Executor, pestLibraryId: string): Promise<FarmerTreatmentGuide[]>;
 
   listCurrentWeatherRiskNotes(db: Executor): Promise<WeatherRiskNote[]>;
 
@@ -611,38 +705,67 @@ export const pestRepo: PestRepo = {
   },
 
   async listPestLibrary(db, filters) {
-    const conditions: string[] = [];
+    const conditions: string[] = ['pl.is_active = true'];
     const params: unknown[] = [];
     if (filters.q !== undefined) {
       params.push(`%${escapeLike(filters.q)}%`);
-      conditions.push(`(name ILIKE $${params.length} OR scientific_name ILIKE $${params.length})`);
+      conditions.push(`(pl.name ILIKE $${params.length} OR pl.scientific_name ILIKE $${params.length})`);
     }
     if (filters.crop !== undefined) {
+      // BR-308 rule 4: a linked crop of that name OR the legacy text, so both
+      // linked entries and entries whose names never matched the crop master are found.
       params.push(filters.crop);
-      conditions.push(`EXISTS (SELECT 1 FROM unnest(crops) AS c WHERE lower(c) = lower($${params.length}))`);
+      conditions.push(`(
+        EXISTS (SELECT 1 FROM pest_library_crops plc JOIN crop_master cm ON cm.id = plc.crop_id
+                 WHERE plc.pest_library_id = pl.id AND lower(cm.name) = lower($${params.length}))
+        OR EXISTS (SELECT 1 FROM unnest(pl.crops) AS c WHERE lower(c) = lower($${params.length}))
+      )`);
     }
-    const where = conditions.length === 0 ? '' : `WHERE ${conditions.join(' AND ')}`;
     const result = await db.query<PestLibraryRow>(
-      `SELECT ${PEST_LIBRARY_COLUMNS} FROM pest_library ${where} ORDER BY name ASC`,
+      `SELECT ${PEST_LIBRARY_COLUMNS} FROM pest_library pl WHERE ${conditions.join(' AND ')} ORDER BY pl.name ASC`,
       params,
     );
     return result.rows.map(toPestLibraryEntry);
   },
 
-  async findPestLibraryEntryById(db, id) {
+  async findPestLibraryEntryById(db, id, lookup = {}) {
     const result = await db.query<PestLibraryRow>(
-      `SELECT ${PEST_LIBRARY_COLUMNS} FROM pest_library WHERE id = $1 LIMIT 1`,
+      `SELECT ${PEST_LIBRARY_COLUMNS} FROM pest_library pl
+        WHERE pl.id = $1 ${lookup.activeOnly === true ? 'AND pl.is_active = true' : ''}
+        LIMIT 1`,
       [id],
     );
     const row = result.rows[0];
     return row === undefined ? null : toPestLibraryEntry(row);
   },
 
-  /** A null bound is open-ended on that side; both bounds are inclusive. */
+  /**
+   * inputName only when the linked input is APPROVED and not deleted (BR-309
+   * rule 3, BR-304 rule 4): a pending or withdrawn product's name never
+   * reaches the farmer. inputId stays, so the app can tell "a product is
+   * linked but not shown" from "no product".
+   */
+  async listActiveTreatmentGuidesForPest(db, pestLibraryId) {
+    const result = await db.query<FarmerTreatmentGuideRow>(
+      `SELECT tg.id, tg.pest_library_id, tg.crop_id, tg.crop_name, tg.title, tg.method, tg.summary,
+              tg.dosage, tg.application_steps, tg.phi_days, tg.safety_notes, tg.input_id,
+              CASE WHEN ai.status = 'APPROVED' AND ai.deleted_at IS NULL THEN ai.name END AS input_name,
+              tg.growing_stage, tg.frequency, tg.restrictions, tg.created_at
+         FROM treatment_guides tg
+         LEFT JOIN approved_inputs ai ON ai.id = tg.input_id
+        WHERE tg.pest_library_id = $1 AND tg.is_active = true
+        ORDER BY tg.created_at ASC, tg.id ASC`,
+      [pestLibraryId],
+    );
+    return result.rows.map(toFarmerTreatmentGuide);
+  },
+
+  /** Active notes only (BR-310 rule 3). A null bound is open-ended on that side; both bounds are inclusive. */
   async listCurrentWeatherRiskNotes(db) {
     const result = await db.query<WeatherRiskNoteRow>(
       `SELECT ${WEATHER_RISK_NOTE_COLUMNS} FROM weather_risk_notes
-        WHERE (valid_from IS NULL OR valid_from <= CURRENT_DATE)
+        WHERE is_active = true
+          AND (valid_from IS NULL OR valid_from <= CURRENT_DATE)
           AND (valid_until IS NULL OR valid_until >= CURRENT_DATE)
         ORDER BY valid_from DESC NULLS LAST, created_at DESC`,
     );

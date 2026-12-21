@@ -24,6 +24,11 @@ export function maskMobile(mobile: string): string {
   return '*'.repeat(mobile.length - 4) + mobile.slice(-4);
 }
 
+const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
+
+/** BR-313: the `zones.updated_at` column is null until the first edit; the DTO always has a time. */
+const updatedAtOf = (row: ZoneListRow): string => iso(row.updatedAt ?? row.createdAt);
+
 function toZoneListItem(row: ZoneListRow): AdminZoneListItem {
   return {
     id: row.id,
@@ -35,7 +40,10 @@ function toZoneListItem(row: ZoneListRow): AdminZoneListItem {
     description: row.description,
     taluks: row.taluks,
     isActive: row.isActive,
-    createdAt: (row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt)).toISOString(),
+    createdAt: iso(row.createdAt),
+    district: row.district ?? null,
+    updatedAt: updatedAtOf(row),
+    farmAreaAcres: row.farmAreaAcres ?? null,
   };
 }
 
@@ -58,8 +66,20 @@ function toZoneDetail(row: ZoneDetailRow): AdminZoneDetail {
             mobile: maskMobile(row.manager.mobile),
           },
     isActive: row.isActive,
-    createdAt: (row.createdAt instanceof Date ? row.createdAt : new Date(row.createdAt)).toISOString(),
+    createdAt: iso(row.createdAt),
+    district: row.district ?? null,
+    updatedAt: updatedAtOf(row),
+    farmAreaAcres: row.farmAreaAcres ?? null,
   };
+}
+
+/**
+ * The audit image of a zone. `updatedAt` and `farmAreaAcres` are derived (a timestamp the edit itself
+ * moves, and a sum over farms), so keeping them out stops every zone edit reading as having changed them.
+ */
+function auditImage(detail: AdminZoneDetail): Omit<AdminZoneDetail, 'updatedAt' | 'farmAreaAcres'> {
+  const { updatedAt: _updatedAt, farmAreaAcres: _farmAreaAcres, ...rest } = detail;
+  return rest;
 }
 
 export interface TransferZoneFarmersResult {
@@ -172,7 +192,7 @@ export function createZonesService(repo: ZonesRepo = zonesRepo): ZonesService {
           actionCode: 'zone.create',
           entityType: 'zone',
           entityId: zoneId,
-          after: detail,
+          after: auditImage(detail),
         });
         return detail;
       });
@@ -225,9 +245,9 @@ export function createZonesService(repo: ZonesRepo = zonesRepo): ZonesService {
           actionCode: 'zone.update',
           entityType: 'zone',
           entityId: id,
-          before,
-          after,
-          changedFields: changedFields(before, after),
+          before: auditImage(before),
+          after: auditImage(after),
+          changedFields: changedFields(auditImage(before), auditImage(after)),
         });
         return after;
       });

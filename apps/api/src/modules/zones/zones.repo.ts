@@ -10,6 +10,15 @@ export interface ZoneListRow {
   taluks: string[];
   isActive: boolean;
   createdAt: Date;
+  /** BR-313: `COALESCE(zones.updated_at, created_at)`; the service still falls back to createdAt if a repo hands back null. */
+  updatedAt: Date | null;
+  /** BR-313: the zone's taluk district (`zone_taluks.district`); null when the zone has no taluks. */
+  district: string | null;
+  /**
+   * BR-313: SQL `ROUND(SUM(farms.area_acres), 2)::text` over the live farms of the zone's live
+   * farmers, e.g. "3.76". Null when no live farm of the zone records an area. Never a JS number.
+   */
+  farmAreaAcres: string | null;
 }
 
 export interface PublicZoneRow {
@@ -61,6 +70,17 @@ export interface ZonesRepo {
   ): Promise<string[]>;
 }
 
+/**
+ * BR-313: the acres of a zone are summed in SQL (numeric, no float) over the live farms of the
+ * zone's live farmers, and rounded once, at the end.
+ */
+const FARM_AREA_SQL = `(
+        SELECT ROUND(SUM(fm.area_acres), 2)::text
+          FROM farmers fr
+          JOIN farms fm ON fm.farmer_id = fr.id AND fm.deleted_at IS NULL
+         WHERE fr.zone_id = z.id AND fr.deleted_at IS NULL
+      )`;
+
 export const zonesRepo: ZonesRepo = {
   async list(db, filter) {
     const conditions: string[] = ['z.deleted_at IS NULL'];
@@ -92,6 +112,9 @@ export const zonesRepo: ZonesRepo = {
              z.description,
              z.is_active AS "isActive",
              z.created_at AS "createdAt",
+             COALESCE(z.updated_at, z.created_at) AS "updatedAt",
+             MIN(zt.district) AS district,
+             ${FARM_AREA_SQL} AS "farmAreaAcres",
              COALESCE(array_agg(zt.taluk ORDER BY zt.taluk) FILTER (WHERE zt.taluk IS NOT NULL), '{}') AS taluks
         FROM zones z
         LEFT JOIN warehouses w ON w.id = z.warehouse_id
@@ -115,6 +138,9 @@ export const zonesRepo: ZonesRepo = {
              z.description,
              z.is_active AS "isActive",
              z.created_at AS "createdAt",
+             COALESCE(z.updated_at, z.created_at) AS "updatedAt",
+             MIN(zt.district) AS district,
+             ${FARM_AREA_SQL} AS "farmAreaAcres",
              COALESCE(array_agg(zt.taluk ORDER BY zt.taluk) FILTER (WHERE zt.taluk IS NOT NULL), '{}') AS taluks
         FROM zones z
         LEFT JOIN warehouses w ON w.id = z.warehouse_id

@@ -42,7 +42,7 @@ import {
   updateAdminFarmerBody,
   type AdminFarmerPayoutDestination,
 } from './admin-farmers.schema.js';
-import { createAdminFarmersService, farmerScopeFilter } from './admin-farmers.service.js';
+import { createAdminFarmersService, farmerScopeFilter, zoneScopeFilter } from './admin-farmers.service.js';
 
 const ZONE_A = IDS.zoneNorth;
 const ZONE_B = '20000000-0000-4000-8000-000000000002';
@@ -127,6 +127,7 @@ interface Calls {
   updateFarmer: FarmerPatch[];
   markVerified: string[];
   scopes: string[];
+  zoneScopes: Array<{ sql: string; params: unknown[] }>;
 }
 
 function fakeRepo(
@@ -137,7 +138,7 @@ function fakeRepo(
     config?: Record<string, unknown>;
   } = {},
 ): { repo: AdminFarmersRepo; calls: Calls } {
-  const calls: Calls = { list: [], updateUser: [], updateFarmer: [], markVerified: [], scopes: [] };
+  const calls: Calls = { list: [], updateUser: [], updateFarmer: [], markVerified: [], scopes: [], zoneScopes: [] };
   let profile = state.profile === undefined ? aProfile() : state.profile;
   let document = state.document === undefined ? aDocument() : state.document;
   const repo: AdminFarmersRepo = {
@@ -191,8 +192,9 @@ function fakeRepo(
     async getConfig(_db, key) {
       return state.config?.[key];
     },
-    async getSummary(_db, scope) {
+    async getSummary(_db, scope, zoneScope) {
       calls.scopes.push(scope.sql);
+      calls.zoneScopes.push({ sql: zoneScope.sql, params: zoneScope.params });
       return {
         totalFarmers: 12,
         pendingApplications: 5,
@@ -202,6 +204,7 @@ function fakeRepo(
         expiredCertifications: 1,
         activeSubscriptions: 12,
         approvalInbox: 3,
+        unassignedFarmers: 0,
         zones: [],
       };
     },
@@ -312,6 +315,51 @@ describe('admin farmers: scope filter per role (BR-108a)', () => {
       expect(error.code).toBe('NOT_FOUND');
       expect(error.status).toBe(404);
     }
+  });
+});
+
+describe('admin farmers: summary zone scope (BR-313)', () => {
+  it('BR-313: the summary hands the repo a ZONE-level scope per role, so an out-of-scope zone is absent rather than a 403', async () => {
+    const run = async (scope: ResolvedScope) => {
+      const { repo, calls } = fakeRepo();
+      await serviceWith(repo).getSummary(scope);
+      return calls.zoneScopes[0]!;
+    };
+    expect(await run(superScope())).toMatchObject({ sql: 'TRUE', params: [] });
+    expect(await run(tohfaScope())).toMatchObject({ sql: 'TRUE', params: [] });
+    const fa = await run(farmerAdminScope([ZONE_A]));
+    expect(fa.sql).toMatch(/z\.id = ANY\(\$1::uuid\[\]\)/);
+    expect(fa.params).toEqual([[ZONE_A]]);
+    const sub = await run(subScope(W1));
+    expect(sub.sql).toMatch(/z\.warehouse_id = ANY\(\$1::uuid\[\]\)/);
+    expect(sub.params).toEqual([[W1]]);
+  });
+
+  it('BR-313: a scope with no zone dimension to match fails closed (no zone is listed)', () => {
+    const customer = aScope({ level: ScopeLevel.OWN, roleCode: RoleCode.CUSTOMER, customerId: IDS.customer });
+    expect(zoneScopeFilter(customer).sql).toBe('FALSE');
+  });
+
+  it('BR-313: the farmer list row schema carries village, farmingType and areaAcres (a decimal string or null)', () => {
+    const base = {
+      id: newId(),
+      tohfaFarmerId: 'TF-1',
+      fullName: 'A B',
+      mobile: '+919800000000',
+      accountStatus: 'ACTIVE',
+      applicationStatus: 'APPROVED',
+      kycStatus: 'VERIFIED',
+      zone: null,
+      overallRating: null,
+      ratingTier: null,
+      landLocationCount: 0,
+      isMarketBlocked: false,
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    expect(adminFarmerListItem.safeParse(base).success).toBe(false);
+    expect(adminFarmerListItem.safeParse({ ...base, village: 'Ithalar', farmingType: 'Organic', areaAcres: '3.75' }).success).toBe(true);
+    expect(adminFarmerListItem.safeParse({ ...base, village: null, farmingType: null, areaAcres: null }).success).toBe(true);
+    expect(adminFarmerListItem.safeParse({ ...base, village: null, farmingType: null, areaAcres: 3.75 }).success).toBe(false);
   });
 });
 
@@ -1083,6 +1131,106 @@ describeIfDatabase('admin farmers (PostgreSQL, rolled back)', () => {
       expect(locations.length).toBeGreaterThan(0);
       expect(locations[0]).toHaveProperty('createdAt');
       expect(typeof (locations[0] as any).createdAt).toBe('string');
+    });
+  });
+  describe('BR-313: zone counts cover every zone', () => {
+    const insertFarmer = async (
+      tx: pg.PoolClient,
+      tag: string,
+      name: string,
+      zoneId: string | null,
+      opts: { kyc?: string; farmingType?: string | null; village?: string | null; deleted?: boolean } = {},
+    ): Promise<string> => {
+      const user = await aUser(tx, `${tag} ${name}`, 'FARMER');
+      return (
+        await tx.query<{ id: string }>(
+          `INSERT INTO farmers (user_id, tohfa_farmer_id, zone_id, kyc_status, farming_type, village, deleted_at)
+           VALUES ($1, $2, $3, $4::kyc_status, $5, $6, $7) RETURNING id`,
+          [user.id, `${tag}-${name}`, zoneId, opts.kyc ?? 'PENDING', opts.farmingType ?? null, opts.village === undefined ? 'Ithalar' : opts.village, opts.deleted === true ? new Date() : null],
+        )
+      ).rows[0]!.id;
+    };
+
+    it('BR-313: an INACTIVE zone that holds farmers is counted, with every field; NULL-zone farmers are an explicit count; deleted farmers are not counted', async () => {
+      await inRollback(async (tx) => {
+        const w = await seed(tx);
+        const before = await service(tx).getSummary(superScope());
+        await tx.query(`UPDATE zones SET is_active = false WHERE id = $1`, [w.zoneB]);
+        await insertFarmer(tx, w.tag, 'Gamma', w.zoneB, { kyc: 'VERIFIED', farmingType: 'Organic' });
+        await insertFarmer(tx, w.tag, 'Gone', w.zoneB, { kyc: 'VERIFIED', deleted: true });
+        await insertFarmer(tx, w.tag, 'Nozone', null);
+        await insertFarmer(tx, w.tag, 'Nozone2', null);
+        const after = await service(tx).getSummary(superScope());
+        const zoneB = after.zones.find((z) => z.id === w.zoneB);
+        expect(zoneB, 'the inactive zone is listed').toBeDefined();
+        expect(zoneB!.count).toBe(2); // Beta (from seed) + Gamma; Gone is deleted
+        expect(after.unassignedFarmers - before.unassignedFarmers).toBe(2);
+        expect(after.totalFarmers - before.totalFarmers).toBe(3); // Gamma + two NULL-zone, Gone excluded
+        expect(typeof after.unassignedFarmers).toBe('number');
+        // every non-deleted zone appears, active or not
+        const live = await tx.query<{ id: string }>(`SELECT id FROM zones WHERE deleted_at IS NULL`);
+        expect(after.zones.map((z) => z.id).sort()).toEqual(live.rows.map((r) => r.id).sort());
+      });
+    });
+
+    it('BR-313: per zone, verifiedCount counts kyc VERIFIED, pendingCount counts kyc PENDING (REJECTED in neither), and farmingTypes groups case-insensitively', async () => {
+      await inRollback(async (tx) => {
+        const w = await seed(tx);
+        await insertFarmer(tx, w.tag, 'V1', w.zoneA, { kyc: 'VERIFIED', farmingType: 'Organic' });
+        await insertFarmer(tx, w.tag, 'V2', w.zoneA, { kyc: 'VERIFIED', farmingType: 'ORGANIC' });
+        await insertFarmer(tx, w.tag, 'V3', w.zoneA, { kyc: 'VERIFIED', farmingType: '  natural ' });
+        await insertFarmer(tx, w.tag, 'R1', w.zoneA, { kyc: 'REJECTED', farmingType: '' });
+        const summary = await service(tx).getSummary(superScope());
+        const zoneA = summary.zones.find((z) => z.id === w.zoneA)!;
+        // seed() put one PENDING farmer (Alpha) in zone A: 1 + 3 VERIFIED + 1 REJECTED
+        expect(zoneA.count).toBe(5);
+        expect(zoneA.verifiedCount).toBe(3);
+        expect(zoneA.pendingCount).toBe(1);
+        expect(zoneA.farmingTypes).toEqual([
+          // count descending, then type ascending with "not recorded" last on a tie
+          { type: 'ORGANIC', count: 2 },
+          { type: null, count: 2 }, // Alpha (never set) + R1 (blank)
+          { type: 'NATURAL', count: 1 },
+        ]);
+        expect(zoneA.farmingTypes.reduce((n, t) => n + t.count, 0)).toBe(zoneA.count);
+        const zoneB = summary.zones.find((z) => z.id === w.zoneB)!;
+        expect(zoneB).toMatchObject({ count: 1, verifiedCount: 0, pendingCount: 1, farmingTypes: [{ type: null, count: 1 }] });
+      });
+    });
+
+    it('BR-313: a FARMER_ADMIN sees only its own zone (other zone absent, no 403, no unassigned farmers); a SUB_WH_ADMIN only its warehouse\'s zones', async () => {
+      await inRollback(async (tx) => {
+        const w = await seed(tx);
+        await insertFarmer(tx, w.tag, 'Nozone', null);
+        const fa = await service(tx).getSummary(farmerAdminScope([w.zoneA]));
+        expect(fa.zones.map((z) => z.id)).toEqual([w.zoneA]);
+        expect(fa.zones[0]).toMatchObject({ count: 1 });
+        expect(fa.totalFarmers).toBe(1);
+        expect(fa.unassignedFarmers).toBe(0);
+        const sub = await service(tx).getSummary(subScope(wB));
+        expect(sub.zones.some((z) => z.id === w.zoneA)).toBe(false);
+        expect(sub.zones.some((z) => z.id === w.zoneB)).toBe(true);
+        const none = await service(tx).getSummary(farmerAdminScope([]));
+        expect(none.zones).toEqual([]);
+        expect(none.totalFarmers).toBe(0);
+      });
+    });
+
+    it('BR-313: the farmer list rows carry village, farmingType and areaAcres (SUM of live farms as a decimal string, null when none)', async () => {
+      await inRollback(async (tx) => {
+        const w = await seed(tx);
+        await tx.query(`UPDATE farmers SET farming_type = 'Organic' WHERE id = $1`, [w.farmerA]);
+        await tx.query(`INSERT INTO farms (farmer_id, name, area_acres) VALUES ($1, 'F1', 1.250), ($1, 'F2', 2.500), ($1, 'F3 no area', NULL)`, [w.farmerA]);
+        await tx.query(`INSERT INTO farms (farmer_id, name, area_acres, deleted_at) VALUES ($1, 'Sold', 9.000, now())`, [w.farmerA]);
+        const page = await service(tx).list(superScope(), listAdminFarmersQuery.parse({ q: w.tag }));
+        const a = page.items.find((i) => i.id === w.farmerA)!;
+        const b = page.items.find((i) => i.id === w.farmerB)!;
+        expect(a).toMatchObject({ village: 'Ithalar', farmingType: 'Organic', areaAcres: '3.75' });
+        expect(b).toMatchObject({ village: 'Ithalar', farmingType: null, areaAcres: null });
+        for (const item of page.items) expect(adminFarmerListItem.parse(item)).toEqual(item);
+        const byZone = await service(tx).list(superScope(), listAdminFarmersQuery.parse({ zoneId: w.zoneA }));
+        expect(byZone.items.map((i) => i.id)).toEqual([w.farmerA]);
+      });
     });
   });
 });

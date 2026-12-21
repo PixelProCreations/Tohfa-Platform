@@ -28,6 +28,7 @@ import type {
   MonthCount,
   OwnedPlotArgs,
   PestDetection,
+  FarmerTreatmentGuide,
   PestDetectionPatch,
   PestLibraryEntry,
   PestLibraryFilters,
@@ -86,6 +87,7 @@ function aLibraryEntry(overrides: Partial<PestLibraryEntry> = {}): PestLibraryEn
     category: 'Disease',
     riskLevel: 'Medium',
     crops: ['Beetroot', 'Carrot'],
+    cropIds: [],
     season: 'Monsoon',
     symptoms: ['White powdery patches'],
     organicTreatments: ['Wettable Sulphur'],
@@ -152,6 +154,10 @@ interface FakeRepoOptions {
   /** farm_crops rows as { id, plotId }. */
   farmCrops?: Array<{ id: string; plotId: string }>;
   library?: PestLibraryEntry[];
+  /** Library ids that are retired (is_active = false), BR-308. */
+  retiredLibraryIds?: string[];
+  /** pestLibraryId -> its active guides, BR-309. */
+  guides?: Map<string, FarmerTreatmentGuide[]>;
   weatherNotes?: WeatherRiskNote[];
   detections?: PestDetection[];
   reminders?: PestTreatmentReminder[];
@@ -212,8 +218,12 @@ function fakeRepo(options: FakeRepoOptions = {}): { repo: PestRepo; calls: RepoC
       calls.listPestLibrary.push(filters);
       return library;
     },
-    async findPestLibraryEntryById(_db, id) {
+    async findPestLibraryEntryById(_db, id, lookup = {}) {
+      if (lookup.activeOnly === true && (options.retiredLibraryIds ?? []).includes(id)) return null;
       return library.find((e) => e.id === id) ?? null;
+    },
+    async listActiveTreatmentGuidesForPest(_db, pestLibraryId) {
+      return options.guides?.get(pestLibraryId) ?? [];
     },
     async listCurrentWeatherRiskNotes() {
       return options.weatherNotes ?? [];
@@ -552,6 +562,47 @@ describe('pest library + weather risk notes', () => {
     await expectNotFound(svc.getPestLibraryEntry(newId()));
   });
 
+  it('BR-308b: getPestLibraryEntry 404s for a retired entry; the detection body check still accepts it', async () => {
+    const retired = aLibraryEntry();
+    const { svc } = service({ library: [retired], retiredLibraryIds: [retired.id] });
+    await expectNotFound(svc.getPestLibraryEntry(retired.id));
+    // Farmer records that reference a since-retired entry stay valid (rule 2: untouched).
+    const created = await svc.createDetection(farmerScope(), FARM_A, PLOT_A, detectionBody({ pestLibraryId: retired.id }));
+    expect(created.pestLibraryId).toBe(retired.id);
+  });
+
+  it('BR-309c: listPestTreatmentGuides 404s for an unknown or retired pest and returns the repo guides for an active one', async () => {
+    const active = aLibraryEntry();
+    const retired = aLibraryEntry({ name: 'Retired Pest' });
+    const guide: FarmerTreatmentGuide = {
+      id: newId(),
+      pestId: active.id,
+      cropId: null,
+      cropName: null,
+      title: 'Neem spray',
+      method: 'organic',
+      summary: 'Spray neem at dusk',
+      dosage: null,
+      applicationSteps: [],
+      phiDays: null,
+      safetyNotes: null,
+      inputId: null,
+      inputName: null,
+      growingStage: null,
+      frequency: null,
+      restrictions: null,
+      createdAt: FIXED_NOW,
+    };
+    const { svc } = service({
+      library: [active, retired],
+      retiredLibraryIds: [retired.id],
+      guides: new Map([[active.id, [guide]], [retired.id, [{ ...guide, id: newId(), pestId: retired.id }]]]),
+    });
+    expect(await svc.listPestTreatmentGuides(active.id)).toEqual([guide]);
+    await expectNotFound(svc.listPestTreatmentGuides(retired.id));
+    await expectNotFound(svc.listPestTreatmentGuides(newId()));
+  });
+
   it('listWeatherRiskNotes returns the repo\'s currently-valid notes unchanged', async () => {
     const note: WeatherRiskNote = {
       id: newId(),
@@ -560,7 +611,6 @@ describe('pest library + weather risk notes', () => {
       riskLevel: 'High',
       validFrom: null,
       validUntil: null,
-      createdBy: null,
       createdAt: FIXED_NOW,
       updatedAt: null,
     };

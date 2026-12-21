@@ -11,6 +11,8 @@
  *   PLANT_TYPE         tree_plantings.species_name
  *   TOOL / EQUIPMENT / MACHINERY   farm_assets.name of that category
  *   FUEL_TYPE          farm_assets.fuel_type (any category)
+ *   APPLICATION_METHOD crop_inputs.application_method (BR-306: the app stores the method's name)
+ *   INPUT_PURPOSE      crop_inputs.purpose = option.code (exact: it is a code, BR-56k)
  *
  * Every animal counts whatever its lifecycle status (a sold animal still records its breed). The
  * counts come from ONE grouped sub-query joined to the list, never a query per option.
@@ -60,8 +62,9 @@ export interface CatalogOptionsRepo {
   findById(db: Executor, id: string): Promise<CatalogOptionRow | null>;
   /** The option of (kind, parent) with this name ignoring case, active or not. */
   findByName(db: Executor, f: { kind: CatalogOptionKind; parentId: string | null; name: string; excludeId?: string | undefined }): Promise<CatalogOptionRow | null>;
-  /** Codes equal to `base` or of the form `base_<anything>`, retired species included. */
-  findTakenCodes(db: Executor, base: string): Promise<string[]>;
+  /** Codes of `kind` equal to `base` or of the form `base_<anything>`, retired options included.
+   *  Per kind: codes are unique per kind (uq_catalog_options_kind_code, BR-306). */
+  findTakenCodes(db: Executor, base: string, kind: CatalogOptionKind): Promise<string[]>;
   /** max(sort_order) + 10 within (kind, parent); 10 for an empty list. */
   nextSortOrder(db: Executor, kind: CatalogOptionKind, parentId: string | null): Promise<number>;
   insert(db: Executor, data: InsertCatalogOptionData): Promise<string>;
@@ -141,6 +144,21 @@ function usageJoin(kind: CatalogOptionKind): { sql: string; on: string; params: 
       return {
         sql: `SELECT lower(btrim(fuel_type)) AS key, count(*)::int AS n FROM farm_assets WHERE deleted_at IS NULL AND fuel_type IS NOT NULL GROUP BY 1`,
         on: `u.key = lower(co.name)`,
+        params: [],
+      };
+    case 'APPLICATION_METHOD':
+      return {
+        sql: `SELECT lower(btrim(application_method)) AS key, count(*)::int AS n
+                FROM crop_inputs
+               WHERE deleted_at IS NULL AND application_method IS NOT NULL
+               GROUP BY 1`,
+        on: `u.key = lower(co.name)`,
+        params: [],
+      };
+    case 'INPUT_PURPOSE':
+      return {
+        sql: `SELECT purpose AS key, count(*)::int AS n FROM crop_inputs WHERE deleted_at IS NULL AND purpose IS NOT NULL GROUP BY purpose`,
+        on: `u.key = co.code`,
         params: [],
       };
   }
@@ -230,12 +248,12 @@ export const catalogOptionsRepo: CatalogOptionsRepo = {
     return rows[0] === undefined ? null : toRow(rows[0]);
   },
 
-  async findTakenCodes(db, base) {
+  async findTakenCodes(db, base, kind) {
     // `_` is a LIKE wildcard, so the prefix test is done with left() instead of LIKE.
     const { rows } = await db.query<{ code: string }>(
       `SELECT code FROM catalog_options
-        WHERE code IS NOT NULL AND (code = $1 OR left(code, length($1) + 1) = $1 || '_')`,
-      [base],
+        WHERE kind = $2 AND code IS NOT NULL AND (code = $1 OR left(code, length($1) + 1) = $1 || '_')`,
+      [base, kind],
     );
     return rows.map((r) => r.code);
   },

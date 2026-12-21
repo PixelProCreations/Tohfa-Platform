@@ -16,7 +16,8 @@ import { AppError } from '../../http/problem.js';
 import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { catalogOptionsRepo, type AdminCatalogOptionRow, type CatalogOptionRow, type CatalogOptionsRepo } from './catalog-options.repo.js';
 import {
-  CODED_KIND,
+  CODED_KIND_FALLBACK,
+  PARENT_KIND,
   PARENTED_KIND,
   type AdminCatalogOption,
   type AdminCatalogOptionList,
@@ -48,10 +49,11 @@ export interface CatalogOptionsFarmerService {
   list(scope: ResolvedScope, query: FarmerListCatalogOptionsQuery): Promise<FarmerCatalogOptionList>;
 }
 
-/** How many times a derived species code is re-picked after losing the unique-index race. */
+/** How many times a derived code is re-picked after losing the unique-index race. */
 const CODE_ATTEMPTS = 5;
 
-const CODE_INDEX = 'uq_catalog_options_code';
+/** Codes are unique per kind (0256, BR-306): a purpose may share a species' code. */
+const CODE_INDEX = 'uq_catalog_options_kind_code';
 
 /** A unique violation (23505) and the index it hit. */
 function uniqueViolationOf(error: unknown): string | null {
@@ -110,11 +112,11 @@ export function createCatalogOptionsAdminService(deps: Partial<CatalogOptionsSer
     assertParentAllowed(body.kind, body.parentId, 'body.parentId');
     if (body.kind !== PARENTED_KIND) return;
     if (body.parentId === undefined) {
-      throw invalid('body.parentId', `A ${PARENTED_KIND} needs parentId: the ${CODED_KIND} it belongs to.`);
+      throw invalid('body.parentId', `A ${PARENTED_KIND} needs parentId: the ${PARENT_KIND} it belongs to.`);
     }
     const parent = await repo.findById(tx, body.parentId);
-    if (parent === null || parent.kind !== CODED_KIND) {
-      throw invalid('body.parentId', `parentId must be the id of a ${CODED_KIND} option.`);
+    if (parent === null || parent.kind !== PARENT_KIND) {
+      throw invalid('body.parentId', `parentId must be the id of a ${PARENT_KIND} option.`);
     }
   }
 
@@ -132,11 +134,13 @@ export function createCatalogOptionsAdminService(deps: Partial<CatalogOptionsSer
     const existing = await repo.findByName(tx, { kind: body.kind, parentId, name: body.name });
     if (existing !== null) throw duplicateName(body.kind, body.name, existing);
 
-    // BR-274: a species code is derived from the name once, here, and never changes.
+    // BR-274 / BR-306: a species or purpose code is derived from the name once, here, and never
+    // changes. Only codes of the same kind can clash (uq_catalog_options_kind_code).
     let code: string | null = null;
-    if (body.kind === CODED_KIND) {
-      const base = deriveSpeciesCodeBase(body.name);
-      code = pickFreeSpeciesCode(base, new Set(await repo.findTakenCodes(tx, base)));
+    const fallback = CODED_KIND_FALLBACK[body.kind];
+    if (fallback !== undefined) {
+      const base = deriveSpeciesCodeBase(body.name, fallback);
+      code = pickFreeSpeciesCode(base, new Set(await repo.findTakenCodes(tx, base, body.kind)));
     }
     const sortOrder = body.sortOrder ?? (await repo.nextSortOrder(tx, body.kind, parentId));
 

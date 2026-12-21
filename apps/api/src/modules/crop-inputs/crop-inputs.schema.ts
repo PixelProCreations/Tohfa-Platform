@@ -65,6 +65,8 @@ export const createCropInputBody = z
     purpose: z.string().trim().min(1).max(PURPOSE_MAX).optional(),
     targetPest: z.string().trim().min(1).max(TARGET_PEST_MAX).optional(),
     appliedBy: z.string().trim().min(1).max(APPLIED_BY_MAX).optional(),
+    // BR-311: farmer-set only. The "not before appliedOn" rule needs both fields, so the service checks it.
+    nextApplicationDate: isoDate.nullable().optional(),
   })
   .strict();
 export type CreateCropInputBody = z.infer<typeof createCropInputBody>;
@@ -85,6 +87,8 @@ export const updateCropInputBody = z
     purpose: z.string().trim().min(1).max(PURPOSE_MAX).nullable().optional(),
     targetPest: z.string().trim().min(1).max(TARGET_PEST_MAX).nullable().optional(),
     appliedBy: z.string().trim().min(1).max(APPLIED_BY_MAX).nullable().optional(),
+    // BR-311: null clears it; judged by the service against the appliedOn the row has after the patch.
+    nextApplicationDate: isoDate.nullable().optional(),
   })
   .strict()
   .refine((body) => Object.keys(body).length > 0, { message: 'At least one field must be supplied' });
@@ -109,6 +113,8 @@ export const listFarmCropInputsQuery = z
     inputType: inputTypeEnum.optional(),
     from: isoDate.optional(),
     to: isoDate.optional(),
+    // BR-311: `pending` = own live rows with a next date that were not superseded, soonest first.
+    nextDue: z.enum(['pending']).optional(),
   })
   .strict()
   .refine((q) => q.from === undefined || q.to === undefined || q.from <= q.to, {
@@ -135,6 +141,8 @@ export const cropInputResponse = z.object({
   purpose: z.string().nullable(),
   targetPest: z.string().nullable(),
   appliedBy: z.string().nullable(),
+  /** BR-311: 'YYYY-MM-DD' or null. Farmer-set only; the server never fills it in (BR-38). */
+  nextApplicationDate: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string().nullable(),
 });
@@ -165,13 +173,52 @@ export const listFarmCropInputsResponse = z.object({
 });
 export type ListFarmCropInputsResponse = z.infer<typeof listFarmCropInputsResponse>;
 
-export const cropNpkContributionResponse = z.object({
-  farmCropId: z.string().uuid(),
-  totalInputsCount: z.number().int(),
-  totalQuantityKg: z.number(),
-  totalNitrogenKg: z.number(),
-  totalPhosphorusKg: z.number(),
-  totalPotassiumKg: z.number(),
-  totalCostInr: moneyResponse,
-});
+/**
+ * BR-307: the crop's admin-set reference values, as the farmer sees them. An explicit allow-list
+ * of six keys (strict, so an extra key fails the response contract test): never updatedBy or
+ * timestamps. N/P/K are kg of nutrient PER HECTARE per crop cycle.
+ */
+export const cropReferenceBlock = z
+  .object({
+    soilPhMin: z.number().nullable(),
+    soilPhMax: z.number().nullable(),
+    nKgPerHa: z.number().nullable(),
+    pKgPerHa: z.number().nullable(),
+    kKgPerHa: z.number().nullable(),
+    note: z.string().nullable(),
+  })
+  .strict();
+export type CropReferenceBlockResponse = z.infer<typeof cropReferenceBlock>;
+
+/**
+ * BR-307 item 4: `GET /farmers/me/crops/{farmCropId}/reference-values`, readable before anything is
+ * logged (the Log Fertigation reference card). Strict allow-list.
+ */
+export const cropPlantingReferenceResponse = z
+  .object({
+    farmCropId: z.string().uuid(),
+    cropId: z.string().uuid(),
+    reference: cropReferenceBlock.nullable(),
+  })
+  .strict();
+export type CropPlantingReferenceResponse = z.infer<typeof cropPlantingReferenceResponse>;
+
+/**
+ * The totals are kg of nutrient applied to the WHOLE planting (BR-56f). `reference` is per
+ * hectare and `plotAreaAcres` is the plot's area in acres: different bases, shown side by side,
+ * never converted or compared on the server (BR-307 item 2, BR-38).
+ */
+export const cropNpkContributionResponse = z
+  .object({
+    farmCropId: z.string().uuid(),
+    totalInputsCount: z.number().int(),
+    totalQuantityKg: z.number(),
+    totalNitrogenKg: z.number(),
+    totalPhosphorusKg: z.number(),
+    totalPotassiumKg: z.number(),
+    totalCostInr: moneyResponse,
+    reference: cropReferenceBlock.nullable(),
+    plotAreaAcres: z.number().nullable(),
+  })
+  .strict();
 export type CropNpkContributionResponse = z.infer<typeof cropNpkContributionResponse>;

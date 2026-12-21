@@ -6,7 +6,8 @@
  * (`fairPricesRouter` at /v1/fair-prices, `retailPricesRouter` at
  * /v1/retail-prices):
  *
- *   pestLibraryRouter        -> /v1/pest-library          (pest_library.view)
+ *   pestLibraryRouter        -> /v1/pest-library          (pest_library.view;
+ *                               includes /{id}/treatment-guides, BR-309)
  *   weatherRiskNotesRouter   -> /v1/weather-risk-notes    (pest_library.view)
  *   pestRouter               -> /v1/farms                 (farmer.pest.manage_own)
  *
@@ -76,6 +77,18 @@ pestLibraryRouter.get(
     const { pestLibraryId } = getValidated(req, 'params', pestLibraryIdParams);
     const entry = await pestService.getPestLibraryEntry(pestLibraryId);
     res.json(entry);
+  }),
+);
+
+pestLibraryRouter.get(
+  '/:pestLibraryId/treatment-guides',
+  requireAuth,
+  requirePermission(LIBRARY_VIEW),
+  validate({ params: pestLibraryIdParams }),
+  asyncHandler(async (req, res) => {
+    const { pestLibraryId } = getValidated(req, 'params', pestLibraryIdParams);
+    const items = await pestService.listPestTreatmentGuides(pestLibraryId);
+    res.json({ items });
   }),
 );
 
