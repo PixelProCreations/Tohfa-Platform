@@ -4288,7 +4288,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 1. `/admin/banners` and `/admin/home-sections` (list, create, read, patch, delete) require `catalog.home_content.manage`. Every create, update and (soft) delete writes one `audit_log` row (`catalog.banner.*`, `catalog.home_section.*`) in the same transaction as the write (`BR-152a`).
 2. Targets must match the type: banner `NONE | CATEGORY | PRODUCT | URL` with exactly the matching target field; section `CATEGORY` (existing category) or `PRODUCTS` (1-50 existing product ids, deduplicated, order kept). `endsAt` must be after `startsAt`. Violations are 422 `VALIDATION_FAILED` and write nothing (`BR-152b`).
 3. An item is live when `isActive`, not deleted and `startsAt <= now < endsAt` (open ends allowed). Admin reads show a computed `status` (ACTIVE / SCHEDULED / EXPIRED / INACTIVE). `GET /catalog/home` returns live banners in `sortOrder` as `heroBanners` (deeplink `/categories/{id}`, `/products/{id}`, the URL, or null) and the same list in the original `banners` shape (`BR-152c`).
-4. When no admin banner is live, `banners`/`heroBanners` keep the pre-existing static placeholders, so the home payload never loses its hero (`BR-152d`).
+4. When no admin banner is live, `banners`/`heroBanners` keep the pre-existing static placeholders, so the home payload never loses its hero. With nothing curated live, no curated (admin) section is added; the only sections left are the per-category rails of `BR-322`, which are separate and always follow the curated ones (`BR-152d`).
 5. Section items are resolved at read time through the BR-16 allow-list serializer: a category rail shows that category's sellable products, a product rail its sellable products in order; both capped at `maxItems`; unsellable products drop out and empty rails are omitted (`BR-152e`).
 
 **Failure mode if unenforced.** A banner deep-links to a deleted category; expired promotions keep showing; a marketing edit has no audit trail; a curated rail leaks farm identity through a different serializer.
@@ -4297,7 +4297,7 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 - `BR-152a` Create, update and delete each write one audit row on the write's own transaction; unknown/deleted id is 404.
 - `BR-152b` Missing/unknown target, wrong-type target, and an inverted window are 422 with nothing written.
 - `BR-152c` Status reflects window and flag; only live banners reach the home, in order, with derived deeplinks.
-- `BR-152d` With no live banner the static banners are returned and `sections` is empty.
+- `BR-152d` With no live banner the static banners are returned and no curated section is added: every section present is a `BR-322` category rail (its id is a category id), one per category that has products.
 - `BR-152e` Section items carry no farm-identity key, keep order, are capped, skip unsellable, and empty rails are omitted.
 
 ---
