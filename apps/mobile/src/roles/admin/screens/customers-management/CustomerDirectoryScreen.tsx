@@ -126,7 +126,7 @@ export function CustomerDirectoryScreen({
   const mapFn = useCallback((dto: AdminCustomerListItemDto) => dto, []);
   const list = useCursorList<AdminCustomerListItemDto, AdminCustomerListItemDto, CustomerListPage>(
     ['admin', 'customersDirectory', debouncedSearch],
-    (cursor, signal) => listCustomers({ q: debouncedSearch || undefined, cursor }, signal),
+    (cursor, signal) => listCustomers({ q: debouncedSearch || undefined, cursor, limit: 100 }, signal),
     mapFn,
     { enabled: canView },
   );

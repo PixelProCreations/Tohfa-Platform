@@ -83,6 +83,10 @@ describe('BR-118: goods receipt, quality check and quality counter-offer honour 
         pricePerKg: '50.00',
         status: 'ISSUED',
       }),
+      // BR-321: no earlier receipt, so a 100 kg delivery is not short.
+      findReceiptIntake: async () => ({ status: 'ISSUED', quantityKg: '100.000', priorGrossQtyKg: '0.000', shortClosed: false }),
+      setPurchaseOrderStatus: async () => {},
+      findFarmerUserId: async () => null,
       insertGoodsReceipt: async (_tx: Executor, data: { purchaseOrderId: string; warehouseId: string; farmerId: string; grossQtyKg: string; receivedBy: string }) => {
         count('insertGoodsReceipt');
         return {

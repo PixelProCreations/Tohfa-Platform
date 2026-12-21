@@ -114,9 +114,9 @@ describe('BR-261: restocking-soon products in the customer app', () => {
     expect(productCardVisual(null)).toEqual({ tone: 'greyed', badgeKey: null, showPrice: false, dimImage: true });
   });
 
-  it('BR-261f: the restocking strings exist in English ("Restocking soon") and Tamil ("விரைவில் மீண்டும் கிடைக்கும்")', () => {
-    expect((en as Record<string, string>)['catalog.card.restockingSoon']).toBe('Restocking soon');
-    expect((ta as Record<string, string>)['catalog.card.restockingSoon']).toBe('விரைவில் மீண்டும் கிடைக்கும்');
+  it('BR-261f: the no-stock label reads "Coming soon" in English and "விரைவில் வருகிறது" in Tamil (owner wording, 2026-12-15)', () => {
+    expect((en as Record<string, string>)['catalog.card.restockingSoon']).toBe('Coming soon');
+    expect((ta as Record<string, string>)['catalog.card.restockingSoon']).toBe('விரைவில் வருகிறது');
     expect((en as Record<string, string>)['catalog.card.restockingSoon']).not.toBe('Coming tomorrow');
     for (const k of ['customer.product.detail.restockingSoon', 'customer.product.detail.restockingSoonBody']) {
       expect((commerceEn as Record<string, string>)[k]).toBeTruthy();

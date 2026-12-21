@@ -1,0 +1,17 @@
+{
+  "receiving.qc.photos.title": "Quality Check Photos",
+  "receiving.qc.photos.add": "Add Photo",
+  "receiving.qc.photos.addLabel": "Add a quality check photo",
+  "receiving.qc.photos.hint": "Up to {{max}} photos. JPEG, PNG or WebP, up to {{maxMb}} MB each.",
+  "receiving.qc.photos.photoLabel": "Quality check photo {{n}}",
+  "receiving.qc.photos.uploading": "{{pct}}%",
+  "receiving.qc.photos.retry": "Retry",
+  "receiving.qc.photos.retryLabel": "Retry uploading photo {{n}}",
+  "receiving.qc.photos.remove": "×",
+  "receiving.qc.photos.removeLabel": "Remove photo {{n}}",
+  "receiving.qc.photos.error.tooLarge": "That photo is too large. Choose a smaller one.",
+  "receiving.qc.photos.error.wrongType": "Only JPEG, PNG or WebP photos can be added.",
+  "receiving.qc.photos.error.failed": "A photo did not upload. Retry it or remove it.",
+  "receiving.qc.photos.blockedUploading": "Wait for the photos to finish uploading.",
+  "receiving.qc.photos.blockedFailed": "A photo did not upload. Retry it or remove it to continue."
+}

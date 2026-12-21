@@ -147,6 +147,7 @@ export function CashTopUpScreen({
 
           <SectionTitle>{t('wallet.topup.cashAmount')}</SectionTitle>
           <View style={[styles.amountCard, showError && errorText !== null && styles.amountCardError]}>
+            <Text style={styles.amountSymbol}>{t('wallet.topup.currencySymbol')}</Text>
             <TextInput
               style={styles.amountInput}
               keyboardType="decimal-pad"
@@ -155,9 +156,11 @@ export function CashTopUpScreen({
                 setAmountText(text);
                 setShowError(false);
               }}
-              placeholder={rupeesText(0)}
+              placeholder={t('wallet.topup.enterAmount')}
               placeholderTextColor={adminColors.placeholder}
               accessibilityLabel={t('wallet.topup.cashAmount')}
+              maxLength={AMOUNT_INPUT_MAX_LENGTH}
+              selectTextOnFocus
             />
           </View>
           {showError && errorText !== null ? <Text style={styles.errorText}>{errorText}</Text> : null}
@@ -244,6 +247,9 @@ export function CashTopUpScreen({
 }
 
 const AMOUNT_INPUT_MIN_WIDTH = 160;
+// Digits, grouping commas and a 2-dp fraction for a cap in the lakhs; UX only, parseTopUpAmount validates.
+const AMOUNT_INPUT_MAX_LENGTH = 12;
+const AMOUNT_INPUT_MIN_HEIGHT = 44;
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
@@ -256,6 +262,7 @@ const styles = StyleSheet.create({
     borderRadius: adminRadius.lg,
     paddingVertical: adminSpacing.xl,
     paddingHorizontal: adminSpacing.lg,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1.5,
@@ -266,10 +273,14 @@ const styles = StyleSheet.create({
   amountInput: {
     ...adminType.kpiValue,
     color: adminColors.ink,
-    textAlign: 'center',
+    textAlign: 'left',
     minWidth: AMOUNT_INPUT_MIN_WIDTH,
-    paddingVertical: 0,
+    minHeight: AMOUNT_INPUT_MIN_HEIGHT,
+    // Android clips a tall glyph when vertical padding is 0 and the font adds its own.
+    paddingVertical: adminSpacing.xs,
+    textAlignVertical: 'center',
   },
+  amountSymbol: { ...adminType.kpiValue, color: adminColors.muted, marginRight: adminSpacing.xs },
   errorText: { ...adminType.rowMeta, color: adminColors.danger.text, marginTop: adminSpacing.xs },
   presetGrid: { flexDirection: 'row', justifyContent: 'space-between', gap: adminSpacing.sm, marginBottom: adminSpacing.sm },
   presetButton: {

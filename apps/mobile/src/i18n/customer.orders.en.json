@@ -103,7 +103,7 @@
   "customer.orders.status.PACKED": "Packed",
   "customer.orders.status.PENDING_PAYMENT": "Awaiting payment",
   "customer.orders.status.PICKED_UP": "Collected",
-  "customer.orders.status.READY_FOR_PICKUP": "Ready to collect",
+  "customer.orders.status.READY_FOR_PICKUP": "Ready for pickup",
   "customer.orders.status.RETURNED": "Returned",
   "customer.orders.status.unknown": "In progress",
   "customer.orders.tracking.actions": "Order Actions",

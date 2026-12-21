@@ -2,9 +2,8 @@
  * Which warehouse areas the app offers at all. One policy:
  *
  *   - Owner decision (2026-10-14): nothing is hidden for having no server API.
- *     Invoice generation, order cancellation, order issues and the order stock
- *     check have no API yet; their screens are fixture-backed and show sample
- *     data until one exists, and they are offered all the same. The server
+ *     Invoice generation, order cancellation and order issues were listed here
+ *     as having no API yet, and they are offered all the same. The server
  *     refuses what it has no route for. Invoice generation is the exception in
  *     practice: Generate Invoice was later excluded (2026-10-23, M9-04), and
  *     BillingFlow refuses its routes through EXCLUDED_BILLING_ROUTES below.
@@ -39,6 +38,9 @@
  *       * the order invoice (M5S18, GET /invoices/{id} and its download,
  *         BR-36) needs `invoice.view_own` (SA/TOHFA/MAIN all, SUB own); the
  *         order detail also hides the entry when the order has no invoice.
+ *       * the order stock check (M5S05, GET /admin/orders/{id}/stock-check,
+ *         BR-320, live since 2026-12-15) needs `order.list.view_all`
+ *         (SA/TOHFA/MAIN all, SUB own), the code the API enforces.
  *   - Staff (roster and attendance) is offered only with
  *     `admin.staff.list_view`. docs/rbac.json grants it MAIN_WH_ADMIN `own` and
  *     SUB_WH_ADMIN `none` (owner decision 2026-10-11, superseding the withdrawn
@@ -92,6 +94,9 @@ export const STOCK_ADJUSTMENTS_AREA_CODE = 'inventory.stock_adjustment.create';
 /** The docs/rbac.json code that reads and downloads an invoice, here an order's (M5S18, BR-36). */
 export const ORDER_INVOICES_AREA_CODE = 'invoice.view_own';
 
+/** The docs/rbac.json code GET /admin/orders/{id}/stock-check enforces (M5S05, BR-320). */
+export const STOCK_CHECK_AREA_CODE = 'order.list.view_all';
+
 export function isAreaAvailable(area: WarehouseArea, can: PermissionCheck): boolean {
   if (AREAS_WITHOUT_API.includes(area)) return false;
   if (area === 'operationalIssues') return can(ISSUES_AREA_CODE);
@@ -102,6 +107,7 @@ export function isAreaAvailable(area: WarehouseArea, can: PermissionCheck): bool
   if (area === 'stockCounts') return can(STOCK_COUNTS_AREA_CODE);
   if (area === 'stockAdjustments') return can(STOCK_ADJUSTMENTS_AREA_CODE);
   if (area === 'orderInvoices') return can(ORDER_INVOICES_AREA_CODE);
+  if (area === 'orderStockCheck') return can(STOCK_CHECK_AREA_CODE);
   return true;
 }
 
@@ -165,7 +171,7 @@ export function isBillingRouteExcluded(route: string): boolean {
 
 /** The area an order route (design id, OrdersFlow) belongs to. */
 const ORDERS_ROUTE_AREA: Readonly<Record<string, WarehouseArea>> = {
-  M5S05: 'orderStockCheck', // stock check + shortage
+  M5S05: 'orderStockCheck', // stock check + shortage (live, gated on order.list.view_all, BR-320)
   M5S13: 'orderDelivery', // delivery preparation
   M5S14: 'orderDelivery', // dispatch to a delivery partner
   M5S16: 'orderIssues', // report an order issue

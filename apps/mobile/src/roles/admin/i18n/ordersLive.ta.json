@@ -1,0 +1,6 @@
+{
+  "ordersLive.dashboard.stockShortage": "இருப்பு பற்றாக்குறை — {{count}} ஆர்டர்கள்",
+  "ordersLive.dashboard.stockShortageOne": "இருப்பு பற்றாக்குறை — 1 ஆர்டர்",
+  "ordersLive.dashboard.stockShortageNone": "இருப்பு பற்றாக்குறை எதுவும் இல்லை",
+  "ordersLive.dashboard.stockShortageNoneHint": "உறுதிப்படுத்தப்பட்ட அனைத்து ஆர்டர்களையும் இருப்பிலிருந்து நிறைவேற்ற முடியும்"
+}

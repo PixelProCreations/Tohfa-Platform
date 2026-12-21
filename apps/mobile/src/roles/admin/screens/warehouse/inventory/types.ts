@@ -87,6 +87,9 @@ export interface BatchRow {
   receivedGrams: number | null;
   reservedGrams: number | null;
   storageLocation: string | null;
+  /** Admin-only traceability; null when the server sent none. */
+  goodsReceiptNumber: string | null;
+  sourceFarmerName: string | null;
   /** IST day, '' when unknown. */
   receivedOn: string;
   expiryOn: string;

@@ -5,6 +5,9 @@ import {
   StyleSheet,
   ScrollView,
   Image,
+  ActivityIndicator,
+  Pressable,
+  TextInput,
   TouchableOpacity,
   Animated,
   StatusBar,
@@ -165,6 +168,11 @@ const CATEGORY_CIRCLES: CategoryCircleItem[] = [
   { id: 'c18', label: 'Flowers', image: CategoryImages.flowers, emoji: '🌸' },
 ];
 
+/** BR-324: a Home rail's side picture is the category's own uploaded image URL, or none. */
+export function railPictureSource(imageUrl: string | null | undefined): { uri: string } | undefined {
+  return imageUrl ? { uri: imageUrl } : undefined;
+}
+
 export function resolveCategoryImage(cat: {
   id?: string;
   name: string;
@@ -215,11 +223,14 @@ import {
   ModalCloseCrossSvg,
 } from './ProductModals';
 import { useCatalogHome, productKey, type Category, type Product } from '../api/catalog';
+import { sortInStockFirst } from '../utils/productAvailability';
 import { cartLineCount, useCart } from '../api/cart';
 import { useToggleWishlist, useWishlistKeys } from '../api/wishlist';
 import { useWalletBalance } from '../api/wallet';
 import { ProductCard } from '../components/ProductCard';
 import { t } from '../../../i18n/customer';
+import { SEARCH_MAX_LENGTH, normalizeSearchQuery, useSearchResults } from '../api/search';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
 
 /** Banner deeplink: `/categories/{id}`, `/products/{id}`, an http(s) URL, or null. */
 export function resolveHomeDeeplink(deeplink: string | null | undefined): { screen: string; params?: Record<string, unknown> } | { url: string } | null {
@@ -293,7 +304,14 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
   };
   const [selectedProductForModal, setSelectedProductForModal] = useState<Product | null>(null);
   const [selectedProductForReviews, setSelectedProductForReviews] = useState<Product | null>(null);
-  const [selectedBannerFilter, setSelectedBannerFilter] = useState<'latest_harvest' | 'fresh_drops' | 'recent_orders' | null>('latest_harvest');
+  const [selectedBannerFilter, setSelectedBannerFilter] = useState<'latest_harvest' | 'fresh_drops' | 'recent_orders' | null>(null);
+
+  // Inline search: the bar on Home is a real input; matches show right here instead of opening another screen.
+  const [homeSearchText, setHomeSearchText] = useState('');
+  const debouncedHomeSearchText = useDebouncedValue(homeSearchText, 300);
+  const homeSearch = useSearchResults(debouncedHomeSearchText);
+  const searching = normalizeSearchQuery(homeSearchText).length > 0;
+  const searchItems: Product[] = sortInStockFirst(homeSearch.data?.pages.flatMap((pg) => pg.items) ?? []);
 
   const handleToggleBannerFilter = (filter: 'latest_harvest' | 'fresh_drops' | 'recent_orders') => {
     setSelectedBannerFilter((prev) => (prev === filter ? null : filter));
@@ -327,22 +345,14 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
     return allHomeProducts.slice(-10).reverse();
   }, [selectedBannerFilter, allHomeProducts, homeCategories]);
 
+  // BR-324: a cart line's own picture (the cart line's signed crop image, else the product's first photo),
+  // or null for an empty tile. Never a bundled photo picked by the product's name.
   const cartThumbnails = useMemo(() => {
     if (!cart?.items || cart.items.length === 0) return [];
     return cart.items.slice(0, 2).map((item) => {
+      if (item.imageUrl) return { uri: item.imageUrl };
       const matched = allHomeProducts.find((p) => p.id === item.productId);
-      if (matched?.photos?.[0]) {
-        return { uri: matched.photos[0] };
-      }
-      const name = (item.name || '').toLowerCase();
-      if (name.includes('strawberr')) return ProductImages.foryouStrawberries;
-      if (name.includes('watermel')) return ProductImages.foryouWatermelon;
-      if (name.includes('apple')) return ProductImages.fruitApple;
-      if (name.includes('banana')) return ProductImages.fruitBanana;
-      if (name.includes('carrot')) return ProductImages.vegCarrot;
-      if (name.includes('potato')) return ProductImages.vegPotato;
-      if (name.includes('tomato')) return ProductImages.exoticCherryTomato;
-      return null;
+      return matched?.photos?.[0] ? { uri: matched.photos[0] } : null;
     });
   }, [cart?.items, allHomeProducts]);
 
@@ -558,28 +568,24 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
               </View>
             </View>
 
-            {/* 3 Circular Category Filter Touch Targets */}
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => handleToggleBannerFilter('latest_harvest')}
-              style={styles.circleTouch1}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.home.a11y.latestHarvest')}
-            />
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => handleToggleBannerFilter('fresh_drops')}
-              style={styles.circleTouch2}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.home.a11y.freshDrops')}
-            />
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => handleToggleBannerFilter('recent_orders')}
-              style={styles.circleTouch3}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.home.a11y.recentOrders')}
-            />
+            {/* 3 Circular Category Filter Touch Targets. The circles are part of the banner picture, so a tap
+                shows no overlay of its own. */}
+            {(
+              [
+                { filter: 'latest_harvest', style: styles.circleTouch1, a11y: 'customer.home.a11y.latestHarvest', badgeLeft: '44.0%' },
+                { filter: 'fresh_drops', style: styles.circleTouch2, a11y: 'customer.home.a11y.freshDrops', badgeLeft: '68.8%' },
+                { filter: 'recent_orders', style: styles.circleTouch3, a11y: 'customer.home.a11y.recentOrders', badgeLeft: '91.4%' },
+              ] as const
+            ).map((c) => (
+              <Pressable
+                  key={c.filter}
+                  onPress={() => handleToggleBannerFilter(c.filter)}
+                  style={c.style}
+                  accessibilityRole="button"
+                  accessibilityLabel={t(c.a11y)}
+                  accessibilityState={{ selected: selectedBannerFilter === c.filter }}
+                />
+            ))}
 
             {/* Active Close Badge positioned exactly over the corner badge */}
             {selectedBannerFilter && (
@@ -653,27 +659,74 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
         {!isLoadingBuffer && (
           <View style={styles.catalogSectionsWrap}>
             {/* ── SEARCH BAR (FIGMA EXACT HOME SEARCH) ────────────────────── */}
-            <TouchableOpacity
-              activeOpacity={0.85}
-              onPress={() => onNavigate?.('Search')}
-              style={styles.homeSearchBar}
-              accessibilityRole="button"
-              accessibilityLabel={t('customer.account.help.searchPlaceholder') || 'Search...'}
-            >
-              <Text style={styles.homeSearchPlaceholder}>
-                {t('customer.account.help.searchPlaceholder') || 'Search...'}
-              </Text>
-              <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
-                <Path
-                  d="M21 21L16.65 16.65M19 11C19 15.4183 15.4183 19 11 19C6.58172 19 3 15.4183 3 11C3 6.58172 6.58172 3 11 3C15.4183 3 19 6.58172 19 11Z"
-                  stroke={customerColors.neutral.neutral600}
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                />
-              </Svg>
-            </TouchableOpacity>
+            <View style={styles.homeSearchBar}>
+              <TextInput
+                value={homeSearchText}
+                onChangeText={setHomeSearchText}
+                placeholder={t('customer.account.help.searchPlaceholder') || 'Search...'}
+                placeholderTextColor={customerColors.neutral.neutral600}
+                style={styles.homeSearchInput}
+                maxLength={SEARCH_MAX_LENGTH}
+                returnKeyType="search"
+                autoCorrect={false}
+                accessibilityLabel={t('customer.account.help.searchPlaceholder') || 'Search...'}
+                testID="home-search-input"
+              />
+              {searching ? (
+                <TouchableOpacity
+                  onPress={() => setHomeSearchText('')}
+                  hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+                  accessibilityRole="button"
+                  accessibilityLabel={t('customer.account.filter.clear')}
+                  testID="home-search-clear"
+                >
+                  <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                    <Path d="M6 6L18 18M18 6L6 18" stroke={customerColors.neutral.neutral600} strokeWidth={2} strokeLinecap="round" />
+                  </Svg>
+                </TouchableOpacity>
+              ) : (
+                <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
+                  <Path
+                    d="M21 21L16.65 16.65M19 11C19 15.4183 15.4183 19 11 19C6.58172 19 3 15.4183 3 11C3 6.58172 6.58172 3 11 3C15.4183 3 19 6.58172 19 11Z"
+                    stroke={customerColors.neutral.neutral600}
+                    strokeWidth={2}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </Svg>
+              )}
+            </View>
 
+            {/* ── INLINE SEARCH RESULTS (replace the home sections while a search is typed) ─────────── */}
+            {searching ? (
+              <View style={styles.sectionWrap} testID="home-search-results">
+                {homeSearch.isLoading ? (
+                  <ActivityIndicator color={customerColors.primary} style={styles.homeSearchStatus} />
+                ) : homeSearch.isError ? (
+                  <TouchableOpacity onPress={() => void homeSearch.refetch()} style={styles.homeSearchStatus}>
+                    <Text style={styles.homeSearchStatusText}>{t('customer.search.error')} · {t('customer.search.tapRetry')}</Text>
+                  </TouchableOpacity>
+                ) : searchItems.length === 0 ? (
+                  <Text style={[styles.homeSearchStatus, styles.homeSearchStatusText]}>
+                    {t('customer.search.noMatch', { query: normalizeSearchQuery(homeSearchText) })}
+                  </Text>
+                ) : (
+                  <>
+                    <View style={styles.homeSearchGrid}>{searchItems.map(renderProductCard)}</View>
+                    {homeSearch.hasNextPage ? (
+                      <TouchableOpacity onPress={() => void homeSearch.fetchNextPage()} style={styles.homeSearchStatus}>
+                        <Text style={styles.homeSearchStatusText}>
+                          {homeSearch.isFetchingNextPage ? t('customer.common.loading') : t('customer.search.showMore')}
+                        </Text>
+                      </TouchableOpacity>
+                    ) : null}
+                  </>
+                )}
+              </View>
+            ) : null}
+
+            {!searching ? (
+            <>
             {/* ── FILTERED BANNER RAIL (SHOWN WHEN ACTIVE) ────────────────── */}
             {selectedBannerFilter && (
               <View style={[styles.sectionWrap, styles.forYouSectionWrap]}>
@@ -809,9 +862,16 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
             )}
 
             {/* ── ADMIN-CURATED RAILS (sections, BR-152) ─────────────────────── */}
-            {sections.map((section) => (
+            {sections.map((section, sectionIndex) => (
               <View key={section.id} style={styles.sectionWrap} testID={`home-section-${section.id}`}>
-                {renderSectionHeader(section.title)}
+                {renderSectionHeader(
+                  section.title,
+                  // One picture per rail on alternating sides (the first rail on the right, the next on the
+                  // left, and so on). BR-324: only the category's own admin-uploaded imageUrl; a category
+                  // without one gets no rail picture, never bundled category art.
+                  railPictureSource(homeCategories.find((c) => c.id === section.id || c.name === section.title)?.imageUrl),
+                  sectionIndex % 2 === 0 ? 'right' : 'left',
+                )}
                 {!!section.subtitle && <Text style={styles.footerSubtitle}>{section.subtitle}</Text>}
                 <ScrollView
                   horizontal
@@ -838,6 +898,8 @@ export function HomeScreen({ onNavigate }: HomeScreenProps) {
                 {t('customer.home.footer')}
               </Text>
             </View>
+            </>
+            ) : null}
           </View>
         )}
       </Animated.ScrollView>
@@ -1134,28 +1196,31 @@ const styles = StyleSheet.create({
     height: 44,
     borderRadius: 22,
   },
+  // The three circles and their captions are part of the banner picture. Each tap area is centred on its
+  // circle and runs from above the circle to below the caption, so touching the picture, the badge on its
+  // corner or the label all open the section.
   circleTouch1: {
     position: 'absolute',
-    left: '20.8%',
-    top: '46.0%',
+    left: '22.5%',
+    top: '40.0%',
     width: '25.0%',
-    height: '38.0%',
+    height: '51.0%',
     zIndex: 15,
   },
   circleTouch2: {
     position: 'absolute',
-    left: '46.4%',
-    top: '46.0%',
+    left: '47.5%',
+    top: '40.0%',
     width: '25.0%',
-    height: '38.0%',
+    height: '51.0%',
     zIndex: 15,
   },
   circleTouch3: {
     position: 'absolute',
-    left: '70.8%',
-    top: '46.0%',
+    left: '72.5%',
+    top: '40.0%',
     width: '25.0%',
-    height: '38.0%',
+    height: '51.0%',
     zIndex: 15,
   },
   activeCloseBadge: {
@@ -1200,6 +1265,30 @@ const styles = StyleSheet.create({
     shadowOpacity: 0.05,
     shadowRadius: 6,
     elevation: 2,
+  },
+  homeSearchInput: {
+    flex: 1,
+    paddingVertical: 0,
+    fontSize: 15,
+    color: customerColors.neutral.neutral950,
+    fontFamily: customerFonts.regular,
+  },
+  homeSearchGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    rowGap: 16,
+  },
+  homeSearchStatus: {
+    paddingVertical: 24,
+    alignItems: 'center',
+    textAlign: 'center',
+  },
+  homeSearchStatusText: {
+    fontSize: 14,
+    color: customerColors.neutral.neutral600,
+    fontFamily: customerFonts.regular,
   },
   homeSearchPlaceholder: {
     fontFamily: customerFonts.regular,
@@ -1262,8 +1351,8 @@ const styles = StyleSheet.create({
   sectionWrap: {
     marginBottom: 24,
   },
+  // No band of its own: the rail sits on the page colour like every other row.
   forYouSectionWrap: {
-    backgroundColor: customerColors.palette.amber.ivory,
     paddingVertical: 14,
     marginBottom: 24,
   },

@@ -154,6 +154,40 @@ describe('BR-300 grant-editing policy (docs/rbac.json-derived)', () => {
     expect(checkGrantOverride(rbac, RoleCode.MAIN_WH_ADMIN, grantableToMainWh(), ScopeLevel.ALL)).toBeNull();
   });
 
+  it('BR-84q / BR-265: the Sub Warehouse Admin staff grants stay confined in-app: never `all`, the past-day correction can only be added at `own`, and Sub cannot gain staff writes at `all`', () => {
+    // The 2026-12-11 owner instruction gives Sub `own` on the three staff codes; an override may
+    // remove them (none) but never widen them past its one warehouse (BR-30).
+    for (const code of ['admin.staff.list_view', 'admin.staff.attendance.view', 'admin.staff.attendance.mark']) {
+      expect(rbac.grantFor(code, RoleCode.SUB_WH_ADMIN), code).toBe(ScopeLevel.OWN);
+      expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, code, ScopeLevel.ALL), code).toBe('DIMENSION_ESCAPE');
+      expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, code, ScopeLevel.NONE), code).toBeNull();
+    }
+    // Today-only for Sub is the ABSENCE of admin.staff.attendance.correct. A Super Admin may lift it
+    // in-app for Sub only at `own` (its warehouse), never at `all`.
+    expect(rbac.grantFor('admin.staff.attendance.correct', RoleCode.SUB_WH_ADMIN)).toBe(ScopeLevel.NONE);
+    expect(isSuperAdminOnlyByDesign(rbac, 'admin.staff.attendance.correct')).toBe(false);
+    expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, 'admin.staff.attendance.correct', ScopeLevel.ALL)).toBe('DIMENSION_ESCAPE');
+    expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, 'admin.staff.attendance.correct', ScopeLevel.OWN)).toBeNull();
+    expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, 'admin.staff.manage', ScopeLevel.ALL)).toBe('DIMENSION_ESCAPE');
+  });
+
+  it('BR-84q / BR-265: the Sub Warehouse Admin staff grants stay confined in-app: never `all`, the past-day correction can only be added at `own`, and Sub cannot gain staff writes at `all`', () => {
+    // The 2026-12-11 owner instruction gives Sub `own` on the three staff codes; an override may
+    // remove them (none) but never widen them past its one warehouse (BR-30).
+    for (const code of ['admin.staff.list_view', 'admin.staff.attendance.view', 'admin.staff.attendance.mark']) {
+      expect(rbac.grantFor(code, RoleCode.SUB_WH_ADMIN), code).toBe(ScopeLevel.OWN);
+      expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, code, ScopeLevel.ALL), code).toBe('DIMENSION_ESCAPE');
+      expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, code, ScopeLevel.NONE), code).toBeNull();
+    }
+    // Today-only for Sub is the ABSENCE of admin.staff.attendance.correct. A Super Admin may lift it
+    // in-app for Sub only at `own` (its warehouse), never at `all`.
+    expect(rbac.grantFor('admin.staff.attendance.correct', RoleCode.SUB_WH_ADMIN)).toBe(ScopeLevel.NONE);
+    expect(isSuperAdminOnlyByDesign(rbac, 'admin.staff.attendance.correct')).toBe(false);
+    expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, 'admin.staff.attendance.correct', ScopeLevel.ALL)).toBe('DIMENSION_ESCAPE');
+    expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, 'admin.staff.attendance.correct', ScopeLevel.OWN)).toBeNull();
+    expect(checkGrantOverride(rbac, RoleCode.SUB_WH_ADMIN, 'admin.staff.manage', ScopeLevel.ALL)).toBe('DIMENSION_ESCAPE');
+  });
+
   it('BR-300g: the default itself is always a legal value (a reset of that entry)', () => {
     for (const p of rbac.document.permissions) {
       for (const role of ADMIN_EDITABLE) {

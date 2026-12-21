@@ -124,7 +124,7 @@ export const OrderHistoryScreen: React.FC<OrderHistoryScreenProps> = ({
         style={styles.orderRow}
         accessibilityLabel={item.orderNumber}
       >
-        {thumb ? <Image source={{ uri: thumb }} style={styles.productThumb} resizeMode="contain" /> : <View style={styles.productThumb} />}
+        {thumb ? <Image source={{ uri: thumb }} style={styles.productThumb} resizeMode="cover" /> : <View style={[styles.productThumb, styles.productThumbEmpty]} />}
         <View style={styles.orderInfoCol}>
           <Text style={styles.productName} numberOfLines={1}>{rowTitle(item)}</Text>
           <Text style={styles.orderNumber}>{item.orderNumber} · {formatRupees(item.totalAmount)}</Text>
@@ -309,9 +309,18 @@ const styles = StyleSheet.create({
     gap: 12,
     paddingVertical: 4,
   },
+  // A real picture tile: large enough to recognise the product, filled edge to edge, rounded, on a neutral
+  // base (no picture = the same empty tile, BR-324).
   productThumb: {
-    width: 36,
-    height: 36,
+    width: 56,
+    height: 56,
+    borderRadius: 12,
+    overflow: 'hidden',
+    backgroundColor: customerColors.neutral.neutral100,
+  },
+  productThumbEmpty: {
+    borderWidth: 1,
+    borderColor: customerColors.neutral.neutral300,
   },
   orderInfoCol: {
     flex: 1,

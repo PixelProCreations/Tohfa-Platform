@@ -22,9 +22,9 @@ export const WAREHOUSE_ADMIN_CODES = {
   issueView: 'warehouse.issue.view',
   /** Open-task count on City Detail (GET /admin/tasks/summary, BR-77). MAIN all, SUB own. */
   taskView: 'task.own.view',
-  /** Staff roster view (admin.staff.list_view). MAIN all, SUB none. */
+  /** Staff roster view (admin.staff.list_view). MAIN own (all four), SUB own (its warehouse, BR-84). */
   staffView: 'admin.staff.list_view',
-  /** Staff attendance view (admin.staff.attendance.view). MAIN all, SUB none. */
+  /** Staff attendance view (admin.staff.attendance.view). MAIN own (all four), SUB own (its warehouse, BR-84). */
   attendanceView: 'admin.staff.attendance.view',
 } as const;
 

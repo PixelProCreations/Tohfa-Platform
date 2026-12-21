@@ -126,7 +126,8 @@ export interface DeliverySlotAvailability {
 
 export interface OrderThumbnail {
   productName: string;
-  imageUrl: string;
+  /** BR-324: the crop's signed uploaded image, or null when it has none (render an empty tile). */
+  imageUrl: string | null;
 }
 
 /** docs/openapi.yaml `OrderSummary`. */

@@ -101,6 +101,8 @@ import {
 export interface AddCropTypeScreenProps {
   can: Can;
   crop?: CropTypeItem | undefined;
+  /** View mode: the form is shown but cannot be changed, and there is no Save. */
+  readOnly?: boolean | undefined;
   onBack: () => void;
   onSuccess?: (() => void) | undefined;
 }
@@ -214,7 +216,7 @@ interface AddPromptState {
   onApply: (value: string) => void;
 }
 
-export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeScreenProps): React.JSX.Element {
+export function AddCropTypeScreen({ can, crop, readOnly = false, onBack, onSuccess }: AddCropTypeScreenProps): React.JSX.Element {
   const isEditing = Boolean(crop);
   const canManage = can('admin.crop_taxonomy.manage');
 
@@ -495,7 +497,7 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
         >
           <BackArrowIcon size={22} color={adminColors.onBrand} />
         </TouchableOpacity>
-        <Text style={styles.headerTitle}>{isEditing ? t('produce.addCrop.titleEdit') : t('produce.addCrop.titleAdd')}</Text>
+        <Text style={styles.headerTitle}>{readOnly ? t('produce.addCrop.titleView') : isEditing ? t('produce.addCrop.titleEdit') : t('produce.addCrop.titleAdd')}</Text>
       </View>
 
       <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : undefined} style={styles.keyboardWrap}>
@@ -506,6 +508,9 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
           keyboardShouldPersistTaps="handled"
         >
           <Text style={styles.sectionHeading}>{t('produce.addCrop.formHeading')}</Text>
+
+          {/* View mode: pointerEvents none stops every field, picker and button inside; the ScrollView still scrolls. */}
+          <View pointerEvents={readOnly ? 'none' : 'auto'}>
 
           {/* Section 1 · Basic crop information */}
           <Text style={styles.subSectionTitle}>{t('produce.addCrop.section1')}</Text>
@@ -785,6 +790,15 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
             </View>
           </View>
 
+          </View>
+
+          {readOnly ? (
+            <View style={styles.btnRow}>
+              <TouchableOpacity testID="addCrop.close" style={[styles.cancelBtn, styles.flexOne]} onPress={onBack} accessibilityRole="button">
+                <Text style={styles.cancelBtnText}>{t('produce.addCrop.close')}</Text>
+              </TouchableOpacity>
+            </View>
+          ) : (
           <View style={styles.btnRow}>
             <TouchableOpacity
               testID="addCrop.save"
@@ -800,9 +814,10 @@ export function AddCropTypeScreen({ can, crop, onBack, onSuccess }: AddCropTypeS
               <Text style={styles.cancelBtnText}>{t('produce.cancel')}</Text>
             </TouchableOpacity>
           </View>
+          )}
 
           {/* BR-307: an existing crop's reference values, saved on their own (not by Save Crop above). */}
-          {crop && canManage ? (
+          {crop && canManage && !readOnly ? (
             <CropReferenceValuesSection
               cropId={crop.id}
               cropName={crop.name}

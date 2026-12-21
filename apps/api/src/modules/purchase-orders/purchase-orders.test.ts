@@ -118,6 +118,10 @@ describe('PurchaseOrdersService (Unit & Business Rules)', () => {
       hasMore: false,
     }),
     findGoodsReceiptsByPoId: async () => [],
+    // BR-321 close-short; covered by purchase-orders.close-short.test.ts.
+    lockPurchaseOrderForClose: async () => null,
+    markClosedShort: async () => {},
+    recordAudit: async () => 'audit-1',
     ...overrides,
   });
 

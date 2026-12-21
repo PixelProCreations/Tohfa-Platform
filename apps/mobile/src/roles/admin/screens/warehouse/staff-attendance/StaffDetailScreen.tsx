@@ -1,7 +1,10 @@
 /**
  * Staff Detail: one roster member, live from GET /admin/warehouse-staff/{id}.
  *
- * Gate: `admin.staff.list_view` (SUB none). Edit and Deactivate need
+ * Gate: `admin.staff.list_view` (SUB own: its warehouse, BR-84). BR-84r: without
+ * `admin.staff.manage` (the Sub) the server sends name and designation only, so
+ * every other line and section is drawn only when staffDetailSections (mappers.ts)
+ * allows it: manage AND the data present in the response. Edit and Deactivate need
  * `admin.staff.manage`; Deactivate is soft (status INACTIVE, attendance kept,
  * BR-83h) and asks for confirmation. The attendance summary is this month's
  * GET /admin/staff-attendance/summary for this member (admin.staff.attendance.view).
@@ -29,7 +32,7 @@ import { Image, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'rea
 import { t } from '../../../i18n';
 import { adminColors, adminRadius, adminSpacing, adminType } from '../../../theme';
 import { adminErrorKey } from '../../../api/errors';
-import { getStaff } from '../../../api/staff';
+import { getStaff, isFullStaffDto, type StaffDetailDto } from '../../../api/staff';
 import type { TranslationKey } from '../../../i18n';
 import { adminDocumentPreviewFailedKey } from '../../../utils/documentPreview';
 import { AdminDocumentPreviewButton, useAdminDocumentPreview } from '../../../utils/useAdminDocumentPreview';
@@ -45,13 +48,16 @@ import {
   walletLayout,
 } from '../wallet-cashtopup/WalletParts';
 import {
+  canCorrectAttendance,
   canDeactivateStaff,
   canManageStaff,
-  canMarkAttendance,
   canViewAttendance,
   istToday,
   monthOf,
   STAFF_CODES,
+  staffBasicInfoRows,
+  staffDetailSections,
+  staffRowMeta,
   staffStatusLabel,
   staffStatusTone,
 } from './mappers';
@@ -66,7 +72,7 @@ export interface StaffDetailScreenProps extends WarehouseScreenBaseProps {
   onEditProfile?: ((staff: StaffMember) => void) | undefined;
   /** Attendance summary tap: opens Attendance History for this member. */
   onViewAttendanceHistory?: ((staff: StaffMember) => void) | undefined;
-  /** Attendance summary "Edit": opens Attendance Correction for this member (admin.staff.attendance.mark). */
+  /** Attendance summary "Edit": opens Attendance Correction for this member (mark + correct, BR-84t). */
   onCorrectAttendance?: ((staff: StaffMember) => void) | undefined;
 }
 
@@ -127,24 +133,42 @@ export function StaffDetailScreen({ scope, can, onBack, staff, onEditProfile, on
       ]}
     />
   );
-  const timeline = [
-    { id: 'created', title: t('staff.detail.activity.created'), subtitle: member.createdAtText },
-    { id: 'joined', title: t('staff.detail.activity.joined', { warehouse: member.warehouseName }), subtitle: member.joinedOnText },
-    ...(member.updatedAtText === null ? [] : [{ id: 'updated', title: t('staff.detail.activity.updated'), subtitle: member.updatedAtText }]),
-  ];
-  // BR-295: the details come only with the detail read, never on a list row.
-  const profileDto = detail.detailDto !== undefined && hasProfileDetails(detail.detailDto) ? detail.detailDto : null;
+  // BR-84r: every line and section beyond name, designation and attendance needs manage AND its data.
+  const sections = staffDetailSections(member, detail.detailDto, can);
+  const basicPairs: { label: string; value: string }[][] = [];
+  const basicRows = staffBasicInfoRows(member, sections);
+  for (let i = 0; i < basicRows.length; i += 2) {
+    basicPairs.push(basicRows.slice(i, i + 2).map((row) => ({ label: t(row.labelKey), value: row.value })));
+  }
+  const timeline = sections.activity
+    ? [
+        ...(member.createdAtText === undefined ? [] : [{ id: 'created', title: t('staff.detail.activity.created'), subtitle: member.createdAtText }]),
+        ...(member.warehouseName === undefined || member.joinedOnText === undefined
+          ? []
+          : [{ id: 'joined', title: t('staff.detail.activity.joined', { warehouse: member.warehouseName }), subtitle: member.joinedOnText }]),
+        ...(member.updatedAtText === null || member.updatedAtText === undefined
+          ? []
+          : [{ id: 'updated', title: t('staff.detail.activity.updated'), subtitle: member.updatedAtText }]),
+      ]
+    : [];
+  // BR-295: the details come only with the detail read, never on a list row or a limited read.
+  const profileDto = sections.profileDetails && detail.detailDto !== undefined && hasProfileDetails(detail.detailDto) ? detail.detailDto : null;
   const profileRows = profileDto === null ? null : staffProfileRows(profileDto);
   // BR-299: signed read URLs, valid for 15 minutes; each Preview tap mints a fresh one (freshStaffDocumentUrl).
-  const photoUri = staffFileUri(profileDto?.photoUrl);
-  const documentRows = staffDocumentRows(profileDto?.documents);
+  const photoUri = sections.photo ? staffFileUri(profileDto?.photoUrl) : null;
+  const documentRows = sections.documents ? staffDocumentRows(profileDto?.documents) : [];
   const staffId = member.id;
+  // A document is offered only from a full detail read, so a re-read that comes back limited has no documents.
+  const rereadDocuments = async (sig?: AbortSignal): Promise<Pick<StaffDetailDto, 'documents'>> => {
+    const dto = await getStaff(staffId, sig);
+    return { documents: isFullStaffDto(dto) && hasProfileDetails(dto) ? dto.documents : [] };
+  };
   const openDocument = (id: string, title: string) => {
     setOpenError(null);
     openingDocId.current = id;
     preview.open({
       key: id,
-      source: { getUrl: (signal) => freshStaffDocumentUrl((sig) => getStaff(staffId, sig), id, signal) },
+      source: { getUrl: (signal) => freshStaffDocumentUrl(rereadDocuments, id, signal) },
       title,
     });
   };
@@ -198,41 +222,27 @@ export function StaffDetailScreen({ scope, can, onBack, staff, onEditProfile, on
           )}
           <View style={styles.profileInfo}>
             <Text style={styles.profileName}>{member.name}</Text>
-            <Text style={styles.profileMeta}>{t('staff.list.meta', { code: member.staffCode, designation: member.designation })}</Text>
-            <View style={styles.badgeRow}>
-              <StatusBadge label={staffStatusLabel(member.status)} tone={staffStatusTone(member.status)} />
-            </View>
+            <Text style={styles.profileMeta}>{staffRowMeta(member, false)}</Text>
+            {sections.status && member.status !== undefined ? (
+              <View style={styles.badgeRow}>
+                <StatusBadge label={staffStatusLabel(member.status)} tone={staffStatusTone(member.status)} />
+              </View>
+            ) : null}
           </View>
         </View>
 
         <SectionTitle>{t('staff.detail.basic')}</SectionTitle>
-        <InfoCard
-          rows={[
-            [
-              { label: t('staff.field.name'), value: member.name },
-              { label: t('staff.field.staffCode'), value: member.staffCode },
-            ],
-            [
-              { label: t('staff.field.designation'), value: member.designation },
-              { label: t('staff.field.status'), value: staffStatusLabel(member.status) },
-            ],
-            [
-              { label: t('staff.field.warehouse'), value: member.warehouseName },
-              { label: t('staff.field.joinedOn'), value: member.joinedOnText },
-            ],
-            [{ label: t('staff.field.phone'), value: member.phone ?? t('staff.common.none') }],
-          ]}
-        />
-        <InfoNote>{t('staff.detail.noHrNote')}</InfoNote>
+        <InfoCard rows={basicPairs} />
+        {sections.hrNote ? <InfoNote>{t('staff.detail.noHrNote')}</InfoNote> : null}
 
-        {profileRows !== null ? (
+        {sections.profileDetails && profileRows !== null ? (
           <>
             <SectionTitle>{t('staffAccountCreate.detailsTitle')}</SectionTitle>
             {profilePairs.length > 0 ? <InfoCard rows={profilePairs} /> : <InfoNote>{t('staffAccountCreate.detailsEmpty')}</InfoNote>}
           </>
         ) : null}
 
-        {documentRows.length > 0 ? (
+        {sections.documents && documentRows.length > 0 ? (
           <>
             <SectionTitle>{t('staffAccountCreate.detail.documents')}</SectionTitle>
             <View style={styles.docCard}>
@@ -265,7 +275,7 @@ export function StaffDetailScreen({ scope, can, onBack, staff, onEditProfile, on
           <>
             <SectionTitle
               right={
-                onCorrectAttendance && canMarkAttendance(can) ? (
+                onCorrectAttendance && canCorrectAttendance(can) ? (
                   <TouchableOpacity onPress={() => onCorrectAttendance(member)} activeOpacity={0.8} accessibilityRole="button">
                     <Text style={styles.editLink}>{t('staffAccess.correction.edit')}</Text>
                   </TouchableOpacity>
@@ -291,8 +301,12 @@ export function StaffDetailScreen({ scope, can, onBack, staff, onEditProfile, on
           </>
         ) : null}
 
-        <SectionTitle>{t('staff.detail.activity')}</SectionTitle>
-        <RingTimeline items={timeline} />
+        {sections.activity && timeline.length > 0 ? (
+          <>
+            <SectionTitle>{t('staff.detail.activity')}</SectionTitle>
+            <RingTimeline items={timeline} />
+          </>
+        ) : null}
       </ScrollView>
       {preview.viewer}
     </WalletScreen>

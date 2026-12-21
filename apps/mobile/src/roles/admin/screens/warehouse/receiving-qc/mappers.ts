@@ -18,6 +18,12 @@
  * does not know yet. The server never advances a purchase order past ISSUED
  * today (server gap), so a shipment's receiving progress is derived from its
  * receipts when they are known (shipmentStatusOf).
+ *
+ * BR-321 short delivery: shortfallDraftProblem / shortfallReasonProblem decide
+ * whether a shortfall reason (and its note) can be sent; buildGoodsReceiptBody
+ * sends it only when the wizard shows a shortage, and buildCloseShortBody
+ * builds the close-short body. A receipt's recorded shortfall and an order's
+ * short close are carried onto the UI rows as the server sends them.
  */
 import { fromPaise } from '@tohfa/shared-types';
 import { bodyFingerprint } from '../../../api/hookHelpers';
@@ -34,7 +40,10 @@ import type {
   QualityCheckResultDto,
   QualityCheckParameter,
   QualityOutcome,
+  PurchaseOrderCloseShort,
+  ShortfallReason,
 } from '../../../api/receiving';
+import { SHORTFALL_REASONS } from '../../../api/receiving';
 import type { StorageLocationDto } from '../../../api/warehouses';
 import { t, type TranslationKey } from '../../../i18n';
 import { parseRupeesToPaise } from '../../../money/paise';
@@ -322,12 +331,15 @@ export function toIncomingShipment(po: PurchaseOrderDto | PurchaseOrderDetailDto
   const detail = po as PurchaseOrderDetailDto;
   const receipts = ctx.receipts;
   const status = shipmentStatusOf(po, receipts);
+  // The order itself names the crop (the API joins crop_master onto every purchase order read), so a shipment
+  // with no receipt yet still shows "Onion"; a receipt's name is only the fallback.
   const named = receipts?.find((r) => text(r.cropName) !== undefined);
+  const cropName = text(po.cropName) ?? text(named?.cropName);
   return {
     purchaseOrderId: po.id,
     code: po.poNumber,
-    produce: receivingCropLabel(named?.cropName, po.poNumber),
-    cropName: text(named?.cropName),
+    produce: receivingCropLabel(cropName, po.poNumber),
+    cropName,
     grade: po.grade === undefined ? '' : gradeLabel(po.grade),
     apiGrade: po.grade,
     expectedGrams: grams(po.quantityKg),
@@ -345,6 +357,10 @@ export function toIncomingShipment(po: PurchaseOrderDto | PurchaseOrderDetailDto
     issuedOn: po.issuedAt === undefined ? '' : formatAdminDay(po.issuedAt),
     issuedAt: text(po.issuedAt),
     receivedGrams: receipts === undefined ? null : sumGrams(receipts.map((r) => grams(r.grossQtyKg))),
+    apiStatus: has(PO_STATUS, po.status) ? po.status : undefined,
+    shortClosedAt: text(po.shortClosedAt),
+    shortCloseReason: shortfallReasonOf(po.shortCloseReason),
+    shortCloseNote: text(po.shortCloseNote),
   };
 }
 
@@ -385,6 +401,17 @@ export function toReceivingRecord(gr: GoodsReceiptDto, ctx: RecordContext): Rece
     vehicleNumber: text(gr.vehicleNumber),
     batchId: text(gr.batchId),
     batchCode: text(gr.batchCode),
+    ...shortfallOf(gr),
+  };
+}
+
+/** BR-321: the receipt's recorded shortfall; nothing for none (null / 0) or a receipt recorded before BR-321. */
+function shortfallOf(gr: GoodsReceiptDto): Pick<ReceivingRecord, 'shortfallGrams' | 'shortfallReason' | 'shortfallNote'> {
+  const shortfall = grams(gr.shortfallQtyKg);
+  return {
+    shortfallGrams: shortfall !== null && shortfall > 0 ? shortfall : null,
+    shortfallReason: shortfallReasonOf(gr.shortfallReason),
+    shortfallNote: text(gr.shortfallNote),
   };
 }
 
@@ -580,6 +607,65 @@ export function buildQualityCheckBody(draft: QcDraft): QualityCheckCreate {
   };
 }
 
+// ─── Shortfall reason (BR-321) ───────────────────────────────────────────────
+
+/** The API's length limit on a shortfall / close-short note (a validation limit, not a business threshold). */
+export const SHORTFALL_NOTE_MAX = 500;
+
+export type ShortfallProblem = 'reasonRequired' | 'noteRequired' | 'noteTooLong';
+
+export const SHORTFALL_REASON_LABEL: Record<ShortfallReason, TranslationKey> = {
+  TRANSIT_LOSS: 'receiving.shortfall.reason.TRANSIT_LOSS',
+  WEIGHING_DIFFERENCE: 'receiving.shortfall.reason.WEIGHING_DIFFERENCE',
+  PARTIAL_HARVEST: 'receiving.shortfall.reason.PARTIAL_HARVEST',
+  FARMER_NOT_DELIVERED_BALANCE: 'receiving.shortfall.reason.FARMER_NOT_DELIVERED_BALANCE',
+  OTHER: 'receiving.shortfall.reason.OTHER',
+};
+
+export const SHORTFALL_PROBLEM_MESSAGE: Record<ShortfallProblem, TranslationKey> = {
+  reasonRequired: 'receiving.shortfall.problem.reasonRequired',
+  noteRequired: 'receiving.shortfall.problem.noteRequired',
+  noteTooLong: 'receiving.shortfall.problem.noteTooLong',
+};
+
+/** A reason value as the app's union; undefined for none, or for a value the app does not know yet. */
+function shortfallReasonOf(value: string | null | undefined): ShortfallReason | undefined {
+  return typeof value === 'string' && (SHORTFALL_REASONS as readonly string[]).includes(value) ? (value as ShortfallReason) : undefined;
+}
+
+/**
+ * What is wrong with a shortfall reason that must be given (the server's
+ * rule): a reason is required, a note is required for OTHER, and a note is at
+ * most SHORTFALL_NOTE_MAX characters once trimmed. Null when it can be sent.
+ */
+export function shortfallReasonProblem(reason: ShortfallReason | undefined, note: string): ShortfallProblem | null {
+  if (reason === undefined) return 'reasonRequired';
+  const trimmed = note.trim();
+  if (reason === 'OTHER' && trimmed === '') return 'noteRequired';
+  if (trimmed.length > SHORTFALL_NOTE_MAX) return 'noteTooLong';
+  return null;
+}
+
+/**
+ * BR-321 on a goods receipt: a reason is needed only when the delivery is
+ * short (`shortageGrams` > 0, the wizard's expected minus received). The
+ * server works the shortfall out again from the order's outstanding quantity
+ * and ignores a reason it does not need, so asking on the wizard's figures is
+ * always safe.
+ */
+export function shortfallDraftProblem(shortageGrams: number | null, reason: ShortfallReason | undefined, note: string): ShortfallProblem | null {
+  if (shortageGrams === null || shortageGrams <= 0) return null;
+  return shortfallReasonProblem(reason, note);
+}
+
+/** The close-short body (BR-321); throws on what shortfallReasonProblem refuses. */
+export function buildCloseShortBody(reason: ShortfallReason | undefined, note: string): PurchaseOrderCloseShort {
+  const problem = shortfallReasonProblem(reason, note);
+  if (problem !== null || reason === undefined) throw new RangeError(`close-short draft is not valid: ${problem ?? 'reasonRequired'}`);
+  const trimmed = text(note);
+  return { reason, ...(trimmed === undefined ? {} : { note: trimmed }) };
+}
+
 // ─── Create and counter-offer bodies ─────────────────────────────────────────
 
 export interface GoodsReceiptDraft {
@@ -587,15 +673,28 @@ export interface GoodsReceiptDraft {
   warehouseId: string;
   grossGrams: number;
   vehicleNumber?: string | undefined;
+  /** BR-321: expected minus received when the wizard shows a shortage; null / 0 / undefined when it does not. */
+  shortageGrams?: number | null | undefined;
+  shortfallReason?: ShortfallReason | undefined;
+  /** As typed; trimmed, and left out when empty. */
+  shortfallNote?: string | undefined;
 }
 
+/**
+ * The GoodsReceiptCreate body. The shortfall reason and note go only with a
+ * shortage, so a reason picked before the weight was corrected is not sent.
+ */
 export function buildGoodsReceiptBody(draft: GoodsReceiptDraft): GoodsReceiptCreate {
   const vehicle = text(draft.vehicleNumber);
+  const short = typeof draft.shortageGrams === 'number' && draft.shortageGrams > 0 && draft.shortfallReason !== undefined;
+  const note = short ? text(draft.shortfallNote) : undefined;
   return {
     purchaseOrderId: draft.purchaseOrderId,
     warehouseId: draft.warehouseId,
     grossQtyKg: gramsToKgString(draft.grossGrams),
     ...(vehicle === undefined ? {} : { vehicleNumber: vehicle }),
+    ...(short && draft.shortfallReason !== undefined ? { shortfallReason: draft.shortfallReason } : {}),
+    ...(note === undefined ? {} : { shortfallNote: note }),
   };
 }
 

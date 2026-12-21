@@ -58,10 +58,45 @@ export interface InvoiceDto {
   pdfUrl?: string | null;
 }
 
+/**
+ * docs/openapi.yaml InvoiceListItem: one row of GET /invoices. BR-325: the
+ * buyer (the BR-128 rule, a name only, never a mobile) and the number of the
+ * order the invoice names, read by the server in the same query; null on a
+ * farmer-side invoice. Optional so an older server still parses.
+ */
+export interface InvoiceListItemDto extends InvoiceDto {
+  buyerName?: string | null;
+  orderNumber?: string | null;
+}
+
+/** docs/openapi.yaml InvoiceAdminContext (BR-325): what an admin reader gets on the detail. */
+export interface InvoiceAdminContextDto {
+  /** When the invoice was generated (ISO instant). */
+  createdAt: string;
+  /** SYSTEM (checkout, the buyer's own action, no issuer) or STAFF with the staff name; null when it cannot be told. */
+  generatedBy: { source: 'SYSTEM' | 'STAFF'; staffName: string | null } | null;
+  /** The invoice customer's code; null for a walk-in or farmer-side invoice. Never a mobile (BR-92). */
+  customerCode: string | null;
+  /** The order the invoice names; null when it names none. */
+  order: {
+    orderNumber: string;
+    channel: 'ONLINE' | 'MARKET' | 'HORECA' | 'B2B' | 'DIRECT';
+    warehouseId: string;
+    warehouseName: string;
+    paymentStatus: 'PENDING' | 'PAID' | 'PARTIALLY_PAID' | 'REFUNDED' | 'FAILED';
+    paymentMethod: 'WALLET' | 'UPI' | 'CARD' | 'NETBANKING' | 'CASH';
+    discount: Money;
+    /** When the order was placed (ISO instant): the "linked to order" time. */
+    placedAt: string;
+  } | null;
+}
+
 /** One line of docs/openapi.yaml InvoiceDetail.lines. */
 export interface InvoiceLineDto {
   description: string;
   hsnCode: string | null;
+  /** Unit of `qty` ('kg' for produce); null for a fee line or an invoice issued before it was stored. */
+  unit?: string | null;
   /**
    * docs/openapi.yaml types this as `Quantity` (a kg string). The server sends
    * `parseFloat(qty)`, a JSON number, today (spec gap); the mapper reads either
@@ -91,6 +126,11 @@ export interface InvoiceDetailDto extends InvoiceDto {
   igst?: Money;
   gstInclusive?: boolean;
   lines: InvoiceLineDto[];
+  /**
+   * BR-325: the admin block. The SERVER decides who gets it (admin readers
+   * only; null for a customer or farmer reading their own invoice).
+   */
+  adminContext?: InvoiceAdminContextDto | null;
 }
 
 export interface ListInvoicesParams {
@@ -175,8 +215,8 @@ function invoicePath(id: string): string {
 }
 
 /** The caller's invoices, newest first. Only the spec's filters are sent (never a warehouse). */
-export function listInvoices(params: ListInvoicesParams = {}, signal?: AbortSignal): Promise<Page<InvoiceDto>> {
-  return adminGet<Page<InvoiceDto>>(
+export function listInvoices(params: ListInvoicesParams = {}, signal?: AbortSignal): Promise<Page<InvoiceListItemDto>> {
+  return adminGet<Page<InvoiceListItemDto>>(
     '/invoices',
     {
       cursor: params.cursor,

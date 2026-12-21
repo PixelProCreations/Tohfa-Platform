@@ -45,6 +45,9 @@ export const paymentStatuses = [
   'PARTIALLY_PAID',
   'REFUNDED',
   'FAILED',
+  // Migration 0068: a captured payment owed back (a counter sale cancelled with its UPI payment,
+  // BR-94i; a gateway capture that arrived after its online order was cancelled, BR-316/BR-317).
+  'REFUND_DUE',
 ] as const;
 export type PaymentStatus = (typeof paymentStatuses)[number];
 
@@ -60,6 +63,13 @@ export const paymentMethods = [
   'CARD',
 ] as const;
 export type PaymentMethod = (typeof paymentMethods)[number];
+
+/** Paid through the Razorpay sheet: the order starts PENDING_PAYMENT (BR-315). */
+export const gatewayPaymentMethods = ['UPI', 'CARD', 'NETBANKING'] as const;
+export type GatewayPaymentMethod = (typeof gatewayPaymentMethods)[number];
+export function isGatewayPaymentMethod(m: string | null | undefined): m is GatewayPaymentMethod {
+  return m === 'UPI' || m === 'CARD' || m === 'NETBANKING';
+}
 
 export const checkoutRequestSchema = z.object({
   fulfillmentType: z.enum(fulfillmentTypes).default('PICKUP'),
@@ -145,8 +155,9 @@ export type OrderItemResponse = {
 };
 
 /** BR-195: catalog name + allow-listed CDN image; never any farm information. */
-export const orderThumbnailSchema = z.object({ productName: z.string(), imageUrl: z.string().url() });
-export type OrderThumbnail = { productName: string; imageUrl: string };
+/** BR-324: `imageUrl` is the crop's signed uploaded image, or null when it has none (never a placeholder). */
+export const orderThumbnailSchema = z.object({ productName: z.string(), imageUrl: z.string().url().nullable() });
+export type OrderThumbnail = { productName: string; imageUrl: string | null };
 
 export const orderSummaryResponseSchema = z.object({
   id: z.string().uuid(),
@@ -189,8 +200,36 @@ export const orderResponseSchema = orderSummaryResponseSchema.extend({
   paymentMethod: z.enum(paymentMethods).optional(),
   paymentMethodLabel: z.string().optional(),
   pickupCode: z.string().nullable().optional(),
+  /** BR-251: the customer's SALE_RETAIL invoice for this order; null until one is issued. */
+  invoiceId: z.string().uuid().nullable().optional(),
   pickupQr: z.object({ payload: z.string() }).nullable().optional(),
+  payment: z
+    .object({
+      gateway: z.literal('RAZORPAY'),
+      gatewayOrderId: z.string(),
+      razorpayKeyId: z.string(),
+      amount: moneySchema,
+      currency: z.literal('INR'),
+      expiresAt: z.string(),
+    })
+    .nullable()
+    .optional(),
 });
+
+/**
+ * BR-315: what the Razorpay sheet needs for a PENDING_PAYMENT gateway order. Present only while
+ * the order awaits payment. `razorpayKeyId` is the PUBLIC key id; the secret never leaves the API.
+ */
+export interface OrderGatewayPaymentResponse {
+  gateway: 'RAZORPAY';
+  gatewayOrderId: string;
+  razorpayKeyId: string;
+  /** The server total; the client never sends an amount. */
+  amount: Money;
+  currency: 'INR';
+  /** After this the order is expired by the sweep and its hold released (BR-317). */
+  expiresAt: string;
+}
 export type OrderResponse = OrderSummaryResponse & {
   items: OrderItemResponse[];
   subtotal: Money;
@@ -205,8 +244,12 @@ export type OrderResponse = OrderSummaryResponse & {
   paymentMethod?: PaymentMethod | undefined;
   paymentMethodLabel?: string | undefined;
   pickupCode?: string | null | undefined;
+  /** BR-251: the customer's SALE_RETAIL invoice; null until one is issued. */
+  invoiceId?: string | null | undefined;
   /** BR-194: PICKUP orders only; order number + pickup code, HMAC-signed. */
   pickupQr?: { payload: string } | null | undefined;
+  /** BR-315: present only on a PENDING_PAYMENT gateway order. */
+  payment?: OrderGatewayPaymentResponse | undefined;
 };
 
 export const listOrdersQuerySchema = z.object({
@@ -245,4 +288,21 @@ export interface ReorderResponse {
   cart: CartResponse;
   addedCount: number;
   unavailable: ReorderUnavailableItem[];
+}
+
+// ---------------------------------------------------------------------------
+// POST /v1/orders/:id/payment/verify (BR-316): the Razorpay handler response, forwarded as-is.
+// ---------------------------------------------------------------------------
+export const verifyOrderPaymentSchema = z.object({
+  razorpayOrderId: z.string().min(1).max(100),
+  razorpayPaymentId: z.string().min(1).max(100),
+  razorpaySignature: z.string().min(1).max(256),
+});
+export type VerifyOrderPaymentRequest = z.infer<typeof verifyOrderPaymentSchema>;
+
+/** 202 body of verify when the payment is not captured yet: not an Order, the client polls. */
+export interface VerifyOrderPaymentPendingResponse {
+  code: 'PAYMENT_PENDING';
+  orderId: string;
+  detail: string;
 }

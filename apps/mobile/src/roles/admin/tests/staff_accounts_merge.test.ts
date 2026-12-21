@@ -4,8 +4,9 @@
  *
  * Pinned here:
  *   - which source each admin login may request, from the docs/rbac.json codes
- *     (admin.staff.list_view for floor staff; admin.staff.list_view OR
- *     role.definition.view for the admin directory), never a role name;
+ *     (admin.staff.list_view for floor staff; admin.staff.manage AND
+ *     (admin.staff.list_view OR role.definition.view) for the admin directory,
+ *     BR-84), never a role name;
  *   - one row per record, tagged with its type (Floor staff / the admin role)
  *     and its status, DISABLED admins included and visibly marked;
  *   - search on name, staff code, designation and the type / role label;
@@ -99,20 +100,21 @@ const NO_FILTERS = { q: '', status: 'All', type: 'ALL', warehouseId: undefined }
 const names = (rows: readonly StaffAccountRow[]) => rows.map((r) => r.name);
 
 describe('which source each admin login requests (docs/rbac.json codes, not role names)', () => {
-  it('floor staff needs admin.staff.list_view; the directory needs list_view or role.definition.view', () => {
+  it('BR-84s: floor staff needs admin.staff.list_view; the directory needs admin.staff.manage and list_view or role.definition.view', () => {
     const expected: Record<(typeof ADMIN_ROLES)[number], { staff: boolean; admins: boolean }> = {
       SUPER_ADMIN: { staff: true, admins: true },
       TOHFA_ADMIN: { staff: true, admins: true },
-      FARMER_ADMIN: { staff: false, admins: true },
+      FARMER_ADMIN: { staff: false, admins: false },
       MAIN_WH_ADMIN: { staff: true, admins: true },
-      SUB_WH_ADMIN: { staff: false, admins: true },
+      SUB_WH_ADMIN: { staff: true, admins: false },
     };
     for (const role of ADMIN_ROLES) expect(staffAccountSources(canOf(role)), role).toEqual(expected[role]);
   });
 
   it('nothing is requested without a code', () => {
     expect(staffAccountSources(makeCan([]))).toEqual({ staff: false, admins: false });
-    expect(staffAccountSources(makeCan(['role.definition.view']))).toEqual({ staff: false, admins: true });
+    expect(staffAccountSources(makeCan(['role.definition.view']))).toEqual({ staff: false, admins: false });
+    expect(staffAccountSources(makeCan(['admin.staff.manage', 'role.definition.view']))).toEqual({ staff: false, admins: true });
   });
 });
 
@@ -152,7 +154,8 @@ describe('mergeStaffAccounts', () => {
     const disabled = rows.find((r) => r.id === 'a6');
     expect(disabled).toBeDefined();
     expect(disabled?.active).toBe(false);
-    expect(labelOf(disabled!.statusKey)).toBe('Disabled');
+    // statusKey is nullable on the union since BR-84r (a limited floor staff row has none); an admin row always has one.
+    expect(labelOf(disabled!.statusKey!)).toBe('Disabled');
     expect(disabled?.tone).toBe('danger');
     const active = rows.find((r) => r.id === 'a1');
     expect(active?.active).toBe(true);
@@ -164,7 +167,7 @@ describe('mergeStaffAccounts', () => {
     const zara = rows.find((r) => r.id === 's3');
     expect(zara?.active).toBe(false);
     expect(zara?.tone).toBe('danger');
-    expect(labelOf(zara!.statusKey)).toBe(labels['staffList.statusInactive']);
+    expect(labelOf(zara!.statusKey!)).toBe(labels['staffList.statusInactive']);
   });
 
   it('one source forbidden or failed (empty): the other is still listed', () => {

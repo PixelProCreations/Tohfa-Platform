@@ -26,6 +26,8 @@ export interface BatchRow {
   goods_receipt_id: string | null;
   goods_receipt_number?: string | null;
   source_farmer_id: string;
+  /** users.full_name of the source farmer, joined in the admin batch reads; absent in hand-built rows. */
+  source_farmer_name?: string | null;
   qty_received: string;
   qty_available: string;
   cost_per_kg: string | null;
@@ -70,6 +72,7 @@ export function toBatchView(row: BatchRow): BatchView {
     goodsReceiptId: row.goods_receipt_id,
     goodsReceiptNumber: row.goods_receipt_number ?? null,
     sourceFarmerId: row.source_farmer_id,
+    sourceFarmerName: row.source_farmer_name ?? null,
     qtyReceivedKg: row.qty_received,
     qtyAvailableKg: row.qty_available,
     costPerKg: row.cost_per_kg,
@@ -326,10 +329,12 @@ export const inventoryRepo: InventoryRepo = {
     params.push(limit + 1);
 
     const querySql = `
-      SELECT b.*, cm.name AS crop_name, gr.grn_number AS goods_receipt_number, ${MICRO_TS_SQL('b.created_at')} AS cursor_ts
+      SELECT b.*, cm.name AS crop_name, gr.grn_number AS goods_receipt_number, fu.full_name AS source_farmer_name, ${MICRO_TS_SQL('b.created_at')} AS cursor_ts
         FROM inventory_batches b
         LEFT JOIN crop_master cm ON cm.id = b.crop_id
         LEFT JOIN goods_receipts gr ON gr.id = b.goods_receipt_id
+        LEFT JOIN farmers sf ON sf.id = b.source_farmer_id
+        LEFT JOIN users fu ON fu.id = sf.user_id
        WHERE ${where}
        ORDER BY b.created_at DESC, b.id DESC
        LIMIT $${params.length}
@@ -365,10 +370,12 @@ export const inventoryRepo: InventoryRepo = {
 
     const where = conditions.join(' AND ');
     const querySql = `
-      SELECT b.*, cm.name AS crop_name, gr.grn_number AS goods_receipt_number
+      SELECT b.*, cm.name AS crop_name, gr.grn_number AS goods_receipt_number, fu.full_name AS source_farmer_name
         FROM inventory_batches b
         LEFT JOIN crop_master cm ON cm.id = b.crop_id
         LEFT JOIN goods_receipts gr ON gr.id = b.goods_receipt_id
+        LEFT JOIN farmers sf ON sf.id = b.source_farmer_id
+        LEFT JOIN users fu ON fu.id = sf.user_id
        WHERE ${where}
        LIMIT 1
     `;

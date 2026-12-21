@@ -1,0 +1,23 @@
+{
+  "customers.support.status.cancelled": "ரத்து செய்யப்பட்டது",
+  "customers.supportInbox.title": "வாடிக்கையாளர் ஆதரவு",
+  "customers.supportInbox.subtitle": "வாடிக்கையாளர்கள் எழுப்பிய டிக்கெட்டுகள்",
+  "customers.supportInbox.entry": "ஆதரவு டிக்கெட்டுகள்",
+  "customers.supportInbox.entryA11y": "அனைத்து வாடிக்கையாளர் ஆதரவு டிக்கெட்டுகளையும் திற",
+  "customers.supportInbox.filter.all": "அனைத்தும்",
+  "customers.supportInbox.filter.open": "திறந்தவை",
+  "customers.supportInbox.filter.inProgress": "நடைபெறுகிறது",
+  "customers.supportInbox.filter.resolved": "தீர்க்கப்பட்டவை",
+  "customers.supportInbox.filter.closed": "மூடப்பட்டவை",
+  "customers.supportInbox.searchPlaceholder": "டிக்கெட் எண், தலைப்பு அல்லது வாடிக்கையாளரைத் தேடுக",
+  "customers.supportInbox.empty": "வாடிக்கையாளர் ஆதரவு டிக்கெட்டுகள் இல்லை",
+  "customers.supportInbox.emptyFiltered": "உங்கள் தேடலுக்குப் பொருந்தும் டிக்கெட்டுகள் இல்லை",
+  "customers.supportInbox.messageCount": "{{count}} செய்திகள்",
+  "customers.supportInbox.reply.heading": "வாடிக்கையாளருக்குப் பதில்",
+  "customers.supportInbox.reply.placeholder": "உங்கள் பதிலைத் தட்டச்சு செய்க",
+  "customers.supportInbox.reply.send": "பதில் அனுப்பு",
+  "customers.supportInbox.reply.sending": "அனுப்பப்படுகிறது…",
+  "customers.supportInbox.reply.sent": "பதில் அனுப்பப்பட்டது",
+  "customers.supportInbox.reply.failed": "பதில் அனுப்பப்படவில்லை",
+  "customers.supportInbox.reply.closed": "இந்த டிக்கெட் மூடப்பட்டுள்ளது; மேலும் பதில்களை ஏற்காது."
+}

@@ -379,6 +379,7 @@
   "orders.pickup.field.handoverWarehouse": "கிடங்கு",
   "orders.pickup.check.customerIdentified": "வாடிக்கையாளர் அடையாளம் காணப்பட்டார்",
   "orders.pickup.check.orderPacked": "ஆர்டர் பேக் செய்யப்பட்டது",
+  "orders.pickup.identifyRequired": "தொடர \"வாடிக்கையாளர் அடையாளம் காணப்பட்டார்\" என்பதைத் தேர்வு செய்யுங்கள்.",
   "orders.pickup.verifyHint": "OTP-க்குச் செல்லும் முன் ஆர்டர் ID மற்றும் பெயரை உறுதிப்படுத்த வாடிக்கையாளரிடம் கேளுங்கள்.",
   "orders.pickup.continue": "OTP-க்குத் தொடர்",
   "orders.pickup.otpTitle": "எடுப்பைச் சரிபார்",
@@ -910,8 +911,9 @@
   "billing.detail.warehouse": "கிடங்கு",
   "billing.detail.discount": "Discount",
   "billing.detail.section.billTo": "Bill To",
-  "billing.detail.billToDetails": "Customer ID: {{id}} · Mobile: {{mobile}}",
-  "billing.detail.lineGradeUnit": "{{grade}} · {{unit}}",
+  "billing.detail.billToDetails": "வாடிக்கையாளர் ஐடி: {{id}}",
+  "billing.detail.lineUnit": "அலகு: {{unit}}",
+  "billing.detail.generatedBySystem": "அமைப்பு",
   "billing.detail.section.payment": "Payment Information",
   "billing.detail.paymentStatus": "Payment Status",
   "billing.detail.paymentMethod": "Payment Method",
@@ -1345,5 +1347,10 @@
   "produce.cropModal.tamil": "தமிழ் பெயர்",
   "produce.cropModal.tamilPlaceholder": "எ.கா. பீட்ரூட்",
   "produce.addCrop.titleAdd": "பயிர் வகையைச் சேர்",
-  "produce.addCrop.category": "பிரிவு *"
+  "produce.addCrop.category": "பிரிவு *",
+  "admin.error.ATTENDANCE_PAST_DAY_LOCKED": "உங்கள் பங்கு இன்றைய வருகையை மட்டுமே குறிக்க முடியும். கடந்த நாளைத் திருத்த முதன்மைக் கிடங்கு நிர்வாகியைக் கேளுங்கள்.",
+  "admin.error.ATTENDANCE_CORRECTION_LOCKED": "இந்த வருகை ஏற்கனவே பதிவு செய்யப்பட்டுள்ளது. முதன்மைக் கிடங்கு நிர்வாகி மட்டுமே இதைத் திருத்த முடியும்.",
+  "staff.attendanceDetail.pastDayLocked": "இது கடந்த நாள். உங்கள் பங்கு இன்றைய வருகையை மட்டுமே குறிக்க முடியும்.",
+  "staff.attendanceDetail.correctionLocked": "வருகை ஏற்கனவே குறிக்கப்பட்டுள்ளது. முதன்மைக் கிடங்கு நிர்வாகி மட்டுமே வருகையைத் திருத்த முடியும்.",
+  "staffAccess.correction.todayOnly": "உங்கள் பங்கு இன்றைய வருகையை மட்டுமே குறிக்க முடியும், எனவே தேதி இன்றைக்கு நிலையானது."
 }

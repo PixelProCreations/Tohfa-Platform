@@ -12,7 +12,18 @@
  *   quantity_verification  the received (gross) weight, against the ordered quantity
  *   quantity_detail        M2-06 "<product> — Quantity": expected / received /
  *                          difference and the shortage or excess detail
- *   quality_check          the five checklist rows, moisture, visual score, defect notes
+ *                          Both quantity steps ask for a shortfall reason (BR-321)
+ *                          while the received weight is below the expected one:
+ *                          one of five reasons, and a note (required for Other,
+ *                          at most 500 characters). Continue and the submit wait
+ *                          for it (shortfallDraftProblem); the create sends it
+ *                          (shortfallReason / shortfallNote) only with a
+ *                          shortage. The server works the shortfall out again
+ *                          from the order's outstanding quantity and ignores a
+ *                          reason it does not need. A resumed receipt is not
+ *                          created again, so it is not asked for.
+ *   quality_check          the five checklist rows, moisture, visual score, defect notes,
+ *                          and up to five Quality Check Photos (BR-314)
  *   quality_summary        M2-07 Quality Summary: the checklist counts
  *   grade_verification     the assigned grade (may differ from the listed one); a
  *                          mismatch shows the quantity affected and a summary,
@@ -44,8 +55,12 @@
  * Steps with no API are not offered (their step keys fall back to the start):
  * the damage / mismatch report, rejected goods and their handling (disposal),
  * the in-progress checklist, the one-page review, and the embedded history and
- * receipt detail (the host's Receiving History serves those). Photos are not
- * offered: the uploader is farmer-only. Rejection reasons are reference data
+ * receipt detail (the host's Receiving History serves those). Photos are taken
+ * on the quality check step only (./qcPhotoUpload.ts): each is uploaded as a
+ * QC_PHOTO the moment it is picked, the check sends their upload ids
+ * (`photoUploadIds`), and Continue / submit wait while one is uploading or has
+ * failed; the server answers them as signed URLs, shown on the confirmation.
+ * The receipt itself (GoodsReceiptCreate) still sends no photos. Rejection reasons are reference data
  * the API does not serve, so a rejection is explained in the defect notes.
  * "Needs Attention" on a checklist row is sent as a failed row: the quality
  * check API takes pass / fail only (known data gap, explained on screen).
@@ -59,7 +74,7 @@
  *   inventory.quality.counter_offer  Counter-Offer step and its entry card
  *   inventory.batch.view             View Batch
  */
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useReducer, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -69,19 +84,25 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Image,
   } from 'react-native';
 import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { UPLOAD_MAX_MEBIBYTES } from '@tohfa/shared-types';
 
 import { adminErrorKey } from '../../../api/errors';
 import type { Grade } from '../../../api/inventory';
-import type { CounterOfferCreate, CounterOfferDto, GoodsReceiptCreate, GoodsReceiptDto, QualityCheckCreate, QualityCheckResultDto } from '../../../api/receiving';
-import { t } from '../../../i18n';
+import type { CounterOfferCreate, CounterOfferDto, GoodsReceiptCreate, GoodsReceiptDto, QualityCheckCreate, QualityCheckResultDto, ShortfallReason } from '../../../api/receiving';
+import { SHORTFALL_REASONS } from '../../../api/receiving';
+import { t, type TranslationKey } from '../../../i18n';
 import { formatKg, parseKgToGrams } from '../../../money/quantity';
 import { adminColors, adminRadius, adminShadow, adminSpacing, adminType } from '../../../theme';
 import { formatAdminDate, formatAdminDay } from '../../../utils/datetime';
 import { gradeLabel } from '../inventory/mappers';
 import {
   QC_DRAFT_PROBLEM_MESSAGE,
+  SHORTFALL_NOTE_MAX,
+  SHORTFALL_PROBLEM_MESSAGE,
+  SHORTFALL_REASON_LABEL,
   buildCounterOfferBody,
   buildGoodsReceiptBody,
   buildQualityCheckBody,
@@ -92,6 +113,7 @@ import {
   receiptResultLabel,
   receiptResultOf,
   receivingWarehouseFilter,
+  shortfallDraftProblem,
   type GradeVerification,
   type QcDraft,
   type WarehouseNaming,
@@ -107,6 +129,7 @@ import {
 import {
   AlertCircleOutlineIcon,
   BackArrowIcon,
+  CameraPlusIcon,
   CheckboxSquareIcon,
   CheckmarkCircleOutlineIcon,
   CheckmarkIcon,
@@ -130,6 +153,19 @@ import {
   TruckDeliveryIcon,
   WarningTriangleIcon,
 } from './ReceivingParts';
+import {
+  QC_PHOTOS_MAX,
+  addQcPhoto,
+  canAddQcPhoto,
+  displayableQcPhotoUrls,
+  initialQcPhotosState,
+  qcPhotoUploadIds,
+  qcPhotosBlocker,
+  qcPhotosReducer,
+  sendQcPhoto,
+  withQcPhotos,
+  type QcPhoto,
+} from './qcPhotoUpload';
 import { initialSubmissionState, submitReceiving, type SubmissionStage, type SubmissionState } from './submission';
 import type {
   QcCriterionId,
@@ -218,6 +254,18 @@ const QTY_STATUS_LABEL = {
   Excess: 'receiving.qtyDetail.excess',
   Match: 'receiving.qtyDetail.match',
 } as const;
+
+/** BR-314: why a picked or uploaded QC photo was refused (cropImageUpload.ts CropImageErrorKind). */
+const QC_PHOTO_ERROR_TEXT = {
+  tooLarge: 'receiving.qc.photos.error.tooLarge',
+  wrongType: 'receiving.qc.photos.error.wrongType',
+  failed: 'receiving.qc.photos.error.failed',
+} as const satisfies Record<string, TranslationKey>;
+
+const QC_PHOTO_BLOCKER_TEXT = {
+  uploading: 'receiving.qc.photos.blockedUploading',
+  failed: 'receiving.qc.photos.blockedFailed',
+} as const satisfies Record<string, TranslationKey>;
 
 function kg(value: number | null): string {
   return value === null ? t('inventory.noValue') : formatKg(value);
@@ -357,12 +405,48 @@ export function GoodsReceivingWizardScreen({
   const [grossInput, setGrossInput] = useState('');
   const grossGrams = pendingReceipt === undefined ? positiveGrams(grossInput) : resumedGross;
 
+  // Shortfall reason (BR-321): asked while the typed weight is below the ordered
+  // one, from the same figures the quantity steps show. A resumed receipt is
+  // already recorded, so nothing is asked for it.
+  const [shortfallReason, setShortfallReason] = useState<ShortfallReason | undefined>(undefined);
+  const [shortfallNote, setShortfallNote] = useState('');
+  const quantityDetail = quantityDetailOf(expectedGrams, grossGrams);
+  const shortageGrams = pendingReceipt === undefined && quantityDetail.status === 'Shortage' ? quantityDetail.absGrams : null;
+  const shortfallProblem = shortfallDraftProblem(shortageGrams, shortfallReason, shortfallNote);
+  /** Continue on the quantity steps: a weight is typed and, when short, a valid reason is given. */
+  const quantityBlocked = grossGrams === null || shortfallProblem !== null;
+
   // Quality check
   const [qcStatusMap, setQcStatusMap] = useState<Record<QcCriterionId, QcResult>>(ALL_PASS);
   const qcIssueCount = QC_CRITERIA.filter(c => qcStatusMap[c.id] !== 'pass').length;
   const [moisturePct, setMoisturePct] = useState('');
   const [visualScore, setVisualScore] = useState('');
   const [defectNotes, setDefectNotes] = useState('');
+
+  // Quality Check Photos (BR-314): uploaded when picked; the check sends their upload ids.
+  const [qcPhotos, dispatchQcPhoto] = useReducer(qcPhotosReducer, initialQcPhotosState);
+  /** One picker at a time: a second tap while it is open must not start a second photo. */
+  const qcPhotoPicking = useRef(false);
+  const qcPhotoSeq = useRef(0);
+  /** An upload running or failed holds the wizard on this step (never send fewer photos than shown). */
+  const qcPhotosHold = canQc ? qcPhotosBlocker(qcPhotos) : null;
+
+  const handleAddQcPhoto = () => {
+    if (qcPhotoPicking.current) return;
+    qcPhotoPicking.current = true;
+    void addQcPhoto(qcPhotos, dispatchQcPhoto, () => {
+      qcPhotoSeq.current += 1;
+      return `qc-photo-${qcPhotoSeq.current}`;
+    }).finally(() => {
+      qcPhotoPicking.current = false;
+    });
+  };
+
+  const handleRetryQcPhoto = (photo: QcPhoto) => {
+    if (photo.status.kind !== 'failed') return;
+    dispatchQcPhoto({ type: 'retried', localId: photo.localId });
+    void sendQcPhoto(photo.localId, photo.file, dispatchQcPhoto);
+  };
 
   // Grade
   const [assignedGrade, setAssignedGrade] = useState<Grade>(ship.apiGrade ?? 'GRADE_1');
@@ -424,11 +508,12 @@ export function GoodsReceivingWizardScreen({
   const grossLocked = pendingReceipt !== undefined || submission.receipt !== null || submission.createUnknown;
 
   const handleConfirmGoodsReceipt = async () => {
-    if (submittingRef.current || draftProblem !== null || grossGrams === null) return;
+    if (submittingRef.current || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null || grossGrams === null) return;
     submittingRef.current = true;
     setIsSubmitting(true);
-    const createBody = buildGoodsReceiptBody({ purchaseOrderId: ship.purchaseOrderId, warehouseId, grossGrams, vehicleNumber });
-    const qcBody = canQc ? buildQualityCheckBody(qcDraft) : null;
+    const createBody = buildGoodsReceiptBody({ purchaseOrderId: ship.purchaseOrderId, warehouseId, grossGrams, vehicleNumber, shortageGrams, shortfallReason, shortfallNote });
+    // BR-314: the finished photos' upload ids only; a retry re-sends the same ids, nothing is uploaded again.
+    const qcBody = canQc ? withQcPhotos(buildQualityCheckBody(qcDraft), qcPhotoUploadIds(qcPhotos)) : null;
     const outcome = await submitReceiving(
       submission,
       { purchaseOrderId: ship.purchaseOrderId, createBody, qcBody },
@@ -477,7 +562,7 @@ export function GoodsReceivingWizardScreen({
    * its storage location, BR-106), so the copy says what this submit does.
    */
   const confirmSubmit = () => {
-    if (submittingRef.current || draftProblem !== null || grossGrams === null) return;
+    if (submittingRef.current || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null || grossGrams === null) return;
     const confirmation = receivingSubmitConfirmation({
       canQc,
       grossGrams,
@@ -499,6 +584,60 @@ export function GoodsReceivingWizardScreen({
     if (isAllowed('batch_assignment') && willStock) goToStep('batch_assignment');
     else confirmSubmit();
   };
+
+  /**
+   * BR-321: the shortfall reason and its note, on both quantity steps while the
+   * delivery is short. Locked like the gross once a create was sent, so a
+   * retry sends the same body.
+   */
+  const shortfallSection = () =>
+    shortageGrams === null ? null : (
+      <>
+        <Text style={styles.sectionHeader}>{t('receiving.shortfall.title')}</Text>
+        <Text style={styles.shortfallHint}>{t('receiving.shortfall.hint', { qty: kg(shortageGrams) })}</Text>
+        <View style={styles.issueTypeListCard}>
+          {SHORTFALL_REASONS.map((reason, idx) => {
+            const isSelected = reason === shortfallReason;
+            return (
+              <TouchableOpacity
+                key={reason}
+                style={[styles.issueTypeRow, idx === SHORTFALL_REASONS.length - 1 && styles.noBorder]}
+                onPress={() => setShortfallReason(reason)}
+                disabled={grossLocked}
+                activeOpacity={0.75}
+                accessibilityRole="radio"
+                accessibilityState={{ selected: isSelected, disabled: grossLocked }}
+              >
+                <View style={[styles.radioOuterCircle, isSelected && styles.radioOuterCircleSelected]}>
+                  {isSelected && <View style={styles.radioInnerCircle} />}
+                </View>
+                <Text style={[styles.issueTypeText, isSelected && styles.issueTypeTextSelected]}>{t(SHORTFALL_REASON_LABEL[reason])}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+        <Text style={styles.inputLabel}>
+          {t(shortfallReason === 'OTHER' ? 'receiving.shortfall.noteLabelRequired' : 'receiving.shortfall.noteLabel')}
+        </Text>
+        <TextInput
+          style={[styles.describeIssueInput, grossLocked && styles.readOnlyInput]}
+          multiline
+          numberOfLines={3}
+          maxLength={SHORTFALL_NOTE_MAX}
+          value={shortfallNote}
+          onChangeText={setShortfallNote}
+          editable={!grossLocked}
+          placeholder={t('receiving.shortfall.notePlaceholder')}
+          placeholderTextColor={adminColors.placeholder}
+        />
+      </>
+    );
+
+  /** Why Continue on a quantity step is held for the shortfall reason, or nothing. */
+  const shortfallGate = () =>
+    grossGrams !== null && shortfallProblem !== null ? (
+      <Text style={styles.gateHint}>{t(SHORTFALL_PROBLEM_MESSAGE[shortfallProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
+    ) : null;
 
   const pickFrom = (title: string, options: readonly { label: string; onPick: () => void }[]) => {
     Alert.alert(title, undefined, [
@@ -592,6 +731,22 @@ export function GoodsReceivingWizardScreen({
       <View style={styles.decisionTableRow}>
         <Text style={styles.decisionTableLabel}>Received</Text>
         <Text style={styles.decisionTableValue}>{kg(grossGrams)}</Text>
+      </View>
+      <View style={styles.decisionTableRow}>
+        <Text style={styles.decisionTableLabel}>{t('receiving.qtyDetail.difference')}</Text>
+        <Text
+          style={[
+            styles.decisionTableValue,
+            quantityDetail.status === 'Shortage' && styles.valueDanger,
+            quantityDetail.status === 'Match' && styles.valueSuccess,
+          ]}
+        >
+          {quantityDetail.status === null
+            ? '—'
+            : quantityDetail.status === 'Match'
+              ? t(QTY_STATUS_LABEL.Match)
+              : `${t(QTY_STATUS_LABEL[quantityDetail.status])} ${kg(quantityDetail.absGrams)}`}
+        </Text>
       </View>
       <View style={styles.decisionTableRow}>
         <Text style={styles.decisionTableLabel}>Accepted</Text>
@@ -815,14 +970,17 @@ export function GoodsReceivingWizardScreen({
 
           <NoticeBox text={t('receiving.wizard.differenceNotice')} />
 
+          {shortfallSection()}
+
           <View style={{ height: 100 }} />
         </ScrollView>
 
         <View style={styles.bottomBar}>
+          {shortfallGate()}
           <TouchableOpacity
-            style={[styles.primaryCtaBtn, grossGrams === null && styles.primaryCtaBtnDisabled]}
+            style={[styles.primaryCtaBtn, quantityBlocked && styles.primaryCtaBtnDisabled]}
             activeOpacity={0.85}
-            disabled={grossGrams === null}
+            disabled={quantityBlocked}
             onPress={() => goToStep(canQc ? 'quality_check' : 'receipt_summary')}
           >
             <Text style={styles.primaryCtaText}>
@@ -885,14 +1043,17 @@ export function GoodsReceivingWizardScreen({
           {detail.status === null ? <NoticeBox text={t('receiving.qtyDetail.notYet')} /> : null}
           <NoticeBox text={t('receiving.wizard.differenceNotice')} />
 
+          {shortfallSection()}
+
           <View style={styles.bottomSpacer} />
         </ScrollView>
 
         <View style={styles.bottomBar}>
+          {shortfallGate()}
           <TouchableOpacity
-            style={[styles.primaryCtaBtn, grossGrams === null && styles.primaryCtaBtnDisabled]}
+            style={[styles.primaryCtaBtn, quantityBlocked && styles.primaryCtaBtnDisabled]}
             activeOpacity={0.85}
-            disabled={grossGrams === null}
+            disabled={quantityBlocked}
             onPress={() => goToStep(canQc ? 'quality_check' : 'receipt_summary')}
           >
             <Text style={styles.primaryCtaText}>
@@ -1019,6 +1180,83 @@ export function GoodsReceivingWizardScreen({
             placeholderTextColor={adminColors.placeholder}
           />
 
+          {/* BR-314: Quality Check Photos. Each uploads when picked; the check sends the upload ids. */}
+          <Text style={styles.inputLabel}>{t('receiving.qc.photos.title')}</Text>
+          <View style={styles.qcPhotosRow}>
+            {qcPhotos.photos.map((photo, index) => {
+              const n = index + 1;
+              const { status } = photo;
+              return (
+                <View key={photo.localId} style={styles.qcPhotoThumbnail} testID={`receiving.qc.photo.${n}`}>
+                  <Image
+                    source={{ uri: photo.file.uri }}
+                    style={[styles.qcPhotoImage, status.kind !== 'uploaded' && styles.qcPhotoImagePending]}
+                    resizeMode="cover"
+                    accessibilityLabel={t('receiving.qc.photos.photoLabel', { n })}
+                  />
+                  {status.kind === 'uploading' ? (
+                    <View style={styles.qcPhotoOverlay}>
+                      <ActivityIndicator color={adminColors.brand} size="small" />
+                      <Text style={styles.qcPhotoOverlayText}>{t('receiving.qc.photos.uploading', { pct: status.pct })}</Text>
+                    </View>
+                  ) : null}
+                  {status.kind === 'failed' && status.error === 'failed' ? (
+                    <TouchableOpacity
+                      testID={`receiving.qc.photo.${n}.retry`}
+                      style={styles.qcPhotoOverlay}
+                      onPress={() => handleRetryQcPhoto(photo)}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('receiving.qc.photos.retryLabel', { n })}
+                    >
+                      <RefreshRetryIcon color={adminColors.danger.text} size={18} />
+                      <Text style={[styles.qcPhotoOverlayText, styles.qcPhotoOverlayError]}>{t('receiving.qc.photos.retry')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                  {status.kind === 'failed' && status.error !== 'failed' ? (
+                    <View style={styles.qcPhotoOverlay}>
+                      <ErrorExclamationCircleIcon color={adminColors.danger.text} size={18} />
+                    </View>
+                  ) : null}
+                  {/* Not while uploading: the upload's answer would land on a photo that is gone. */}
+                  {status.kind !== 'uploading' ? (
+                    <TouchableOpacity
+                      testID={`receiving.qc.photo.${n}.remove`}
+                      style={styles.qcPhotoDeleteBadge}
+                      onPress={() => dispatchQcPhoto({ type: 'removed', localId: photo.localId })}
+                      hitSlop={adminSpacing.sm}
+                      accessibilityRole="button"
+                      accessibilityLabel={t('receiving.qc.photos.removeLabel', { n })}
+                    >
+                      <Text style={styles.qcPhotoDeleteX}>{t('receiving.qc.photos.remove')}</Text>
+                    </TouchableOpacity>
+                  ) : null}
+                </View>
+              );
+            })}
+            {canAddQcPhoto(qcPhotos) ? (
+              <TouchableOpacity
+                testID="receiving.qc.photo.add"
+                style={styles.qcPhotoAddBox}
+                activeOpacity={0.8}
+                onPress={handleAddQcPhoto}
+                accessibilityRole="button"
+                accessibilityLabel={t('receiving.qc.photos.addLabel')}
+              >
+                <CameraPlusIcon color={adminColors.muted} size={24} />
+                <Text style={styles.qcPhotoAddText}>{t('receiving.qc.photos.add')}</Text>
+              </TouchableOpacity>
+            ) : null}
+          </View>
+          {/* The limits the API enforces: QC_PHOTOS_MAX and the shared sign size limit. */}
+          <Text style={styles.qcPhotoHint}>{t('receiving.qc.photos.hint', { max: QC_PHOTOS_MAX, maxMb: UPLOAD_MAX_MEBIBYTES })}</Text>
+          {qcPhotos.pickError !== null ? <Text style={styles.problemText}>{t(QC_PHOTO_ERROR_TEXT[qcPhotos.pickError])}</Text> : null}
+          {qcPhotos.photos.map((photo) =>
+            photo.status.kind === 'failed' && photo.status.error !== 'failed' ? (
+              <Text key={`${photo.localId}-error`} style={styles.problemText}>{t(QC_PHOTO_ERROR_TEXT[photo.status.error])}</Text>
+            ) : null,
+          )}
+          {qcPhotosHold !== null ? <Text style={styles.problemText}>{t(QC_PHOTO_BLOCKER_TEXT[qcPhotosHold])}</Text> : null}
+
           {/* Known data gap: the API takes pass / fail per row, so Needs Attention is sent as a fail. */}
           {qcSummaryOf(qcStatusMap).attention > 0 ? <NoticeBox text={t('receiving.qc.attentionSentAsFail')} /> : null}
 
@@ -1032,8 +1270,10 @@ export function GoodsReceivingWizardScreen({
 
         <View style={styles.bottomBar}>
           <TouchableOpacity
-            style={styles.primaryCtaBtn}
+            style={[styles.primaryCtaBtn, qcPhotosHold !== null && styles.primaryCtaBtnDisabled]}
             activeOpacity={0.85}
+            disabled={qcPhotosHold !== null}
+            accessibilityState={{ disabled: qcPhotosHold !== null }}
             onPress={() => goToStep('grade_verification')}
           >
             <View style={styles.ctaRow}>
@@ -1084,7 +1324,12 @@ export function GoodsReceivingWizardScreen({
         </ScrollView>
 
         <View style={styles.bottomBar}>
-          <TouchableOpacity style={styles.primaryCtaBtn} activeOpacity={0.85} onPress={() => goToStep('grade_verification')}>
+          <TouchableOpacity
+            style={[styles.primaryCtaBtn, qcPhotosHold !== null && styles.primaryCtaBtnDisabled]}
+            activeOpacity={0.85}
+            disabled={qcPhotosHold !== null}
+            onPress={() => goToStep('grade_verification')}
+          >
             <View style={styles.ctaRow}>
               <Text style={styles.primaryCtaText}>{t('receiving.wizard.continueToGrade')}</Text>
               <RightArrowIcon color={adminColors.onBrand} size={18} />
@@ -1473,7 +1718,7 @@ export function GoodsReceivingWizardScreen({
      ────────────────────────────────────────────────────────── */
   if (currentStep === 'receipt_summary') {
     const goesToBatch = isAllowed('batch_assignment') && willStock;
-    const blocked = isSubmitting || draftProblem !== null;
+    const blocked = isSubmitting || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null;
     return (
       <View style={styles.container}>
         {header('Receipt Summary')}
@@ -1581,6 +1826,10 @@ export function GoodsReceivingWizardScreen({
           ) : null}
 
           {draftProblem !== null ? <Text style={styles.problemText}>{t(QC_DRAFT_PROBLEM_MESSAGE[draftProblem])}</Text> : null}
+          {shortfallProblem !== null ? (
+            <Text style={styles.problemText}>{t(SHORTFALL_PROBLEM_MESSAGE[shortfallProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
+          ) : null}
+          {qcPhotosHold !== null ? <Text style={styles.problemText}>{t(QC_PHOTO_BLOCKER_TEXT[qcPhotosHold])}</Text> : null}
 
           <View style={{ height: 100 }} />
         </ScrollView>
@@ -1625,14 +1874,15 @@ export function GoodsReceivingWizardScreen({
         <ScrollView style={styles.scroll} contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
           {stepper('Batch')}
 
-          <NoticeBox text={t('receiving.batchAssign.notice')} />
-
           <Text style={styles.sectionHeader}>{t('receiving.batchAssign.info')}</Text>
           <View style={styles.whiteCard}>
             <View style={styles.summaryMetaGrid}>
               <View style={styles.summaryMetaCol}>
                 <Text style={styles.summaryMetaLabel}>{t('receiving.batchAssign.goodsReceipt')}</Text>
-                <Text style={styles.summaryMetaVal}>{pendingReceipt?.grnNumber ?? t('inventory.noValue')}</Text>
+                {/* The server numbers a receipt when it is created, which is on the final confirm: until then there is no GRN to show. */}
+                <Text style={styles.summaryMetaVal}>
+                  {pendingReceipt?.grnNumber ?? submission.receipt?.grnNumber ?? t('receiving.batchAssign.goodsReceiptPending')}
+                </Text>
               </View>
               <View style={styles.summaryMetaCol}>
                 <Text style={styles.summaryMetaLabel}>{t('receiving.wizard.warehouse')}</Text>
@@ -1657,12 +1907,13 @@ export function GoodsReceivingWizardScreen({
             </View>
           </View>
 
-          <Text style={styles.sectionHeader}>{t('receiving.batchAssign.storage')}</Text>
+          {/* A warehouse with no storage locations has nothing to choose: the section is left out (the receipt can be confirmed without one). */}
+          {storageLocationsLoading || storageLocations.length > 0 ? (
+            <Text style={styles.sectionHeader}>{t('receiving.batchAssign.storage')}</Text>
+          ) : null}
           {storageLocationsLoading ? (
             <ActivityIndicator color={adminColors.brand} />
-          ) : storageLocations.length === 0 ? (
-            <NoticeBox text={t('receiving.wizard.storageEmpty')} />
-          ) : (
+          ) : storageLocations.length === 0 ? null : (
             <View style={styles.issueTypeListCard}>
               {storageLocations.map((bay, idx) => {
                 const isSelected = bay.code === selectedLocationCode;
@@ -1689,8 +1940,6 @@ export function GoodsReceivingWizardScreen({
               })}
             </View>
           )}
-
-          <NoticeBox text={t('receiving.batchAssign.traceNotice')} />
 
           {draftProblem !== null ? <Text style={styles.problemText}>{t(QC_DRAFT_PROBLEM_MESSAGE[draftProblem])}</Text> : null}
 
@@ -1721,7 +1970,7 @@ export function GoodsReceivingWizardScreen({
      the server's (BATCH-<year>-<seq>), shown only after the submit.
      ────────────────────────────────────────────────────────── */
   if (currentStep === 'batch_review') {
-    const blocked = isSubmitting || draftProblem !== null;
+    const blocked = isSubmitting || draftProblem !== null || shortfallProblem !== null || qcPhotosHold !== null;
     const rows: [string, string][] = [
       [t('receiving.batchAssign.product'), expectedProduct],
       [t('receiving.batchAssign.grade'), actualGrade],
@@ -1752,6 +2001,10 @@ export function GoodsReceivingWizardScreen({
           <NoticeBox text={t('receiving.batchReview.codeNotice')} />
 
           {draftProblem !== null ? <Text style={styles.problemText}>{t(QC_DRAFT_PROBLEM_MESSAGE[draftProblem])}</Text> : null}
+          {shortfallProblem !== null ? (
+            <Text style={styles.problemText}>{t(SHORTFALL_PROBLEM_MESSAGE[shortfallProblem], { max: SHORTFALL_NOTE_MAX })}</Text>
+          ) : null}
+          {qcPhotosHold !== null ? <Text style={styles.problemText}>{t(QC_PHOTO_BLOCKER_TEXT[qcPhotosHold])}</Text> : null}
 
           <View style={styles.bottomSpacer} />
         </ScrollView>
@@ -1798,6 +2051,8 @@ export function GoodsReceivingWizardScreen({
     // The assigned grade is the check's own answer; nothing is shown when that answer was lost.
     const confirmedGrade =
       qc === undefined ? null : gradeVerificationOf(ship.apiGrade, qc.assignedGrade, parseKgToGrams(result.receipt.grossQtyKg));
+    // BR-314: the photos the server stored, as the signed URLs it answered (never a raw key).
+    const qcPhotoUrls = displayableQcPhotoUrls(qc?.photos);
     const isFullReject = outcome === 'REJECTED';
     const isFullAccept = outcome === 'ACCEPTED';
     const isPartialAccept = outcome === 'PARTIALLY_ACCEPTED';
@@ -1843,6 +2098,24 @@ export function GoodsReceivingWizardScreen({
             <View style={styles.whiteCard}>
               <Text style={styles.confirmationCardLabel}>Reason</Text>
               <Text style={styles.confirmationCardValue}>{qc.defectNotes}</Text>
+            </View>
+          ) : null}
+
+          {qcPhotoUrls.length > 0 ? (
+            <View style={styles.whiteCard} testID="receiving.confirmation.photos">
+              <Text style={styles.confirmationCardLabel}>{t('receiving.qc.photos.title')}</Text>
+              <View style={styles.qcPhotosRow}>
+                {qcPhotoUrls.map((url, index) => (
+                  <View key={`${index}-${url}`} style={styles.qcPhotoThumbnail}>
+                    <Image
+                      source={{ uri: url }}
+                      style={styles.qcPhotoImage}
+                      resizeMode="cover"
+                      accessibilityLabel={t('receiving.qc.photos.photoLabel', { n: index + 1 })}
+                    />
+                  </View>
+                ))}
+              </View>
             </View>
           ) : null}
 
@@ -2425,6 +2698,8 @@ const styles = StyleSheet.create({
   },
   qcPhotosRow: {
     flexDirection: 'row',
+    // Five thumbnails and the Add box do not fit one phone-width row.
+    flexWrap: 'wrap',
     gap: 12,
     marginBottom: 12,
   },
@@ -2470,6 +2745,39 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: adminColors.muted,
     marginTop: 4,
+  },
+  /* BR-314: the picked photo fills its thumbnail; the badge stays outside the clip. */
+  qcPhotoImage: {
+    width: '100%',
+    height: '100%',
+    borderRadius: adminRadius.md,
+  },
+  qcPhotoImagePending: {
+    opacity: 0.4,
+  },
+  qcPhotoOverlay: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: adminSpacing.xs,
+    borderRadius: adminRadius.md,
+  },
+  qcPhotoOverlayText: {
+    ...adminType.caption,
+    fontWeight: '700',
+    color: adminColors.ink,
+  },
+  qcPhotoOverlayError: {
+    color: adminColors.danger.text,
+  },
+  qcPhotoHint: {
+    ...adminType.caption,
+    color: adminColors.muted,
+    marginBottom: adminSpacing.md,
   },
   qcNotesArea: {
     ...adminType.body,
@@ -3412,6 +3720,7 @@ const styles = StyleSheet.create({
   noBorder: { borderBottomWidth: 0 },
   bottomSpacer: { height: BOTTOM_BAR_CLEARANCE },
   gateHint: { ...adminType.caption, color: adminColors.muted, textAlign: 'center', marginBottom: adminSpacing.sm },
+  shortfallHint: { ...adminType.body, color: adminColors.muted, marginBottom: adminSpacing.sm },
   confirmationActionBtn: { justifyContent: 'flex-start', paddingHorizontal: adminSpacing.lg, gap: adminSpacing.md, marginBottom: 0 },
   errorBody: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: adminSpacing.xl },
   errorBadge: { backgroundColor: adminColors.danger.bg, width: 68, height: 68, borderRadius: 34, marginBottom: adminSpacing.lg },

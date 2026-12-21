@@ -25,6 +25,7 @@ import { topupRepo } from '../modules/topup/topup.repo.js';
 import { cartRepo } from '../modules/cart/cart.repo.js';
 import { executeDueMarketSchedules } from '../modules/warehouses/market-control.js';
 import { pollProcessingPayouts } from '../modules/payouts/payouts.service.js';
+import { orderPaymentService } from '../modules/orders/orders.payment.service.js';
 
 type Handler<N extends JobName> = (payload: JobPayloads[N], job: Job) => Promise<void>;
 
@@ -521,11 +522,45 @@ export const payoutSettlementPoll: Handler<'payout-settlement-poll'> = async (pa
   }
 };
 
+/**
+ * BR-317: expire unpaid gateway orders. The decision (window passed, still PENDING_PAYMENT, under
+ * the row lock) lives in the order payment service; this only records the run.
+ */
+export const orderPaymentExpirySweep: Handler<'order-payment-expiry-sweep'> = async (payload) => {
+  const runResult = await pool.query<{ id: string }>(
+    `INSERT INTO job_runs (job_name, status, started_at)
+     VALUES ('order-payment-expiry-sweep', 'RUNNING', now())
+     RETURNING id`,
+  );
+  const runId = runResult.rows[0]?.id;
+  try {
+    const res = await orderPaymentService.expireUnpaidOrders(payload.batchSize ?? 200);
+    if (runId !== undefined) {
+      await pool.query(
+        `UPDATE job_runs
+            SET status = 'SUCCEEDED', finished_at = now(), items_scanned = $2, items_processed = $3, updated_at = now()
+          WHERE id = $1`,
+        [runId, res.scanned, res.expired],
+      );
+    }
+    logger.info({ scanned: res.scanned, expired: res.expired }, 'order-payment-expiry-sweep: completed');
+  } catch (error) {
+    if (runId !== undefined) {
+      await pool.query(
+        `UPDATE job_runs SET status = 'FAILED', finished_at = now(), error = $2, updated_at = now() WHERE id = $1`,
+        [runId, (error as Error).message],
+      );
+    }
+    throw error;
+  }
+};
+
 const HANDLERS: { [N in JobName]: Handler<N> } = {
   'certificate-expiry-sweep': certificateExpirySweep,
   'counter-offer-expiry-sweep': counterOfferExpirySweep,
   'daily-cash-reconciliation': dailyCashReconciliation,
   'cart-lock-reaper': cartLockReaper,
+  'order-payment-expiry-sweep': orderPaymentExpirySweep,
   'notification-dispatch': notificationDispatch,
   'notification-dead-letter': notificationDeadLetter,
   'market-schedule-executor': marketScheduleExecutor,

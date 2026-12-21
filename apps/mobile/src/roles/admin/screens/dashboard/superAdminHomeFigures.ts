@@ -25,8 +25,10 @@
  *                         owner decision; dash until it is made.
  *   Total Customers       GET /admin/customers?limit=1 summary.total      customer.list.view
  *                         (a count over the whole visible set, not the page)
- *   Staff & Admins        NO ENDPOINT. /admin/accounts is POST-only; there is
- *                         no admin or combined staff+admin count. Dash.
+ *   Staff & Admins        GET /admin/accounts?status=ACTIVE summary.total (active admin accounts)
+ *                         + the ACTIVE warehouse staff roster counted page by page
+ *                         (GET /admin/warehouse-staff). admin.staff.list_view. Both must be
+ *                         known, else the dash.
  */
 import type { ApprovalInboxItemDto, ApprovalType } from '../../api/approvals';
 import type { AuditLogEntryDto } from '../../api/auditLog';
@@ -187,6 +189,10 @@ export interface HomeFarmerCounts {
 export interface SaHomeSources {
   farmerSummary: HomeFarmerCounts | undefined;
   customerTotal: number | undefined;
+  /** Active admin accounts (GET /admin/accounts summary.total). */
+  adminTotal?: number | undefined;
+  /** Active warehouse staff (counted over the whole roster); undefined until counted. */
+  staffTotal?: number | undefined;
   /** An exact count (exactCount), or null when the queue is not fully known. */
   pendingListings: number | null;
 }
@@ -214,8 +220,8 @@ export function saHomeKpiValues(src: SaHomeSources): SaHomeKpiValues {
     // Owner decision pending (see the header): never a number until then.
     activeAudits: ADMIN_NO_VALUE,
     totalCustomers: countText(src.customerTotal),
-    // No endpoint: never a number.
-    staffAndAdmins: ADMIN_NO_VALUE,
+    // Admin accounts + floor staff; shown only when BOTH are known, never half of the sum.
+    staffAndAdmins: src.adminTotal === undefined || src.staffTotal === undefined ? ADMIN_NO_VALUE : countText(src.adminTotal + src.staffTotal),
   };
 }
 

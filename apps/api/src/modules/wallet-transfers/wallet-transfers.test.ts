@@ -49,7 +49,8 @@ class World {
   audits: AuditEntry[] = [];
   events: { name: string; payload: unknown }[] = [];
   locks: string[][] = [];
-  config: TransferConfigRaw = { enabled: true, minAmount: '10.00', maxPerTxn: '2000.00', maxDaily: '5000.00', maxMonthly: '20000.00', maxDailyCount: 10 };
+  // BR-327: these BR-150 cases run with the OTP switch off; the OTP path is covered in wallet-transfers.br327.test.ts.
+  config: TransferConfigRaw = { enabled: true, minAmount: '10.00', maxPerTxn: '2000.00', maxDaily: '5000.00', maxMonthly: '20000.00', maxDailyCount: 10, otpRequired: false, fee: '0.00' };
   /** Sent earlier this month but not today (BR-150e monthly cap). */
   sentEarlierThisMonth = parseMoney('0');
   private n = 0;
@@ -102,6 +103,13 @@ class World {
     getLookupLimits: async () => ({ perCustomerPerHour: 10, perIpPerHour: 30 }),
     // Mirrors the SQL: only ACTIVE, non-deleted customers whose wallet (if any) is ACTIVE.
     findCustomerByMobile: async (_db, m) => PEOPLE.find((c) => c.mobile === m && this.eligible(c.customer_id)) ?? null,
+    // BR-327 additions, unused by the BR-150 cases (covered in wallet-transfers.br327.test.ts).
+    findCustomerByWalletCode: async () => null,
+    listRecentRecipients: async () => [],
+    findOtpChallenge: async () => null,
+    bindOtpChallenge: async () => undefined,
+    countOtpFailure: async () => undefined,
+    consumeOtpChallenge: async () => false,
     findCustomerById: async (_db, id) => PEOPLE.find((c) => c.customer_id === id) ?? null,
     findEligibility: async (_db, id) => {
       const p = PEOPLE.find((c) => c.customer_id === id);
@@ -163,7 +171,7 @@ describe('wallet transfers (BR-150)', () => {
     for (const flag of [false, null, 'true']) {
       const w = new World(); fund(w, A, '500.00'); w.config.enabled = flag;
       const svc = w.service();
-      await expect(svc.lookup(actorA, B.mobile)).rejects.toMatchObject({ code: 'WALLET_TRANSFER_DISABLED', status: 403 });
+      await expect(svc.lookup(actorA, { mobile: B.mobile })).rejects.toMatchObject({ code: 'WALLET_TRANSFER_DISABLED', status: 403 });
       await expect(svc.send(actorA, scope, body('100.00'), 'k1')).rejects.toMatchObject({ code: 'WALLET_TRANSFER_DISABLED' });
       expect(w.ledger).toHaveLength(0);
     }
@@ -180,7 +188,8 @@ describe('wallet transfers (BR-150)', () => {
     expect(w.balances.get(`w-${B.customer_id}`)).toBe('120.50'); // recipient wallet created on demand
     expect(w.transfers).toHaveLength(1);
     expect(res).toMatchObject({ direction: 'SENT', amount: '120.50', balanceAfter: '379.50', note: 'veg share', status: 'COMPLETED' });
-    expect(res.counterparty).toEqual({ displayName: 'B*** K***', mobileMasked: '*********0002' });
+    // BR-327 (owner decision 2026-12-17, UNCONFIRMED): the create response names the recipient in full; mobile stays masked.
+    expect(res.counterparty).toEqual({ displayName: 'Bala Kumar', mobileMasked: '*********0002' });
     expect(() => createTransferResponse.parse(res)).not.toThrow();
     expect(w.locks[0]!.sort()).toEqual([`w-${A.customer_id}`, `w-${B.customer_id}`].sort());
   });
@@ -261,13 +270,13 @@ describe('wallet transfers (BR-150)', () => {
     const w = new World(); fund(w, A, '500.00');
     const svc = w.service();
     await expect(svc.send(actorA, scope, { recipientMobile: A.mobile, amount: '20.00' }, 'k1')).rejects.toMatchObject({ code: 'WALLET_TRANSFER_SELF', status: 422 });
-    await expect(svc.lookup(actorA, A.mobile)).rejects.toMatchObject({ code: 'WALLET_TRANSFER_SELF' });
+    await expect(svc.lookup(actorA, { mobile: A.mobile })).rejects.toMatchObject({ code: 'WALLET_TRANSFER_SELF' });
     await expect(svc.send(actorA, scope, { recipientMobile: '+919899999999', amount: '20.00' }, 'k2')).rejects.toMatchObject({ code: 'NOT_FOUND' });
     expect(w.ledger).toHaveLength(0);
   });
 
   it('BR-150f/j: a disabled, deleted or frozen recipient is indistinguishable from an unknown number', async () => {
-    const unknown = await new World().service().lookup(actorA, '+919899999999').catch((e: unknown) => e) as AppError;
+    const unknown = await new World().service().lookup(actorA, { mobile: '+919899999999' }).catch((e: unknown) => e) as AppError;
     const cases: ((w: World) => void)[] = [
       (w) => w.status.set(B.customer_id, { user_status: 'DISABLED', user_deleted: false, customer_deleted: false }),
       (w) => w.status.set(B.customer_id, { user_status: 'ACTIVE', user_deleted: true, customer_deleted: false }),
@@ -277,7 +286,7 @@ describe('wallet transfers (BR-150)', () => {
     for (const setup of cases) {
       const w = new World(); fund(w, A, '500.00'); setup(w);
       const svc = w.service();
-      const err = await svc.lookup(actorA, B.mobile).catch((e: unknown) => e) as AppError;
+      const err = await svc.lookup(actorA, { mobile: B.mobile }).catch((e: unknown) => e) as AppError;
       expect({ code: err.code, status: err.status, detail: err.detail }).toEqual({ code: unknown.code, status: unknown.status, detail: unknown.detail });
       await expect(svc.send(actorA, scope, body('20.00'), 'k')).rejects.toMatchObject({ code: 'NOT_FOUND' });
       expect(w.ledger).toHaveLength(0);
@@ -297,15 +306,16 @@ describe('wallet transfers (BR-150)', () => {
       const w = new World(); fund(w, A, '500.00'); setup(w);
       const svc = w.service();
       await expect(svc.send(actorA, scope, body('20.00'), 'k')).rejects.toMatchObject({ code: 'FORBIDDEN', status: 403 });
-      await expect(svc.lookup(actorA, B.mobile)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+      await expect(svc.lookup(actorA, { mobile: B.mobile })).rejects.toMatchObject({ code: 'FORBIDDEN' });
       expect(w.ledger).toHaveLength(0);
     }
   });
 
-  it('BR-150g: lookup returns only a masked name and masked mobile', async () => {
+  it('BR-150g (amended by BR-327): lookup returns the full name and only a masked mobile', async () => {
     const w = new World();
-    const r = await w.service().lookup(actorA, B.mobile);
-    expect(r).toEqual({ displayName: 'B*** K***', mobileMasked: '*********0002' });
+    const r = await w.service().lookup(actorA, { mobile: B.mobile });
+    expect(r).toEqual({ displayName: 'Bala Kumar', mobileMasked: '*********0002' });
+    expect(JSON.stringify(r)).not.toContain(B.mobile);
     expect(maskName('  ravi  ')).toBe('R***');
   });
 
@@ -313,7 +323,7 @@ describe('wallet transfers (BR-150)', () => {
     const svc = new World().service(60);
     for (const m of [B.mobile, '+919899999999']) {
       const t0 = Date.now();
-      await svc.lookup(actorA, m).catch(() => undefined);
+      await svc.lookup(actorA, { mobile: m }).catch(() => undefined);
       expect(Date.now() - t0).toBeGreaterThanOrEqual(55);
     }
   });

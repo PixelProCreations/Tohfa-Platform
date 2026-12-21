@@ -97,6 +97,16 @@ const defaultDeps: OrderPaymentDeps = {
   pollTimeoutMs: 60000,
 };
 
+/**
+ * Dev-only: the API under PAYMENT_PROVIDER=mock hands out this placeholder key id (no Razorpay account
+ * exists), which the real Razorpay sheet would reject. In a development build we skip the sheet and
+ * "pay" with the stand-in signature the mock API accepts (API: MOCK_CHECKOUT_SIGNATURE, BR-316). A
+ * release build, or any real key, always opens the real sheet.
+ */
+const MOCK_GATEWAY_KEY_ID = 'rzp_test_mock_publishable_key';
+const MOCK_CHECKOUT_SIGNATURE = 'MOCK_PAYMENT_SIGNATURE';
+const isDevBuild = (): boolean => typeof __DEV__ !== 'undefined' && __DEV__;
+
 const METHOD_HINT: Record<GatewayPaymentMethod, string> = { UPI: 'upi', CARD: 'card', NETBANKING: 'netbanking' };
 
 function methodHint(order: Order, fallback?: string): string | undefined {
@@ -161,16 +171,19 @@ export async function payPendingOrder(
     amount: payment.amount,
   });
 
-  const sdk = await deps.openCheckout({
-    keyId: payment.razorpayKeyId,
-    orderId: payment.gatewayOrderId,
-    amountPaise: toPaise(payment.amount),
-    currency: payment.currency,
-    name: options.merchantName ?? 'TOHFA',
-    description: options.description,
-    prefill: options.prefill,
-    method: methodHint(order, options.methodHint),
-  });
+  const sdk: RazorpayOutcome =
+    isDevBuild() && payment.razorpayKeyId === MOCK_GATEWAY_KEY_ID
+      ? { status: 'success', paymentId: `pay_mock_${deps.now()}`, orderId: payment.gatewayOrderId, signature: MOCK_CHECKOUT_SIGNATURE }
+      : await deps.openCheckout({
+          keyId: payment.razorpayKeyId,
+          orderId: payment.gatewayOrderId,
+          amountPaise: toPaise(payment.amount),
+          currency: payment.currency,
+          name: options.merchantName ?? 'TOHFA',
+          description: options.description,
+          prefill: options.prefill,
+          method: methodHint(order, options.methodHint),
+        });
   // Cancel / failure: the order stays PENDING_PAYMENT (retryable until expiresAt); keep the record.
   if (sdk.status === 'cancelled') return { status: 'cancelled', order };
   if (sdk.status === 'failed') return { status: 'failed', order, reason: 'gateway', description: sdk.description };

@@ -97,6 +97,8 @@ export interface OrderListRow {
   /** "3 hours ago". */
   placedAgo: string;
   warehouseId: string | null;
+  /** The buyer's display name from the list (`customerName`); null when the server sent none. */
+  buyerName: string | null;
 }
 
 /** One line of an order (AdminOrderDetail.items). */

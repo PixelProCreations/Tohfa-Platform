@@ -103,6 +103,7 @@ import type {
   WarehouseTab,
 } from './types';
 import {
+  useCloseShortPurchaseOrder,
   usePurchaseOrder,
   useReceipt,
   useReceiptHistory,
@@ -543,9 +544,12 @@ function ShipmentDetailRoute({
   onStartReceiving: (shipment: IncomingShipment, resume: boolean) => void;
 }) {
   const live = usePurchaseOrder(warehouseId, purchaseOrderId, naming);
+  // BR-321: the screen offers it only on a PARTIALLY_RECEIVED order and to a holder of purchase.order.close_short.
+  const closeShort = useCloseShortPurchaseOrder();
   return (
     <ShipmentDetailScreen
       {...props}
+      onCloseShort={(body) => closeShort(purchaseOrderId, body)}
       shipment={live.shipment}
       records={live.records}
       isLoading={live.isLoading}

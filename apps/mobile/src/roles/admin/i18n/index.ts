@@ -82,6 +82,7 @@ import auditDetailsRecordsEn from './auditDetailsRecords.en.json';
 import ordersWorkflowEn from './ordersWorkflow.en.json';
 // Warehouse order dashboard, detail, status history and ready-for-pickup screens catalogue.
 import ordersLiveEn from './ordersLive.en.json';
+import ordersLiveTa from './ordersLive.ta.json';
 // Community & Knowledge (Learning Hub) screens catalogue.
 import communityEn from './community.en.json';
 // Zone Management screens catalogue.
@@ -127,6 +128,21 @@ import inputsPestHomeLiveEn from './inputsPestHomeLive.en.json';
 import inputsPestHomeLiveTa from './inputsPestHomeLive.ta.json';
 import adminSessionEn from './adminSession.en.json';
 import adminSessionTa from './adminSession.ta.json';
+// Receiving wizard "Quality Check Photos" (BR-314).
+import receivingQcPhotosEn from './receivingQcPhotos.en.json';
+import receivingQcPhotosTa from './receivingQcPhotos.ta.json';
+// Receiving short delivery: shortfall reason, receipt shortfall, close-short (BR-321).
+import receivingShortfallEn from './receivingShortfall.en.json';
+import receivingShortfallTa from './receivingShortfall.ta.json';
+// Customers Management "GST & Business" list and details (BR-323).
+import gstBusinessEn from './gstBusiness.en.json';
+import gstBusinessTa from './gstBusiness.ta.json';
+// Customer support inbox: every visible customer's tickets in one list, and the reply (BR-328).
+import customerSupportInboxEn from './customerSupportInbox.en.json';
+import customerSupportInboxTa from './customerSupportInbox.ta.json';
+// Customer support ticket assignment: assignee row, assign control, inbox chips (BR-329).
+import customerSupportAssignEn from './customerSupportAssign.en.json';
+import customerSupportAssignTa from './customerSupportAssign.ta.json';
 
 export const en = {
   ...errorsEn,
@@ -183,6 +199,11 @@ export const en = {
   ...weatherNotesEn,
   ...inputsPestHomeLiveEn,
   ...adminSessionEn,
+  ...receivingQcPhotosEn,
+  ...receivingShortfallEn,
+  ...gstBusinessEn,
+  ...customerSupportInboxEn,
+  ...customerSupportAssignEn,
 };
 const ta: Record<string, string> = {
   ...errorsTa,
@@ -206,6 +227,9 @@ const ta: Record<string, string> = {
   ...notificationsCenterTa,
   ...marketControlTa,
   ...zonesTa,
+  ...receivingQcPhotosTa,
+  ...receivingShortfallTa,
+  ...ordersLiveTa,
   ...adminAccountsTa,
   ...adminAccountCreateTa,
   ...adminProfileTa,
@@ -217,6 +241,9 @@ const ta: Record<string, string> = {
   ...weatherNotesTa,
   ...inputsPestHomeLiveTa,
   ...adminSessionTa,
+  ...gstBusinessTa,
+  ...customerSupportInboxTa,
+  ...customerSupportAssignTa,
 };
 
 export type TranslationKey = keyof typeof en;

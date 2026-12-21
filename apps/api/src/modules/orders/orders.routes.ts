@@ -8,6 +8,8 @@ import {
   listOrdersQuerySchema,
   orderIdParamSchema,
   quoteRequestSchema,
+  verifyOrderPaymentSchema,
+  type VerifyOrderPaymentPendingResponse,
 } from './orders.schema.js';
 import { ordersService } from './orders.service.js';
 
@@ -95,7 +97,34 @@ ordersRouter.post(
   }),
 );
 
-// BR-247: customer-initiated order cancellation while status = CONFIRMED.
+// BR-316: confirm a UPI/CARD/NETBANKING order from the Razorpay handler response. Same permission
+// as checkout: paying is the second half of placing. 200 -> the Order; 202 -> not captured yet.
+// No Idempotency-Key: the confirm is idempotent by state (guarded PENDING_PAYMENT, row lock).
+ordersRouter.post(
+  '/:id/payment/verify',
+  requireAuth,
+  requirePermission('order.place'),
+  validate({ params: orderIdParamSchema, body: verifyOrderPaymentSchema }),
+  asyncHandler(async (req, res) => {
+    const actor = requireActor(req.actor);
+    const params = getValidated(req, 'params', orderIdParamSchema);
+    const body = getValidated(req, 'body', verifyOrderPaymentSchema);
+    const result = await ordersService.verifyPayment(actor, req.scope!, params.id, body);
+    if (result.kind === 'pending') {
+      const pending: VerifyOrderPaymentPendingResponse = {
+        code: 'PAYMENT_PENDING',
+        orderId: result.orderId,
+        detail: 'The payment is not captured yet; the order is confirmed as soon as it is.',
+      };
+      res.status(202).json(pending);
+      return;
+    }
+    res.status(200).json(result.order);
+  }),
+);
+
+// BR-247: customer-initiated order cancellation while status = CONFIRMED (WALLET);
+// BR-317: a UPI/CARD/NETBANKING order only while PENDING_PAYMENT.
 ordersRouter.post(
   '/:id/cancel',
   requireAuth,

@@ -240,7 +240,7 @@ export interface CustomerIssueRow {
 }
 
 /** A support ticket status as the screens show it. */
-export type TicketUiStatus = 'open' | 'inProgress' | 'resolved' | 'closed' | 'unknown';
+export type TicketUiStatus = 'open' | 'inProgress' | 'resolved' | 'closed' | 'cancelled' | 'unknown';
 
 /** One support ticket of a customer (no farmer field and no customer contact, BR-97). */
 export interface SupportTicketRow {
@@ -254,6 +254,8 @@ export interface SupportTicketRow {
   tone: AdminTone;
   createdLabel: string;
   resolvedLabel: string | null;
+  /** BR-329: the admin the ticket is assigned to (id and display name), or null. */
+  assignee: { id: string; name: string } | null;
 }
 
 /** One message of a ticket thread, oldest first. */
@@ -338,7 +340,9 @@ export type CustomersRoute =
   | 'CustomerIssues'
   | 'CustomerIssueDetail'
   | 'SupportHistory'
-  | 'SupportDetail';
+  | 'SupportDetail'
+  /** BR-328: every visible customer's tickets in one list. */
+  | 'SupportInbox';
 
 /**
  * Screens outside the customer area that a customer screen opens (the bell is

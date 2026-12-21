@@ -12,11 +12,12 @@ import {
   Platform,
   StatusBar,
   RefreshControl,
+  Share,
 } from 'react-native';
 import { EmptyState } from '@tohfa/mobile-ui';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Svg, { Path, Circle, Rect } from 'react-native-svg';
-import { customerFonts, customerColors } from '../theme';
+import { customerFonts, customerColors, customerRadius, customerSpacing, customerType } from '../theme';
 import { t, type TranslationKey } from '../../../i18n/customer';
 import {
   walletPouchCard,
@@ -127,6 +128,16 @@ const FilterSvg = ({ color = customerColors.primary, size = 13 }: { color?: stri
 const CloseSvg = ({ color = customerColors.neutral.neutral600, size = 18 }: { color?: string; size?: number }) => (
   <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
     <Path d="M18 6L6 18M6 6l12 12" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" />
+  </Svg>
+);
+
+/** BR-327: share glyph for the own wallet ID (vector, no picture). */
+const WalletIdShareSvg = ({ color = customerColors.primary, size = 16 }: { color?: string; size?: number }) => (
+  <Svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+    <Circle cx={18} cy={5} r={3} stroke={color} strokeWidth={1.8} />
+    <Circle cx={6} cy={12} r={3} stroke={color} strokeWidth={1.8} />
+    <Circle cx={18} cy={19} r={3} stroke={color} strokeWidth={1.8} />
+    <Path d="M8.6 10.5l6.8-4M8.6 13.5l6.8 4" stroke={color} strokeWidth={1.8} />
   </Svg>
 );
 
@@ -266,6 +277,7 @@ function TransactionRow({ tx }: { tx: WalletTransaction }) {
       </View>
       <View style={styles.txDetailsCol}>
         <Text style={styles.txTitle}>{txTitle}</Text>
+        {p.counterpartyLine ? <Text style={styles.txOrderRef}>{t(p.counterpartyLine.key, p.counterpartyLine.params)}</Text> : null}
         {tx.orderNumber ? <Text style={styles.txOrderRef}>{tx.orderNumber}</Text> : null}
         <Text style={styles.txDate}>{formatIstDateTime(tx.performedAt)}</Text>
         <Text style={styles.txOrderRef}>{tx.txnCode ?? txnCodeFromId(tx.id)}</Text>
@@ -453,6 +465,21 @@ export const CustomerWalletScreen: React.FC<CustomerWalletScreenProps> = ({
             )}
           </View>
         </View>
+
+        {/* BR-327: the own wallet ID others can send money to (selectable to copy; share sheet). */}
+        {typeof wallet?.walletCode === 'string' && wallet.walletCode !== '' ? (
+          <View style={extra.walletIdRow}>
+            <Text style={extra.walletIdLabel}>{t('customer.wallet.yourWalletId')}</Text>
+            <Text style={extra.walletIdValue} selectable={true}>{wallet.walletCode}</Text>
+            <TouchableOpacity
+              onPress={() => void Share.share({ message: wallet.walletCode ?? '' }).catch(() => undefined)}
+              style={extra.walletIdShare}
+              accessibilityLabel={t('customer.wallet.walletIdShareA11y')}
+            >
+              <WalletIdShareSvg />
+            </TouchableOpacity>
+          </View>
+        ) : null}
 
         {walletQuery.isError && wallet === undefined ? (
           <View style={extra.banner} accessibilityRole="alert">
@@ -1271,6 +1298,22 @@ const styles = StyleSheet.create({
 });
 
 const extra = StyleSheet.create({
+  // BR-327: "Your wallet ID" line under the wallet card (tokens only).
+  walletIdRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    alignSelf: 'center',
+    gap: customerSpacing.sm,
+    backgroundColor: customerColors.selected,
+    borderRadius: customerRadius.action,
+    paddingHorizontal: customerSpacing.md,
+    paddingVertical: customerSpacing.xs,
+    marginTop: customerSpacing.sm,
+    marginBottom: customerSpacing.md,
+  },
+  walletIdLabel: { ...customerType.meta, fontWeight: '400', color: customerColors.muted },
+  walletIdValue: { ...customerType.meta, color: customerColors.heading },
+  walletIdShare: { padding: customerSpacing.xs },
   banner: {
     backgroundColor: customerColors.shared.errorLight,
     borderRadius: 10,

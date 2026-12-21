@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { View, Text, StyleSheet, ScrollView, TouchableOpacity, TextInput } from 'react-native';
 import { SafeAreaView, appAlert, EmptyState } from '@tohfa/mobile-ui';
-import Svg, { Path, Circle, Rect } from 'react-native-svg';
+import Svg, { Path, Circle } from 'react-native-svg';
 import { t } from '../../../../i18n/farmer';
 import { authPalette as P, colors, typography } from '../../theme';
 import { formatMoneyAmount } from '../../api/wallet';
@@ -25,6 +25,7 @@ import {
   type ListingCropChoice,
 } from '../../api/listings';
 import { gradeLabel, moneyOrDash, tk } from './listingFormat';
+import { CropThumb } from '../farm/crops/CropThumb';
 
 // Custom Icons
 /** docs/openapi.yaml `Quantity` (9 integer digits, 3 decimals) and `Money` (10 integer digits, 2 decimals). */
@@ -35,14 +36,6 @@ const DECIMAL_INPUT_MAX_LENGTH = 13;
 const ChevronLeft = () => (
   <Svg width={20} height={20} viewBox="0 0 24 24" fill="none">
     <Path d="M15 18L9 12L15 6" stroke={colors.brandGreen} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-  </Svg>
-);
-
-const PhotoIcon = () => (
-  <Svg width={24} height={24} viewBox="0 0 24 24" fill="none">
-    <Rect x="3" y="3" width="18" height="18" rx="2" stroke={P.greyLight1} strokeWidth="1.5" />
-    <Circle cx="8.5" cy="8.5" r="1.5" fill={P.greyLight1} />
-    <Path d="M21 15L16 10L5 21" stroke={P.greyLight1} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
   </Svg>
 );
 
@@ -343,9 +336,10 @@ export function CreateListingStep2Screen({
 
         {/* Crop Card */}
         <View style={styles.cropCard}>
-          <View style={styles.photoBox}>
-            <PhotoIcon />
-            <Text style={styles.photoText}>{t('farmer.listings.create.step2.photo')}</Text>
+          {/* BR-263 / BR-324: the crop type's own image (admin upload, signed URL), or this empty neutral
+              tile when it has none or the signed URL has expired. Never a bundled stock photo. */}
+          <View style={styles.cropPhotoBox}>
+            <CropThumb uri={crop.imageUrl} label={crop.displayName} fallback={null} style={styles.cropPhotoImg} />
           </View>
           <View style={styles.cropTextCol}>
             <View style={styles.cropTitleRow}>
@@ -579,24 +573,15 @@ const styles = StyleSheet.create({
     shadowRadius: 4,
     elevation: 1,
   },
-  photoBox: {
+  cropPhotoBox: {
     width: 64,
     height: 64,
-    backgroundColor: P.grey100,
     borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
+    overflow: 'hidden',
     marginRight: 16,
-    borderWidth: 1,
-    borderColor: P.grey300,
-    borderStyle: 'dashed',
+    backgroundColor: P.grey100,
   },
-  photoText: {
-    fontSize: typography.caption,
-    color: P.grey500,
-    fontWeight: '700',
-    marginTop: 4,
-  },
+  cropPhotoImg: { width: '100%', height: '100%', resizeMode: 'cover' },
   cropTextCol: {
     flex: 1,
   },

@@ -50,6 +50,7 @@
   "pricingUpdate.retail.rowNoCeiling": "No fair price ceiling for this grade yet. Set the ceiling first.",
   "pricingUpdate.retail.rowNotSent": "Not sent yet. Press Save again to send it.",
   "pricingUpdate.retail.rowSince": "Current price since {{date}}",
+  "pricingUpdate.retail.rowStartsTomorrow": "A price already started today, so this one takes effect on {{date}}.",
   "pricingUpdate.retail.partialSaved": "Grades marked Saved are stored and will not be sent again. Fix the marked grade and press Save again.",
   "pricingUpdate.retail.saveAll": "Save Retail Prices",
 

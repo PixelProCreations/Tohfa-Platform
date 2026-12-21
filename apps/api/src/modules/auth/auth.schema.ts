@@ -19,6 +19,13 @@ export const sendOtpBody = z.object({
   purpose: z.enum(['REGISTRATION', 'LOGIN', 'PASSWORD_RESET', 'MOBILE_CHANGE', 'DELIVERY', 'PICKUP']),
 });
 export type SendOtpBody = z.infer<typeof sendOtpBody>;
+/**
+ * The purposes the OTP issuer accepts from inside the API. WALLET_TRANSFER (BR-327) is issued only
+ * by POST /wallets/me/transfers/otp to the caller's own mobile, so it is deliberately NOT in the
+ * public /auth/otp/send schema above.
+ */
+export type OtpIssuePurpose = SendOtpBody['purpose'] | 'WALLET_TRANSFER';
+export type OtpIssueInput = Omit<SendOtpBody, 'purpose'> & { purpose: OtpIssuePurpose };
 
 export const verifyOtpBody = z.object({
   challengeId: z.string().uuid(),

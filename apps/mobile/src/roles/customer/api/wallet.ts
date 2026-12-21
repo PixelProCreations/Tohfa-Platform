@@ -25,6 +25,8 @@ export interface WalletResponse {
   updatedAt?: string;
   /** Per digital top-up min/max (BR-193); only on GET /wallets/me. Validate the amount against it. */
   topupLimits?: { min: Money; max: Money };
+  /** BR-327: own public wallet ID (TOHFA + 9 digits); null until the API's migration 0266 is applied. */
+  walletCode?: string | null;
 }
 
 export type TopupMode = 'UPI' | 'CARD' | 'NETBANKING';
@@ -131,6 +133,8 @@ export interface WalletTransaction {
   remarks: string | null;
   txnCode?: string;
   orderNumber?: string | null;
+  /** BR-326: on a TRANSFER_IN / TRANSFER_OUT row, the other party's display name; null otherwise. */
+  counterparty?: { displayName: string } | null;
   status: 'COMPLETED';
 }
 

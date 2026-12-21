@@ -26,6 +26,8 @@ import renderer, { act } from 'react-test-renderer';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
 import type * as CustomersModule from '../api/customers';
+import type * as AdminAccountsModule from '../api/adminAccounts';
+import type * as StaffModule from '../api/staff';
 import type * as FarmersModule from '../api/farmers';
 import type * as ListingsModule from '../api/listings';
 import type * as NotificationsModule from '../api/notifications';
@@ -48,6 +50,8 @@ const h = vi.hoisted(() => {
     alert: vi.fn(),
     getFarmerSummary: vi.fn(),
     listCustomers: vi.fn(),
+    listAdminAccounts: vi.fn(),
+    countActiveStaff: vi.fn(),
     listAdminListings: vi.fn(),
     listNotifications: vi.fn(),
     listAudits: vi.fn(),
@@ -100,6 +104,14 @@ vi.mock('../api/farmers', async (importOriginal) => ({
 vi.mock('../api/customers', async (importOriginal) => ({
   ...(await importOriginal<typeof CustomersModule>()),
   listCustomers: h.listCustomers,
+}));
+vi.mock('../api/adminAccounts', async (importOriginal) => ({
+  ...(await importOriginal<typeof AdminAccountsModule>()),
+  listAdminAccounts: h.listAdminAccounts,
+}));
+vi.mock('../api/staff', async (importOriginal) => ({
+  ...(await importOriginal<typeof StaffModule>()),
+  countActiveStaff: h.countActiveStaff,
 }));
 vi.mock('../api/listings', async (importOriginal) => ({
   ...(await importOriginal<typeof ListingsModule>()),
@@ -197,7 +209,7 @@ import { ADMIN_NO_VALUE } from '../utils/noValue';
 import { en, t } from '../i18n';
 
 /** Codes the Home tab's wired reads are gated on (docs/rbac.json x-permission of each route). */
-const HOME_GRANTS = ['farmer.profile.view_all', 'customer.list.view', 'listing.queue.view_pending', 'notification.own.view'];
+const HOME_GRANTS = ['farmer.profile.view_all', 'customer.list.view', 'listing.queue.view_pending', 'notification.own.view', 'admin.staff.list_view'];
 
 /** The literals the old layout invented. None of them may ever render again. */
 const FABRICATIONS = ['Rajesh Kumar', '1,284', '6,502', '18.4L', '3 payouts', '2 Sub Warehouse'];
@@ -335,6 +347,9 @@ beforeEach(() => {
     page: { nextCursor: 'next', hasMore: true },
     summary: { total: 42, active: 40, new: 2 },
   });
+  // 10 active admin accounts + 2 active staff: the Staff & Admins card must say 12.
+  h.listAdminAccounts.mockResolvedValue({ items: [], page: { nextCursor: null, hasMore: false }, summary: { total: 10 } });
+  h.countActiveStaff.mockResolvedValue(2);
   h.listAdminListings.mockResolvedValue({
     items: [listingDto('l1', 'Anitha'), listingDto('l2', 'Babu')],
     page: { nextCursor: null, hasMore: false },
@@ -642,9 +657,9 @@ describe('Super Admin home: a card with no endpoint is the dash, never a number'
     expect(h.getAuditCompliance).not.toHaveBeenCalled();
   });
 
-  it('Staff & Admins is the dash (no admin list endpoint) and its card still renders', async () => {
+  it('Staff & Admins is the active admin accounts plus the active staff roster', async () => {
     const tree = await mount();
-    expect(kpi(tree, 'superAdminDashboard.kpi.staffAndAdmins')).toBe(ADMIN_NO_VALUE);
+    expect(kpi(tree, 'superAdminDashboard.kpi.staffAndAdmins')).toBe('12');
   });
 
   it("no KPI shows one of the design's literal values", async () => {

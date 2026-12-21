@@ -13,12 +13,15 @@
 import { useCallback, useMemo } from 'react';
 import { useAdminMutation, useAdminQuery, useCursorList, type CursorList } from '../../../api/hooks';
 import {
+  assignCustomerSupportTicket,
   getCustomer,
   getCustomerSupportTicket,
   getCustomerWallet,
+  listAssignableSupportAdmins,
   listCustomerIssues,
   listCustomerOrders,
   listCustomerPurchases,
+  listCustomerSupportInbox,
   listCustomerSupportTickets,
   listCustomerWalletTxns,
   listCustomers,
@@ -27,8 +30,11 @@ import {
   type AdminCustomerListItemDto,
   type AdminCustomerOrderDto,
   type AdminCustomerPurchaseDto,
+  type AdminCustomerSupportInboxItemDto,
   type AdminCustomerSupportMessageDto,
+  type AdminCustomerSupportTicketDetailDto,
   type AdminCustomerSupportTicketDto,
+  type AssignableAdmin,
   type CustomerListPage,
   type SupportReplyBody,
   type WalletTransactionDto,
@@ -58,6 +64,8 @@ import type {
   SupportTicketRow,
   WalletTxnRow,
 } from './types';
+import { supportInboxStatusParam, toSupportInboxRow, type SupportInboxFilter, type SupportInboxRow } from './supportInbox';
+import { supportInboxAssigneeParam, type SupportInboxAssigneeFilter } from './supportAssign';
 
 const CUSTOMERS = 'customers';
 
@@ -198,6 +206,35 @@ export function useCustomerSupportTickets(
   );
 }
 
+/** Every query key of the central inbox for this warehouse cache (all status filters). */
+function inboxKey(warehouseId: string | undefined, filter?: SupportInboxFilter, assignee?: SupportInboxAssigneeFilter) {
+  return adminKeys.scoped(
+    CUSTOMERS,
+    warehouseId,
+    filter === undefined ? { resource: 'supportInbox' } : { resource: 'supportInbox', filter, assignee: assignee ?? 'any' },
+  );
+}
+
+/**
+ * BR-328: every visible customer's support tickets, newest first. The status filter is the
+ * server's; the scope is the server's too (BR-91), the warehouse only keys the cache (BR-30).
+ */
+export function useCustomerSupportInbox(
+  warehouseId: string | undefined,
+  filter: SupportInboxFilter,
+  assigneeFilter: SupportInboxAssigneeFilter = 'any',
+): CursorList<SupportInboxRow> {
+  const map = useCallback((dto: AdminCustomerSupportInboxItemDto) => toSupportInboxRow(dto, new Date()), []);
+  const status = supportInboxStatusParam(filter);
+  // BR-329: the assignee chip is the server's filter too (`me` is resolved from the token).
+  const assignee = supportInboxAssigneeParam(assigneeFilter);
+  return useCursorList(
+    inboxKey(warehouseId, filter, assigneeFilter),
+    (cursor, signal) => listCustomerSupportInbox({ status, assignee, cursor }, signal),
+    map,
+  );
+}
+
 export interface LiveSupportTicket extends LiveQueryState {
   ticket: SupportTicketDetailView | undefined;
 }
@@ -249,6 +286,8 @@ export function useSupportReply(
     invalidates: [
       ticketKey(warehouseId, customerId, ticketId),
       adminKeys.scoped(CUSTOMERS, warehouseId, { resource: 'tickets', customerId: customerId ?? null }),
+      // BR-328: the inbox rows carry the message count and status, so they refetch too.
+      inboxKey(warehouseId),
     ],
   });
   const { mutate, isPending, error, reset } = mutation;
@@ -258,6 +297,68 @@ export function useSupportReply(
         if (isPending) return;
         if (onDone === undefined) mutate(body);
         else mutate(body, { onSuccess: () => onDone() });
+      },
+      isPending,
+      error,
+      reset,
+    }),
+    [mutate, isPending, error, reset],
+  );
+}
+
+export interface LiveAssignableAdmins extends LiveQueryState {
+  admins: AssignableAdmin[] | undefined;
+}
+
+/**
+ * BR-329: the admins the picker offers (the existing /admin/accounts directory, ACTIVE
+ * SUPER_ADMIN and TOHFA_ADMIN). Loaded only when `enabled` (the caller holds
+ * support.ticket.manage_any), so a warehouse admin never calls the directory for it.
+ */
+export function useAssignableSupportAdmins(enabled: boolean): LiveAssignableAdmins {
+  const query = useAdminQuery(adminKeys.scoped(CUSTOMERS, undefined, { resource: 'supportAssignees' }), (signal) => listAssignableSupportAdmins(signal), {
+    enabled,
+  });
+  return { ...queryState(query, enabled), admins: query.data };
+}
+
+export interface LiveSupportAssign {
+  /** Assign to `assignedToUserId`, or un-assign with null; `onDone` fires after the server stored it. */
+  run: (assignedToUserId: string | null, onDone?: () => void) => void;
+  isPending: boolean;
+  /** The last failure, for adminErrorKey (409 CLOSED, 422 assignee not eligible, 403). */
+  error: unknown;
+  reset: () => void;
+}
+
+/**
+ * BR-329: PATCH .../assign. A success refetches the thread, the customer's ticket list and every
+ * inbox page, so the assignee shows everywhere. No Idempotency-Key: no money moves and the same
+ * assignee again is a no-op on the server.
+ */
+export function useSupportAssign(
+  warehouseId: string | undefined,
+  customerId: string | undefined,
+  ticketId: string | undefined,
+): LiveSupportAssign {
+  const mutation = useAdminMutation<string | null, AdminCustomerSupportTicketDetailDto>({
+    mutationFn: (assignedToUserId) => {
+      if (customerId === undefined || ticketId === undefined) return Promise.reject(new Error('No ticket to assign.'));
+      return assignCustomerSupportTicket(customerId, ticketId, assignedToUserId);
+    },
+    invalidates: [
+      ticketKey(warehouseId, customerId, ticketId),
+      adminKeys.scoped(CUSTOMERS, warehouseId, { resource: 'tickets', customerId: customerId ?? null }),
+      inboxKey(warehouseId),
+    ],
+  });
+  const { mutate, isPending, error, reset } = mutation;
+  return useMemo(
+    () => ({
+      run: (assignedToUserId: string | null, onDone?: () => void) => {
+        if (isPending) return;
+        if (onDone === undefined) mutate(assignedToUserId);
+        else mutate(assignedToUserId, { onSuccess: () => onDone() });
       },
       isPending,
       error,

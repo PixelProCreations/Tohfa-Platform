@@ -137,6 +137,17 @@ describe('the Tohfa Admin customers host', () => {
     expect(SA_SHELL).toMatch(/activeSubScreen === 'customers'[\s\S]{0,120}<CustomersManagementFlow/);
     expect(SA_SHELL).not.toMatch(/customers_directory/);
   });
+
+  it('wires GST & Business quick action to GstBusinessScreen', () => {
+    expect(MGMT_FLOW).toMatch(/onOpenGstBusiness=\{\(\) => setSubScreen\('gstBusiness'\)\}/);
+    expect(MGMT_FLOW).toMatch(/<GstBusinessScreen/);
+  });
+
+  it('wires Customer Details New Sale quick action inline to SalesFlow', () => {
+    expect(MGMT_FLOW).toMatch(/'NewSale'/);
+    expect(MGMT_FLOW).toMatch(/if \(target === 'NewSale'\)[\s\S]{0,160}<SalesFlow/);
+    expect(MGMT_FLOW).toMatch(/initialScreen="NewSale"/);
+  });
 });
 
 describe('an order opens the Phase 5 order detail by its uuid', () => {

@@ -2,6 +2,7 @@
  * Goods receiving against purchase orders (docs/openapi.yaml tag Purchase):
  *   GET  /admin/purchase-orders                        purchase.order.view             (BR-30; Sub = own)
  *   GET  /admin/purchase-orders/{id}                   purchase.order.view
+ *   POST /admin/purchase-orders/{id}/close-short       purchase.order.close_short      (BR-321; Sub = own)
  *   GET  /admin/goods-receipts                         inventory.goods_receipt.record  (BR-30)
  *   POST /admin/goods-receipts                         inventory.goods_receipt.record  (BR-30, BR-37; Idempotency-Key)
  *   GET  /admin/goods-receipts/{id}                    inventory.goods_receipt.record
@@ -29,6 +30,16 @@
  *    quality check answer (`batch`) and on every receipt (`batchId`,
  *    `batchCode`, null until stocked); the app shows one only when it is sent.
  *
+ * BR-321 short farmer delivery: a receipt whose gross is below what the order
+ * still expects carries a `shortfallReason` (and a `shortfallNote`, required
+ * for OTHER). The server computes the shortfall itself (`shortfallQtyKg` on
+ * every receipt read, null when there is none or for receipts recorded before
+ * BR-321) and ignores a reason it does not need, so the app may send one
+ * whenever it shows a shortage. A PARTIALLY_RECEIVED order can be closed short
+ * (closeShortPurchaseOrder): it becomes RECEIVED with `shortClosedAt`,
+ * `shortCloseReason` and `shortCloseNote` set. That write takes no
+ * Idempotency-Key (it moves no money; a replay is a 409).
+ *
  * No UI imports, so the Main Warehouse admin can reuse this module.
  */
 import type { ErrorCode, GenericProblemCode, Money } from '@tohfa/shared-types';
@@ -48,6 +59,18 @@ export type QualityOutcome = 'ACCEPTED' | 'PARTIALLY_ACCEPTED' | 'REJECTED';
 /** docs/openapi.yaml `CounterOfferStatus`. */
 export type CounterOfferStatus = 'PENDING' | 'ACCEPTED' | 'REJECTED' | 'COUNTERED' | 'LAPSED';
 
+/** BR-321: why a delivery came in short of the order (the docs/openapi.yaml shortfall reason enum). */
+export type ShortfallReason = 'TRANSIT_LOSS' | 'WEIGHING_DIFFERENCE' | 'PARTIAL_HARVEST' | 'FARMER_NOT_DELIVERED_BALANCE' | 'OTHER';
+
+/** The five shortfall reasons, in the order a picker offers them. */
+export const SHORTFALL_REASONS: readonly ShortfallReason[] = [
+  'TRANSIT_LOSS',
+  'WEIGHING_DIFFERENCE',
+  'PARTIAL_HARVEST',
+  'FARMER_NOT_DELIVERED_BALANCE',
+  'OTHER',
+];
+
 /** docs/openapi.yaml `PurchaseOrder`. */
 export interface PurchaseOrderDto {
   id: string;
@@ -64,6 +87,14 @@ export interface PurchaseOrderDto {
   /** date (YYYY-MM-DD). */
   expectedDeliveryDate?: string | null;
   issuedAt?: string;
+  /** `crop_master.name`, joined by the API on the list and the detail; null when the crop row is missing. Admin surface only. */
+  cropName?: string | null;
+  /** BR-321: when the order was closed short (ISO instant); null / absent when it never was. */
+  shortClosedAt?: string | null;
+  /** BR-321: why it was closed short. */
+  shortCloseReason?: ShortfallReason | null;
+  /** BR-321: the note given when it was closed short. */
+  shortCloseNote?: string | null;
 }
 
 /** docs/openapi.yaml `PurchaseOrderDetail`: the order plus the farmer and its receipts (admin-only, BR-16). */
@@ -101,6 +132,16 @@ export interface GoodsReceiptDto {
   cropName?: string;
   /** Sent by the server, not in the spec (spec gap). */
   grade?: Grade;
+  /**
+   * BR-321: how far this receipt fell short of what the order still expected
+   * (kg string), computed by the server. Null when it did not, and absent /
+   * null on receipts recorded before BR-321.
+   */
+  shortfallQtyKg?: QuantityKg | null;
+  /** BR-321: the reason given for that shortfall. */
+  shortfallReason?: ShortfallReason | null;
+  /** BR-321: the note given with it. */
+  shortfallNote?: string | null;
 }
 
 /** docs/openapi.yaml `GoodsReceiptCreate`. */
@@ -111,6 +152,17 @@ export interface GoodsReceiptCreate {
   vehicleNumber?: string;
   photos?: string[];
   remarks?: string;
+  /** BR-321: required by the server when the gross is below what the order still expects. */
+  shortfallReason?: ShortfallReason;
+  /** BR-321: trimmed, 1-500 characters; required when the reason is OTHER. */
+  shortfallNote?: string;
+}
+
+/** The body of POST /admin/purchase-orders/{id}/close-short (BR-321). */
+export interface PurchaseOrderCloseShort {
+  reason: ShortfallReason;
+  /** Trimmed, 1-500 characters; required when the reason is OTHER. */
+  note?: string;
 }
 
 /** The five checklist rows the server requires on a quality check (spec gap: not in QualityCheckCreate). */
@@ -131,7 +183,11 @@ export interface QualityCheckCreate {
   /** Whole number 0-10. */
   visualScore?: number;
   defectNotes?: string;
-  photos?: string[];
+  /**
+   * BR-314: up to 5 ids of the admin's own QC_PHOTO uploads (`SignedUploadTarget.id`).
+   * The old `photos` field is not sent: the server refuses anything in it.
+   */
+  photoUploadIds?: string[];
   /** Signed per-kg adjustment when the assigned grade differs from the listed one. */
   priceAdjustment?: Money;
   /** Free text (max 40); the app sends a storage location's code. */
@@ -152,6 +208,7 @@ export interface QualityCheckDto {
   moisturePct?: number | null;
   visualScore?: number | null;
   defectNotes?: string | null;
+  /** BR-314: short-lived signed read URLs of the check's photos (never storage keys). */
   photos?: string[];
   priceAdjustment?: Money;
   checkedBy?: string;
@@ -266,4 +323,14 @@ export function recordQualityCheck(id: string, body: QualityCheckCreate, idempot
 /** Offer the farmer a revised price for the delivered lot (a round of the listing's negotiation, BR-10/BR-11). */
 export function createCounterOffer(id: string, body: CounterOfferCreate, idempotencyKey: string): Promise<CounterOfferDto> {
   return adminPost<CounterOfferDto>(`/admin/goods-receipts/${encodeURIComponent(id)}/counter-offer`, body, { idempotencyKey });
+}
+
+/**
+ * BR-321: close a PARTIALLY_RECEIVED order short of its quantity; it becomes
+ * RECEIVED. 409 INVALID_STATE_TRANSITION in any other status, 404 outside the
+ * caller's scope, 422 on the reason / note. No Idempotency-Key: it moves no
+ * money, and a replay finds the order RECEIVED (409).
+ */
+export function closeShortPurchaseOrder(id: string, body: PurchaseOrderCloseShort, signal?: AbortSignal): Promise<PurchaseOrderDetailDto> {
+  return adminPost<PurchaseOrderDetailDto>(`/admin/purchase-orders/${encodeURIComponent(id)}/close-short`, body, { signal });
 }

@@ -46,30 +46,32 @@ ON CONFLICT (code) DO UPDATE SET
 -- Warehouses — BR-23: exactly four, with stable codes
 -- -----------------------------------------------------------------------------
 INSERT INTO warehouses (code, name, type, address, city, pincode, lat, lng, geom,
-                        capacity_kg, is_market_day_venue, market_day_of_week, is_active) VALUES
+                        capacity_kg, is_market_day_venue, market_day_of_week, is_active, is_public) VALUES
     ('WH-OOTY', 'Ooty Warehouse',           'MAIN',
      'Ooty Main Bazaar Road, Udhagamandalam', 'Udhagamandalam', '643001',
      11.410200, 76.695000,
      ST_SetSRID(ST_MakePoint(76.695000, 11.410200), 4326)::geography,
-     50000.000, false, NULL, true),
+     50000.000, false, NULL, true, true),
 
     ('WH-COON', 'Coonoor Warehouse',        'SUB',
      'Mount Road, Coonoor', 'Coonoor', '643101',
      11.353000, 76.795900,
      ST_SetSRID(ST_MakePoint(76.795900, 11.353000), 4326)::geography,
-     30000.000, false, NULL, true),
+     30000.000, false, NULL, true, true),
 
     ('WH-KOTA', 'Kotagiri Warehouse',       'SUB',
      'Kookalthorai Road, Kotagiri', 'Kotagiri', '643217',
      11.420400, 76.865600,
      ST_SetSRID(ST_MakePoint(76.865600, 11.420400), 4326)::geography,
-     25000.000, false, NULL, true),
+     25000.000, false, NULL, true, true),
 
     ('WH-GUDA', 'Gudalur Market Warehouse', 'SUB',
      'Gudalur Municipal Market, Ooty Road', 'Gudalur', '643212',
      11.503000, 76.490000,
      ST_SetSRID(ST_MakePoint(76.490000, 11.503000), 4326)::geography,
-     25000.000, true, 6, true)
+     25000.000, true, 6, true, true)
+-- is_public is set on first insert only (BR-170: the four BR-23 sites are pickup points); an admin's
+-- later choice must survive a re-seed, so it is not in the DO UPDATE list.
 ON CONFLICT (code) DO UPDATE SET
     name                = EXCLUDED.name,
     type                = EXCLUDED.type,

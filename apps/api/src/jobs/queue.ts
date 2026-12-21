@@ -42,6 +42,12 @@ export interface JobPayloads {
    */
   'cart-lock-reaper': { batchSize?: number };
   /**
+   * BR-317: cancels ONLINE gateway orders still PENDING_PAYMENT past their payment_expires_at
+   * (set at checkout from system_config checkout.gateway_payment_window_minutes) and releases
+   * their stock hold and slot. Idempotent: guarded on PENDING_PAYMENT under a row lock.
+   */
+  'order-payment-expiry-sweep': { batchSize?: number };
+  /**
    * S-50: Notification outbound delivery with retry and dead-letter queue.
    */
   'notification-dispatch': {
@@ -129,6 +135,14 @@ export const JOB_REGISTRY: { [N in JobName]: JobDefinition<N> } = {
     defaultPayload: { batchSize: 500 },
     // Every 5 minutes
     repeat: { pattern: '*/5 * * * *', tz: 'Asia/Kolkata' },
+  },
+  'order-payment-expiry-sweep': {
+    name: 'order-payment-expiry-sweep',
+    description:
+      'BR-317: cancels unpaid UPI/CARD/NETBANKING orders past their payment window and releases their stock hold and delivery slot. Idempotent.',
+    defaultPayload: { batchSize: 200 },
+    // Every minute: the window itself is configurable, so the sweep cadence must be finer than it.
+    repeat: { pattern: '* * * * *', tz: 'Asia/Kolkata' },
   },
   'market-schedule-executor': {
     name: 'market-schedule-executor',

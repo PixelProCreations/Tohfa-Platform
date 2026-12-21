@@ -20,7 +20,10 @@
  * value, never 0. Every designed figure renders; one the API has no source
  * for shows ADMIN_NO_VALUE. "Pending" is CONFIRMED + PACKED + READY_FOR_PICKUP
  * (owner definition), the sum of the three task counts. Main's recent orders
- * are the newest rows of GET /admin/orders.
+ * are the newest rows of GET /admin/orders. Main's "Stock Shortage" card is
+ * the summary's `stockShortageOrders` (BR-320: CONFIRMED orders with a line the
+ * warehouse cannot fill); no value only while it loads, and 0 reads as "no
+ * stock shortages".
  */
 import React, { useState } from 'react';
 import { View, Text, ScrollView, TouchableOpacity, StyleSheet, Modal, RefreshControl } from 'react-native';
@@ -33,6 +36,7 @@ import { t, type TranslationKey } from '../../../i18n';
 import { ADMIN_NO_VALUE } from '../../../utils/noValue';
 import { AdminEmptyState, AdminErrorState, AdminLoadingState } from '../shared/AsyncStates';
 import { orderToneColors } from './statusTone';
+import { stockShortageHint, stockShortageTitle } from './stockCheckMappers';
 import type {
   OrderListRow,
   OrderScreenBaseProps,
@@ -44,6 +48,14 @@ import type {
 export interface OrdersDashboardScreenProps extends OrderScreenBaseProps, OrdersLiveStateProps, OrdersWarehouseSelector {
   /** The open order task counts; null until they load. */
   counts?: OrderTaskCounts | null | undefined;
+  /** Main only: every order in scope, from GET /admin/orders/summary; undefined until it loads. */
+  totalOrders?: number | undefined;
+  /** Main only: orders per warehouse uuid; a warehouse missing from it (or before it loads) shows no value. */
+  warehouseOrderCounts?: Readonly<Record<string, number>> | undefined;
+  /** Main only: open + in-progress order issues; undefined until loaded. */
+  openIssues?: number | undefined;
+  /** Main only: CONFIRMED orders with a stock shortage (BR-320); undefined until loaded, 0 is real. */
+  stockShortageOrders?: number | undefined;
   /** Main only: the newest orders of the selected warehouse(s). */
   recentOrders?: readonly OrderListRow[] | undefined;
 }
@@ -273,6 +285,10 @@ export function OrdersDashboardScreen({
   selectedWarehouseId,
   onSelectWarehouse,
   counts = null,
+  totalOrders,
+  openIssues,
+  stockShortageOrders,
+  warehouseOrderCounts,
   recentOrders = [],
   isLoading = false,
   error,
@@ -289,7 +305,7 @@ export function OrdersDashboardScreen({
 
   const isAllWarehouses = scope.warehouseId === undefined;
   const warehouseNameOf = (id: string | null): string => warehouses.find((w) => w.id === id)?.name ?? ADMIN_NO_VALUE;
-  // The design's per-warehouse rows: the selected warehouse, or every warehouse offered. Order counts per warehouse have no source.
+  // The design's per-warehouse rows: the selected warehouse, or every warehouse offered. Order counts per warehouse come from the orders summary's byWarehouse.
   const summaryWarehouses = selectedWarehouseId !== undefined ? warehouses.filter((w) => w.id === selectedWarehouseId) : warehouses;
   const summaryRows = summaryWarehouses.length > 0 ? summaryWarehouses : [{ id: '', name: ADMIN_NO_VALUE }];
   const pending = pendingCount(counts);
@@ -430,7 +446,7 @@ export function OrdersDashboardScreen({
             {/* Design (mod1213farmadmin M5-01): the shared card, design icons. */}
             <View style={styles.mainKpiGrid}>
               <OverviewDashboardCard
-                value={ADMIN_NO_VALUE}
+                value={countText(totalOrders)}
                 title={t('ordersLive.dashboard.kpi.totalOrders')}
                 subtitle={t('ordersLive.dashboard.kpi.totalOrdersHint')}
                 icon="orders"
@@ -448,7 +464,7 @@ export function OrdersDashboardScreen({
                 icon="pickup"
               />
               <OverviewDashboardCard
-                value={ADMIN_NO_VALUE}
+                value={countText(openIssues)}
                 title={t('ordersLive.dashboard.kpi.issues')}
                 subtitle={t('ordersLive.dashboard.kpi.issuesHint')}
                 icon="alert"
@@ -474,7 +490,7 @@ export function OrdersDashboardScreen({
                 >
                   <Text style={styles.whSummaryName}>{item.name}</Text>
                   <View style={styles.orderCountBadge}>
-                    <Text style={styles.orderCountBadgeText}>{t('ordersLive.dashboard.warehouseOrders', { count: ADMIN_NO_VALUE })}</Text>
+                    <Text style={styles.orderCountBadgeText}>{t('ordersLive.dashboard.warehouseOrders', { count: countText(warehouseOrderCounts?.[item.id]) })}</Text>
                   </View>
                 </TouchableOpacity>
               ))}
@@ -496,8 +512,8 @@ export function OrdersDashboardScreen({
               <View style={styles.needsAttentionInner}>
                 <WarningTriangleAccentIcon />
                 <View style={styles.needsAttentionTextWrap}>
-                  <Text style={styles.needsAttentionTitle}>{t('ordersLive.dashboard.stockShortage', { count: ADMIN_NO_VALUE })}</Text>
-                  <Text style={styles.needsAttentionSubtitle}>{t('ordersLive.dashboard.stockShortageHint')}</Text>
+                  <Text style={styles.needsAttentionTitle}>{stockShortageTitle(stockShortageOrders)}</Text>
+                  <Text style={styles.needsAttentionSubtitle}>{stockShortageHint(stockShortageOrders)}</Text>
                 </View>
               </View>
             </TouchableOpacity>
@@ -545,8 +561,8 @@ export function OrdersDashboardScreen({
                       <Text style={[styles.confirmedBadgeText, { color: tone.text }]}>{order.statusLabel}</Text>
                     </View>
                   </View>
-                  {/* The order list carries no buyer name (GET /admin/orders). */}
-                  <Text style={styles.recentOrderCustomer}>{ADMIN_NO_VALUE}</Text>
+                  {/* The buyer's name from GET /admin/orders (the mobile is masked server-side, BR-92). */}
+                  <Text style={styles.recentOrderCustomer}>{order.buyerName ?? ADMIN_NO_VALUE}</Text>
                   <View style={styles.recentOrderDivider} />
                   <View style={styles.recentOrderBottomRow}>
                     <Text style={styles.recentOrderMeta}>
@@ -711,7 +727,7 @@ export function OrdersDashboardScreen({
             >
               <ErrorExclamationIcon />
               <View style={styles.attentionContent}>
-                <Text style={styles.attentionTitle}>{t('ordersLive.dashboard.attention.issues', { count: ADMIN_NO_VALUE })}</Text>
+                <Text style={styles.attentionTitle}>{t('ordersLive.dashboard.attention.issues', { count: countText(openIssues) })}</Text>
                 <Text style={styles.attentionDesc}>{t('ordersLive.dashboard.attention.issuesHint')}</Text>
               </View>
               <ChevronRightIcon />

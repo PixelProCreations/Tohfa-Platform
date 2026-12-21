@@ -30,10 +30,12 @@
  *
  * The verify step (design 064) also shows the payment status
  * (AdminOrderDetail.paymentStatus, pickupSummaryFields) and a verification
- * checklist that is display only (pickupVerificationChecklist): "Customer
- * identified" is a local tick, "Order packed" reads the order status. Nothing
- * from it is sent and "Continue to OTP" does not wait on it; the order is
- * never completed at this step, only the OTP check hands it over.
+ * checklist (pickupVerificationChecklist): "Customer identified" is the clerk's
+ * own tick, "Order packed" reads the order status. "Continue to OTP" stays
+ * disabled until the clerk has ticked "Customer identified", so the OTP is never
+ * asked before the person at the counter has been checked. The tick itself is
+ * never sent; the order is never completed at this step, only the OTP check
+ * hands it over.
  */
 import React, { useRef, useState } from 'react';
 import { View, Text, TextInput, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
@@ -217,7 +219,7 @@ interface StepProps {
 }
 
 function VerifyStep({ order, onBack, onContinue }: StepProps & { onContinue: () => void }) {
-  // The clerk's own tick; a counter aid only, never sent (see the header).
+  // The clerk's own tick; it gates Continue but is never sent (see the header).
   const [customerIdentified, setCustomerIdentified] = useState(false);
   const checklist = pickupVerificationChecklist(order, customerIdentified);
 
@@ -283,7 +285,13 @@ function VerifyStep({ order, onBack, onContinue }: StepProps & { onContinue: () 
       </ScrollView>
 
       <View style={styles.bottomBar}>
-        <TouchableOpacity style={styles.primaryBtn} activeOpacity={0.8} onPress={onContinue}>
+        {!customerIdentified ? <Text style={styles.infoText}>{t('orders.pickup.identifyRequired')}</Text> : null}
+        <TouchableOpacity
+          style={[styles.primaryBtn, !customerIdentified && styles.primaryBtnDisabled]}
+          activeOpacity={0.8}
+          disabled={!customerIdentified}
+          onPress={onContinue}
+        >
           <NumericKeypadIcon />
           <Text style={styles.primaryBtnText}>{t('orders.pickup.continue')}</Text>
         </TouchableOpacity>

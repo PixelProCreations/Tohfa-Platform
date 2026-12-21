@@ -165,7 +165,7 @@ interface OrderSummaryWire {
   orderNumber: string;
   placedAt: string;
   itemCount?: number;
-  thumbnails?: { productName: string; imageUrl: string }[];
+  thumbnails?: { productName: string; imageUrl: string | null }[];
 }
 
 /**

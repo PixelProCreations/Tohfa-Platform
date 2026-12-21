@@ -6,9 +6,10 @@
  * (origin/Superadmin-main StaffListScreen).
  *
  * - Floor staff: GET /admin/warehouse-staff via useStaffList, only with
- *   admin.staff.list_view. Admin accounts: GET /admin/accounts via
- *   useAdminAccountsDirectory, only with admin.staff.list_view or
- *   role.definition.view. A missing source gets an inline notice.
+ *   admin.staff.list_view (a Sub Warehouse Admin: its own warehouse, BR-84).
+ *   Admin accounts: GET /admin/accounts via useAdminAccountsDirectory, only
+ *   for roster maintainers (staffAccountSources: admin.staff.manage and
+ *   list_view or role.definition.view). A missing source gets an inline notice.
  * - Each row carries its type (Floor staff / the admin role) and status;
  *   DISABLED admins are listed and marked. A floor-staff row opens Staff
  *   Detail, an admin row the Admin Accounts detail.
@@ -53,11 +54,14 @@ import {
   sourceNotices,
   STAFF_ACCOUNT_TYPE_FILTERS,
   staffAccountSources,
+  staffCountsKey,
+  isFloorStaffOnly,
   staffAccountTypeLabelKey,
   type AdminAccountRow,
   type StaffAccountTone,
   type StaffAccountTypeFilter,
 } from './staffAccountsMerge';
+import { isStaffWarehouseLocked, staffWarehouseFilter } from './mappers';
 import { canOpenCreateStaffAccount } from './mappers';
 import { useAdminAccountsDirectory, useStaffList, useStaffWarehouses } from './useStaffData';
 import type { AdminAccountData } from '../../dashboard/CreateAdminAccountScreen';
@@ -88,14 +92,16 @@ export function StaffListScreen({
   const [statusFilter, setStatusFilter] = useState<StatusFilterOption>('All');
   const [warehouseFilter, setWarehouseFilter] = useState<string>('ALL');
 
-  const isSubWh = scope.warehouseId !== undefined && !can('admin.staff.list_view_all');
+  // A scope bound to one warehouse (a Sub, BR-84; or a Main with an assigned one) is locked to it:
+  // no warehouse filter, and every roster read names that warehouse (the server confines it too).
+  const isSubWh = isStaffWarehouseLocked(scope);
   const warehouses = useStaffWarehouses(scope, can);
   const sources = staffAccountSources(can);
 
   const staffQuery = useStaffList(
     scope,
     {
-      warehouseId: isSubWh ? scope.warehouseId : warehouseFilter !== 'ALL' ? warehouseFilter : undefined,
+      warehouseId: staffWarehouseFilter(scope, warehouseFilter !== 'ALL' ? warehouseFilter : undefined),
       status: statusFilter !== 'All' ? (statusFilter as StaffStatus) : undefined,
       q: searchInput,
     },
@@ -117,12 +123,12 @@ export function StaffListScreen({
   );
 
   const staffState = { enabled: sources.staff, isLoading: staffQuery.isLoading, failed: sources.staff && staffQuery.error != null };
-  const adminState = { enabled: sources.admins, isLoading: adminQuery.isLoading, failed: sources.admins && adminQuery.error != null };
+  const adminState = { enabled: sources.admins, quiet: isFloorStaffOnly(sources), isLoading: adminQuery.isLoading, failed: sources.admins && adminQuery.error != null };
   const notices = sourceNotices({ staff: staffState, admins: adminState });
   const view = mergedViewState({ rowCount: filtered.length, staff: staffState, admins: adminState });
   const unknown = t('staff.kpi.unknown');
   const countOf = (n: number | undefined) => (n === undefined ? unknown : String(n));
-  const countsLine = t('staffAccounts.counts', {
+  const countsLine = t(staffCountsKey(sources), {
     staff: countOf(sourceCount({ loaded: staffQuery.items.length, hasMore: staffQuery.hasMore, serverTotal: undefined, ...staffState })),
     admins: countOf(
       sourceCount({ loaded: adminQuery.items.length, hasMore: adminQuery.hasMore, serverTotal: adminQuery.firstPage?.summary.total, ...adminState }),
@@ -299,6 +305,8 @@ function StaffRow({
   onPress?: (() => void) | undefined;
 }) {
   const isActive = staff.status === 'ACTIVE';
+  // BR-84r: a limited read (no admin.staff.manage) carries no status or warehouse: neither is drawn.
+  const statusKnown = staff.status !== undefined;
 
   return (
     <TouchableOpacity style={styles.card} onPress={onPress} activeOpacity={0.85} accessibilityRole="button">
@@ -309,17 +317,19 @@ function StaffRow({
         <View style={styles.cardInfo}>
           <Text style={styles.cardName}>{staff.name}</Text>
           <Text style={styles.cardSub}>
-            {showWarehouse
+            {showWarehouse && staff.warehouseName !== undefined
               ? `${staff.warehouseName} · ${staff.designation}`
               : staff.designation}
           </Text>
           <Text style={styles.typeTag}>{t('staffAccounts.type.floorStaff')}</Text>
         </View>
-        <View style={[styles.badge, isActive ? styles.badgeActive : styles.badgeInactive]}>
-          <Text style={[styles.badgeText, isActive ? styles.badgeTextActive : styles.badgeTextInactive]}>
-            {isActive ? t('staffList.statusActive') : t('staffList.statusInactive')} ›
-          </Text>
-        </View>
+        {statusKnown ? (
+          <View style={[styles.badge, isActive ? styles.badgeActive : styles.badgeInactive]}>
+            <Text style={[styles.badgeText, isActive ? styles.badgeTextActive : styles.badgeTextInactive]}>
+              {isActive ? t('staffList.statusActive') : t('staffList.statusInactive')} ›
+            </Text>
+          </View>
+        ) : null}
       </View>
 
       <View style={styles.divider} />
