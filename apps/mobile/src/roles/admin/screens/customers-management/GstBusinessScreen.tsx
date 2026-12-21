@@ -10,8 +10,8 @@
  * count of the loaded page. Nothing here writes.
  */
 import React, { useCallback, useEffect, useState } from 'react';
-import { Modal, SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { Modal, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { listCustomers, type AdminCustomerListItemDto, type CustomerListPage } from '../../api/customers';
 import { useCursorList } from '../../api/hooks';

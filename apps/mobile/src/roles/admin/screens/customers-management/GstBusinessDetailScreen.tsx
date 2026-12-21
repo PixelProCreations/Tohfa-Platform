@@ -14,8 +14,8 @@
  * registration status / verification reference are fixed read-only text.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { SafeAreaView, ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type KeyboardTypeOptions } from 'react-native';
-import { ScreenStatusBar } from '@tohfa/mobile-ui';
+import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View, type KeyboardTypeOptions } from 'react-native';
+import { ScreenStatusBar, SafeAreaView } from '@tohfa/mobile-ui';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 import { ApiError } from '../../../../shell/api/client';
 import { getCustomer, updateCustomer, type AdminCustomerDetailDto, type UpdateAdminCustomerBody } from '../../api/customers';
