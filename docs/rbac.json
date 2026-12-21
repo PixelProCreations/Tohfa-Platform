@@ -1576,6 +1576,21 @@
       "source": "matrix §4"
     },
     {
+      "code": "inputs.catalog.suggest",
+      "module": "Inputs & Pest Management",
+      "description": "Farmer requests an input that is missing from the approved inputs catalogue (POST /inputs/suggestions). Creates a PENDING row only; approving it stays inputs.catalog.manage (BR-305).",
+      "grants": {
+        "SUPER_ADMIN": "none",
+        "TOHFA_ADMIN": "none",
+        "FARMER_ADMIN": "none",
+        "MAIN_WH_ADMIN": "none",
+        "SUB_WH_ADMIN": "none",
+        "FARMER": "own",
+        "CUSTOMER": "none"
+      },
+      "source": "BR-305, owner decision 2026-12-15 (farmer can request a missing input; only Super Admin / Tohfa Admin approve)"
+    },
+    {
       "code": "pricing.fair_price.view",
       "module": "Market & Pricing",
       "description": "View current fair price ceilings.",

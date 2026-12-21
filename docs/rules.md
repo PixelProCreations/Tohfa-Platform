@@ -6291,6 +6291,252 @@ The `AdminOrderDetail` response on `GET /admin/orders/{orderId}`:
 
 **Open owner items.** (1) Alternate mobile: Indian-only format, no OTP check and no uniqueness are the implemented defaults, not confirmed by the owner. (2) Locked fields: `docs/openapi.yaml` says sending mobile/Aadhaar on `PATCH /farmers/me` is 422 `INVALID_STATE_TRANSITION`, the code answers 403 `FIELD_LOCKED`; behaviour left unchanged pending a decision. (3) The 409 at code request reveals that an address is in use (accepted because the customer flow already does it).
 
+### BR-304 — The approved-input master carries input type, default unit, PHI and N-P-K %; the farmer catalogue shows APPROVED inputs only, through an allow-list
+
+| | |
+|---|---|
+| **Source** | Owner decisions 2026-12-15 (Inputs and Pest data from the Admin side, decisions 1 and 3): N-P-K % on the input master so a farmer log can auto-fill it; no invented default quantities |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/inputs/` (`/admin/inputs`, `/inputs`; `inputs.catalog.view`, `inputs.catalog.manage`); `db/migrations/0255_approved_inputs_agronomy.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **New fields, all optional.** `inputType` (`FERTILIZER`, `MANURE`, `BIO_INPUT`, `PESTICIDE`, `OTHER`: the `crop_inputs.input_type` set), `defaultUnit` (`KG`, `LITRE`, `GRAM`, `ML`, `BAG`, `TONNE`, `OTHER`: the `crop_inputs.unit` set), `phiDays` (integer 0-365), `nitrogenPct`, `phosphorusPct`, `potassiumPct` (numeric(5,2)). Admin create and `PATCH` accept them (`null` clears on `PATCH`); every admin and farmer response carries them (`null` when unset).
+2. **N-P-K is validated exactly like BR-56.** Each percentage is 0-100 and the three together are at most 100 (the `assertNpkTotal` check of crop inputs). On `PATCH` the total is checked on the values the row will have after the patch (stored values for the fields not sent). A breach is 422 `VALIDATION_FAILED` and nothing is written. The database repeats both checks (`approved_inputs_npk_range_chk`, `approved_inputs_npk_total_chk`).
+3. **Static reference values only (BR-38).** The master stores what an admin typed. The server never derives a quantity, a dose or an N-P-K value from it; the farmer app copies the percentages into a log only when the farmer picks the input, and the quantity starts empty.
+4. **The farmer catalogue is APPROVED only.** `GET /inputs` and `GET /inputs/{id}` return APPROVED, not-deleted rows only, whatever `status` the query asks for; a PENDING or INACTIVE id is 404.
+5. **Allow-list.** The farmer item is built from an explicit list of fields (`PublicInput`), never from the admin row minus some fields. It never carries `referenceNote`, `statusReason`, `supportingDocs`, `approvedBy`, `approvedAt`, `createdBy` or `updatedBy`.
+
+**Failure mode if unenforced.** A farmer log auto-fills N-P-K values that add up to more than 100 % and the NPK contribution screen shows impossible totals; a farmer sees a product that was never approved, or the internal review note and documents of one that was.
+
+**Test contract.** (`apps/api/src/modules/inputs/inputs.agronomy.test.ts`, `inputs.test.ts`)
+- `BR-304a` create and update round-trip the six fields; `null` clears them on `PATCH`.
+- `BR-304b` N+P+K above 100 is 422 on create and on `PATCH` (the patched value plus the stored values); a single value outside 0-100 is 422; nothing is written.
+- `BR-304c` the farmer list and detail return APPROVED rows only, even with `?status=PENDING`.
+- `BR-304d` the farmer item has exactly the allow-listed keys (no `referenceNote`, `statusReason`, `supportingDocs`, `approvedBy`, `createdBy`).
+
+### BR-305 — A farmer can request a missing input; the request is a PENDING catalogue row that only a Super Admin or Tohfa Admin can approve
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 2): a farmer may send a request that creates a Pending row in the master; Super Admin or Tohfa Admin approves it; Farmer Admin only views. "Other" stays allowed as free text in the farmer's own log |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/inputs/` (`POST /inputs/suggestions`, `GET /inputs/suggestions`; new permission `inputs.catalog.suggest`, FARMER `own`); approval stays `PATCH /admin/inputs/{id}` with `inputs.catalog.manage` (SUPER_ADMIN, TOHFA_ADMIN only); `db/migrations/0255_approved_inputs_agronomy.sql` (category and manufacturer nullable while PENDING) |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **What a request is.** `POST /inputs/suggestions {name, inputType?, manufacturer?, composition?, note?}` creates one `approved_inputs` row with `status = 'PENDING'`, `created_by` = the farmer's user id, `approved_by` NULL, and the farmer's `note` in `reference_note`. Status is forced: a body cannot ask for APPROVED (`.strict()`, unknown keys are 422).
+2. **The code is generated.** `REQ-` followed by 8 upper-case hex characters, unique among live inputs (case-insensitive, the existing `uq_approved_inputs_code`); a collision re-picks, at most 5 attempts, then 409 `CONFLICT`. The admin may change the code when approving.
+3. **No duplicates.** A live input (any status) with the same name, ignoring case and surrounding spaces, makes the request 409 `CONFLICT`: the farmer picks the existing one, or waits for the pending one.
+4. **Incomplete until approved.** A PENDING row may lack `category` and `manufacturer`; an APPROVED or INACTIVE row must have both. Approving (or rejecting to INACTIVE) a row that still lacks either is 422 `VALIDATION_FAILED` on the missing field (and the database refuses it: `approved_inputs_complete_unless_pending_chk`).
+5. **Who decides.** Approve = `PATCH /admin/inputs/{id} {status: 'APPROVED'}`; reject = `{status: 'INACTIVE', statusReason}`. Both need `inputs.catalog.manage` (SUPER_ADMIN, TOHFA_ADMIN); a Farmer Admin or Farmer gets 403. A Farmer Admin sees requests through `GET /admin/inputs?status=PENDING` (`inputs.catalog.view`, view). Every create (including the farmer's request) and every admin change writes an `audit_log` row in the same transaction (`inputs.suggest`, `inputs.update`).
+6. **The farmer sees only their own requests.** `GET /inputs/suggestions` lists the requests whose `created_by` is the caller (another farmer's requests are never listed, an empty list is not an error), each with `id, code, name, inputType, status, createdAt` only: no admin reason, note or documents. A request stays out of `GET /inputs` until it is APPROVED (BR-304 rule 4).
+7. **No rate limit.** No other farmer write is rate-limited, so neither is this one; the duplicate rule bounds repeats.
+
+**Failure mode if unenforced.** A farmer publishes an unvetted product into every farmer's catalogue; an elected Farmer Admin approves a product the platform never reviewed; the farmer reads the admin's internal rejection reason.
+
+**Test contract.** (`apps/api/src/modules/inputs/inputs.suggestions.test.ts`)
+- `BR-305a` a farmer request creates a PENDING row with `created_by` = the farmer and a `REQ-` code, and it is listed by `GET /admin/inputs?status=PENDING` (Farmer Admin too) and not by `GET /inputs`.
+- `BR-305b` a farmer and a Farmer Admin get 403 on `PATCH /admin/inputs/{id}`; Tohfa Admin approves; approving without category or manufacturer is 422.
+- `BR-305c` a duplicate name (case-insensitive) is 409; an unknown body key (`status`) is 422.
+- `BR-305d` `GET /inputs/suggestions` returns only the caller's requests with the allow-listed keys; an admin or customer token gets 403 on both suggestion routes.
+- `BR-305e` the request writes an `inputs.suggest` audit row in the same transaction.
+
+### BR-306 — Application methods and input purposes are admin-managed catalog options
+
+| | |
+|---|---|
+| **Source** | Inputs and Pest data from the Admin side, section 5.1 (owner approved 2026-12-15): application methods and purposes become admin-managed lists using the existing `catalog_options` pattern (BR-274) |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/catalog-options/` (`/admin/catalog-options`, `/farmers/me/catalog-options`); `db/migrations/0256_catalog_options_input_kinds.sql`, `0257_catalog_options_input_seed.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Two new kinds.** `APPLICATION_METHOD` and `INPUT_PURPOSE` join the BR-274 kinds, with every BR-274 rule (list, create, rename, re-order, retire with `isActive: false`, no hard delete, audit row in the same transaction, `admin.catalog_options.manage` to write, `farmer.catalog_options.view` to read active options).
+2. **What the farmer record stores.** `crop_inputs.application_method` stores the method's name as text (what the app sends today), so `APPLICATION_METHOD` has no code, like `TOOL`. `crop_inputs.purpose` stores a stable code (BR-56k), so `INPUT_PURPOSE` is coded like `LIVESTOCK_SPECIES`: the code is derived from the name once at create time (UPPER_SNAKE, `_2`, `_3` on a clash within the kind), never changes, and a rename changes the label only. Codes are unique per kind (`uq_catalog_options_kind_code`), not across kinds.
+3. **Nothing lost.** Migration 0257 seeds exactly the values the farmer app had typed in: methods Drench, Foliar spray, Drip irrigation, Soil incorporation, Broadcasting, Root drench; purposes GENERAL_NUTRITION, PEST_PREVENTION, DISEASE_CONTROL, SOIL_FERTILITY, FLOWERING_BOOSTER with their English labels. Re-running it changes nothing.
+4. **Usage counts.** A method counts live `crop_inputs` rows whose `application_method` equals its name (case and spaces ignored); a purpose counts live rows whose `purpose` equals its code.
+5. **Free text stays valid.** A farmer log is not validated against the list (BR-274: farmer records hold text, never an id here). Retiring an option hides it from the farmer picker and never touches stored logs.
+
+**Failure mode if unenforced.** The farmer app keeps lists only a developer can change; renaming a purpose changes the meaning of every stored log; a purpose code collides with a species code and cannot be created.
+
+**Test contract.** (`apps/api/src/modules/catalog-options/catalog-options.input-kinds.test.ts`)
+- `BR-306a` the farmer endpoint returns the seeded methods and purposes (active only, in sort order), purposes with their codes, methods with `code: null`.
+- `BR-306b` creating a purpose derives an immutable code; creating a method stores no code; a purpose code equal to an existing species code is allowed.
+- `BR-306c` retiring an option hides it from the farmer list and keeps it in the admin list with `includeInactive=true`.
+- `BR-306d` usage counts match `crop_inputs` rows by name (methods) and by code (purposes).
+
+### BR-307 — An admin sets static reference values per crop (ideal soil pH range, recommended N, P, K in kg per hectare); the farmer sees them for their own planting, and nothing else from the crop master
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 6): per-crop reference values set by the admin, shown to the farmer next to what they applied; static numbers, no automatic advice. Coordinator 2026-12-15: the farmer Log Fertigation "REFERENCE" card shows Ideal pH and N/P/K **kg/ha**, and is shown before anything is logged, so the values are per hectare and readable per planting |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/crops/` (`GET`/`PUT /admin/crop-master/{id}/reference-values`, `admin.crop_taxonomy.manage`); `apps/api/src/modules/crop-inputs/` (`GET /farmers/me/crops/{farmCropId}/reference-values`, and `reference` + `plotAreaAcres` on `GET /farmers/me/crops/{farmCropId}/npk-contribution`, both `farmer.crop_input.manage_own`); `db/migrations/0258_crop_reference_values.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **The values.** One optional row per crop: `soilPhMin`, `soilPhMax` (one decimal, 0-14, `min <= max`, both set or both null), `nKgPerHa`, `pKgPerHa`, `kKgPerHa` (>= 0, two decimals, at most 999999.99), `note` (at most 2000 characters). Anything else is 422 `VALIDATION_FAILED`, and the database repeats the checks.
+2. **Unit.** N, P and K are **kg of nutrient per hectare for one crop cycle** (the farmer card is labelled kg/ha). This is NOT the basis of the NPK contribution totals, which stay kg of nutrient applied to the whole planting (quantity converted to kg times the nutrient %), and plot area is recorded in acres (`plots.area_acres`). The NPK response adds that area as `plotAreaAcres` (null when not recorded) so the app can label both honestly; the server does not convert, compare or judge them.
+3. **Admin write.** `PUT /admin/crop-master/{id}/reference-values` replaces the whole set (every field present, `null` to clear) and upserts the row; `GET` returns the set, all nulls when none was saved. A missing or deleted crop is 404. Both need `admin.crop_taxonomy.manage` (SUPER_ADMIN, TOHFA_ADMIN). The upsert and its `crop_master.reference_values.set` `audit_log` row (before and after) are written in one transaction.
+4. **Farmer read, own planting only.** The farmer reads the values of the crop of their OWN planting, before or after logging anything: `GET /farmers/me/crops/{farmCropId}/reference-values` returns `{farmCropId, cropId, reference}`, and the NPK contribution of the same planting carries the same `reference` block. A `farmCropId` on someone else's farm (or unknown) is 404. `reference` is `null` when the crop has no saved values or all of them are null. The block carries exactly `soilPhMin, soilPhMax, nKgPerHa, pKgPerHa, kKgPerHa, note`: never `updatedBy` or timestamps.
+5. **Reference values are farmer-visible; nothing else from the admin crop record is.** BR-257 still holds: `GET /farmers/me/crop-master` and every other farmer path carry none of the admin crop fields and none of these values.
+6. **Static only (BR-38).** No status, warning, deficit, recommendation or "apply more" message is computed from these numbers on the server.
+
+**Failure mode if unenforced.** A farmer compares kg on their plot with a number in another unit and over- or under-applies; an inverted pH range is published; the farmer app receives admin-only crop data; the server starts issuing automatic advice the client has not approved.
+
+**Test contract.** (`apps/api/src/modules/crops/crop-reference-values.test.ts`, `apps/api/src/modules/crop-inputs/crop-inputs.test.ts`)
+- `BR-307a` PUT then GET round-trips the values; PUT with all nulls clears them; GET for a crop without values returns nulls; unknown crop is 404.
+- `BR-307b` pH min above max, pH above 14, one pH without the other, a negative N are 422 and nothing is written.
+- `BR-307c` a Farmer Admin and a farmer get 403 on both admin routes; the PUT writes its audit row in the same transaction.
+- `BR-307d` the NPK contribution of the farmer's own planting carries `reference` with exactly the six keys and `plotAreaAcres`; `reference` is null without values; another farmer's planting is 404.
+- `BR-307f` `GET /farmers/me/crops/{farmCropId}/reference-values` returns `{farmCropId, cropId, reference}` with exactly the six reference keys for the farmer's own planting (also when nothing is logged), `reference: null` without values, 404 for another farmer's planting, 403 for an admin token.
+- `BR-307e` `GET /farmers/me/crop-master` carries no reference values.
+
+### BR-308 — Pest library entries are edited and retired, never deleted; the crop link is a real reference to the crop master, and the old crop-name list is kept in step with it
+
+| | |
+|---|---|
+| **Source** | Inputs and Pest data from the Admin side, section 5.3 (owner approved 2026-12-15): pests get edit and retire; the crop link moves from free text to the crop master; existing text is matched by name |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/pest/` (`GET`/`POST /admin/pest-library`, `GET`/`PATCH /admin/pest-library/{id}`, `pest.library.view` / `pest.library.manage`; farmer `GET /pest-library`, `GET /pest-library/{id}`, `pest_library.view`); `db/migrations/0259_pest_library_retire_and_crop_links.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Edit.** `PATCH /admin/pest-library/{id}` changes any field of the entry (`null` clears an optional one); a name another entry already has (ignoring case) is 409 `CONFLICT`; an unknown id is 404. No `DELETE` exists.
+2. **Retire.** `isActive: false` retires the entry, `true` reactivates it. A retired entry is not listed by `GET /pest-library` and `GET /pest-library/{id}` is 404 for it; the admin list shows it only with `includeInactive=true`, and the admin detail always shows it. Farmer detections and treatment logs that reference it are untouched.
+3. **The crop link.** `pest_library_crops (pest_library_id, crop_id)` is the link. Create and `PATCH` accept `cropIds` (crop master ids, not deleted, else 422 `VALIDATION_FAILED`); the service replaces the links and rewrites `pest_library.crops` (text[]) to the linked crops' names in name order, in the same transaction. A request that sends the legacy `crops` names instead links every name that matches a crop master name (case-insensitive) and stores the names as sent. Sending both is 422.
+4. **Compatibility.** `crops` stays on every response (the names), and every response gains `cropIds`. `GET /pest-library?crop=<name>` matches an entry linked to a crop of that name OR whose `crops` text holds the name (case-insensitive), so it works for linked and legacy entries.
+5. **Backfill.** Migration 0259 links every existing `crops` name that matches a crop master name (case-insensitive, trimmed). Unmatched names stay in the text only.
+6. **Audit.** Create and `PATCH` write an `audit_log` row (`pest.library.manage` create / `pest.library.update`, before and after, links included) in the same transaction.
+7. **Static only (BR-38).** The library stays admin-written reference text; nothing is suggested from it.
+
+**Failure mode if unenforced.** A mistyped pest can never be corrected; deleting an entry orphans farmer records; crop names drift from the crop master so the farmer's crop filter misses entries; the text list and the links disagree.
+
+**Test contract.** (`apps/api/src/modules/pest/pest.library-admin.test.ts`)
+- `BR-308a` PATCH edits fields and writes the audit row; duplicate name 409; unknown id 404.
+- `BR-308b` a retired entry disappears from the farmer list and detail (404) and stays in the admin detail and in the admin list with `includeInactive=true`; reactivation brings it back.
+- `BR-308c` `cropIds` replaces the links and rewrites `crops` to the crop names; an unknown crop id is 422; `crops` names link by name; both together are 422.
+- `BR-308d` `?crop=` matches by linked crop name and by legacy text.
+
+### BR-309 — Treatment guides store the linked input, growing stage, frequency and restrictions; guides are edited and retired; the farmer reads the active guides of an active pest
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 5): store all four Add Guide form fields the server lacked (owner rule: never remove a field); report section 5.3: guides get edit and retire |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/pest/` (`GET`/`POST /admin/treatment-guides`, `PATCH /admin/treatment-guides/{id}`, `pest.library.view` / `pest.library.manage`; farmer `GET /pest-library/{id}/treatment-guides`, `pest_library.view`); `db/migrations/0260_treatment_guides_fields.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Four more fields.** `inputId` (an approved-input id, not deleted, else 422), `growingStage` (1-120 characters), `frequency` (1-200), `restrictions` (1-1000), all optional. Create stores them, `PATCH` changes them (`null` clears), every response carries them.
+2. **Edit and retire.** `PATCH /admin/treatment-guides/{id}` changes any field; `isActive: false` retires (no delete). An unknown id is 404. The admin list shows retired guides only with `includeInactive=true`. Create and `PATCH` write an `audit_log` row in the same transaction.
+3. **Farmer read.** `GET /pest-library/{id}/treatment-guides` returns the ACTIVE guides of an ACTIVE pest (a retired or unknown pest is 404), each built from an allow-list: no `createdBy`, `updatedBy` or `isActive`. The linked input is shown as `inputId` and `inputName`, and `inputName` is null unless that input is APPROVED (BR-304 rule 4).
+4. **Static only (BR-38).** Frequency and restrictions are text an admin wrote; nothing schedules a treatment, creates a reminder or suggests a guide from them.
+
+**Failure mode if unenforced.** What the admin typed on the Add Guide form is silently thrown away; a wrong guide can never be corrected or withdrawn; the farmer app sees admin user ids or a pending product's name.
+
+**Test contract.** (`apps/api/src/modules/pest/pest.guides-weather-admin.test.ts`)
+- `BR-309a` the four fields round-trip on create, list and PATCH; an unknown `inputId` is 422.
+- `BR-309b` PATCH `isActive: false` hides the guide from the farmer endpoint and from the default admin list; audit rows written.
+- `BR-309c` the farmer endpoint returns active guides of an active pest with the allow-listed keys only; a retired pest is 404; `inputName` is null for a non-approved input.
+
+### BR-310 — Admins write weather risk notes (static advisories); the farmer sees active notes inside their validity window only
+
+| | |
+|---|---|
+| **Source** | Owner decision 2026-12-15 (decision 4): weather notes written by admins, static only (BR-38 forbids computed risk) |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/pest/` (`GET`/`POST /admin/weather-risk-notes`, `PATCH /admin/weather-risk-notes/{id}`, `pest.library.manage`; farmer `GET /weather-risk-notes`, `pest_library.view`); `db/migrations/0261_weather_risk_notes_active.sql` |
+| **Scope** | Track 1 (Farmer app) + admin reference data |
+
+**Rule.**
+1. **Write.** `POST /admin/weather-risk-notes {region, note, riskLevel?, validFrom?, validUntil?}` creates a note (`created_by` = the admin); `PATCH /admin/weather-risk-notes/{id}` changes any field (`null` clears an optional one) and `isActive: false` retires it (no delete). `validFrom` after `validUntil` (after the patch is applied) is 422 `VALIDATION_FAILED`. Unknown id 404. Each write has its `audit_log` row in the same transaction.
+2. **Admin list.** `GET /admin/weather-risk-notes` lists every note, retired and expired included, newest first, with `isActive`, `createdBy`, `updatedBy`.
+3. **Farmer list.** `GET /weather-risk-notes` lists notes that are active AND inside their window (a null bound is open; both bounds inclusive, in the server's current date). The farmer item carries `id, region, note, riskLevel, validFrom, validUntil, createdAt, updatedAt`: never `createdBy`, `updatedBy` or `isActive`.
+4. **Static only (BR-38).** A note is text an admin typed. Nothing generates, schedules or computes a note, a risk level or a validity window, and nothing is linked to a live weather feed.
+
+**Failure mode if unenforced.** Weather notes can only be written by a developer in SQL; a withdrawn warning keeps showing to every farmer; admin user ids reach the farmer app.
+
+**Test contract.** (`apps/api/src/modules/pest/pest.guides-weather-admin.test.ts`)
+- `BR-310a` admin create and PATCH round-trip; an inverted window is 422; audit rows written; a farmer gets 403 on the admin routes.
+- `BR-310b` the farmer list shows an active in-window note and hides a retired one, an expired one and a future one; the farmer item has the allow-listed keys only.
+
+### BR-311 — A farmer may set a next application date on a crop input record; it is farmer-set only, and "pending" lists the latest dated record per input
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-16: the farmer sets the next application date of an input when logging it, and the app lists what is still pending |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/crop-inputs/` (`POST`/`PATCH /farmers/me/crops/{farmCropId}/inputs`, `GET /farmers/me/crop-inputs?nextDue=pending`, all `farmer.crop_input.manage_own`); `db/migrations/0262_crop_inputs_next_application_date.sql` |
+| **Scope** | Track 1 (Farmer app) |
+
+**Rule.**
+1. **Field.** `nextApplicationDate` (`YYYY-MM-DD` real calendar date, or `null`) is accepted on create and PATCH (`null` clears it) and returned by every crop-input response shape: the single record, the per-crop list and the farm-wide list. Absent on create means `null`.
+2. **Not before the applied date.** The date must be on or after the applied date. On PATCH it is judged against the applied date the row will have AFTER the patch (so moving `appliedOn` past a stored date is also refused). A violation is 422 `VALIDATION_FAILED` and nothing is written. The same date is allowed. The column carries a CHECK that repeats this.
+3. **Pending list.** `GET /farmers/me/crop-inputs?nextDue=pending` returns the caller's own live (not deleted) rows with a non-null `nextApplicationDate` that are NOT superseded, ordered by `nextApplicationDate` ascending then `id`. Superseded = another live row of the same `farm_crop_id` with the same `lower(trim(input_name))` and a strictly later `appliedOn`. Overdue rows (date in the past) are included: the server neither hides nor labels them. It combines with `inputType`, `from` and `to` (which bound `appliedOn`) and pages with a cursor of its own; a cursor from the default list (or the reverse) is 422. Another farmer's rows are never returned (empty page, not 403).
+4. **Farmer-set only (BR-38).** The server never creates, computes or suggests a date: no default from a treatment interval or product, and editing other fields never fills it in. It sends no reminder from it.
+
+**Failure mode if unenforced.** A date before the application reaches the app as an impossible reminder; a re-applied input keeps showing the old date as pending; one farmer's reminders reach another; the server quietly invents schedules the client said must be manual.
+
+**Test contract.** (`apps/api/src/modules/crop-inputs/crop-inputs.test.ts`)
+- `BR-311a` create stores the date as sent, absent or null reads back null on create, get and both lists; the schema takes a real calendar date or null on create and PATCH; PATCH sets, changes and clears it.
+- `BR-311b` a date before the applied date is 422 on create and on PATCH (judged after the patch, in all combinations) and nothing is written; the database CHECK refuses it too.
+- `BR-311c` `nextDue=pending` lists own live dated rows soonest first then id, overdue included, superseded and deleted rows excluded, other farmers' rows never, with the other filters and its own cursor; only `nextDue=pending` is accepted.
+- `BR-311d` the server never creates or suggests a date.
+
+### BR-312 — The admin Inputs & Pest home shows exact counts and the latest rows from two read-only summary endpoints
+
+| | |
+|---|---|
+| **Source** | Owner request 2026-12-16: wire the admin "Inputs & Pest Management" home to real data without changing its design |
+| **Status** | DERIVED |
+| **Layer** | API: `apps/api/src/modules/inputs/` (`GET /admin/inputs/summary`, `inputs.catalog.view`) and `apps/api/src/modules/pest/` (`GET /admin/pest-library/summary`, `pest.library.view`); no migration |
+| **Scope** | Admin (mobile) |
+
+**Rule.**
+1. **Exact counts.** `GET /admin/inputs/summary` returns `total` (every live, not-deleted `approved_inputs` row of any status), `approved`, `pending` and `inactive` as integers counted in SQL, never from a limited page. `approved + pending + inactive = total`. `inactive` is the `INACTIVE` status only: an input has no expiry date, so nothing is inferred from time.
+2. **Latest rows.** `recent` is the two live rows with the newest `updated_at` (then `id`), each carrying only `id, code, name, status, updatedAt`; `latestPending` is the newest live `PENDING` row (`id, name, createdAt`) or null. Deleted rows are in no count and no list.
+3. **Pest side.** `GET /admin/pest-library/summary` returns `pests` (active `pest_library` rows), `guides` (active `treatment_guides` rows) and `recentPests` (two active pests, newest `updated_at`, else `created_at`, each `id, name, category, riskLevel, cropCount, updatedAt`). Retired entries are counted and listed nowhere.
+4. **Read-only and gated.** Both are GET, write no row and no audit row, and use the existing view permissions. Both responses are strict allow-lists: an admin-only column cannot ride along. `/summary` is registered before `/:id`.
+
+**Failure mode if unenforced.** The home shows totals capped at a page size, retired or deleted rows inflate the cards, or a request to `/summary` is read as an id and fails with 422.
+
+**Test contract.** (`apps/api/src/modules/inputs/inputs.summary.test.ts`, `apps/api/src/modules/pest/pest.summary.test.ts`)
+- `BR-312a` the service returns the repo counts and rows unchanged and they satisfy the response schema.
+- `BR-312b` the inputs response schema is strict (a stray key, `referenceNote` or a fractional count is refused).
+- `BR-312c` the inputs `/summary` route comes before `/:id`.
+- `BR-312d` against a database: counts by status, deleted rows excluded, two latest by `updated_at`, `latestPending` is the newest pending.
+- `BR-312e` a customer gets 403 and no token 401 on the inputs summary.
+- `BR-312f`-`BR-312h` pest service, strict schema and route order.
+- `BR-312i` only active pests and guides are counted; the two latest active pests are listed newest first.
+- `BR-312j` a customer gets 403 and no token 401 on the pest summary.
+
+### BR-313 — Zone screen counts cover all zones
+
+| | |
+|---|---|
+| **Source** | Audit 2026-12-17: the admin Zone Management screen showed dashes for farmer counts, district, area, verified/pending and farming type |
+| **Status** | ENFORCED |
+| **Layer** | API: `apps/api/src/modules/admin-farmers/` (`GET /admin/farmers/summary` and `GET /admin/farmers`, `farmer.profile.view_all`) and `apps/api/src/modules/zones/` (`GET /admin/zones`, `GET /admin/zones/{id}`, `zone.view`); no migration, additive fields only |
+| **Scope** | Admin (mobile) |
+
+**Rule.**
+1. **Summary covers every zone.** `GET /admin/farmers/summary` `zones` lists every live (not deleted) zone inside the caller's scope, active or not, one entry each with `count` of live farmers (live login user). `unassignedFarmers` (always present) counts live farmers with no zone inside the scope. So the per-zone counts plus `unassignedFarmers` reconcile with `totalFarmers`, and an inactive zone that still holds farmers is no longer missing.
+2. **Per-zone split.** Each zone also carries `isActive`, `verifiedCount` (`farmers.kyc_status = VERIFIED`), `pendingCount` (`kyc_status = PENDING`; REJECTED is in neither bucket) and `farmingTypes`, the farmers per `farmers.farming_type` (free text: trimmed and upper-cased, null when blank or never set; the counts sum to `count`; largest first, then by type, "not recorded" last).
+3. **Scope.** A FARMER_ADMIN sees only its own zone(s) and a warehouse admin only the zones of its warehouse; another zone is absent from the list, never a 403 (BR-108a). A scope with no zone dimension fails closed (no zones).
+4. **Zone DTO.** `GET /admin/zones` and `GET /admin/zones/{id}` add `district` (the zone's `zone_taluks.district`, null with no taluks), `updatedAt` (`zones.updated_at`, else `createdAt`) and `farmAreaAcres` (SQL `ROUND(SUM(farms.area_acres), 2)::text` over the live farms of the zone's live farmers, e.g. `"3.76"`, null when no farm records an area). Acres are summed in SQL as `numeric`, never as a JS float. The manager mobile stays masked (BR-92, BR-161). `updatedAt` and `farmAreaAcres` are left out of the zone audit image so an edit is not logged as having changed them.
+5. **Farmer list rows.** `GET /admin/farmers` rows add `village` (`farmers.village`), `farmingType` (`farmers.farming_type` as stored) and `areaAcres` (SQL sum of the farmer's live farms, 2-decimal string, null when none). Nothing else is added.
+
+**Failure mode if unenforced.** The Zone screen shows an em-dash for Assigned / Unassigned farmers whenever one inactive zone holds a farmer, and for every district, area, verified, pending and type cell. A FARMER_ADMIN's summary would also list every zone of the platform.
+
+**Test contract.** (`apps/api/src/modules/admin-farmers/admin-farmers.test.ts`, `apps/api/src/modules/zones/zones.test.ts`)
+- `BR-313` an INACTIVE zone holding farmers is listed and counted; NULL-zone farmers are the explicit `unassignedFarmers` count; deleted farmers are not counted.
+- `BR-313` verifiedCount / pendingCount split (REJECTED in neither) and the farming-type breakdown (case-insensitive grouping, blank = null, sums to `count`).
+- `BR-313` FARMER_ADMIN sees only its own zone and no unassigned farmers; a warehouse admin only its warehouse's zones; an empty scope sees none; a non-zone scope fails closed.
+- `BR-313` the zone DTO: no taluks / no farms gives `district` null and `farmAreaAcres` null; two farms give the exact SQL sum; deleted farmers and deleted farms are excluded; `updatedAt` falls back to `createdAt` and moves on edit; the audit row does not list derived fields; a FARMER_ADMIN gets 404 (not 403) for another zone.
+- `BR-313` the farmer list rows carry `village`, `farmingType` and a string `areaAcres` (null without farms; the schema refuses a number).
+
 ## Open contradictions — DO NOT GUESS
 
 | # | Topic | Requirements v1.0 says | Role & Feature Matrix v1.0 says | Codebase default | Status |

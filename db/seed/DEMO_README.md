@@ -4,7 +4,7 @@ A ledger-correct demo dataset, built by driving the real API services (not by wr
 services would never write). It replaces nothing: `004_demo.js` and `007_customer_products.js`
 are untouched and are **not** used or extended (they write balances directly and double stock).
 
-Code: `apps/api/src/seed/demo/` (`index.ts` orchestrator, `stageA.ts` / `stageB.ts` / `stageC.ts`
+Code: `apps/api/src/seed/demo/` (`index.ts` orchestrator, `stageA.ts` ... `stageF.ts`
 with their `*.data.ts` fixtures, `cli.ts`). It is not a `db/seed` file, so `pnpm db:seed` never runs it.
 
 ```bash
@@ -173,3 +173,72 @@ payout to APPROVED or PENDING_APPROVAL in the same transaction); no expense is A
 REJECTED; no farmer notification is sent on PAID; the finance summary has no "paid out to farmers"
 figure (it reports pending payouts and outstanding dues; paid totals appear only on the payouts
 screen); `farmerPurchaseValue` is the ordered purchase-order value, not the accepted value.
+
+## What stage F creates (DEMO content: replace it)
+
+**Everything in stage F is DEMO content** so the Input Management and Pest Management screens
+show realistic rows. It is not the client's catalogue: the owner replaces it with the client's real
+approved-input list, the agronomist-approved crop reference values and the client's own pest
+guidance. Every row is marked so it can be found and removed: input codes start `DEMO-` and their
+reference note starts `DEMO DATA`; crop reference notes say `Demo value - replace with the
+agronomist-approved reference`; treatment-guide safety notes end `(DEMO guide)`; weather notes end
+`(DEMO)`. Fixtures: `stageF.data.ts` (its header says where every number comes from).
+
+```bash
+SEED_DEMO=true DATABASE_URL=... pnpm seed:demo -- --stage F   # needs stage A's farmers for the farmer part
+```
+
+Admin side (as the demo Super Admin, through the admin services; each write has its audit row):
+
+- **Approved inputs (BR-304).** 13 APPROVED inputs: the 5 the farmer app shipped (Vermicompost,
+  Panchagavya, Jeevamrutha, Bone meal, Trichoderma drench, with the app's own dosage text) plus Neem
+  cake, Farmyard manure (cow dung), Rock phosphate, Wood ash, Seaweed extract, Fish amino acid, Neem
+  oil (PESTICIDE, PHI 3 days) and Beauveria bassiana (PESTICIDE). Each has category, manufacturer
+  (`Farm-made` for homemade ones), composition, dosage, a seeded application method, type, default
+  unit and PHI. N/P/K % are round midpoints of commonly published typical values (P as P2O5, K as
+  K2O) for Vermicompost, Bone meal, Neem cake, FYM, Rock phosphate and Wood ash; null for the
+  microbial, farm-made, botanical and biostimulant inputs, which have no meaningful N/P/K.
+- **Crop reference values (BR-307).** Soil pH range and N/P/K kg per hectare per crop cycle for
+  Carrot, Potato, Cabbage, Beetroot and Beans (round numbers in the commonly published ranges).
+  Tomato is in the fixture but is skipped while `crop_master` has no tomato.
+- **Pest crop links (BR-308).** Only on a database whose pest library was loaded after migration
+  0259 (seed 006 on a fresh database), a pest with crop names but no links has its own names
+  re-sent through the admin service, which links them; nothing else changes. On a database that
+  already has the links this does nothing.
+- **Treatment guides (BR-309).** 7 guides linking real pests and crops (Aphids/Carrot, Diamondback
+  Moth/Cabbage x2, Early Blight/Potato, Carrot Rust Fly/Carrot, Powdery Mildew/Beetroot,
+  Damping-off/Cabbage), 4 of them linked to an approved input (Neem oil, Beauveria, Trichoderma),
+  each with growing stage, frequency and restrictions. A guide whose pest is not in the library is
+  skipped.
+- **Weather risk notes (BR-310).** 3 notes (Nilgiris High, Kotagiri Medium, Gudalur Low), valid from
+  yesterday to 7 days ahead of the run date.
+
+Farmer side (as the stage-A farmers, on their existing GROWING plantings only):
+
+- **Input requests (BR-305).** 2 PENDING requests: Moringa leaf extract (Kotagiri farmer) and Cow
+  urine ferment (Kil Kotagiri farmer).
+- **Crop input logs (BR-56).** 19 logs over the last 8 weeks on Carrot, Cabbage and Potato
+  (Kotagiri) and Beans (Kil Kotagiri): FERTIGATION, PESTICIDE and one BIO_INPUT row, with purpose
+  codes and target pests. Each copies the approved input's name and N/P/K % as the farmer app does,
+  so the NPK contribution screen shows real totals (Carrot: N 8.75, P 4.1, K 6 kg).
+- **Pest records.** 3 reports (Diamondback Moth on cabbage, Medium, resolved by the farmer as
+  effective; brown spots on potato, High, Ongoing, triaged by the TOHFA Admin as Early Blight with a
+  recommended treatment; Aphids on beans, Low, Ongoing), 3 treatment logs and 3 reminders (one
+  overdue, one upcoming, one completed).
+
+| Stage F row | Count on a database with stage A |
+|---|---|
+| approved_inputs | 15 (13 APPROVED `DEMO-*`, 2 PENDING requests) |
+| crop_reference_values | 5 |
+| treatment_guides | 7 |
+| weather_risk_notes | 3 |
+| crop_inputs | +19 |
+| pest_detections / pest_treatment_logs / pest_treatment_reminders | 3 / 3 / 3 |
+| pest_library_crops | +8 only where the links were missing (fresh database), else 0 |
+
+It adapts and never overwrites: an input whose code or name exists, a crop that already has
+reference values, a guide with the same pest and title, and a still-valid weather note with the same
+region and text are left alone (retired or deleted ones included, so an admin's removal sticks).
+Dates are relative to today (Asia/Kolkata). A re-run writes nothing; once the demo weather notes
+have expired, a later re-run adds fresh ones for that week (the old ones stay as history).
+
