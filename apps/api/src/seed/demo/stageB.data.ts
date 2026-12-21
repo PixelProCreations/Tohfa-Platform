@@ -226,7 +226,8 @@ export const STAGE_B_LISTINGS: readonly DemoListingSpec[] = [
   {
     key: 'kotagiri-beetroot-g2-incoming', farmerKey: 'farmer-kotagiri', cropSlug: 'beetroot', grade: 'GRADE_2',
     quantityKg: '120.000', askingPricePerKg: '27.00', warehouseCode: KOTA, outcome: 'STOCKED',
-  },  // Coonoor sub-warehouse incoming shipments: purchase orders ISSUED, nothing delivered yet.
+  },
+  // Coonoor sub-warehouse incoming shipments: purchase orders ISSUED, nothing delivered yet.
   {
     key: 'coonoor-cauliflower-g1-incoming', farmerKey: 'farmer-coonoor', cropSlug: 'cauliflower', grade: 'GRADE_1',
     quantityKg: '200.000', askingPricePerKg: '41.00', warehouseCode: COON, outcome: 'STOCKED',

@@ -728,7 +728,13 @@ export function createWarehouseStaffService(
       const { items, next } = await repo.listStaff(
         db,
         scope,
-        { warehouseId: query.warehouseId, status: query.status, q: query.q },
+        {
+          warehouseId: query.warehouseId,
+          status: query.status,
+          q: query.q,
+          // BR-84r: only a real admin.staff.manage grant may match on the staff code.
+          codeSearchScope: manageScope !== null && manageScope.permission === MANAGE_PERMISSION ? manageScope : null,
+        },
         query.limit,
         cursor,
       );

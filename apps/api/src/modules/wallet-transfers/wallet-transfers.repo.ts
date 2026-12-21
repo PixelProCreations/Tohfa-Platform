@@ -115,6 +115,8 @@ export interface InsertTransferData {
   note: string | null;
   debitTxnId: string;
   creditTxnId: string;
+  /** BR-327: the sender's TRANSFER_FEE ledger row; null when no fee was charged. */
+  feeTxnId: string | null;
   createdBy: string;
 }
 
@@ -283,10 +285,10 @@ export const walletTransfersRepo: WalletTransfersRepo = {
   async insertTransfer(db, d) {
     const res = await db.query<{ created_at: Date }>(
       `INSERT INTO wallet_transfers (id, sender_customer_id, recipient_customer_id, sender_wallet_id,
-         recipient_wallet_id, amount, note, debit_txn_id, credit_txn_id, created_by)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING created_at`,
+         recipient_wallet_id, amount, note, debit_txn_id, credit_txn_id, fee_txn_id, created_by)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING created_at`,
       [d.id, d.senderCustomerId, d.recipientCustomerId, d.senderWalletId, d.recipientWalletId,
-        d.amount, d.note, d.debitTxnId, d.creditTxnId, d.createdBy],
+        d.amount, d.note, d.debitTxnId, d.creditTxnId, d.feeTxnId, d.createdBy],
     );
     return res.rows[0]!;
   },

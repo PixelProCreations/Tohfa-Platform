@@ -105,7 +105,7 @@ export interface AdminWalletSummary {
 
 const GROUP_TYPE_SQL: Record<'top-up' | 'deduction' | 'refund', string> = {
   'top-up': `t.type IN ('TOPUP_CASH', 'TOPUP_DIGITAL')`,
-  deduction: `t.type IN ('ORDER_DEBIT', 'PAYOUT_DEBIT', 'SUBSCRIPTION_DEBIT', 'TRANSFER_OUT')`,
+  deduction: `t.type IN ('ORDER_DEBIT', 'PAYOUT_DEBIT', 'SUBSCRIPTION_DEBIT', 'TRANSFER_OUT', 'TRANSFER_FEE')`,
   refund: `t.type = 'ORDER_REFUND'`,
 };
 

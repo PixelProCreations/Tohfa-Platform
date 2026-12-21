@@ -3,8 +3,8 @@
  *
  * BR-83 = the staff roster: one warehouse each, not users, warehouse-scoped (another warehouse's
  *         id is 404), soft deactivation, masked audit rows, staff reads on admin.staff.list_view.
- *         Since the owner instruction of 2026-12-11 (overturning the 2026-10-11 decision; sign-off
- *         pending) a Sub Warehouse Admin lists, reads and takes attendance for its OWN warehouse
+ *         Since the owner instruction of 2026-12-11 (overturning the 2026-10-11 decision; owner-approved,
+ *         confirmed in review Dec 2026) a Sub Warehouse Admin lists, reads and takes attendance for its OWN warehouse
  *         (BR-84r) and only for today (BR-84q); it still gets 403 on every staff write and on the
  *         bank / document / emergency-contact reads.
  * BR-84 = daily attendance: one row per staff member per Asia/Kolkata day updated in place, every
@@ -1101,6 +1101,26 @@ describeIfDatabase('Warehouse staff and attendance service (PostgreSQL)', () => 
       expect(pct.items.map((s) => s.fullName)).toEqual(['100% Raju']);
       const byCode = await w.svc.listStaff(w.main('admin.staff.list_view'), { limit: 50, q: a1.staffCode.toLowerCase() });
       expect(byCode.items.map((s) => s.id)).toEqual([a1.id]);
+    });
+  });
+
+  dbIt('BR-84r: the `q` search of a Sub Warehouse Admin\'s limited roster matches the staff NAME only, never the staff code (no probing codes), while a caller with full access still finds staff by code', async () => {
+    await inRolledBackTx(async (w) => {
+      const mine = await addStaff(w, w.whA, 'Sub Findable');
+      const other = await addStaff(w, w.whA, 'Zed Other');
+      const sub = w.subA('admin.staff.list_view');
+
+      // By name: found, and the row is the limited shape.
+      expect((await w.svc.listStaff(sub, listStaffQuery.parse({ q: 'Findable' }))).items).toEqual([{ id: mine.id, fullName: 'Sub Findable', designation: expect.any(String) }]);
+      // By the full code, a code fragment and the code in lower case: nothing, even though the row is in its own warehouse.
+      for (const probe of [mine.staffCode, mine.staffCode.slice(0, 6), mine.staffCode.toLowerCase(), other.staffCode]) {
+        expect((await w.svc.listStaff(sub, listStaffQuery.parse({ q: probe }))).items, probe).toEqual([]);
+      }
+      // Full access keeps today's behaviour: the same code finds the same person.
+      const full = await w.svc.listStaff(w.main('admin.staff.list_view'), listStaffQuery.parse({ q: mine.staffCode.toLowerCase() }));
+      expect(full.items.map((s) => s.id)).toEqual([mine.id]);
+      const superFull = await w.svc.listStaff(w.sa('admin.staff.list_view'), listStaffQuery.parse({ q: mine.staffCode }));
+      expect(superFull.items.map((s) => s.id)).toEqual([mine.id]);
     });
   });
 
@@ -2216,7 +2236,8 @@ describeIfDatabase('Warehouse staff routes (real app router, PostgreSQL)', () =>
       ['summary', await request(server).get('/v1/admin/staff-attendance/summary').query({ month: today.slice(0, 7), staffId: id }).set('Authorization', sub)],
       ['history', await request(server).get(`/v1/admin/staff-attendance/staff/${id}/${today}/history`).set('Authorization', sub)],
     ] as const) {
-      expect(res.status, what).toBe(200);
+      // The single mark above CREATED the attendance row, so it answers 201; every other call is a read or an unchanged bulk entry (200).
+      expect(res.status, what).toBe(what === 'mark' ? 201 : 200);
       expectLimited(res.body, what);
       expect(JSON.stringify(res.body), what).not.toContain('markedBy');
       expect(JSON.stringify(res.body), what).not.toContain('changedBy');

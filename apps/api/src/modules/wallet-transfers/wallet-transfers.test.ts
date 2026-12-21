@@ -58,7 +58,7 @@ class World {
   wallets: WalletRepo = {
     findWalletByOwner: async (_db, _t, id) => this.wallet(id),
     createWallet: async (_db, _t, id) => { this.balances.set(`w-${id}`, parseMoney('0')); return this.wallet(id)!; },
-    findWalletBalance: async () => null,
+    findWalletBalance: async (_db, id) => this.balances.get(id) ?? null,
     insertTransaction: async () => { throw new Error('unused'); },
     findTransactionByIdempotencyKey: async () => null,
     listTransactions: async () => ({ items: [], nextCursor: null, hasMore: false }),
@@ -188,8 +188,8 @@ describe('wallet transfers (BR-150)', () => {
     expect(w.balances.get(`w-${B.customer_id}`)).toBe('120.50'); // recipient wallet created on demand
     expect(w.transfers).toHaveLength(1);
     expect(res).toMatchObject({ direction: 'SENT', amount: '120.50', balanceAfter: '379.50', note: 'veg share', status: 'COMPLETED' });
-    // BR-327 (owner decision 2026-12-17, UNCONFIRMED): the create response names the recipient in full; mobile stays masked.
-    expect(res.counterparty).toEqual({ displayName: 'Bala Kumar', mobileMasked: '*********0002' });
+    // BR-150g stays authoritative for customers: the create response names the recipient masked, never in full.
+    expect(res.counterparty).toEqual({ displayName: 'B*** K***', mobileMasked: '*********0002' });
     expect(() => createTransferResponse.parse(res)).not.toThrow();
     expect(w.locks[0]!.sort()).toEqual([`w-${A.customer_id}`, `w-${B.customer_id}`].sort());
   });
@@ -311,11 +311,12 @@ describe('wallet transfers (BR-150)', () => {
     }
   });
 
-  it('BR-150g (amended by BR-327): lookup returns the full name and only a masked mobile', async () => {
+  it('BR-150g: lookup returns only a masked name and masked mobile', async () => {
     const w = new World();
     const r = await w.service().lookup(actorA, { mobile: B.mobile });
-    expect(r).toEqual({ displayName: 'Bala Kumar', mobileMasked: '*********0002' });
+    expect(r).toEqual({ displayName: 'B*** K***', mobileMasked: '*********0002' });
     expect(JSON.stringify(r)).not.toContain(B.mobile);
+    expect(JSON.stringify(r)).not.toContain('Bala');
     expect(maskName('  ravi  ')).toBe('R***');
   });
 

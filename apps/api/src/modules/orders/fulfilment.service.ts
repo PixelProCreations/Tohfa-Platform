@@ -40,6 +40,7 @@ import type {
 } from './fulfilment.schema.js';
 import { orderStatuses, type OrderStatus, type DeliverySlot } from './orders.schema.js';
 import { stockCheckRepo, type StockCheckRepo, type StockFigureFilter } from './stockCheck.repo.js';
+import { orderPaymentRepo, type LockedOrderRow, type OrderPaymentRepo } from './orders.payment.repo.js';
 import { countShortOrders, evaluateOrderStock, SHORTAGE_COUNTED_STATUS } from './stockCheck.rule.js';
 
 export const orderEventsEmitter = new EventEmitter();
@@ -331,6 +332,11 @@ export function createFulfilmentService(opts: {
   repo?: FulfilmentRepo;
   /** BR-320: the stock check figures (one statement shared by the check and the summary count). */
   stockRepo?: StockCheckRepo;
+  /**
+   * BR-317: the hold release of an unpaid online order. The SAME functions the customer cancel and
+   * the expiry sweep use (`orders.payment.service` `cancelPendingInTx`), so there is one release path.
+   */
+  paymentRepo?: Pick<OrderPaymentRepo, 'lockOrder' | 'releasePendingOrderHold' | 'releaseDeliverySlot' | 'closeOpenOrderPayments'>;
   db?: Executor;
   emitter?: EventEmitter;
   runTx?: TransactionRunner;
@@ -339,6 +345,7 @@ export function createFulfilmentService(opts: {
 } = {}): FulfilmentService {
   const repo = opts.repo ?? fulfilmentRepo;
   const stockRepo = opts.stockRepo ?? stockCheckRepo;
+  const paymentRepo = opts.paymentRepo ?? orderPaymentRepo;
   const db = opts.db ?? pool;
   const runTx: TransactionRunner = opts.runTx ?? ((fn) => withTransaction(fn));
   const emitter = opts.emitter ?? orderEventsEmitter;
@@ -356,6 +363,36 @@ export function createFulfilmentService(opts: {
       throw new AppError('INTERNAL', { detail: `Order ${orderId} vanished inside its own transaction.` });
     }
     return updated;
+  }
+
+  /**
+   * BR-317: the row lock plus the facts needed to release an UNPAID ONLINE order's hold, or null
+   * when the order is not one (any other status or channel keeps its stock path: a counter sale has
+   * its own cancel in the sales module, BR-94i). Call it BEFORE the status changes.
+   */
+  async function lockUnpaidOnlineOrder(tx: Executor, orderId: string): Promise<LockedOrderRow | null> {
+    const locked = await paymentRepo.lockOrder(tx, orderId);
+    return locked !== null && locked.status === 'PENDING_PAYMENT' && locked.channel === 'ONLINE' ? locked : null;
+  }
+
+  /**
+   * BR-317: gives the held quantity back to its allocations and frees the booked delivery slot, on
+   * the caller's transaction. No stock-ledger row is written (the checkout wrote none) and a second
+   * call finds nothing CONVERTED, so it releases nothing. BR-330: also closes the order's open
+   * payment attempt(s) and returns their ids for the audit row.
+   */
+  async function releaseUnpaidOnlineHold(
+    tx: Executor,
+    order: LockedOrderRow,
+  ): Promise<{ released: { allocationId: string; qtyKg: string }[]; closedPaymentIds: string[] }> {
+    const released = await paymentRepo.releasePendingOrderHold(tx, order.id);
+    if (order.fulfillmentType === 'DELIVERY' && order.deliveryDate && order.deliverySlot) {
+      await paymentRepo.releaseDeliverySlot(tx, order.warehouseId, order.deliveryDate, order.deliverySlot);
+    }
+    // BR-330: the payment page expires with the hold, in the same transaction: the customer can no
+    // longer pay an order whose stock was given back (verify answers 409 ORDER_PAYMENT_EXPIRED).
+    const closedPaymentIds = await paymentRepo.closeOpenOrderPayments(tx, order.id);
+    return { released, closedPaymentIds };
   }
 
   /**
@@ -460,6 +497,14 @@ export function createFulfilmentService(opts: {
           });
         }
 
+        // BR-317: an unpaid online order's hold sits on the CURRENT warehouse's batches. Moving the
+        // order must not leave that stock claimed by a sale that can no longer be fulfilled from
+        // there, so the hold is released in this transaction. (A capture that arrives later finds no
+        // hold and goes to REFUND_DUE instead of confirming an order that took no stock.)
+        const unpaid = order.status === 'PENDING_PAYMENT' && order.channel === 'ONLINE'
+          ? await lockUnpaidOnlineOrder(tx, orderId)
+          : null;
+
         // With the row locked this cannot match 0 rows; the check stays so that dropping the lock
         // later fails loudly (and rolls back the audit row) instead of reporting a phantom reassign.
         assertOrderUpdated(orderId, await repo.updateOrderStatus(tx, {
@@ -470,13 +515,18 @@ export function createFulfilmentService(opts: {
           warehouseId: input.warehouseId,
           note: `Reassigned to warehouse: ${input.warehouseId}${input.reason ? ` - ${input.reason}` : ''}`,
         }));
+        const closed = unpaid === null ? null : await releaseUnpaidOnlineHold(tx, unpaid);
 
         await writeAuditLog(tx, {
           actorId: actor.userId,
           actionCode: 'order.warehouse.assign',
           entityType: 'orders',
           entityId: orderId,
-          after: { newWarehouseId: input.warehouseId, reason: input.reason },
+          after: {
+            newWarehouseId: input.warehouseId,
+            reason: input.reason,
+            ...(closed === null ? {} : { released: closed.released, closedPaymentIds: closed.closedPaymentIds }),
+          },
         });
       });
 
@@ -931,6 +981,10 @@ export function createFulfilmentService(opts: {
 
         const reason = input.reason?.trim() || 'Cancelled by admin';
 
+        // BR-317: cancelling an unpaid online order must give its held stock back (the customer
+        // cancel and the expiry sweep already do), otherwise the reservation stays claimed forever.
+        const unpaid = order.status === 'PENDING_PAYMENT' ? await lockUnpaidOnlineOrder(tx, orderId) : null;
+
         assertOrderUpdated(
           orderId,
           await repo.updateOrderStatus(tx, {
@@ -943,6 +997,7 @@ export function createFulfilmentService(opts: {
             note: reason,
           }),
         );
+        const closed = unpaid === null ? null : await releaseUnpaidOnlineHold(tx, unpaid);
 
         await writeAuditLog(tx, {
           actorId: actor.userId,
@@ -953,6 +1008,7 @@ export function createFulfilmentService(opts: {
             previousStatus: order.status,
             newStatus: 'CANCELLED',
             reason,
+            ...(closed === null ? {} : { released: closed.released, closedPaymentIds: closed.closedPaymentIds }),
           },
         });
 

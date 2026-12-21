@@ -4,8 +4,9 @@
  * ON since migration 0150 (product-owner decision). system_config `wallet_transfer.enabled` is kept
  * as an ops kill switch; every entry point checks it and fails closed when it is not `true`.
  *
- * Money moves only through the ledger: one TRANSFER_OUT debit on the sender and one TRANSFER_IN
- * credit on the recipient, inserted by walletService.move in ONE transaction with the transfer
+ * Money moves only through the ledger: one TRANSFER_OUT debit of the amount on the sender, a
+ * separate TRANSFER_FEE debit of the fee (only when the fee is above zero, BR-327) and one TRANSFER_IN
+ * credit of the amount on the recipient, inserted by walletService.move in ONE transaction with the transfer
  * record and its audit_log row; the balance triggers (0007) do the rest and reject an overdraft
  * (WALLET_INSUFFICIENT). The Idempotency-Key is claimed first in that transaction, so a replay
  * returns the stored response and moves nothing; a failed attempt rolls the claim back.
@@ -16,7 +17,7 @@
  * BR-327 (owner Figma designs 2026-12-17): the recipient is named by mobile OR public wallet code;
  * while system_config `wallet.transfer_otp_required` is true the send needs an OTP that was sent
  * to the sender's own registered mobile, BOUND to this recipient identifier and amount, and used
- * once; the debit is amount + the configured fee (integer paise), the credit is the amount.
+ * once; the sender pays amount + the configured fee (integer paise) as two ledger rows, the credit is the amount.
  */
 import { createHash } from 'node:crypto';
 import {
@@ -46,6 +47,7 @@ import type { ResolvedScope } from '../../rbac/requirePermission.js';
 import { authService } from '../auth/auth.service.js';
 import { otpProvider, type OtpCheckInput } from '../auth/otp/index.js';
 import { maskMobile } from '../sales/sales.math.js';
+import { walletInsufficientError } from '../wallet/wallet.insufficient.js';
 import { walletRepo, walletTxnCode, type WalletRepo } from '../wallet/wallet.repo.js';
 import { walletService, type WalletService } from '../wallet/wallet.service.js';
 import { walletTransfersRepo, type WalletTransfersRepo } from './wallet-transfers.repo.js';
@@ -351,8 +353,9 @@ export function createWalletTransfersService(
         await loadEnabledConfig(db);
         await assertSenderEligible(db, me);
         const r = await resolveRecipient(db, me, selectorOf({ recipientMobile: body.mobile, recipientWalletCode: body.walletCode }));
-        // BR-327 (owner decision, UNCONFIRMED): the real name, like UPI apps; the mobile stays masked.
-        return { displayName: r.full_name.trim(), mobileMasked: maskMobile(r.mobile) };
+        // BR-150g: a customer never sees another customer's full name here, only the masked one.
+        // (Admins read the full name through the admin transfer list, BR-150l.)
+        return { displayName: maskName(r.full_name), mobileMasked: maskMobile(r.mobile) };
       } finally {
         // Pad found and not-found alike so response time does not tell them apart.
         const wait = lookupFloorMs - (Date.now() - started);
@@ -377,7 +380,8 @@ export function createWalletTransfersService(
       if (actor.customerId === null) return { items: [] };
       const rows = await repo.listRecentRecipients(db, actor.customerId, query.limit);
       return {
-        items: rows.map((r) => ({ displayName: r.full_name.trim(), mobile: r.mobile, walletCode: r.wallet_code })),
+        // Masked like the lookup (BR-150g): the list must not reveal a name the lookup withheld.
+        items: rows.map((r) => ({ displayName: maskName(r.full_name), mobile: r.mobile, walletCode: r.wallet_code })),
       };
     },
 
@@ -459,18 +463,41 @@ export function createWalletTransfersService(
           });
         }
 
+        // BR-327: the sender must cover the amount AND the fee. Checked here, after the wallet lock, so the
+        // refusal reports the real requirement; the 0007 trigger stays the final authority on each row.
+        const senderBalance = await wallets.findWalletBalance(tx, senderWallet.id);
+        if (senderBalance !== null && lessThan(parseMoney(senderBalance), total)) {
+          throw walletInsufficientError({ balance: senderBalance, required: total, detail: 'Insufficient wallet balance.' });
+        }
+
         const transferId = await repo.newId(tx);
+        // Ledger (one transaction): sender TRANSFER_OUT amount, sender TRANSFER_FEE fee (only when the fee is
+        // above zero), recipient TRANSFER_IN amount. Debits = credits + the fee row. There is no platform wallet:
+        // the fee row is the sender's debit only (open owner decision where the fee is credited).
         const debit = await walletSvc.move(scope, {
           walletId: senderWallet.id,
           idempotencyKey: `wallet_transfer:${transferId}:out`,
           direction: 'DEBIT',
           type: 'TRANSFER_OUT',
-          amount: total,
+          amount,
           refType: 'WALLET_TRANSFER',
           refId: transferId,
           remarks: note,
           createdBy: actor.userId,
         }, tx);
+        const feeRow = greaterThan(fee, ZERO)
+          ? await walletSvc.move(scope, {
+            walletId: senderWallet.id,
+            idempotencyKey: `wallet_transfer:${transferId}:fee`,
+            direction: 'DEBIT',
+            type: 'TRANSFER_FEE',
+            amount: fee,
+            refType: 'WALLET_TRANSFER',
+            refId: transferId,
+            remarks: null,
+            createdBy: actor.userId,
+          }, tx)
+          : null;
         const credit = await walletSvc.move(scope, {
           walletId: recipientWallet.id,
           idempotencyKey: `wallet_transfer:${transferId}:in`,
@@ -482,6 +509,8 @@ export function createWalletTransfersService(
           remarks: note,
           createdBy: actor.userId,
         }, tx);
+        // The sender's balance after BOTH debits.
+        const senderBalanceAfter = (feeRow ?? debit).balanceAfter;
 
         const row = await repo.insertTransfer(tx, {
           id: transferId,
@@ -493,6 +522,7 @@ export function createWalletTransfersService(
           note,
           debitTxnId: debit.id,
           creditTxnId: credit.id,
+          feeTxnId: feeRow?.id ?? null,
           createdBy: actor.userId,
         });
 
@@ -512,6 +542,7 @@ export function createWalletTransfersService(
             note,
             debitTxnId: debit.id,
             creditTxnId: credit.id,
+            feeTxnId: feeRow?.id ?? null,
           },
         });
 
@@ -519,11 +550,11 @@ export function createWalletTransfersService(
           id: transferId,
           direction: 'SENT',
           amount,
-          counterparty: { displayName: recipient.full_name.trim(), mobileMasked: maskMobile(recipient.mobile) },
+          counterparty: { displayName: maskName(recipient.full_name), mobileMasked: maskMobile(recipient.mobile) },
           note,
           status: 'COMPLETED',
           createdAt: row.created_at.toISOString(),
-          balanceAfter: debit.balanceAfter,
+          balanceAfter: senderBalanceAfter,
           txnCode: walletTxnCode(debit.id),
           fee,
           total,
@@ -533,7 +564,7 @@ export function createWalletTransfersService(
           replayed: false as const,
           response,
           credited: { userId: recipient.user_id, amount, balance: credit.balanceAfter, reference: transferId },
-          debited: { userId: actor.userId, amount: total, balance: debit.balanceAfter, reference: transferId },
+          debited: { userId: actor.userId, amount: total, balance: senderBalanceAfter, reference: transferId },
         };
       });
 

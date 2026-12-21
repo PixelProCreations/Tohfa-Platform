@@ -50,9 +50,9 @@ export const transferLookupBody = z
 export type TransferLookupBody = z.infer<typeof transferLookupBody>;
 
 /**
- * Lookup / create counterparty. BR-327 (owner decision 2026-12-17, UNCONFIRMED): `displayName` is
- * the recipient's real, trimmed full name on lookup and create (the history list stays masked,
- * BR-150i). The mobile is always masked: the caller never learns a number they did not type.
+ * Lookup / create counterparty. BR-150g: `displayName` is the MASKED name (`maskName`, e.g. "B*** K***")
+ * everywhere a customer sees it (lookup, create, history). The mobile is always masked too: the
+ * caller never learns a number they did not type. Admins read the full name through the admin list.
  */
 export const transferRecipientSchema = z
   .object({

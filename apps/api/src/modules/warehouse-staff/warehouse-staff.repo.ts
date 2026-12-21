@@ -119,6 +119,12 @@ export interface StaffFilters {
   warehouseId?: string | undefined;
   status?: StaffStatus | undefined;
   q?: string | undefined;
+  /**
+   * BR-84r: the caller's `admin.staff.manage` scope, or null/absent for none. `q` matches the staff
+   * CODE only on rows in a warehouse this scope reaches (the rows the caller sees in full); on every
+   * other row it matches the name alone, so a limited caller cannot probe staff codes by searching.
+   */
+  codeSearchScope?: ResolvedScope | null | undefined;
 }
 
 export interface StaffCursor {
@@ -362,7 +368,13 @@ function staffWhere(scope: ResolvedScope, filters: StaffFilters, params: Params)
   if (filters.status !== undefined) clauses.push(`s.status = ${params.add(filters.status)}`);
   if (filters.q !== undefined) {
     const pattern = params.add(likePattern(filters.q));
-    clauses.push(`(s.full_name ILIKE ${pattern} OR s.staff_code ILIKE ${pattern})`);
+    let codeMatch = 'FALSE';
+    if (filters.codeSearchScope !== undefined && filters.codeSearchScope !== null) {
+      const reach = warehouseScopeFilter(filters.codeSearchScope, 's.warehouse_id', params.values.length + 1);
+      params.values.push(...reach.params);
+      codeMatch = `(${reach.sql} AND s.staff_code ILIKE ${pattern})`;
+    }
+    clauses.push(`(s.full_name ILIKE ${pattern} OR ${codeMatch})`);
   }
   return clauses;
 }

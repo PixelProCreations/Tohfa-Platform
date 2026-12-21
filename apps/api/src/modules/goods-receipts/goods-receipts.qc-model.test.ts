@@ -99,7 +99,8 @@ describe('BR-120a: the quality check items[] contract is validated strictly', ()
           passed: i !== 3,
           measuredValue: i === 2 ? 12.5 : 0,
           remarks: 'r'.repeat(500),
-          photoKeys: ['a', 'b', 'c', 'd', 'e'],
+          // BR-314h: a caller-chosen key is refused now; only the empty list parses (refusal asserted in qc-photos.test.ts).
+          photoKeys: [],
           condition: ['EXCELLENT', 'GOOD', 'FAIR', 'POOR', 'UNACCEPTABLE'][i],
         })),
       }),

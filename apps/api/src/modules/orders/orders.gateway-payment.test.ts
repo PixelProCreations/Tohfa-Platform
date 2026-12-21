@@ -8,7 +8,7 @@
  * gateway, the invoice issuer and the event bus, so the state machine is verified without a
  * database. The SQL itself is covered by the DATABASE_URL-gated orders.gateway-payment.db.test.ts.
  */
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../db/pool.js', () => ({
   pool: {},
@@ -40,6 +40,10 @@ const SECRET = 'unit_test_key_secret';
 const sign = (orderId: string, paymentId: string, secret = SECRET) =>
   createHmac('sha256', secret).update(`${orderId}|${paymentId}`).digest('hex');
 
+afterEach(() => {
+  vi.useRealTimers();
+});
+
 interface StoredOrder {
   record: OrderRecord;
   customerUserId: string;
@@ -59,6 +63,11 @@ function world(opts: {
   now?: Date;
 } = {}) {
   let clock = opts.now ?? new Date('2026-12-15T10:00:00.000Z');
+  // The orders service reads the REAL `new Date()` for the cart-lock check (BR-22), while the fixtures
+  // below are dated from `clock`. Pin the process Date to the same instant (Date only: timers stay real)
+  // so the cart lock cannot expire just because the wall clock moved past the fixture date.
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(clock);
   const customerUserId = newId();
   const actor: Actor = { userId: customerUserId, roles: [{ code: 'CUSTOMER' }], farmerId: null, customerId: newId() };
   const writes: string[] = [];
@@ -172,6 +181,13 @@ function world(opts: {
       o.record.paymentStatus = 'REFUND_DUE';
       return true;
     },
+    async closeOpenOrderPayments(_db, orderId) {
+      const o = orders.get(orderId);
+      if (!o?.payment || (o.payment.status !== 'CREATED' && o.payment.status !== 'AUTHORIZED')) return [];
+      writes.push(`payment.closed:${orderId}`);
+      o.payment = { ...o.payment, status: 'EXPIRED' };
+      return [o.payment.id];
+    },
     async cancelPendingOrder(_db, orderId) {
       const o = orders.get(orderId)!;
       if (o.record.status !== 'PENDING_PAYMENT') return false;
@@ -239,7 +255,7 @@ function world(opts: {
   const payments = createOrderPaymentService({ ordersRepo, repo: paymentRepo, gateway, keys: () => keys, now: () => clock, invoices, events });
   return {
     service, payments, actor, writes, published, gatewayCalls, orders, invoiceCalls, items,
-    advance(ms: number) { clock = new Date(clock.getTime() + ms); },
+    advance(ms: number) { clock = new Date(clock.getTime() + ms); vi.setSystemTime(clock); },
   };
 }
 
@@ -275,6 +291,7 @@ describe('BR-315: a gateway method creates a PENDING_PAYMENT order with a Razorp
       amount: '189.00',
       currency: 'INR',
       expiresAt: '2026-12-15T10:15:00.000Z',
+      status: 'OPEN',
     });
     // No wallet, no stock ledger, no invoice, no order.confirmed until the payment is captured.
     expect(w.writes).toEqual(['createOrder.pending', 'payment.insert']);
@@ -567,5 +584,117 @@ describe('BR-319: only a server-CONFIRMED order is a success', () => {
     w.orders.get(order.id)!.payment = null;
     await expect(w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: 'x', razorpayPaymentId: 'y', razorpaySignature: 'z' }))
       .rejects.toMatchObject({ code: 'ORDER_NOT_AWAITING_PAYMENT', status: 409 });
+  });
+});
+
+describe('BR-330: the payment expires with the order (cancelled, closed or its stock moved), not after it', () => {
+  const verifyBody = (gid: string, pay = 'pay_1') => ({ razorpayOrderId: gid, razorpayPaymentId: pay, razorpaySignature: sign(gid, pay) });
+  const paymentOf = (w: ReturnType<typeof world>, orderId: string) => w.orders.get(orderId)!.payment!;
+
+  it('BR-330: the customer cancelling a PENDING_PAYMENT order closes its open payment attempt in the same transaction and audits the attempt id', async () => {
+    const w = world();
+    const order = await placePending(w);
+    const attemptId = paymentOf(w, order.id).id;
+    audits.length = 0;
+    await w.service.cancelOwnOrder(w.actor, aScope(), order.id, 'changed my mind');
+    expect(paymentOf(w, order.id).status).toBe('EXPIRED');
+    expect(w.writes).toContain(`payment.closed:${order.id}`);
+    const audit = audits.find((a) => a.actionCode === 'order.cancel_own');
+    expect((audit?.after as { closedPaymentIds?: string[] }).closedPaymentIds).toEqual([attemptId]);
+  });
+
+  it('BR-330: the expiry sweep closes the attempt too, and a second run closes nothing more', async () => {
+    const w = world();
+    const order = await placePending(w);
+    w.advance(16 * 60_000);
+    audits.length = 0;
+    expect(await w.payments.expireUnpaidOrders(100)).toEqual({ scanned: 1, expired: 1 });
+    expect(paymentOf(w, order.id).status).toBe('EXPIRED');
+    expect(await w.payments.expireUnpaidOrders(100)).toEqual({ scanned: 0, expired: 0 });
+    expect(w.writes.filter((x) => x.startsWith('payment.closed'))).toEqual([`payment.closed:${order.id}`]);
+    expect((audits.find((a) => a.actionCode === 'order.payment.expire')?.after as { closedPaymentIds?: string[] }).closedPaymentIds).toHaveLength(1);
+  });
+
+  it('BR-330: closePaymentAttempts (the admin cancel / reassign entry point) closes the open attempt once and is replay-safe', async () => {
+    const w = world();
+    const order = await placePending(w);
+    const first = await w.payments.closePaymentAttempts({} as never, order.id);
+    const second = await w.payments.closePaymentAttempts({} as never, order.id);
+    expect(first).toHaveLength(1);
+    expect(second).toEqual([]);
+    expect(paymentOf(w, order.id).status).toBe('EXPIRED');
+  });
+
+  it('BR-330: verify on a closed attempt is 409 ORDER_PAYMENT_EXPIRED even for a still-PENDING_PAYMENT (reassigned) order; nothing is confirmed or recorded', async () => {
+    const w = world();
+    const order = await placePending(w);
+    await w.payments.closePaymentAttempts({} as never, order.id);
+    // Not signed by this gateway order at all: refused as expired, never as a signature problem.
+    await expect(w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: 'order_other', razorpayPaymentId: 'p', razorpaySignature: 'bad' }))
+      .rejects.toMatchObject({ code: 'ORDER_PAYMENT_EXPIRED', status: 409 });
+    const gid = order.payment!.gatewayOrderId;
+    await expect(w.service.verifyPayment(w.actor, aScope(), order.id, { razorpayOrderId: gid, razorpayPaymentId: 'p', razorpaySignature: 'bad' }))
+      .rejects.toMatchObject({ code: 'ORDER_PAYMENT_EXPIRED', status: 409 });
+    expect(w.orders.get(order.id)!.record.status).toBe('PENDING_PAYMENT');
+    expect(w.orders.get(order.id)!.record.paymentStatus).toBe('PENDING');
+    expect(w.writes.some((x) => x.startsWith('convert:') || x === 'order.confirmed' || x === 'order.refund_due')).toBe(false);
+    expect(w.invoiceCalls).toEqual([]);
+  });
+
+  it('BR-330: a correctly signed verify on a closed attempt (money already at the gateway) is the refund-due safety net: 409, order cancelled, payment REFUND_DUE, never confirmed', async () => {
+    const w = world();
+    const order = await placePending(w);
+    const gid = order.payment!.gatewayOrderId;
+    await w.payments.closePaymentAttempts({} as never, order.id);
+    await expect(w.service.verifyPayment(w.actor, aScope(), order.id, verifyBody(gid, 'pay_paid_early')))
+      .rejects.toMatchObject({ code: 'ORDER_PAYMENT_EXPIRED', status: 409 });
+    const stored = w.orders.get(order.id)!.record;
+    expect(stored.status).toBe('CANCELLED');
+    expect(stored.paymentStatus).toBe('REFUND_DUE');
+    expect(w.writes.some((x) => x.startsWith('convert:'))).toBe(false);
+    expect(w.invoiceCalls).toEqual([]);
+  });
+
+  it('BR-330: a late payment.captured webhook after the attempt was closed by a customer cancel still goes to REFUND_DUE (the safety net)', async () => {
+    const w = world();
+    const order = await placePending(w);
+    await w.service.cancelOwnOrder(w.actor, aScope(), order.id, 'x');
+    const hook = await w.payments.handleWebhookEvent({ event: 'payment.captured', createdAt: 0, rawPayload: {}, payment: { paymentId: 'pay_late', orderId: order.payment!.gatewayOrderId, amountPaise: 18900, currency: 'INR', status: 'captured' } });
+    expect(hook).toEqual({ handled: true, duplicate: false });
+    const stored = w.orders.get(order.id)!.record;
+    expect(stored.status).toBe('CANCELLED');
+    expect(stored.paymentStatus).toBe('REFUND_DUE');
+    expect(paymentOf(w, order.id).status).toBe('CAPTURED');
+  });
+
+  it('BR-330: the order read reports a closed attempt as EXPIRED, an open one as OPEN; a CANCELLED order carries no payment block', async () => {
+    const w = world();
+    const order = await placePending(w);
+    expect((await w.service.getOrder(w.actor, aScope(), order.id)).payment?.status).toBe('OPEN');
+    await w.payments.closePaymentAttempts({} as never, order.id);
+    const read = await w.service.getOrder(w.actor, aScope(), order.id);
+    expect(read.status).toBe('PENDING_PAYMENT');
+    expect(read.payment?.status).toBe('EXPIRED');
+    await w.service.cancelOwnOrder(w.actor, aScope(), order.id, 'x');
+    expect((await w.service.getOrder(w.actor, aScope(), order.id)).payment).toBeUndefined();
+  });
+
+  it('BR-330: replaying the checkout key of an order whose attempt was closed returns it as EXPIRED, never a fresh payable gateway order', async () => {
+    const w = world();
+    const first = await placePending(w, 'UPI', 'k-retry');
+    await w.payments.closePaymentAttempts({} as never, first.id);
+    const replay = await placePending(w, 'UPI', 'k-retry');
+    expect(replay.id).toBe(first.id);
+    expect(replay.payment?.status).toBe('EXPIRED');
+    expect(w.gatewayCalls).toHaveLength(1);
+  });
+
+  it('BR-330: a successful capture still confirms normally and does not close anything (attempt ends CAPTURED)', async () => {
+    const w = world();
+    const order = await placePending(w);
+    const gid = order.payment!.gatewayOrderId;
+    await w.service.verifyPayment(w.actor, aScope(), order.id, verifyBody(gid));
+    expect(paymentOf(w, order.id).status).toBe('CAPTURED');
+    expect(w.writes.some((x) => x.startsWith('payment.closed'))).toBe(false);
   });
 });

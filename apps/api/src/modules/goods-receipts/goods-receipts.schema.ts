@@ -59,6 +59,14 @@ const MEASURED_VALUE_COLUMN_MAX = 9_999_999.999;
  */
 export const QC_PHOTOS_MAX = 5;
 
+/**
+ * BR-314: the most photos one goods receipt (`photoUploadIds`, GRN_PHOTO) and one quality-check point
+ * (`items[].photoUploadIds`, QC_ITEM_PHOTO) carry. The SAME limit as a quality check's own photos,
+ * not a number of their own: one source, so the three photo fields cannot drift apart.
+ */
+export const GRN_PHOTOS_MAX = QC_PHOTOS_MAX;
+export const QC_ITEM_PHOTOS_MAX = QC_PHOTOS_MAX;
+
 export const grnStatuses = [
   'AWAITING_QC',
   'ACCEPTED',
@@ -114,7 +122,17 @@ export const createGoodsReceiptBody = z
       message: 'grossQtyKg must be greater than 0',
     }),
     vehicleNumber: z.string().max(20).optional(),
-    photos: z.array(z.string()).max(5).default([]),
+    // BR-314: the receipt's photos are the caller's own GRN_PHOTO uploads, by upload id; the service stores
+    // their storage keys and every response serves them as signed read URLs. Optional rather than
+    // defaulted, so a body without it parses as before and keeps its Idempotency-Key binding (BR-118).
+    photoUploadIds: z
+      .array(z.string().uuid('photoUploadIds must be upload ids (UUIDs)'))
+      .max(GRN_PHOTOS_MAX, `At most ${GRN_PHOTOS_MAX} photos`)
+      .optional(),
+    // BR-314: a stored key is a claim on a storage object that is now signed for reading, so a
+    // caller-chosen string is refused exactly as on a quality check. Kept as an (empty) array so a body
+    // that sends `photos: []` still passes `.strict()`.
+    photos: z.array(z.string()).max(0, 'photos cannot be set; attach photos with photoUploadIds (BR-314)').default([]),
     remarks: z.string().max(500).optional(),
     // BR-123: optional, both or neither (checked below). Optional rather than defaulted, so a body
     // without them parses to exactly what it did before and keeps its Idempotency-Key binding.
@@ -151,7 +169,14 @@ export const qualityCheckItemInput = z
     passed: z.boolean(),
     measuredValue: z.number().finite().min(0).max(MEASURED_VALUE_COLUMN_MAX).optional(),
     remarks: z.string().max(500).optional(),
-    photoKeys: z.array(z.string()).max(5).default([]),
+    // BR-314: this point's photos are the caller's own QC_ITEM_PHOTO uploads, by upload id (stored as
+    // storage keys, served as signed URLs). Optional rather than defaulted (BR-118 binding).
+    photoUploadIds: z
+      .array(z.string().uuid('photoUploadIds must be upload ids (UUIDs)'))
+      .max(QC_ITEM_PHOTOS_MAX, `At most ${QC_ITEM_PHOTOS_MAX} photos`)
+      .optional(),
+    // BR-314: a caller-chosen key is refused like the check's own `photos`; only the empty list parses.
+    photoKeys: z.array(z.string()).max(0, 'photoKeys cannot be set; attach photos with photoUploadIds (BR-314)').default([]),
     condition: z.enum(qcConditionLevels).optional(),
   })
   .strict();
@@ -341,7 +366,9 @@ export const qualityCheckItemResponse = z.object({
   // loosely so the in-memory test repos that echo the request's number still type-check.
   measuredValue: z.union([z.string(), z.number()]).nullable().optional(),
   remarks: z.string().nullable().optional(),
-  photoKeys: z.array(z.string()),
+  // BR-314: this point's photos as short-lived signed read URLs, never storage keys. (The stored
+  // keys are `StoredQualityCheckItem.photoKeys` in the repo; they never reach a response.)
+  photos: z.array(z.string()),
   // BR-120: null when the inspector gave no condition.
   condition: z.enum(qcConditionLevels).nullable().optional(),
 });

@@ -22,6 +22,7 @@ import type { UploadRow, UploadsRepo } from '../uploads/uploads.repo.js';
 import { createUploadsService } from '../uploads/uploads.service.js';
 import type { GoodsReceiptsRepo } from './goods-receipts.repo.js';
 import {
+  createGoodsReceiptBody,
   qcParameters,
   qualityCheckCreateBody,
   type GoodsReceiptResponse,
@@ -297,5 +298,29 @@ describe('BR-314g: who may sign a QC_PHOTO upload', () => {
     }
     const pdf = await rejection(service.signUpload(aSubWarehouseAdmin(WH), { purpose: 'QC_PHOTO', contentType: 'application/pdf', sizeBytes: 2048 }));
     expect(pdf.status).toBe(422);
+  });
+});
+
+// BR-314h is the LEGACY side: the free-string fields stay refused (only the empty list parses), now that the
+// proper way in exists (photoUploadIds, goods-receipts.photos.test.ts BR-314i..BR-314m).
+describe('BR-314h: the two other photo fields never take a caller-chosen storage key', () => {
+  it('BR-314h: a per-item photoKeys entry on a quality check is still refused (422 on items.N.photoKeys); an empty array still parses', () => {
+    const items = qcParameters.map((parameter, i) => ({ parameter, score: 3, passed: false, ...(i === 0 ? { photoKeys: ['farmer_document/someone-else.pdf'] } : {}) }));
+    const bad = qualityCheckCreateBody.safeParse(rawBody({ items }));
+    expect(bad.success).toBe(false);
+    expect(bad.success ? [] : bad.error.issues.map((i) => i.path.join('.'))).toContain('items.0.photoKeys');
+    const ok = qualityCheckCreateBody.safeParse(rawBody({ items: qcParameters.map((parameter) => ({ parameter, score: 3, passed: false, photoKeys: [] })) }));
+    expect(ok.success).toBe(true);
+    // Absent stays absent-equivalent: defaults to [] so an old body keeps its Idempotency-Key binding.
+    expect(qualityCheckCreateBody.parse(rawBody()).items[0]!.photoKeys).toEqual([]);
+  });
+
+  it('BR-314h: GoodsReceiptCreate.photos with any string is refused (422 on photos); an empty or absent list still parses', () => {
+    const base = { purchaseOrderId: newId(), warehouseId: newId(), grossQtyKg: '10.000' };
+    const bad = createGoodsReceiptBody.safeParse({ ...base, photos: ['qc_photo/not-mine.jpg'] });
+    expect(bad.success).toBe(false);
+    expect(bad.success ? [] : bad.error.issues.map((i) => i.path.join('.'))).toContain('photos');
+    expect(createGoodsReceiptBody.safeParse({ ...base, photos: [] }).success).toBe(true);
+    expect(createGoodsReceiptBody.parse(base).photos).toEqual([]);
   });
 });

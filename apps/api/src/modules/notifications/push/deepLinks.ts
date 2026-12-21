@@ -5,6 +5,7 @@ export type NotificationTemplateCode =
   | 'COUNTER_OFFER_RECEIVED'
   | 'COUNTER_OFFER_EXPIRING'
   | 'GOODS_RECEIVED'
+  | 'GOODS_RECEIPT_SHORT'
   | 'PAYOUT_RELEASED'
   | 'PAYOUT_REJECTED'
   | 'PAYOUT_INTIMATED'
@@ -63,6 +64,16 @@ export const NOTIFICATION_DEEP_LINKS: Record<NotificationTemplateCode, DeepLinkR
     };
   },
   GOODS_RECEIVED: (data) => {
+    const grnNumber = String(data['grnNumber'] ?? '');
+    return {
+      app: 'farmer-mobile',
+      screen: 'MainTabs',
+      url: `tohfa-farmer://app/main-tabs?tab=Listings&grn=${encodeURIComponent(grnNumber)}`,
+      params: { tab: 'Listings', grnNumber },
+    };
+  },
+  // BR-321: a delivery received short lands on the same farmer screen as a normal receipt.
+  GOODS_RECEIPT_SHORT: (data) => {
     const grnNumber = String(data['grnNumber'] ?? '');
     return {
       app: 'farmer-mobile',

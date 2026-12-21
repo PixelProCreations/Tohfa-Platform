@@ -698,7 +698,7 @@ const GRANT_CASES: readonly GrantCase[] = [
     permission: 'admin.staff.list_view',
     role: RoleCode.SUB_WH_ADMIN,
     expected: ScopeLevel.OWN,
-    because: 'BR-84 (owner instruction 2026-12-11, overturns the 2026-10-11 decision; sign-off pending): a Sub Warehouse Admin lists the floor staff of its OWN warehouse only, so it can take their attendance.',
+    because: 'BR-84 (owner instruction 2026-12-11, overturns the 2026-10-11 decision; owner-approved, confirmed in review Dec 2026): a Sub Warehouse Admin lists the floor staff of its OWN warehouse only, so it can take their attendance.',
   },
   {
     permission: 'customer.list.view',

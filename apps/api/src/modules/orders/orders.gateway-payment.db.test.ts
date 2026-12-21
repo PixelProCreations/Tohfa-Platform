@@ -26,6 +26,8 @@ import type { Actor } from '../../auth/requireAuth.js';
 import { createOrdersService } from './orders.service.js';
 import { createOrderPaymentService } from './orders.payment.service.js';
 import { ordersRepo } from './orders.repo.js';
+import { createFulfilmentService } from './fulfilment.service.js';
+import { createInMemoryIdempotencyStore } from '../../test/idempotencyStore.js';
 
 const SECRET = 'db_test_key_secret';
 const sign = (o: string, p: string) => createHmac('sha256', SECRET).update(`${o}|${p}`).digest('hex');
@@ -199,5 +201,160 @@ describeIfDatabase('BR-315/BR-316/BR-317: gateway-paid online orders (PostgreSQL
     const again = await payments.expireUnpaidOrders(1000);
     expect(await reservation()).toEqual({ reserved: '0.000', consumed: '0.000' });
     expect(again.expired).toBe(0);
+  });
+
+  // BR-317.6: the admin paths release the hold exactly like the customer cancel and the sweep do.
+  function adminFulfilment() {
+    const runTx = savepointRunner(client);
+    const service = createFulfilmentService({
+      db: client,
+      runTx,
+      idempotency: createInMemoryIdempotencyStore(),
+      events: { publish: async () => undefined },
+    });
+    return service;
+  }
+  async function adminUser(): Promise<{ actor: Actor; scope: ReturnType<typeof aScope> }> {
+    const userId = await insertUser(client, 'ADMIN', 'Order Admin');
+    return {
+      actor: { userId, roles: [{ code: RoleCode.SUPER_ADMIN }], farmerId: null, customerId: null },
+      scope: aScope({ permission: 'order.cancel', roleCode: RoleCode.SUPER_ADMIN, userId }),
+    };
+  }
+  const slotRows = async (orderId: string) =>
+    (await client.query<{ n: number }>(`SELECT COUNT(*)::int AS n FROM order_status_history WHERE order_id = $1 AND to_status = 'CANCELLED'`, [orderId])).rows[0]!.n;
+
+  it('BR-317 (DB): an admin cancel of a PENDING_PAYMENT online order releases the hold once, in the same transaction, with the audit row', async () => {
+    const { orders } = services();
+    const order = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-key-admin-cancel');
+    expect(await reservation()).toEqual({ reserved: '2.000', consumed: '0.000' });
+    const { actor, scope: adminScope } = await adminUser();
+    const fulfilment = adminFulfilment();
+    const res = await fulfilment.cancelOrder(actor, adminScope, order.id, { reason: 'customer called' }, 'admin-cancel-1');
+    expect(res.status).toBe('CANCELLED');
+    expect(await reservation()).toEqual({ reserved: '0.000', consumed: '0.000' });
+    expect(await saleRows(order.id)).toEqual([]);
+    expect(await slotRows(order.id)).toBe(1);
+    const lines = await client.query<{ status: string }>(`SELECT ci.status FROM cart_items ci JOIN orders o ON o.cart_id = ci.cart_id WHERE o.id = $1`, [order.id]);
+    expect(lines.rows).toEqual([{ status: 'RELEASED' }]);
+    const audit = await client.query<{ after: { released?: unknown[] } }>(
+      `SELECT "after" FROM audit_log WHERE entity_id = $1 AND action_code = 'order.cancel'`,
+      [order.id],
+    );
+    expect(audit.rows).toHaveLength(1);
+    expect(audit.rows[0]!.after.released).toHaveLength(1);
+    // A replay with the same key and a second attempt with a new key release nothing more.
+    await fulfilment.cancelOrder(actor, adminScope, order.id, { reason: 'customer called' }, 'admin-cancel-1');
+    await expect(fulfilment.cancelOrder(actor, adminScope, order.id, { reason: 'again' }, 'admin-cancel-2')).rejects.toMatchObject({ status: 409 });
+    expect(await reservation()).toEqual({ reserved: '0.000', consumed: '0.000' });
+  });
+
+  it('BR-317 (DB): reassigning a PENDING_PAYMENT online order releases the hold; a later capture cannot confirm it without stock and becomes REFUND_DUE', async () => {
+    const { orders, payments } = services();
+    const order = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-key-admin-reassign');
+    const otherWarehouse = newId();
+    await client.query(
+      `INSERT INTO warehouses (id, code, name, type, address, city, pincode)
+       VALUES ($1, $2, 'Other WH', 'MAIN', '2 Rd', 'Ooty', '643001')`,
+      [otherWarehouse, `WH-GW2-${otherWarehouse.slice(0, 6)}`],
+    );
+    const { actor, scope: adminScope } = await adminUser();
+    const moved = await adminFulfilment().assignWarehouse(actor, { ...adminScope, permission: 'order.warehouse.assign' }, order.id, { warehouseId: otherWarehouse });
+    expect(moved.status).toBe('PENDING_PAYMENT');
+    expect(await reservation()).toEqual({ reserved: '0.000', consumed: '0.000' });
+    const audit = await client.query<{ after: { released?: unknown[] } }>(
+      `SELECT "after" FROM audit_log WHERE entity_id = $1 AND action_code = 'order.warehouse.assign'`,
+      [order.id],
+    );
+    expect(audit.rows[0]!.after.released).toHaveLength(1);
+
+    // The hold is gone, so the capture must not confirm the order with no stock taken.
+    const gid = order.payment!.gatewayOrderId;
+    await expect(
+      orders.verifyPayment(customer(), scope(), order.id, { razorpayOrderId: gid, razorpayPaymentId: 'pay_db_re', razorpaySignature: sign(gid, 'pay_db_re') }),
+    ).rejects.toMatchObject({ code: 'ORDER_PAYMENT_EXPIRED' });
+    const row = await client.query<{ status: string; payment_status: string }>(`SELECT status, payment_status FROM orders WHERE id = $1`, [order.id]);
+    expect(row.rows[0]).toEqual({ status: 'CANCELLED', payment_status: 'REFUND_DUE' });
+    expect(await saleRows(order.id)).toEqual([]);
+    void payments;
+  });
+
+  // BR-330: the payment attempt (the `payments` row) ends together with the order's payability.
+  const attempt = async (orderId: string) =>
+    (await client.query<{ status: string }>(`SELECT status FROM payments WHERE ref_type = 'ORDER' AND ref_id = $1`, [orderId])).rows[0]!.status;
+
+  it('BR-330 (DB): customer cancel, expiry sweep and admin cancel each close the payment attempt in the same transaction', async () => {
+    let clock = new Date();
+    const { orders, payments } = services(() => clock);
+    const a = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-330-a');
+    expect(await attempt(a.id)).toBe('CREATED');
+    await orders.cancelOwnOrder(customer(), scope(), a.id, 'no');
+    expect(await attempt(a.id)).toBe('EXPIRED');
+
+    // Second order on a fresh cart hold: the sweep.
+    const w2 = await buildWorld(client);
+    world = w2;
+    const b = await orders.checkout(customer(), scope(), { ...body, warehouseId: w2.warehouseId }, 'db-330-b');
+    clock = new Date(new Date(b.payment!.expiresAt).getTime() + 1000);
+    await payments.expireUnpaidOrders(1000);
+    expect(await attempt(b.id)).toBe('EXPIRED');
+
+    const w3 = await buildWorld(client);
+    world = w3;
+    const c = await orders.checkout(customer(), scope(), { ...body, warehouseId: w3.warehouseId }, 'db-330-c');
+    const { actor, scope: adminScope } = await adminUser();
+    await adminFulfilment().cancelOrder(actor, adminScope, c.id, { reason: 'closed by admin' }, 'admin-330-c');
+    expect(await attempt(c.id)).toBe('EXPIRED');
+    const audit = await client.query<{ after: { closedPaymentIds?: string[] } }>(
+      `SELECT "after" FROM audit_log WHERE entity_id = $1 AND action_code = 'order.cancel'`,
+      [c.id],
+    );
+    expect(audit.rows[0]!.after.closedPaymentIds).toHaveLength(1);
+  });
+
+  it('BR-330 (DB): a warehouse reassignment closes the attempt; verify and a re-read then report EXPIRED / 409, and a paid-early capture is REFUND_DUE', async () => {
+    const { orders } = services();
+    const order = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-330-reassign');
+    const otherWarehouse = newId();
+    await client.query(
+      `INSERT INTO warehouses (id, code, name, type, address, city, pincode)
+       VALUES ($1, $2, 'Other WH', 'MAIN', '2 Rd', 'Ooty', '643001')`,
+      [otherWarehouse, `WH-GW3-${otherWarehouse.slice(0, 6)}`],
+    );
+    const { actor, scope: adminScope } = await adminUser();
+    await adminFulfilment().assignWarehouse(actor, { ...adminScope, permission: 'order.warehouse.assign' }, order.id, { warehouseId: otherWarehouse });
+    expect(await attempt(order.id)).toBe('EXPIRED');
+    const audit = await client.query<{ after: { closedPaymentIds?: string[] } }>(
+      `SELECT "after" FROM audit_log WHERE entity_id = $1 AND action_code = 'order.warehouse.assign'`,
+      [order.id],
+    );
+    expect(audit.rows[0]!.after.closedPaymentIds).toHaveLength(1);
+
+    const read = await orders.getOrder(customer(), scope(), order.id);
+    expect(read.status).toBe('PENDING_PAYMENT');
+    expect(read.payment?.status).toBe('EXPIRED');
+
+    const gid = order.payment!.gatewayOrderId;
+    await expect(orders.verifyPayment(customer(), scope(), order.id, { razorpayOrderId: gid, razorpayPaymentId: 'pay_x', razorpaySignature: 'forged' }))
+      .rejects.toMatchObject({ code: 'ORDER_PAYMENT_EXPIRED', status: 409 });
+    expect((await client.query<{ status: string }>(`SELECT status FROM orders WHERE id = $1`, [order.id])).rows[0]!.status).toBe('PENDING_PAYMENT');
+
+    // Money already captured before the change: the safety net refunds, never confirms.
+    await expect(orders.verifyPayment(customer(), scope(), order.id, { razorpayOrderId: gid, razorpayPaymentId: 'pay_early', razorpaySignature: sign(gid, 'pay_early') }))
+      .rejects.toMatchObject({ code: 'ORDER_PAYMENT_EXPIRED' });
+    const row = await client.query<{ status: string; payment_status: string }>(`SELECT status, payment_status FROM orders WHERE id = $1`, [order.id]);
+    expect(row.rows[0]).toEqual({ status: 'CANCELLED', payment_status: 'REFUND_DUE' });
+    expect(await attempt(order.id)).toBe('CAPTURED');
+  });
+
+  it('BR-330 (DB): a counter / confirmed order is untouched: a CONFIRMED online order keeps its CAPTURED attempt through an admin cancel attempt', async () => {
+    const { orders } = services();
+    const order = await orders.checkout(customer(), scope(), { ...body, warehouseId: world.warehouseId }, 'db-330-confirmed');
+    const gid = order.payment!.gatewayOrderId;
+    await orders.verifyPayment(customer(), scope(), order.id, { razorpayOrderId: gid, razorpayPaymentId: 'pay_ok', razorpaySignature: sign(gid, 'pay_ok') });
+    expect(await attempt(order.id)).toBe('CAPTURED');
+    const { actor, scope: adminScope } = await adminUser();
+    await adminFulfilment().cancelOrder(actor, adminScope, order.id, { reason: 'x' }, 'admin-330-conf');
+    expect(await attempt(order.id)).toBe('CAPTURED');
   });
 });

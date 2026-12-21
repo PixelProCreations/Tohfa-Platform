@@ -13,6 +13,13 @@
  *   BR-317  an unpaid order is cancelled by the customer or expired by the sweep after
  *           system_config `checkout.gateway_payment_window_minutes`; its hold and slot are released.
  *           A capture that arrives after that marks the order REFUND_DUE (never re-confirms it).
+ *   BR-330  the payment expires WITH the order: every transition that makes a PENDING_PAYMENT order
+ *           unpayable (customer cancel, admin cancel, expiry sweep, warehouse reassignment) closes its
+ *           open `payments` attempt (CREATED/AUTHORIZED -> EXPIRED) in the SAME transaction, so verify
+ *           answers 409 ORDER_PAYMENT_EXPIRED and the order read reports `payment.status: EXPIRED`
+ *           before the customer can pay. The REFUND_DUE path above remains only as the safety net for
+ *           money already captured at the gateway. Razorpay has no "cancel order" API, so the gateway
+ *           order itself stays open; it simply can no longer be verified here.
  *
  * Why the provider seam looks like this: the gateway abstraction (`src/payments`) is the one the
  * wallet top-up already uses. Under PAYMENT_PROVIDER=mock the gateway order id is synthetic, but the
@@ -98,7 +105,13 @@ export interface OrderPaymentService {
   /** BR-315: open the Razorpay order for `amount` (receipt = order number). 503 on failure. */
   openGatewayOrder(params: { amount: Money; orderNumber: string }): Promise<{ gatewayOrderId: string }>;
 
-  /** The `payment` block of a PENDING_PAYMENT order; null for anything else. */
+  /**
+   * BR-330: closes the order's open payment attempt(s) on the caller's transaction (the order must
+   * already be locked by it). Returns the closed attempt ids ([] when none was open: replay-safe).
+   */
+  closePaymentAttempts(tx: Executor, orderId: string): Promise<string[]>;
+
+  /** The `payment` block of a PENDING_PAYMENT order (OPEN or EXPIRED, BR-330); null for anything else. */
   paymentBlock(db: Executor, orderId: string, status: string): Promise<OrderGatewayPaymentResponse | null>;
 
   /**
@@ -227,7 +240,12 @@ export function createOrderPaymentService(opts: {
         amount: parseMoney(payment.amount),
         currency: 'INR',
         expiresAt: payment.expiresAt.toISOString(),
+        status: payment.status === 'EXPIRED' ? 'EXPIRED' : 'OPEN',
       };
+    },
+
+    closePaymentAttempts(tx, orderId) {
+      return repo.closeOpenOrderPayments(tx, orderId);
     },
 
     async verify(_customerId, actorUserId, order, body) {
@@ -240,14 +258,27 @@ export function createOrderPaymentService(opts: {
       }
       const invalid = () =>
         new AppError('PAYMENT_SIGNATURE_INVALID', { status: 422, detail: 'The payment signature does not verify for this order.' });
-      if (body.razorpayOrderId !== payment.gatewayOrderId) throw invalid();
+      const expired = () =>
+        new AppError('ORDER_PAYMENT_EXPIRED', {
+          status: 409,
+          detail: 'This payment has expired because the order was cancelled or changed. It can no longer be paid.',
+        });
       const k = keys();
-      if (!k.keySecret) throw unavailable('Online payment is not configured (Razorpay key secret is missing).');
       // The mock provider has no Razorpay sheet to sign anything: it accepts its own stand-in token.
       const mockSigned = k.provider === 'mock' && config.NODE_ENV !== 'production' && body.razorpaySignature === MOCK_CHECKOUT_SIGNATURE;
-      if (!mockSigned && !verifyCheckoutSignature(payment.gatewayOrderId, body.razorpayPaymentId, body.razorpaySignature, k.keySecret)) {
-        throw invalid();
-      }
+      const signatureOk =
+        body.razorpayOrderId === payment.gatewayOrderId &&
+        k.keySecret !== '' &&
+        (mockSigned || verifyCheckoutSignature(payment.gatewayOrderId, body.razorpayPaymentId, body.razorpaySignature, k.keySecret));
+      // BR-330: the attempt was closed (or the order cancelled): there is nothing to pay any more. A
+      // verify WITHOUT a genuine signature is simply refused. One WITH a genuine signature is a
+      // customer who already paid at the gateway before the change: it still goes through
+      // confirmCapture below, which records the money as REFUND_DUE (the safety net) and never confirms.
+      const closed = payment.status === 'EXPIRED' || order.status === 'CANCELLED';
+      if (closed && !signatureOk) throw expired();
+      if (body.razorpayOrderId !== payment.gatewayOrderId) throw invalid();
+      if (!k.keySecret) throw unavailable('Online payment is not configured (Razorpay key secret is missing).');
+      if (!signatureOk) throw invalid();
 
       // Already confirmed by an earlier verify or by the webhook: idempotent success.
       if (order.status !== 'PENDING_PAYMENT' && order.status !== 'CANCELLED' && order.paymentStatus === 'PAID') {
@@ -266,10 +297,14 @@ export function createOrderPaymentService(opts: {
         } catch (err) {
           // The webhook still confirms; the app polls GET /orders/{id}.
           logger.warn({ err, orderId: order.id }, 'payment verify: gateway fetchPayment failed; answering pending');
+          if (closed) throw expired();
           return 'pending';
         }
       }
-      if (captured === null) return 'pending';
+      if (captured === null) {
+        if (closed) throw expired();
+        return 'pending';
+      }
       if (captured.orderId && captured.orderId !== payment.gatewayOrderId) throw invalid();
       if (captured.amountPaise !== totalPaise) {
         throw new AppError('PAYMENT_AMOUNT_MISMATCH', {
@@ -278,9 +313,7 @@ export function createOrderPaymentService(opts: {
         });
       }
       if (captured.status !== 'captured') {
-        if (order.status === 'CANCELLED') {
-          throw new AppError('ORDER_PAYMENT_EXPIRED', { status: 409, detail: 'This order was cancelled before the payment completed.' });
-        }
+        if (closed) throw expired();
         return 'pending';
       }
 
@@ -328,6 +361,18 @@ export function createOrderPaymentService(opts: {
             const issuedBy = input.actorUserId ?? order.customerUserId;
             if (issuedBy === null) throw new AppError('INTERNAL', { detail: `Order ${order.id} has no customer user to issue its invoice to.` });
             const items = await repo.findPendingOrderCheckoutItems(tx, order.id);
+            // BR-317: no held line left means the hold was released (an admin reassigned the order
+            // while it awaited payment). Confirming would take no stock at all, so it is the same
+            // outcome as a hold whose batch lost its quantity: cancelled, payment REFUND_DUE.
+            // BR-330: a closed attempt says the same thing from the payment side (the platform expired
+            // this payment); never confirm against it even if a line were somehow still held.
+            const attempt = await repo.findOrderPayment(tx, order.id);
+            if (items.length === 0 || attempt?.status === 'EXPIRED') {
+              throw new AppError('STOCK_UNAVAILABLE', {
+                status: 409,
+                detail: `Order ${order.id} has no held stock to confirm against (its hold was released or its payment expired).`,
+              });
+            }
             await ordersRepo.convertAllocationsAndAppendStockLedger(tx, items, order.id, order.warehouseId, issuedBy);
             if (!(await repo.markOrderConfirmedPaid(tx, order.id))) {
               throw new AppError('CONFLICT', { detail: `Order ${order.id} changed while its payment was being confirmed.` });
@@ -464,6 +509,8 @@ export function createOrderPaymentService(opts: {
       if (order.fulfillmentType === 'DELIVERY' && order.deliveryDate && order.deliverySlot) {
         await repo.releaseDeliverySlot(tx, order.warehouseId, order.deliveryDate, order.deliverySlot);
       }
+      // BR-330: the payment page expires with the order, in this same transaction.
+      const closedPaymentIds = await repo.closeOpenOrderPayments(tx, order.id);
       await repo.insertStatusHistory(tx, {
         orderId: order.id,
         from: 'PENDING_PAYMENT',
@@ -480,7 +527,7 @@ export function createOrderPaymentService(opts: {
         entityId: order.id,
         warehouseId: order.warehouseId,
         before: { status: 'PENDING_PAYMENT', paymentStatus: order.paymentStatus },
-        after: { status: 'CANCELLED', reason: by.reason, released },
+        after: { status: 'CANCELLED', reason: by.reason, released, closedPaymentIds },
         changedFields: ['status', 'cancellationReason'],
       });
       return true;

@@ -5,7 +5,7 @@
 import type { Express } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, expect, it } from 'vitest';
-import { RoleCode, ScopeLevel, parseMoney } from '@tohfa/shared-types';
+import { RoleCode, ScopeLevel, add, parseMoney, subtract } from '@tohfa/shared-types';
 import { createApp } from '../../app.js';
 import { signAccessToken } from '../../auth/jwt.js';
 import { pool } from '../../db/pool.js';
@@ -79,10 +79,10 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
     expect(enabledBefore).toBe(true);
   });
 
-  it('BR-150g/f (amended by BR-327): lookup names a real customer, masks the mobile; disabled and unknown numbers get the identical 404', async () => {
+  it('BR-150g/f: lookup masks a real customer; disabled and unknown numbers get the identical 404', async () => {
     const ok = await request(app).post('/v1/wallets/me/transfers/lookup').set(auth('a')).send({ mobile: people.b.mobile });
     expect(ok.status, JSON.stringify(ok.body)).toBe(200);
-    expect(ok.body).toEqual({ displayName: 'Bala Kumar', mobileMasked: expect.stringMatching(/^\*+\d{4}$/) });
+    expect(ok.body).toEqual({ displayName: 'B*** K***', mobileMasked: expect.stringMatching(/^\*+\d{4}$/) });
     const pick = (b: Record<string, unknown>) => ({ code: b['code'], status: b['status'], title: b['title'], detail: b['detail'] });
     const disabled = await request(app).post('/v1/wallets/me/transfers/lookup').set(auth('a')).send({ mobile: people.d.mobile });
     const unknown = await request(app).post('/v1/wallets/me/transfers/lookup').set(auth('a')).send({ mobile: `+9198799${tail}` });
@@ -177,6 +177,38 @@ describeIfDatabase('BR-150 wallet transfers over HTTP', () => {
     }
     expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
     expect(statuses[10]).toBe(429);
+  });
+
+  it('BR-327 (fee): the fee is its own sender ledger row; debits = credits + fee; a replay writes nothing more; the balance triggers do the rest', async () => {
+    const feeBefore = (await q<{ value: unknown }>(`SELECT value FROM system_config WHERE key = 'wallet_transfer.fee'`))[0]?.value;
+    await q(`UPDATE system_config SET value = '"1.50"'::jsonb WHERE key = 'wallet_transfer.fee'`);
+    try {
+      const bBefore = parseMoney(await balance('b'));
+      const cBefore = parseMoney(await balance('c'));
+      const key = `wt-e2e-fee-${newId()}`;
+      const body = { recipientMobile: people.c.mobile, amount: '10.00' };
+      const first = await send('b', key, body);
+      expect(first.status, JSON.stringify(first.body)).toBe(201);
+      expect(first.body).toMatchObject({ amount: '10.00', fee: '1.50', total: '11.50' });
+      const replay = await send('b', key, body);
+      expect(replay.body).toEqual(first.body);
+      const legs = await q<{ type: string; direction: string; amount: string; wallet_id: string }>(
+        `SELECT type::text AS type, direction::text AS direction, amount::text AS amount, wallet_id
+           FROM wallet_transactions WHERE ref_type = 'WALLET_TRANSFER' AND ref_id = $1 ORDER BY type`, [first.body.id]);
+      expect(legs).toEqual([
+        { type: 'TRANSFER_FEE', direction: 'DEBIT', amount: '1.50', wallet_id: people.b.walletId },
+        { type: 'TRANSFER_IN', direction: 'CREDIT', amount: '10.00', wallet_id: people.c.walletId },
+        { type: 'TRANSFER_OUT', direction: 'DEBIT', amount: '10.00', wallet_id: people.b.walletId },
+      ]);
+      const link = await q<{ fee_txn_id: string | null }>(`SELECT fee_txn_id FROM wallet_transfers WHERE id = $1`, [first.body.id]);
+      const feeRow = await q<{ id: string }>(`SELECT id FROM wallet_transactions WHERE ref_id = $1 AND type = 'TRANSFER_FEE'`, [first.body.id]);
+      expect(link[0]!.fee_txn_id).toBe(feeRow[0]!.id);
+      expect(await balance('b')).toBe(subtract(bBefore, parseMoney('11.50')));
+      expect(await balance('c')).toBe(add(cBefore, parseMoney('10.00')));
+      expect(first.body.balanceAfter).toBe(await balance('b'));
+    } finally {
+      await q(`UPDATE system_config SET value = $1::jsonb WHERE key = 'wallet_transfer.fee'`, [JSON.stringify(feeBefore ?? '0.00')]);
+    }
   });
 
   it('BR-150a: switching the flag off stops sends immediately', async () => {

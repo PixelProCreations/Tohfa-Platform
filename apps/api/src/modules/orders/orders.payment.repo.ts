@@ -96,6 +96,13 @@ export interface OrderPaymentRepo {
   /** A capture for a CANCELLED order: payment_status -> REFUND_DUE. False when nothing changed. */
   markOrderRefundDue(db: Executor, orderId: string): Promise<boolean>;
 
+  /**
+   * BR-330: closes the order's still-open payment attempt(s) (CREATED / AUTHORIZED -> EXPIRED) and
+   * returns their ids; a second call finds none open and returns []. A CAPTURED / REFUNDED attempt is
+   * never touched, so closing is safe to call for any order transition.
+   */
+  closeOpenOrderPayments(db: Executor, orderId: string): Promise<string[]>;
+
   /** PENDING_PAYMENT -> CANCELLED. False when the order was no longer PENDING_PAYMENT. */
   cancelPendingOrder(db: Executor, orderId: string, reason: string): Promise<boolean>;
 
@@ -253,6 +260,17 @@ export const orderPaymentRepo: OrderPaymentRepo = {
       [orderId],
     );
     return (res.rowCount ?? 0) > 0;
+  },
+
+  async closeOpenOrderPayments(db, orderId) {
+    const res = await db.query<{ id: string }>(
+      `UPDATE payments
+          SET status = 'EXPIRED', updated_at = now()
+        WHERE ref_type = 'ORDER' AND ref_id = $1 AND status IN ('CREATED', 'AUTHORIZED')
+        RETURNING id`,
+      [orderId],
+    );
+    return res.rows.map((r) => r.id);
   },
 
   async cancelPendingOrder(db, orderId, reason) {

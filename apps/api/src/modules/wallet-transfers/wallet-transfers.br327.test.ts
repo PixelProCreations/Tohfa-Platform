@@ -4,7 +4,7 @@
  * pattern as wallet-transfers.test.ts.
  */
 import { describe, expect, it } from 'vitest';
-import { RoleCode, ScopeLevel, add, greaterThan, parseMoney, subtract, type Money } from '@tohfa/shared-types';
+import { RoleCode, ScopeLevel, add, greaterThan, parseMoney, subtract, toPaise, type Money } from '@tohfa/shared-types';
 import type { Actor } from '../../auth/requireAuth.js';
 import type { AuditEntry } from '../../audit/auditLog.js';
 import type { Executor } from '../../db/pool.js';
@@ -64,7 +64,7 @@ class World {
   wallets: WalletRepo = {
     findWalletByOwner: async (_db, _t, id) => this.wallet(id),
     createWallet: async (_db, _t, id) => { this.balances.set(`w-${id}`, parseMoney('0')); return this.wallet(id)!; },
-    findWalletBalance: async () => null,
+    findWalletBalance: async (_db, id) => this.balances.get(id) ?? null,
     insertTransaction: async () => { throw new Error('unused'); },
     findTransactionByIdempotencyKey: async () => null,
     listTransactions: async () => ({ items: [], nextCursor: null, hasMore: false }),
@@ -213,9 +213,10 @@ describe('BR-327: wallet ID (public wallet code)', () => {
     expect(createTransferBody.safeParse({ ...base, recipientMobile: B.mobile, otp: { challengeId: 'x', code: '123456' } }).success).toBe(false);
   });
 
-  it('BR-327c: lookup by wallet code returns the trimmed full name and the masked mobile, never ids', async () => {
+  it('BR-327c: lookup by wallet code returns the MASKED name (BR-150g) and the masked mobile, never ids', async () => {
     const r = await new World().service().lookup(actorA, { walletCode: B.wallet_code });
-    expect(r).toEqual({ displayName: 'Bala  Kumar', mobileMasked: '*********0002' });
+    expect(r).toEqual({ displayName: 'B*** K***', mobileMasked: '*********0002' });
+    expect(JSON.stringify(r)).not.toContain('Bala');
     expect(JSON.stringify(r)).not.toContain(B.mobile);
     expect(JSON.stringify(r)).not.toContain(B.customer_id);
   });
@@ -228,9 +229,9 @@ describe('BR-327: wallet ID (public wallet code)', () => {
     await expect(svc.requestOtp(actorA, { recipientWalletCode: A.wallet_code, amount: '10.00' })).rejects.toMatchObject({ code: 'WALLET_TRANSFER_SELF' });
   });
 
-  it('BR-327e: lookup by mobile now shows the full (trimmed) name: owner decision, UNCONFIRMED', async () => {
+  it('BR-327e: lookup by mobile keeps the masked name of BR-150g: a customer never sees another customer\'s full name', async () => {
     const r = await new World().service().lookup(actorA, { mobile: B.mobile });
-    expect(r).toEqual({ displayName: 'Bala  Kumar', mobileMasked: '*********0002' });
+    expect(r).toEqual({ displayName: 'B*** K***', mobileMasked: '*********0002' });
   });
 });
 
@@ -258,7 +259,7 @@ describe('BR-327: OTP-confirmed transfer', () => {
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '500.00' });
     const res = await svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '500.00', otp }, 'k1');
     expect(res).toMatchObject({ amount: '500.00', fee: '0.00', total: '500.00', balanceAfter: '500.00', status: 'COMPLETED' });
-    expect(res.counterparty.displayName).toBe('Bala  Kumar');
+    expect(res.counterparty.displayName).toBe('B*** K***');
     await expect(svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '500.00', otp }, 'k2')).rejects.toMatchObject({ code: 'OTP_INVALID' });
     expect(w.transfers).toHaveLength(1);
     expect(w.balances.get(`w-${A.customer_id}`)).toBe('500.00');
@@ -366,7 +367,7 @@ describe('BR-327: OTP-confirmed transfer', () => {
 });
 
 describe('BR-327: fee from config', () => {
-  it('BR-327s: the sender is debited amount + fee exactly in paise; the recipient is credited the amount', async () => {
+  it('BR-327s: the ledger records amount and fee as separate rows: sender TRANSFER_OUT amount + TRANSFER_FEE fee, recipient TRANSFER_IN amount, all in paise', async () => {
     const w = new World(); fund(w, A, '1000.00'); w.config.fee = '2.35';
     const svc = w.service();
     const q = await svc.requestOtp(actorA, { recipientMobile: B.mobile, amount: '0.10' }).catch((e: unknown) => e);
@@ -374,9 +375,45 @@ describe('BR-327: fee from config', () => {
     const otp = await otpFor(svc, { recipientMobile: B.mobile, amount: '100.20' });
     const res = await svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '100.20', otp }, 'k1');
     expect(res).toMatchObject({ amount: '100.20', fee: '2.35', total: '102.55', balanceAfter: '897.45' });
-    expect(w.ledger.map((l) => [l.direction, l.amount])).toEqual([['DEBIT', '102.55'], ['CREDIT', '100.20']]);
+    expect(w.ledger.map((l) => [l.direction, l.type, l.amount])).toEqual([
+      ['DEBIT', 'TRANSFER_OUT', '100.20'],
+      ['DEBIT', 'TRANSFER_FEE', '2.35'],
+      ['CREDIT', 'TRANSFER_IN', '100.20'],
+    ]);
+    // Conservation: what the sender lost = what the recipient gained + the fee row.
+    const sum = (dir: string, wallet?: string) => w.ledger.filter((l) => l.direction === dir && (wallet === undefined || l.walletId === wallet)).reduce((t, l) => toPaise(l.amount) + t, 0);
+    expect(sum('DEBIT')).toBe(sum('CREDIT') + toPaise('2.35' as Money));
+    expect(w.ledger.every((l) => l.walletId === `w-${A.customer_id}` || l.type === 'TRANSFER_IN')).toBe(true);
     expect(w.transfers[0]!.amount).toBe('100.20');
-    expect(w.audits[0]!.after).toMatchObject({ amount: '100.20', fee: '2.35', total: '102.55' });
+    expect(w.transfers[0]!.feeTxnId).toBe(w.ledger[1]!.id);
+    expect(w.audits[0]!.after).toMatchObject({ amount: '100.20', fee: '2.35', total: '102.55', feeTxnId: w.ledger[1]!.id });
+  });
+
+  it('BR-327s: a zero fee writes no fee row at all', async () => {
+    const w = new World(); fund(w, A, '1000.00'); w.config.fee = '0.00'; w.config.otpRequired = false;
+    const res = await w.service().send(actorA, scope, { recipientMobile: B.mobile, amount: '100.00' }, 'k1');
+    expect(w.ledger.map((l) => [l.direction, l.type, l.amount])).toEqual([['DEBIT', 'TRANSFER_OUT', '100.00'], ['CREDIT', 'TRANSFER_IN', '100.00']]);
+    expect(w.transfers[0]!.feeTxnId).toBeNull();
+    expect(res).toMatchObject({ fee: '0.00', total: '100.00', balanceAfter: '900.00' });
+  });
+
+  it('BR-327s: replaying the Idempotency-Key returns the first answer and writes no second set of rows (fee included)', async () => {
+    const w = new World(); fund(w, A, '1000.00'); w.config.fee = '2.35'; w.config.otpRequired = false;
+    const svc = w.service();
+    const first = await svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '100.00' }, 'kr');
+    const again = await svc.send(actorA, scope, { recipientMobile: B.mobile, amount: '100.00' }, 'kr');
+    expect(again).toEqual(first);
+    expect(w.ledger).toHaveLength(3);
+    expect(w.balances.get(`w-${A.customer_id}`)).toBe('897.65');
+  });
+
+  it('BR-327s: a balance that covers the amount but not amount + fee is 402 WALLET_INSUFFICIENT for the TOTAL, and nothing is written', async () => {
+    const w = new World(); fund(w, A, '101.00'); w.config.fee = '2.35'; w.config.otpRequired = false;
+    const err = await w.service().send(actorA, scope, { recipientMobile: B.mobile, amount: '100.00' }, 'k1').catch((e: unknown) => e);
+    expect(err).toMatchObject({ code: 'WALLET_INSUFFICIENT', status: 402 });
+    expect((err as AppError).extensions).toMatchObject({ required: '102.35', shortfall: '1.35', balance: '101.00' });
+    expect(w.ledger).toHaveLength(0);
+    expect(w.balances.get(`w-${A.customer_id}`)).toBe('101.00');
   });
 
   it('BR-327t: a malformed fee fails closed; a missing fee is 0.00', async () => {
@@ -409,8 +446,8 @@ describe('BR-327: recent recipients', () => {
     await svc.send(actorOf(C), { ...scope, userId: C.user_id, customerId: C.customer_id }, { recipientMobile: A.mobile, amount: '10.00' }, 'k4');
     const list = await svc.recipients(actorA, { limit: 20 });
     expect(list.items).toEqual([
-      { displayName: 'Bala  Kumar', mobile: B.mobile, walletCode: B.wallet_code },
-      { displayName: 'Chitra Devi', mobile: C.mobile, walletCode: C.wallet_code },
+      { displayName: 'B*** K***', mobile: B.mobile, walletCode: B.wallet_code },
+      { displayName: 'C*** D***', mobile: C.mobile, walletCode: C.wallet_code },
     ]);
     const cList = await svc.recipients(actorOf(C), { limit: 20 });
     expect(cList.items.map((i) => i.mobile)).toEqual([A.mobile]);

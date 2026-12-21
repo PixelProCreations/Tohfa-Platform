@@ -25,6 +25,15 @@ import type {
 } from './goods-receipts.schema.js';
 
 /**
+ * BR-314: what the repo holds and returns for a quality check point and a quality check: the STORAGE
+ * KEYS of the photos (`photoKeys` on a point, `photos` on a check and on a receipt). The service
+ * turns them into signed read URLs before anything leaves the API (`photos` on the response types),
+ * so a key is never a response value.
+ */
+export type StoredQualityCheckItem = Omit<QualityCheckItemResponse, 'photos'> & { photoKeys: string[] };
+export type StoredQualityCheck = Omit<QualityCheckResponse, 'items'> & { items?: StoredQualityCheckItem[] };
+
+/**
  * timestamptz -> ISO-8601 UTC ("2026-10-05T07:42:36.490Z"), the `format: date-time`
  * docs/openapi.yaml promises. node-postgres parses timestamptz into a Date, so the
  * columns are selected raw and serialized here (as listings.repo.ts does). Never
@@ -274,11 +283,11 @@ export interface GoodsReceiptsRepo {
       listedGrade: ProduceGrade;
       checkedBy: string;
     },
-  ): Promise<QualityCheckResponse>;
+  ): Promise<StoredQualityCheck>;
   findQualityCheckByGoodsReceiptId(
     tx: Executor,
     goodsReceiptId: string,
-  ): Promise<QualityCheckResponse | null>;
+  ): Promise<StoredQualityCheck | null>;
   /** BR-120: the receipt's purchase-order crop and whether `actualCropId` names a crop at all. */
   findCropMismatchContext(
     tx: Executor,
@@ -585,7 +594,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       listedGrade: ProduceGrade;
       checkedBy: string;
     },
-  ): Promise<QualityCheckResponse> {
+  ): Promise<StoredQualityCheck> {
     // BR-120: the breakdown, reason code and crop mismatch are stored on the check; the mismatched
     // crop's name is joined onto the inserted row in the same statement.
     const qcSql = `
@@ -669,7 +678,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
     const qcRaw = qcResult.rows[0]!;
     const qcRow = { ...qcRaw, checkedAt: qcRaw.checkedAt.toISOString() };
 
-    const itemResponses: QualityCheckItemResponse[] = [];
+    const itemResponses: StoredQualityCheckItem[] = [];
     for (const item of data.items) {
       const itemSql = `
         INSERT INTO quality_check_items (
@@ -706,7 +715,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
         item.condition ?? null,
       ];
 
-      const itemRes = await tx.query<QualityCheckItemResponse>(itemSql, itemValues);
+      const itemRes = await tx.query<StoredQualityCheckItem>(itemSql, itemValues);
       itemResponses.push(itemRes.rows[0]!);
     }
 
@@ -719,7 +728,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
   async findQualityCheckByGoodsReceiptId(
     tx: Executor,
     goodsReceiptId: string,
-  ): Promise<QualityCheckResponse | null> {
+  ): Promise<StoredQualityCheck | null> {
     const sql = `
       SELECT
         qc.id,
@@ -775,7 +784,7 @@ export const goodsReceiptsRepo: GoodsReceiptsRepo = {
       WHERE quality_check_id = $1
       ORDER BY created_at, id
     `;
-    const itemsRes = await tx.query<QualityCheckItemResponse>(itemsSql, [qc.id]);
+    const itemsRes = await tx.query<StoredQualityCheckItem>(itemsSql, [qc.id]);
     return {
       ...qc,
       items: itemsRes.rows,

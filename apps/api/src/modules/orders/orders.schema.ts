@@ -211,6 +211,8 @@ export const orderResponseSchema = orderSummaryResponseSchema.extend({
       amount: moneySchema,
       currency: z.literal('INR'),
       expiresAt: z.string(),
+      /** BR-330: OPEN = payable; EXPIRED = the attempt was closed (order cancelled / its stock moved), never open the sheet. */
+      status: z.enum(['OPEN', 'EXPIRED']),
     })
     .nullable()
     .optional(),
@@ -229,6 +231,12 @@ export interface OrderGatewayPaymentResponse {
   currency: 'INR';
   /** After this the order is expired by the sweep and its hold released (BR-317). */
   expiresAt: string;
+  /**
+   * BR-330: `OPEN` while the payment can still be made; `EXPIRED` once the platform closed the
+   * attempt because the order was cancelled or its stock moved. An EXPIRED block must never be used
+   * to open the Razorpay sheet (verify answers 409 ORDER_PAYMENT_EXPIRED anyway).
+   */
+  status: 'OPEN' | 'EXPIRED';
 }
 export type OrderResponse = OrderSummaryResponse & {
   items: OrderItemResponse[];

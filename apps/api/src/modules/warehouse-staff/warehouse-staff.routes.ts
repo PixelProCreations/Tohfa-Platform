@@ -9,7 +9,7 @@
  * Permission codes must exist in docs/rbac.json; requirePermission throws at import time on a typo.
  * Reads of the roster use the existing admin.staff.list_view; the write and the attendance codes
  * are documented spec gaps (admin.staff.manage, admin.staff.attendance.*). Since the owner
- * instruction of 2026-12-11 (sign-off pending) a Sub Warehouse Admin holds list_view,
+ * instruction of 2026-12-11 (owner-approved, confirmed in review Dec 2026) a Sub Warehouse Admin holds list_view,
  * attendance.view and attendance.mark at `own` (its one warehouse, BR-84r) but not
  * admin.staff.attendance.correct, so it marks today only (BR-84q) and cannot correct a recorded
  * mark (BR-84t), and not admin.staff.manage.

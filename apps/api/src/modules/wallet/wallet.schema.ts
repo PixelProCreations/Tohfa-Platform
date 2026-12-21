@@ -18,6 +18,8 @@ export const walletTxnTypes = [
   // BR-150: the two legs of a customer-to-customer transfer (migration 0110).
   'TRANSFER_OUT',
   'TRANSFER_IN',
+  // BR-327: the fee of a wallet transfer, its own sender debit row (migration 0267).
+  'TRANSFER_FEE',
 ] as const;
 export type WalletTxnType = (typeof walletTxnTypes)[number];
 
